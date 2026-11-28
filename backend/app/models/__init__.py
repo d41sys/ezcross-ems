@@ -1,0 +1,86 @@
+from app.models.agent import (
+    AgentConversation,
+    AgentEvent,
+    AgentInput,
+    AgentMessage,
+    AgentPlan,
+    AgentRun,
+    AgentSessionEntry,
+    SpecialistTask,
+)
+from app.models.algorithm_comparison import AlgorithmComparison
+from app.models.asset import Asset
+from app.models.building import Building
+from app.models.building_timeseries import BuildingTimeSeries
+from app.models.config_parameter import ConfigParameter
+from app.models.dataset import Dataset
+from app.models.environment import Environment
+from app.models.environment_run import EnvironmentRun
+from app.models.experiment import Experiment
+from app.models.experiment_schedule import ExperimentSchedule
+
+# Phase 0: XAI and EU AI Act compliance models
+from app.models.explanation import (
+    AIDecision,
+    AlgorithmMetadata,
+    Counterfactual,
+    ShapExplanation,
+)
+from app.models.explanation_artifact import (
+    CounterfactualProposal,
+    CounterfactualRun,
+    ExplanationArtifact,
+    ExplanationBlock,
+)
+from app.models.forecast_actual import ForecastActual
+from app.models.forecast_task import ForecastTask
+from app.models.lec import LEC
+from app.models.notification import Notification
+from app.models.reference import Reference
+from app.models.scenario import Scenario
+from app.models.simulation import Simulation
+from app.models.strategy import Strategy
+from app.models.user import User
+from app.models.workspace import Workspace, WorkspaceInvite, WorkspaceMember
+
+__all__ = [
+    "AgentConversation",
+    "AgentEvent",
+    "AgentInput",
+    "AgentMessage",
+    "AgentPlan",
+    "AgentRun",
+    "AgentSessionEntry",
+    "AlgorithmComparison",
+    "Asset",
+    "CounterfactualProposal",
+    "CounterfactualRun",
+    "Experiment",
+    "ExperimentSchedule",
+    "ForecastTask",
+    "ConfigParameter",
+    "Building",
+    "BuildingTimeSeries",
+    "Dataset",
+    "Environment",
+    "EnvironmentRun",
+    "ExplanationArtifact",
+    "ExplanationBlock",
+    "ForecastActual",
+    "LEC",
+    "Notification",
+    "Reference",
+    "Scenario",
+    "Simulation",
+    "SpecialistTask",
+    "Strategy",
+    "User",
+    "Workspace",
+    "WorkspaceInvite",
+    "WorkspaceMember",
+    # XAI and EU AI Act compliance
+    "AIDecision",
+    "AlgorithmMetadata",
+    "Counterfactual",
+    "ShapExplanation",
+]

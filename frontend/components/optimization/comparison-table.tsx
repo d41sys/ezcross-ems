@@ -1,0 +1,291 @@
+'use client'
+
+import { useState } from 'react'
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Text,
+} from '@/components/ui'
+import {
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Check,
+  AlertTriangle,
+  Clock,
+  Trophy,
+  ListOrdered,
+} from 'lucide-react'
+import type { AlgorithmResult } from '@/lib/api/algorithm-comparison'
+
+interface ComparisonTableProps {
+  results: AlgorithmResult[]
+  onSelectAlgorithm?: (algorithm: string) => void
+  selectedAlgorithms?: Set<string>
+  showRank?: boolean
+}
+
+type SortKey = 'rank' | 'cost_eur' | 'solve_time_s' | 'violations'
+type SortDirection = 'asc' | 'desc'
+
+export function ComparisonTable({
+  results,
+  onSelectAlgorithm,
+  selectedAlgorithms = new Set(),
+  showRank = true,
+}: ComparisonTableProps) {
+  const [sortKey, setSortKey] = useState<SortKey>('rank')
+  const [sortDir, setSortDir] = useState<SortDirection>('asc')
+
+  const sortedResults = [...results].sort((a, b) => {
+    let aVal: number | null = null
+    let bVal: number | null = null
+
+    switch (sortKey) {
+      case 'rank':
+        aVal = a.rank ?? 999
+        bVal = b.rank ?? 999
+        break
+      case 'cost_eur':
+        aVal = a.cost_eur ?? 999999
+        bVal = b.cost_eur ?? 999999
+        break
+      case 'solve_time_s':
+        aVal = a.solve_time_s ?? 999999
+        bVal = b.solve_time_s ?? 999999
+        break
+      case 'violations':
+        aVal = a.violations ?? 999
+        bVal = b.violations ?? 999
+        break
+    }
+
+    if (aVal === null && bVal === null) return 0
+    if (aVal === null) return 1
+    if (bVal === null) return -1
+
+    return sortDir === 'asc' ? aVal - bVal : bVal - aVal
+  })
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir(sortDir === 'asc' ? 'desc' : 'asc')
+    } else {
+      setSortKey(key)
+      setSortDir('asc')
+    }
+  }
+
+  function renderSortIcon(column: SortKey) {
+    if (sortKey !== column) {
+      return <ArrowUpDown className="h-3.5 w-3.5 opacity-40" aria-hidden="true" />
+    }
+    return sortDir === 'asc' ? (
+      <ArrowUp className="h-3.5 w-3.5 text-(--text-default)" aria-hidden="true" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 text-(--text-default)" aria-hidden="true" />
+    )
+  }
+
+  const bestCost = Math.min(...results.filter((r) => r.cost_eur != null).map((r) => r.cost_eur!))
+  const bestTime = Math.min(...results.filter((r) => r.solve_time_s != null).map((r) => r.solve_time_s!))
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          Algorithm Comparison Results
+          {results.length > 0 && (
+            <Badge variant="neutral">
+              <Text as="span" mono className="text-numeric">{results.length}</Text> algorithms
+            </Badge>
+          )}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <Table framed aria-label="Algorithm comparison results">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[50px]">
+                <Text as="span" className="sr-only">Select</Text>
+              </TableHead>
+              {showRank && (
+                <TableHead
+                  className="w-[60px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  onClick={() => handleSort('rank')}
+                  tabIndex={0}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSort('rank')}
+                  aria-label="Sort by rank"
+                  aria-sort={sortKey === 'rank' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
+                  <div className="flex items-center gap-1">
+                    Rank
+                    {renderSortIcon('rank')}
+                  </div>
+                </TableHead>
+              )}
+              <TableHead>Algorithm</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead
+                className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => handleSort('cost_eur')}
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && handleSort('cost_eur')}
+                aria-label="Sort by cost"
+                aria-sort={sortKey === 'cost_eur' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+              >
+                <div className="flex items-center gap-1">
+                  Cost (€)
+                  {renderSortIcon('cost_eur')}
+                </div>
+              </TableHead>
+              <TableHead
+                className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => handleSort('solve_time_s')}
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && handleSort('solve_time_s')}
+                aria-label="Sort by runtime"
+                aria-sort={sortKey === 'solve_time_s' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+              >
+                <div className="flex items-center gap-1">
+                  Runtime (s)
+                  {renderSortIcon('solve_time_s')}
+                </div>
+              </TableHead>
+              <TableHead
+                className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => handleSort('violations')}
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && handleSort('violations')}
+                aria-label="Sort by violations"
+                aria-sort={sortKey === 'violations' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+              >
+                <div className="flex items-center gap-1">
+                  Violations
+                  {renderSortIcon('violations')}
+                </div>
+              </TableHead>
+              <TableHead>Self-Consumption</TableHead>
+              <TableHead>Self-Sufficiency</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {sortedResults.map((result) => {
+              const isSelected = selectedAlgorithms.has(result.name)
+              const isBestCost = result.cost_eur === bestCost && result.cost_eur != null
+              const isBestTime = result.solve_time_s === bestTime && result.solve_time_s != null
+
+              return (
+                <TableRow
+                  key={result.name}
+                  className={isSelected ? 'bg-(--interactive-selected-bg)' : undefined}
+                >
+                  <TableCell>
+                    {onSelectAlgorithm && (
+                      <Button
+                        variant={isSelected ? 'default' : 'ghost'}
+                        size="sm"
+                        onClick={() => onSelectAlgorithm(result.name)}
+                        aria-label={isSelected ? `Deselect ${result.name}` : `Select ${result.name}`}
+                        aria-pressed={isSelected}
+                      >
+                        {isSelected ? <Check className="h-4 w-4" /> : null}
+                      </Button>
+                    )}
+                  </TableCell>
+                  {showRank && (
+                    <TableCell>
+                      {result.rank != null ? (
+                        <Badge variant={result.rank === 1 ? 'success' : 'neutral'}>
+                          <Text as="span" mono className="text-numeric">#{result.rank}</Text>
+                        </Badge>
+                      ) : (
+                        '-'
+                      )}
+                    </TableCell>
+                  )}
+                  <TableCell>
+                    {result.name.replace('_', ' ')}
+                  </TableCell>
+                  <TableCell>
+                    <Badge status={result.status}>
+                      {result.status ? result.status.charAt(0).toUpperCase() + result.status.slice(1) : ''}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-numeric">
+                    <div className="flex items-center gap-2">
+                      {result.cost_eur != null ? (
+                        <>
+                          {isBestCost && <Trophy className="h-4 w-4 text-(--warning-solid)" aria-hidden="true" />}
+                          €{result.cost_eur.toFixed(2)}
+                        </>
+                      ) : (
+                        '-'
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-numeric">
+                    <div className="flex items-center gap-2">
+                      {result.solve_time_s != null ? (
+                        <>
+                          {isBestTime && <Clock className="h-4 w-4 text-(--info-solid)" aria-hidden="true" />}
+                          {result.solve_time_s.toFixed(2)}s
+                        </>
+                      ) : (
+                        '-'
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-numeric">
+                    {result.violations != null ? (
+                      <div className="flex items-center gap-1">
+                        {result.violations === 0 ? (
+                          <Check className="h-4 w-4 text-(--success-solid)" aria-hidden="true" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 text-(--warning-solid)" aria-hidden="true" />
+                        )}
+                        {result.violations}
+                      </div>
+                    ) : (
+                      '-'
+                    )}
+                  </TableCell>
+                  <TableCell className="text-numeric">
+                    {result.self_consumption_pct != null
+                      ? `${result.self_consumption_pct.toFixed(1)}%`
+                      : '-'}
+                  </TableCell>
+                  <TableCell className="text-numeric">
+                    {result.self_sufficiency_pct != null
+                      ? `${result.self_sufficiency_pct.toFixed(1)}%`
+                      : '-'}
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+
+        {results.length === 0 && (
+          <EmptyState
+            size="compact"
+            icon={<ListOrdered />}
+            title="No results to display"
+            description="Run algorithms to compare."
+          />
+        )}
+      </CardContent>
+    </Card>
+  )
+}

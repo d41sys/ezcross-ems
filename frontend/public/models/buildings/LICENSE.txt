@@ -1,0 +1,31 @@
+3D building models — source and licence
+=======================================
+
+Every model in this folder is released under Creative Commons Zero
+(CC0 1.0 Universal): https://creativecommons.org/publicdomain/zero/1.0/
+Free for personal, educational and commercial use; attribution not required.
+Files are unmodified copies (downloaded 2026-09-26).
+
+Kenney (www.kenney.nl) — "Models/GLB format" folder of each kit
+----------------------------------------------------------------
+suburban/    City Kit (Suburban) 2.0     https://kenney.nl/assets/city-kit-suburban
+             building-type-e.glb, Textures/colormap.png
+commercial/  City Kit (Commercial) 2.1   https://kenney.nl/assets/city-kit-commercial
+             building-a/c/e/k/l/m/n.glb, building-skyscraper-c.glb, Textures/colormap.png
+industrial/  City Kit (Industrial) 2.0   https://kenney.nl/assets/city-kit-industrial
+             building-r.glb, building-s.glb, detail-tank.glb (boiler),
+             Textures/colormap.png
+
+Energy-asset props (no model files)
+-----------------------------------
+The rooftop PV array, battery cabinet, heat-pump outdoor unit (with round fan
+grille), EV charging post with cable and car, and the lattice transmission
+pylon are generated in code from three.js primitives:
+components/building-panel/site-props.tsx. Original work of this project; no
+third-party assets, so no licence applies beyond the project's own.
+
+Pre-rendered previews
+---------------------
+previews/    Static renders of the building models (no props), produced from
+             components/building-panel/building-scene.tsx. Shown by
+             BuildingPreview when WebGL is unavailable. Same CC0 licence.

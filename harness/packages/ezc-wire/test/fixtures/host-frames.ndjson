@@ -1,0 +1,24 @@
+{"t":"welcome","proto":2,"sessionId":"user-7","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"user-7","sessionName":"drawer"}}
+{"t":"event","event":{"type":"agent_start"}}
+{"t":"event","event":{"type":"turn_start"}}
+{"t":"event","event":{"type":"message_start","message":{"role":"user","content":"Forecast Innova","timestamp":1700000000000,"id":"user-7:0"}}}
+{"t":"event","event":{"type":"message_end","message":{"role":"user","content":"Forecast Innova","timestamp":1700000000000,"id":"user-7:0"}}}
+{"t":"event","event":{"type":"message_start","message":{"role":"assistant","content":[],"model":"scripted-1","stopReason":"stop","timestamp":1700000000100,"id":"user-7:1"}}}
+{"t":"event","event":{"type":"message_update","message":{"role":"assistant","content":[{"type":"thinking","thinking":"plan the run"},{"type":"text","text":"Checking the dataset"}],"model":"scripted-1","stopReason":"stop","timestamp":1700000000100,"id":"user-7:1"}}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Checking the dataset"},{"type":"toolCall","id":"call-1","name":"dataset_inspect","arguments":{"dataset_id":3},"intent":"Inspect dataset"}],"model":"scripted-1","usage":{"input":12,"output":7,"cacheRead":0,"cacheWrite":0,"totalTokens":19,"cost":{"total":0.0004}},"stopReason":"toolUse","timestamp":1700000000100,"id":"user-7:1"}}}
+{"t":"approval-request","id":"call-1","toolCallId":"call-1","toolName":"dataset_inspect","args":{"dataset_id":3},"level":"read"}
+{"t":"approval-end","id":"call-1","approved":true}
+{"t":"question-request","id":"call-q1","question":"Accept these pre-flight issues?","options":[{"label":"Accept"},{"label":"Don't accept"}],"confirmIssues":[{"id":"tft.rollout","message":"The 48 h horizon is longer than TFT's native 24 h."}]}
+{"t":"question-end","id":"call-q1"}
+{"t":"event","event":{"type":"tool_execution_start","toolCallId":"call-1","toolName":"dataset_inspect","args":{"dataset_id":3},"intent":"Inspect dataset"}}
+{"t":"event","event":{"type":"tool_execution_update","toolCallId":"call-1","toolName":"dataset_inspect","args":{"dataset_id":3},"partialResult":{"progress":0.5}}}
+{"t":"event","event":{"type":"tool_execution_end","toolCallId":"call-1","toolName":"dataset_inspect","result":{"outcome":"ok","data":{"rows":8760}},"isError":false}}
+{"t":"event","event":{"type":"message_end","message":{"role":"toolResult","toolCallId":"call-1","toolName":"dataset_inspect","content":[{"type":"text","text":"8760 rows"}],"details":{"outcome":"ok","data":{"rows":8760}},"isError":false,"timestamp":1700000000200,"id":"user-7:2"}}}
+{"t":"event","event":{"type":"notice","level":"info","message":"Approved dataset_inspect","source":"approval"}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Stopped."}],"model":"scripted-1","stopReason":"aborted","errorMessage":"Request was aborted","timestamp":1700000000300,"id":"user-7:3"}}}
+{"t":"event","event":{"type":"turn_end"}}
+{"t":"event","event":{"type":"agent_end"}}
+{"t":"state","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"user-7"}}
+{"t":"outcome","outcome":"aborted","id":"user-7"}
+{"t":"error","message":"Protocol mismatch: client 1, server 2","code":"proto_mismatch"}
+{"t":"bye","reason":"proto_mismatch"}

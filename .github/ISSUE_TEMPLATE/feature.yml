@@ -1,0 +1,15 @@
+name: Feature
+description: New capability or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: Problem / user story, placeholder: "As a <persona>, I want <action> so that <benefit>."}
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes: {label: Proposal}
+  - type: textarea
+    id: acceptance
+    attributes: {label: Acceptance criteria, value: "- [ ] "}
+    validations: {required: true}

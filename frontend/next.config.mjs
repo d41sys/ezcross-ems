@@ -1,0 +1,102 @@
+import withBundleAnalyzerSetup from '@next/bundle-analyzer'
+const withBundleAnalyzer = withBundleAnalyzerSetup({ enabled: process.env.ANALYZE === 'true', openAnalyzer: false })
+
+/** @type {import('next').NextConfig} */
+
+const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+
+// ezc-server WebSocket (agent wire source); only allowed when the drawer is built to use it.
+const ezcWireUrl =
+  process.env.NEXT_PUBLIC_EZC_WIRE_SOURCE === '1' || process.env.NEXT_PUBLIC_EZC_WIRE_SOURCE === 'true'
+    ? ` ${process.env.NEXT_PUBLIC_EZC_SERVER_URL || 'ws://127.0.0.1:8787'}`
+    : ''
+
+// Report-only CSP — tighten to enforced once violations are reviewed
+const cspReportOnly = [
+  "default-src 'self'",
+  // Next.js requires unsafe-inline for its runtime style injection; Google Fonts CSS may be requested by static design assets or browser tooling.
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  // unsafe-eval required by Next.js dev mode; tighten in prod via nonce when ready
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+  `connect-src 'self' ${apiUrl} https://api.open-meteo.com${ezcWireUrl}`,
+  // OpenStreetMap tiles for Leaflet
+  "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
+  "font-src 'self' https://fonts.gstatic.com",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ')
+
+const nextConfig = {
+  reactStrictMode: true,
+  // The dev badge sits on the bottom-left canvas controls; build errors still show as an overlay.
+  devIndicators: false,
+  // Self-contained server bundle for the Docker runtime image (frontend/Dockerfile).
+  output: 'standalone',
+
+  // Legacy /dashboard/* URLs (redirect-only routes need no page, loading or error file).
+  async redirects() {
+    return [
+      { source: '/dashboard/visualization', destination: '/dashboard', permanent: false },
+      // Datasets and Docs are side panels now; their old URLs open the panel over the dashboard.
+      { source: '/datasets', destination: '/dashboard?panel=data', permanent: false },
+      { source: '/docs', destination: '/dashboard?panel=docs', permanent: false },
+      { source: '/compliance', destination: '/dashboard?panel=docs&tab=compliance', permanent: false },
+      { source: '/workspaces/new', destination: '/workspaces?create=1', permanent: false },
+      // The environment list lives on the dashboard; /environments was a hard-coded placeholder.
+      { source: '/environments', destination: '/dashboard', permanent: false },
+      { source: '/demonstrations', destination: '/optimization', permanent: false },
+      // Forecast run results moved from /runs/<id> to /result/<id>.
+      { source: '/forecasting/:taskId/runs/:runId', destination: '/forecasting/:taskId/result/:runId', permanent: false },
+      { source: '/demonstrations/:path*', destination: '/optimization/:path*', permanent: false },
+      ...['visualization', 'compare', 'comparison'].map((section) => ({
+        source: `/dashboard/environments/:id/${section}`,
+        destination: `/environments/:id/${section}`,
+        permanent: false,
+      })),
+    ]
+  },
+
+  images: {
+    formats: ['image/avif', 'image/webp'],
+  },
+
+  async headers() {
+    return [
+      {
+        source: '/(.*)',
+        headers: [
+          {
+            key: 'Content-Security-Policy-Report-Only',
+            value: cspReportOnly,
+          },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(), microphone=(), geolocation=()',
+          },
+        ],
+      },
+    ]
+  },
+
+  experimental: {
+    optimizePackageImports: [
+      'lucide-react',
+      'framer-motion',
+      '@radix-ui/react-dialog',
+      '@radix-ui/react-dropdown-menu',
+      '@radix-ui/react-select',
+      '@radix-ui/react-tabs',
+      '@radix-ui/react-tooltip',
+      '@radix-ui/react-avatar',
+      '@radix-ui/react-separator',
+    ],
+  },
+}
+
+export default withBundleAnalyzer(nextConfig)

@@ -1,0 +1,281 @@
+'use client'
+
+import * as React from 'react'
+import * as DialogPrimitive from '@radix-ui/react-dialog'
+import { X } from 'lucide-react'
+
+import { cn } from '@/lib/utils'
+import { Button } from './button'
+import { Kbd, KbdGroup } from './kbd'
+import { Field, FieldLabel, Input } from './input'
+import { Text } from './text'
+
+const Dialog = DialogPrimitive.Root
+const DialogTrigger = DialogPrimitive.Trigger
+const DialogPortal = DialogPrimitive.Portal
+const DialogClose = DialogPrimitive.Close
+
+const DialogOverlay = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Overlay>,
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
+>(({ className, ...props }, ref) => (
+  <DialogPrimitive.Overlay
+    ref={ref}
+    data-slot="dialog-overlay"
+    className={cn(
+      'fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 motion-reduce:animate-none',
+      className
+    )}
+    {...props}
+  />
+))
+DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
+
+const DIALOG_SIZE_CLASSES: Record<string, string> = {
+  sm: 'max-w-sm',
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
+  /** Data viewers (full tables, wide charts). */
+  '2xl': 'max-w-[min(94vw,80rem)]',
+}
+
+export interface DialogContentProps
+  extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | string
+  overlayClassName?: string
+  /** Render the built-in round X in the top-right corner (default). Turn off when the dialog draws its own close control. */
+  showCloseButton?: boolean
+}
+
+const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
+  (
+    {
+      className,
+      children,
+      size = 'md',
+      overlayClassName,
+      showCloseButton = true,
+      ...props
+    },
+    ref
+  ) => {
+    const sizeClass = DIALOG_SIZE_CLASSES[size] ?? 'max-w-lg'
+
+    return (
+      <DialogPortal>
+        <DialogOverlay className={overlayClassName} />
+        <DialogPrimitive.Content
+          ref={ref}
+          aria-modal="true"
+          aria-roledescription="dialog"
+          className={cn(
+            // Fade and scale in place: the centring uses `translate`, so a slide here adds to it and the dialog flies in from a corner.
+            'fixed left-[50%] top-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full translate-x-[-50%] translate-y-[-50%] flex-col gap-5 overflow-y-auto overscroll-contain rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-6 shadow-float duration-150 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none',
+            sizeClass,
+            className
+          )}
+          {...props}
+        >
+          {children}
+          {showCloseButton && (
+          <DialogPrimitive.Close
+            aria-label="Close"
+            className="absolute right-4 top-4 inline-flex size-8 items-center justify-center rounded-full text-(--text-muted) transition-colors hover:bg-(--surface-subtle) hover:text-(--text-default) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50"
+          >
+            <X className="size-4" aria-hidden="true" />
+            <Text as="span" className="sr-only">Close</Text>
+          </DialogPrimitive.Close>
+          )}
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    )
+  }
+)
+DialogContent.displayName = 'DialogContent'
+
+const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
+  <div data-slot="dialog-header" className={cn('flex flex-col gap-1.5 pr-8 text-left', className)} {...props} />
+)
+DialogHeader.displayName = 'DialogHeader'
+
+const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
+  <div data-slot="dialog-footer" className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)} {...props} />
+)
+DialogFooter.displayName = 'DialogFooter'
+
+const DialogTitle = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Title>,
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>
+>(({ className, ...props }, ref) => (
+  <DialogPrimitive.Title
+    ref={ref}
+    className={cn('text-lg font-semibold leading-snug tracking-tight text-(--text-default)', className)}
+    {...props}
+  />
+))
+DialogTitle.displayName = DialogPrimitive.Title.displayName
+
+const DialogDescription = React.forwardRef<
+  React.ElementRef<typeof DialogPrimitive.Description>,
+  React.ComponentPropsWithoutRef<typeof DialogPrimitive.Description>
+>(({ className, ...props }, ref) => (
+  <DialogPrimitive.Description ref={ref} className={cn('text-sm leading-relaxed text-(--text-soft)', className)} {...props} />
+))
+DialogDescription.displayName = DialogPrimitive.Description.displayName
+
+const DialogBody = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
+  <div
+    data-slot="dialog-body"
+    className={cn(
+      // Scroll area with a 4px inset gutter so 3px focus halos on edge-to-edge fields are not clipped.
+      '-mx-1 -my-1 max-h-[calc(100dvh-16rem)] overflow-y-auto overscroll-contain px-1 py-1',
+      className
+    )}
+    {...props}
+  />
+)
+DialogBody.displayName = 'DialogBody'
+
+export interface ConfirmDialogProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  itemName?: React.ReactNode
+  itemKind?: string
+  description?: React.ReactNode
+  consequence?: React.ReactNode
+  confirmLabel?: string
+  cancelLabel?: string
+  confirmLoading?: boolean
+  onConfirm: () => void
+  confirmWord?: string
+  variant?: 'destructive' | 'default'
+  className?: string
+}
+
+export function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  itemName,
+  itemKind = 'Item',
+  description,
+  consequence,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  confirmLoading = false,
+  onConfirm,
+  confirmWord,
+  variant = 'destructive',
+  className,
+}: ConfirmDialogProps) {
+  const [typedWord, setTypedWord] = React.useState('')
+  const isDestructive = variant === 'destructive'
+  const resolvedConfirmLabel = confirmLabel ?? (isDestructive ? 'Delete' : 'Confirm')
+  const isConfirmDisabled = confirmLoading || (confirmWord ? typedWord.trim() !== confirmWord : false)
+
+  React.useEffect(() => {
+    if (!open) setTypedWord('')
+  }, [open])
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      if (!isConfirmDisabled) {
+        e.preventDefault()
+        onConfirm()
+      }
+    }
+  }
+
+  const confirmInputId = React.useId()
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {/* 448px: wide enough that a one-line description stays on two lines, narrow enough to read as a prompt. */}
+      <DialogContent size="sm" className={cn('max-w-md', className)} onKeyDown={handleKeyDown}>
+        {/* Rhythm: 6px inside a group, 16px between groups, 20px between header/body/footer. */}
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="text-xs">
+            {description ?? 'Review the item below before confirming this action.'}
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex flex-col gap-4">
+          {itemName && (
+            // Outlined, on the dialog surface: the item is named, not a second panel.
+            <div className="flex flex-col gap-1 rounded-md border border-(--border-subtle) px-3 py-2.5">
+              <Text as="span" tone="muted" className="text-eyebrow-sm leading-normal">{itemKind}</Text>
+              <Text as="span" size="sm" weight="semibold" leading="normal" truncate>{itemName}</Text>
+            </div>
+          )}
+
+          {(consequence || isDestructive) && (
+            <Text tone="soft" size="xs" leading="relaxed">
+              {consequence}
+              {consequence && isDestructive && ' '}
+              {isDestructive && (
+                <Text as="span" weight="medium" tone="danger">This action cannot be undone.</Text>
+              )}
+            </Text>
+          )}
+
+          {confirmWord && (
+            <Field className="gap-1.5">
+              <FieldLabel htmlFor={confirmInputId} className="font-normal text-(--text-soft)">
+                Type <Text as="span" weight="semibold" className="font-mono">{confirmWord}</Text> to confirm
+              </FieldLabel>
+              <Input
+                id={confirmInputId}
+                value={typedWord}
+                onChange={(e) => setTypedWord(e.target.value)}
+                placeholder={confirmWord}
+                autoComplete="off"
+              />
+            </Field>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={cancelLabel}
+            disabled={confirmLoading}
+            onClick={() => onOpenChange(false)}
+          >
+            <Text as="span" size="xs">{cancelLabel}</Text>
+            <Kbd>Esc</Kbd>
+          </Button>
+          <Button
+            type="button"
+            variant={isDestructive ? 'destructive' : 'default'}
+            size="sm"
+            aria-label={resolvedConfirmLabel}
+            disabled={isConfirmDisabled}
+            onClick={onConfirm}
+          >
+            <Text as="span" size="xs">{confirmLoading ? 'Processing…' : resolvedConfirmLabel}</Text>
+            <KbdGroup>⌘ Enter</KbdGroup>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export {
+  Dialog,
+  DialogTrigger,
+  DialogPortal,
+  DialogClose,
+  DialogOverlay,
+  DialogContent,
+  DialogHeader,
+  DialogFooter,
+  DialogTitle,
+  DialogDescription,
+  DialogBody,
+}

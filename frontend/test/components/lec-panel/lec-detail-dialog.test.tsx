@@ -1,0 +1,163 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+
+import { LecDetailDialog } from '@/components/lec-panel/lec-detail-dialog'
+import * as envApi from '@/lib/api/environments'
+import type { LEC } from '@/lib/api/environments'
+
+const lec: LEC = {
+  id: 2,
+  name: 'Community A',
+  description: null,
+  transformer_capacity_kw: 250,
+  topologies: {},
+  environment_id: 7,
+  building_ids: [],
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+}
+
+beforeAll(() => {
+  HTMLElement.prototype.scrollIntoView = vi.fn()
+})
+
+describe('LecDetailDialog', () => {
+  it('uses tab and table primitives with accessible roles', async () => {
+    vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
+
+    render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
+
+    expect(screen.getByRole('dialog', { name: 'Community A' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /buildings/i })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /parameters/i })).toBeInTheDocument()
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /add building/i })).toBeInTheDocument()
+  })
+
+  it('creates buildings from an inline design-system form', async () => {
+    vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
+    const createBuilding = vi.spyOn(envApi, 'createBuilding').mockResolvedValue({
+      id: 8,
+      name: 'Library',
+      building_type: 'RESIDENTIAL',
+      floor_area_m2: 450,
+      num_floors: 1,
+      construction_year: null,
+      height_m: null,
+      latitude: null,
+      longitude: null,
+      is_energy_hub: false,
+      connected_to_network: false,
+      heating_demand_kwh_m2_yr: null,
+      cooling_demand_kwh_m2_yr: null,
+      electricity_demand_kwh_m2_yr: null,
+      environment_id: 7,
+    })
+    const addBuildingToLec = vi.spyOn(envApi, 'addBuildingToLec').mockResolvedValue({
+      ...lec,
+      building_ids: [8],
+    })
+
+    render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /add building/i }))
+    fireEvent.change(screen.getByLabelText(/building name/i), {
+      target: { value: 'Library' },
+    })
+    fireEvent.change(screen.getByLabelText(/floor area/i), {
+      target: { value: '450' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /create building/i }))
+
+    await waitFor(() => {
+      expect(createBuilding).toHaveBeenCalledWith('token', 7, {
+        name: 'Library',
+        building_type: 'RESIDENTIAL',
+        floor_area_m2: 450,
+      })
+    })
+    expect(addBuildingToLec).toHaveBeenCalledWith('token', 2, 8)
+    expect(await screen.findByText('Library')).toBeInTheDocument()
+  })
+
+  it('shows asset badges for each building in the buildings table', async () => {
+    const lecWithBuilding = { ...lec, building_ids: [8] }
+    vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([
+      {
+        id: 8,
+        name: 'Library',
+        building_type: 'PUBLIC',
+        floor_area_m2: 450,
+        num_floors: 1,
+        construction_year: null,
+        height_m: null,
+        latitude: null,
+        longitude: null,
+        is_energy_hub: false,
+        connected_to_network: true,
+        heating_demand_kwh_m2_yr: null,
+        cooling_demand_kwh_m2_yr: null,
+        electricity_demand_kwh_m2_yr: null,
+        environment_id: 7,
+      },
+    ])
+    const getBuildingAssets = vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([
+      {
+        id: 41,
+        name: 'Solar PV',
+        asset_type: 'SOLAR_PV',
+        capacity_kw: 10,
+        storage_kwh: null,
+        efficiency: null,
+        environment_id: 7,
+        building_id: 8,
+      },
+      {
+        id: 42,
+        name: 'Battery',
+        asset_type: 'BATTERY',
+        capacity_kw: 20,
+        storage_kwh: 40,
+        efficiency: 0.95,
+        environment_id: 7,
+        building_id: 8,
+      },
+    ])
+
+    render(<LecDetailDialog lec={lecWithBuilding} envId={7} token="token" onClose={() => {}} />)
+
+    expect(await screen.findByText('Library')).toBeInTheDocument()
+    expect(await screen.findByText('Solar PV')).toBeInTheDocument()
+    expect(screen.getByText('Battery')).toBeInTheDocument()
+    expect(getBuildingAssets).toHaveBeenCalledWith('token', 8)
+  })
+
+  it('saves the Energy Community type parameter', async () => {
+    vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({
+      parameters: { 'lec.type': 'informal' },
+    })
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
+    const setLecParameters = vi.spyOn(envApi, 'setLecParameters').mockResolvedValue({
+      parameters: { 'lec.type': 'REC' },
+    })
+
+    render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /parameters/i }))
+    const typeSelect = await screen.findByRole('combobox', {
+      name: /energy community type/i,
+    })
+    fireEvent.click(typeSelect)
+    fireEvent.click(await screen.findByRole('option', { name: 'REC' }))
+    fireEvent.click(screen.getByRole('button', { name: /save parameters/i }))
+
+    await waitFor(() => {
+      expect(setLecParameters).toHaveBeenCalledWith('token', 2, expect.objectContaining({
+        'lec.type': 'REC',
+      }))
+    })
+  })
+})

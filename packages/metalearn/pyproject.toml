@@ -1,0 +1,27 @@
+[project]
+name = "metalearn"
+version = "0.2.0"
+description = "TU/e MetaLearn research package: CityLearn-derived multi-building env, day-ahead (single-level and bilevel) Gurobi agents, real-time aggregator env, Expert/Myopic baselines and PPO workflow."
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "numpy",
+    "pandas",
+    "gymnasium>=0.29",
+    "simplejson",
+    "pyyaml",
+    "NREL-PySAM",
+    "gurobipy>=11.0",
+    "torch",
+]
+
+[project.optional-dependencies]
+# PPO / MoE-PPO training (metalearn.workflow, metalearn.agent.moe_ppo).
+rl = ["stable-baselines3>=2.3"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["metalearn"]

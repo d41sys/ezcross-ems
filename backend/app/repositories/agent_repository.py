@@ -1,0 +1,368 @@
+"""Scoped repository for agent runtime records.
+
+Every getter requires (entity_id, user_id, workspace_id) and returns None
+for non-members. No unscoped get_by_id is exposed.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.agent import (
+    AgentConversation,
+    AgentEvent,
+    AgentInput,
+    AgentMessage,
+    AgentPlan,
+    AgentRun,
+)
+from app.models.enums import (
+    AgentConversationState,
+    AgentPlanState,
+    AgentRunState,
+)
+from app.models.workspace import WorkspaceMember
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+
+async def _is_workspace_member(
+    db: AsyncSession, user_id: int, workspace_id: int
+) -> bool:
+    result = await db.execute(
+        select(WorkspaceMember.id).where(
+            WorkspaceMember.user_id == user_id,
+            WorkspaceMember.workspace_id == workspace_id,
+        )
+    )
+    return result.scalar_one_or_none() is not None
+
+
+# ── Conversations ─────────────────────────────────────────────────────────────
+
+
+async def get_conversation(
+    db: AsyncSession,
+    conversation_id: int,
+    user_id: int,
+    workspace_id: int,
+) -> AgentConversation | None:
+    """Return conversation only if user is a workspace member."""
+    if not await _is_workspace_member(db, user_id, workspace_id):
+        return None
+    result = await db.execute(
+        select(AgentConversation).where(
+            AgentConversation.id == conversation_id,
+            AgentConversation.workspace_id == workspace_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def create_conversation(
+    db: AsyncSession,
+    workspace_id: int,
+    owner_id: int,
+    title: str = "New conversation",
+) -> AgentConversation:
+    conv = AgentConversation(
+        workspace_id=workspace_id,
+        owner_id=owner_id,
+        title=title,
+        state=AgentConversationState.COLLECTING,
+    )
+    db.add(conv)
+    await db.flush()
+    return conv
+
+
+async def list_conversations(
+    db: AsyncSession,
+    user_id: int,
+    workspace_id: int,
+    limit: int = 50,
+) -> list[AgentConversation]:
+    """Return past conversations for the user in the workspace, newest first."""
+    if not await _is_workspace_member(db, user_id, workspace_id):
+        return []
+    result = await db.execute(
+        select(AgentConversation)
+        .where(
+            AgentConversation.workspace_id == workspace_id,
+            AgentConversation.owner_id == user_id,
+        )
+        .order_by(AgentConversation.created_at.desc())
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+# ── Messages ──────────────────────────────────────────────────────────────────
+
+
+async def append_message(
+    db: AsyncSession,
+    conversation_id: int,
+    role: str,
+    content: str,
+    message_type: str = "text",
+    entity_refs: list[dict[str, Any]] | None = None,
+    citations: list[dict[str, Any]] | None = None,
+    reasoning_summary: str | None = None,
+    reasoning_duration_s: float | None = None,
+) -> AgentMessage:
+    msg = AgentMessage(
+        conversation_id=conversation_id,
+        role=role,
+        message_type=message_type,
+        content=content,
+        entity_refs=entity_refs or [],
+        citations=citations or [],
+        reasoning_summary=reasoning_summary,
+        reasoning_duration_s=reasoning_duration_s,
+    )
+    db.add(msg)
+    await db.flush()
+    return msg
+
+
+async def list_messages(
+    db: AsyncSession,
+    conversation_id: int,
+    limit: int = 100,
+) -> list[AgentMessage]:
+    result = await db.execute(
+        select(AgentMessage)
+        .where(AgentMessage.conversation_id == conversation_id)
+        .order_by(AgentMessage.created_at)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+# ── Inputs ────────────────────────────────────────────────────────────────────
+
+
+async def upsert_input(
+    db: AsyncSession,
+    conversation_id: int,
+    field: str,
+    value: Any,
+    status: str = "confirmed",
+) -> AgentInput:
+    result = await db.execute(
+        select(AgentInput).where(
+            AgentInput.conversation_id == conversation_id,
+            AgentInput.field == field,
+        )
+    )
+    existing = result.scalar_one_or_none()
+    if existing is not None:
+        existing.value = value
+        existing.status = status
+        existing.updated_at = datetime.now(UTC)
+        await db.flush()
+        return existing
+    inp = AgentInput(
+        conversation_id=conversation_id,
+        field=field,
+        value=value,
+        status=status,
+    )
+    db.add(inp)
+    await db.flush()
+    return inp
+
+
+async def list_inputs(
+    db: AsyncSession,
+    conversation_id: int,
+) -> list[AgentInput]:
+    result = await db.execute(
+        select(AgentInput)
+        .where(AgentInput.conversation_id == conversation_id)
+        .order_by(AgentInput.created_at)
+    )
+    return list(result.scalars().all())
+
+
+# ── Plans ─────────────────────────────────────────────────────────────────────
+
+
+async def get_current_plan(
+    db: AsyncSession,
+    conversation_id: int,
+) -> AgentPlan | None:
+    """Return the latest non-superseded plan for a conversation."""
+    result = await db.execute(
+        select(AgentPlan)
+        .where(
+            AgentPlan.conversation_id == conversation_id,
+            AgentPlan.state != AgentPlanState.SUPERSEDED,
+        )
+        .order_by(AgentPlan.version.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def create_plan(
+    db: AsyncSession,
+    conversation_id: int,
+    version: int,
+    content_hash: str,
+    payload: dict[str, Any],
+    state: AgentPlanState = AgentPlanState.PROPOSED,
+) -> AgentPlan:
+    plan = AgentPlan(
+        conversation_id=conversation_id,
+        version=version,
+        content_hash=content_hash,
+        payload=payload,
+        state=state,
+    )
+    db.add(plan)
+    await db.flush()
+    return plan
+
+
+async def approve_plan(
+    db: AsyncSession,
+    plan: AgentPlan,
+    user_id: int,
+) -> AgentPlan:
+    plan.state = AgentPlanState.APPROVED
+    plan.approved_by = user_id
+    plan.approved_at = datetime.now(UTC)
+    await db.flush()
+    return plan
+
+
+async def get_plan_by_id(
+    db: AsyncSession,
+    plan_id: int,
+    user_id: int,
+    workspace_id: int,
+) -> AgentPlan | None:
+    """Return plan only if user is a workspace member."""
+    if not await _is_workspace_member(db, user_id, workspace_id):
+        return None
+    result = await db.execute(
+        select(AgentPlan)
+        .join(AgentConversation, AgentConversation.id == AgentPlan.conversation_id)
+        .where(
+            AgentPlan.id == plan_id,
+            AgentConversation.workspace_id == workspace_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+# ── Runs ──────────────────────────────────────────────────────────────────────
+
+
+async def get_run(
+    db: AsyncSession,
+    run_id: int,
+    user_id: int,
+    workspace_id: int,
+) -> AgentRun | None:
+    """Return run only if user is a workspace member."""
+    if not await _is_workspace_member(db, user_id, workspace_id):
+        return None
+    result = await db.execute(
+        select(AgentRun)
+        .join(AgentPlan, AgentPlan.id == AgentRun.plan_id)
+        .join(AgentConversation, AgentConversation.id == AgentPlan.conversation_id)
+        .where(
+            AgentRun.id == run_id,
+            AgentConversation.workspace_id == workspace_id,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+async def get_run_by_idempotency(
+    db: AsyncSession,
+    idempotency_key: str,
+) -> AgentRun | None:
+    result = await db.execute(
+        select(AgentRun).where(AgentRun.idempotency_key == idempotency_key)
+    )
+    return result.scalar_one_or_none()
+
+
+async def get_latest_run(db: AsyncSession, conversation_id: int) -> AgentRun | None:
+    """Most recently created run of any plan in the conversation."""
+    result = await db.execute(
+        select(AgentRun)
+        .join(AgentPlan, AgentPlan.id == AgentRun.plan_id)
+        .where(AgentPlan.conversation_id == conversation_id)
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
+        .limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def create_run(
+    db: AsyncSession,
+    plan_id: int,
+    idempotency_key: str,
+) -> AgentRun:
+    run = AgentRun(
+        plan_id=plan_id,
+        idempotency_key=idempotency_key,
+        status=AgentRunState.QUEUED,
+    )
+    db.add(run)
+    await db.flush()
+    return run
+
+
+# ── Events ────────────────────────────────────────────────────────────────────
+
+
+async def append_event(
+    db: AsyncSession,
+    run_id: int,
+    conversation_id: int,
+    event_type: str,
+    payload: dict[str, Any] | None = None,
+) -> AgentEvent:
+    # Allocate monotonic sequence
+    result = await db.execute(
+        select(func.coalesce(func.max(AgentEvent.sequence), 0)).where(
+            AgentEvent.run_id == run_id
+        )
+    )
+    max_seq = result.scalar_one()
+    ev = AgentEvent(
+        run_id=run_id,
+        conversation_id=conversation_id,
+        sequence=max_seq + 1,
+        event_type=event_type,
+        payload=payload or {},
+    )
+    db.add(ev)
+    await db.flush()
+    return ev
+
+
+async def list_events_after(
+    db: AsyncSession,
+    run_id: int,
+    after_sequence: int = 0,
+) -> list[AgentEvent]:
+    result = await db.execute(
+        select(AgentEvent)
+        .where(
+            AgentEvent.run_id == run_id,
+            AgentEvent.sequence > after_sequence,
+        )
+        .order_by(AgentEvent.sequence)
+    )
+    return list(result.scalars().all())

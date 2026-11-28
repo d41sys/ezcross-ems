@@ -1,0 +1,60 @@
+'use client'
+
+import { useState, useEffect, useMemo } from 'react'
+import {
+  getLibrarySimulations,
+  type SimulationRunLibraryRead,
+} from '@/lib/api'
+import {
+  SimulationsTable,
+  type SimulationRecord,
+} from '@/components/simulations/simulations-table'
+
+export interface SimulationsTabProps {
+  token: string
+  workspaceId: number
+}
+
+export function SimulationsTab({ token, workspaceId }: SimulationsTabProps) {
+  const [simulations, setSimulations] = useState<SimulationRunLibraryRead[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      setLoading(true)
+      try {
+        const result = await getLibrarySimulations(token, workspaceId)
+        if (active) setSimulations(result)
+      } catch {
+        if (active) setSimulations([])
+      } finally {
+        if (active) setLoading(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [token, workspaceId])
+
+  const records: SimulationRecord[] = useMemo(() => {
+    return simulations.map((sim) => ({
+      id: sim.id,
+      name: sim.environment_name,
+      status: sim.status,
+      algorithm: sim.algorithm,
+      createdAt: sim.created_at,
+      completedAt: sim.completed_at,
+      viewHref: `/dashboard/visualization?id=${sim.environment_id}`,
+    }))
+  }, [simulations])
+
+  return (
+    <SimulationsTable
+      simulations={records}
+      loading={loading}
+      emptyTitle="No simulations found"
+      emptyDescription="Completed simulation runs will appear here once they are associated with this workspace."
+    />
+  )
+}

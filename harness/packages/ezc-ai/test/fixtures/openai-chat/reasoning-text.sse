@@ -1,0 +1,12 @@
+data: {"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Noon has the most PV, "},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"so schedule charging then."},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"Charge between 11:00 and 14:00."},"finish_reason":null}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":22,"total_tokens":52}}
+
+data: [DONE]
+

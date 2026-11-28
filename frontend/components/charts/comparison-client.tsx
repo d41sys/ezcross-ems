@@ -1,0 +1,458 @@
+'use client'
+
+import { useEffect, useMemo, useState } from 'react'
+import { useSession } from 'next-auth/react'
+import { AlertTriangle, BarChart3, CheckCircle2, Layers } from 'lucide-react'
+import { DashboardPageShell } from '@/components/layout'
+
+import {
+  ComparisonKpiTable,
+  type ComparisonKpiColumn,
+  type ComparisonKpiRow,
+} from '@/components/charts/comparison-kpi-table'
+import { HourlyDispatchChart } from '@/components/charts/hourly-dispatch-chart'
+import { useComparisonDispatch, useComparisons, useComparisonStatus } from '@/hooks/use-comparison'
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Collapse,
+  CardContent,
+  CardDescription,
+  CardEyebrow,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  Field,
+  FieldLabel,
+  FileUpload,
+  Input,
+  PageHeader,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  SkeletonCard,
+  SkeletonTable,
+  Spinner,
+  Text,
+  type BadgeStatus,
+  type BadgeVariant,
+} from '@/components/ui'
+import {
+  ApiError,
+  createComparison,
+  getBuildings,
+  getEnvironment,
+  getBuildingProfiles,
+  uploadDemandProfile,
+  uploadPvProfile,
+  type Building,
+  type BuildingProfileKind,
+  type BuildingProfileSummary,
+  type ComparisonCreate,
+  type Environment,
+} from '@/lib/api'
+
+const PROFILE_UPLOADS: { kind: BuildingProfileKind; label: string; badge: BadgeVariant }[] = [
+  { kind: 'demand', label: 'Demand profile', badge: 'electric_demand' },
+  { kind: 'pv', label: 'PV profile', badge: 'pv_generation' },
+]
+
+/** Header summary chips, keyed by the API status. */
+const STATUS_SUMMARY: Array<{ key: string; status: BadgeStatus; label: string }> = [
+  { key: 'COMPLETED', status: 'completed', label: 'Completed' },
+  { key: 'RUNNING', status: 'running', label: 'Running' },
+  { key: 'PENDING', status: 'pending', label: 'Pending' },
+  { key: 'FAILED', status: 'failed', label: 'Failed' },
+]
+
+const ALGORITHM_COLUMNS: ComparisonKpiColumn[] = [
+  { id: 'rule_based', label: 'Rule-based' },
+  { id: 'milp', label: 'MILP' },
+  { id: 'mpc', label: 'Rolling MPC' },
+]
+
+const COMPARISON_KPI_ROWS: Array<Omit<ComparisonKpiRow, 'values'>> = [
+  { key: 'import_kwh', label: 'Grid import', unit: 'kWh', better: 'lower' },
+  { key: 'export_kwh', label: 'Grid export', unit: 'kWh', better: 'lower' },
+  { key: 'peak_kw', label: 'Peak demand', unit: 'kW', better: 'lower' },
+  { key: 'self_suff_pct', label: 'Self-sufficiency', unit: '%', better: 'higher' },
+  { key: 'self_cons_pct', label: 'Self-consumption', unit: '%', better: 'higher' },
+]
+
+const DEFAULT_FORM: ComparisonCreate = {
+  year: 2021,
+  pv_factor: 3,
+  bat_capacity_kwh: 200,
+  bat_power_kw: 100,
+  soc_min: 0.2,
+  soc_max: 0.9,
+  soc_initial: 0.5,
+  charge_efficiency: 0.95,
+  discharge_efficiency: 0.95,
+  power_contract_kw: 100,
+  mpc_horizon_hours: 24,
+  mpc_step_hours: 4,
+}
+
+interface ComparisonClientProps {
+  environmentId: number
+}
+
+export function ComparisonClient({ environmentId }: ComparisonClientProps) {
+  const { data: session, status } = useSession()
+  const token = session?.user?.accessToken ?? ''
+
+  const [environment, setEnvironment] = useState<Environment | null>(null)
+  const [buildings, setBuildings] = useState<Building[]>([])
+  const [selectedBuildingId, setSelectedBuildingId] = useState<number | null>(null)
+  const [profiles, setProfiles] = useState<BuildingProfileSummary[]>([])
+  const [form, setForm] = useState<ComparisonCreate>(DEFAULT_FORM)
+  const [selectedComparisonId, setSelectedComparisonId] = useState<number | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [uploadingKind, setUploadingKind] = useState<BuildingProfileKind | null>(null)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+
+  const handleUploadProfile = async (kind: BuildingProfileKind, file: File) => {
+    if (!token || !selectedBuildingId) return
+    setUploadingKind(kind)
+    setUploadError(null)
+    try {
+      await (kind === 'demand' ? uploadDemandProfile : uploadPvProfile)(token, selectedBuildingId, file)
+      setProfiles(await getBuildingProfiles(token, selectedBuildingId))
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : `Failed to upload ${kind} profile`)
+    } finally {
+      setUploadingKind(null)
+    }
+  }
+
+  useEffect(() => {
+    if (status !== 'authenticated' || !token) return
+    const load = async () => {
+      setLoading(true)
+      try {
+        const [nextEnvironment, nextBuildings] = await Promise.all([
+          getEnvironment(token, environmentId),
+          getBuildings(token, environmentId),
+        ])
+        setEnvironment(nextEnvironment)
+        setBuildings(nextBuildings)
+        setSelectedBuildingId((current) => current ?? nextBuildings[0]?.id ?? null)
+        setError(null)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load comparison page')
+      } finally {
+        setLoading(false)
+      }
+    }
+    void load()
+  }, [environmentId, status, token])
+
+  useEffect(() => {
+    if (!selectedBuildingId || !token) return
+    void getBuildingProfiles(token, selectedBuildingId)
+      .then((next) => setProfiles(next))
+      .catch(() => setProfiles([]))
+  }, [selectedBuildingId, token])
+
+  const { comparisons, loading: comparisonsLoading, refetch } = useComparisons(selectedBuildingId, token)
+  const activeComparisonId = selectedComparisonId ?? comparisons[0]?.id ?? null
+  const { comparison } = useComparisonStatus(activeComparisonId, token)
+  const { dispatch, loading: dispatchLoading } = useComparisonDispatch(
+    activeComparisonId,
+    token,
+    comparison?.status === 'COMPLETED',
+  )
+
+  useEffect(() => {
+    if (comparisons[0]?.id && selectedComparisonId === null) {
+      setSelectedComparisonId(comparisons[0].id)
+    }
+  }, [comparisons, selectedComparisonId])
+
+  const canRun = useMemo(
+    () => profiles.some((profile) => profile.kind === 'demand') && profiles.some((profile) => profile.kind === 'pv'),
+    [profiles],
+  )
+
+  const handleRun = async () => {
+    if (!selectedBuildingId) return
+    setSubmitting(true)
+    try {
+      const created = await createComparison(token, selectedBuildingId, form)
+      setSelectedComparisonId(created.id)
+      await refetch()
+      setError(null)
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const detail =
+          typeof err.body === 'object' && err.body && 'detail' in err.body
+            ? String((err.body as Record<string, unknown>).detail)
+            : err.message
+        setError(detail)
+      } else {
+        setError(err instanceof Error ? err.message : 'Failed to create comparison')
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (loading) return <ComparisonClientSkeleton />
+
+  const statusCount = comparisons.reduce<Record<string, number>>((acc, comp) => {
+    acc[comp.status] = (acc[comp.status] ?? 0) + 1
+    return acc
+  }, {})
+
+  const setNumber = (key: keyof ComparisonCreate) => (value: number) =>
+    setForm((current) => ({ ...current, [key]: value }))
+
+  return (
+    <DashboardPageShell className="animate-fade-in">
+      <PageHeader
+        icon={<Layers aria-hidden="true" />}
+        eyebrow="Three-algorithm workflow"
+        title="Algorithm Comparison"
+        description={`${environment?.name ?? 'Environment'} · Rule-based, MILP, and Rolling MPC strategies for measured building profiles`}
+        stats={
+          comparisons.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Text size="sm" tone="soft">
+                <Text as="span" mono tone="default">{comparisons.length}</Text> comparison
+                {comparisons.length !== 1 ? 's' : ''}
+              </Text>
+              {STATUS_SUMMARY.map(({ key, status, label }) =>
+                statusCount[key] ? (
+                  <Badge key={key} status={status} size="sm">
+                    <Text as="span" mono>{statusCount[key]}</Text> {label}
+                  </Badge>
+                ) : null,
+              )}
+            </div>
+          ) : null
+        }
+      />
+
+      {/* ── Run form + Profile upload ── */}
+      <section className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+        <Card as="section">
+          <CardHeader
+            action={comparisonsLoading ? <Spinner size="sm" aria-label="Loading comparisons" /> : null}
+          >
+            <CardEyebrow>Configuration</CardEyebrow>
+            <CardTitle>Run new comparison</CardTitle>
+            <CardDescription>
+              Pick a building, confirm its uploaded profiles, and launch the three-algorithm run.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <div className="grid gap-4 md:grid-cols-2">
+              <Field className="gap-1.5">
+                <FieldLabel htmlFor="comparison-building">Building</FieldLabel>
+                <Select
+                  value={String(selectedBuildingId ?? '')}
+                  onValueChange={(value) => setSelectedBuildingId(Number(value))}
+                >
+                  <SelectTrigger id="comparison-building" aria-label="Building">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {buildings.map((building) => (
+                      <SelectItem key={building.id} value={String(building.id)}>
+                        {building.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Input label="Year" type="number" stepper value={form.year} onValueChange={setNumber('year')} />
+              <Input
+                label="Battery capacity"
+                type="number"
+                stepper
+                step={10}
+                unit="kWh"
+                value={form.bat_capacity_kwh}
+                onValueChange={setNumber('bat_capacity_kwh')}
+              />
+              <Input
+                label="Battery power"
+                type="number"
+                stepper
+                step={10}
+                unit="kW"
+                value={form.bat_power_kw}
+                onValueChange={setNumber('bat_power_kw')}
+              />
+              <Input
+                label="PV factor"
+                type="number"
+                stepper
+                step={0.1}
+                unit="×"
+                value={form.pv_factor}
+                onValueChange={setNumber('pv_factor')}
+              />
+              <Input
+                label="Contract power"
+                type="number"
+                stepper
+                step={10}
+                unit="kW"
+                value={form.power_contract_kw}
+                onValueChange={setNumber('power_contract_kw')}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Alert
+                variant={canRun ? 'success' : 'warning'}
+                size="compact"
+                className="min-w-0 flex-1"
+                icon={canRun ? <CheckCircle2 aria-hidden="true" /> : <AlertTriangle aria-hidden="true" />}
+                description={canRun ? 'Demand + PV profiles ready' : 'Upload both demand and PV profiles first'}
+              />
+              <Button type="button" onClick={() => void handleRun()} disabled={!canRun} loading={submitting}>
+                Run Comparison
+              </Button>
+            </div>
+
+            {comparison && (
+              <div className="flex flex-col gap-1.5 border-t border-(--border-subtle) pt-4">
+                <div className="flex items-center gap-2">
+                  <Text variant="eyebrow" tone="muted">Status</Text>
+                  <Badge status={comparison.status} size="sm" />
+                </div>
+                {comparison.error_message && (
+                  <Text size="sm" tone="danger">{comparison.error_message}</Text>
+                )}
+              </div>
+            )}
+
+            {error && <Alert variant="danger" description={error} />}
+          </CardContent>
+        </Card>
+
+        <Collapse open={Boolean(selectedBuildingId)} innerClassName="flex flex-col">
+          <Card as="section" className="flex-1">
+            <CardHeader>
+              <CardEyebrow>Building profiles</CardEyebrow>
+              <CardTitle>Data Profiles</CardTitle>
+              <CardDescription>Upload measured full-year hourly demand and PV CSVs for this building.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              {PROFILE_UPLOADS.map(({ kind, label, badge }) => {
+                const profile = profiles.find((item) => item.kind === kind)
+                return (
+                  <div
+                    key={kind}
+                    className="flex items-center justify-between gap-4 border-t border-(--border-subtle) pt-3 first:border-t-0 first:pt-0"
+                  >
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <Text size="sm" weight="semibold" className="whitespace-nowrap">{label}</Text>
+                      {profile ? (
+                        <Badge variant={badge} size="sm" mono className="w-fit">
+                          {profile.year} · {profile.row_count}h
+                        </Badge>
+                      ) : (
+                        <Text size="xs" tone="muted">Not uploaded</Text>
+                      )}
+                    </div>
+                    <FileUpload
+                      inputLabel={`${label} CSV`}
+                      accept=".csv,text/csv"
+                      disabled={uploadingKind !== null}
+                      onSelect={(file) => void handleUploadProfile(kind, file)}
+                      buttonSize="sm"
+                      icon={uploadingKind === kind ? <Spinner variant="ring" size="xs" /> : undefined}
+                    >
+                      {profile ? 'Replace' : 'Upload'}
+                    </FileUpload>
+                  </div>
+                )
+              })}
+              {uploadError ? <Alert variant="danger" description={uploadError} /> : null}
+            </CardContent>
+          </Card>
+        </Collapse>
+      </section>
+
+      {/* ── Results section ── */}
+      {comparisons.length > 0 && (
+        <section className="flex flex-col gap-4" aria-labelledby="comparison-results-heading">
+          <div className="flex flex-wrap items-center gap-3">
+            <Text as="h2" id="comparison-results-heading" variant="eyebrow" tone="muted" className="mr-auto">
+              Results
+            </Text>
+            <Select
+              value={String(activeComparisonId ?? '')}
+              onValueChange={(value) => setSelectedComparisonId(Number(value))}
+            >
+              <SelectTrigger aria-label="Comparison" className="h-9 w-fit min-w-56">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {comparisons.map((item) => (
+                  <SelectItem key={item.id} value={String(item.id)}>
+                    Comparison #{item.id} · {item.status}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <ComparisonKpiTable
+            columns={ALGORITHM_COLUMNS}
+            rows={COMPARISON_KPI_ROWS.map((row) => ({
+              ...row,
+              values: [comparison?.rule_based_kpis, comparison?.milp_kpis, comparison?.mpc_kpis].map(
+                (kpis) => kpis?.[row.key] ?? null,
+              ),
+            }))}
+          />
+
+          {dispatch && comparison?.status === 'COMPLETED' ? (
+            <HourlyDispatchChart
+              dispatch={dispatch}
+              // Limits and capacity of the run being shown, not the (possibly edited) form.
+              batteryCapacityKwh={comparison.bat_capacity_kwh}
+              socMinPct={comparison.soc_min * 100}
+              socMaxPct={comparison.soc_max * 100}
+            />
+          ) : (
+            <EmptyState
+              variant="dashed"
+              size="compact"
+              icon={dispatchLoading ? <Spinner size="md" /> : <BarChart3 aria-hidden="true" />}
+              title={dispatchLoading ? 'Loading hourly dispatch charts…' : 'No hourly dispatch yet'}
+              description={
+                dispatchLoading ? undefined : 'Run or select a completed comparison to see the hourly dispatch charts.'
+              }
+            />
+          )}
+        </section>
+      )}
+    </DashboardPageShell>
+  )
+}
+
+/** Page skeleton shared by the client and the route's `loading.tsx`. */
+export function ComparisonClientSkeleton() {
+  return (
+    <DashboardPageShell role="status" aria-label="Loading comparison workspace">
+      <PageHeader loading />
+      <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+        <SkeletonCard media={false} className="h-96" />
+        <SkeletonCard media={false} className="h-96" />
+      </div>
+      <SkeletonTable rows={5} columns={4} />
+    </DashboardPageShell>
+  )
+}

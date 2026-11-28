@@ -1,0 +1,84 @@
+from fastapi import APIRouter
+
+from app.api.v1.endpoints.activity import router as activity_router
+from app.api.v1.endpoints.agent import router as agent_router
+from app.api.v1.endpoints.agent_sessions import router as agent_sessions_router
+from app.api.v1.endpoints.algorithm_comparison import (
+    router as algorithm_comparison_router,
+)
+from app.api.v1.endpoints.algorithm_ranking import router as algorithm_ranking_router
+from app.api.v1.endpoints.assets import router as assets_router
+from app.api.v1.endpoints.auth import router as auth_router
+from app.api.v1.endpoints.benchmark_report import router as benchmark_report_router
+from app.api.v1.endpoints.building_profiles import router as building_profiles_router
+from app.api.v1.endpoints.buildings import router as buildings_router
+from app.api.v1.endpoints.comparisons import router as comparisons_router
+from app.api.v1.endpoints.compliance import router as compliance_router
+from app.api.v1.endpoints.confidence_intervals import (
+    router as confidence_intervals_router,
+)
+from app.api.v1.endpoints.config import router as config_router
+from app.api.v1.endpoints.csv_upload import router as csv_upload_router
+from app.api.v1.endpoints.datasets import router as datasets_router
+from app.api.v1.endpoints.engines import router as engines_router
+from app.api.v1.endpoints.environments import router as environments_router
+from app.api.v1.endpoints.experiment_explanations import (
+    router as experiment_explanations_router,
+)
+from app.api.v1.endpoints.experiments import router as experiments_router
+from app.api.v1.endpoints.explanations import router as explanations_router
+from app.api.v1.endpoints.forecast_tasks import router as forecast_tasks_router
+from app.api.v1.endpoints.import_export import router as import_export_router
+from app.api.v1.endpoints.lecs import router as lecs_router
+from app.api.v1.endpoints.library import router as library_router
+from app.api.v1.endpoints.models import router as models_router
+from app.api.v1.endpoints.notifications import router as notifications_router
+from app.api.v1.endpoints.pareto import router as pareto_router
+from app.api.v1.endpoints.regulation import router as regulation_router
+from app.api.v1.endpoints.rule_extraction import router as rule_extraction_router
+from app.api.v1.endpoints.scenarios import router as scenarios_router
+from app.api.v1.endpoints.schedules import router as schedules_router
+from app.api.v1.endpoints.simulations import router as simulations_router
+from app.api.v1.endpoints.sizing import router as sizing_router
+from app.api.v1.endpoints.strategies import router as strategies_router
+from app.api.v1.endpoints.tasks import router as tasks_router
+from app.api.v1.endpoints.workspaces import router as workspaces_router
+
+api_router = APIRouter()
+api_router.include_router(agent_router)
+api_router.include_router(agent_sessions_router)
+api_router.include_router(experiment_explanations_router)
+api_router.include_router(auth_router)
+api_router.include_router(config_router)
+api_router.include_router(environments_router)
+api_router.include_router(buildings_router)
+api_router.include_router(building_profiles_router)
+api_router.include_router(lecs_router)
+api_router.include_router(assets_router)
+api_router.include_router(sizing_router)
+api_router.include_router(comparisons_router)
+api_router.include_router(algorithm_comparison_router)
+api_router.include_router(scenarios_router)
+api_router.include_router(strategies_router)
+api_router.include_router(simulations_router)
+api_router.include_router(explanations_router)
+api_router.include_router(confidence_intervals_router)
+api_router.include_router(pareto_router)
+api_router.include_router(algorithm_ranking_router)
+api_router.include_router(benchmark_report_router)
+api_router.include_router(tasks_router)
+api_router.include_router(import_export_router)
+api_router.include_router(csv_upload_router)
+api_router.include_router(workspaces_router)
+api_router.include_router(library_router)
+api_router.include_router(engines_router)
+api_router.include_router(experiments_router)
+api_router.include_router(compliance_router)
+api_router.include_router(rule_extraction_router)
+api_router.include_router(datasets_router)
+api_router.include_router(models_router)
+api_router.include_router(schedules_router)
+api_router.include_router(notifications_router)
+api_router.include_router(forecast_tasks_router)
+api_router.include_router(activity_router)
+api_router.include_router(regulation_router)

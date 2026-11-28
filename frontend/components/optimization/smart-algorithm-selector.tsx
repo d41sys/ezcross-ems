@@ -1,0 +1,167 @@
+'use client'
+
+import { useState } from 'react'
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Collapse,
+  CardHeader,
+  CardTitle,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Text,
+} from '@/components/ui'
+import { Lightbulb, ChevronDown, ChevronUp, Zap } from 'lucide-react'
+
+interface AlgorithmRecommendation {
+  algorithm: string
+  confidence: number
+  rationale: string
+  simulation_id?: number
+}
+
+interface SmartAlgorithmSelectorProps {
+  simulationId: number
+  onSelect: (algorithm: string) => void
+  selectedAlgorithm?: string
+}
+
+const ALGORITHM_DESCRIPTIONS: Record<string, string> = {
+  milp: 'MILP (Optimal)',
+  sac: 'SAC (Deep RL)',
+  ppo: 'PPO (Deep RL)',
+  rule_based: 'Greedy Rule-based',
+  qmix: 'QMIX (Multi-Agent)',
+}
+
+/** No per-algorithm color overrides; the Badge variant provides the tint. */
+
+export function SmartAlgorithmSelector({
+  simulationId,
+  onSelect,
+  selectedAlgorithm,
+}: SmartAlgorithmSelectorProps) {
+  const [recommendation, setRecommendation] =
+    useState<AlgorithmRecommendation | null>(null)
+  const [showDetails, setShowDetails] = useState(false)
+  const [loading, setLoading] = useState(false)
+
+  const fetchRecommendation = async () => {
+    setLoading(true)
+    try {
+      const response = await fetch(
+        `/api/v1/simulations/${simulationId}/recommendation?optimization_goal=balanced`
+      )
+      if (response.ok) {
+        const data = await response.json()
+        setRecommendation(data)
+      }
+    } catch (error) {
+      console.error('Failed to fetch recommendation:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <Card className="mb-4">
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-sm">
+          <Lightbulb className="h-4 w-4 text-(--warning-solid)" aria-hidden="true" />
+          Algorithm Recommendation
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {!recommendation && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={fetchRecommendation}
+            loading={loading}
+          >
+            {!loading && <Zap className="h-4 w-4" data-icon="inline-start" aria-hidden="true" />}
+            {loading ? 'Analyzing…' : 'Get Smart Recommendation'}
+          </Button>
+        )}
+
+        {recommendation && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Text as="span" variant="eyebrow" tone="muted">Recommended</Text>
+                <Badge variant="brand">
+                  {ALGORITHM_DESCRIPTIONS[recommendation.algorithm] ||
+                    recommendation.algorithm}
+                </Badge>
+              </div>
+              <Text as="span" size="sm" tone="soft">
+                Confidence: <Text as="span" mono className="text-numeric">{(recommendation.confidence * 100).toFixed(0)}%</Text>
+              </Text>
+            </div>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              className="gap-1 text-(--text-soft) hover:text-(--text-default)"
+              onClick={() => setShowDetails(!showDetails)}
+              aria-expanded={showDetails}
+              aria-controls="recommendation-rationale"
+            >
+              {showDetails ? (
+                <ChevronUp className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+              )}
+              {showDetails ? 'Hide' : 'Show'} rationale
+            </Button>
+
+            <Collapse open={showDetails} className="mb-0" innerClassName="pb-3">
+              <Text size="sm" tone="soft" id="recommendation-rationale">
+                {recommendation.rationale}
+              </Text>
+            </Collapse>
+
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                onClick={() => onSelect(recommendation.algorithm)}
+                className="flex-1"
+              >
+                Use Recommended
+              </Button>
+              <Select
+                value={selectedAlgorithm || ''}
+                onValueChange={onSelect}
+              >
+                <SelectTrigger aria-label="Choose algorithm" className="flex-1">
+                  <SelectValue placeholder="Choose algorithm..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(ALGORITHM_DESCRIPTIONS).map(
+                    ([key, label]) => (
+                      <SelectItem key={key} value={key}>
+                        {label}
+                      </SelectItem>
+                    )
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        )}
+
+        {!recommendation && (
+          <Text size="sm" tone="soft" className="mt-2">
+            Get an AI-powered recommendation based on your scenario
+            characteristics.
+          </Text>
+        )}
+      </CardContent>
+    </Card>
+  )
+}

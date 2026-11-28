@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DigiRES Architecture</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --color-paper:       #f5f5f5;
+      --color-paper-2:     #ececec;
+      --color-ink:         #2d3142;
+      --color-muted:       #4f5d75;
+      --color-soft:        #7a8399;
+      --color-rule:        rgba(45,49,66,0.12);
+      --color-rule-solid:  rgba(79,93,117,0.25);
+      --color-accent:      #eb6c36;
+      --color-accent-tint: rgba(235,108,54,0.08);
+      --color-link:        #2e5aa8;
+      --font-sans:   'Geist', system-ui, sans-serif;
+      --font-serif:  'Instrument Serif', 'Noto Serif KR', 'Times New Roman', serif;
+      --font-mono:   'Geist Mono', ui-monospace, Menlo, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      min-height: 100vh;
+      padding: 3rem 2rem;
+      color: var(--color-ink);
+    }
+
+    .container { max-width: 1200px; margin: 0 auto; }
+
+    .header { margin-bottom: 2.5rem; }
+
+    .header-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.75rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.75rem, 3vw + 1rem, 2.5rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      color: var(--color-ink);
+      margin-bottom: 0.5rem;
+    }
+
+    .subtitle {
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 52ch;
+    }
+
+    .diagram-container {
+      background: transparent;
+      border: none;
+      padding: 0;
+      overflow-x: auto;
+    }
+
+    svg { width: 100%; min-width: 900px; display: block; }
+
+    .cards {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr 0.9fr;
+      gap: 1rem;
+      margin-top: 1.5rem;
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 6px;
+      border: 1px solid var(--color-rule);
+      padding: 1.25rem;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-bottom: 0.875rem;
+      padding-bottom: 0.875rem;
+      border-bottom: 1px solid rgba(45,49,66,0.08);
+    }
+
+    .card-dot {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .card-dot.ink    { background: var(--color-ink); }
+    .card-dot.muted  { background: var(--color-muted); }
+    .card-dot.coral  { background: var(--color-accent); }
+    .card-dot.link   { background: var(--color-link); }
+    .card-dot.soft   { background: var(--color-soft); }
+
+    .card h3 {
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--color-ink);
+      letter-spacing: -0.005em;
+    }
+
+    .card ul {
+      list-style: none;
+      color: var(--color-muted);
+      font-size: 0.8125rem;
+      line-height: 1.55;
+    }
+
+    .card li {
+      margin-bottom: 0.3rem;
+      padding-left: 0.875rem;
+      position: relative;
+    }
+
+    .card li::before {
+      content: '—';
+      position: absolute;
+      left: 0;
+      color: rgba(45,49,66,0.25);
+      font-size: 0.75rem;
+    }
+
+    .card li strong { color: var(--color-ink); font-weight: 600; }
+
+    .card code {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      background: rgba(45,49,66,0.05);
+      padding: 0.1em 0.3em;
+      border-radius: 3px;
+    }
+
+    .footer {
+      margin-top: 2rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid rgba(45,49,66,0.10);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      color: var(--color-soft);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <div class="header">
+      <p class="header-eyebrow">Architecture · Onboarding · 2026-08-30</p>
+      <h1>DigiRES Platform</h1>
+      <p class="subtitle">Energy-management platform: a Next.js frontend talks to a FastAPI backend that orchestrates the ezcross-engine optimizer, pure calculation modules, and async Celery jobs over PostgreSQL and Redis, with weather and email as external services.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1152 788" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="digires-onboarding-title digires-onboarding-desc">
+        <title id="digires-onboarding-title">DigiRES architecture overview</title>
+        <desc id="digires-onboarding-desc">Architecture diagram of the DigiRES energy-management platform: a browser client reaches a Next.js frontend, which calls a FastAPI backend inside three trust zones; the backend drives the ezcross-engine optimizer, pure calculation modules, and Celery workers over PostgreSQL and Redis, and calls out to weather and SMTP services.</desc>
+        <defs>
+
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/>
+          </marker>
+
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+          </marker>
+
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- ZONES (trust boundaries — painted first) -->
+
+        <!-- PUBLIC -->
+        <rect x="16" y="16" width="880" height="152" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="36" y="20" width="180" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="126" y="30" fill="rgba(45,49,66,0.40)" font-size="7"
+              font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">PUBLIC · UNTRUSTED</text>
+
+        <!-- APPLICATION -->
+        <rect x="16" y="200" width="880" height="324" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="36" y="204" width="224" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="148" y="214" fill="rgba(45,49,66,0.40)" font-size="7"
+              font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">APPLICATION · AUTHENTICATED API</text>
+
+        <!-- DATA -->
+        <rect x="16" y="556" width="880" height="152" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="200" y="560" width="152" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="276" y="570" fill="rgba(45,49,66,0.40)" font-size="7"
+              font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">DATA · PRIVATE NETWORK</text>
+
+        <!-- ARROWS (before boxes) -->
+
+        <!-- P1 Browser → Next.js (coral) -->
+        <line x1="148" y1="108" x2="300" y2="108" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <rect x="188" y="84" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="224" y="93" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">HTTPS · SSR</text>
+
+        <!-- P2 Next.js → FastAPI top edge (coral) -->
+        <path d="M 420 108 H 630 Q 638 108 638 116 V 232"
+              fill="none" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <rect x="489" y="84" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="525" y="93" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">REST + JWT</text>
+
+        <!-- P3 FastAPI → Engine (coral) -->
+        <line x1="696" y1="276" x2="748" y2="276" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <rect x="698" y="252" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="722" y="261" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">IMPORT</text>
+
+        <!-- P4 FastAPI → Calculations (coral) -->
+        <path d="M 676 320 V 344 Q 676 352 684 352 H 780 Q 788 352 788 360 V 384"
+              fill="none" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <rect x="690" y="328" width="84" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="732" y="337" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">DICT IN / OUT</text>
+
+        <!-- Engine → Calculations (dashed, KPI inputs) -->
+        <line x1="808" y1="320" x2="808" y2="384" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="816" y="344" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="820" y="353" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.06em">KPI INPUTS</text>
+
+        <!-- FastAPI → Celery (enqueue) -->
+        <path d="M 580 296 H 548 Q 540 296 540 304 V 376 Q 540 384 532 384 H 520"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="478" y="328" width="54" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="528" y="337" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">ENQUEUE</text>
+
+        <!-- Celery → Calculations (dashed, hops over SQL line) -->
+        <path d="M 520 412 H 616 a 8,8 0 0,1 16,0 H 728"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="528" y="424" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="560" y="433" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">EXECUTE</text>
+
+        <!-- FastAPI → PostgreSQL (SQL) -->
+        <line x1="624" y1="320" x2="624" y2="576" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="584" y="442" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="612" y="451" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">SQL</text>
+
+        <!-- FastAPI → Redis (cache, dashed) -->
+        <path d="M 580 256 H 172 Q 164 256 164 264 V 576"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="316" y="244" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="344" y="253" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CACHE</text>
+
+        <!-- Celery → Redis (broker, dashed) -->
+        <path d="M 446 440 V 596 Q 446 604 438 604 H 216"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="374" y="468" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="426" y="477" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">BROKER</text>
+
+        <!-- EXT Weather: FastAPI → Weather (right corridor) -->
+        <path d="M 696 244 H 708 Q 716 244 716 236 V 220 Q 716 212 724 212 H 940 Q 948 212 948 220 V 248 Q 948 256 956 256"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="856" y="222" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="892" y="231" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">HTTP</text>
+
+        <path d="M 668 232 V 196 Q 668 188 676 188 H 1100 Q 1108 188 1108 196 V 440 Q 1108 448 1100 448 H 1072"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="1088" y="308" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1100" y="317" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">SEND MAIL</text>
+
+        <!-- PUBLIC ZONE -->
+
+        <!-- Browser (User) -->
+        <rect x="48" y="80" width="100" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="80" width="100" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <rect x="56" y="86" width="24" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.4)" stroke-width="0.8"/>
+        <text x="68" y="95" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">USER</text>
+        <text x="98" y="110" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Browser</text>
+        <text x="98" y="125" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Planner / Analyst</text>
+
+        <!-- Next.js Frontend -->
+        <rect x="300" y="80" width="120" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="300" y="80" width="120" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="308" y="86" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="322" y="95" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SSR</text>
+        <text x="360" y="110" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Next.js 14</text>
+        <text x="360" y="125" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">App Router :3000</text>
+        <!-- APPLICATION ZONE -->
+
+        <!-- FastAPI Backend (focal) -->
+        <rect x="580" y="232" width="116" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="580" y="232" width="116" height="88" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+        <rect x="588" y="238" width="28" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.40)" stroke-width="0.8"/>
+        <text x="602" y="247" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="638" y="266" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FastAPI</text>
+        <text x="638" y="282" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">:8000 · v1 routes</text>
+        <text x="638" y="296" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">JWT · Pydantic v2</text>
+
+        <!-- ezcross-engine -->
+        <rect x="748" y="232" width="120" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="748" y="232" width="120" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="756" y="238" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="782" y="247" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ENGINE</text>
+        <text x="808" y="266" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">ezcross-engine</text>
+        <text x="808" y="282" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">day-ahead optimizer</text>
+        <text x="808" y="296" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">CityLearn datasets</text>
+
+        <!-- Calculation Modules -->
+        <rect x="728" y="384" width="140" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="728" y="384" width="140" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="736" y="390" width="56" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="764" y="399" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CALC</text>
+        <text x="798" y="418" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Calculation Modules</text>
+        <text x="798" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">demand · KPI · troef</text>
+        <text x="798" y="448" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">pure · dict in / out</text>
+
+        <!-- Celery Workers -->
+        <rect x="420" y="384" width="100" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="420" y="384" width="100" height="56" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="428" y="390" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.20)" stroke-width="0.8"/>
+        <text x="442" y="399" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">JOBS</text>
+        <text x="470" y="414" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Celery</text>
+        <text x="470" y="429" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">11 async tasks</text>
+
+        <!-- DATA ZONE -->
+
+        <!-- PostgreSQL (focal 2: primary store) -->
+        <rect x="564" y="576" width="120" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="564" y="576" width="120" height="56" rx="6" fill="rgba(235,108,54,0.05)" stroke="rgba(235,108,54,0.60)" stroke-width="1"/>
+        <rect x="572" y="582" width="22" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+        <text x="583" y="591" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="624" y="606" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">PostgreSQL 16</text>
+        <text x="624" y="621" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SQLAlchemy 2.0 async</text>
+
+        <!-- Redis -->
+        <rect x="104" y="576" width="112" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="104" y="576" width="112" height="56" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="112" y="582" width="26" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="125" y="591" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CACHE</text>
+        <text x="160" y="606" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Redis</text>
+        <text x="160" y="621" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">cache + broker</text>
+
+        <!-- EXTERNAL COLUMN (right of zones) -->
+
+        <!-- Weather -->
+        <rect x="956" y="212" width="120" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="956" y="212" width="120" height="88" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="964" y="218" width="44" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="986" y="227" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FEED</text>
+        <text x="1016" y="246" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Weather</text>
+        <text x="1016" y="262" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">meteorological</text>
+        <text x="1016" y="276" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">demand + PV input</text>
+
+        <!-- SMTP Email -->
+        <rect x="960" y="404" width="112" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="960" y="404" width="112" height="88" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="968" y="410" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="984" y="419" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SMTP</text>
+        <text x="1016" y="438" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Email</text>
+        <text x="1016" y="454" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">notifications</text>
+        <text x="1016" y="468" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">alerts · digests</text>
+
+        <!-- LEGEND -->
+        <line x1="48" y1="716" x2="1104" y2="716" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="736" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">LEGEND</text>
+
+        <rect x="128" y="726" width="14" height="10" rx="2" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+        <text x="150" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Focal component</text>
+
+        <rect x="272" y="726" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="294" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Backend / module</text>
+
+        <rect x="440" y="726" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="462" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Store / state</text>
+
+        <rect x="580" y="726" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <text x="602" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">External / user</text>
+
+        <rect x="732" y="726" width="14" height="10" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="754" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Async / optional</text>
+
+        <line x1="908" y1="731" x2="922" y2="731" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <text x="930" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Primary path</text>
+
+        <line x1="1024" y1="731" x2="1038" y2="731" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="1046" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">External call</text>
+
+      </svg>
+    </div>
+      <div class="cards">
+        <div class="card">
+          <div class="card-header"><span class="card-dot coral"></span><h3>Primary Path</h3></div>
+          <ul>
+            <li><strong>Browser → Next.js</strong> — SSR pages and planner UI</li>
+            <li><strong>Next.js → FastAPI</strong> — calls go through <code>lib/api.ts</code> with JWT handling</li>
+            <li><strong>FastAPI → engine + calculations</strong> — registry-driven optimization and pure dict-in/dict-out modules</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot link"></span><h3>External Dependencies</h3></div>
+          <ul>
+            <li><strong>Weather feeds</strong> — HTTP meteorological inputs for demand and PV forecasting</li>
+            <li><strong>SMTP</strong> — notifications, alerts, and digests through <code>email_service.py</code></li>
+            <li><strong>CityLearn datasets</strong> — simulation data under <code>packages/metalearn/</code></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot muted"></span><h3>Trust Boundaries</h3></div>
+          <ul>
+            <li><strong>Public</strong> — browser and rendered frontend</li>
+            <li><strong>Application</strong> — authenticated FastAPI routes, Pydantic v2 validation, services-only business logic</li>
+            <li><strong>Data</strong> — PostgreSQL and Redis are backend-only stores</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot ink"></span><h3>Async Workers</h3></div>
+          <ul>
+            <li>Celery hosts 11 task modules for experiments, simulations, schedules, forecasts, explanations, and agents.</li>
+            <li>Redis provides the broker and cache surface.</li>
+            <li>Long optimization runs stay off the HTTP request path.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot coral"></span><h3>ezcross-engine</h3></div>
+          <ul>
+            <li>Versioned Python package under <code>packages/ezcross-engine/</code>.</li>
+            <li>Current algorithm surface includes day-ahead aggregation and AI dispatch.</li>
+            <li>The registry exposes engines and algorithms to the backend and UI.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot muted"></span><h3>Repository Map</h3></div>
+          <ul>
+            <li><code>frontend/</code> — Next.js 14 App Router and shadcn UI</li>
+            <li><code>backend/app/api/v1/endpoints/</code> — route modules</li>
+            <li><code>backend/app/services/calculations/</code> — pure energy and cost functions</li>
+            <li><code>packages/ezcross-engine/</code> — optimizer package and tests</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer">
+        <span>DigiRES · Architecture Overview · Onboarding</span>
+        <span>2026-08-30</span>
+      </div>
+
+  </div>
+</body>
+</html>

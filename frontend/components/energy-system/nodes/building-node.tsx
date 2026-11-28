@@ -1,0 +1,169 @@
+'use client'
+
+import { memo } from 'react'
+import { Building2 } from 'lucide-react'
+import { Handle, Position, useStore, type NodeProps } from '@xyflow/react'
+import { Text } from '@/components/ui'
+import { cn } from '@/lib/utils'
+import type { EnergyNodeData } from '../types'
+
+/** Asset chip tints — node colour tokens mixed onto the building tile. */
+const CHIP_COLORS: Record<string, { background: string; color: string }> = {
+  PV:     { background: 'color-mix(in srgb, var(--node-pv) 22%, var(--surface-bg))', color: 'var(--warning-foreground)' },
+  BESS:   { background: 'color-mix(in srgb, var(--node-bess) 18%, var(--surface-bg))', color: 'var(--info-foreground)' },
+  HP:     { background: 'color-mix(in srgb, var(--node-heat-pump) 16%, var(--surface-bg))', color: 'var(--danger-foreground)' },
+  Boiler: { background: 'color-mix(in srgb, var(--node-boiler) 18%, var(--surface-bg))', color: 'var(--danger-foreground)' },
+  EV:     { background: 'color-mix(in srgb, var(--status-violet) 18%, var(--surface-bg))', color: 'var(--text-default)' },
+}
+
+function chipStyle(badge: string): { background: string; color: string } {
+  return CHIP_COLORS[badge] ?? { background: 'color-mix(in srgb, var(--surface-bg) 25%, transparent)', color: 'var(--interactive-primary-text)' }
+}
+
+export const BuildingNode = memo(function BuildingNode({ data, selected, dragging }: NodeProps) {
+  const d = data as unknown as EnergyNodeData
+
+  // React Flow scales the whole viewport via CSS transform on zoom, so anything
+  // inside a node shrinks/grows with it. Counter-scale the hover panel by the
+  // inverse zoom so it keeps a constant on-screen size at any zoom level.
+  const zoom = useStore((s) => s.transform[2])
+  const inverseZoom = zoom > 0 ? 1 / zoom : 1
+
+  // LEC highlight color from node data
+  const lecHighlightColor = d.lecHighlightColor as string | undefined
+
+  const borderStyle = selected
+    ? '2px solid var(--interactive-primary-bg)'
+    : lecHighlightColor
+    ? `2px solid ${lecHighlightColor}`
+    : '2px solid transparent'
+
+  // Selection / LEC highlight halos only — canvas glyphs carry no drop shadow.
+  const shadow = selected
+    ? '0 0 0 3px color-mix(in srgb, var(--interactive-primary-bg) 20%, transparent)'
+    : lecHighlightColor
+    ? `0 0 0 4px color-mix(in srgb, ${lecHighlightColor} 25%, transparent)`
+    : undefined
+
+  return (
+    <div className={cn('relative flex flex-col items-center', !dragging && 'group')} style={{ width: 80 }}>
+      {/* Hover panel — hidden while dragging via group removal. Counter-scaled by
+          inverse zoom so its on-screen size stays constant as the canvas zooms. */}
+      <div
+        className="pointer-events-none absolute z-50 w-48 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+        style={{
+          bottom: 'calc(100% + 6px)',
+          left: '50%',
+          transform: `translateX(-50%) scale(${inverseZoom})`,
+          transformOrigin: 'bottom center',
+        }}
+        aria-hidden="true"
+      >
+        {/* Floating hover card — flat surface, hairline border, token overlay shadow. */}
+        <div className="rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3 shadow-float">
+          <Text size="sm" weight="semibold" truncate>{d.label}</Text>
+          {d.buildingType && (
+            <Text size="sm" tone="muted" className="mt-0.5">{d.buildingType}</Text>
+          )}
+          <div className="my-2 border-t border-(--border-subtle)" />
+          <div className="space-y-1">
+            {d.elec_demand_kw != null && (
+              <div className="flex justify-between">
+                <Text size="sm" tone="muted">Elec demand</Text>
+                <Text size="sm" weight="medium" mono tone="success">{d.elec_demand_kw.toFixed(1)} kW</Text>
+              </div>
+            )}
+            {d.heat_demand_kw != null && d.heat_demand_kw > 0 && (
+              <div className="flex justify-between">
+                <Text size="sm" tone="muted">Heat demand</Text>
+                <Text size="sm" weight="medium" mono tone="danger">{d.heat_demand_kw.toFixed(1)} kW</Text>
+              </div>
+            )}
+            {d.floorAreaM2 != null && (
+              <div className="flex justify-between">
+                <Text size="sm" tone="muted">Floor area</Text>
+                <Text size="sm" weight="medium" mono tone="soft">{d.floorAreaM2.toLocaleString()} m²</Text>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <Text size="sm" tone="muted">Status</Text>
+              <Text size="sm" weight="medium" className={d.connectedToNetwork ? 'text-(--success-foreground)' : 'text-(--warning-foreground)'}>
+                {d.connectedToNetwork ? 'Connected' : 'Off-grid'}
+              </Text>
+            </div>
+          </div>
+          {d.assetRows && d.assetRows.length > 0 && (
+            <>
+              <div className="my-2 border-t border-(--border-subtle)" />
+              <div className="space-y-1">
+                {d.assetRows.map((row) => (
+                  <div key={`${row.label}-${row.value}`} className="flex justify-between">
+                    <Text size="sm" tone="muted">{row.label}</Text>
+                    <Text size="sm" weight="medium" mono tone="soft">{row.value}</Text>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      {/* Building node glyph — indigo tile, halo ring on selection / LEC highlight */}
+      <div
+        style={{ border: borderStyle, boxShadow: shadow }}
+        className={cn(
+          'flex w-16 flex-col items-center gap-1 rounded-xl bg-(--status-indigo) pt-2 transition-[border-color,box-shadow] duration-150 group-hover:ring-1 group-hover:ring-(--border-strong)',
+          d.assetBadges && d.assetBadges.length > 0 ? 'pb-1.5' : 'pb-2',
+        )}
+        aria-label={`Building: ${d.label}`}
+        aria-describedby={`building-tooltip-${d.buildingId}`}
+      >
+        <Building2 size={28} className="text-(--interactive-primary-text)" strokeWidth={1.5} />
+
+        {/* Asset chips — inside the block */}
+        {d.assetBadges && d.assetBadges.length > 0 && (
+          <div className="flex w-full flex-col items-center gap-0.5 px-1.5">
+            {d.assetBadges.map((badge) => (
+              <Text
+                as="div"
+                key={badge}
+                className="text-eyebrow-sm flex h-3.5 w-full items-center justify-center rounded-xs"
+                style={chipStyle(badge)}
+              >
+                {badge}
+              </Text>
+            ))}
+          </div>
+        )}
+      </div>
+      {/* Label */}
+      <Text as="span" size="sm" weight="medium" tone="soft" truncate align="center" className="mt-1.5 w-20 leading-none">
+        {d.label}
+      </Text>
+      {/* Handles */}
+      <Handle
+        type="target"
+        position={Position.Top}
+        id="top"
+        style={{ width: 6, height: 6, background: 'transparent', border: 'none', top: 0, left: '50%', transform: 'translateX(-50%)', opacity: 0 }}
+      />
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        id="bottom"
+        style={{ width: 6, height: 6, background: 'transparent', border: 'none', bottom: 0, left: '50%', transform: 'translateX(-50%)', opacity: 0 }}
+      />
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="left"
+        style={{ width: 6, height: 6, background: 'transparent', border: 'none', left: 0, top: '50%', transform: 'translateY(-50%)', opacity: 0 }}
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="right"
+        style={{ width: 6, height: 6, background: 'transparent', border: 'none', right: 0, top: '50%', transform: 'translateY(-50%)', opacity: 0 }}
+      />
+    </div>
+  );
+})

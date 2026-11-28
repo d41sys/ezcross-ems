@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Platform services</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #1f2328;
+      --color-muted:   #59636e;
+      --color-accent:  #0969da;
+      --font-sans:     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+      --font-mono:     ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Agreed 2026-11-18</p>
+    <h1>Platform services</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 584" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-services-title architecture-services-desc">
+        <title id="architecture-services-title">Platform services</title>
+        <desc id="architecture-services-desc">Architecture diagram of the eight services in one copy of the platform: the application API connects the AI agent, job runner, stores and site model rules, the scheduler feeds the job runner, and access control is not linked to anything in the model.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#59636e"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0969da"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0969da"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- Container: Platform services -->
+        <rect x="40" y="48" width="880" height="452" rx="8" fill="#1f2328" fill-opacity="0.02" stroke="#1f2328" stroke-opacity="0.10" stroke-width="0.8"/>
+        <rect x="52" y="42" width="116" height="12" rx="2" fill="#ffffff"/>
+        <text x="110" y="51" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.14em">PLATFORM SERVICES</text>
+        <text x="896" y="76" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="end">one copy per researcher's computer or per lab server</text>
+
+        <!-- Arrows first (behind boxes) -->
+        <!-- Ports through the container border (dashed): API in, AGENT STREAM out, LLM out -->
+        <line x1="480" y1="48" x2="480" y2="104" stroke="#59636e" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <line x1="200" y1="104" x2="200" y2="48" stroke="#59636e" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <line x1="100" y1="144" x2="40" y2="144" stroke="#59636e" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- AI agent → Application API: TOOLS -->
+        <line x1="300" y1="144" x2="380" y2="144" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Application API → Site model rules: VALIDATION -->
+        <line x1="580" y1="144" x2="660" y2="144" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Application API → Job runner: JOBS -->
+        <line x1="480" y1="184" x2="480" y2="248" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Application API → Stores: STORE -->
+        <path d="M 416,184 V 208 Q 416,216 408,216 H 208 Q 200,216 200,224 V 248" fill="none" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Scheduler → Job runner: SCHEDULED -->
+        <line x1="660" y1="288" x2="580" y2="288" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Job runner → Algorithm providers: ALGORITHMS -->
+        <line x1="480" y1="328" x2="480" y2="392" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- Arrow labels -->
+        <rect x="488" y="66" width="30" height="12" rx="2" fill="#ffffff"/>
+        <text x="503" y="75" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">API</text>
+        <rect x="208" y="66" width="80" height="12" rx="2" fill="#ffffff"/>
+        <text x="248" y="75" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">AGENT STREAM</text>
+        <rect x="54" y="124" width="32" height="12" rx="2" fill="#ffffff"/>
+        <text x="70" y="133" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">LLM</text>
+        <rect x="322" y="124" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="340" y="133" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">TOOLS</text>
+        <rect x="588" y="124" width="64" height="12" rx="2" fill="#ffffff"/>
+        <text x="620" y="133" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">VALIDATION</text>
+        <rect x="488" y="210" width="32" height="12" rx="2" fill="#ffffff"/>
+        <text x="504" y="219" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">JOBS</text>
+        <rect x="290" y="196" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="308" y="205" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">STORE</text>
+        <rect x="588" y="268" width="64" height="12" rx="2" fill="#ffffff"/>
+        <text x="620" y="277" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">SCHEDULED</text>
+        <rect x="488" y="354" width="68" height="12" rx="2" fill="#ffffff"/>
+        <text x="522" y="363" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">ALGORITHMS</text>
+
+        <!-- Node: AI agent -->
+        <rect x="100" y="104" width="200" height="80" rx="6" fill="#ffffff"/>
+        <rect x="100" y="104" width="200" height="80" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-opacity="1" stroke-width="1"/>
+        <text x="200" y="140" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">AI agent</text>
+        <text x="200" y="158" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">reasoning loop; approval policy</text>
+
+        <!-- Node: Application API -->
+        <rect x="380" y="104" width="200" height="80" rx="6" fill="#ffffff"/>
+        <rect x="380" y="104" width="200" height="80" rx="6" fill="#0969da" fill-opacity="0.08" stroke="#0969da" stroke-opacity="1" stroke-width="1.2"/>
+        <text x="480" y="136" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Application API</text>
+        <text x="480" y="154" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">workspaces, environments,</text>
+        <text x="480" y="166" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">datasets, runs, results</text>
+
+        <!-- Node: Site model rules -->
+        <rect x="660" y="104" width="200" height="80" rx="6" fill="#ffffff"/>
+        <rect x="660" y="104" width="200" height="80" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-opacity="1" stroke-width="1"/>
+        <text x="760" y="140" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Site model rules</text>
+        <text x="760" y="158" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">validation rules, written once</text>
+
+        <!-- Node: Stores -->
+        <rect x="100" y="248" width="200" height="80" rx="6" fill="#ffffff"/>
+        <rect x="100" y="248" width="200" height="80" rx="6" fill="#1f2328" fill-opacity="0.05" stroke="#59636e" stroke-opacity="1" stroke-width="1"/>
+        <text x="200" y="280" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Stores</text>
+        <text x="200" y="298" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">database, dataset files,</text>
+        <text x="200" y="310" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">experiment records</text>
+
+        <!-- Node: Job runner -->
+        <rect x="380" y="248" width="200" height="80" rx="6" fill="#ffffff"/>
+        <rect x="380" y="248" width="200" height="80" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-opacity="1" stroke-width="1"/>
+        <text x="480" y="284" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Job runner</text>
+        <text x="480" y="302" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">queue, progress, cancel</text>
+
+        <!-- Node: Scheduler -->
+        <rect x="660" y="248" width="200" height="80" rx="6" fill="#ffffff"/>
+        <rect x="660" y="248" width="200" height="80" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-opacity="1" stroke-width="1"/>
+        <text x="760" y="284" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Scheduler</text>
+        <text x="760" y="302" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">timed and repeating runs</text>
+
+        <!-- Node: Algorithm providers -->
+        <rect x="380" y="392" width="200" height="80" rx="6" fill="#ffffff"/>
+        <rect x="380" y="392" width="200" height="80" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-opacity="1" stroke-width="1"/>
+        <text x="480" y="424" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Algorithm providers</text>
+        <text x="480" y="442" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">1 or more:</text>
+        <text x="480" y="454" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">local engines, partner</text>
+
+        <!-- Node: Access control -->
+        <rect x="660" y="392" width="200" height="80" rx="6" fill="#ffffff"/>
+        <rect x="660" y="392" width="200" height="80" rx="6" fill="#1f2328" fill-opacity="0.02" stroke="#1f2328" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="760" y="424" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Access control</text>
+        <text x="760" y="442" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">sign-in; who may see</text>
+        <text x="760" y="454" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">which workspace</text>
+
+        <!-- Note: what the three border stubs connect to -->
+        <text x="100" y="408" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" letter-spacing="0.14em">ACROSS THE BORDER</text>
+        <text x="100" y="428" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace">API: in from the workbench</text>
+        <text x="100" y="444" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace">AGENT STREAM: out to the workbench</text>
+        <text x="100" y="460" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace">LLM: out to the LLM provider</text>
+
+        <!-- Legend strip -->
+        <line x1="40" y1="524" x2="920" y2="524" stroke="#1f2328" stroke-opacity="0.10" stroke-width="0.8"/>
+        <text x="40" y="544" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" letter-spacing="0.14em">LEGEND</text>
+        <rect x="40" y="556" width="14" height="10" rx="2" fill="#0969da" fill-opacity="0.08" stroke="#0969da" stroke-opacity="1" stroke-width="1.2"/>
+        <text x="60" y="564" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">central service</text>
+        <rect x="164" y="556" width="14" height="10" rx="2" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-opacity="1" stroke-width="1"/>
+        <text x="184" y="564" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">service</text>
+        <rect x="248" y="556" width="14" height="10" rx="2" fill="#1f2328" fill-opacity="0.05" stroke="#59636e" stroke-opacity="1" stroke-width="1"/>
+        <text x="268" y="564" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">store</text>
+        <rect x="332" y="556" width="14" height="10" rx="2" fill="#1f2328" fill-opacity="0.02" stroke="#1f2328" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="352" y="564" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">no link in the model</text>
+        <line x1="476" y1="561" x2="504" y2="561" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="512" y="564" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">link, named by its port</text>
+        <line x1="664" y1="561" x2="692" y2="561" stroke="#59636e" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <text x="700" y="564" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">port through the border</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

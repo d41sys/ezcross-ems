@@ -1,0 +1,17 @@
+name: Task
+description: Chore, refactor, docs, CI or research work
+body:
+  - type: dropdown
+    id: type
+    attributes: {label: Type, options: [chore, refactor, docs, ci, research]}
+    validations: {required: true}
+  - type: textarea
+    id: goal
+    attributes: {label: Goal}
+    validations: {required: true}
+  - type: textarea
+    id: tasks
+    attributes: {label: Tasks, value: "- [ ] "}
+  - type: textarea
+    id: acceptance
+    attributes: {label: Acceptance criteria}

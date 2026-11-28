@@ -1,0 +1,94 @@
+/* The workbench look (ADR 0015, decisions 5 and 6): a neutral white frame, near-black ink,
+   light hairlines, floating panels with a shadow and no border, the green as the only accent.
+
+   `data-look="workbench"` sits on <body>, so every route has it. The tokens are set on the root,
+   not on that element, because tooltips, menus and dialogs render in a portal outside it.
+   Only the foundation tokens are replaced; the semantic tokens in globals.css derive from them.
+
+   Shape and type apply in both themes. Colours are replaced in the light theme only: under
+   `.dark` the app's own dark tokens stay.
+   Not set here, because ADR 0015 lists them as not decided: the font and the primary button colour. */
+:root:has([data-look='workbench']) {
+  /* corners: 8 px controls, 12 px panels, 16 px dialogs */
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+
+  /* three fixed text steps in place of sizes that change with the window width */
+  --text-2xs: 11px;
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-base: 13px;
+  --text-lg: 16px;
+  --text-xl: 16px;
+
+  /* canvas-drawn chart labels cannot be reached by a class; charts read this before --font-mono */
+  --font-figures: var(--font-sans);
+}
+
+:root:not(.dark):has([data-look='workbench']) {
+  /* surfaces: neutral greys in place of the green-tinted ones */
+  --page-bg: #f7f7f7;
+  --surface-50: #ffffff;
+  --surface-100: #f5f5f6;
+  --surface-200: #ebebed;
+
+  /* ink: #6e6e73 is 5.0:1 on white, the weakest text still above 4.5:1 */
+  --text-primary: #18181a;
+  --text-secondary: #6e6e73;
+  --neutral-on-background-strong: #18181a;
+  --neutral-on-background-medium: #3f3f41;
+  --neutral-on-background-weak: #6e6e73;
+  --neutral-border: #e5e5e7;
+  --neutral-border-subtle: #efeff1;
+
+  /* focus ring in ink, so the green stays free to mean "selected" */
+  --focus-ring: #18181a;
+
+  /* one elevation with an offset and a soft blur; floating panels drop their border and rely on it */
+  --app-shadow-float: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -4px rgb(0 0 0 / 0.1);
+}
+
+:root:not(.dark):has([data-look='workbench']) ::selection {
+  background: color-mix(in srgb, var(--accent-background-strong) 22%, white);
+  color: var(--text-default);
+}
+
+/* shortcut: Button is pill-shaped by class (`rounded-full` in button.tsx), which no token reaches, so the
+   shape is overridden here; replace with a Button shape option once control sizes are decided (ADR 0015). */
+:root:has([data-look='workbench']) [data-slot='button']:not([data-round]) {
+  border-radius: var(--radius-md);
+}
+
+/* One type family: labels and figures are set in the sans, not in the mono the older screens used.
+   Figures keep equal-width digits so columns still line up. */
+:root:has([data-look='workbench']) :is(.text-eyebrow, .text-eyebrow-sm) {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:root:has([data-look='workbench']) .text-numeric {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+/* A planning canvas has a measuring grid; the diagram draws its own (React Flow), this is for the other views. */
+.look-grid {
+  background-color: var(--surface-canvas);
+  background-image:
+    linear-gradient(to right, var(--border-subtle) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border-subtle) 1px, transparent 1px);
+  background-size: 72px 72px;
+}
+
+/* globals.css hides every scrollbar; a panel that scrolls must show that it does. */
+.look-scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-default) transparent;
+}

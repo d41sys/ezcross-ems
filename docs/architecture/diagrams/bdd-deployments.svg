@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" contentStyleType="text/css" height="373px" preserveAspectRatio="none" style="width:650px;height:373px;background:#FFFFFF;" version="1.1" viewBox="0 0 650 373" width="650px" zoomAndPan="magnify"><defs/><g><!--MD5=[43c9051892ef23e1a46a86907403d788]
+class E1--><g id="elem_E1"><rect fill="#FFFFFF" height="48.6211" id="E1" style="stroke:#181818;stroke-width:0.5;" width="88" x="352.5" y="134.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="365" y="150.7945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="82" x="355.5" y="166.8609">Deployment</text><line style="stroke:#181818;stroke-width:0.5;" x1="353.5" x2="439.5" y1="174.8141" y2="174.8141"/></g><!--MD5=[b4997ac47864f28c2f74865a473b2911]
+class E2--><g id="elem_E2"><rect fill="#FFFFFF" height="48.6211" id="E2" rx="10" ry="10" style="stroke:#181818;stroke-width:0.5;" width="189" x="302" y="268.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="36" x="378.5" y="285.2945">«part»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="175" x="305" y="301.3609">services: PlatformServices</text><line style="stroke:#181818;stroke-width:0.5;" x1="303" x2="490" y1="309.3141" y2="309.3141"/></g><!--MD5=[09b614a08d8cba4a07c9adeb5e0fee81]
+class E3--><g id="elem_E3"><rect fill="#FFFFFF" height="75.7047" id="E3" style="stroke:#181818;stroke-width:0.5;" width="205" x="87" y="14.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="158" y="30.7945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="117" x="131" y="46.8609">LocalDeployment</text><line style="stroke:#181818;stroke-width:0.5;" x1="88" x2="291" y1="54.8141" y2="54.8141"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="193" x="93" y="82.9445">On a researcher's computer.</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="25" x="177" y="67.6051">doc</text></g><!--MD5=[ebbe1d658d1005bcc118a6aa81145e00]
+class E4--><g id="elem_E4"><rect fill="#FFFFFF" height="48.6211" id="E4" rx="10" ry="10" style="stroke:#181818;stroke-width:0.5;" width="202" x="66.5" y="134.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="36" x="149.5" y="150.7945">«part»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="188" x="69.5" y="166.8609">supervisor: LocalSupervisor</text><line style="stroke:#181818;stroke-width:0.5;" x1="67.5" x2="267.5" y1="174.8141" y2="174.8141"/></g><!--MD5=[270fce915f116d4de14055a7c1d9a0f3]
+class E5--><g id="elem_E5"><rect fill="#FFFFFF" height="92.193" id="E5" style="stroke:#181818;stroke-width:0.5;" width="242" x="354.5" y="6.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="444" y="22.7945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="125" x="413" y="38.8609">ServerDeployment</text><line style="stroke:#181818;stroke-width:0.5;" x1="355.5" x2="595.5" y1="46.8141" y2="46.8141"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="226" x="360.5" y="74.9445">On a lab server shared by several</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="84" x="360.5" y="91.4328">researchers.</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="25" x="463" y="59.6051">doc</text></g><!--MD5=[60a26617385b1d2d0262a64233df1f8d]
+class E6--><g id="elem_E6"><rect fill="#FFFFFF" height="48.6211" id="E6" rx="10" ry="10" style="stroke:#181818;stroke-width:0.5;" width="178" x="465.5" y="134.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="36" x="536.5" y="150.7945">«part»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="164" x="468.5" y="166.8609">gateway: SignInGateway</text><line style="stroke:#181818;stroke-width:0.5;" x1="466.5" x2="642.5" y1="174.8141" y2="174.8141"/></g><!--MD5=[2156ba9850f5573cc1fc38a6a4b2f02b]
+class E7--><g id="elem_E7"><rect fill="#FFFFFF" height="147.7648" id="E7" style="stroke:#181818;stroke-width:0.5;" width="277" x="7" y="219.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="114" y="235.7945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="108" x="91.5" y="251.8609">LocalSupervisor</text><line style="stroke:#181818;stroke-width:0.5;" x1="8" x2="283" y1="259.8141" y2="259.8141"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="261" x="13" y="287.9445">Starts, stops and updates the services.</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="93" x="13" y="304.4328">Desktop only.</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="25" x="133" y="272.6051">doc</text><line style="stroke:#181818;stroke-width:1.0;" x1="8" x2="283" y1="311.3859" y2="311.3859"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="195" x="13" y="339.5164">supervision: SupervisionPort</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="36" x="127.5" y="324.177">ports</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="4" x="25" y="362.0047"> </text><rect fill="#FFFFFF" height="2" style="stroke:#000000;stroke-width:1.0;" width="2" x="22" y="355.7137"/><line style="stroke:#000000;stroke-width:1.0;" x1="15" x2="23" y1="356.7137" y2="356.7137"/><line style="stroke:#000000;stroke-width:1.0;" x1="15" x2="15" y1="348.4695" y2="356.7137"/></g><!--MD5=[b9389687b975829384b498ac4b7476b2]
+class E8--><g id="elem_E8"><rect fill="#FFFFFF" height="48.6211" id="E8" style="stroke:#181818;stroke-width:0.5;" width="106" x="509.5" y="268.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="531" y="285.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="100" x="512.5" y="301.3609">SignInGateway</text><line style="stroke:#181818;stroke-width:0.5;" x1="510.5" x2="614.5" y1="309.3141" y2="309.3141"/></g><path d="M396.5,183.3813 C396.5,207.35 396.5,244.2081 396.5,268.263 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#181818" points="396.5,183.3813,392.5,189.3813,396.5,195.3813,400.5,189.3813,396.5,183.3813" style="stroke:#181818;stroke-width:1.0;"/><path d="M263.0633,90.33 C292.9284,105.4068 326.432,122.3205 352.3967,135.4283 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="352.3967,135.4283,340.8176,122.8615,335.4096,133.5739,352.3967,135.4283" style="stroke:#181818;stroke-width:1.0;"/><path d="M181.6817,90.33 C178.6188,104.8788 175.1958,121.1381 172.4801,134.0374 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#181818" points="181.6817,90.33,176.5314,95.3773,179.2096,102.0726,184.3598,97.0253,181.6817,90.33" style="stroke:#181818;stroke-width:1.0;"/><path d="M441.3089,98.4204 C432.0514,110.6661 422.3977,123.4359 414.4317,133.9732 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="414.4317,133.9732,428.8667,124.8282,419.2943,117.5916,414.4317,133.9732" style="stroke:#181818;stroke-width:1.0;"/><path d="M509.6911,98.4204 C518.9486,110.6661 528.6023,123.4359 536.5683,133.9732 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#181818" points="509.6911,98.4204,510.1186,105.6188,516.9277,107.9929,516.5002,100.7944,509.6911,98.4204" style="stroke:#181818;stroke-width:1.0;"/><path d="M163.5668,183.3813 C161.8736,193.5792 159.793,206.1103 157.6535,218.9958 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="157.6535,218.9958,153.8601,199.1059,167.6711,201.399,157.6535,218.9958" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="156.7668" cy="193.8105" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="166.6317" cy="195.4484" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><path d="M555.9302,183.3813 C557.3774,207.35 559.6028,244.2081 561.0552,268.263 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="561.0552,268.263,552.9228,249.7194,566.8974,248.8756,561.0552,268.263" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="554.5756" cy="243.9092" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="564.5575" cy="243.3065" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><!--MD5=[d545b2dfc524089ea5e009b31d28204f]
+@startuml
+!pragma layout smetana
+skin sysmlbw
+skinparam monochrome true
+skinparam wrapWidth 300
+hide circle
+top to bottom direction
+
+comp def "<i>Deployment</i>" as E1  <<(T,blue) part  def>>  {
+}
+comp usage "services: PlatformServices  " as E2  <<(T,blue) part>>  {
+}
+comp def "LocalDeployment" as E3  <<(T,blue) part  def>>  {
+##//doc//##
+On a researcher<U+0027>s computer.
+}
+comp usage "supervisor: LocalSupervisor  " as E4  <<(T,blue) part>>  {
+}
+comp def "ServerDeployment" as E5  <<(T,blue) part  def>>  {
+##//doc//##
+On a lab server shared by several researchers.
+}
+comp usage "gateway: SignInGateway  " as E6  <<(T,blue) part>>  {
+}
+comp def "LocalSupervisor" as E7  <<(T,blue) part  def>>  {
+##//doc//##
+Starts, stops and updates the services. Desktop only.
+- -
+##//ports//##
+supervision: SupervisionPort
+|_
+}
+comp def "SignInGateway" as E8  <<(T,blue) part  def>>  {
+}
+E1 *- - E2
+E3 - -|> E1
+E3 *- - E4
+E5 - -|> E1
+E5 *- - E6
+E4 - -:|> E7
+E6 - -:|> E8
+@enduml
+
+PlantUML version 1.2022.7(Mon Aug 22 19:01:30 CEST 2022)
+(EPL source distribution)
+Java Runtime: OpenJDK Runtime Environment
+JVM: OpenJDK 64-Bit Server VM
+Default Encoding: UTF-8
+Language: en
+Country: VN
+--></g></svg>

@@ -1,0 +1,16 @@
+data: {"id":"chatcmpl-9a1","object":"chat.completion.chunk","model":"gpt-4.1","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9a1","object":"chat.completion.chunk","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"Battery "},"finish_reason":null}]}
+
+: keep-alive comment frames carry no data
+
+data: {"id":"chatcmpl-9a1","object":"chat.completion.chunk","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"is at 64%"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9a1","object":"chat.completion.chunk","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":", charging."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9a1","object":"chat.completion.chunk","model":"gpt-4.1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-9a1","object":"chat.completion.chunk","model":"gpt-4.1","choices":[],"usage":{"prompt_tokens":140,"completion_tokens":9,"total_tokens":149,"prompt_tokens_details":{"cached_tokens":100},"completion_tokens_details":{"reasoning_tokens":0}}}
+
+data: [DONE]
+

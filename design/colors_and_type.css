@@ -1,0 +1,282 @@
+/* ──────────────────────────────────────────────────────────────
+   Once UI — Colors & Type
+   Source: Figma "Once UI Official Design System (v3.4)"
+   Token system: {scheme}-{role}-{emphasis}
+   scheme   = accent | neutral | brand | danger | success | info | warning
+   role     = background | on-background | border
+   emphasis = strong | medium | weak
+   ────────────────────────────────────────────────────────────── */
+
+/* Fonts — Be Vietnam Pro is primary, Kodchasan secondary (display/logo), Nunito tertiary */
+/* Be Vietnam Pro — loaded from Google Fonts */
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap');
+
+:root {
+  /* ── Base palette (raw) ────────────────────────────────────── */
+  --black:            rgb(0, 0, 0);
+  --near-black:       rgb(10, 10, 10);     /* page bg dark */
+  --surface-1:        rgb(21, 21, 21);     /* card bg dark */
+  --surface-2:        rgb(31, 31, 31);
+  --border-strong:    rgb(63, 63, 63);
+  --text-muted:       rgb(149, 149, 149);
+  --text-soft:        rgb(210, 210, 210);
+  --text-softer:      rgb(224, 224, 224);
+  --text-softest:     rgb(237, 237, 237);
+  --white:            rgb(255, 255, 255);
+
+  /* Renewable-energy accent scale — leaf / forest / solar
+     Chosen to evoke clean energy: deep forest → leaf green → sprout → solar amber */
+  --green-leaf-900: #064A28;   /* deep forest — active */
+  --green-leaf-800: #0B6E3B;   /* primary strong */
+  --green-leaf-700: #17A957;   /* primary medium — main brand */
+  --green-leaf-500: #3FC778;   /* hover */
+  --green-leaf-400: #7EE27E;   /* soft */
+  --green-leaf-200: #C6F3D6;   /* text on dark */
+  --green-leaf-100: #E6FAEE;   /* weak surface text */
+  --solar-amber:    #F2C94C;   /* solar highlight / tertiary accent */
+  --solar-amber-dk: #C79A12;
+
+  /* Legacy blue kept as secondary / info only */
+  --blue-900: rgb(0, 25, 203);
+  --blue-700: rgb(3, 60, 248);
+  --blue-500: rgb(45, 105, 250);
+  --blue-400: rgb(90, 147, 252);
+  --blue-300: rgb(112, 145, 246);
+  --blue-200: rgb(180, 214, 251);
+  --blue-100: rgb(224, 239, 252);
+
+  /* Accent purple */
+  --purple-900: rgb(96, 9, 155);
+  --purple-700: rgb(125, 4, 228);
+  --purple-500: rgb(149, 133, 250);
+  --purple-300: rgb(176, 122, 250);
+  --purple-100: rgb(240, 235, 252);
+
+  /* Functional */
+  --red-900:    rgb(131, 7, 17);
+  --red-700:    rgb(255, 95, 83);
+  --orange-700: rgb(224, 123, 0);
+  --orange-900: rgb(107, 45, 9);
+  --green-700:  rgb(10, 134, 55);
+  --green-900:  rgb(8, 172, 58);
+  --teal-700:   rgb(8, 166, 165);
+
+  /* ── Semantic tokens — DARK mode (default) ─────────────────── */
+  --page-bg:                      var(--near-black);
+  --surface-bg:                   var(--surface-1);
+  --surface-border:               var(--border-strong);
+
+  --accent-background-strong:     var(--green-leaf-700);   /* #17A957 — renewable primary */
+  --accent-background-medium:     var(--green-leaf-500);   /* hover */
+  --accent-background-weak:       rgba(23, 169, 87, 0.14);
+  --accent-on-background-strong:  var(--white);
+  --accent-on-background-medium:  var(--green-leaf-200);
+  --accent-on-background-weak:    var(--green-leaf-100);
+  --accent-border:                rgba(120, 220, 160, 0.5);
+  --accent-active:                var(--green-leaf-900);
+  --accent-solar:                 var(--solar-amber);
+
+  --brand-background-strong:      var(--purple-700);
+  --brand-background-medium:      var(--purple-500);
+  --brand-background-weak:        rgba(125, 4, 228, 0.15);
+  --brand-on-background-strong:   var(--white);
+  --brand-on-background-medium:   var(--purple-300);
+  --brand-on-background-weak:     var(--purple-100);
+
+  --neutral-background-strong:    rgb(63, 63, 63);
+  --neutral-background-medium:    var(--surface-1);
+  --neutral-background-weak:      var(--near-black);
+  --neutral-on-background-strong: var(--white);
+  --neutral-on-background-medium: var(--text-softest);
+  --neutral-on-background-weak:   var(--text-muted);
+  --neutral-border:               var(--border-strong);
+  --neutral-border-subtle:        rgba(149, 149, 149, 0.3);
+
+  --danger-background-strong:     var(--red-700);
+  --danger-background-medium:     rgb(200, 70, 60);
+  --danger-background-weak:       rgba(255, 95, 83, 0.15);
+  --danger-on-background-strong:  var(--white);
+  --danger-on-background-weak:    rgb(255, 200, 195);
+
+  --success-background-strong:    var(--green-900);
+  --success-background-medium:    var(--green-700);
+  --success-background-weak:      rgba(10, 134, 55, 0.15);
+  --success-on-background-strong: var(--white);
+  --success-on-background-weak:   rgb(180, 230, 195);
+
+  --warning-background-strong:    var(--orange-700);
+  --warning-on-background-strong: var(--white);
+
+  --info-background-strong:       var(--teal-700);
+  --info-on-background-strong:    var(--white);
+
+  /* ── Typography ────────────────────────────────────────────── */
+  --font-primary:   'Be Vietnam Pro', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-secondary: 'Kodchasan', 'Be Vietnam Pro', sans-serif;    /* display / logo accent */
+  --font-tertiary:  'Nunito', 'Be Vietnam Pro', sans-serif;       /* caption only */
+  --font-mono:      ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Size scale — observed in Figma */
+  --text-xs:   10px;
+  --text-sm:   12px;
+  --text-base: 14px;
+  --text-md:   16px;
+  --text-lg:   18px;
+  --text-xl:   20px;
+  --text-2xl:  24px;
+  --text-3xl:  32px;
+  --text-4xl:  40px;
+  --text-5xl:  48px;
+  --text-6xl:  64px;
+  --text-7xl:  80px;
+  --text-8xl:  200px;
+
+  /* Weights */
+  --weight-light:    300;
+  --weight-regular:  400;
+  --weight-medium:   500;
+  --weight-semibold: 600;
+  --weight-bold:     700;
+  --weight-black:    900;
+
+  /* Line heights */
+  --lh-tight:  1.1;
+  --lh-snug:   1.2;
+  --lh-normal: 1.35;
+  --lh-body:   1.5;
+
+  /* ── Spacing ───────────────────────────────────────────────── */
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  24px;
+  --space-6:  32px;
+  --space-7:  40px;
+  --space-8:  48px;
+  --space-9:  64px;
+  --space-10: 80px;
+  --space-11: 104px;
+  --space-12: 160px;
+
+  /* ── Radii ─────────────────────────────────────────────────── */
+  --radius-xs:   4px;
+  --radius-sm:   5px;   /* inputs, small fields */
+  --radius-md:   12px;  /* buttons */
+  --radius-lg:   16px;  /* inputs, larger */
+  --radius-xl:   20px;  /* cards */
+  --radius-2xl:  24px;
+  --radius-3xl:  28px;  /* large cards / panels */
+  --radius-full: 999px; /* pills, tags */
+
+  /* ── Borders ───────────────────────────────────────────────── */
+  --border-hairline: 1px solid var(--surface-border);
+  --border-subtle:   1px solid var(--neutral-border-subtle);
+  --border-dashed:   1px dashed var(--accent-background-strong);
+
+  /* ── Shadows / elevation ───────────────────────────────────── */
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --elev-2: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --elev-3: 0 12px 32px rgba(0, 0, 0, 0.6);
+  --elev-focus: 0 0 0 2px var(--accent-background-strong);
+
+  /* ── Motion ────────────────────────────────────────────────── */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 400ms;
+}
+
+/* Light mode — trigger by adding [data-theme="light"] to an ancestor */
+[data-theme="light"] {
+  /* Surfaces */
+  --page-bg:                      #f6f7f9;
+  --surface-bg:                   #ffffff;
+  --surface-border:               rgb(214, 217, 224);
+
+  /* Accent (keep green but lighter) */
+  --accent-background-strong:     #17A957;
+  --accent-background-medium:     #3FC778;
+  --accent-background-weak:       rgba(23, 169, 87, 0.10);
+  --accent-on-background-strong:  #ffffff;
+  --accent-on-background-medium:  #064A28;
+  --accent-on-background-weak:    #0B6E3B;
+  --accent-border:                rgba(23, 169, 87, 0.30);
+  --accent-active:                #064A28;
+
+  /* Neutral */
+  --neutral-background-strong:    #111318;
+  --neutral-background-medium:    #eaecf0;
+  --neutral-background-weak:      #f6f7f9;
+  --neutral-on-background-strong: #111318;
+  --neutral-on-background-medium: #4b5263;
+  --neutral-on-background-weak:   #8e95a3;
+  --neutral-border:               rgb(214, 217, 224);
+  --neutral-border-subtle:        rgb(234, 236, 240);
+
+  /* Brand */
+  --brand-background-weak:        #f0ebfc;
+  --brand-on-background-weak:     #6009a0;
+
+  /* Danger */
+  --danger-background-strong:     #e02020;
+  --danger-background-weak:       rgba(224, 32, 32, 0.08);
+  --danger-on-background-strong:  #ffffff;
+  --danger-on-background-weak:    #7a0010;
+
+  /* Success */
+  --success-background-strong:    #0a8637;
+  --success-background-weak:      rgba(10, 134, 55, 0.08);
+  --success-on-background-strong: #ffffff;
+  --success-on-background-weak:   #064a28;
+
+  /* Elevations (lighter shadows in light mode) */
+  --elev-1: 0 1px 2px rgba(0,0,0,0.06), 0 1px 3px rgba(0,0,0,0.04);
+  --elev-2: 0 4px 12px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.05);
+  --elev-3: 0 12px 32px rgba(0,0,0,0.10), 0 2px 6px rgba(0,0,0,0.06);
+}
+
+/* ──────────────────────────────────────────────────────────────
+   Semantic element styles — body / headings / display
+   Based on Figma Heading XL→XS and Body XL→XS
+   ────────────────────────────────────────────────────────────── */
+body {
+  font-family: var(--font-primary);
+  font-size: var(--text-md);
+  line-height: var(--lh-body);
+  color: var(--neutral-on-background-strong);
+  background: var(--page-bg);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.display-xl { font: var(--weight-bold) var(--text-8xl)/var(--lh-tight) var(--font-primary); letter-spacing: -0.04em; }
+.display-l  { font: var(--weight-bold) var(--text-7xl)/var(--lh-snug)  var(--font-primary); letter-spacing: -0.03em; }
+.display-m  { font: var(--weight-bold) var(--text-6xl)/var(--lh-snug)  var(--font-primary); letter-spacing: -0.025em; }
+
+.heading-xl { font: var(--weight-bold) var(--text-5xl)/var(--lh-snug) var(--font-primary); letter-spacing: -0.02em; }
+.heading-l  { font: var(--weight-bold) var(--text-4xl)/var(--lh-snug) var(--font-primary); letter-spacing: -0.015em; }
+.heading-m  { font: var(--weight-bold) var(--text-3xl)/var(--lh-normal) var(--font-primary); letter-spacing: -0.01em; }
+.heading-s  { font: var(--weight-bold) var(--text-2xl)/var(--lh-normal) var(--font-primary); }
+.heading-xs { font: var(--weight-semibold) var(--text-xl)/var(--lh-normal) var(--font-primary); }
+
+.body-xl { font: var(--weight-regular) var(--text-xl)/var(--lh-body)   var(--font-primary); }
+.body-l  { font: var(--weight-regular) var(--text-lg)/var(--lh-body)   var(--font-primary); }
+.body-m  { font: var(--weight-regular) var(--text-md)/var(--lh-body)   var(--font-primary); }
+.body-s  { font: var(--weight-regular) var(--text-base)/var(--lh-body) var(--font-primary); color: var(--neutral-on-background-medium); }
+.body-xs { font: var(--weight-regular) var(--text-sm)/var(--lh-body)   var(--font-primary); color: var(--neutral-on-background-weak); }
+
+.label   { font: var(--weight-medium) var(--text-base)/1.5 var(--font-primary); color: var(--text-soft); }
+.caption { font: var(--weight-regular) var(--text-sm)/1.4  var(--font-tertiary); color: var(--neutral-on-background-weak); }
+.code    { font: var(--weight-regular) var(--text-base)/1.5 var(--font-mono); }
+
+/* Standard element defaults */
+h1 { font: var(--weight-bold) var(--text-5xl)/var(--lh-snug) var(--font-primary); letter-spacing: -0.02em; margin: 0; }
+h2 { font: var(--weight-bold) var(--text-4xl)/var(--lh-snug) var(--font-primary); letter-spacing: -0.015em; margin: 0; }
+h3 { font: var(--weight-bold) var(--text-3xl)/var(--lh-normal) var(--font-primary); letter-spacing: -0.01em; margin: 0; }
+h4 { font: var(--weight-bold) var(--text-2xl)/var(--lh-normal) var(--font-primary); margin: 0; }
+h5 { font: var(--weight-semibold) var(--text-xl)/var(--lh-normal) var(--font-primary); margin: 0; }
+h6 { font: var(--weight-semibold) var(--text-lg)/var(--lh-normal) var(--font-primary); margin: 0; }
+p  { margin: 0; }

@@ -1,0 +1,566 @@
+{
+  "better": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "ok",
+      "data": {
+        "stage": "post_check",
+        "task_id": 7,
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "completed",
+        "progress_pct": 100,
+        "requested_model": "tft",
+        "model_used": "tft",
+        "fallback_reason": null,
+        "primary_metric": "mae",
+        "metrics": {
+          "mae": 4180.4,
+          "rmse": 5310.2
+        },
+        "horizon_hours": 40,
+        "issue_lead_hours": 15,
+        "validation_days": 30,
+        "test_range": "2025-01-01..2025-01-30",
+        "error": null,
+        "verdict": "better",
+        "baseline_column": "Nominatie [kWh]",
+        "scored_rows": 720,
+        "model_mae": 4180.4,
+        "baseline_mae": 4520.1,
+        "mae_delta": -339.7,
+        "mae_delta_pct": -7.5,
+        "mae_delta_ci95_low": -561.3,
+        "mae_delta_ci95_high": -118.4,
+        "mae_delta_ci_level_pct": 95,
+        "significant": true,
+        "info": []
+      },
+      "units": {
+        "horizon_hours": "h",
+        "issue_lead_hours": "h",
+        "validation_days": "d",
+        "progress_pct": "%",
+        "scored_rows": "rows",
+        "model_mae": "target unit",
+        "baseline_mae": "target unit",
+        "mae_delta": "target unit",
+        "mae_delta_pct": "%",
+        "mae_delta_ci95_low": "target unit",
+        "mae_delta_ci95_high": "target unit",
+        "mae_delta_ci_level_pct": "%"
+      },
+      "hint": "Report the numbers from data only, with the interval and the scored rows."
+    }
+  },
+  "better_with_notes": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "ok",
+      "data": {
+        "stage": "post_check",
+        "task_id": 7,
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "completed",
+        "progress_pct": 100,
+        "requested_model": "tft",
+        "model_used": "tft",
+        "fallback_reason": null,
+        "primary_metric": "mae",
+        "metrics": {
+          "mae": 4180.4,
+          "rmse": 5310.2
+        },
+        "horizon_hours": 40,
+        "issue_lead_hours": 15,
+        "validation_days": 30,
+        "test_range": "2025-01-01..2025-01-30",
+        "error": null,
+        "verdict": "better",
+        "baseline_column": "Nominatie [kWh]",
+        "scored_rows": 720,
+        "model_mae": 4180.4,
+        "baseline_mae": 4520.1,
+        "mae_delta": -339.7,
+        "mae_delta_pct": -7.5,
+        "mae_delta_ci95_low": -561.3,
+        "mae_delta_ci95_high": -118.4,
+        "mae_delta_ci_level_pct": 95,
+        "significant": true,
+        "info": [
+          {
+            "id": "no_baseline",
+            "severity": "info",
+            "message": "The dataset has no nomination column, so the run is not compared with a baseline.",
+            "source": "profile.numeric_columns"
+          }
+        ]
+      },
+      "units": {
+        "horizon_hours": "h",
+        "issue_lead_hours": "h",
+        "validation_days": "d",
+        "progress_pct": "%",
+        "scored_rows": "rows",
+        "model_mae": "target unit",
+        "baseline_mae": "target unit",
+        "mae_delta": "target unit",
+        "mae_delta_pct": "%",
+        "mae_delta_ci95_low": "target unit",
+        "mae_delta_ci95_high": "target unit",
+        "mae_delta_ci_level_pct": "%"
+      },
+      "hint": "Report the numbers from data only, with the interval and the scored rows."
+    }
+  },
+  "no_baseline": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "ok",
+      "data": {
+        "stage": "post_check",
+        "task_id": 7,
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "completed",
+        "progress_pct": 100,
+        "requested_model": "tft",
+        "model_used": "tft",
+        "fallback_reason": null,
+        "primary_metric": "mae",
+        "metrics": {
+          "mae": 4180.4,
+          "rmse": 5310.2
+        },
+        "horizon_hours": 40,
+        "issue_lead_hours": 15,
+        "validation_days": 30,
+        "test_range": "2025-01-01..2025-01-30",
+        "error": null,
+        "verdict": "no_baseline",
+        "baseline_column": null,
+        "info": []
+      },
+      "units": {
+        "horizon_hours": "h",
+        "issue_lead_hours": "h",
+        "validation_days": "d",
+        "progress_pct": "%",
+        "scored_rows": "rows",
+        "model_mae": "target unit",
+        "baseline_mae": "target unit",
+        "mae_delta": "target unit",
+        "mae_delta_pct": "%",
+        "mae_delta_ci95_low": "target unit",
+        "mae_delta_ci95_high": "target unit",
+        "mae_delta_ci_level_pct": "%"
+      },
+      "hint": "No nomination baseline for this run; do not claim it beats the nomination."
+    }
+  },
+  "not_significant": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "not_better_than_baseline",
+      "data": {
+        "stage": "post_check",
+        "task_id": 7,
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "completed",
+        "progress_pct": 100,
+        "requested_model": "tft",
+        "model_used": "tft",
+        "fallback_reason": null,
+        "primary_metric": "mae",
+        "metrics": {
+          "mae": 4180.4,
+          "rmse": 5310.2
+        },
+        "horizon_hours": 40,
+        "issue_lead_hours": 15,
+        "validation_days": 30,
+        "test_range": "2025-01-01..2025-01-30",
+        "error": null,
+        "verdict": "not_significant",
+        "baseline_column": "Nominatie [kWh]",
+        "scored_rows": 720,
+        "model_mae": 4180.4,
+        "baseline_mae": 4520.1,
+        "mae_delta": -80,
+        "mae_delta_pct": -1.8,
+        "mae_delta_ci95_low": -300,
+        "mae_delta_ci95_high": 140,
+        "mae_delta_ci_level_pct": 95,
+        "significant": false,
+        "info": []
+      },
+      "units": {
+        "horizon_hours": "h",
+        "issue_lead_hours": "h",
+        "validation_days": "d",
+        "progress_pct": "%",
+        "scored_rows": "rows",
+        "model_mae": "target unit",
+        "baseline_mae": "target unit",
+        "mae_delta": "target unit",
+        "mae_delta_pct": "%",
+        "mae_delta_ci95_low": "target unit",
+        "mae_delta_ci95_high": "target unit",
+        "mae_delta_ci_level_pct": "%"
+      },
+      "hint": "Lower MAE than the nomination, but the 95% interval crosses 0: say plainly the gain is not significant."
+    }
+  },
+  "worse": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "not_better_than_baseline",
+      "data": {
+        "stage": "post_check",
+        "task_id": 7,
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "completed",
+        "progress_pct": 100,
+        "requested_model": "tft",
+        "model_used": "tft",
+        "fallback_reason": null,
+        "primary_metric": "mae",
+        "metrics": {
+          "mae": 4180.4,
+          "rmse": 5310.2
+        },
+        "horizon_hours": 40,
+        "issue_lead_hours": 15,
+        "validation_days": 30,
+        "test_range": "2025-01-01..2025-01-30",
+        "error": null,
+        "verdict": "worse",
+        "baseline_column": "Nominatie [kWh]",
+        "scored_rows": 720,
+        "model_mae": 4180.4,
+        "baseline_mae": 4520.1,
+        "mae_delta": 120.5,
+        "mae_delta_pct": 2.7,
+        "mae_delta_ci95_low": 40,
+        "mae_delta_ci95_high": 200,
+        "mae_delta_ci_level_pct": 95,
+        "significant": true,
+        "info": []
+      },
+      "units": {
+        "horizon_hours": "h",
+        "issue_lead_hours": "h",
+        "validation_days": "d",
+        "progress_pct": "%",
+        "scored_rows": "rows",
+        "model_mae": "target unit",
+        "baseline_mae": "target unit",
+        "mae_delta": "target unit",
+        "mae_delta_pct": "%",
+        "mae_delta_ci95_low": "target unit",
+        "mae_delta_ci95_high": "target unit",
+        "mae_delta_ci_level_pct": "%"
+      },
+      "hint": "The model is not better than the nomination on the same rows. Say so; offer another model or 'auto' (at most 2 repair rounds, user approves each)."
+    }
+  },
+  "zero_baseline_mae": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "not_better_than_baseline",
+      "data": {
+        "stage": "post_check",
+        "task_id": 7,
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "completed",
+        "progress_pct": 100,
+        "requested_model": "tft",
+        "model_used": "tft",
+        "fallback_reason": null,
+        "primary_metric": "mae",
+        "metrics": {
+          "mae": 4180.4,
+          "rmse": 5310.2
+        },
+        "horizon_hours": 40,
+        "issue_lead_hours": 15,
+        "validation_days": 30,
+        "test_range": "2025-01-01..2025-01-30",
+        "error": null,
+        "verdict": "worse",
+        "baseline_column": "Nominatie [kWh]",
+        "scored_rows": 720,
+        "model_mae": 4180.4,
+        "baseline_mae": 0,
+        "mae_delta": 12,
+        "mae_delta_ci95_low": 5,
+        "mae_delta_ci95_high": 19,
+        "mae_delta_ci_level_pct": 95,
+        "significant": true,
+        "info": []
+      },
+      "units": {
+        "horizon_hours": "h",
+        "issue_lead_hours": "h",
+        "validation_days": "d",
+        "progress_pct": "%",
+        "scored_rows": "rows",
+        "model_mae": "target unit",
+        "baseline_mae": "target unit",
+        "mae_delta": "target unit",
+        "mae_delta_pct": "%",
+        "mae_delta_ci95_low": "target unit",
+        "mae_delta_ci95_high": "target unit",
+        "mae_delta_ci_level_pct": "%"
+      },
+      "hint": "The model is not better than the nomination on the same rows. Say so; offer another model or 'auto' (at most 2 repair rounds, user approves each)."
+    }
+  },
+  "blocked": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "blocked",
+      "data": {
+        "stage": "preflight",
+        "issues": [
+          {
+            "id": "milestone.temp.issued_late",
+            "severity": "block",
+            "message": "Covariate 'temp' (forecast column 'temp_ecmwf_00z') was published 30 h before its valid time; the M1 gate (09:00 on D-1) needs at least 40 h, so the last forecast hours were published after the gate.",
+            "source": "task.advanced_config.issued_covariates.temp.lead_hours"
+          }
+        ]
+      },
+      "hint": "Resolve the block issues. For the confirm issues call ask_user with their ids in confirm_issue_ids; only the user's Accept lifts them. Nothing was started."
+    }
+  },
+  "blocked_confirm": {
+    "args": {
+      "task_id": 7
+    },
+    "envelope": {
+      "outcome": "blocked",
+      "data": {
+        "stage": "preflight",
+        "issues": [
+          {
+            "id": "tft.rollout",
+            "severity": "confirm",
+            "message": "The 72 h horizon is longer than TFT's native 48 h, so it feeds back its own forecasts; error grows with lead time.",
+            "source": "model-catalog.output_chunk_length"
+          }
+        ]
+      },
+      "hint": "Resolve the block issues. For the confirm issues call ask_user with their ids in confirm_issue_ids; only the user's Accept lifts them. Nothing was started."
+    }
+  },
+  "infeasible": {
+    "args": {
+      "task_id": 404
+    },
+    "envelope": {
+      "outcome": "infeasible",
+      "data": {
+        "status": 404,
+        "detail": "Forecast task not found"
+      },
+      "hint": "Fix the request; do not retry it unchanged."
+    }
+  },
+  "failed_run": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "failed",
+      "data": {
+        "stage": "run",
+        "task_id": 7,
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "failed",
+        "progress_pct": 100,
+        "requested_model": "tft",
+        "model_used": "tft",
+        "fallback_reason": null,
+        "primary_metric": "mae",
+        "metrics": null,
+        "horizon_hours": 40,
+        "issue_lead_hours": 15,
+        "validation_days": 30,
+        "test_range": "2025-01-01..2025-01-30",
+        "error": "no module named darts"
+      },
+      "units": {
+        "horizon_hours": "h",
+        "issue_lead_hours": "h",
+        "validation_days": "d",
+        "progress_pct": "%"
+      },
+      "hint": "The run did not finish; read `error`, fix the cause or ask the user."
+    }
+  },
+  "failed_timeout": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "failed",
+      "data": {
+        "stage": "wait",
+        "reason": "timeout",
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "running"
+      },
+      "hint": "The run was still running when the pipeline stopped waiting. Follow it with get_runs; do not start the pipeline again."
+    }
+  },
+  "failed_queued": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "failed",
+      "data": {
+        "stage": "wait",
+        "reason": "queued_too_long",
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "queued"
+      },
+      "hint": "The run is still queued: no worker has picked it up. Follow it with get_runs; do not start the pipeline again."
+    }
+  },
+  "failed_aborted": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "failed",
+      "data": {
+        "stage": "wait",
+        "reason": "aborted",
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "running"
+      },
+      "hint": "The pipeline was aborted while waiting; the run continues on the server. Follow it with get_runs; do not start the pipeline again."
+    }
+  },
+  "failed_polling": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "failed",
+      "data": {
+        "stage": "wait",
+        "reason": "error",
+        "action_taken": true,
+        "experiment_id": 900,
+        "error": "backend 500: db down"
+      },
+      "hint": "Polling failed but the run was started. Follow it with get_runs; do not start the pipeline again."
+    }
+  },
+  "self_gated_model": {
+    "args": {
+      "task_id": 7,
+      "milestone": "M1"
+    },
+    "envelope": {
+      "outcome": "ok",
+      "data": {
+        "stage": "post_check",
+        "task_id": 7,
+        "action_taken": true,
+        "experiment_id": 900,
+        "status": "completed",
+        "progress_pct": 100,
+        "requested_model": "innova_m1_tide",
+        "model_used": "innova_m1_tide",
+        "fallback_reason": null,
+        "primary_metric": "mae",
+        "metrics": {
+          "mae": 4180.4,
+          "rmse": 5310.2
+        },
+        "horizon_hours": 40,
+        "issue_lead_hours": 15,
+        "validation_days": 30,
+        "test_range": "2025-01-01..2025-01-31",
+        "weather_source": "mix",
+        "weather_source_label": "mean of ECMWF 18Z D-2 and ICON 48 h",
+        "weather_day_d": "ECMWF IFS 18Z D-2 and ICON-Seamless previous_day2, both issued before the gate",
+        "checkpoint": "model_A_hp2_L96_w_s43.pt",
+        "protocol_issue": "09:00 Europe/Amsterdam on D-1",
+        "error": null,
+        "verdict": "better",
+        "baseline_column": "Nominatie [kWh]",
+        "scored_rows": 720,
+        "model_mae": 4180.4,
+        "baseline_mae": 4520.1,
+        "mae_delta": -339.7,
+        "mae_delta_pct": -7.5,
+        "mae_delta_ci95_low": -561.3,
+        "mae_delta_ci95_high": -118.4,
+        "mae_delta_ci_level_pct": 95,
+        "significant": true,
+        "info": [
+          {
+            "id": "milestone.model_gate",
+            "severity": "info",
+            "message": "Innova M1 TiDE issues at its own M1 gate (09:00 Europe/Amsterdam on D-1) and brings its own gate-safe weather: KNMI measured weather before the gate; ECMWF 18Z D-2 and ICON previous_day2 forecasts for day D. The task's timezone, data_timezone and horizon_hours do not move that gate.",
+            "source": "model-catalog.gate_safe_weather"
+          }
+        ]
+      },
+      "units": {
+        "horizon_hours": "h",
+        "issue_lead_hours": "h",
+        "validation_days": "d",
+        "progress_pct": "%",
+        "scored_rows": "rows",
+        "model_mae": "target unit",
+        "baseline_mae": "target unit",
+        "mae_delta": "target unit",
+        "mae_delta_pct": "%",
+        "mae_delta_ci95_low": "target unit",
+        "mae_delta_ci95_high": "target unit",
+        "mae_delta_ci_level_pct": "%"
+      },
+      "hint": "Report the numbers from data only, with the interval and the scored rows."
+    }
+  }
+}

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Algorithm providers and stores</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #ffffff;
+      --color-ink:     #1f2328;
+      --color-muted:   #59636e;
+      --color-accent:  #0969da;
+      --font-sans:     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+      --font-mono:     ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-sans);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · Agreed 2026-11-18</p>
+    <h1>Algorithm providers and stores</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 960 464" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-providers-and-stores-title architecture-providers-and-stores-desc">
+        <title id="architecture-providers-and-stores-title">Algorithm providers and stores</title>
+        <desc id="architecture-providers-and-stores-desc">Structure diagram showing the kinds of algorithm provider (four local engines and a partner provider) and the three stores, each with one port into the platform.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#59636e"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0969da"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#0969da"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#ffffff"/>
+
+        <!-- Zones -->
+        <rect x="40" y="72" width="520" height="284" rx="8" fill="#1f2328" fill-opacity="0.02" stroke="#1f2328" stroke-opacity="0.10" stroke-width="0.8"/>
+        <rect x="52" y="66" width="204" height="12" rx="2" fill="#ffffff"/>
+        <text x="154" y="75" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.14em">ALGORITHM PROVIDER · KINDS</text>
+        <rect x="56" y="104" width="488" height="156" rx="8" fill="#1f2328" fill-opacity="0.02" stroke="#1f2328" stroke-opacity="0.10" stroke-width="0.8"/>
+        <rect x="68" y="98" width="148" height="12" rx="2" fill="#ffffff"/>
+        <text x="142" y="107" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.14em">LOCAL ENGINE · KINDS</text>
+        <rect x="600" y="72" width="320" height="284" rx="8" fill="#1f2328" fill-opacity="0.02" stroke="#1f2328" stroke-opacity="0.10" stroke-width="0.8"/>
+        <rect x="612" y="66" width="60" height="12" rx="2" fill="#ffffff"/>
+        <text x="642" y="75" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.14em">STORES</text>
+
+        <!-- Ports: solid stubs entering the zone edges (the model connects both) -->
+        <line x1="480" y1="40" x2="480" y2="72" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="760" y1="40" x2="760" y2="72" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="488" y="48" width="68" height="12" rx="2" fill="#ffffff"/>
+        <text x="522" y="57" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">ALGORITHM</text>
+        <rect x="768" y="48" width="36" height="12" rx="2" fill="#ffffff"/>
+        <text x="786" y="57" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">STORE</text>
+
+        <!-- Node: Simulation engine -->
+        <rect x="68" y="136" width="224" height="48" rx="6" fill="#ffffff"/>
+        <rect x="68" y="136" width="224" height="48" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-width="1"/>
+        <text x="180" y="164" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Simulation engine</text>
+
+        <!-- Node: Optimisation engine -->
+        <rect x="308" y="136" width="224" height="48" rx="6" fill="#ffffff"/>
+        <rect x="308" y="136" width="224" height="48" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-width="1"/>
+        <text x="420" y="164" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Optimisation engine</text>
+
+        <!-- Node: Forecasting engine -->
+        <rect x="68" y="200" width="224" height="48" rx="6" fill="#ffffff"/>
+        <rect x="68" y="200" width="224" height="48" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-width="1"/>
+        <text x="180" y="228" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Forecasting engine</text>
+
+        <!-- Node: Explanation engine -->
+        <rect x="308" y="200" width="224" height="48" rx="6" fill="#ffffff"/>
+        <rect x="308" y="200" width="224" height="48" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-width="1"/>
+        <text x="420" y="228" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Explanation engine</text>
+
+        <!-- Node: Partner algorithm provider -->
+        <rect x="56" y="276" width="488" height="64" rx="6" fill="#ffffff"/>
+        <rect x="56" y="276" width="488" height="64" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-width="1"/>
+        <text x="300" y="304" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Partner algorithm provider</text>
+        <text x="300" y="322" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">algorithms that run on the IoE platform</text>
+
+        <!-- Node: Database -->
+        <rect x="616" y="104" width="288" height="68" rx="6" fill="#ffffff"/>
+        <rect x="616" y="104" width="288" height="68" rx="6" fill="#1f2328" fill-opacity="0.05" stroke="#59636e" stroke-width="1"/>
+        <text x="760" y="142" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Database</text>
+
+        <!-- Node: Dataset files -->
+        <rect x="616" y="188" width="288" height="68" rx="6" fill="#ffffff"/>
+        <rect x="616" y="188" width="288" height="68" rx="6" fill="#1f2328" fill-opacity="0.05" stroke="#59636e" stroke-width="1"/>
+        <text x="760" y="226" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Dataset files</text>
+
+        <!-- Node: Experiment records -->
+        <rect x="616" y="272" width="288" height="68" rx="6" fill="#ffffff"/>
+        <rect x="616" y="272" width="288" height="68" rx="6" fill="#1f2328" fill-opacity="0.05" stroke="#59636e" stroke-width="1"/>
+        <text x="760" y="310" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Experiment records</text>
+
+        <!-- Note: the contract behind the ALGORITHM port -->
+        <text x="40" y="380" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace">one contract for every provider, local or partner</text>
+
+        <!-- Legend strip -->
+        <line x1="40" y1="396" x2="920" y2="396" stroke="#1f2328" stroke-opacity="0.10" stroke-width="0.8"/>
+        <text x="40" y="416" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" letter-spacing="0.14em">LEGEND</text>
+        <rect x="40" y="428" width="14" height="10" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="1"/>
+        <text x="60" y="436" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">service</text>
+        <rect x="144" y="428" width="14" height="10" rx="2" fill="#1f2328" fill-opacity="0.05" stroke="#59636e" stroke-width="1"/>
+        <text x="164" y="436" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">store</text>
+        <line x1="248" y1="433" x2="276" y2="433" stroke="#59636e" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="284" y="436" fill="#59636e" font-size="9" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">port into the block, linked in the model</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

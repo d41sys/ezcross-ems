@@ -1,0 +1,62 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg16
+    container_name: digires-postgres
+    environment:
+      POSTGRES_USER: digires
+      POSTGRES_PASSWORD: digires_dev
+      POSTGRES_DB: digires
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U digires"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    command: postgres -c shared_preload_libraries=timescaledb
+
+  redis:
+    image: redis:7-alpine
+    container_name: digires-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  ezc-server:
+    image: oven/bun:1.4-alpine
+    container_name: digires-ezc-server
+    working_dir: /app/harness
+    command: ["sh", "-c", "bun install && bun run --filter @ezcross/ezc-server start"]
+    volumes:
+      - ./harness:/app/harness
+      - ezc_sessions:/data/ezc-sessions
+    environment:
+      EZC_PORT: "8787"
+      EZC_HOSTNAME: "0.0.0.0"
+      EZC_BACKEND_URL: ${EZC_BACKEND_URL:-http://host.docker.internal:8000}
+      EZC_SERVER_SECRET: ${EZC_SERVER_SECRET:-}
+      EZC_MODEL: ${EZC_MODEL:-anthropic/claude-sonnet-4-5}
+      EZC_LOCAL_BASE_URL: ${EZC_LOCAL_BASE_URL:-http://host.docker.internal:11434/v1}
+      EZC_DEV_REDEEM: ${EZC_DEV_REDEEM:-0}
+      EZC_SESSION_DIR: /data/ezc-sessions
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      NODE_ENV: ${NODE_ENV:-development}
+    ports:
+      - "8787:8787"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  ezc_sessions:

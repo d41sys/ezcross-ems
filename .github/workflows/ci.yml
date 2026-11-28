@@ -1,0 +1,136 @@
+name: CI
+
+# Branch protection on dev requires the `ci` job.
+on:
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: digires
+          # Throwaway container on the runner; no password, so no credential in the repo.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: digires_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql+asyncpg://digires@localhost:5432/digires_test
+      REDIS_URL: redis://localhost:6379/0
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: echo "SECRET_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - run: uv sync --frozen --extra dev --extra rl
+      - name: Dependency audit (warn-only)
+        run: uv export --frozen --no-hashes --no-emit-project | grep -v '^-e' > /tmp/req.txt && uvx pip-audit -r /tmp/req.txt --ignore-vuln PYSEC-2022-42969 || true
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync mypy app/
+      - run: uv run --no-sync alembic upgrade head
+      - name: pytest + coverage
+        # Quarantined tests (#73).
+        run: >-
+          uv run --no-sync pytest -q -m "not validation"
+          --cov=app --cov-report=term-missing --cov-fail-under=55
+          --deselect tests/test_forecast_tasks_api.py::test_forecast_covariates_crawl
+
+  frontend:
+    runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - name: Audit (warn-only)
+        run: pnpm audit --audit-level=high || true
+      - run: pnpm test -- --coverage
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:storybook --retry=2
+      - run: pnpm build
+
+  harness:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: harness
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.x"
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - run: bunx tsc --noEmit -p tsconfig.json
+
+  graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.11.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - uses: astral-sh/setup-uv@v7
+      - run: cd frontend && pnpm install --frozen-lockfile && pnpm depcruise
+      - name: Dead code (warn-only)
+        run: cd backend && uvx vulture app/ --min-confidence 80 || true
+
+  title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conventional Commits PR title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          printf '%s' "$TITLE" | grep -qE '^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9./_-]+\))?!?: [^ ]' \
+            || { echo "PR title is not a Conventional Commit: $TITLE" >&2; exit 1; }
+
+  # The one required check: fails if any job above failed or was cancelled.
+  ci:
+    if: always()
+    needs: [backend, frontend, harness, graph, title]
+    runs-on: ubuntu-latest
+    steps:
+      - run: '[ "${{ contains(needs.*.result, ''failure'') || contains(needs.*.result, ''cancelled'') }}" = false ]'

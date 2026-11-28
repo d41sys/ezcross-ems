@@ -1,0 +1,1055 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DigiRES Architecture Diagrams</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:#f5f5f5; --color-ink:#2d3142; --color-muted:#4f5d75; --color-soft:#7a8399;
+      --color-rule:rgba(45,49,66,0.12); --color-accent:#eb6c36; --color-link:#2e5aa8;
+      --font-sans:'Geist',system-ui,sans-serif; --font-serif:'Instrument Serif',serif; --font-mono:'Geist Mono',ui-monospace,Menlo,monospace;
+    }
+    body { font-family:var(--font-sans); background:var(--color-paper); min-height:100vh; padding:3rem 2rem; color:var(--color-ink); }
+    .container { max-width:1200px; margin:0 auto; }
+    .page-header { margin-bottom:2rem; }
+    .header-eyebrow { font-family:var(--font-mono); font-size:0.66rem; font-weight:500; letter-spacing:0.18em; text-transform:uppercase; color:var(--color-muted); margin-bottom:0.75rem; }
+    h1 { font-family:var(--font-serif); font-size:clamp(1.75rem,3vw + 1rem,2.5rem); font-weight:400; letter-spacing:-0.02em; line-height:1.1; margin-bottom:0.5rem; }
+    h2 { font-family:var(--font-serif); font-size:clamp(1.4rem,2vw + 0.8rem,2rem); font-weight:400; letter-spacing:-0.02em; margin-bottom:0.5rem; }
+    .subtitle { font-size:1rem; line-height:1.55; color:var(--color-muted); max-width:56ch; }
+    /* Tabs: CSS-only via hidden radios. Radios are siblings preceding .tabbar and the panes,
+       so :checked / :focus-visible general-sibling selectors reach both labels and panes. */
+    .tab-radio { position:absolute; opacity:0; pointer-events:none; }
+    #tab-0:focus-visible ~ .tabbar label[for="tab-0"] { outline:2px solid var(--color-accent); outline-offset:2px; }
+    #tab-1:focus-visible ~ .tabbar label[for="tab-1"] { outline:2px solid var(--color-accent); outline-offset:2px; }
+    #tab-2:focus-visible ~ .tabbar label[for="tab-2"] { outline:2px solid var(--color-accent); outline-offset:2px; }
+    #tab-3:focus-visible ~ .tabbar label[for="tab-3"] { outline:2px solid var(--color-accent); outline-offset:2px; }
+    #tab-4:focus-visible ~ .tabbar label[for="tab-4"] { outline:2px solid var(--color-accent); outline-offset:2px; }
+    #tab-0:checked ~ .tabbar label[for="tab-0"] { color:var(--color-ink); background:#ffffff; border-color:var(--color-rule); box-shadow:0 1px 0 #ffffff; }
+    #tab-1:checked ~ .tabbar label[for="tab-1"] { color:var(--color-ink); background:#ffffff; border-color:var(--color-rule); box-shadow:0 1px 0 #ffffff; }
+    #tab-2:checked ~ .tabbar label[for="tab-2"] { color:var(--color-ink); background:#ffffff; border-color:var(--color-rule); box-shadow:0 1px 0 #ffffff; }
+    #tab-3:checked ~ .tabbar label[for="tab-3"] { color:var(--color-ink); background:#ffffff; border-color:var(--color-rule); box-shadow:0 1px 0 #ffffff; }
+    #tab-4:checked ~ .tabbar label[for="tab-4"] { color:var(--color-ink); background:#ffffff; border-color:var(--color-rule); box-shadow:0 1px 0 #ffffff; }
+    #tab-0:not(:checked) ~ #pane-0 { display:none; }
+    #tab-1:not(:checked) ~ #pane-1 { display:none; }
+    #tab-2:not(:checked) ~ #pane-2 { display:none; }
+    #tab-3:not(:checked) ~ #pane-3 { display:none; }
+    #tab-4:not(:checked) ~ #pane-4 { display:none; }
+    .tabbar { display:flex; gap:0.5rem; margin-bottom:2rem; flex-wrap:wrap; border-bottom:1px solid var(--color-rule); }
+    .tab { font-family:var(--font-mono); font-size:0.72rem; letter-spacing:0.06em; padding:0.55rem 1rem; border:1px solid transparent; border-bottom:none; background:transparent; color:var(--color-muted); cursor:pointer; border-radius:6px 6px 0 0; text-transform:uppercase; }
+    .tab:hover { color:var(--color-ink); }
+    .pane { margin-bottom:2rem; }
+    .pane .header { margin-bottom:2.5rem; }
+    .pane .diagram-container { overflow-x:auto; }
+    .pane svg { width:100%; min-width:var(--diagram-min-width); display:block; }
+    .cards { display:grid; grid-template-columns:1fr 1fr 1fr; gap:1rem; margin-top:1.5rem; }
+    @media (max-width:900px) { .cards { grid-template-columns:1fr; } }
+    .card { background:#ffffff; border:1px solid var(--color-rule); border-radius:8px; padding:1.1rem 1.25rem; }
+    .card-header { display:flex; align-items:center; gap:0.5rem; margin-bottom:0.6rem; }
+    .card-header h3 { font-size:0.86rem; font-weight:600; }
+    .card-dot { width:8px; height:8px; border-radius:50%; }
+    .card-dot.coral { background:var(--color-accent); }
+    .card-dot.muted { background:var(--color-soft); }
+    .card ul { list-style:none; }
+    .card li { font-size:0.82rem; line-height:1.5; color:var(--color-muted); padding-left:1rem; position:relative; margin-bottom:0.35rem; }
+    .card li::before { content:"—"; position:absolute; left:0; color:var(--color-soft); }
+    .card code { font-family:var(--font-mono); font-size:0.72rem; background:rgba(45,49,66,0.05); padding:0.1em 0.3em; border-radius:3px; }
+    .footer { margin-top:2rem; padding-top:1.5rem; border-top:1px solid rgba(45,49,66,0.10); font-family:var(--font-mono); font-size:0.72rem; letter-spacing:0.06em; color:var(--color-soft); display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="page-header">
+      <p class="header-eyebrow">DigiRES · Architecture</p>
+      <h1>Architecture Diagrams</h1>
+      <p class="subtitle">Platform architecture, high-level stack, experiment data model, MetaLearn aggregator sequence, and experiment lifecycle process — all in one page. Click a tab, or focus one and arrow through.</p>
+    </div>
+    <input type="radio" name="diagram-tab" id="tab-0" class="tab-radio" checked>
+    <input type="radio" name="diagram-tab" id="tab-1" class="tab-radio">
+    <input type="radio" name="diagram-tab" id="tab-2" class="tab-radio">
+    <input type="radio" name="diagram-tab" id="tab-3" class="tab-radio">
+    <input type="radio" name="diagram-tab" id="tab-4" class="tab-radio">
+    <div class="tabbar">
+      <label for="tab-0" class="tab">Architecture</label>
+      <label for="tab-1" class="tab">High-Level</label>
+      <label for="tab-2" class="tab">DB Schema</label>
+      <label for="tab-3" class="tab">MetaLearn Sequence</label>
+      <label for="tab-4" class="tab">Experiment Process</label>
+    </div>
+  <section class="pane" id="pane-0" data-source="digires-onboarding.html">
+    <div class="header">
+      <p class="header-eyebrow">Architecture · Onboarding</p>
+      <h2>DigiRES Platform</h2>
+      <p class="subtitle">Energy-management platform: a Next.js frontend calls a FastAPI backend that orchestrates the optimizer, pure calculation modules, and async Celery jobs over PostgreSQL and Redis.</p>
+    </div>
+    <div class="diagram-container" style="--diagram-min-width:1152px">
+<svg viewBox="0 0 1152 788" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="digires-onboarding-digires-onboarding-title digires-onboarding-digires-onboarding-desc">
+        <title id="digires-onboarding-digires-onboarding-title">DigiRES architecture overview</title>
+        <desc id="digires-onboarding-digires-onboarding-desc">Architecture diagram of the DigiRES energy-management platform: a browser client reaches a Next.js frontend, which calls a FastAPI backend inside three trust zones; the backend drives the ezcross-engine optimizer, pure calculation modules, and Celery workers over PostgreSQL and Redis, and calls out to weather and SMTP services.</desc>
+        <defs>
+
+          <marker id="digires-onboarding-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+
+          <marker id="digires-onboarding-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/>
+          </marker>
+
+          <marker id="digires-onboarding-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+          </marker>
+
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- ZONES (trust boundaries — painted first) -->
+
+        <!-- PUBLIC -->
+        <rect x="16" y="16" width="880" height="152" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="36" y="20" width="180" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="126" y="30" fill="rgba(45,49,66,0.40)" font-size="7"
+              font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">PUBLIC · UNTRUSTED</text>
+
+        <!-- APPLICATION -->
+        <rect x="16" y="200" width="880" height="324" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="36" y="204" width="224" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="148" y="214" fill="rgba(45,49,66,0.40)" font-size="7"
+              font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">APPLICATION · AUTHENTICATED API</text>
+
+        <!-- DATA -->
+        <rect x="16" y="556" width="880" height="152" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="200" y="560" width="152" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="276" y="570" fill="rgba(45,49,66,0.40)" font-size="7"
+              font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">DATA · PRIVATE NETWORK</text>
+
+        <!-- ARROWS (before boxes) -->
+
+        <!-- P1 Browser → Next.js (coral) -->
+        <line x1="148" y1="108" x2="300" y2="108" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#digires-onboarding-arrow-accent)"/>
+        <rect x="188" y="84" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="224" y="93" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">HTTPS · SSR</text>
+
+        <!-- P2 Next.js → FastAPI top edge (coral) -->
+        <path d="M 420 108 H 630 Q 638 108 638 116 V 232"
+              fill="none" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#digires-onboarding-arrow-accent)"/>
+        <rect x="489" y="84" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="525" y="93" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">REST + JWT</text>
+
+        <!-- P3 FastAPI → Engine (coral) -->
+        <line x1="696" y1="276" x2="748" y2="276" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#digires-onboarding-arrow-accent)"/>
+        <rect x="698" y="252" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="722" y="261" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">IMPORT</text>
+
+        <!-- P4 FastAPI → Calculations (coral) -->
+        <path d="M 676 320 V 344 Q 676 352 684 352 H 780 Q 788 352 788 360 V 384"
+              fill="none" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#digires-onboarding-arrow-accent)"/>
+        <rect x="690" y="328" width="84" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="732" y="337" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">DICT IN / OUT</text>
+
+        <!-- Engine → Calculations (dashed, KPI inputs) -->
+        <line x1="808" y1="320" x2="808" y2="384" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#digires-onboarding-arrow)"/>
+        <rect x="816" y="344" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="820" y="353" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.06em">KPI INPUTS</text>
+
+        <!-- FastAPI → Celery (enqueue) -->
+        <path d="M 580 296 H 548 Q 540 296 540 304 V 376 Q 540 384 532 384 H 520"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#digires-onboarding-arrow)"/>
+        <rect x="478" y="328" width="54" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="528" y="337" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">ENQUEUE</text>
+
+        <!-- Celery → Calculations (dashed, hops over SQL line) -->
+        <path d="M 520 412 H 616 a 8,8 0 0,1 16,0 H 728"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#digires-onboarding-arrow)"/>
+        <rect x="528" y="424" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="560" y="433" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">EXECUTE</text>
+
+        <!-- FastAPI → PostgreSQL (SQL) -->
+        <line x1="624" y1="320" x2="624" y2="576" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#digires-onboarding-arrow)"/>
+        <rect x="584" y="442" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="612" y="451" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">SQL</text>
+
+        <!-- FastAPI → Redis (cache, dashed) -->
+        <path d="M 580 256 H 172 Q 164 256 164 264 V 576"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#digires-onboarding-arrow)"/>
+        <rect x="316" y="244" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="344" y="253" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CACHE</text>
+
+        <!-- Celery → Redis (broker, dashed) -->
+        <path d="M 446 440 V 596 Q 446 604 438 604 H 216"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#digires-onboarding-arrow)"/>
+        <rect x="374" y="468" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="426" y="477" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">BROKER</text>
+
+        <!-- EXT Weather: FastAPI → Weather (right corridor) -->
+        <path d="M 696 244 H 708 Q 716 244 716 236 V 220 Q 716 212 724 212 H 940 Q 948 212 948 220 V 248 Q 948 256 956 256"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#digires-onboarding-arrow-link)"/>
+        <rect x="856" y="222" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="892" y="231" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">HTTP</text>
+
+        <path d="M 668 232 V 196 Q 668 188 676 188 H 1100 Q 1108 188 1108 196 V 440 Q 1108 448 1100 448 H 1072"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#digires-onboarding-arrow-link)"/>
+        <rect x="1088" y="308" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1100" y="317" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="end" letter-spacing="0.06em">SEND MAIL</text>
+
+        <!-- PUBLIC ZONE -->
+
+        <!-- Browser (User) -->
+        <rect x="48" y="80" width="100" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="80" width="100" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <rect x="56" y="86" width="24" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.4)" stroke-width="0.8"/>
+        <text x="68" y="95" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">USER</text>
+        <text x="98" y="110" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Browser</text>
+        <text x="98" y="125" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Planner / Analyst</text>
+
+        <!-- Next.js Frontend -->
+        <rect x="300" y="80" width="120" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="300" y="80" width="120" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="308" y="86" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="322" y="95" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SSR</text>
+        <text x="360" y="110" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Next.js 14</text>
+        <text x="360" y="125" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">App Router :3000</text>
+        <!-- APPLICATION ZONE -->
+
+        <!-- FastAPI Backend (focal) -->
+        <rect x="580" y="232" width="116" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="580" y="232" width="116" height="88" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+        <rect x="588" y="238" width="28" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.40)" stroke-width="0.8"/>
+        <text x="602" y="247" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="638" y="266" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FastAPI</text>
+        <text x="638" y="282" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">:8000 · v1 routes</text>
+        <text x="638" y="296" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">JWT · Pydantic v2</text>
+
+        <!-- ezcross-engine -->
+        <rect x="748" y="232" width="120" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="748" y="232" width="120" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="756" y="238" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="782" y="247" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ENGINE</text>
+        <text x="808" y="266" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">ezcross-engine</text>
+        <text x="808" y="282" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">day-ahead optimizer</text>
+        <text x="808" y="296" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">CityLearn datasets</text>
+
+        <!-- Calculation Modules -->
+        <rect x="728" y="384" width="140" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="728" y="384" width="140" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="736" y="390" width="56" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="764" y="399" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CALC</text>
+        <text x="798" y="418" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Calculation Modules</text>
+        <text x="798" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">demand · KPI · troef</text>
+        <text x="798" y="448" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">pure · dict in / out</text>
+
+        <!-- Celery Workers -->
+        <rect x="420" y="384" width="100" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="420" y="384" width="100" height="56" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="428" y="390" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.20)" stroke-width="0.8"/>
+        <text x="442" y="399" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">JOBS</text>
+        <text x="470" y="414" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Celery</text>
+        <text x="470" y="429" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">11 async tasks</text>
+
+        <!-- DATA ZONE -->
+
+        <!-- PostgreSQL (focal 2: primary store) -->
+        <rect x="564" y="576" width="120" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="564" y="576" width="120" height="56" rx="6" fill="rgba(235,108,54,0.05)" stroke="rgba(235,108,54,0.60)" stroke-width="1"/>
+        <rect x="572" y="582" width="22" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+        <text x="583" y="591" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="624" y="606" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">PostgreSQL 16</text>
+        <text x="624" y="621" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">SQLAlchemy 2.0 async</text>
+
+        <!-- Redis -->
+        <rect x="104" y="576" width="112" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="104" y="576" width="112" height="56" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="112" y="582" width="26" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="125" y="591" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CACHE</text>
+        <text x="160" y="606" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Redis</text>
+        <text x="160" y="621" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">cache + broker</text>
+
+        <!-- EXTERNAL COLUMN (right of zones) -->
+
+        <!-- Weather -->
+        <rect x="956" y="212" width="120" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="956" y="212" width="120" height="88" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="964" y="218" width="44" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="986" y="227" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">FEED</text>
+        <text x="1016" y="246" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Weather</text>
+        <text x="1016" y="262" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">meteorological</text>
+        <text x="1016" y="276" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">demand + PV input</text>
+
+        <!-- SMTP Email -->
+        <rect x="960" y="404" width="112" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="960" y="404" width="112" height="88" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="968" y="410" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="984" y="419" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SMTP</text>
+        <text x="1016" y="438" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Email</text>
+        <text x="1016" y="454" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">notifications</text>
+        <text x="1016" y="468" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">alerts · digests</text>
+
+        <!-- LEGEND -->
+        <line x1="48" y1="716" x2="1104" y2="716" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="736" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">LEGEND</text>
+
+        <rect x="128" y="726" width="14" height="10" rx="2" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+        <text x="150" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Focal component</text>
+
+        <rect x="272" y="726" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="294" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Backend / module</text>
+
+        <rect x="440" y="726" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="462" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Store / state</text>
+
+        <rect x="580" y="726" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <text x="602" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">External / user</text>
+
+        <rect x="732" y="726" width="14" height="10" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="754" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Async / optional</text>
+
+        <line x1="908" y1="731" x2="922" y2="731" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#digires-onboarding-arrow-accent)"/>
+        <text x="930" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Primary path</text>
+
+        <line x1="1024" y1="731" x2="1038" y2="731" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#digires-onboarding-arrow-link)"/>
+        <text x="1046" y="735" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">External call</text>
+
+      </svg>
+    </div>
+<div class="cards">
+        <div class="card">
+          <div class="card-header"><span class="card-dot coral"></span><h3>Primary Path</h3></div>
+          <ul>
+            <li><strong>Browser → Next.js</strong> — SSR pages and planner UI</li>
+            <li><strong>Next.js → FastAPI</strong> — calls go through <code>lib/api.ts</code> with JWT handling</li>
+            <li><strong>FastAPI → engine + calculations</strong> — registry-driven optimization and pure dict-in/dict-out modules</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot link"></span><h3>External Dependencies</h3></div>
+          <ul>
+            <li><strong>Weather feeds</strong> — HTTP meteorological inputs for demand and PV forecasting</li>
+            <li><strong>SMTP</strong> — notifications, alerts, and digests through <code>email_service.py</code></li>
+            <li><strong>CityLearn datasets</strong> — simulation data under <code>packages/metalearn/</code></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot muted"></span><h3>Trust Boundaries</h3></div>
+          <ul>
+            <li><strong>Public</strong> — browser and rendered frontend</li>
+            <li><strong>Application</strong> — authenticated FastAPI routes, Pydantic v2 validation, services-only business logic</li>
+            <li><strong>Data</strong> — PostgreSQL and Redis are backend-only stores</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot ink"></span><h3>Async Workers</h3></div>
+          <ul>
+            <li>Celery hosts 11 task modules for experiments, simulations, schedules, forecasts, explanations, and agents.</li>
+            <li>Redis provides the broker and cache surface.</li>
+            <li>Long optimization runs stay off the HTTP request path.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot coral"></span><h3>ezcross-engine</h3></div>
+          <ul>
+            <li>Versioned Python package under <code>packages/ezcross-engine/</code>.</li>
+            <li>Current algorithm surface includes day-ahead aggregation and AI dispatch.</li>
+            <li>The registry exposes engines and algorithms to the backend and UI.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-dot muted"></span><h3>Repository Map</h3></div>
+          <ul>
+            <li><code>frontend/</code> — Next.js 14 App Router and shadcn UI</li>
+            <li><code>backend/app/api/v1/endpoints/</code> — route modules</li>
+            <li><code>backend/app/services/calculations/</code> — pure energy and cost functions</li>
+            <li><code>packages/ezcross-engine/</code> — optimizer package and tests</li>
+          </ul>
+        </div>
+      </div>
+
+  </section>
+  <section class="pane" id="pane-1" data-source="digires-high-level.html">
+    <div class="header">
+      <p class="header-eyebrow">High-Level · Application Stack</p>
+      <h2>DigiRES High-Level Architecture</h2>
+      <p class="subtitle">Five functional phases over the container stack: sources feed the API tier, which computes through the engine and calculation layer, persists to storage, and surfaces through the dashboard. Celery orchestrates the async tier.</p>
+    </div>
+    <div class="diagram-container" style="--diagram-min-width:1000px">
+<svg viewBox="0 0 1000 540" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="digires-high-level-highlevel-title digires-high-level-highlevel-desc">
+        <title id="digires-high-level-highlevel-title">DigiRES high-level data stack</title>
+        <desc id="digires-high-level-highlevel-desc">High-level diagram of DigiRES as a five-phase data stack: external sources (weather, datasets, CityLearn packs) feed the FastAPI API tier, which runs the ezcross-engine and calculation modules, stores results in PostgreSQL and Redis, and presents dashboards through Next.js, with Celery as the async orchestration bar.</desc>
+        <defs>
+          <pattern id="digires-high-level-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="11" cy="11" r="0.8" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+          <marker id="digires-high-level-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="digires-high-level-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+          <marker id="digires-high-level-arrow-sm" markerWidth="6" markerHeight="5" refX="5" refY="2.5" orient="auto"><polygon points="0 0, 6 2.5, 0 5" fill="#4f5d75"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <rect width="100%" height="100%" fill="url(#digires-high-level-dots)" opacity="0.55"/>
+
+        <!-- Chevron banner: 5 phases × 1 col over effective_w 1000 -->
+        <!-- widths: 1000/5 = 200 each -->
+        <polygon points="4,4 192,4 204,18 192,32 4,32" fill="#2d3142"/>
+        <polygon points="204,4 392,4 404,18 392,32 204,32 216,18" fill="#3d4460"/>
+        <polygon points="404,4 592,4 604,18 592,32 404,32 416,18" fill="#2d3142"/>
+        <polygon points="604,4 792,4 804,18 792,32 604,32 616,18" fill="#3d4460"/>
+        <polygon points="804,4 996,4 996,32 804,32 816,18" fill="#2d3142"/>
+        <text x="104" y="21" fill="#f5f5f5" font-size="7" font-family="'Geist Mono',monospace" letter-spacing="0.14em" text-anchor="middle">SOURCES</text>
+        <text x="310" y="21" fill="#f5f5f5" font-size="7" font-family="'Geist Mono',monospace" letter-spacing="0.14em" text-anchor="middle">API TIER</text>
+        <text x="516" y="21" fill="#f5f5f5" font-size="7" font-family="'Geist Mono',monospace" letter-spacing="0.14em" text-anchor="middle">COMPUTE</text>
+        <text x="710" y="21" fill="#f5f5f5" font-size="7" font-family="'Geist Mono',monospace" letter-spacing="0.14em" text-anchor="middle">STORAGE</text>
+        <text x="900" y="21" fill="#f5f5f5" font-size="7" font-family="'Geist Mono',monospace" letter-spacing="0.14em" text-anchor="middle">VISUALIZATION</text>
+
+        <!-- Source zone (dashed) -->
+        <rect x="4" y="40" width="192" height="336" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="0.8" stroke-dasharray="6,3"/>
+
+        <!-- Cluster boundary -->
+        <rect x="204" y="40" width="792" height="336" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.18)" stroke-width="1.2"/>
+
+        <!-- Connectors (drawn before node rects for z-order) -->
+        <!-- Browser -> FastAPI (HTTPS + JWT) -->
+        <path d="M 184 332 H 216 V 160 H 230" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#digires-high-level-arrow-accent)"/>
+        <!-- Open-Meteo -> FastAPI (secondary) -->
+        <path d="M 184 92 H 216 V 140 H 230" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- Uploaded CSVs -> FastAPI -->
+        <path d="M 184 172 H 230" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- CityLearn packs -> FastAPI -->
+        <path d="M 184 252 H 216 V 200 H 230" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- FastAPI -> ezcross-engine (invoke, sync) -->
+        <path d="M 386 160 H 436" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#digires-high-level-arrow-accent)"/>
+        <!-- FastAPI -> Calculations (pure dict in/out) -->
+        <path d="M 386 176 H 416 Q 424 176 424 184 V 256 H 436" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- ezcross-engine -> PostgreSQL (results persist) -->
+        <path d="M 592 160 H 630" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- Calculations -> PostgreSQL: route above Redis, then enter PostgreSQL from below. -->
+        <path d="M 576 216 V 208 H 702 Q 710 208 710 200" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- Celery bar -> Redis (broker drop) -->
+        <path d="M 710 96 V 212" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- Redis -> Celery (trigger) -->
+        <path d="M 730 212 V 96" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- FastAPI -> Next.js (SSR fetch) -->
+        <path d="M 386 144 H 404 Q 412 144 412 136 V 112 Q 412 104 420 104 H 702 a 8 8 0 0 1 16 0 H 722 a 8 8 0 0 1 16 0 H 824 V 116" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#digires-high-level-arrow)"/>
+        <!-- PostgreSQL -> Explanations (artifacts) -->
+        <path d="M 786 160 H 808 V 256 H 820" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#digires-high-level-arrow)"/>
+
+        <!-- Orchestration bar (Celery) -->
+        <rect x="216" y="52" width="768" height="44" rx="4" fill="rgba(45,49,66,0.05)" stroke="rgba(45,49,66,0.18)" stroke-width="0.8"/>
+        <text x="600" y="71" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Celery Workers</text>
+        <text x="600" y="84" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">experiment · simulation · environment_run · comparison · schedule</text>
+
+        <!-- Source nodes -->
+        <!-- Open-Meteo -->
+        <rect x="16" y="60" width="168" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="24" y="66" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="36" y="75" fill="#7a8399" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <text x="100" y="94" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Open-Meteo</text>
+        <text x="100" y="108" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">weather covariates</text>
+
+        <!-- Uploaded CSVs -->
+        <rect x="16" y="140" width="168" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="24" y="146" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="36" y="155" fill="#7a8399" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <text x="100" y="174" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Uploaded CSVs</text>
+        <text x="100" y="188" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">datasets · library</text>
+
+        <!-- CityLearn packs -->
+        <rect x="16" y="220" width="168" height="64" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="24" y="226" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="36" y="235" fill="#7a8399" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <text x="100" y="254" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">CityLearn Packs</text>
+        <text x="100" y="268" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">MetaLearn data</text>
+
+        <!-- Browser clients -->
+        <rect x="16" y="300" width="168" height="64" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <rect x="24" y="306" width="24" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.4)" stroke-width="0.8"/>
+        <text x="36" y="315" fill="#7a8399" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">USER</text>
+        <text x="100" y="334" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Planner Browser</text>
+        <text x="100" y="348" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">HTTPS</text>
+
+        <!-- Cluster nodes -->
+        <!-- FastAPI (chevron cx = 310) -->
+        <rect x="234" y="120" width="152" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="242" y="126" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="254" y="135" fill="#4f5d75" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+        <text x="310" y="164" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">FastAPI</text>
+        <text x="310" y="178" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">32 route modules · v1</text>
+
+        <!-- ezcross-engine (chevron cx = 516) — focal -->
+        <rect x="440" y="120" width="152" height="80" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1.2"/>
+        <rect x="448" y="126" width="48" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.40)" stroke-width="0.8"/>
+        <text x="472" y="135" fill="#eb6c36" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">ENGINE</text>
+        <text x="516" y="164" fill="#eb6c36" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">ezcross-engine</text>
+        <text x="516" y="178" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">forecast · optimize · KPI</text>
+
+        <!-- Calculations (chevron cx = 516) -->
+        <rect x="440" y="216" width="152" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="448" y="222" width="30" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="463" y="231" fill="#4f5d75" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">CALC</text>
+        <text x="516" y="260" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Calc Modules</text>
+        <text x="516" y="274" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">demand · troef · risk</text>
+
+        <!-- PostgreSQL (chevron cx = 710) -->
+        <rect x="634" y="120" width="152" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="642" y="126" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="652" y="135" fill="#4f5d75" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+        <text x="710" y="164" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">PostgreSQL 16</text>
+        <text x="710" y="178" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">35 tables · JSONB</text>
+
+        <!-- Redis (chevron cx = 710) -->
+        <rect x="634" y="216" width="152" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="642" y="222" width="34" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="659" y="231" fill="#4f5d75" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">CACHE</text>
+        <text x="710" y="260" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Redis</text>
+        <text x="710" y="274" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">broker + cache</text>
+
+        <!-- Next.js dashboard (chevron cx = 900) -->
+        <rect x="824" y="120" width="152" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="832" y="126" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="844" y="135" fill="#4f5d75" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">SSR</text>
+        <text x="900" y="164" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Next.js 14</text>
+        <text x="900" y="178" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">dashboards · wizards</text>
+
+        <!-- Explanations (chevron cx = 900) -->
+        <rect x="824" y="216" width="152" height="80" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <rect x="832" y="222" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="852" y="231" fill="#4f5d75" font-size="6.5" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">EXPLAIN</text>
+        <text x="900" y="260" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Explanations</text>
+        <text x="900" y="274" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">SHAP · counterfactual</text>
+
+        <!-- Connectors (before nodes already satisfied — nodes drawn above; redraw connectors FIRST is impossible now, so keep them behind by drawing order — NOTE: connectors are already placed above in code order before node rects) -->
+
+      </svg>
+    </div>
+<div class="cards">
+      <div class="card">
+        <div class="card-header"><span class="card-dot coral"></span><h3>Primary Path</h3></div>
+        <ul>
+          <li>Planner → FastAPI → ezcross-engine → PostgreSQL → Next.js dashboard</li>
+          <li>Sync compute for small runs; anything long-running is dispatched to Celery via Redis and polled</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-dot muted"></span><h3>Trust Boundaries</h3></div>
+        <ul>
+          <li>External zone (dashed): public internet — weather API, uploaded files, browser clients</li>
+          <li>Cluster boundary (solid): private network — FastAPI, engine, calc modules, Postgres, Redis, Celery</li>
+          <li>JWT auth at the API edge; demo login <code>demo@digires.eu</code> scoped to workspaces</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-dot muted"></span><h3>Not Shown as Nodes</h3></div>
+        <ul>
+          <li>MLflow tracking (experiments), SMTP notifications, SHAP explanation pipeline</li>
+          <li>Alembic migrations, demo seeder, algorithm comparison runner</li>
+          <li>MetaLearn package — see sequence diagram</li>
+        </ul>
+      </div>
+    </div>
+
+  </section>
+  <section class="pane" id="pane-2" data-source="db-schema-experiments.html">
+    <div class="header">
+      <p class="header-eyebrow">Database Schema · Experiment Subsystem</p>
+      <h2>Experiment Data Model</h2>
+      <p class="subtitle">The experiment subsystem of the DigiRES database: environments group buildings into LECs, users and workspaces own content, experiments carry engine config, runs and schedules drive execution. 35 tables total — this shows the core execution cluster. Every edge is a declared ForeignKey with its ON DELETE action.</p>
+    </div>
+    <div class="diagram-container" style="--diagram-min-width:1000px">
+<svg viewBox="0 0 1000 860" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="db-schema-experiments-db-schema-title db-schema-experiments-db-schema-desc">
+        <title id="db-schema-experiments-db-schema-title">Experiment subsystem database schema</title>
+        <desc id="db-schema-experiments-db-schema-desc">Database schema diagram of eight PostgreSQL tables: users, workspaces, environments, lecs, buildings, experiments, environment runs, and experiment schedules. Declared foreign keys: environments.user_id and workspace_id to users and workspaces; lecs and buildings to environments with CASCADE; buildings.lec_id to lecs with SET NULL; experiments.created_by to users with RESTRICT, environment_id and workspace_id with SET NULL; environment_runs.environment_id to environments with CASCADE; experiment_schedules.owner_id to users with CASCADE. experiments.dataset_id is a plain integer with no foreign key.</desc>
+        <defs>
+          <marker id="db-schema-experiments-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="db-schema-experiments-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- FK connectors (drawn before tables for z-order). Crossings resolved with hop arcs. -->
+        <!-- users.id → environments.user_id (CASCADE). Exits users top, enters env left at user_id row. -->
+        <path d="M 125 420 V 370 Q 125 362 133 362 H 212 a 8 8 0 0 1 16 0 H 300 a 8 8 0 0 1 16 0 H 320" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+        <rect x="150" y="356" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="182" y="365" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.03em">CASCADE</text>
+
+        <!-- workspaces.id → environments.workspace_id (SET NULL). Enters env left at workspace_id row. -->
+        <path d="M 190 282 H 300 Q 308 282 308 290 V 374 Q 308 382 316 382 H 320" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+
+        <!-- users.id → datasets.uploaded_by (no ondelete declared). -->
+        <path d="M 190 482 H 232" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+
+        <!-- workspaces.id → datasets.workspace_id (SET NULL). Hops over the uploaded_by edge. -->
+        <path d="M 190 302 H 212 Q 220 302 220 310 V 474 a 8 8 0 0 1 0 16 V 494 Q 220 502 232 502" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+
+        <!-- environments.id → lecs.environment_id (CASCADE) — focal destructive FK. -->
+        <path d="M 436 274 H 500" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#db-schema-experiments-arrow-accent)"/>
+        <rect x="440" y="252" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="468" y="261" fill="#eb6c36" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.03em">CASCADE</text>
+
+        <!-- environments.id → buildings.environment_id (CASCADE). -->
+        <path d="M 436 302 H 460 Q 468 302 468 310 V 414 Q 468 422 476 422 H 500" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#db-schema-experiments-arrow-accent)"/>
+
+        <!-- lecs.id → buildings.lec_id (SET NULL). -->
+        <path d="M 620 244 H 660 Q 668 244 668 252 V 434 Q 668 442 660 442 H 620" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+        <rect x="672" y="338" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="676" y="347" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.03em">SET NULL</text>
+
+        <!-- environments.id → experiments.environment_id (SET NULL). Enters env row. -->
+        <path d="M 436 342 H 444 Q 452 342 452 350 V 634 Q 452 642 460 642 H 520" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+
+        <!-- workspaces.id → experiments.workspace_id (SET NULL). Left corridor, then under experiments into its left edge. -->
+        <path d="M 60 322 H 44 Q 36 322 36 330 V 614 Q 36 622 44 622 H 92 a 8 8 0 0 1 16 0 H 152 a 8 8 0 0 1 16 0 H 372 a 8 8 0 0 1 16 0 H 444 a 8 8 0 0 1 16 0 H 520" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+
+        <!-- users.id → experiments.created_by (RESTRICT). Hops over env-runs vertical. -->
+        <path d="M 100 584 V 662 H 152 a 8 8 0 0 1 16 0 H 372 a 8 8 0 0 1 16 0 H 520" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+        <rect x="120" y="644" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="150" y="653" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.03em">RESTRICT</text>
+
+        <!-- environments.id → environment_runs.environment_id (CASCADE). Exits env bottom. -->
+        <path d="M 380 424 V 814 Q 380 822 388 822 H 520" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#db-schema-experiments-arrow-accent)"/>
+
+        <!-- users.id → experiment_schedules.owner_id (CASCADE). Under experiments bottom, right to schedules. -->
+        <path d="M 160 584 V 852 Q 160 860 168 860 H 748 Q 756 860 756 852 V 830 H 760" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#db-schema-experiments-arrow)"/>
+
+        <!-- Table: users -->
+        <g>
+          <rect x="60" y="420" width="130" height="164" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="60" y="420" width="130" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="68" y="436" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">users</text>
+          <line x1="60" y1="444" x2="190" y2="444" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="68" y="462" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="182" y="462" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="68" y="482" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">email <tspan fill="#4f5d75">UQ</tspan></text>
+          <text x="182" y="482" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">varchar</text>
+          <text x="68" y="502" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">password_hash</text>
+          <text x="182" y="502" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">varchar</text>
+          <text x="68" y="522" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">role</text>
+          <text x="182" y="522" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="68" y="542" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">country</text>
+          <text x="182" y="542" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="68" y="562" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 3 more columns</text>
+        </g>
+
+        <!-- Table: workspaces -->
+        <g>
+          <rect x="60" y="240" width="130" height="108" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="60" y="240" width="130" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="68" y="256" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">workspaces</text>
+          <line x1="60" y1="264" x2="190" y2="264" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="68" y="282" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="182" y="282" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="68" y="302" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">slug <tspan fill="#4f5d75">UQ</tspan></text>
+          <text x="182" y="302" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">varchar</text>
+          <text x="68" y="322" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">owner_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="182" y="322" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+        </g>
+
+        <!-- Table: environments (focal header) -->
+        <g>
+          <rect x="320" y="240" width="116" height="184" rx="6" fill="rgba(235,108,54,0.05)" stroke="#eb6c36" stroke-width="1.2"/>
+          <rect x="320" y="240" width="116" height="24" rx="6" fill="rgba(235,108,54,0.10)"/>
+          <text x="328" y="256" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">environments</text>
+          <line x1="320" y1="264" x2="436" y2="264" stroke="rgba(235,108,54,0.25)" stroke-width="0.8"/>
+          <text x="328" y="282" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="428" y="282" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="328" y="302" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">env_type</text>
+          <text x="428" y="302" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="328" y="322" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">status</text>
+          <text x="428" y="322" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="328" y="342" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">country</text>
+          <text x="428" y="342" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="328" y="362" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">user_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="428" y="362" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="328" y="382" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">workspace_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="428" y="382" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="328" y="402" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 8 more columns</text>
+        </g>
+
+        <!-- Table: lecs -->
+        <g>
+          <rect x="500" y="212" width="120" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="500" y="212" width="120" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="508" y="228" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">lecs</text>
+          <line x1="500" y1="236" x2="620" y2="236" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="508" y="254" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="612" y="254" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="274" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">environment_id <tspan fill="#eb6c36">FK</tspan></text>
+          <text x="612" y="274" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="292" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 3 more columns</text>
+        </g>
+
+        <!-- Table: buildings -->
+        <g>
+          <rect x="500" y="360" width="120" height="184" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="500" y="360" width="120" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="508" y="376" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">buildings</text>
+          <line x1="500" y1="384" x2="620" y2="384" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="508" y="402" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="612" y="402" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="422" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">environment_id <tspan fill="#eb6c36">FK</tspan></text>
+          <text x="612" y="422" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="442" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">lec_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="612" y="442" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="462" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">building_type</text>
+          <text x="612" y="462" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="508" y="482" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">floor_area_m2</text>
+          <text x="612" y="482" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">float</text>
+          <text x="508" y="502" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">is_energy_hub</text>
+          <text x="612" y="502" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">bool</text>
+          <text x="508" y="522" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 11 more columns</text>
+        </g>
+
+        <!-- Table: experiments -->
+        <g>
+          <rect x="520" y="560" width="180" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="520" y="560" width="180" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="528" y="576" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">experiments</text>
+          <line x1="520" y1="584" x2="700" y2="584" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="528" y="602" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="692" y="602" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="622" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">workspace_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="692" y="622" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="642" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">environment_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="692" y="642" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="662" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">created_by <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="692" y="662" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="682" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">engine_id</text>
+          <text x="692" y="682" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">varchar</text>
+          <text x="528" y="702" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">dataset_id</text>
+          <text x="692" y="702" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="722" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">status</text>
+          <text x="692" y="722" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="528" y="742" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">results</text>
+          <text x="692" y="742" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">json</text>
+          <text x="528" y="758" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 36 more columns</text>
+        </g>
+
+        <!-- Table: environment_runs -->
+        <g>
+          <rect x="520" y="780" width="180" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="520" y="780" width="180" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="528" y="796" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">environment_runs</text>
+          <line x1="520" y1="804" x2="700" y2="804" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="528" y="822" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">environment_id <tspan fill="#eb6c36">FK</tspan></text>
+          <text x="692" y="822" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="842" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 11 more columns</text>
+        </g>
+
+        <!-- Table: experiment_schedules -->
+        <g>
+          <rect x="760" y="780" width="180" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="760" y="780" width="180" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="768" y="796" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">experiment_schedules</text>
+          <line x1="760" y1="804" x2="940" y2="804" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="768" y="822" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">owner_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="932" y="822" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="768" y="842" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 10 more columns</text>
+        </g>
+
+        <!-- datasets (compact, right of users) -->
+        <g>
+          <rect x="232" y="440" width="120" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="232" y="440" width="120" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="240" y="456" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">datasets</text>
+          <line x1="232" y1="464" x2="352" y2="464" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="240" y="482" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">uploaded_by <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="344" y="482" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="240" y="502" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">workspace_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="344" y="502" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="240" y="520" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 11 more columns</text>
+        </g>
+
+        <!-- datasets FK stubs -->
+        <path d="M 352 478 H 380" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="384" y="481" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.03em">referenced from</text>
+        <text x="384" y="492" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.03em">experiments.dataset_id*</text>
+
+      </svg>
+    </div>
+<div class="cards">
+      <div class="card">
+        <div class="card-header"><span class="card-dot coral"></span><h3>Deletion Semantics</h3></div>
+        <ul>
+          <li>Deleting an <code>environment</code> cascades to <code>buildings</code>, <code>lecs</code>, <code>environment_runs</code>, and the owning user link — the focal destructive path</li>
+          <li>Deleting a <code>user</code> cascades environments, schedules and workspace membership, but <code>RESTRICT</code> blocks removal while authored <code>experiments</code> exist</li>
+          <li><code>experiments</code> and <code>datasets</code> merely <code>SET NULL</code> on workspace deletion — run history survives</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-dot muted"></span><h3>Not Declared as FKs</h3></div>
+        <ul>
+          <li><code>experiments.dataset_id</code> is a plain <code>int</code> — datasets are referenced loosely, no ON DELETE behavior (marked * in diagram)</li>
+          <li><code>experiments.source_schedule_id</code> and <code>last_run_experiment_id</code> are plain ints, deliberately unlinked</li>
+          <li>Not shown (35 tables total): <code>forecast_actuals</code> → experiments CASCADE, agent tables, explanations, assets, strategies</li>
+        </ul>
+      </div>
+    </div>
+
+  </section>
+  <section class="pane" id="pane-3" data-source="metalearn-sequence.html">
+    <div class="header">
+      <p class="header-eyebrow">Sequence · MetaLearn Package</p>
+      <h2>MetaLearn Aggregator Flow</h2>
+      <p class="subtitle">How a queued experiment reaches the MetaLearn package: the Celery task hands off to the experiment runner, which drives the bilevel day-ahead aggregator over rolling daily episodes.</p>
+    </div>
+    <div class="diagram-container" style="--diagram-min-width:1152px">
+<svg viewBox="0 0 1152 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="metalearn-sequence-metalearn-seq-title metalearn-sequence-metalearn-seq-desc">
+        <title id="metalearn-sequence-metalearn-seq-title">MetaLearn aggregator sequence</title>
+        <desc id="metalearn-sequence-metalearn-seq-desc">Sequence diagram of a MetaLearn experiment: a Celery task invokes the experiment runner, which calls the MetaLearn aggregator service; the service constructs a MetaLearnEnv and DayAheadAgent, loops daily episodes through the Gurobi aggregator, and returns concatenated results that the runner persists as COMPLETED.</desc>
+        <defs>
+          <marker id="metalearn-sequence-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+          <marker id="metalearn-sequence-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/>
+          </marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Lifelines -->
+        <line x1="130" y1="88" x2="130" y2="640" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="350" y1="88" x2="350" y2="640" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="570" y1="88" x2="570" y2="640" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="800" y1="88" x2="800" y2="640" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="1010" y1="88" x2="1010" y2="640" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+
+        <!-- Messages -->
+        <line x1="134" y1="140" x2="346" y2="140" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="216" y="116" width="120" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="276" y="125" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">run_experiment(id)</text>
+
+        <path d="M 354 172 H 386 V 192 H 356" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="394" y="176" width="92" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="400" y="185" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.04em">engine check</text>
+
+        <line x1="354" y1="224" x2="566" y2="224" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="384" y="200" width="168" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="468" y="209" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">run_metalearn_aggregator(cfg)</text>
+
+        <line x1="574" y1="264" x2="796" y2="264" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="616" y="240" width="144" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="688" y="249" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">MetaLearnEnv(schema)</text>
+
+        <line x1="796" y1="296" x2="574" y2="296" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="668" y="272" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="684" y="281" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">env</text>
+
+        <!-- LOOP fragment -->
+        <rect x="556" y="316" width="470" height="190" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <rect x="556" y="316" width="44" height="16" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="578" y="327" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.12em">LOOP</text>
+        <text x="568" y="348" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.04em">[daily episodes]</text>
+
+        <line x1="574" y1="368" x2="796" y2="368" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="652" y="344" width="84" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="694" y="353" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">env.reset()</text>
+
+        <line x1="574" y1="404" x2="1006" y2="404" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="700" y="380" width="184" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="792" y="389" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">DayAheadAgent(env, settings)</text>
+
+        <line x1="574" y1="440" x2="1006" y2="440" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="700" y="416" width="184" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="792" y="425" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">predict(mode="aggregator")</text>
+
+        <line x1="1006" y1="472" x2="574" y2="472" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="690" y="448" width="148" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="764" y="457" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">result + episode_info</text>
+
+        <path d="M 574 520 H 606 V 540 H 576" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="614" y="524" width="160" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="620" y="533" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.04em">concat · build results</text>
+
+        <line x1="574" y1="568" x2="354" y2="568" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#metalearn-sequence-arrow-accent)"/>
+        <rect x="420" y="544" width="88" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="464" y="553" fill="#eb6c36" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">results dict</text>
+
+        <line x1="346" y1="604" x2="134" y2="604" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#metalearn-sequence-arrow)"/>
+        <rect x="196" y="580" width="140" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="266" y="589" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.04em">persist · COMPLETED</text>
+
+        <!-- Activation bars -->
+        <rect x="126" y="136" width="8" height="36" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <rect x="346" y="136" width="8" height="476" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <rect x="566" y="220" width="8" height="360" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <rect x="796" y="256" width="8" height="44" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <rect x="796" y="360" width="8" height="116" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <rect x="1006" y="400" width="8" height="76" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+
+        <!-- Actor boxes -->
+        <rect x="45" y="40" width="170" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="45" y="40" width="170" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="53" y="46" width="34" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="70" y="55" fill="#2d3142" font-size="7" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">TASK</text>
+        <text x="130" y="70" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Celery Task</text>
+        <text x="130" y="83" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">app/tasks/experiment_task</text>
+
+        <rect x="265" y="40" width="170" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="265" y="40" width="170" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="273" y="46" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="287" y="55" fill="#2d3142" font-size="7" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">SVC</text>
+        <text x="350" y="70" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Experiment Runner</text>
+        <text x="350" y="83" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">services/experiment_runner</text>
+
+        <rect x="485" y="40" width="170" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="485" y="40" width="170" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="493" y="46" width="28" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="507" y="55" fill="#2d3142" font-size="7" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">SVC</text>
+        <text x="570" y="70" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Aggregator Service</text>
+        <text x="570" y="83" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">metalearn_aggregator_service</text>
+
+        <rect x="715" y="40" width="170" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="715" y="40" width="170" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="723" y="46" width="56" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="751" y="55" fill="#2d3142" font-size="7" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">VENDORED</text>
+        <text x="800" y="70" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">MetaLearnEnv</text>
+        <text x="800" y="83" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">packages/metalearn</text>
+
+        <rect x="925" y="40" width="170" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="925" y="40" width="170" height="48" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+        <rect x="933" y="46" width="52" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.40)" stroke-width="0.8"/>
+        <text x="959" y="55" fill="#eb6c36" font-size="7" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.08em">MILP · GUROBI</text>
+        <text x="1010" y="70" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">DayAheadAgent</text>
+        <text x="1010" y="83" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">dayahead_agent_gurobi</text>
+
+      </svg>
+    </div>
+  </section>
+  <section class="pane" id="pane-4" data-source="experiment-process.html">
+    <div class="header">
+      <p class="header-eyebrow">Process · Experiment Lifecycle</p>
+      <h2>From Wizard to Dashboard</h2>
+      <p class="subtitle">The path a planner's experiment takes: wizard submission, engine dispatch, Celery execution, results persistence, and dashboard visualization. Decision points branch on validation and engine readiness.</p>
+    </div>
+    <div class="diagram-container" style="--diagram-min-width:1000px">
+<svg viewBox="0 0 1000 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="experiment-process-process-title experiment-process-process-desc">
+        <title id="experiment-process-process-title">Experiment lifecycle process</title>
+        <desc id="experiment-process-process-desc">Process diagram: planner configures an experiment in the wizard, the API validates inputs, on validation failure the wizard shows inline errors, otherwise the experiment row is persisted and a Celery task is enqueued, the runner invokes ezcross-engine, on engine failure the experiment is marked FAILED for retry, otherwise results are persisted to PostgreSQL and rendered in the Next.js dashboard.</desc>
+        <defs>
+          <marker id="experiment-process-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="experiment-process-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- SWIMLANES: three lanes. Effective width 1000, inset 8 → 992; label gutter 152 → lanes 280 each -->
+        <!-- Lane backgrounds -->
+        <rect x="8" y="40" width="152" height="400" rx="4" fill="rgba(45,49,66,0.02)"/>
+        <rect x="160" y="40" width="280" height="400" fill="rgba(45,49,66,0.015)"/>
+        <rect x="440" y="40" width="280" height="400" fill="rgba(45,49,66,0.03)"/>
+        <rect x="720" y="40" width="280" height="400" fill="rgba(45,49,66,0.015)"/>
+
+
+        <!-- Lane dividers -->
+        <line x1="160" y1="40" x2="160" y2="440" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <line x1="440" y1="40" x2="440" y2="440" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <line x1="720" y1="40" x2="720" y2="440" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+
+        <!-- ============ BROWSER lane ============ -->
+        <!-- Step 1: wizard (cx 300, y 70) -->
+        <rect x="210" y="56" width="180" height="56" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <text x="300" y="80" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Experiment Wizard</text>
+        <text x="300" y="98" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">environment · engine · dataset</text>
+
+        <!-- Decision: valid? (cx 300, y 190) diamond -->
+        <polygon points="300,160 368,196 300,232 232,196" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="300" y="193" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">inputs</text>
+        <text x="300" y="206" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">valid?</text>
+
+        <!-- Error bubble: back to wizard (no) -->
+        <rect x="168" y="270" width="150" height="44" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="243" y="290" fill="#4f5d75" font-size="10" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">inline errors</text>
+        <text x="243" y="304" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">422 detail map</text>
+
+        <!-- ============ API lane ============ -->
+        <!-- Step 2: POST + persist (cx 580, y 70) -->
+        <rect x="490" y="56" width="180" height="56" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <!-- Lane labels (masked horizontal strips, lane bottoms) -->
+        <rect x="264" y="424" width="72" height="13" rx="2" fill="#f5f5f5"/>
+        <text x="300" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.14em">BROWSER</text>
+        <rect x="536" y="424" width="88" height="13" rx="2" fill="#f5f5f5"/>
+        <text x="580" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.14em">API + CELERY</text>
+        <rect x="810" y="424" width="100" height="13" rx="2" fill="#f5f5f5"/>
+        <text x="860" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.14em">COMPUTE + VIEW</text>
+        <text x="580" y="80" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">POST /experiments</text>
+        <text x="580" y="98" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">persist row · enqueue task</text>
+
+        <!-- ============ COMPUTE lane ============ -->
+        <!-- Step 3: runner invokes engine (cx 860, y 70) -->
+        <rect x="770" y="56" width="180" height="56" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1.2"/>
+        <text x="860" y="80" fill="#eb6c36" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">ezcross-engine run</text>
+        <text x="860" y="98" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">forecast · optimize · simulate</text>
+
+        <!-- Decision: engine ok? (cx 860, y 196) -->
+        <polygon points="860,164 928,200 860,236 792,200" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="860" y="197" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">engine</text>
+        <text x="860" y="210" fill="#2d3142" font-size="10" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">solved?</text>
+
+        <!-- FAILED bubble -->
+        <rect x="768" y="270" width="128" height="44" rx="6" fill="#f5f5f5" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="832" y="290" fill="#4f5d75" font-size="10" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">mark FAILED</text>
+        <text x="832" y="304" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">retryable · notified</text>
+
+        <!-- ============ PERSIST + VIEW lane ============ -->
+        <!-- Step 4: results (cx 580, y 380) -->
+        <rect x="490" y="352" width="180" height="56" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.25)" stroke-width="1"/>
+        <text x="580" y="376" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">results → PostgreSQL</text>
+        <text x="580" y="394" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">status COMPLETED</text>
+
+        <!-- Step 5: dashboard (cx 860, y 380) — terminal accent -->
+        <rect x="770" y="352" width="180" height="56" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1.2"/>
+        <text x="860" y="376" fill="#eb6c36" font-size="11" font-weight="600" font-family="'Geist',sans-serif" text-anchor="middle">Dashboard render</text>
+        <text x="860" y="394" fill="#4f5d75" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">charts · KPIs · explanations</text>
+
+        <!-- ============ Connectors ============ -->
+        <line x1="300" y1="112" x2="300" y2="156" stroke="#4f5d75" stroke-width="1" marker-end="url(#experiment-process-arrow)"/>
+        <path d="M 243 270 V 262 Q 243 254 235 254 H 224 Q 216 254 216 246 V 116" fill="none" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#experiment-process-arrow)"/>
+        <!-- valid? -> wizard (no, back up) -->
+        <path d="M 232 196 H 224 a 8 8 0 0 0 -16 0 H 150 Q 142 196 142 188 V 96 Q 142 88 150 88 H 206" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#experiment-process-arrow)"/>
+        <rect x="128" y="132" width="28" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="142" y="141" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">no</text>
+        <!-- valid? -> POST (yes) -->
+        <path d="M 368 196 H 500 Q 508 196 508 188 V 116" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#experiment-process-arrow)"/>
+        <rect x="392" y="182" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="408" y="191" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">yes</text>
+        <!-- POST -> engine run -->
+        <path d="M 670 84 H 766" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#experiment-process-arrow-accent)"/>
+        <!-- engine run -> engine ok? -->
+        <line x1="860" y1="112" x2="860" y2="160" stroke="#4f5d75" stroke-width="1" marker-end="url(#experiment-process-arrow)"/>
+        <!-- engine ok? -> FAILED (no) -->
+        <path d="M 832 236 L 832 266" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#experiment-process-arrow)"/>
+        <rect x="838" y="244" width="28" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="852" y="253" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">no</text>
+        <!-- engine ok? -> results (yes): exits diamond bottom, down x=756, into results top -->
+        <path d="M 792 200 H 764 Q 756 200 756 208 V 328 Q 756 336 748 336 H 596 Q 588 336 588 344 V 352" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#experiment-process-arrow)"/>
+        <rect x="736" y="186" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="752" y="195" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle">yes</text>
+        <!-- results -> dashboard -->
+        <path d="M 670 380 H 766" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#experiment-process-arrow)"/>
+        <!-- Lane labels (masked horizontal strips, lane bottoms) -->
+        <rect x="264" y="424" width="72" height="13" rx="2" fill="#f5f5f5"/>
+        <text x="300" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.14em">BROWSER</text>
+        <rect x="536" y="424" width="88" height="13" rx="2" fill="#f5f5f5"/>
+        <text x="580" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.14em">API + CELERY</text>
+        <rect x="810" y="424" width="100" height="13" rx="2" fill="#f5f5f5"/>
+        <text x="860" y="434" fill="#4f5d75" font-size="9" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.14em">COMPUTE + VIEW</text>
+
+      </svg>
+    </div>
+  </section>
+    <div class="footer">
+      <span>DigiRES · Architecture diagrams</span>
+      <span>2026-08-30</span>
+    </div>
+  </div>
+</body>
+</html>

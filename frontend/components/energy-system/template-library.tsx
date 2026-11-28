@@ -1,0 +1,142 @@
+'use client'
+
+import { useState } from 'react'
+import { BookTemplate, Building2, LayoutGrid, Plus, Trash2, X } from 'lucide-react'
+import { Button, EmptyState, Text, Separator, Tabs, TabsList, TabsTrigger, TabsContent, Stack } from '@/components/ui'
+import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import type { SpatialTemplate } from '@/types/environment-metadata'
+
+interface TemplateLibraryProps {
+  templates: SpatialTemplate[]
+  onApplyTemplate: (template: SpatialTemplate) => void
+  onDeleteTemplate: (templateId: string) => void
+  onClose: () => void
+}
+
+function TemplateCard({
+  template,
+  onApply,
+  onDelete,
+}: {
+  template: SpatialTemplate
+  onApply: () => void
+  onDelete: () => void
+}) {
+  return (
+    <div data-template-card="" className="group flex flex-col gap-2 rounded-token-lg border border-(--border-subtle) p-3 transition-colors hover:border-(--border-default)">
+      <Stack direction="row" gap={3} align="center" justify="between">
+        <div className="flex items-center gap-2">
+          {template.category === 'building' ? (
+            <Building2 size={13} className="text-(--text-soft)" />
+          ) : (
+            <LayoutGrid size={13} className="text-(--text-soft)" />
+          )}
+          <Text size="sm" weight="semibold">
+            {template.name}
+          </Text>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onDelete}
+          className="h-5 w-5 rounded text-(--text-soft) opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+          aria-label="Delete template"
+        >
+          <Trash2 size={11} />
+        </Button>
+      </Stack>
+      <div className="flex items-center gap-3">
+        <Text size="sm" tone="soft" className="text-numeric">
+          {template.buildings.length} building{template.buildings.length !== 1 ? 's' : ''}
+        </Text>
+        {template.connections.length > 0 && (
+          <Text size="sm" tone="soft" className="text-numeric">
+            {template.connections.length} connection{template.connections.length !== 1 ? 's' : ''}
+          </Text>
+        )}
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={onApply}
+        className="w-full justify-center rounded-token-md"
+      >
+        <Plus size={12} />
+        <Text size="sm">Use template</Text>
+      </Button>
+    </div>
+  )
+}
+
+export function TemplateLibrary({
+  templates,
+  onApplyTemplate,
+  onDeleteTemplate,
+  onClose,
+}: TemplateLibraryProps) {
+  const [category, setCategory] = useState<'building' | 'layout'>('building')
+
+  const filtered = templates.filter((t) => t.category === category)
+
+  return (
+    <div className="flex h-full w-full max-w-[16.25rem] flex-col gap-0 border-l border-(--border-subtle) bg-(--surface-bg)">
+      <Stack direction="row" gap={3} align="center" justify="between" className="px-4 py-3">
+        <div className="flex items-center gap-2">
+          <BookTemplate size={14} className="text-(--text-soft)" />
+          <Text size="sm" weight="semibold">
+            Templates
+          </Text>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          className="h-6 w-6 rounded-full text-(--text-soft)"
+          aria-label="Close template library"
+        >
+          <X size={14} />
+        </Button>
+      </Stack>
+
+      <Separator />
+
+      <Tabs
+        value={category}
+        onValueChange={(v) => setCategory(v as 'building' | 'layout')}
+        className="flex flex-1 flex-col overflow-hidden"
+      >
+        <TabsList className="mx-3 mt-3">
+          <TabsTrigger value="building">
+            Buildings
+          </TabsTrigger>
+          <TabsTrigger value="layout">
+            Layouts
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value={category} className="flex-1 overflow-y-auto p-3">
+          {filtered.length === 0 ? (
+            <EmptyState
+              size="compact"
+              icon={<BookTemplate className="size-4" aria-hidden />}
+              title={`No ${category} templates yet`}
+              description="Select buildings and save as template."
+            />
+          ) : (
+            <div className="relative isolate flex flex-col gap-2">
+              <SlidingHighlight items="[data-template-card]" className="rounded-token-lg bg-(--surface-subtle)" />
+              {filtered.map((template) => (
+                <TemplateCard
+                  key={template.id}
+                  template={template}
+                  onApply={() => onApplyTemplate(template)}
+                  onDelete={() => onDeleteTemplate(template.id)}
+                />
+              ))}
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}

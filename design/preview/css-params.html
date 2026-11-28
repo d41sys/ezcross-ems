@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1440" />
+  <title>CSS Parameters — Codebase vs Design System</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family:'Be Vietnam Pro',ui-sans-serif,sans-serif; background:#0a0a0a; color:#fff; padding:40px 48px 100px; }
+    h1 { font:800 26px/1.1 'Be Vietnam Pro'; letter-spacing:-.025em; margin-bottom:4px; }
+    .sub { font:400 13px/1.5 'Be Vietnam Pro'; color:#555; margin-bottom:36px; }
+    code { font:500 11px/1 'JetBrains Mono',monospace; background:#181818; border:1px solid #222; padding:1px 5px; border-radius:4px; color:#EDEDED; }
+    .mono { font-family:'JetBrains Mono',monospace; font-size:11px; }
+
+    /* ── Legend ── */
+    .legend { display:flex; gap:7px; flex-wrap:wrap; margin-bottom:32px; }
+    .lp { display:inline-flex; align-items:center; gap:4px; padding:2px 9px; border-radius:999px; font:500 10px 'Be Vietnam Pro'; }
+    .lp-ok  { background:rgba(34,197,94,.1);  color:#4ade80; border:1px solid rgba(34,197,94,.2); }
+    .lp-cl  { background:rgba(245,158,11,.1); color:#fbbf24; border:1px solid rgba(245,158,11,.2); }
+    .lp-gap { background:rgba(239,68,68,.1);  color:#f87171; border:1px solid rgba(239,68,68,.2); }
+    .lp-hc  { background:rgba(139,92,246,.1); color:#a78bfa; border:1px solid rgba(139,92,246,.2); }
+
+    /* ── Section ── */
+    .sec { margin-bottom:52px; }
+    .sec-title {
+      font:600 10px/1 'Be Vietnam Pro'; color:#333;
+      text-transform:uppercase; letter-spacing:.1em;
+      margin-bottom:14px; padding-bottom:10px;
+      border-bottom:1px solid #161616;
+      display:flex; align-items:center; justify-content:space-between;
+    }
+    .sbadge { font:500 10px 'Be Vietnam Pro'; padding:2px 8px; border-radius:999px; }
+    .sb-ok  { background:rgba(34,197,94,.1); color:#4ade80; border:1px solid rgba(34,197,94,.2); }
+    .sb-cl  { background:rgba(245,158,11,.1);color:#fbbf24; border:1px solid rgba(245,158,11,.2); }
+    .sb-gap { background:rgba(239,68,68,.1); color:#f87171; border:1px solid rgba(239,68,68,.2); }
+    .sb-hc  { background:rgba(139,92,246,.1);color:#a78bfa; border:1px solid rgba(139,92,246,.2); }
+
+    /* ── Token table ── */
+    .ttable { width:100%; border-collapse:collapse; }
+    .ttable thead th {
+      font:600 10px/1 'Be Vietnam Pro'; color:#444;
+      text-transform:uppercase; letter-spacing:.08em;
+      padding:8px 14px; border-bottom:1px solid #1e1e1e; text-align:left;
+    }
+    .ttable tbody tr { border-bottom:1px solid #141414; }
+    .ttable tbody tr:last-child { border-bottom:none; }
+    .ttable td { padding:10px 14px; vertical-align:middle; }
+    .td-name  { font:500 12px/1 'JetBrains Mono',monospace; color:#7EE27E; width:240px; }
+    .td-cur   { font:400 12px/1 'JetBrains Mono',monospace; color:#EDEDED; width:220px; }
+    .td-ds    { font:400 12px/1 'JetBrains Mono',monospace; color:#EDEDED; width:220px; }
+    .td-used  { font:400 11px/1.4 'Be Vietnam Pro'; color:#555; }
+    .td-delta { width:100px; }
+    .swatch { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:5px; vertical-align:middle; border:1px solid rgba(255,255,255,.08); }
+    .pill-ok  { display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font:500 9px 'Be Vietnam Pro';background:rgba(34,197,94,.1);color:#4ade80;border:1px solid rgba(34,197,94,.2); }
+    .pill-gap { display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font:500 9px 'Be Vietnam Pro';background:rgba(239,68,68,.1);color:#f87171;border:1px solid rgba(239,68,68,.2); }
+    .pill-cl  { display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font:500 9px 'Be Vietnam Pro';background:rgba(245,158,11,.1);color:#fbbf24;border:1px solid rgba(245,158,11,.2); }
+    .pill-hc  { display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font:500 9px 'Be Vietnam Pro';background:rgba(139,92,246,.1);color:#a78bfa;border:1px solid rgba(139,92,246,.2); }
+
+    hr.div { border:none; border-top:1px solid #141414; margin:44px 0; }
+
+    /* ── Hardcoded highlight box ── */
+    .hc-box { background:#0f0a18; border:1px solid rgba(139,92,246,.2); border-radius:14px; padding:18px 20px; }
+    .hc-box .hc-title { font:600 11px/1 'Be Vietnam Pro'; color:#a78bfa; text-transform:uppercase; letter-spacing:.08em; margin-bottom:12px; }
+    .hc-file { font:600 11px/1.5 'Be Vietnam Pro'; color:#7EE27E; margin:10px 0 4px; }
+    .hc-row { display:flex; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid #181818; }
+    .hc-row:last-child { border-bottom:none; }
+    .hc-val { font:400 11px/1 'JetBrains Mono',monospace; color:#f87171; }
+    .hc-arr { color:#444; font-size:12px; }
+    .hc-fix { font:400 11px/1 'JetBrains Mono',monospace; color:#4ade80; }
+    .hc-ctx { font:400 10px/1 'Be Vietnam Pro'; color:#555; margin-left:auto; }
+
+    /* ── Radius visualizer ── */
+    .rad-row { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+    .rad-box { display:flex; flex-direction:column; align-items:center; gap:6px; }
+    .rad-sample { background:#1e1e1e; border:1px solid #3F3F3F; }
+    .rad-label { font:400 10px/1 'JetBrains Mono',monospace; color:#555; }
+    .rad-value { font:600 10px/1 'Be Vietnam Pro'; color:#EDEDED; }
+
+    /* ── Shadow visualizer ── */
+    .shad-row { display:flex; gap:16px; flex-wrap:wrap; }
+    .shad-box { width:120px; height:60px; background:#151515; border-radius:10px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; }
+    .shad-label { font:400 10px/1 'JetBrains Mono',monospace; color:#555; }
+
+    /* ── Animation row ── */
+    .anim-row { display:flex; gap:12px; flex-wrap:wrap; }
+    .anim-box { background:#111; border:1px solid #1e1e1e; border-radius:12px; padding:14px 16px; min-width:160px; }
+    .anim-name { font:600 11px/1 'JetBrains Mono',monospace; color:#7EE27E; margin-bottom:6px; }
+    .anim-val  { font:400 10px/1.4 'JetBrains Mono',monospace; color:#555; }
+
+    /* ── Two-col diff ── */
+    .diff { display:grid; grid-template-columns:1fr 1fr; gap:2px; border-radius:14px; overflow:hidden; border:1px solid #161616; }
+    .dc { padding:16px 18px; background:#0f0f0f; }
+    .dc.lt { background:#fafafa; }
+    .dc-lbl { font:600 9px/1 'Be Vietnam Pro'; text-transform:uppercase; letter-spacing:.08em; color:#333; margin-bottom:10px; }
+    .dc.lt .dc-lbl { color:#9ca3af; }
+  </style>
+</head>
+<body>
+
+<h1>CSS Parameters — Codebase vs Design System</h1>
+<p class="sub">Every CSS token, hardcoded value, and style parameter across all 19 UI tree files, mapped against <code>colors_and_type.css</code>.</p>
+
+<div class="legend">
+  <span class="lp lp-ok">✓ Matches DS</span>
+  <span class="lp lp-cl">≈ Close / 1-token fix</span>
+  <span class="lp lp-gap">✗ Gap — needs update</span>
+  <span class="lp lp-hc">⚠ Hardcoded — no token</span>
+</div>
+
+<!-- ══════════════════════════ COLORS ══════════════════════════ -->
+<div class="sec">
+  <div class="sec-title">Colors <span class="sbadge sb-cl">5 gaps · 3 hardcoded clusters</span></div>
+  <table class="ttable">
+    <thead>
+      <tr>
+        <th>Token / usage</th>
+        <th>Current value</th>
+        <th>DS target value</th>
+        <th>File(s)</th>
+        <th>Δ</th>
+      </tr>
+    </thead>
+    <tbody>
+      <!-- Brand / Accent -->
+      <tr>
+        <td class="td-name">brand primary</td>
+        <td class="td-cur"><span class="swatch" style="background:#16a34a"></span>#16a34a <code>brand-600</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#17A957"></span>#17A957</td>
+        <td class="td-used">button.tsx · globals.css <code>--primary</code></td>
+        <td class="td-delta"><span class="pill-cl">≈ 1 step</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">brand hover</td>
+        <td class="td-cur"><span class="swatch" style="background:#15803d"></span>#15803d <code>brand-700</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#3FC778"></span>#3FC778 (leaf-500)</td>
+        <td class="td-used">button.tsx hover:bg-brand-700</td>
+        <td class="td-delta"><span class="pill-gap">✗ diff hue</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">brand active (nav pill)</td>
+        <td class="td-cur"><span class="swatch" style="background:#16a34a"></span>brand-600</td>
+        <td class="td-ds"><span class="swatch" style="background:#22c55e"></span>#22c55e (leaf-500)</td>
+        <td class="td-used">sidebar.tsx <code>bg-brand-600 dark:bg-brand-400</code></td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <!-- Page bg -->
+      <tr>
+        <td class="td-name">page bg — dark</td>
+        <td class="td-cur"><span class="swatch" style="background:#1e293b"></span>#1e293b <code>surface-50 dark</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#0a0a0a"></span>#0a0a0a</td>
+        <td class="td-used">dashboard-shell.tsx · sidebar.tsx · topbar.tsx</td>
+        <td class="td-delta"><span class="pill-gap">✗ slate vs near-black</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">surface card — dark</td>
+        <td class="td-cur"><span class="swatch" style="background:#0f172a"></span>#0f172a <code>surface-0 dark</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#151515"></span>#151515</td>
+        <td class="td-used">node-shell · panels · dialog · dropdown</td>
+        <td class="td-delta"><span class="pill-gap">✗ slate vs charcoal</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">border — dark</td>
+        <td class="td-cur"><span class="swatch" style="background:#475569"></span>#475569 <code>surface-200 dark</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#3F3F3F"></span>#3F3F3F</td>
+        <td class="td-used">button · input · card · dialog · dropdown</td>
+        <td class="td-delta"><span class="pill-gap">✗ slate vs neutral</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">input bg — dark</td>
+        <td class="td-cur"><span class="swatch" style="background:#334155"></span>#334155 <code>surface-100 dark</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#1e1e1e"></span>#1e1e1e</td>
+        <td class="td-used">input.tsx · properties-panel field inputs</td>
+        <td class="td-delta"><span class="pill-gap">✗ too blue</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">muted text — dark</td>
+        <td class="td-cur"><span class="swatch" style="background:#94a3b8"></span>#94a3b8 <code>text-muted dark</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#959595"></span>#959595</td>
+        <td class="td-used">sidebar · topbar · inputs hint text</td>
+        <td class="td-delta"><span class="pill-cl">≈ close</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">soft text — dark</td>
+        <td class="td-cur"><span class="swatch" style="background:#cbd5e1"></span>#cbd5e1 <code>text-secondary dark</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#EDEDED"></span>#EDEDED</td>
+        <td class="td-used">topbar breadcrumb · sidebar labels</td>
+        <td class="td-delta"><span class="pill-gap">✗ too blue-grey</span></td>
+      </tr>
+      <!-- Dropdown bg -->
+      <tr>
+        <td class="td-name">dropdown/popover bg — dark</td>
+        <td class="td-cur"><span class="swatch" style="background:#1e293b"></span>#1e293b <code>surface-50 dark</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#151515"></span>#151515</td>
+        <td class="td-used">topbar user menu · select.tsx content</td>
+        <td class="td-delta"><span class="pill-gap">✗ slate vs charcoal</span></td>
+      </tr>
+      <!-- Green focus ring -->
+      <tr>
+        <td class="td-name">focus ring</td>
+        <td class="td-cur"><span class="swatch" style="background:#22c55e"></span>#22c55e <code>ring-brand-500</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#17A957"></span>#17A957 accent-strong</td>
+        <td class="td-used">button · input · select · toggle · dialog close</td>
+        <td class="td-delta"><span class="pill-cl">≈ close</span></td>
+      </tr>
+      <!-- Destructive -->
+      <tr>
+        <td class="td-name">destructive</td>
+        <td class="td-cur"><span class="swatch" style="background:#dc2626"></span>#dc2626 <code>red-600</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#FF5F53"></span>#FF5F53 danger-bg-strong</td>
+        <td class="td-used">button danger · context menu delete</td>
+        <td class="td-delta"><span class="pill-cl">≈ close</span></td>
+      </tr>
+      <!-- Energy colors -->
+      <tr>
+        <td class="td-name">solar energy color</td>
+        <td class="td-cur"><span class="swatch" style="background:#f59e0b"></span>#f59e0b <code>energy-solar</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#F2C94C"></span>#F2C94C solar-amber</td>
+        <td class="td-used">hourly-dispatch-chart · node-shell PV</td>
+        <td class="td-delta"><span class="pill-gap">✗ amber vs solar</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">battery energy color</td>
+        <td class="td-cur"><span class="swatch" style="background:#3b82f6"></span>#3b82f6 <code>energy-battery</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#3b82f6"></span>#3b82f6</td>
+        <td class="td-used">hourly-dispatch-chart · node-shell BESS</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">grid energy color</td>
+        <td class="td-cur"><span class="swatch" style="background:#6b7280"></span>#6b7280 <code>energy-grid</code></td>
+        <td class="td-ds"><span class="swatch" style="background:#6b7280"></span>#6b7280</td>
+        <td class="td-used">hourly-dispatch-chart · GridNode</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <!-- node-shell hardcoded -->
+      <tr>
+        <td class="td-name">node border light</td>
+        <td class="td-cur"><span class="swatch" style="background:#d9dde5"></span>#d9dde5 (inline)</td>
+        <td class="td-ds"><span class="swatch" style="background:#e5e7eb"></span>surface-200 <code>#e5e7eb</code></td>
+        <td class="td-used">node-shell.tsx inline style</td>
+        <td class="td-delta"><span class="pill-hc">⚠ hardcoded</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">node bg disabled</td>
+        <td class="td-cur"><span class="swatch" style="background:#f8fafc"></span>#f8fafc (inline)</td>
+        <td class="td-ds"><span class="swatch" style="background:#f9fafb"></span>surface-50 <code>#f9fafb</code></td>
+        <td class="td-used">node-shell.tsx inline style</td>
+        <td class="td-delta"><span class="pill-hc">⚠ hardcoded</span></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ══════════════════════════ BORDER RADIUS ══════════════════════════ -->
+<div class="sec">
+  <div class="sec-title">Border radius <span class="sbadge sb-gap">btn 8px → 12px · card 12px → 20px</span></div>
+  <table class="ttable">
+    <thead>
+      <tr><th>Token</th><th>Current</th><th>DS target</th><th>Where used</th><th>Δ</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="td-name">--radius-btn</td>
+        <td class="td-cur">0.5rem = <strong>8px</strong></td>
+        <td class="td-ds">0.75rem = <strong>12px</strong></td>
+        <td class="td-used">Button (all sizes) · Input · Select trigger · Toggle</td>
+        <td class="td-delta"><span class="pill-gap">✗ +4px</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">--radius-card</td>
+        <td class="td-cur">0.75rem = <strong>12px</strong></td>
+        <td class="td-ds">1.25rem = <strong>20px</strong></td>
+        <td class="td-used">Card · Select content · Dropdown content · Dialog</td>
+        <td class="td-delta"><span class="pill-gap">✗ +8px</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">panels (custom)</td>
+        <td class="td-cur"><strong>22px</strong> (rounded-[22px])</td>
+        <td class="td-ds"><strong>22–28px</strong></td>
+        <td class="td-used">PropertiesPanel · BuildingInfoPanel · SimPanel</td>
+        <td class="td-delta"><span class="pill-ok">✓ already correct</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">node shell</td>
+        <td class="td-cur"><strong>18px</strong> (rounded-[18px])</td>
+        <td class="td-ds"><strong>18–20px</strong></td>
+        <td class="td-used">All energy node cards</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">context menu</td>
+        <td class="td-cur"><strong>18px</strong> (rounded-[18px])</td>
+        <td class="td-ds"><strong>18px</strong></td>
+        <td class="td-used">NodeContextMenu</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">nav item</td>
+        <td class="td-cur">rounded-lg = <strong>8px</strong></td>
+        <td class="td-ds"><strong>10px</strong></td>
+        <td class="td-used">Sidebar NavLink (inactive)</td>
+        <td class="td-delta"><span class="pill-cl">≈ minor</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">nav item — active</td>
+        <td class="td-cur">rounded-lg = <strong>8px</strong> (on .nav-item-active)</td>
+        <td class="td-ds"><strong>10px</strong></td>
+        <td class="td-used">Sidebar NavLink (active state)</td>
+        <td class="td-delta"><span class="pill-cl">≈ minor</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">dropdown menu item</td>
+        <td class="td-cur">rounded-md = <strong>6px</strong></td>
+        <td class="td-ds"><strong>10px</strong></td>
+        <td class="td-used">DropdownMenu items · Select items</td>
+        <td class="td-delta"><span class="pill-gap">✗ +4px</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">floating toolbar</td>
+        <td class="td-cur">rounded-[42px] = <strong>42px</strong></td>
+        <td class="td-ds"><strong>999px</strong> pill</td>
+        <td class="td-used">FloatingCanvasToolbar container</td>
+        <td class="td-delta"><span class="pill-ok">✓ effectively same</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">badge / pill</td>
+        <td class="td-cur">rounded-full = <strong>999px</strong></td>
+        <td class="td-ds"><strong>999px</strong></td>
+        <td class="td-used">Badge · TopBar meta · notification dot</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">checkbox (custom)</td>
+        <td class="td-cur"><strong>3px</strong> (bare native, no custom)</td>
+        <td class="td-ds"><strong>4px</strong></td>
+        <td class="td-used">visualization-workspace checkboxes</td>
+        <td class="td-delta"><span class="pill-hc">⚠ unstyled</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">inset content card</td>
+        <td class="td-cur">rounded-2xl = <strong>16px</strong></td>
+        <td class="td-ds"><strong>18px</strong></td>
+        <td class="td-used">DashboardShell main area</td>
+        <td class="td-delta"><span class="pill-cl">≈ close</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Visual radius comparison -->
+  <div style="margin-top:20px; background:#111; border:1px solid #1e1e1e; border-radius:14px; padding:20px;">
+    <div style="font:600 10px/1 'Be Vietnam Pro';color:#444;text-transform:uppercase;letter-spacing:.08em;margin-bottom:16px;">Visual — current (left) vs DS (right)</div>
+    <div style="display:flex; gap:32px; flex-wrap:wrap;">
+      <!-- Button radius -->
+      <div style="display:flex;flex-direction:column;gap:8px;align-items:center;">
+        <div style="font:500 10px 'Be Vietnam Pro';color:#555;text-align:center;">Button</div>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <div style="height:36px;padding:0 14px;background:#16a34a;border-radius:8px;display:flex;align-items:center;font:500 13px 'Be Vietnam Pro';color:#fff;white-space:nowrap">Current 8px</div>
+          <div style="color:#333;font-size:16px;">→</div>
+          <div style="height:36px;padding:0 14px;background:#17A957;border:1px solid rgba(120,220,160,.5);border-radius:12px;display:flex;align-items:center;font:600 13px 'Be Vietnam Pro';color:#fff;white-space:nowrap">DS 12px</div>
+        </div>
+      </div>
+      <!-- Card radius -->
+      <div style="display:flex;flex-direction:column;gap:8px;align-items:center;">
+        <div style="font:500 10px 'Be Vietnam Pro';color:#555;text-align:center;">Card / Modal</div>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <div style="width:80px;height:50px;background:#1e293b;border:1px solid #475569;border-radius:12px;"></div>
+          <div style="color:#333;font-size:16px;">→</div>
+          <div style="width:80px;height:50px;background:#151515;border:1px solid #3F3F3F;border-radius:20px;"></div>
+        </div>
+        <div style="display:flex;gap:38px;"><span class="mono" style="color:#555">12px</span><span class="mono" style="color:#EDEDED">20px</span></div>
+      </div>
+      <!-- Dropdown item -->
+      <div style="display:flex;flex-direction:column;gap:8px;align-items:center;">
+        <div style="font:500 10px 'Be Vietnam Pro';color:#555;text-align:center;">Menu item</div>
+        <div style="display:flex;gap:10px;align-items:center;">
+          <div style="padding:7px 12px;background:#1e293b;border-radius:6px;font:400 12px 'Be Vietnam Pro';color:#EDEDED;white-space:nowrap;">Current 6px</div>
+          <div style="color:#333;font-size:16px;">→</div>
+          <div style="padding:7px 12px;background:#1e1e1e;border-radius:10px;font:400 12px 'Be Vietnam Pro';color:#EDEDED;white-space:nowrap;">DS 10px</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════ SHADOWS ══════════════════════════ -->
+<div class="sec">
+  <div class="sec-title">Shadows / Elevation <span class="sbadge sb-gap">6× too light in dark mode</span></div>
+  <table class="ttable">
+    <thead>
+      <tr><th>Token</th><th>Current value</th><th>DS target value</th><th>Where used</th><th>Δ</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="td-name">warm-sm (light)</td>
+        <td class="td-cur mono">0 1px 3px rgba(0,0,0,0.06)<br>0 1px 2px rgba(0,0,0,0.04)</td>
+        <td class="td-ds mono">0 1px 2px rgba(0,0,0,0.4)</td>
+        <td class="td-used">Button secondary · Card · StatCard</td>
+        <td class="td-delta"><span class="pill-gap">✗ 0.04 vs 0.4</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">warm-md (light)</td>
+        <td class="td-cur mono">0 4px 12px rgba(0,0,0,0.08)</td>
+        <td class="td-ds mono">0 4px 12px rgba(0,0,0,0.5)</td>
+        <td class="td-used">TopBar user dropdown · Select content</td>
+        <td class="td-delta"><span class="pill-gap">✗ 0.08 vs 0.5</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">warm-lg (dark)</td>
+        <td class="td-cur mono">0 8px 24px rgba(0,0,0,0.35)</td>
+        <td class="td-ds mono">0 8px 24px rgba(0,0,0,0.6)</td>
+        <td class="td-used">Dialog · large panels</td>
+        <td class="td-delta"><span class="pill-gap">✗ 0.35 vs 0.6</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">panel shadow</td>
+        <td class="td-cur mono">0 18px 36px rgba(15,23,42,0.08)</td>
+        <td class="td-ds mono">0 18px 36px rgba(0,0,0,0.5)</td>
+        <td class="td-used">PropertiesPanel · BuildingInfoPanel · Context menu</td>
+        <td class="td-delta"><span class="pill-gap">✗ 0.08 vs 0.5</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">node selected glow</td>
+        <td class="td-cur mono">0 0 0 4px {glowColor}<br>0 16px 32px rgba(15,23,42,0.08)</td>
+        <td class="td-ds mono">0 0 0 4px {hex}22<br>0 20px 60px rgba(0,0,0,0.5)</td>
+        <td class="td-used">node-shell.tsx selected state</td>
+        <td class="td-delta"><span class="pill-cl">≈ glow OK, base low</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">focus ring</td>
+        <td class="td-cur mono">0 0 0 2px + 1px offset (ring)</td>
+        <td class="td-ds mono">0 0 0 2px var(--accent-bg-strong)</td>
+        <td class="td-used">All interactive elements</td>
+        <td class="td-delta"><span class="pill-ok">✓ pattern matches</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">chart panel</td>
+        <td class="td-cur mono">0_1px_0_rgba(0,0,0,0.03) (inline)</td>
+        <td class="td-ds mono">0 18px 36px rgba(0,0,0,0.4)</td>
+        <td class="td-used">visualization-workspace ChartPanel</td>
+        <td class="td-delta"><span class="pill-hc">⚠ hardcoded + near zero</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Shadow visualizer -->
+  <div style="margin-top:20px; background:#111; border:1px solid #1e1e1e; border-radius:14px; padding:20px;">
+    <div style="font:600 10px/1 'Be Vietnam Pro';color:#444;text-transform:uppercase;letter-spacing:.08em;margin-bottom:16px;">Shadow depth — current vs DS (all on #0a0a0a bg)</div>
+    <div class="shad-row">
+      <div>
+        <div style="font:500 10px 'Be Vietnam Pro';color:#555;margin-bottom:8px;text-align:center">Current sm<br><code>0.06 opacity</code></div>
+        <div class="shad-box" style="box-shadow:0 1px 3px rgba(0,0,0,0.06),0 1px 2px rgba(0,0,0,0.04)"><span style="font:400 10px 'Be Vietnam Pro';color:#444">barely visible</span></div>
+      </div>
+      <div>
+        <div style="font:500 10px 'Be Vietnam Pro';color:#555;margin-bottom:8px;text-align:center">DS sm<br><code>0.4 opacity</code></div>
+        <div class="shad-box" style="box-shadow:0 1px 2px rgba(0,0,0,0.4)"><span style="font:400 10px 'Be Vietnam Pro';color:#666">defined</span></div>
+      </div>
+      <div>
+        <div style="font:500 10px 'Be Vietnam Pro';color:#555;margin-bottom:8px;text-align:center">Current panel<br><code>0.08 opacity</code></div>
+        <div class="shad-box" style="box-shadow:0 18px 36px rgba(15,23,42,0.08)"><span style="font:400 10px 'Be Vietnam Pro';color:#444">ghost</span></div>
+      </div>
+      <div>
+        <div style="font:500 10px 'Be Vietnam Pro';color:#555;margin-bottom:8px;text-align:center">DS panel<br><code>0.5 opacity</code></div>
+        <div class="shad-box" style="box-shadow:0 18px 36px rgba(0,0,0,0.5)"><span style="font:400 10px 'Be Vietnam Pro';color:#666">floating</span></div>
+      </div>
+      <div>
+        <div style="font:500 10px 'Be Vietnam Pro';color:#555;margin-bottom:8px;text-align:center">Node glow<br><code>#3b82f6 22%</code></div>
+        <div class="shad-box" style="box-shadow:0 20px 60px rgba(0,0,0,0.5),0 0 0 4px rgba(59,130,246,0.22)"><span style="font:400 10px 'Be Vietnam Pro';color:#93c5fd">battery</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════ TYPOGRAPHY ══════════════════════════ -->
+<div class="sec">
+  <div class="sec-title">Typography <span class="sbadge sb-ok">Font ✓ · most sizes ✓ · weight gap on buttons</span></div>
+  <table class="ttable">
+    <thead>
+      <tr><th>Token</th><th>Current</th><th>DS target</th><th>Where</th><th>Δ</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="td-name">--font-sans</td>
+        <td class="td-cur">'Be Vietnam Pro', system fallback</td>
+        <td class="td-ds">'Be Vietnam Pro', ui-sans-serif</td>
+        <td class="td-used">globals.css @theme + html {}</td>
+        <td class="td-delta"><span class="pill-ok">✓ updated</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">--font-mono</td>
+        <td class="td-cur">'JetBrains Mono', 'Fira Code'</td>
+        <td class="td-ds">ui-monospace, SF Mono, Menlo</td>
+        <td class="td-used">globals.css @theme</td>
+        <td class="td-delta"><span class="pill-cl">≈ fine</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">body font size</td>
+        <td class="td-cur">text-sm (14px) / text-md (16px)</td>
+        <td class="td-ds">var(--text-md) = 14px</td>
+        <td class="td-used">globals.css body</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">button weight</td>
+        <td class="td-cur">font-medium (500)</td>
+        <td class="td-ds">font-semibold (600)</td>
+        <td class="td-used">button.tsx base class</td>
+        <td class="td-delta"><span class="pill-gap">✗ 500→600</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">nav item weight</td>
+        <td class="td-cur">font-medium (500)</td>
+        <td class="td-ds">500</td>
+        <td class="td-used">sidebar.tsx navFontWeight</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">nav item active weight</td>
+        <td class="td-cur">font-semibold (600)</td>
+        <td class="td-ds">600</td>
+        <td class="td-used">sidebar.tsx navFontWeightActive</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">panel label size</td>
+        <td class="td-cur">text-[10px]</td>
+        <td class="td-ds">var(--text-xs) = 10px</td>
+        <td class="td-used">PropertiesPanel · properties-panel labels</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">badge text size</td>
+        <td class="td-cur">text-[11px]</td>
+        <td class="td-ds">var(--text-sm) = 12px</td>
+        <td class="td-used">badge.tsx</td>
+        <td class="td-delta"><span class="pill-cl">≈ 1px off</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">topbar breadcrumb size</td>
+        <td class="td-cur">text-[13px]</td>
+        <td class="td-ds">var(--text-base) = 14px</td>
+        <td class="td-used">topbar.tsx</td>
+        <td class="td-delta"><span class="pill-cl">≈ 1px</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">display heading (hero)</td>
+        <td class="td-cur">text-[28px] font-bold</td>
+        <td class="td-ds">var(--text-3xl) 32px bold</td>
+        <td class="td-used">dashboard page greeting</td>
+        <td class="td-delta"><span class="pill-cl">≈ close</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">letter-spacing headings</td>
+        <td class="td-cur">tracking-[-0.02em] / tracking-tight</td>
+        <td class="td-ds">-0.01em to -0.02em</td>
+        <td class="td-used">greeting · page titles</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">tabular numbers</td>
+        <td class="td-cur">tabular-nums</td>
+        <td class="td-ds">tabular-nums</td>
+        <td class="td-used">StatCard values · node specs · table metrics</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <!-- Visualization workspace hardcoded -->
+      <tr>
+        <td class="td-name">viz-workspace title</td>
+        <td class="td-cur">text-[28px] tracking-[-0.03em] text-[#282828]</td>
+        <td class="td-ds">var(--heading-m) · DS text token</td>
+        <td class="td-used">visualization-workspace.tsx</td>
+        <td class="td-delta"><span class="pill-hc">⚠ hardcoded hex</span></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ══════════════════════════ SPACING ══════════════════════════ -->
+<div class="sec">
+  <div class="sec-title">Spacing / Sizing <span class="sbadge sb-ok">Most use Tailwind — aligned</span></div>
+  <table class="ttable">
+    <thead>
+      <tr><th>Token</th><th>Current</th><th>DS</th><th>Where</th><th>Δ</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="td-name">sidebar width expanded</td>
+        <td class="td-cur">14rem (224px)</td>
+        <td class="td-ds">248px</td>
+        <td class="td-used">sidebar.tsx CONFIG.widthExpanded</td>
+        <td class="td-delta"><span class="pill-cl">≈ 24px diff</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">sidebar width collapsed</td>
+        <td class="td-cur">4rem (64px)</td>
+        <td class="td-ds">64px</td>
+        <td class="td-used">sidebar.tsx CONFIG.widthCollapsed</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">topbar height</td>
+        <td class="td-cur">--spacing-topbar = 3.25rem (52px)</td>
+        <td class="td-ds">52px</td>
+        <td class="td-used">topbar.tsx h-topbar</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">content inset gap</td>
+        <td class="td-cur">pr-3 pb-3 (12px)</td>
+        <td class="td-ds">12px</td>
+        <td class="td-used">dashboard-shell.tsx right panel</td>
+        <td class="td-delta"><span class="pill-ok">✓ recently fixed</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">properties panel width</td>
+        <td class="td-cur">w-[300px]</td>
+        <td class="td-ds">300px</td>
+        <td class="td-used">properties-panel.tsx</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">icon size — nav</td>
+        <td class="td-cur">15px (CONFIG.iconSize)</td>
+        <td class="td-ds">16px typical</td>
+        <td class="td-used">sidebar.tsx all nav icons</td>
+        <td class="td-delta"><span class="pill-cl">≈ 1px</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">viz sidebar width</td>
+        <td class="td-cur">230px (xl:grid-cols-[230px_...])</td>
+        <td class="td-ds">—</td>
+        <td class="td-used">visualization-workspace.tsx</td>
+        <td class="td-delta"><span class="pill-hc">⚠ hardcoded no token</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">button sizes (xs→lg)</td>
+        <td class="td-cur">h-6 / h-7 / h-9 / h-10</td>
+        <td class="td-ds">24 / 28 / 36 / 40px</td>
+        <td class="td-used">button.tsx</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">node-shell icon box</td>
+        <td class="td-cur">h-9 w-9 (36×36)</td>
+        <td class="td-ds">36×36</td>
+        <td class="td-used">node-shell.tsx</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- ══════════════════════════ ANIMATIONS ══════════════════════════ -->
+<div class="sec">
+  <div class="sec-title">Animations & Transitions <span class="sbadge sb-ok">Easing ✓ · durations ✓ · entrance ✓</span></div>
+  <table class="ttable">
+    <thead>
+      <tr><th>Token</th><th>Current</th><th>DS</th><th>Where</th><th>Δ</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="td-name">entrance easing</td>
+        <td class="td-cur mono">cubic-bezier(0.22, 1, 0.36, 1)</td>
+        <td class="td-ds mono">cubic-bezier(0.22, 1, 0.36, 1) (--ease-out)</td>
+        <td class="td-used">all entrance animations</td>
+        <td class="td-delta"><span class="pill-ok">✓ exact match</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">fade-in duration</td>
+        <td class="td-cur">0.45s</td>
+        <td class="td-ds">var(--dur-slow) = 400ms</td>
+        <td class="td-used">animate-fade-in</td>
+        <td class="td-delta"><span class="pill-cl">≈ 50ms diff</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">interactive transition</td>
+        <td class="td-cur">duration-150 (150ms)</td>
+        <td class="td-ds">var(--dur-fast) = 120ms</td>
+        <td class="td-used">button · sidebar nav · context menu</td>
+        <td class="td-delta"><span class="pill-cl">≈ 30ms diff</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">sidebar collapse</td>
+        <td class="td-cur">duration-300</td>
+        <td class="td-ds">var(--dur-slow) = 400ms</td>
+        <td class="td-used">sidebar.tsx width transition</td>
+        <td class="td-delta"><span class="pill-cl">≈ close</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">shimmer (skeleton)</td>
+        <td class="td-cur">1.4s ease-in-out infinite</td>
+        <td class="td-ds">1.4s ease-in-out infinite</td>
+        <td class="td-used">skeleton.tsx</td>
+        <td class="td-delta"><span class="pill-ok">✓ exact match</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">motion button hover</td>
+        <td class="td-cur">hover:-translate-y-0.5 active:scale-[0.985]</td>
+        <td class="td-ds">hover:-translate-y-0.5 active:scale-[0.97]</td>
+        <td class="td-used">.motion-button utility · button.tsx active:scale</td>
+        <td class="td-delta"><span class="pill-ok">✓</span></td>
+      </tr>
+      <tr>
+        <td class="td-name">node-shell transition</td>
+        <td class="td-cur">border-color 0.15s · box-shadow 0.15s · opacity 0.2s · filter 0.2s</td>
+        <td class="td-ds">var(--dur-fast) 120ms</td>
+        <td class="td-used">node-shell.tsx inline styles</td>
+        <td class="td-delta"><span class="pill-cl">≈ close</span></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<hr class="div" />
+
+<!-- ══════════════════════════ HARDCODED VALUES ══════════════════════════ -->
+<div class="sec">
+  <div class="sec-title">Hardcoded values — should use design tokens <span class="sbadge sb-hc">26 hardcoded instances across 3 files</span></div>
+
+  <div class="hc-box">
+    <div class="hc-title">⚠ visualization-workspace.tsx — heaviest offender (all hex, no tokens)</div>
+
+    <div class="hc-file">Colors</div>
+    <div class="hc-row"><span class="hc-val">#2a2a2a</span><span class="hc-arr">→</span><span class="hc-fix">text-gray-900 / bg-surface-900</span><span class="hc-ctx">title + buttons bg</span></div>
+    <div class="hc-row"><span class="hc-val">#282828</span><span class="hc-arr">→</span><span class="hc-fix">text-gray-900</span><span class="hc-ctx">Visualization heading</span></div>
+    <div class="hc-row"><span class="hc-val">#3d3d3d</span><span class="hc-arr">→</span><span class="hc-fix">text-gray-800</span><span class="hc-ctx">checkbox label text</span></div>
+    <div class="hc-row"><span class="hc-val">#5f5f5f</span><span class="hc-arr">→</span><span class="hc-fix">text-gray-600</span><span class="hc-ctx">dropdown value text</span></div>
+    <div class="hc-row"><span class="hc-val">#747474</span><span class="hc-arr">→</span><span class="hc-fix">text-gray-500 / --text-secondary</span><span class="hc-ctx">chart month labels + legend</span></div>
+    <div class="hc-row"><span class="hc-val">#8a8a8a</span><span class="hc-arr">→</span><span class="hc-fix">text-gray-400</span><span class="hc-ctx">Draft badge text</span></div>
+    <div class="hc-row"><span class="hc-val">#adadad</span><span class="hc-arr">→</span><span class="hc-fix">text-gray-300</span><span class="hc-ctx">dropdown chevron</span></div>
+    <div class="hc-row"><span class="hc-val">#f3f3f3</span><span class="hc-arr">→</span><span class="hc-fix">bg-surface-100</span><span class="hc-ctx">sidebar bg + Draft badge bg</span></div>
+
+    <div class="hc-file">Chart-specific</div>
+    <div class="hc-row"><span class="hc-val">#ececec</span><span class="hc-arr">→</span><span class="hc-fix">border-surface-200</span><span class="hc-ctx">chart area border</span></div>
+    <div class="hc-row"><span class="hc-val">#d7d7d7</span><span class="hc-arr">→</span><span class="hc-fix">surface-200 / --grid-line</span><span class="hc-ctx">chart grid dashed lines</span></div>
+    <div class="hc-row"><span class="hc-val">#ededed</span><span class="hc-arr">→</span><span class="hc-fix">border-surface-200</span><span class="hc-ctx">metrics panel divider</span></div>
+    <div class="hc-row"><span class="hc-val">#f5f5f5</span><span class="hc-arr">→</span><span class="hc-fix">bg-surface-100</span><span class="hc-ctx">metric value badge bg</span></div>
+    <div class="hc-row"><span class="hc-val">#6f8cff</span><span class="hc-arr">→</span><span class="hc-fix">--color-energy-battery (#3b82f6)</span><span class="hc-ctx">PV Generation line — wrong color!</span></div>
+    <div class="hc-row"><span class="hc-val">#7fd49a</span><span class="hc-arr">→</span><span class="hc-fix">--color-brand-400 (#4ade80)</span><span class="hc-ctx">Base Load line</span></div>
+    <div class="hc-row"><span class="hc-val">#ffbd66</span><span class="hc-arr">→</span><span class="hc-fix">--color-energy-solar (#f59e0b)</span><span class="hc-ctx">Power Exchange line</span></div>
+    <div class="hc-row"><span class="hc-val">#56d8ff</span><span class="hc-arr">→</span><span class="hc-fix">--color-energy-battery (#3b82f6)</span><span class="hc-ctx">Battery Charge line</span></div>
+
+    <div class="hc-file">Checkbox</div>
+    <div class="hc-row"><span class="hc-val">border-[#cfcfcf]</span><span class="hc-arr">→</span><span class="hc-fix">border-surface-200 + custom checkbox component</span><span class="hc-ctx">Chart Mode checkboxes</span></div>
+    <div class="hc-row"><span class="hc-val">h-3.5 w-3.5 (native)</span><span class="hc-arr">→</span><span class="hc-fix">Custom 16×16 checkbox with DS styling</span><span class="hc-ctx">no focus ring, no dark mode</span></div>
+  </div>
+
+  <div class="hc-box" style="margin-top:12px;">
+    <div class="hc-title">⚠ node-shell.tsx — inline style hardcoded colors</div>
+    <div class="hc-row"><span class="hc-val">#d9dde5 (borderColor default)</span><span class="hc-arr">→</span><span class="hc-fix">border-surface-200</span><span class="hc-ctx">node border light mode</span></div>
+    <div class="hc-row"><span class="hc-val">#cbd5e1 (borderColor disabled)</span><span class="hc-arr">→</span><span class="hc-fix">border-surface-300</span><span class="hc-ctx">disabled node border</span></div>
+    <div class="hc-row"><span class="hc-val">#ffffff (backgroundColor enabled)</span><span class="hc-arr">→</span><span class="hc-fix">bg-surface-0 (also needs dark:bg-[#151515])</span><span class="hc-ctx">node card bg — white in dark mode!</span></div>
+    <div class="hc-row"><span class="hc-val">#f8fafc (backgroundColor disabled)</span><span class="hc-arr">→</span><span class="hc-fix">bg-surface-50</span><span class="hc-ctx">disabled node bg</span></div>
+    <div class="hc-row"><span class="hc-val">rgba(15,23,42,...) in shadows</span><span class="hc-arr">→</span><span class="hc-fix">rgba(0,0,0,...) — DS uses pure black</span><span class="hc-ctx">node shadow tint</span></div>
+  </div>
+
+  <div class="hc-box" style="margin-top:12px;">
+    <div class="hc-title">⚠ hourly-dispatch-chart.tsx — ECharts config hardcoded colors</div>
+    <div class="hc-row"><span class="hc-val">#e5e7eb (splitLine color)</span><span class="hc-arr">→</span><span class="hc-fix">var(--surface-200) or surface-200 JS token</span><span class="hc-ctx">Y-axis grid lines</span></div>
+    <div class="hc-row"><span class="hc-val">#9ca3af (axisLabel color)</span><span class="hc-arr">→</span><span class="hc-fix">var(--text-muted) or text-muted JS token</span><span class="hc-ctx">X and Y axis labels</span></div>
+    <div class="hc-row"><span class="hc-val">#2563eb, #dc2626, #d97706 (line colors)</span><span class="hc-arr">→</span><span class="hc-fix">ENERGY_COLORS.battery, .heatpump, .solar tokens</span><span class="hc-ctx">Series line colors — partially correct but not using constants</span></div>
+    <div class="hc-row"><span class="hc-val">#047857, #065f46, #65a30d (export)</span><span class="hc-arr">→</span><span class="hc-fix">Define ENERGY_COLORS.grid-export-* tokens</span><span class="hc-ctx">Grid export line variants — untracked palette</span></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════ GLOBALS.CSS ALIGNMENT ══════════════════════════ -->
+<div class="sec">
+  <div class="sec-title">globals.css token alignment vs DS colors_and_type.css <span class="sbadge sb-gap">Dark surface hierarchy mismatch</span></div>
+
+  <div style="display:grid; grid-template-columns:1fr 1fr; gap:2px; border-radius:14px; overflow:hidden; border:1px solid #161616;">
+    <!-- Current dark tokens -->
+    <div style="background:#0f0f0f; padding:20px 22px;">
+      <div style="font:600 9px/1 'Be Vietnam Pro';color:#444;text-transform:uppercase;letter-spacing:.08em;margin-bottom:14px;">Current .dark tokens (globals.css)</div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#0f172a;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--surface-0: #0f172a</code><span style="font:400 10px 'Be Vietnam Pro';color:#555;">page bg</span></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#1e293b;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--surface-50: #1e293b</code><span style="font:400 10px 'Be Vietnam Pro';color:#555;">shell/sidebar bg</span></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#334155;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--surface-100: #334155</code><span style="font:400 10px 'Be Vietnam Pro';color:#555;">input bg dark</span></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#475569;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--surface-200: #475569</code><span style="font:400 10px 'Be Vietnam Pro';color:#555;">borders dark</span></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#64748b;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--surface-300: #64748b</code></div>
+        <div style="margin-top:8px;font:400 10px/1.5 'Be Vietnam Pro';color:#555;">Slate blue-grey hierarchy.<br>Feels cool/corporate, not energy-sector neutral.</div>
+      </div>
+    </div>
+    <!-- DS dark tokens -->
+    <div style="background:#0a0a0a; padding:20px 22px;">
+      <div style="font:600 9px/1 'Be Vietnam Pro';color:#444;text-transform:uppercase;letter-spacing:.08em;margin-bottom:14px;">DS target tokens (colors_and_type.css)</div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#0a0a0a;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--near-black: #0a0a0a</code><span style="font:400 10px 'Be Vietnam Pro';color:#555;">page bg</span></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#151515;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--surface-1: #151515</code><span style="font:400 10px 'Be Vietnam Pro';color:#555;">card / shell bg</span></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#1e1e1e;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--surface-2: #1e1e1e</code><span style="font:400 10px 'Be Vietnam Pro';color:#555;">input bg</span></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#3F3F3F;border:1px solid #555;width:28px;height:16px;border-radius:4px;"></span><code>--border-strong: #3F3F3F</code><span style="font:400 10px 'Be Vietnam Pro';color:#555;">all borders</span></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span class="swatch" style="background:#959595;border:1px solid #3F3F3F;width:28px;height:16px;border-radius:4px;"></span><code>--text-muted: #959595</code></div>
+        <div style="margin-top:8px;font:400 10px/1.5 'Be Vietnam Pro';color:#555;">Pure neutral grey hierarchy.<br>No blue tint. High contrast, clean energy aesthetic.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Proposed globals.css dark override -->
+  <div style="margin-top:16px; background:#0a1a08; border:1px solid rgba(34,197,94,.15); border-radius:14px; padding:18px 20px;">
+    <div style="font:600 10px/1 'Be Vietnam Pro';color:#4ade80;text-transform:uppercase;letter-spacing:.08em;margin-bottom:10px;">Proposed globals.css .dark update — 5 lines</div>
+    <pre style="font:400 12px/1.8 'JetBrains Mono',monospace;color:#EDEDED;background:transparent;">.dark {
+  --surface-0:   #0a0a0a;   /* was #0f172a — near-black, DS page bg    */
+  --surface-50:  #151515;   /* was #1e293b — DS card surface            */
+  --surface-100: #1e1e1e;   /* was #334155 — DS input bg                */
+  --surface-200: #3F3F3F;   /* was #475569 — DS border-strong           */
+  --surface-300: #666666;   /* was #64748b — DS muted border            */
+  --text-muted:  #959595;   /* was #94a3b8 — DS text-muted              */
+  --text-secondary: #EDEDED; /* was #cbd5e1 — DS text-soft              */
+}</pre>
+    <div style="font:400 11px/1.5 'Be Vietnam Pro';color:#555;margin-top:8px;">This single change propagates to every component using surface-* tokens — sidebar, topbar, inputs, cards, dropdown, dialog — automatically aligning the entire dark mode to DS targets.</div>
+  </div>
+</div>
+
+</body>
+</html>

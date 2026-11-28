@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" contentStyleType="text/css" height="353px" preserveAspectRatio="none" style="width:1390px;height:353px;background:#FFFFFF;" version="1.1" viewBox="0 0 1390 353" width="1390px" zoomAndPan="magnify"><defs/><g><!--MD5=[43c9051892ef23e1a46a86907403d788]
+class E1--><g id="elem_E1"><rect fill="#FFFFFF" height="96.193" id="E1" style="stroke:#181818;stroke-width:0.5;" width="184" x="310" y="250.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="370.5" y="266.7945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="126" x="339" y="282.8609">AlgorithmProvider</text><line style="stroke:#181818;stroke-width:0.5;" x1="311" x2="493" y1="290.8141" y2="290.8141"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="172" x="316" y="318.9445">algorithm: AlgorithmPort</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="36" x="384" y="303.6051">ports</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="4" x="328" y="341.4328"> </text><rect fill="#FFFFFF" height="2" style="stroke:#000000;stroke-width:1.0;" width="2" x="325" y="335.1418"/><line style="stroke:#000000;stroke-width:1.0;" x1="318" x2="326" y1="336.1418" y2="336.1418"/><line style="stroke:#000000;stroke-width:1.0;" x1="318" x2="318" y1="327.8977" y2="336.1418"/></g><!--MD5=[b4997ac47864f28c2f74865a473b2911]
+class E2--><g id="elem_E2"><rect fill="#FFFFFF" height="48.6211" id="E2" style="stroke:#181818;stroke-width:0.5;" width="88" x="255" y="151.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="267.5" y="168.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="82" x="258" y="184.3609">LocalEngine</text><line style="stroke:#181818;stroke-width:0.5;" x1="256" x2="342" y1="192.3141" y2="192.3141"/></g><!--MD5=[09b614a08d8cba4a07c9adeb5e0fee81]
+class E3--><g id="elem_E3"><rect fill="#FFFFFF" height="48.6211" id="E3" style="stroke:#181818;stroke-width:0.5;" width="126" x="7" y="29.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="38.5" y="46.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="120" x="10" y="62.3609">SimulationEngine</text><line style="stroke:#181818;stroke-width:0.5;" x1="8" x2="132" y1="70.3141" y2="70.3141"/></g><!--MD5=[ebbe1d658d1005bcc118a6aa81145e00]
+class E4--><g id="elem_E4"><rect fill="#FFFFFF" height="48.6211" id="E4" style="stroke:#181818;stroke-width:0.5;" width="141" x="151.5" y="29.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="190.5" y="46.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="135" x="154.5" y="62.3609">OptimisationEngine</text><line style="stroke:#181818;stroke-width:0.5;" x1="152.5" x2="291.5" y1="70.3141" y2="70.3141"/></g><!--MD5=[270fce915f116d4de14055a7c1d9a0f3]
+class E5--><g id="elem_E5"><rect fill="#FFFFFF" height="48.6211" id="E5" style="stroke:#181818;stroke-width:0.5;" width="133" x="310.5" y="29.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="345.5" y="46.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="127" x="313.5" y="62.3609">ForecastingEngine</text><line style="stroke:#181818;stroke-width:0.5;" x1="311.5" x2="442.5" y1="70.3141" y2="70.3141"/></g><!--MD5=[60a26617385b1d2d0262a64233df1f8d]
+class E6--><g id="elem_E6"><rect fill="#FFFFFF" height="48.6211" id="E6" style="stroke:#181818;stroke-width:0.5;" width="135" x="461.5" y="29.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="497.5" y="46.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="129" x="464.5" y="62.3609">ExplanationEngine</text><line style="stroke:#181818;stroke-width:0.5;" x1="462.5" x2="595.5" y1="70.3141" y2="70.3141"/></g><!--MD5=[2156ba9850f5573cc1fc38a6a4b2f02b]
+class E7--><g id="elem_E7"><rect fill="#FFFFFF" height="75.7047" id="E7" style="stroke:#181818;stroke-width:0.5;" width="287" x="361.5" y="138.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="473.5" y="154.7945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="176" x="417" y="170.8609">PartnerAlgorithmProvider</text><line style="stroke:#181818;stroke-width:0.5;" x1="362.5" x2="647.5" y1="178.8141" y2="178.8141"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="275" x="367.5" y="206.9445">Algorithms that run on the IoE platform.</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="25" x="492.5" y="191.6051">doc</text></g><!--MD5=[b9389687b975829384b498ac4b7476b2]
+class E8--><g id="elem_E8"><rect fill="#FFFFFF" height="96.193" id="E8" style="stroke:#181818;stroke-width:0.5;" width="128" x="875" y="6.193"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="907.5" y="22.7945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="43" x="917.5" y="38.8609">Stores</text><line style="stroke:#181818;stroke-width:0.5;" x1="876" x2="1002" y1="46.8141" y2="46.8141"/><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="116" x="881" y="74.9445">access: StorePort</text><text fill="#000000" font-family="sans-serif" font-size="14" font-style="italic" lengthAdjust="spacing" textLength="36" x="921" y="59.6051">ports</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="4" x="893" y="97.4328"> </text><rect fill="#FFFFFF" height="2" style="stroke:#000000;stroke-width:1.0;" width="2" x="890" y="91.1418"/><line style="stroke:#000000;stroke-width:1.0;" x1="883" x2="891" y1="92.1418" y2="92.1418"/><line style="stroke:#000000;stroke-width:1.0;" x1="883" x2="883" y1="83.8977" y2="92.1418"/></g><!--MD5=[fd4143e9d270a159db93a4ea2a975926]
+class E9--><g id="elem_E9"><rect fill="#FFFFFF" height="48.6211" id="E9" rx="10" ry="10" style="stroke:#181818;stroke-width:0.5;" width="147" x="666.5" y="151.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="36" x="722" y="168.2945">«part»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="133" x="669.5" y="184.3609">database: Database</text><line style="stroke:#181818;stroke-width:0.5;" x1="667.5" x2="812.5" y1="192.3141" y2="192.3141"/></g><!--MD5=[96f4274e9e20536e775497830990834d]
+class E10--><g id="elem_E10"><rect fill="#FFFFFF" height="48.6211" id="E10" rx="10" ry="10" style="stroke:#181818;stroke-width:0.5;" width="214" x="832" y="151.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="36" x="921" y="168.2945">«part»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="200" x="835" y="184.3609">datasetFiles: DatasetFileStore</text><line style="stroke:#181818;stroke-width:0.5;" x1="833" x2="1045" y1="192.3141" y2="192.3141"/></g><!--MD5=[1dd1bfd58a279cf63c5f349dbc8fc6a1]
+class E11--><g id="elem_E11"><rect fill="#FFFFFF" height="48.6211" id="E11" rx="10" ry="10" style="stroke:#181818;stroke-width:0.5;" width="319" x="1064.5" y="151.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="36" x="1206" y="168.2945">«part»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="305" x="1067.5" y="184.3609">experimentRecords: ExperimentRecordStore</text><line style="stroke:#181818;stroke-width:0.5;" x1="1065.5" x2="1382.5" y1="192.3141" y2="192.3141"/></g><!--MD5=[49a0ec8f00dab7302a31f22d0f0fe584]
+class E12--><g id="elem_E12"><rect fill="#FFFFFF" height="48.6211" id="E12" style="stroke:#181818;stroke-width:0.5;" width="69" x="705.5" y="273.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="708.5" y="290.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="63" x="708.5" y="306.3609">Database</text><line style="stroke:#181818;stroke-width:0.5;" x1="706.5" x2="773.5" y1="314.3141" y2="314.3141"/></g><!--MD5=[ee3c913d1a06f366521f9ef512b67efe]
+class E13--><g id="elem_E13"><rect fill="#FFFFFF" height="48.6211" id="E13" style="stroke:#181818;stroke-width:0.5;" width="117" x="880.5" y="273.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="907.5" y="290.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="111" x="883.5" y="306.3609">DatasetFileStore</text><line style="stroke:#181818;stroke-width:0.5;" x1="881.5" x2="996.5" y1="314.3141" y2="314.3141"/></g><!--MD5=[bee11217b2f71d958a27249dc326068c]
+class E14--><g id="elem_E14"><rect fill="#FFFFFF" height="48.6211" id="E14" style="stroke:#181818;stroke-width:0.5;" width="169" x="1139.5" y="273.693"/><text fill="#000000" font-family="sans-serif" font-size="12" font-style="italic" lengthAdjust="spacing" textLength="63" x="1192.5" y="290.2945">«part  def»</text><text fill="#000000" font-family="sans-serif" font-size="14" lengthAdjust="spacing" textLength="163" x="1142.5" y="306.3609">ExperimentRecordStore</text><line style="stroke:#181818;stroke-width:0.5;" x1="1140.5" x2="1307.5" y1="314.3141" y2="314.3141"/></g><path d="M319.3495,200.9011 C331.3095,214.8351 346.8599,232.952 361.2408,249.7066 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="361.2408,249.7066,355.3727,233.6577,346.267,241.4735,361.2408,249.7066" style="stroke:#181818;stroke-width:1.0;"/><path d="M104.1716,78.93 C115.9371,86.7152 129.3402,95.1651 142,102.193 C179.0565,122.7644 222.9205,142.8204 254.8516,156.6882 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="254.8516,156.6882,242.5661,144.8111,237.7858,155.8179,254.8516,156.6882" style="stroke:#181818;stroke-width:1.0;"/><path d="M237.2127,78.9011 C250.7119,99.9388 270.3293,130.5113 283.8189,151.5341 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="283.8189,151.5341,280.2279,134.8276,270.1283,141.3082,283.8189,151.5341" style="stroke:#181818;stroke-width:1.0;"/><path d="M361.5897,78.9011 C347.9152,99.9388 328.0431,130.5113 314.3783,151.5341 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="314.3783,151.5341,328.1288,141.3889,318.0674,134.8491,314.3783,151.5341" style="stroke:#181818;stroke-width:1.0;"/><path d="M493.8033,78.7424 C480.9632,86.7741 466.1242,95.426 452,102.193 C409.4001,122.6027 393.953,116.4845 352,138.193 C344.5251,142.0608 336.881,146.8381 329.8084,151.66 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="329.8084,151.66,346.4082,147.6045,339.6485,137.6896,329.8084,151.66" style="stroke:#181818;stroke-width:1.0;"/><path d="M472.9748,214.5039 C463.2898,225.7873 452.5273,238.3262 442.3712,250.1586 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="442.3712,250.1586,457.345,241.9255,448.2393,234.1098,442.3712,250.1586" style="stroke:#181818;stroke-width:1.0;"/><path d="M874.9398,93.8223 C843.3531,112.8695 806.2853,135.2219 779.0008,151.6749 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#181818" points="874.9398,93.8223,867.7361,93.4952,864.6635,100.019,871.8672,100.346,874.9398,93.8223" style="stroke:#181818;stroke-width:1.0;"/><path d="M939,102.2757 C939,119.2164 939,137.5993 939,151.6693 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#181818" points="939,102.2757,935,108.2757,939,114.2757,943,108.2757,939,102.2757" style="stroke:#181818;stroke-width:1.0;"/><path d="M1003.3149,82.2729 C1052.8959,103.1491 1120.7666,131.7263 1168.1009,151.6565 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#181818" points="1003.3149,82.2729,1007.2925,88.2878,1014.3745,86.9296,1010.397,80.9147,1003.3149,82.2729" style="stroke:#181818;stroke-width:1.0;"/><path d="M740,200.9011 C740,221.9388 740,252.5113 740,273.5341 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="740,273.5341,733,254.5341,747,254.5341,740,273.5341" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="735" cy="248.8341" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="745" cy="248.8341" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><path d="M939,200.9011 C939,221.9388 939,252.5113 939,273.5341 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="939,273.5341,932,254.5341,946,254.5341,939,273.5341" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="934" cy="248.8341" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="944" cy="248.8341" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><path d="M1224,200.9011 C1224,221.9388 1224,252.5113 1224,273.5341 " fill="none" style="stroke:#181818;stroke-width:1.0;"/><polygon fill="#FFFFFF" points="1224,273.5341,1217,254.5341,1231,254.5341,1224,273.5341" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="1219" cy="248.8341" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><ellipse cx="1229" cy="248.8341" fill="#181818" rx="2" ry="2" style="stroke:#181818;stroke-width:1.0;"/><!--MD5=[fdbf480a751901cac5ffbfe9abef8007]
+@startuml
+!pragma layout smetana
+skin sysmlbw
+skinparam monochrome true
+skinparam wrapWidth 300
+hide circle
+top to bottom direction
+
+comp def "<i>AlgorithmProvider</i>" as E1  <<(T,blue) part  def>>  {
+##//ports//##
+algorithm: AlgorithmPort
+|_
+}
+comp def "<i>LocalEngine</i>" as E2  <<(T,blue) part  def>>  {
+}
+comp def "SimulationEngine" as E3  <<(T,blue) part  def>>  {
+}
+comp def "OptimisationEngine" as E4  <<(T,blue) part  def>>  {
+}
+comp def "ForecastingEngine" as E5  <<(T,blue) part  def>>  {
+}
+comp def "ExplanationEngine" as E6  <<(T,blue) part  def>>  {
+}
+comp def "PartnerAlgorithmProvider" as E7  <<(T,blue) part  def>>  {
+##//doc//##
+Algorithms that run on the IoE platform.
+}
+comp def "Stores" as E8  <<(T,blue) part  def>>  {
+##//ports//##
+access: StorePort
+|_
+}
+comp usage "database: Database  " as E9  <<(T,blue) part>>  {
+}
+comp usage "datasetFiles: DatasetFileStore  " as E10  <<(T,blue) part>>  {
+}
+comp usage "experimentRecords: ExperimentRecordStore  " as E11  <<(T,blue) part>>  {
+}
+comp def "Database" as E12  <<(T,blue) part  def>>  {
+}
+comp def "DatasetFileStore" as E13  <<(T,blue) part  def>>  {
+}
+comp def "ExperimentRecordStore" as E14  <<(T,blue) part  def>>  {
+}
+E2 - -|> E1
+E3 - -|> E2
+E4 - -|> E2
+E5 - -|> E2
+E6 - -|> E2
+E7 - -|> E1
+E8 *- - E9
+E8 *- - E10
+E8 *- - E11
+E9 - -:|> E12
+E10 - -:|> E13
+E11 - -:|> E14
+@enduml
+
+PlantUML version 1.2022.7(Mon Aug 22 19:01:30 CEST 2022)
+(EPL source distribution)
+Java Runtime: OpenJDK Runtime Environment
+JVM: OpenJDK 64-Bit Server VM
+Default Encoding: UTF-8
+Language: en
+Country: VN
+--></g></svg>

@@ -1,0 +1,17 @@
+{
+  "name": "@ezcross/ezc-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./agent-loop": "./src/agent-loop.ts",
+    "./types": "./src/types.ts"
+  },
+  "dependencies": {
+    "@ezcross/ezc-ai": "workspace:*",
+    "@sinclair/typebox": "^0.34.41"
+  }
+}

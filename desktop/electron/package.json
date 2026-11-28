@@ -1,0 +1,15 @@
+{
+  "name": "ezcross-ems-desktop",
+  "productName": "ezcross-ems",
+  "version": "0.0.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "EZCROSS_DESKTOP_DEV=1 electron .",
+    "test": "node test.js"
+  },
+  "devDependencies": {
+    "electron": "45.4.1"
+  }
+}

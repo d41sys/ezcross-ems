@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "DigiRES Runtime Architecture",
+    "output": "docs/digires-architecture.html",
+    "quality_profile": "showcase",
+    "viewBox": [1300, 480],
+    "views": [
+      { "id": "request-path", "label": "Primary request path", "focus": ["browser", "frontend", "fastapi", "pg"], "note": "Synchronous read/write flow from the browser to durable state." },
+      { "id": "async-path", "label": "Async compute path", "focus": ["fastapi", "redis", "worker", "compute"], "note": "Heavy jobs are enqueued to Redis and drained by Celery workers." },
+      { "id": "externals", "label": "External calls", "focus": ["worker", "fastapi", "openmeteo"], "note": "Outbound HTTP calls leave the platform trust boundary." }
+    ]
+  },
+  "components": [
+    { "id": "openmeteo", "type": "external", "label": "Open-Meteo", "sublabel": "weather forecasts", "pos": [490, 50], "size": [130, 56] },
+    { "id": "compute", "type": "backend", "label": "Optimization Engines", "sublabel": "physics + RL / forecasting", "pos": [890, 50], "size": [160, 60] },
+    { "id": "browser", "type": "external", "label": "Users", "sublabel": "Browser", "pos": [40, 230], "size": [120, 64] },
+    { "id": "frontend", "type": "frontend", "label": "Next.js Frontend", "sublabel": "App Router :3000", "pos": [240, 230], "size": [150, 64], "tag": "Server Components" },
+    { "id": "fastapi", "type": "backend", "label": "FastAPI Backend", "sublabel": "REST API :8000", "pos": [480, 230], "size": [150, 64], "tag": "JWT Bearer" },
+    { "id": "pg", "type": "database", "label": "PostgreSQL 16", "sublabel": "TimescaleDB :5432", "pos": [760, 230], "size": [140, 64] },
+    { "id": "redis", "type": "messagebus", "label": "Redis", "sublabel": "broker + cache :6379", "pos": [485, 390], "size": [140, 60] },
+    { "id": "worker", "type": "backend", "label": "Celery Worker", "sublabel": "async tasks", "pos": [900, 390], "size": [140, 60], "tag": "Beat scheduler" }
+  ],
+  "boundaries": [
+    { "kind": "security-group", "label": "Public edge · HTTPS :3000", "wraps": ["browser", "frontend"] },
+    { "kind": "region", "label": "Trust boundary · JWT-protected platform", "wraps": ["fastapi", "pg", "redis", "worker", "compute"] }
+  ],
+  "connections": [
+    { "id": "browser-to-frontend", "from": "browser", "to": "frontend", "label": "HTTPS", "variant": "dashed" },
+    { "id": "frontend-to-api", "from": "frontend", "to": "fastapi", "label": "REST · Bearer JWT", "variant": "dashed" },
+    { "id": "api-sql", "from": "fastapi", "to": "pg", "label": "SQLAlchemy async", "variant": "dashed" },
+    { "id": "api-weather", "from": "fastapi", "to": "openmeteo", "label": "fetch weather", "variant": "dashed", "route": "orthogonal-v", "fromSide": "top", "toSide": "bottom" },
+    { "id": "api-enqueue", "from": "fastapi", "to": "redis", "label": "cache / enqueue", "variant": "dashed", "fromSide": "bottom", "toSide": "top", "labelDy": 40 },
+    { "id": "queue-to-worker", "from": "redis", "to": "worker", "label": "task queue", "variant": "dashed", "route": "straight" },
+    { "id": "worker-compute", "from": "worker", "to": "compute", "label": "run simulations", "variant": "dashed", "route": "orthogonal-v", "fromSide": "top", "toSide": "bottom" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "Primary request path", "items": [
+      "Browser → Next.js App Router → FastAPI routers → PostgreSQL",
+      "lib/api.ts sends Bearer JWT + X-Workspace-ID",
+      "Business logic is in services/; calculations are pure dict-in / dict-out"
+    ] },
+    { "dot": "violet", "title": "Async compute", "items": [
+      "Redis carries cache reads and Celery task delivery",
+      "Celery tasks include simulation.run, experiment.run, agent.run, and demand.generate_profiles",
+      "Runner services invoke ezcross-engine and MetaLearn for dispatch, RL, and forecasting"
+    ] },
+    { "dot": "rose", "title": "External calls", "items": [
+      "FastAPI fetches Open-Meteo weather via httpx",
+      "NGSI-LD integration is optional for IoT context"
+    ] },
+    { "dot": "emerald", "title": "Security & tenancy", "items": [
+      "JWT Bearer authentication protects API requests",
+      "X-Workspace-ID scopes multi-tenant calls; CORS and security headers are set in app/main.py",
+      "External providers remain outside the platform trust boundary"
+    ] }
+  ]
+}

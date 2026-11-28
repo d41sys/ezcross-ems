@@ -1,0 +1,9 @@
+{"t":"prompt","text":"Forecast Innova"}
+{"t":"steer","text":"Use the weekday profile"}
+{"t":"followUp","text":"Then compare with the baseline"}
+{"t":"approve","id":"call-1"}
+{"t":"deny","id":"call-2","reason":"Not on the production dataset"}
+{"t":"answer","id":"call-q1","selected":"Accept"}
+{"t":"answer","id":"call-q2","custom":"Use the model from last week"}
+{"t":"abort"}
+{"t":"new_session"}

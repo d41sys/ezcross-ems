@@ -1,0 +1,217 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { Download, LayoutDashboard, Pencil, RefreshCw, Sparkles } from 'lucide-react'
+import {
+  Alert,
+  Badge,
+  Button,
+  Link,
+  PageHeader,
+  Skeleton,
+  SkeletonChart,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+} from '@/components/ui'
+import { DashboardPageShell } from '@/components/layout'
+import { ExplanationLab } from '@/components/explanation-lab/explanation-lab'
+import { exportExperimentResults } from '@/lib/api/experiments'
+import { getForecastTask, runForecastTask, type ForecastTask, type ForecastType } from '@/lib/api/forecast-tasks'
+import { formatDateTime, formatDuration } from '@/lib/formatters'
+import { ForecastResultsView } from '../forecast-results-view'
+import { FORECAST_TYPE_LABELS, FORECAST_UNITS } from '../forecast-options'
+import { RunProgress } from './run-progress'
+import { useExperimentRun } from './use-experiment-run'
+
+export interface ForecastRunViewProps {
+  runId: number
+  /** Owning forecast task: the back link and retry/edit actions point at it. Omit for legacy experiment runs. */
+  forecastTaskId?: number
+  /** Back target when there is no forecast task. */
+  fallbackBack?: { href: string; label: string }
+  /** Called with the task name once loaded (e.g. to label the top-bar breadcrumb). */
+  onTaskLoaded?: (task: ForecastTask) => void
+}
+
+/** One forecast run: live progress while queued/running, the failure and its log, or the results. */
+export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoaded }: ForecastRunViewProps) {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const run = useExperimentRun(runId, forecastTaskId)
+  const { experiment, results, token } = run
+  const [task, setTask] = useState<ForecastTask | null>(null)
+  const [retrying, setRetrying] = useState(false)
+  const view = searchParams.get('view') === 'explanation' ? 'explanation' : 'result'
+
+  useEffect(() => {
+    if (forecastTaskId == null || !token) return
+    let mounted = true
+    void getForecastTask(forecastTaskId, token)
+      .then((t) => {
+        if (!mounted) return
+        setTask(t)
+        onTaskLoaded?.(t)
+      })
+      .catch(() => null)
+    return () => {
+      mounted = false
+    }
+  }, [forecastTaskId, onTaskLoaded, token])
+
+  const switchView = useCallback(
+    (next: string) => {
+      const params = new URLSearchParams(searchParams.toString())
+      params.set('view', next)
+      router.replace(`?${params.toString()}`, { scroll: false })
+    },
+    [router, searchParams],
+  )
+
+  const handleDownload = async () => {
+    try {
+      const url = URL.createObjectURL(await exportExperimentResults(runId, 'csv', token))
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `forecast-run-${runId}.csv`
+      anchor.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      run.setError('Download failed. Please try again.')
+    }
+  }
+
+  const handleRetry = async () => {
+    if (forecastTaskId == null) return
+    setRetrying(true)
+    try {
+      const res = await runForecastTask(forecastTaskId, token)
+      router.push(`/forecasting/${forecastTaskId}/result/${res.experiment_id}`)
+    } catch (err) {
+      run.setError(err instanceof Error ? `Retry failed: ${err.message}` : 'Retry failed.')
+      setRetrying(false)
+    }
+  }
+
+  const forecastType = (task?.forecast_type ?? experiment?.forecastType ?? null) as ForecastType | null
+  const typeLabel = forecastType ? FORECAST_TYPE_LABELS[forecastType] : null
+  const unit = forecastType ? FORECAST_UNITS[forecastType] : 'kW'
+  const back =
+    forecastTaskId != null
+      ? { href: `/forecasting/${forecastTaskId}`, label: task?.name ?? 'Forecast task' }
+      : (fallbackBack ?? { href: '/forecasting', label: 'Forecasting' })
+
+  const meta = experiment
+    ? [
+        typeLabel,
+        experiment.algorithmIds.length > 0 ? experiment.algorithmIds.join(', ') : 'Auto model',
+        experiment.durationSec != null ? formatDuration(experiment.durationSec) : null,
+        `Started ${formatDateTime(experiment.createdAt)}`,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : undefined
+
+  const completed = experiment?.status === 'completed'
+  const failed = experiment?.status === 'failed'
+
+  return (
+    <DashboardPageShell>
+      <PageHeader
+        back={back}
+        title={`Run #${runId}`}
+        badge={experiment && <Badge status={experiment.status} />}
+        description={meta}
+        loading={!experiment && !run.error}
+        actions={
+          completed && results ? (
+            <>
+              <Button type="button" variant="outline" size="sm" onClick={() => void handleDownload()}>
+                <Download aria-hidden="true" />
+                Download CSV
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
+
+      {run.error && <Alert variant="danger" description={run.error} />}
+
+      {!experiment && !run.error && (
+        <div className="flex flex-col gap-4" aria-busy="true">
+          <Skeleton className="h-40 w-full rounded-lg" />
+          <SkeletonChart />
+        </div>
+      )}
+
+      {experiment && !completed && (
+        <RunProgress
+          experiment={experiment}
+          failureActions={
+            failed && forecastTaskId != null ? (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" onClick={() => void handleRetry()} loading={retrying}>
+                  <RefreshCw aria-hidden="true" />
+                  Retry run
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <Link href={`/forecasting/${forecastTaskId}`} animation="none">
+                    <Pencil aria-hidden="true" />
+                    Edit task
+                  </Link>
+                </Button>
+              </div>
+            ) : undefined
+          }
+        />
+      )}
+
+      {completed && !results && (
+        <Alert
+          variant="info"
+          title="Results are still being finalized."
+          description="The run is complete, but its result payload is not available yet."
+          action={
+            <Button type="button" variant="outline" size="sm" onClick={() => void run.reload()} disabled={run.reloading}>
+              <RefreshCw aria-hidden="true" />
+              {run.reloading ? 'Reloading…' : 'Reload result'}
+            </Button>
+          }
+        />
+      )}
+
+      {completed && experiment && results && (
+        <div className="flex flex-col gap-6">
+          <Tabs value={view} onValueChange={switchView}>
+            <TabsList aria-label="Result views">
+              <TabsTrigger value="result" className="gap-1.5">
+                <LayoutDashboard className="size-4" aria-hidden="true" />
+                Overview
+              </TabsTrigger>
+              <TabsTrigger value="explanation" className="gap-1.5">
+                <Sparkles className="size-4" aria-hidden="true" />
+                Explanation Lab
+                {run.explanations.length > 0 && <Badge size="xs">{run.explanations.length}</Badge>}
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          {view === 'result' ? (
+            <ForecastResultsView experiment={experiment} results={results} drift={run.drift} unit={unit} />
+          ) : (
+            <div role="tabpanel" aria-label="Explanation Lab">
+              <ExplanationLab
+                artifacts={run.explanations}
+                experimentId={experiment.id}
+                onGenerate={run.generateExplanations}
+                generating={run.generatingExplanation}
+                generationError={run.explanationError}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </DashboardPageShell>
+  )
+}

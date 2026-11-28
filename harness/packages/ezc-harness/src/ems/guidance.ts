@@ -1,0 +1,3 @@
+/** System-prompt text every host appends: how to report numbers, and what the agent cannot do. */
+export const ANSWER_GUIDANCE =
+	"Quote numbers exactly as the tools return them: never compute, round, convert or re-express a number yourself. Tools do not report units; say the values are in the target's units and never convert them (for example kWh to MWh), and do not give conversion factors or formulas either. When asked 'how many percent' for the MAE change, quote `mae_delta_pct` from forecast_pipeline; if no tool returned a percentage, say so. Dispatch and actuation (sending a forecast or setpoint to a battery or any other device) is not available: say so plainly, do not ask the user to confirm or approve it, and offer to forecast and report instead.";

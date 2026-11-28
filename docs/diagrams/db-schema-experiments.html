@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Experiment Subsystem Schema</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:#f5f5f5; --color-ink:#2d3142; --color-muted:#4f5d75; --color-soft:#7a8399;
+      --color-rule:rgba(45,49,66,0.12); --color-accent:#eb6c36; --color-link:#2e5aa8;
+      --font-sans:'Geist',system-ui,sans-serif; --font-serif:'Instrument Serif',serif; --font-mono:'Geist Mono',ui-monospace,Menlo,monospace;
+    }
+    body { font-family:var(--font-sans); background:var(--color-paper); min-height:100vh; padding:3rem 2rem; color:var(--color-ink); }
+    .container { max-width:1200px; margin:0 auto; }
+    .header { margin-bottom:2.5rem; }
+    .header-eyebrow { font-family:var(--font-mono); font-size:0.66rem; font-weight:500; letter-spacing:0.18em; text-transform:uppercase; color:var(--color-muted); margin-bottom:0.75rem; }
+    h1 { font-family:var(--font-serif); font-size:clamp(1.75rem,3vw + 1rem,2.5rem); font-weight:400; letter-spacing:-0.02em; line-height:1.1; margin-bottom:0.5rem; }
+    .subtitle { font-size:1rem; line-height:1.55; color:var(--color-muted); max-width:56ch; }
+    .diagram-container { overflow-x:auto; }
+    svg { width:100%; min-width:1000px; display:block; }
+    .cards { display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin-top:1.5rem; }
+    .card { background:#fff; border-radius:6px; border:1px solid var(--color-rule); padding:1.25rem; }
+    .card-header { display:flex; align-items:center; gap:0.6rem; margin-bottom:0.875rem; padding-bottom:0.875rem; border-bottom:1px solid rgba(45,49,66,0.08); }
+    .card-dot { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+    .card-dot.coral { background:var(--color-accent); }
+    .card-dot.muted { background:var(--color-muted); }
+    .card h3 { font-size:0.875rem; font-weight:600; letter-spacing:-0.005em; }
+    .card ul { list-style:none; color:var(--color-muted); font-size:0.8125rem; line-height:1.55; }
+    .card li { margin-bottom:0.3rem; padding-left:0.875rem; position:relative; }
+    .card li::before { content:'—'; position:absolute; left:0; color:rgba(45,49,66,0.25); font-size:0.75rem; }
+    .card code { font-family:var(--font-mono); font-size:0.72rem; background:rgba(45,49,66,0.05); padding:0.1em 0.3em; border-radius:3px; }
+    .footer { margin-top:2rem; padding-top:1.5rem; border-top:1px solid rgba(45,49,66,0.10); font-family:var(--font-mono); font-size:0.72rem; letter-spacing:0.06em; color:var(--color-soft); display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <p class="header-eyebrow">Database Schema · Experiment Subsystem</p>
+      <h1>Experiment Data Model</h1>
+      <p class="subtitle">The experiment subsystem of the DigiRES database: environments group buildings into LECs, users and workspaces own content, experiments carry engine config, runs and schedules drive execution. 35 tables total — this shows the core execution cluster. Every edge is a declared ForeignKey with its ON DELETE action.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 860" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="db-schema-title db-schema-desc">
+        <title id="db-schema-title">Experiment subsystem database schema</title>
+        <desc id="db-schema-desc">Database schema diagram of eight PostgreSQL tables: users, workspaces, environments, lecs, buildings, experiments, environment runs, and experiment schedules. Declared foreign keys: environments.user_id and workspace_id to users and workspaces; lecs and buildings to environments with CASCADE; buildings.lec_id to lecs with SET NULL; experiments.created_by to users with RESTRICT, environment_id and workspace_id with SET NULL; environment_runs.environment_id to environments with CASCADE; experiment_schedules.owner_id to users with CASCADE. experiments.dataset_id is a plain integer with no foreign key.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- FK connectors (drawn before tables for z-order). Crossings resolved with hop arcs. -->
+        <!-- users.id → environments.user_id (CASCADE). Exits users top, enters env left at user_id row. -->
+        <path d="M 125 420 V 370 Q 125 362 133 362 H 212 a 8 8 0 0 1 16 0 H 300 a 8 8 0 0 1 16 0 H 320" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+        <rect x="150" y="356" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="182" y="365" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.03em">CASCADE</text>
+
+        <!-- workspaces.id → environments.workspace_id (SET NULL). Enters env left at workspace_id row. -->
+        <path d="M 190 282 H 300 Q 308 282 308 290 V 374 Q 308 382 316 382 H 320" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- users.id → datasets.uploaded_by (no ondelete declared). -->
+        <path d="M 190 482 H 232" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- workspaces.id → datasets.workspace_id (SET NULL). Hops over the uploaded_by edge. -->
+        <path d="M 190 302 H 212 Q 220 302 220 310 V 474 a 8 8 0 0 1 0 16 V 494 Q 220 502 232 502" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- environments.id → lecs.environment_id (CASCADE) — focal destructive FK. -->
+        <path d="M 436 274 H 500" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <rect x="440" y="252" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="468" y="261" fill="#eb6c36" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.03em">CASCADE</text>
+
+        <!-- environments.id → buildings.environment_id (CASCADE). -->
+        <path d="M 436 302 H 460 Q 468 302 468 310 V 414 Q 468 422 476 422 H 500" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+
+        <!-- lecs.id → buildings.lec_id (SET NULL). -->
+        <path d="M 620 244 H 660 Q 668 244 668 252 V 434 Q 668 442 660 442 H 620" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+        <rect x="672" y="338" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="676" y="347" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.03em">SET NULL</text>
+
+        <!-- environments.id → experiments.environment_id (SET NULL). Enters env row. -->
+        <path d="M 436 342 H 444 Q 452 342 452 350 V 634 Q 452 642 460 642 H 520" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- workspaces.id → experiments.workspace_id (SET NULL). Left corridor, then under experiments into its left edge. -->
+        <path d="M 60 322 H 44 Q 36 322 36 330 V 614 Q 36 622 44 622 H 92 a 8 8 0 0 1 16 0 H 152 a 8 8 0 0 1 16 0 H 372 a 8 8 0 0 1 16 0 H 444 a 8 8 0 0 1 16 0 H 520" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- users.id → experiments.created_by (RESTRICT). Hops over env-runs vertical. -->
+        <path d="M 100 584 V 662 H 152 a 8 8 0 0 1 16 0 H 372 a 8 8 0 0 1 16 0 H 520" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+        <rect x="120" y="644" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="150" y="653" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="middle" letter-spacing="0.03em">RESTRICT</text>
+
+        <!-- environments.id → environment_runs.environment_id (CASCADE). Exits env bottom. -->
+        <path d="M 380 424 V 814 Q 380 822 388 822 H 520" fill="none" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+
+        <!-- users.id → experiment_schedules.owner_id (CASCADE). Under experiments bottom, right to schedules. -->
+        <path d="M 160 584 V 852 Q 160 860 168 860 H 748 Q 756 860 756 852 V 830 H 760" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#arrow)"/>
+
+        <!-- Table: users -->
+        <g>
+          <rect x="60" y="420" width="130" height="164" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="60" y="420" width="130" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="68" y="436" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">users</text>
+          <line x1="60" y1="444" x2="190" y2="444" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="68" y="462" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="182" y="462" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="68" y="482" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">email <tspan fill="#4f5d75">UQ</tspan></text>
+          <text x="182" y="482" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">varchar</text>
+          <text x="68" y="502" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">password_hash</text>
+          <text x="182" y="502" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">varchar</text>
+          <text x="68" y="522" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">role</text>
+          <text x="182" y="522" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="68" y="542" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">country</text>
+          <text x="182" y="542" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="68" y="562" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 3 more columns</text>
+        </g>
+
+        <!-- Table: workspaces -->
+        <g>
+          <rect x="60" y="240" width="130" height="108" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="60" y="240" width="130" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="68" y="256" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">workspaces</text>
+          <line x1="60" y1="264" x2="190" y2="264" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="68" y="282" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="182" y="282" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="68" y="302" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">slug <tspan fill="#4f5d75">UQ</tspan></text>
+          <text x="182" y="302" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">varchar</text>
+          <text x="68" y="322" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">owner_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="182" y="322" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+        </g>
+
+        <!-- Table: environments (focal header) -->
+        <g>
+          <rect x="320" y="240" width="116" height="184" rx="6" fill="rgba(235,108,54,0.05)" stroke="#eb6c36" stroke-width="1.2"/>
+          <rect x="320" y="240" width="116" height="24" rx="6" fill="rgba(235,108,54,0.10)"/>
+          <text x="328" y="256" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">environments</text>
+          <line x1="320" y1="264" x2="436" y2="264" stroke="rgba(235,108,54,0.25)" stroke-width="0.8"/>
+          <text x="328" y="282" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="428" y="282" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="328" y="302" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">env_type</text>
+          <text x="428" y="302" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="328" y="322" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">status</text>
+          <text x="428" y="322" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="328" y="342" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">country</text>
+          <text x="428" y="342" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="328" y="362" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">user_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="428" y="362" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="328" y="382" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">workspace_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="428" y="382" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="328" y="402" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 8 more columns</text>
+        </g>
+
+        <!-- Table: lecs -->
+        <g>
+          <rect x="500" y="212" width="120" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="500" y="212" width="120" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="508" y="228" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">lecs</text>
+          <line x1="500" y1="236" x2="620" y2="236" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="508" y="254" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="612" y="254" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="274" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">environment_id <tspan fill="#eb6c36">FK</tspan></text>
+          <text x="612" y="274" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="292" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 3 more columns</text>
+        </g>
+
+        <!-- Table: buildings -->
+        <g>
+          <rect x="500" y="360" width="120" height="184" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="500" y="360" width="120" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="508" y="376" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">buildings</text>
+          <line x1="500" y1="384" x2="620" y2="384" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="508" y="402" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="612" y="402" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="422" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">environment_id <tspan fill="#eb6c36">FK</tspan></text>
+          <text x="612" y="422" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="442" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">lec_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="612" y="442" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="508" y="462" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">building_type</text>
+          <text x="612" y="462" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="508" y="482" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">floor_area_m2</text>
+          <text x="612" y="482" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">float</text>
+          <text x="508" y="502" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">is_energy_hub</text>
+          <text x="612" y="502" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">bool</text>
+          <text x="508" y="522" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 11 more columns</text>
+        </g>
+
+        <!-- Table: experiments -->
+        <g>
+          <rect x="520" y="560" width="180" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="520" y="560" width="180" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="528" y="576" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">experiments</text>
+          <line x1="520" y1="584" x2="700" y2="584" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="528" y="602" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">id <tspan fill="#eb6c36">PK</tspan></text>
+          <text x="692" y="602" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="622" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">workspace_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="692" y="622" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="642" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">environment_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="692" y="642" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="662" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">created_by <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="692" y="662" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="682" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">engine_id</text>
+          <text x="692" y="682" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">varchar</text>
+          <text x="528" y="702" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">dataset_id</text>
+          <text x="692" y="702" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="722" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">status</text>
+          <text x="692" y="722" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">enum</text>
+          <text x="528" y="742" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">results</text>
+          <text x="692" y="742" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">json</text>
+          <text x="528" y="758" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 36 more columns</text>
+        </g>
+
+        <!-- Table: environment_runs -->
+        <g>
+          <rect x="520" y="780" width="180" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="520" y="780" width="180" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="528" y="796" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">environment_runs</text>
+          <line x1="520" y1="804" x2="700" y2="804" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="528" y="822" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">environment_id <tspan fill="#eb6c36">FK</tspan></text>
+          <text x="692" y="822" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="528" y="842" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 11 more columns</text>
+        </g>
+
+        <!-- Table: experiment_schedules -->
+        <g>
+          <rect x="760" y="780" width="180" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="760" y="780" width="180" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="768" y="796" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">experiment_schedules</text>
+          <line x1="760" y1="804" x2="940" y2="804" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="768" y="822" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">owner_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="932" y="822" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="768" y="842" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 10 more columns</text>
+        </g>
+
+        <!-- datasets (compact, right of users) -->
+        <g>
+          <rect x="232" y="440" width="120" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+          <rect x="232" y="440" width="120" height="24" rx="6" fill="rgba(45,49,66,0.04)"/>
+          <text x="240" y="456" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist',sans-serif">datasets</text>
+          <line x1="232" y1="464" x2="352" y2="464" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+          <text x="240" y="482" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">uploaded_by <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="344" y="482" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="240" y="502" fill="#2d3142" font-size="10" font-family="'Geist Mono',monospace">workspace_id <tspan fill="#4f5d75">FK</tspan></text>
+          <text x="344" y="502" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" text-anchor="end">int</text>
+          <text x="240" y="520" fill="#7a8399" font-size="9" font-family="'Geist Mono',monospace">+ 11 more columns</text>
+        </g>
+
+        <!-- datasets FK stubs -->
+        <path d="M 352 478 H 380" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="3,3"/>
+        <text x="384" y="481" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.03em">referenced from</text>
+        <text x="384" y="492" fill="#7a8399" font-size="8" font-family="'Geist Mono',monospace" letter-spacing="0.03em">experiments.dataset_id*</text>
+
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-header"><span class="card-dot coral"></span><h3>Deletion Semantics</h3></div>
+        <ul>
+          <li>Deleting an <code>environment</code> cascades to <code>buildings</code>, <code>lecs</code>, <code>environment_runs</code>, and the owning user link — the focal destructive path</li>
+          <li>Deleting a <code>user</code> cascades environments, schedules and workspace membership, but <code>RESTRICT</code> blocks removal while authored <code>experiments</code> exist</li>
+          <li><code>experiments</code> and <code>datasets</code> merely <code>SET NULL</code> on workspace deletion — run history survives</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header"><span class="card-dot muted"></span><h3>Not Declared as FKs</h3></div>
+        <ul>
+          <li><code>experiments.dataset_id</code> is a plain <code>int</code> — datasets are referenced loosely, no ON DELETE behavior (marked * in diagram)</li>
+          <li><code>experiments.source_schedule_id</code> and <code>last_run_experiment_id</code> are plain ints, deliberately unlinked</li>
+          <li>Not shown (35 tables total): <code>forecast_actuals</code> → experiments CASCADE, agent tables, explanations, assets, strategies</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>DigiRES · Experiment subsystem schema</span>
+      <span>2026-08-30</span>
+    </div>
+
+  </div>
+</body>
+</html>

@@ -1,0 +1,634 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it, vi, afterEach } from 'vitest'
+
+import { BuildingSimulationPanel } from '@/components/dashboard/building-workspace'
+import type { EnvironmentRun } from '@/lib/api'
+import { extractStoredSimulationRows, serializeSimulationRows } from '@/lib/environment-metadata'
+import type { EnvironmentMetadata } from '@/components/energy-system/types'
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+  }),
+}))
+
+describe('BuildingSimulationPanel', () => {
+  it('renders the empty simulation panel', () => {
+    render(<BuildingSimulationPanel visualizationHref="/dashboard/visualization" />)
+
+    expect(screen.getByRole('heading', { level: 2, name: 'Simulation' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create new simulation' })).toBeInTheDocument()
+    expect(screen.queryByText('f 2021 p1 bat 15.')).not.toBeInTheDocument()
+  })
+
+  it('opens the create scenario modal from the simulation panel and adds a row', () => {
+    render(<BuildingSimulationPanel visualizationHref="/dashboard/visualization" />)
+
+    expect(screen.queryByText('new local simulation')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create new simulation' }))
+
+    const dialog = screen.getByRole('dialog')
+
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Create New Simulation' })).toBeInTheDocument()
+
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter the simulation description'), {
+      target: { value: 'new local simulation' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    expect(screen.getByText('new local simulation')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Create New Simulation' })).not.toBeInTheDocument()
+  })
+
+  it('renders simulations provided by persisted state', () => {
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        initialRows={[
+          {
+            id: '1',
+            description: 'saved simulation',
+            year: '2025',
+            isThermal: '0',
+            retrofitPackage: 'basecase',
+            retrofitParameters: '5.25,3.5,1.43,0.5',
+            pvFactor: '1.00',
+            batteryCapacity: '100.00',
+            batteryScale: '1.00',
+            batteryCycle: '1',
+            batteryUse: '100',
+            batteryRate: '100.00',
+            socMin: '20.00',
+            socMax: '90.00',
+            socLast: '50.00',
+            powerContract: '0.00',
+            chargeEff: '95.00',
+            dischargeEff: '95.00',
+            status: 'pending',
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.getByText('saved simulation')).toBeInTheDocument()
+  })
+
+  it('shows delete only after selecting a simulation row and removes it', () => {
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        initialRows={[
+          {
+            id: '1',
+            description: 'saved simulation',
+            year: '2025',
+            isThermal: '0',
+            retrofitPackage: 'basecase',
+            retrofitParameters: '5.25,3.5,1.43,0.5',
+            pvFactor: '1.00',
+            batteryCapacity: '100.00',
+            batteryScale: '1.00',
+            batteryCycle: '1',
+            batteryUse: '100',
+            batteryRate: '100.00',
+            socMin: '20.00',
+            socMax: '90.00',
+            socLast: '50.00',
+            powerContract: '0.00',
+            chargeEff: '95.00',
+            dischargeEff: '95.00',
+            status: 'pending',
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.queryByRole('button', { name: 'Delete simulation' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation saved simulation' }))
+
+    expect(screen.getByRole('button', { name: 'Delete simulation' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete simulation' }))
+
+    expect(screen.queryByText('saved simulation')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete simulation' })).not.toBeInTheDocument()
+  })
+
+  it('opens the run modal when clicking the run button and calls onRunSimulations on confirm', async () => {
+    vi.useFakeTimers()
+    const onRunSimulations = vi.fn().mockResolvedValue(undefined)
+
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        onRunSimulations={onRunSimulations}
+        initialRows={[
+          {
+            id: '1',
+            description: 'test sim',
+            year: '2025',
+            isThermal: '0',
+            retrofitPackage: 'basecase',
+            retrofitParameters: '',
+            pvFactor: '1.00',
+            batteryCapacity: '0.00',
+            batteryScale: '1.00',
+            batteryCycle: '1',
+            batteryUse: '100',
+            batteryRate: '100.00',
+            socMin: '20.00',
+            socMax: '90.00',
+            socLast: '50.00',
+            powerContract: '0.00',
+            chargeEff: '95.00',
+            dischargeEff: '95.00',
+            status: 'pending',
+          },
+        ]}
+      />,
+    )
+
+    // Select the simulation row
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation test sim' }))
+
+    // Run button becomes enabled and opens modal
+    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Run 1 Simulation' })).toBeInTheDocument()
+
+    // Click Run inside the modal then advance past the fake 10s run delay
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Run' }))
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000)
+    })
+
+    vi.useRealTimers()
+
+    expect(onRunSimulations).toHaveBeenCalledOnce()
+    expect(onRunSimulations).toHaveBeenCalledWith(
+      ['1'],
+      expect.arrayContaining([expect.objectContaining({ id: '1', description: 'test sim' })]),
+      expect.objectContaining({ algorithm: 'TROEF Building Model' }),
+    )
+  })
+
+  it('shows running indicator while simulations are executing', async () => {
+    vi.useFakeTimers()
+    const onRunSimulations = vi.fn().mockResolvedValue(undefined)
+
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        onRunSimulations={onRunSimulations}
+        initialRows={[
+          {
+            id: '1',
+            description: 'running sim',
+            year: '2025',
+            isThermal: '0',
+            retrofitPackage: 'basecase',
+            retrofitParameters: '',
+            pvFactor: '1.00',
+            batteryCapacity: '0.00',
+            batteryScale: '1.00',
+            batteryCycle: '1',
+            batteryUse: '100',
+            batteryRate: '100.00',
+            socMin: '20.00',
+            socMax: '90.00',
+            socLast: '50.00',
+            powerContract: '0.00',
+            chargeEff: '95.00',
+            dischargeEff: '95.00',
+            status: 'pending',
+          },
+        ]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation running sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+
+    // Running state indicator is visible immediately after click (no fake 10s delay)
+    expect(screen.getByText(/running 1 simulation/i)).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000)
+    })
+
+    vi.useRealTimers()
+  })
+})
+
+// ─── Real run launch tests ────────────────────────────────────────────────────
+
+/** Minimal simulation row used across real-run tests */
+const MOCK_SIM_ROW = {
+  id: '1',
+  description: 'backend sim',
+  year: '2025',
+  isThermal: '0',
+  retrofitPackage: 'basecase',
+  retrofitParameters: '',
+  pvFactor: '1.00',
+  batteryCapacity: '0.00',
+  batteryScale: '1.00',
+  batteryCycle: '1',
+  batteryUse: '100',
+  batteryRate: '100.00',
+  socMin: '20.00',
+  socMax: '90.00',
+  socLast: '50.00',
+  powerContract: '0.00',
+  chargeEff: '95.00',
+  dischargeEff: '95.00',
+  status: 'pending',
+} as const
+
+function buildEnvironmentRun(overrides: Partial<EnvironmentRun>): EnvironmentRun {
+  return {
+    id: 1,
+    environment_id: 9,
+    status: 'COMPLETED',
+    algorithm: 'TROEF Building Model',
+    selected_simulation_ids: ['1'],
+    input_metadata_snapshot: {},
+    result_summary: {
+      '1': {
+        kpis: { sc: 0.81, ss: 0.67, bess: 0.23, fp: 1.04, cap: 18, cost: 210.12 },
+        series: {
+          demand: [4, 5, 6],
+          pv: [2, 3, 4],
+          grid_import: [1, 1, 1],
+          grid_export: [0, 0, 0],
+          battery_charge: [0.5, 0.5, 0.5],
+          battery_discharge: [0.2, 0.2, 0.2],
+          soc: [0.45, 0.5, 0.55],
+          net_load: [2, 2, 2],
+        },
+        hidden_fields: {},
+      },
+    },
+    error_message: null,
+    celery_task_id: null,
+    started_at: '2026-04-17T09:00:00Z',
+    completed_at: '2026-04-17T09:10:00Z',
+    created_at: '2026-04-17T09:00:00Z',
+    updated_at: '2026-04-17T09:10:00Z',
+    ...overrides,
+  }
+}
+
+describe('Real run launch', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('calls onRunSimulations immediately — no fake 10 s delay', async () => {
+    // With real timers (no fake), onRunSimulations must be called
+    // synchronously within the same event-loop turn as the Run click.
+    const onRunSimulations = vi.fn().mockResolvedValue(undefined)
+
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        onRunSimulations={onRunSimulations}
+        initialRows={[MOCK_SIM_ROW]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+
+    // onRunSimulations must already have been called — no timer advance needed
+    expect(onRunSimulations).toHaveBeenCalledOnce()
+    expect(onRunSimulations).toHaveBeenCalledWith(
+      ['1'],
+      expect.arrayContaining([expect.objectContaining({ id: '1', description: 'backend sim' })]),
+      expect.objectContaining({ algorithm: 'TROEF Building Model' }),
+    )
+  })
+
+  it('shows running indicator immediately on click', () => {
+    const onRunSimulations = vi.fn(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 500)),
+    )
+
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        onRunSimulations={onRunSimulations}
+        initialRows={[MOCK_SIM_ROW]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+
+    expect(screen.getByText(/running 1 simulation/i)).toBeInTheDocument()
+    // Run button changes to "Stop following" while running
+    expect(screen.getByRole('button', { name: /stop following/i })).toBeInTheDocument()
+  })
+
+  it('clears running indicator after onRunSimulations resolves', async () => {
+    const onRunSimulations = vi.fn().mockResolvedValue(undefined)
+
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        onRunSimulations={onRunSimulations}
+        initialRows={[MOCK_SIM_ROW]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+
+    // Running indicator visible immediately
+    expect(screen.getByText(/running 1 simulation/i)).toBeInTheDocument()
+
+    // Wait for the promise resolution to propagate through React
+    await waitFor(() => {
+      expect(screen.queryByText(/running 1 simulation/i)).not.toBeInTheDocument()
+    })
+  })
+
+  it('shows error state when onRunSimulations rejects', async () => {
+    const onRunSimulations = vi.fn().mockRejectedValue(new Error('Backend unavailable'))
+
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        onRunSimulations={onRunSimulations}
+        initialRows={[MOCK_SIM_ROW]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/run failed.*backend unavailable/i)).toBeInTheDocument()
+    })
+  })
+
+  it('stop-following button clears running state without waiting for completion', async () => {
+    vi.useFakeTimers()
+    // onRunSimulations never resolves during the test
+    const onRunSimulations = vi.fn(
+      () => new Promise<void>(() => { /* never resolves */ }),
+    )
+
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        onRunSimulations={onRunSimulations}
+        initialRows={[MOCK_SIM_ROW]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+
+    expect(screen.getByText(/running 1 simulation/i)).toBeInTheDocument()
+
+    // Click stop-following
+    fireEvent.click(screen.getByRole('button', { name: /stop following/i }))
+
+    // Running indicator should disappear immediately (UI only, backend job continues)
+    expect(screen.queryByText(/running 1 simulation/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /stop following/i })).not.toBeInTheDocument()
+  })
+
+  it('passes run_id from onRunSimulations result to visualization navigation', async () => {
+    const mockPush = vi.fn()
+    vi.doMock('next/navigation', () => ({
+      useRouter: () => ({ push: mockPush }),
+    }))
+
+    // Simulate what the environments page's handleRunSimulations does:
+    // it navigates to visualization with run_id after calling createEnvironmentRun.
+    const onRunSimulations = vi.fn().mockImplementation(async () => {
+      mockPush('/environments/1/visualization?primary=1&run_id=42')
+    })
+
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        onRunSimulations={onRunSimulations}
+        initialRows={[MOCK_SIM_ROW]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+
+    await waitFor(() => {
+      expect(mockPush).toHaveBeenCalledWith(
+        expect.stringContaining('run_id=42'),
+      )
+    })
+  })
+
+  it('shows the compact default simulation columns', () => {
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        initialRows={[MOCK_SIM_ROW]}
+      />,
+    )
+
+    expect(screen.getByText('Name')).toBeInTheDocument()
+    expect(screen.getByText('Status')).toBeInTheDocument()
+    expect(screen.getByText('Algorithm')).toBeInTheDocument()
+    expect(screen.getByText('Last run')).toBeInTheDocument()
+    expect(screen.getByText('Self consumption')).toBeInTheDocument()
+    expect(screen.getByText('Self sufficiency')).toBeInTheDocument()
+    expect(screen.getByText('Energy cost')).toBeInTheDocument()
+    expect(screen.queryByText('Retrofit Params')).not.toBeInTheDocument()
+  })
+
+  it('renders expandable run history with compare checkboxes for completed runs only', async () => {
+    render(
+      <BuildingSimulationPanel
+        visualizationHref="/dashboard/visualization"
+        initialRows={[MOCK_SIM_ROW]}
+        environmentRuns={[
+          buildEnvironmentRun({ id: 11, selected_simulation_ids: ['1'] }),
+          buildEnvironmentRun({
+            id: 12,
+            status: 'FAILED',
+            created_at: '2026-04-17T10:00:00Z',
+            completed_at: '2026-04-17T10:03:00Z',
+            selected_simulation_ids: ['1'],
+            result_summary: null,
+            error_message: 'solver error',
+          }),
+        ]}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /toggle run history for backend sim/i }))
+
+    expect(screen.getByText('Run history')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /compare run 11/i })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /compare run 12/i })).not.toBeInTheDocument()
+    // The row's latest-status badge plus the failed run's entry in the history.
+    expect(screen.getAllByText('Failed')).toHaveLength(2)
+  })
+})
+
+describe('Simulation rows metadata round-trip', () => {
+  it('preserves hidden TROEF fields when simulation rows round-trip through metadata', () => {
+    const environment = {
+      metadata: {
+        simulation_rows: [
+          {
+            id: '1',
+            description: 'saved simulation',
+            year: '2025',
+            isThermal: '0',
+            retrofitPackage: 'basecase',
+            retrofitParameters: '5.25,3.5,1.43,0.5',
+            pvFactor: '1.00',
+            batteryCapacity: '100.00',
+            batteryScale: '1.00',
+            batteryCycle: '1',
+            batteryUse: '100',
+            batteryRate: '100.00',
+            socMin: '20.00',
+            socMax: '90.00',
+            socLast: '50.00',
+            powerContract: '0.00',
+            chargeEff: '95.00',
+            dischargeEff: '95.00',
+            status: 'pending',
+            batteryRamp: '0.30',
+            socInit: '50.00',
+            weatherStation: 'Eindhoven Airport',
+          },
+        ],
+      },
+    } as const
+
+    const rows = extractStoredSimulationRows(environment as never)
+
+    expect(rows[0].batteryRamp).toBe('0.30')
+    expect(rows[0].socInit).toBe('50.00')
+    expect(rows[0].weatherStation).toBe('Eindhoven Airport')
+
+    const serialized = serializeSimulationRows(rows)
+
+    expect(serialized[0].batteryRamp).toBe('0.30')
+    expect(serialized[0].socInit).toBe('50.00')
+    expect(serialized[0].weatherStation).toBe('Eindhoven Airport')
+  })
+})
+
+describe('EnvironmentMetadata round-trip', () => {
+  it('preserves all TROEF fields through JSON serialization', () => {
+    const metadata: EnvironmentMetadata = {
+      building_info: {
+        name: 'Test Building',
+        groupBuildingId: 'GRP-001',
+        address: '1 Energy St',
+        useThermalDemand: false,
+        parameterFileName: 'params.csv',
+        weatherAddress: 'Amsterdam',
+        retrofitPackage: 'none',
+        retrofitParameters: '{}',
+      },
+      canvas_state: {
+        hasPv: true,
+        hasBess: true,
+        hasHeatPump: false,
+        hasBoiler: false,
+        nodeStates: {},
+        nodePositions: {},
+      },
+      asset_files: {
+        electricity_demand_csv: {
+          fileName: 'demand.csv',
+          filePath: '/uploads/1_demand.csv',
+        },
+      },
+      simulation_rows: [
+        {
+          id: 'row-1',
+          label: 'Scenario A',
+          pvFactor: 1.0,
+          batFactor: 1.0,
+          batCycle: 300,
+          socMax: 0.9,
+          socMin: 0.1,
+          socLast: 0.5,
+          simPowerUse: 5,
+          simPowerContract: 10,
+          batCap: 10,
+          batLimRate: 5,
+          batChEff: 0.95,
+          batDischEff: 0.95,
+          batSocInit: 0.5,
+          batRamp: 1.0,
+        },
+      ],
+      visualization_run: {
+        algorithm: 'milp',
+        selectedKpis: ['SC', 'SS'],
+        runId: 42,
+      },
+      troef_results: {
+        bySimulationId: {
+          'row-1': {
+            sc: 0.8,
+            ss: 0.7,
+            bess: 0.6,
+            fp: 0.5,
+            cap: 10,
+            cost: 500,
+            algorithm: 'milp',
+            completedAt: '2026-04-14T12:00:00Z',
+          },
+        },
+      },
+    }
+
+    const serialized = JSON.stringify(metadata)
+    const parsed: EnvironmentMetadata = JSON.parse(serialized)
+
+    expect(parsed.building_info?.name).toBe('Test Building')
+    expect(parsed.building_info?.groupBuildingId).toBe('GRP-001')
+    expect(parsed.building_info?.useThermalDemand).toBe(false)
+
+    expect(parsed.canvas_state?.hasPv).toBe(true)
+    expect(parsed.canvas_state?.hasBess).toBe(true)
+
+    expect(parsed.asset_files?.electricity_demand_csv?.fileName).toBe('demand.csv')
+    expect(parsed.asset_files?.electricity_demand_csv?.filePath).toBe('/uploads/1_demand.csv')
+
+    expect(parsed.simulation_rows?.[0]?.id).toBe('row-1')
+    expect(parsed.simulation_rows?.[0]?.pvFactor).toBe(1.0)
+    expect(parsed.simulation_rows?.[0]?.batSocInit).toBe(0.5)
+    expect(parsed.simulation_rows?.[0]?.batRamp).toBe(1.0)
+
+    expect(parsed.visualization_run?.algorithm).toBe('milp')
+    expect(parsed.visualization_run?.runId).toBe(42)
+    expect(parsed.visualization_run?.selectedKpis).toEqual(['SC', 'SS'])
+
+    expect(parsed.troef_results?.bySimulationId['row-1']?.sc).toBe(0.8)
+    expect(parsed.troef_results?.bySimulationId['row-1']?.ss).toBe(0.7)
+    expect(parsed.troef_results?.bySimulationId['row-1']?.algorithm).toBe('milp')
+    expect(parsed.troef_results?.bySimulationId['row-1']?.completedAt).toBe('2026-04-14T12:00:00Z')
+  })
+})

@@ -1,0 +1,265 @@
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, inspect, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
+
+from app.models.enums import ExperimentStatus
+from app.models.experiment import Experiment
+
+# ── Status transition validation ───────────────────────────────────────────────
+
+# Valid state machine transitions for experiment status
+VALID_STATUS_TRANSITIONS: dict[ExperimentStatus, set[ExperimentStatus]] = {
+    ExperimentStatus.QUEUED: {
+        ExperimentStatus.RUNNING,
+        ExperimentStatus.FAILED,
+        ExperimentStatus.CANCELLED,
+    },
+    ExperimentStatus.RUNNING: {
+        ExperimentStatus.COMPLETED,
+        ExperimentStatus.FAILED,
+        ExperimentStatus.CANCELLED,
+    },
+    ExperimentStatus.COMPLETED: set(),  # Terminal state
+    ExperimentStatus.FAILED: set(),  # Terminal state
+    ExperimentStatus.CANCELLED: set(),  # Terminal state
+}
+
+
+def validate_status_transition(
+    current_status: ExperimentStatus,
+    new_status: ExperimentStatus,
+) -> None:
+    """Validate that a status transition is allowed.
+
+    Raises:
+        ValueError: If the transition is invalid.
+    """
+    if current_status == new_status:
+        return  # No-op transition is always valid
+
+    allowed_transitions = VALID_STATUS_TRANSITIONS.get(current_status, set())
+    if new_status not in allowed_transitions:
+        allowed_str = (
+            ", ".join(s.value for s in allowed_transitions) or "none (terminal state)"
+        )
+        raise ValueError(
+            f"Invalid status transition: {current_status.value} → "
+            f"{new_status.value}. "
+            f"Allowed transitions from {current_status.value}: {allowed_str}"
+        )
+
+
+async def create_experiment(
+    db: AsyncSession,
+    created_by: int,
+    environment_id: int | None,
+    name: str,
+    engine_id: str,
+    service: str,
+    dataset_id: int | None,
+    target_column: str | None,
+    baseline_column: str | None,
+    covariate_columns: list[str],
+    algorithm_ids: list[str],
+    kpi_ids: list[str],
+    target_role: str | None = None,
+    time_series_inputs: list[dict[str, Any]] | None = None,
+    optimization_scope: str | None = None,
+    building_ids: list[int] | None = None,
+    lec_id: int | None = None,
+    workspace_id: int | None = None,
+    forecast_horizon_days: int = 1,
+    forecast_horizon_steps: int | None = None,
+    validation_window_days: int | None = None,
+    model_selection: dict[str, Any] | None = None,
+    quantile_levels: list[float] | None = None,
+    backtest_config: dict[str, Any] | None = None,
+    weather_source: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    forecast_source_experiment_id: int | None = None,
+    robust_quantile: str | None = None,
+    parent_id: int | None = None,
+    source_schedule_id: int | None = None,
+    metalearn_config: dict[str, Any] | None = None,
+    forecast_task_id: int | None = None,
+    forecast_type: str | None = None,
+    forecast_sources: dict[str, Any] | None = None,
+    forecast_run_config: dict[str, Any] | None = None,
+) -> Experiment:
+    experiment = Experiment(
+        workspace_id=workspace_id,
+        environment_id=environment_id,
+        created_by=created_by,
+        name=name,
+        engine_id=engine_id,
+        service=service,
+        dataset_id=dataset_id,
+        target_column=target_column,
+        baseline_column=baseline_column,
+        covariate_columns=covariate_columns,
+        time_series_inputs=time_series_inputs or [],
+        target_role=target_role,
+        algorithm_ids=algorithm_ids,
+        kpi_ids=kpi_ids,
+        forecast_horizon_days=forecast_horizon_days,
+        forecast_horizon_steps=forecast_horizon_steps,
+        validation_window_days=validation_window_days,
+        model_selection=model_selection or {},
+        quantile_levels=quantile_levels,
+        backtest_config=backtest_config,
+        weather_source=weather_source,
+        latitude=latitude,
+        longitude=longitude,
+        forecast_source_experiment_id=forecast_source_experiment_id,
+        robust_quantile=robust_quantile,
+        parent_id=parent_id,
+        optimization_scope=optimization_scope,
+        building_ids=building_ids or [],
+        lec_id=lec_id,
+        source_schedule_id=source_schedule_id,
+        metalearn_config=metalearn_config,
+        forecast_task_id=forecast_task_id,
+        forecast_type=forecast_type,
+        forecast_sources=forecast_sources,
+        forecast_run_config=forecast_run_config,
+        logs=[],
+    )
+    db.add(experiment)
+    await db.commit()
+    await db.refresh(experiment)
+    return experiment
+
+
+async def get_experiment(db: AsyncSession, experiment_id: int) -> Experiment | None:
+    result = await db.execute(select(Experiment).where(Experiment.id == experiment_id))
+    return result.scalar_one_or_none()
+
+
+async def list_experiments(
+    db: AsyncSession,
+    created_by: int,
+    skip: int = 0,
+    limit: int = 50,
+) -> list[Experiment]:
+    result = await db.execute(
+        select(Experiment)
+        .where(Experiment.created_by == created_by)
+        .order_by(Experiment.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def list_experiments_by_schedule(
+    db: AsyncSession,
+    schedule_id: int,
+    skip: int = 0,
+    limit: int = 50,
+) -> list[Experiment]:
+    result = await db.execute(
+        select(Experiment)
+        .where(Experiment.source_schedule_id == schedule_id)
+        .order_by(Experiment.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    )
+    return list(result.scalars().all())
+
+
+async def count_experiments(db: AsyncSession, created_by: int) -> int:
+    result = await db.execute(
+        select(func.count(Experiment.id)).where(Experiment.created_by == created_by)
+    )
+    return result.scalar_one()
+
+
+async def update_experiment_status(
+    db: AsyncSession,
+    experiment: Experiment,
+    status: ExperimentStatus,
+    *,
+    task_id: str | None = None,
+    started_at: datetime | None = None,
+    completed_at: datetime | None = None,
+    duration_sec: float | None = None,
+    error_message: str | None = None,
+) -> Experiment:
+    # A cancel request may have landed since this row was loaded (the runner holds
+    # one Experiment object for the whole run). Re-read the status under a row lock
+    # so a late COMPLETED/FAILED write never overwrites CANCELLED.
+    if inspect(experiment).persistent:
+        await db.refresh(experiment, attribute_names=["status"], with_for_update=True)
+        if (
+            experiment.status == ExperimentStatus.CANCELLED
+            and status != ExperimentStatus.CANCELLED
+        ):
+            if experiment.completed_at is None:
+                experiment.completed_at = completed_at or datetime.now(UTC)
+            await db.commit()
+            await db.refresh(experiment)
+            return experiment
+
+    validate_status_transition(experiment.status, status)
+
+    experiment.status = status
+    if task_id is not None:
+        experiment.task_id = task_id
+    if started_at is not None:
+        experiment.started_at = started_at
+    if completed_at is not None:
+        experiment.completed_at = completed_at
+    if duration_sec is not None:
+        experiment.duration_sec = duration_sec
+    if error_message is not None:
+        experiment.error_message = error_message
+    await db.commit()
+    await db.refresh(experiment)
+    return experiment
+
+
+async def update_experiment_progress(
+    db: AsyncSession,
+    experiment: Experiment,
+    progress_pct: int,
+    log_entry: str | None = None,
+) -> Experiment:
+    experiment.progress_pct = progress_pct
+    if log_entry is not None:
+        experiment.logs = [*experiment.logs, log_entry]
+        flag_modified(experiment, "logs")
+    await db.commit()
+    await db.refresh(experiment)
+    return experiment
+
+
+async def update_experiment_results(
+    db: AsyncSession,
+    experiment: Experiment,
+    results: dict[str, Any],
+    progress_pct: int = 100,
+) -> Experiment:
+    experiment.results = results
+    experiment.progress_pct = progress_pct
+    await db.commit()
+    await db.refresh(experiment)
+    return experiment
+
+
+async def delete_experiment(db: AsyncSession, experiment: Experiment) -> None:
+    await db.delete(experiment)
+    await db.commit()
+
+
+async def rename_experiment(
+    db: AsyncSession, experiment: Experiment, name: str
+) -> Experiment:
+    experiment.name = name
+    db.add(experiment)
+    await db.commit()
+    await db.refresh(experiment)
+    return experiment

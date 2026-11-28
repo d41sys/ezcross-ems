@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><style>
+html,body{margin:0;background:#0a0a0a;color:#fff;font-family:var(--font-primary)}
+.wrap{padding:24px;display:flex;gap:14px;align-items:stretch}
+.bg{flex:1;border-radius:20px;min-height:160px;display:flex;align-items:flex-end;padding:14px;font:700 14px Inter;color:#fff;overflow:hidden;position:relative;border:1px solid #3F3F3F}
+.bg.hero{background:url('../assets/brand-hero.png') center/cover}
+.bg.intro{background:url('../assets/brand-intro.png') center/cover}
+.bg::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 40%,rgba(0,0,0,.85) 100%)}
+.bg span{position:relative;z-index:1}
+</style></head><body>
+<div class="wrap">
+  <div class="bg hero"><span>brand-hero.png · protection gradient</span></div>
+  <div class="bg intro"><span>brand-intro.png</span></div>
+</div>
+</body></html>

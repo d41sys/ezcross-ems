@@ -1,0 +1,140 @@
+[project]
+name = "digires-backend"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi>=0.162.0",
+    "uvicorn[standard]>=0.54.0",
+    "sqlalchemy>=2.1.8",
+    "greenlet>=3.5.6",
+    "asyncpg>=0.32.0",
+    "alembic>=1.20.1",
+    "pydantic>=2.14.3",
+    "email-validator>=2.3.0",
+    "pydantic-settings>=2.16.1",
+    "python-jose[cryptography]>=3.5.0",
+    "bcrypt>=4.0.0",
+    "python-multipart>=0.0.33",
+    "celery[redis]>=5.7.0",
+    "httpx>=0.28.1",
+    "pvlib>=0.16.1",
+    "lightgbm>=4.7.0",
+    "mlflow-skinny>=3.18.0",
+    "scipy>=1.18.1",
+    "openpyxl>=3.1.5",
+    "slowapi>=0.1.10",
+    "ezcross-engine[darts]",
+    "croniter>=6.2.4",
+    "metalearn",
+    "statsmodels>=0.14",
+    "pyarrow>=26.0.1",
+    # Retrieval for the agent's search_eu_law tool (app/api/v1/endpoints/regulation.py)
+    # and search_papers tool (app/services/reference_search_service.py; PDFs need [pdf]).
+    "ragkit[st,pdf]",
+    # Direct dependency only so [tool.uv.sources] can pin the Linux wheel index
+    # (uv applies sources to direct deps, not transitive ones).
+    "torch",
+]
+
+# Linux torch wheels on PyPI drag in ~3 GB of CUDA libs (nvidia-*, triton), which
+# made the backend image ~10 GB. The runtime has no GPU: use the CPU wheels on
+# Linux (images, CI). macOS keeps the default PyPI wheels (Metal/MPS).
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+ezcross-engine = { path = "../packages/ezcross-engine", editable = true }
+metalearn = { path = "../packages/metalearn", editable = true }
+ragkit = { url = "https://github.com/d41sys/ragkit/releases/download/v0.4.0/ragkit-0.4.0-py3-none-any.whl" }
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.1.post1",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.4",
+    "mypy>=2.4.0",
+    "pydeps>=3.0.9",
+    "vulture>=2.11",
+]
+# Phase 0: ML & XAI dependencies for optimization platform
+rl = [
+    "stable-baselines3[extra]>=2.9.2",
+    "gymnasium>=1.4.0",
+    "tensorboard>=2.15.0",
+]
+xai = [
+    "shap>=0.54.1",
+    "dice-ml>=0.11",
+    "matplotlib>=3.11.2",
+    "seaborn>=0.13.0",
+]
+# Full ML/XAI stack for production
+ml = [
+    "stable-baselines3[extra]>=2.9.2",
+    "gymnasium>=1.4.0",
+    "tensorboard>=2.15.0",
+    "shap>=0.54.1",
+    "dice-ml>=0.11",
+    "matplotlib>=3.11.2",
+    "seaborn>=0.13.0",
+    "xgboost>=2.0.0",
+    "pulp[cbc]>=4.2.0",
+]
+
+[build-system]
+requires = ["setuptools>=84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+# Alembic migrations are auto-generated and must not be hand-edited
+# (project rule); exclude them from lint so generated formatting does not
+# block CI.
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+# Line length is owned by `ruff format`; long strings/comments are not errors.
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+# asyncio_loop_scope = "session"  # Enable when upgrading to pytest-asyncio >=0.24
+testpaths = ["tests"]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "validation: marks tests as validation/acceptance tests",
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+# Stub availability differs between local venv and CI (e.g. types-croniter,
+# pandas-stubs may be present locally but not in CI). An inline
+# `# type: ignore[import-untyped]` is therefore needed in CI yet flagged as
+# redundant locally. Disabling warn_unused_ignores keeps those ignores valid
+# in both environments without per-module churn.
+warn_unused_ignores = false
+
+[[tool.mypy.overrides]]
+module = [
+    "pulp.*",
+    "sklearn.*",
+    "shap.*",
+    # Optional / untyped third-party packages (no stubs or py.typed marker).
+    "pandas.*",
+    "metalearn.*",
+    "xgboost.*",
+    "timeshap.*",
+    "stable_baselines3.*",
+]
+ignore_missing_imports = true

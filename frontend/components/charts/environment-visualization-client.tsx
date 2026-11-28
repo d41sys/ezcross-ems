@@ -1,0 +1,938 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useSession } from "next-auth/react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ChartCard } from '@/components/charts/chart-card'
+import {
+  EnergyTimeSeriesChart,
+  type EnergyTimeSeriesReferenceLine,
+  type EnergyTimeSeriesSeries,
+  type EnergyTimeSeriesView,
+} from '@/components/charts/energy-time-series-chart'
+import { BarChart3, ChevronDown, Download, Gauge, Play } from "lucide-react";
+
+import {
+  ApiError,
+  apiFetch,
+  apiFetchBlob,
+  createEnvironmentRun,
+  getEnvironment,
+  getEnvironmentRun,
+  listEnvironmentRuns,
+  getScenarios,
+  type Environment,
+  type EnvironmentRun,
+  type EnvironmentRunKpis,
+} from "@/lib/api";
+import {
+  extractStoredBuildingInfo,
+  extractStoredRunConfig,
+  extractStoredSimulationRows,
+  extractStoredVisualizationRunState,
+} from "@/lib/environment-metadata";
+import {
+  extractHourlyRun,
+  hourlyLabels,
+  type HourlyRun,
+} from "@/lib/simulation-hourly";
+import { formatNumber } from '@/lib/formatters'
+import { useEnvironmentRun } from "@/hooks/use-environment-run";
+import type { SimulationRow } from "@/types/environment-metadata";
+import { useHeaderState } from "@/components/layout/header-state";
+import {
+  Alert,
+  Button,
+  Card,
+  CardStat,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  EmptyState,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+  Skeleton,
+  SkeletonChart,
+  Spinner,
+  Text,
+} from "@/components/ui";
+import { cn } from "@/lib/utils";
+import { getLatestCompletedRunForRow } from "@/lib/simulation-runs";
+
+const TOOLBAR_SELECT_CLASS = 'h-9 w-auto min-w-32 gap-2'
+
+interface SimKpis {
+  self_consumption_rate?: number;
+  self_sufficiency_rate?: number;
+  peak_reduction_pct?: number;
+  co2_reduction_kg?: number;
+  battery_utilization?: number;
+  annual_revenue_eur?: number;
+}
+
+interface FlatSim {
+  id: number;
+  scenario_name: string;
+  status: string;
+  kpis: SimKpis | null;
+  pv_factor: number;
+  bess_factor: number;
+}
+
+interface SimulationOption {
+  id: string;
+  label: string;
+  isThermal: string;
+  retrofitPackage: string;
+  pvFactor: number;
+  batteryCapacity: number;
+  batteryScale: number;
+  batteryRate: number;
+  kpis: SimKpis | null;
+}
+
+interface ChartDatum {
+  month: string;
+  pvGeneration: number;
+  baseLoad: number;
+  powerExchange: number;
+  batteryCharge: number;
+  batteryDischarge: number;
+  soc: number;
+}
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+const DEFAULT_KPIS = {
+  self_consumption_rate: 0.893,
+  self_sufficiency_rate: 0.252,
+  battery_utilization: 0.494,
+  peak_reduction_pct: 50.6,
+  annual_revenue_eur: 33327.8,
+};
+
+/** Page skeleton shared by the client and the route's `loading.tsx`. */
+export function VisualizationLoadingSkeleton() {
+  return (
+    <div role="status" aria-label="Loading visualization" className="flex h-full min-h-0 flex-col gap-4 px-8 pb-5 pt-3">
+      <div className="flex shrink-0 items-center gap-2">
+        <Skeleton className="h-4 w-28" />
+        <Skeleton className="ml-2 h-9 w-40" />
+        <Skeleton className="h-9 w-24" />
+        <Skeleton className="h-9 w-40" />
+        <Skeleton className="ml-auto h-9 w-24" />
+        <Skeleton className="h-9 w-20" />
+      </div>
+      <div className="grid min-h-0 flex-1 grid-rows-2 gap-4">
+        <SkeletonChart />
+        <SkeletonChart />
+      </div>
+    </div>
+  );
+}
+
+/** Synthetic KPIs derived from batteryScale when no real results exist. */
+function syntheticKpis(batteryScale: number): SimKpis {
+  const scale = Math.max(batteryScale, 0.1)
+  return {
+    self_consumption_rate: Math.min(0.65 + scale * 0.12, 0.99),
+    self_sufficiency_rate: Math.min(0.13 + scale * 0.10, 0.99),
+    battery_utilization: Math.min(scale * 0.52, 0.99),
+    peak_reduction_pct: scale * 54,
+    annual_revenue_eur: 27000 + scale * 7000,
+  }
+}
+
+function buildSimulationOptions(
+  rows: SimulationRow[],
+  sims: FlatSim[],
+): SimulationOption[] {
+  if (rows.length > 0) {
+    return rows.map((row, index) => {
+      const sim = sims[index] ?? null;
+      const batteryScale = Number(row.batteryScale || 0);
+      return {
+        id: row.id,
+        label: row.description || `building-${row.id}`,
+        isThermal: row.isThermal,
+        retrofitPackage: row.retrofitPackage,
+        pvFactor: Number(row.pvFactor || 0),
+        batteryCapacity: Number(row.batteryCapacity || 0),
+        batteryScale,
+        batteryRate: Number(row.batteryRate || 0),
+        // Use real KPIs when available, synthetic otherwise (avoids identical charts)
+        kpis: sim?.kpis ?? syntheticKpis(batteryScale),
+      };
+    });
+  }
+
+  return sims.map((sim, index) => ({
+    id: String(sim.id),
+    label: sim.scenario_name || `building-${index + 1}`,
+    isThermal: "0",
+    retrofitPackage: "basic",
+    pvFactor: sim.pv_factor,
+    batteryCapacity: sim.bess_factor * 15,
+    batteryScale: sim.bess_factor,
+    batteryRate: sim.bess_factor * 7.5,
+    kpis: sim.kpis ?? DEFAULT_KPIS,
+  }));
+}
+
+function generateChartData(
+  seed: number,
+  pvScale: number,
+  batteryScale: number,
+): ChartDatum[] {
+  const safePv = Math.max(pvScale, 0.25);
+  const safeBattery = Math.max(batteryScale, 0.2);
+
+  return MONTHS.map((month, index) => {
+    const seasonal = Math.sin((index / 11) * Math.PI * 2 - 1.2);
+    const stepPulse = (index % 3 === 1) ? 1.0 : (index % 3 === 2 ? 0.3 : -0.6);
+    const altPulse = (index % 2 === 0) ? 0.9 : -0.8;
+
+    const pvGeneration = Math.max(
+      0,
+      15 + seasonal * 65 + safePv * 45 + stepPulse * 20,
+    );
+    const baseLoad = Math.max(
+      18,
+      35 + (1 - seasonal) * 35 + altPulse * 28,
+    );
+    const powerExchange = (baseLoad - pvGeneration) * 0.85 + altPulse * 25 + seed * 8;
+    const isCharging = (index >= 3 && index <= 7);
+    const batteryCharge = isCharging
+      ? Math.max(10, 35 + safeBattery * 40 + stepPulse * 25)
+      : Math.max(0, 5 + stepPulse * 8);
+    const isDischarging = (index >= 8 || index <= 2);
+    const batteryDischarge = isDischarging
+      ? -Math.max(15, 30 + safeBattery * 45 - stepPulse * 20)
+      : -Math.max(0, 5 - altPulse * 8);
+    const soc = Math.max(
+      15,
+      Math.min(98, 25 + (seasonal + 1) * 32 + safeBattery * 15 + stepPulse * 12),
+    );
+
+    return {
+      month,
+      pvGeneration: Number(pvGeneration.toFixed(1)),
+      baseLoad: Number(baseLoad.toFixed(1)),
+      powerExchange: Number(powerExchange.toFixed(1)),
+      batteryCharge: Number(batteryCharge.toFixed(1)),
+      batteryDischarge: Number(batteryDischarge.toFixed(1)),
+      soc: Number(soc.toFixed(1)),
+    };
+  });
+}
+
+const FALLBACK_STEPS_PER_MONTH = 8
+
+/** Deterministic pseudo-random value in [-1, 1) for a sample position. */
+function fallbackJitter(seed: number, index: number): number {
+  const x = Math.sin(index * 12.9898 + seed * 78.233) * 43758.5453
+  return (x - Math.floor(x)) * 2 - 1
+}
+
+/**
+ * Spreads the monthly preview over quarter-hour steps. Samples travel in runs of 2–4: inside a run
+ * neighbours differ by only 0.1 (flat on screen, never equal); between runs the level visibly steps,
+ * like dispatch that holds for a while and then moves.
+ */
+function expandMonthlySeries(
+  data: ChartDatum[],
+  select: (datum: ChartDatum) => number,
+  bounds?: { min: number; max: number },
+): number[] {
+  const out: number[] = []
+  data.forEach((datum, month) => {
+    const level = select(datum)
+    const amplitude = Math.max(Math.abs(level) * 0.08, 3)
+    let step = 0
+    let run = 0
+    while (step < FALLBACK_STEPS_PER_MONTH) {
+      const runLength = 2 + Math.floor((fallbackJitter(level, month * 31 + run) + 1) * 1.5)
+      const offset = amplitude * fallbackJitter(level, month * 97 + run * 7 + 3)
+      for (let k = 0; k < runLength && step < FALLBACK_STEPS_PER_MONTH; k++, step++) {
+        const index = month * FALLBACK_STEPS_PER_MONTH + step
+        const drift = run % 2 === 0 ? 0.1 * k : -0.1 * k
+        let value = level + offset + drift
+        // Reflect off the bounds instead of clamping so neighbours never collapse to the limit.
+        if (bounds && value > bounds.max) value = 2 * bounds.max - value
+        if (bounds && value < bounds.min) value = 2 * bounds.min - value
+        value = +value.toFixed(1)
+        if (index > 0 && value === out[index - 1]) {
+          const up = +(value + 0.1).toFixed(1)
+          value = bounds && up > bounds.max ? +(value - 0.1).toFixed(1) : up
+        }
+        out.push(value)
+      }
+      run++
+    }
+  })
+  return out
+}
+
+function buildFallbackQuarterHourlyLabels(data: ChartDatum[]): string[] {
+  return Array.from({ length: data.length * FALLBACK_STEPS_PER_MONTH }, (_, index) => {
+    const minutes = index * 15
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+  })
+}
+
+/** Hourly TROEF series; grid and battery are one net line each (+ import / + charging), SoC in % of the run's battery. */
+function buildHourlySeries({ series: s, config }: HourlyRun): EnergyTimeSeriesSeries[] {
+  const socPercent =
+    config.socUnit === 'kwh'
+      ? s.soc.map((kwh) => (config.batteryCapacityKwh > 0 ? +((kwh / config.batteryCapacityKwh) * 100).toFixed(1) : Number.NaN))
+      : s.soc.map((fraction) => +(fraction * 100).toFixed(1))
+  return [
+    { id: 'pv', label: 'PV Generation', unit: 'kW', axis: 'power', values: s.pv, color: 'var(--series-pv)', step: 'end' },
+    { id: 'load', label: 'Base Load', unit: 'kW', axis: 'power', values: s.demand, color: 'var(--series-load)', step: 'end' },
+    {
+      id: 'grid',
+      label: 'Grid',
+      unit: 'kW',
+      axis: 'power',
+      values: s.grid_import.map((value, index) => value - (s.grid_export[index] ?? 0)),
+      color: 'var(--series-grid)',
+      step: 'end',
+    },
+    {
+      id: 'battery',
+      label: 'Battery',
+      unit: 'kW',
+      axis: 'power',
+      values: s.battery_charge.map((value, index) => +(value - (s.battery_discharge[index] ?? 0)).toFixed(3)),
+      color: 'var(--series-battery)',
+      step: 'end',
+    },
+    { id: 'soc', label: 'SoC', unit: '%', axis: 'state', values: socPercent, color: 'var(--series-soc)', step: 'end' },
+  ]
+}
+
+/** SoC band of the run on the state axis. */
+function buildSocReferenceLines({ config }: HourlyRun): EnergyTimeSeriesReferenceLine[] {
+  const lines: EnergyTimeSeriesReferenceLine[] = []
+  if (config.socMinPct != null) lines.push({ axis: 'state', value: config.socMinPct, label: `SoC min ${formatNumber(config.socMinPct, 0)}%` })
+  if (config.socMaxPct != null) lines.push({ axis: 'state', value: config.socMaxPct, label: `SoC max ${formatNumber(config.socMaxPct, 0)}%` })
+  return lines
+}
+
+/** Monthly preview spread over quarter-hour steps; same series ids as the hourly run. */
+function buildFallbackSeries(data: ChartDatum[]): EnergyTimeSeriesSeries[] {
+  return [
+    { id: 'pv', label: 'PV Generation', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.pvGeneration, { min: 0, max: Infinity }), color: 'var(--series-pv)', step: 'end' },
+    { id: 'load', label: 'Base Load', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.baseLoad), color: 'var(--series-load)', step: 'end' },
+    { id: 'grid', label: 'Grid', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.powerExchange), color: 'var(--series-grid)', step: 'end' },
+    // The monthly discharge figure is already negative, so charge + discharge is the net battery line.
+    { id: 'battery', label: 'Battery', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.batteryCharge + d.batteryDischarge), color: 'var(--series-battery)', step: 'end' },
+    { id: 'soc', label: 'SoC', unit: '%', axis: 'state', values: expandMonthlySeries(data, (d) => d.soc, { min: 0, max: 100 }), color: 'var(--series-soc)', step: 'end' },
+  ]
+}
+
+interface RunKpiStat {
+  key: string
+  label: string
+  value: string
+  unit: string
+}
+
+/** Selected KPIs of one simulation: stored run results first, simulation or synthetic values otherwise. */
+function buildRunKpiStats(selectedKpis: string[], kpis: SimKpis | null, realKpis: EnvironmentRunKpis | null): RunKpiStat[] {
+  const stats: RunKpiStat[] = []
+  if (selectedKpis.includes('SC')) {
+    stats.push({
+      key: 'SC',
+      label: 'Self-consumption',
+      unit: '%',
+      value: formatNumber(realKpis ? realKpis.SC * 100 : (kpis?.self_consumption_rate ?? DEFAULT_KPIS.self_consumption_rate) * 100, 1),
+    })
+  }
+  if (selectedKpis.includes('SS')) {
+    stats.push({
+      key: 'SS',
+      label: 'Self-sufficiency',
+      unit: '%',
+      value: formatNumber(realKpis ? realKpis.SS * 100 : (kpis?.self_sufficiency_rate ?? DEFAULT_KPIS.self_sufficiency_rate) * 100, 1),
+    })
+  }
+  if (selectedKpis.includes('BESS')) {
+    stats.push({
+      key: 'BESS',
+      label: 'Battery use',
+      unit: '%',
+      value: formatNumber(realKpis ? realKpis.BESS * 100 : (kpis?.battery_utilization ?? DEFAULT_KPIS.battery_utilization) * 100, 1),
+    })
+  }
+  if (selectedKpis.includes('FP')) {
+    stats.push({
+      key: 'FP',
+      label: 'Peak reduction',
+      unit: '%',
+      value: formatNumber(realKpis ? realKpis.FP * 100 : (kpis?.peak_reduction_pct ?? DEFAULT_KPIS.peak_reduction_pct), 1),
+    })
+  }
+  if (selectedKpis.includes('Cap')) {
+    stats.push({ key: 'Cap', label: 'Battery capacity', unit: 'kWh', value: formatNumber(realKpis ? realKpis.Cap : 15, 0) })
+  }
+  if (selectedKpis.includes('Cost')) {
+    stats.push({
+      key: 'Cost',
+      label: 'Annual revenue',
+      unit: '€',
+      value: formatNumber(realKpis ? realKpis.Cost : (kpis?.annual_revenue_eur ?? DEFAULT_KPIS.annual_revenue_eur), 0),
+    })
+  }
+  return stats
+}
+
+function VisualizationChartCard({
+  data,
+  hourly,
+  kpis,
+  realKpis,
+  selectedKpis,
+  label,
+  day,
+  onDayChange,
+  view,
+  onViewChange,
+}: {
+  /** Monthly preview, drawn only while the simulation has no hourly run. */
+  data: ChartDatum[];
+  hourly: HourlyRun | null;
+  kpis: SimKpis | null;
+  realKpis: EnvironmentRunKpis | null;
+  selectedKpis: string[];
+  label: string;
+  /** Shared by both simulation charts so they always show the same day and view. */
+  day: number;
+  onDayChange: (day: number) => void;
+  view: EnergyTimeSeriesView;
+  onViewChange: (view: EnergyTimeSeriesView) => void;
+}) {
+  const stats = buildRunKpiStats(selectedKpis, kpis, realKpis)
+  const year = hourly?.config.year
+  const sampleCount = hourly?.series.demand.length ?? 0
+  const labels = useMemo(
+    () => (year != null ? hourlyLabels(year, sampleCount) : buildFallbackQuarterHourlyLabels(data)),
+    [year, sampleCount, data],
+  )
+  const startDate = useMemo(() => (year != null ? new Date(year, 0, 1) : undefined), [year])
+  const series = useMemo(() => (hourly ? buildHourlySeries(hourly) : buildFallbackSeries(data)), [hourly, data])
+  const referenceLines = useMemo(() => (hourly ? buildSocReferenceLines(hourly) : undefined), [hourly])
+
+  return (
+    <ChartCard
+      title={label}
+      description={
+        hourly
+          ? `Hourly dispatch · ${year} · ${formatNumber(hourly.config.batteryCapacityKwh, 0)} kWh battery`
+          : 'Monthly preview — run Plot for hourly results'
+      }
+      height="fill"
+      actions={
+        stats.length > 0 ? (
+          <Sheet>
+            <SheetTrigger asChild>
+              <Button variant="outline" size="sm" aria-label={`Run KPIs for ${label}`}>
+                <Gauge aria-hidden="true" />
+                KPIs
+              </Button>
+            </SheetTrigger>
+            <SheetContent className="flex flex-col gap-4">
+              <SheetHeader>
+                <SheetTitle>Run KPIs</SheetTitle>
+                <SheetDescription>
+                  {label} · {realKpis ? 'latest completed run' : 'estimate until the first run completes'}
+                </SheetDescription>
+              </SheetHeader>
+              <Card className="overflow-hidden">
+                <div className="grid grid-cols-2 gap-px bg-(--border-subtle)">
+                  {stats.map((stat) => (
+                    <div key={stat.key} className="bg-(--surface-bg) p-4 last:odd:col-span-2">
+                      <CardStat label={stat.label} value={stat.value} unit={stat.unit} />
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            </SheetContent>
+          </Sheet>
+        ) : null
+      }
+    >
+      <EnergyTimeSeriesChart
+        // Real runs are a year of hourly samples from 1 January of the simulated year: one day at a
+        // time, or the whole year to zoom. The monthly preview has no days, so it stays one window.
+        labels={labels}
+        series={series}
+        referenceLines={referenceLines}
+        height="100%"
+        samplesPerDay={hourly ? 24 : undefined}
+        startDate={startDate}
+        day={day}
+        onDayChange={onDayChange}
+        view={view}
+        onViewChange={onViewChange}
+        className="h-full min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
+      />
+    </ChartCard>
+  );
+}
+
+interface IEnvironmentVisualizationClientProps {
+  id: string;
+}
+
+export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualizationClientProps) {
+  const envId = Number(id);
+  const { data: session, status } = useSession();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const [env, setEnv] = useState<Environment | null>(null);
+  const [sims, setSims] = useState<FlatSim[]>([]);
+  const [environmentRuns, setEnvironmentRuns] = useState<EnvironmentRun[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [runKpis, setRunKpis] = useState<Record<string, EnvironmentRunKpis> | null>(null);
+  /** Hourly series + the run's hour/battery config, keyed by simulation ID (latest completed run). */
+  const [hourlyRuns, setHourlyRuns] = useState<Record<string, HourlyRun> | null>(null);
+  /** Non-null while waiting for a RUNNING/QUEUED run to finish. */
+  const [pollingRunId, setPollingRunId] = useState<number | null>(null);
+  /** ID of the most recently loaded run (for export). */
+  const [activeRunId, setActiveRunId] = useState<number | null>(null);
+  /** Error message from a FAILED run. */
+  const [runError, setRunError] = useState<string | null>(null);
+  const [isPlotting, setIsPlotting] = useState(false);
+  const [chartDay, setChartDay] = useState(0);
+  const [chartView, setChartView] = useState<EnergyTimeSeriesView>("day");
+  const [comparisonMode, setComparisonMode] = useState(true);
+  const [selectedPrimaryId, setSelectedPrimaryId] = useState<string>("");
+  const [selectedSecondaryId, setSelectedSecondaryId] = useState<string>("");
+  const [selectedBuilding, setSelectedBuilding] = useState("F");
+  const { setHeaderState, clearHeaderState } = useHeaderState();
+
+  const token = session?.user?.accessToken ?? "";
+  const buildingName = env
+    ? extractStoredBuildingInfo(env, "", env.name).name
+    : null;
+  const buildingDisplayName =
+    typeof buildingName === "string" && buildingName.trim().length > 0
+      ? buildingName
+      : env?.name || selectedBuilding;
+  const storedRunConfig = extractStoredRunConfig(env ?? null);
+
+  // ── Polling hook — only active while pollingRunId is non-null ──────────────
+  const runState = useEnvironmentRun(token || null, envId, pollingRunId);
+
+  // When polling reports COMPLETED, do a final fetch to grab the series data.
+  useEffect(() => {
+    if (runState.status === 'COMPLETED' && token && pollingRunId != null) {
+      void getEnvironmentRun(token, envId, pollingRunId).then((run) => {
+        setPollingRunId(null);
+        setEnvironmentRuns((current) => {
+          const remaining = current.filter((entry) => entry.id !== run.id)
+          return [run, ...remaining]
+        });
+      });
+    }
+    if (runState.status === 'FAILED') {
+      setRunError(runState.error ?? 'Simulation failed.');
+      setPollingRunId(null);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runState.status]);
+
+
+  useEffect(() => {
+    if (status === "unauthenticated") {
+      router.push("/auth/login");
+      return;
+    }
+    if (status !== "authenticated" || !token) return;
+
+    async function loadData() {
+      // Support both ?runId= (T7) and legacy ?run_id=
+      const runIdRaw = searchParams.get("runId") ?? searchParams.get("run_id");
+      const runId = runIdRaw != null ? Number(runIdRaw) : null;
+
+      const [nextEnv, scenarios, nextRuns] = await Promise.all([
+        getEnvironment(token, envId),
+        getScenarios(token, envId),
+        listEnvironmentRuns(token, envId),
+      ]);
+
+      const flat: FlatSim[] = [];
+      for (const scenario of scenarios) {
+        try {
+          const strategies = await apiFetch<{ id: number }[]>(
+            `/scenarios/${scenario.id}/strategies`,
+            { token },
+          );
+          for (const strategy of strategies) {
+            const stratSims = await apiFetch<
+              Array<{
+                id: number;
+                status: string;
+                kpis: SimKpis | null;
+                pv_factor: number;
+                bess_factor: number;
+              }>
+            >(`/strategies/${strategy.id}/simulations`, { token });
+
+            for (const sim of stratSims) {
+              if (sim.status === "COMPLETED") {
+                flat.push({ ...sim, scenario_name: scenario.name });
+              }
+            }
+          }
+        } catch {
+          // leave empty when no strategies/simulations exist yet
+        }
+      }
+
+      setEnvironmentRuns(nextRuns);
+
+      if (runId != null && !Number.isNaN(runId)) {
+        setActiveRunId(runId);
+        try {
+          const run = await getEnvironmentRun(token, envId, runId);
+          if (run.status === 'FAILED') {
+            setRunError(run.error_message ?? 'Simulation failed.');
+          } else if (run.status === 'RUNNING') {
+            // Actively running — poll for completion
+            setPollingRunId(runId);
+          }
+        } catch {
+          // Fall back to synthetic data when run fetch fails
+        }
+      }
+
+      setEnv(nextEnv);
+      setSims(flat);
+
+      const options = buildSimulationOptions(
+        extractStoredSimulationRows(nextEnv),
+        flat,
+      );
+      const runConfig = extractStoredVisualizationRunState(nextEnv);
+      const requestedPrimary = searchParams.get("primary") ?? runConfig.selectedIds?.[0] ?? "";
+      const requestedSecondary = searchParams.get("secondary") ?? runConfig.selectedIds?.[1] ?? "";
+      const primaryId =
+        options.find((option) => option.id === requestedPrimary)?.id ??
+        options[0]?.id ??
+        "";
+      const secondaryId =
+        options.find((option) => option.id === requestedSecondary)?.id ??
+        options.find((option) => option.id !== primaryId)?.id ??
+        primaryId;
+
+      setSelectedPrimaryId(primaryId);
+      setSelectedSecondaryId(secondaryId);
+    }
+
+    loadData()
+      .catch(() => router.push("/dashboard"))
+      .finally(() => setLoading(false));
+  }, [envId, router, searchParams, status, token]);
+
+  const simulationOptions = useMemo(
+    () =>
+      env ? buildSimulationOptions(extractStoredSimulationRows(env), sims) : [],
+    [env, sims],
+  );
+
+  const primaryOption =
+    simulationOptions.find((option) => option.id === selectedPrimaryId) ??
+    simulationOptions[0] ??
+    null;
+  const secondaryOption =
+    simulationOptions.find((option) => option.id === selectedSecondaryId) ??
+    simulationOptions[1] ??
+    primaryOption;
+
+  useEffect(() => {
+    const nextKpis: Record<string, EnvironmentRunKpis> = {}
+    const nextHourly: Record<string, HourlyRun> = {}
+    const selectedIds = [selectedPrimaryId, comparisonMode ? selectedSecondaryId : ''].filter(Boolean)
+    const currentRows = env ? extractStoredSimulationRows(env) : []
+
+    for (const rowId of selectedIds) {
+      const latestCompleted = getLatestCompletedRunForRow(environmentRuns, rowId)
+      if (!latestCompleted) continue
+      if (latestCompleted.kpis) {
+        nextKpis[rowId] = latestCompleted.kpis
+      }
+      const run = environmentRuns.find((entry) => entry.id === latestCompleted.runId)
+      const hourly = run ? extractHourlyRun(run, rowId, currentRows.find((row) => row.id === rowId)) : null
+      if (hourly) {
+        nextHourly[rowId] = hourly
+      }
+    }
+
+    setRunKpis(Object.keys(nextKpis).length > 0 ? nextKpis : null)
+    setHourlyRuns(Object.keys(nextHourly).length > 0 ? nextHourly : null)
+
+    const primaryRun = selectedPrimaryId
+      ? getLatestCompletedRunForRow(environmentRuns, selectedPrimaryId)
+      : null
+    setActiveRunId(primaryRun?.runId ?? null)
+  }, [comparisonMode, env, environmentRuns, selectedPrimaryId, selectedSecondaryId])
+
+  // The monthly preview only draws while a simulation has no hourly run.
+  const primaryData = useMemo(
+    () => generateChartData(1, primaryOption?.pvFactor ?? 1, primaryOption?.batteryScale ?? 1),
+    [primaryOption],
+  );
+  const secondaryData = useMemo(
+    () => generateChartData(2, secondaryOption?.pvFactor ?? 1.2, secondaryOption?.batteryScale ?? 0.9),
+    [secondaryOption],
+  );
+  const primaryHourly = hourlyRuns?.[selectedPrimaryId] ?? null;
+  const secondaryHourly = hourlyRuns?.[selectedSecondaryId] ?? null;
+
+  useEffect(() => {
+    if (!env) return;
+    setHeaderState({
+      title: "Visualization",
+      parentTitle: env.name,
+      meta: null,
+    });
+    return () => clearHeaderState();
+  }, [clearHeaderState, env, setHeaderState]);
+
+  useEffect(() => {
+    if (!primaryOption) return;
+    setSelectedBuilding(primaryOption.label.slice(0, 1).toUpperCase());
+  }, [primaryOption]);
+
+
+
+  async function handlePlot() {
+    if (!env || !token || isPlotting) return;
+
+    const simIds = comparisonMode
+      ? [selectedPrimaryId, selectedSecondaryId].filter(Boolean)
+      : [selectedPrimaryId].filter(Boolean);
+
+    if (simIds.length === 0) return;
+
+    setIsPlotting(true);
+    setRunError(null);
+    setRunKpis(null);
+    setHourlyRuns(null);
+
+    try {
+      const run = await createEnvironmentRun(token, envId, {
+        algorithm: storedRunConfig.algorithm || 'troef_milp',
+        selected_simulation_ids: simIds,
+        input_metadata_snapshot: (env.metadata as Record<string, unknown>) ?? {},
+        status: 'PENDING',
+      });
+      setActiveRunId(run.id);
+
+      // If backend ran synchronously (no Celery), results are already in the response
+      if (run.result_summary != null) {
+        setEnvironmentRuns((current) => [run, ...current.filter((entry) => entry.id !== run.id)]);
+      } else {
+        // Celery dispatched — poll for completion
+        setPollingRunId(run.id);
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        router.push("/auth/login");
+        return;
+      }
+      setRunError('Failed to start simulation. Please try again.');
+    } finally {
+      setIsPlotting(false);
+    }
+  }
+
+  if (status === "loading" || loading) {
+    return <VisualizationLoadingSkeleton />;
+  }
+
+  if (!env) return null;
+
+
+  const handleExportXlsx = async () => {
+    if (!activeRunId || !token) return
+
+    try {
+      const blob = await apiFetchBlob(
+        `/environments/${envId}/runs/${activeRunId}/export?format=xlsx`,
+        { token },
+      )
+      const blobUrl = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = blobUrl
+      a.setAttribute('download', `run_${activeRunId}_export.xlsx`)
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(blobUrl)
+    } catch (error) {
+      setRunError(error instanceof Error ? error.message : 'Failed to export run.')
+    }
+  };
+
+  const handleExportPdf = () => { window.print(); };
+
+  const comparing = comparisonMode && secondaryOption != null
+  const runInProgress =
+    pollingRunId != null && (runState.status === 'RUNNING' || runState.status === 'QUEUED' || runState.status === 'PENDING')
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-4 px-8 pb-5 pt-3">
+      {/* ── Top toolbar ── */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <Text size="sm" weight="medium" tone="soft" truncate className="hidden max-w-48 sm:block">
+          {buildingDisplayName}
+        </Text>
+
+        {simulationOptions.length > 0 && (
+          <>
+            <Select value={selectedPrimaryId} onValueChange={setSelectedPrimaryId}>
+              <SelectTrigger className={TOOLBAR_SELECT_CLASS} aria-label="Primary simulation">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {simulationOptions.map((o) => (
+                  <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Button
+              type="button"
+              variant={comparisonMode ? 'secondary' : 'outline'}
+              size="sm"
+              onClick={() => setComparisonMode((prev) => !prev)}
+              aria-pressed={comparisonMode}
+            >
+              Compare
+            </Button>
+
+            {comparisonMode && (
+              <Select value={selectedSecondaryId} onValueChange={setSelectedSecondaryId}>
+                <SelectTrigger className={TOOLBAR_SELECT_CLASS} aria-label="Secondary simulation">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {simulationOptions.map((o) => (
+                    <SelectItem key={o.id} value={o.id}>{o.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline" size="sm">
+                <Download aria-hidden="true" />
+                Export
+                <ChevronDown aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled={!activeRunId} onSelect={() => void handleExportXlsx()}>
+                Download Excel
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={handleExportPdf}>Download PDF</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <Button
+            type="button"
+            onClick={handlePlot}
+            disabled={isPlotting || simulationOptions.length === 0}
+            size="sm"
+            loading={isPlotting}
+          >
+            {!isPlotting && <Play aria-hidden="true" />}
+            {isPlotting ? 'Running…' : 'Plot'}
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
+        {runInProgress && (
+          <Alert
+            variant="info"
+            role="status"
+            aria-live="polite"
+            icon={<Spinner size="xs" />}
+            description="Simulation in progress — results will appear automatically when ready."
+          />
+        )}
+        {runError != null && <Alert variant="danger" title="Simulation failed" description={runError} />}
+
+        {primaryOption ? (
+          <div className={cn('grid flex-1 gap-4', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
+            <VisualizationChartCard
+              data={primaryData}
+              hourly={primaryHourly}
+              kpis={primaryOption.kpis}
+              realKpis={runKpis?.[selectedPrimaryId] ?? null}
+              selectedKpis={storedRunConfig.selectedKpis}
+              label={primaryOption.label}
+              day={chartDay}
+              onDayChange={setChartDay}
+              view={chartView}
+              onViewChange={setChartView}
+            />
+            {comparing && (
+              <VisualizationChartCard
+                data={secondaryData}
+                hourly={secondaryHourly}
+                kpis={secondaryOption.kpis}
+                realKpis={runKpis?.[selectedSecondaryId] ?? null}
+                selectedKpis={storedRunConfig.selectedKpis}
+                label={secondaryOption.label}
+                day={chartDay}
+                onDayChange={setChartDay}
+                view={chartView}
+                onViewChange={setChartView}
+              />
+            )}
+          </div>
+        ) : (
+          <EmptyState
+            variant="dashed"
+            icon={<BarChart3 aria-hidden="true" />}
+            className="flex-1"
+            title="No simulations to visualize"
+            description="Create a simulation for this environment first, then plot its results here."
+          />
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,269 @@
+'use client'
+
+import { memo, useState } from 'react'
+import {
+  CalendarClock,
+  ChevronDown,
+  ChevronUp,
+  History,
+  Pause,
+  Play,
+  Timer,
+  Trash2,
+  Trophy,
+} from 'lucide-react'
+import type { Experiment } from '@/lib/api/experiments'
+import type { Schedule } from '@/lib/api/schedules'
+import {
+  Badge,
+  Button,
+  Collapse,
+  Card,
+  CardContent,
+  Link,
+  Text,
+  Timeline,
+  type TimelineItem,
+} from '@/components/ui'
+import { formatCurrency, formatDuration, formatRelativeTime } from '@/lib/formatters'
+import { formatCron, formatInterval, formatNextRun } from './cron-utils'
+
+export interface ScheduleResultCardProps {
+  schedule: Schedule
+  lastRun?: Experiment | null
+  onToggle: (schedule: Schedule) => void
+  onRequestDelete?: (schedule: Schedule) => void
+  onDelete?: (scheduleId: number) => void
+}
+
+export const ScheduleResultCard = memo(function ScheduleResultCard({
+  schedule,
+  lastRun,
+  onToggle,
+  onRequestDelete,
+  onDelete,
+}: ScheduleResultCardProps) {
+  const [showHistory, setShowHistory] = useState(false)
+
+  const metrics = lastRun?.status === 'completed' ? lastRun.results?.metrics : undefined
+  const metricItems: { label: string; value: string; tone?: 'success' }[] = []
+  if (typeof metrics?.rmse === 'number') metricItems.push({ label: 'RMSE', value: metrics.rmse.toFixed(3) })
+  if (typeof metrics?.mae === 'number') metricItems.push({ label: 'MAE', value: metrics.mae.toFixed(3) })
+  if (typeof metrics?.r2 === 'number') metricItems.push({ label: 'R²', value: metrics.r2.toFixed(3) })
+  if (typeof metrics?.cost_saving === 'number') {
+    metricItems.push({ label: 'Saved', value: formatCurrency(metrics.cost_saving), tone: 'success' })
+  }
+  const service = schedule.templateConfig?.service as string | undefined
+
+  const cronLabel = schedule.cronExpression ? formatCron(schedule.cronExpression) : null
+
+  const recentRuns = schedule.recentRuns ?? []
+  const completedCount = recentRuns.filter((r) => r.status === 'completed').length
+  const successRate =
+    recentRuns.length > 0 ? Math.round((completedCount / recentRuns.length) * 100) : null
+  const successTone = successRate != null && successRate >= 80 ? 'success' : 'warning'
+
+  const handleDelete = () => {
+    if (onRequestDelete) {
+      onRequestDelete(schedule)
+    } else if (onDelete) {
+      onDelete(schedule.id)
+    }
+  }
+
+  // Most recent first. Compact rows show only time + label, so the label carries status, duration and detail.
+  const timelineItems: TimelineItem[] = recentRuns
+    .slice(-5)
+    .reverse()
+    .map((run) => {
+      const detail = run.errorMessage
+        ?? (run.metrics?.rmse != null
+          ? `RMSE ${run.metrics.rmse.toFixed(3)}${run.metrics.mae != null ? ` · MAE ${run.metrics.mae.toFixed(3)}` : ''}`
+          : null)
+      return {
+        time: formatRelativeTime(run.createdAt),
+        state:
+          run.status === 'completed'
+            ? 'success'
+            : run.status === 'failed'
+              ? 'error'
+              : run.status === 'cancelled'
+                ? 'default'
+                : 'active',
+        label: (
+          <>
+            <Badge status={run.status} size="sm" />
+            {run.durationSec != null && (
+              <Text as="span" mono size="xs" tone="muted" className="ml-2">
+                {formatDuration(run.durationSec)}
+              </Text>
+            )}
+            {detail && (
+              <Text as="span" size="xs" tone={run.errorMessage ? 'danger' : 'muted'} className="ml-2">
+                {detail}
+              </Text>
+            )}
+          </>
+        ),
+      }
+    })
+
+  return (
+    <Card>
+      <CardContent className="flex flex-col gap-3 p-4">
+        {/* Header row: icon, name, cadence meta, actions */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <CalendarClock
+              className={schedule.enabled ? 'size-4 shrink-0 text-(--text-soft)' : 'size-4 shrink-0 text-(--text-muted)'}
+              aria-hidden="true"
+            />
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <Text weight="semibold" leading="snug" truncate>
+                  {schedule.name}
+                </Text>
+                {service && (
+                  <Badge variant="neutral" size="xs" className="shrink-0">
+                    {service}
+                  </Badge>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                {schedule.cronExpression ? (
+                  <>
+                    <Badge variant="neutral" size="xs" mono>
+                      {schedule.cronExpression}
+                    </Badge>
+                    {cronLabel && (
+                      <Text size="xs" tone="muted" className="whitespace-nowrap">
+                        {cronLabel}
+                      </Text>
+                    )}
+                  </>
+                ) : (
+                  <Text size="xs" tone="muted" className="whitespace-nowrap">
+                    {formatInterval(schedule.intervalSeconds)}
+                  </Text>
+                )}
+                <Text mono size="xs" tone="muted" className="whitespace-nowrap">
+                  · {formatNextRun(schedule.nextRunAt)}
+                </Text>
+                {schedule.lastRunExperimentId && (
+                  <Link
+                    href={`/experiments/${schedule.lastRunExperimentId}/results`}
+                    className="text-xs"
+                  >
+                    Last run #{schedule.lastRunExperimentId}
+                  </Link>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <Badge status={schedule.enabled ? 'published' : 'paused'} size="sm">
+              {schedule.enabled ? 'Active' : 'Paused'}
+            </Badge>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={schedule.enabled ? 'Pause schedule' : 'Resume schedule'}
+              onClick={() => onToggle(schedule)}
+            >
+              {schedule.enabled ? (
+                <Pause className="size-4" aria-hidden="true" />
+              ) : (
+                <Play className="size-4" aria-hidden="true" />
+              )}
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="hover:text-(--danger-solid)"
+              aria-label="Delete schedule"
+              onClick={handleDelete}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+
+        {/* Metrics of the hydrated last run */}
+        {metricItems.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-(--border-subtle) pt-3">
+            {metricItems.map((m) => (
+              <div key={m.label} className="flex items-baseline gap-1.5">
+                <Text variant="eyebrow" tone="muted" className="text-eyebrow-sm">
+                  {m.label}
+                </Text>
+                <Text mono size="xs" weight="medium">
+                  {m.value}
+                </Text>
+              </div>
+            ))}
+            {lastRun?.durationSec != null && (
+              <div className="ml-auto flex items-center gap-1 text-(--text-muted)">
+                <Timer className="size-3" aria-hidden="true" />
+                <Text mono size="xs" tone="muted">
+                  {formatDuration(lastRun.durationSec)}
+                </Text>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Run summary + run history */}
+        {recentRuns.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <Text size="xs" tone="muted" className="whitespace-nowrap">
+                  Last run{' '}
+                  <Text as="span" mono weight="medium" tone="soft">
+                    {lastRun ? formatRelativeTime(lastRun.createdAt) : 'never'}
+                  </Text>
+                </Text>
+                {successRate != null && (
+                  <Text size="xs" tone="muted" className="inline-flex items-center gap-1 whitespace-nowrap">
+                    <Trophy
+                      className={successTone === 'success' ? 'size-3 text-(--success-foreground)' : 'size-3 text-(--warning-foreground)'}
+                      aria-hidden="true"
+                    />
+                    <Text as="span" mono weight="medium" tone="soft">
+                      {successRate}%
+                    </Text>
+                    success
+                  </Text>
+                )}
+              </div>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2"
+                aria-expanded={showHistory}
+                onClick={() => setShowHistory((prev) => !prev)}
+              >
+                <History aria-hidden="true" />
+                {recentRuns.length} run{recentRuns.length !== 1 ? 's' : ''}
+                {showHistory ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+              </Button>
+            </div>
+
+            <Collapse open={showHistory} lazy className="-mt-2" innerClassName="pt-2">
+              <Timeline variant="compact" items={timelineItems} />
+            </Collapse>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+})

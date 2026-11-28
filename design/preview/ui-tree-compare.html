@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1440" />
+  <title>UI Tree × Design System</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Be Vietnam Pro', ui-sans-serif, sans-serif;
+      background: #0a0a0a; color: #fff;
+      padding: 40px 48px 80px;
+      min-height: 100vh;
+    }
+
+    /* ── Page header ── */
+    h1 { font: 800 28px/1.1 'Be Vietnam Pro'; letter-spacing: -.025em; margin-bottom: 6px; }
+    .subtitle { font: 400 14px/1.5 'Be Vietnam Pro'; color: #666; margin-bottom: 40px; }
+
+    /* ── Legend ── */
+    .legend { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 36px; }
+    .pill { display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:999px; font:500 11px 'Be Vietnam Pro'; }
+    .pill-match   { background:rgba(22,163,74,.12);  color:#4ade80; border:1px solid rgba(22,163,74,.25); }
+    .pill-gap     { background:rgba(239,68,68,.12);  color:#f87171; border:1px solid rgba(239,68,68,.25); }
+    .pill-close   { background:rgba(245,158,11,.12); color:#fbbf24; border:1px solid rgba(245,158,11,.25); }
+    .pill-missing { background:rgba(139,92,246,.12); color:#a78bfa; border:1px solid rgba(139,92,246,.25); }
+    .pill-new     { background:rgba(20,184,166,.12); color:#2dd4bf; border:1px solid rgba(20,184,166,.25); }
+
+    /* ── Section ── */
+    .section { margin-bottom: 48px; }
+    .section-title {
+      font: 600 11px/1 'Be Vietnam Pro'; color: #444;
+      text-transform: uppercase; letter-spacing: .1em;
+      margin-bottom: 16px;
+    }
+
+    /* ── Layout tree ── */
+    .layout-tree {
+      background: #111; border: 1px solid #1e1e1e; border-radius: 18px;
+      padding: 24px 28px; display: flex; flex-direction: column; gap: 0;
+      font: 400 12px/1 'Be Vietnam Pro'; color: #888;
+    }
+    .tree-node {
+      display: flex; align-items: center; gap: 10px;
+      padding: 7px 0; border-bottom: 1px solid #181818;
+      position: relative;
+    }
+    .tree-node:last-child { border-bottom: none; }
+    .tree-indent { width: 16px; flex-shrink: 0; }
+    .tree-icon {
+      width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px;
+    }
+    .tree-name { font: 600 12px/1 'Be Vietnam Pro'; color: #EDEDED; }
+    .tree-file { font: 400 11px/1 'Be Vietnam Pro'; color: #444; margin-left: 4px; }
+    .tree-badge { font: 500 10px/1 'Be Vietnam Pro'; padding: 2px 7px; border-radius: 999px; margin-left: 6px; }
+
+    /* ── Component grid ── */
+    .comp-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 12px;
+    }
+    .comp-card {
+      background: #111; border: 1px solid #1e1e1e; border-radius: 16px;
+      padding: 18px 20px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .comp-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .comp-name { font: 700 13px/1.2 'Be Vietnam Pro'; color: #fff; }
+    .comp-file { font: 400 10px/1.3 'Be Vietnam Pro'; color: #444; margin-top: 2px; }
+    .comp-used { font: 400 10px/1.3 'Be Vietnam Pro'; color: #555; }
+    .comp-desc { font: 400 12px/1.5 'Be Vietnam Pro'; color: #777; }
+    .comp-diff {
+      font: 400 11px/1.5 'Be Vietnam Pro'; color: #666;
+      border-top: 1px solid #1a1a1a; padding-top: 8px; margin-top: 2px;
+    }
+    .comp-diff strong { color: #EDEDED; font-weight: 600; }
+    .tag { font: 500 10px/1 'Be Vietnam Pro'; padding: 2px 7px; border-radius: 999px; }
+    .tag-match   { background:rgba(22,163,74,.12);  color:#4ade80; border:1px solid rgba(22,163,74,.2); }
+    .tag-gap     { background:rgba(239,68,68,.12);  color:#f87171; border:1px solid rgba(239,68,68,.2); }
+    .tag-close   { background:rgba(245,158,11,.12); color:#fbbf24; border:1px solid rgba(245,158,11,.2); }
+    .tag-missing { background:rgba(139,92,246,.12); color:#a78bfa; border:1px solid rgba(139,92,246,.2); }
+    .tag-new     { background:rgba(20,184,166,.12); color:#2dd4bf; border:1px solid rgba(20,184,166,.2); }
+
+    /* ── Routes usage map ── */
+    .route-table { width: 100%; border-collapse: collapse; }
+    .route-table th {
+      font: 600 10px/1 'Be Vietnam Pro'; color: #444;
+      text-transform: uppercase; letter-spacing: .08em;
+      padding: 8px 12px; text-align: left;
+      border-bottom: 1px solid #1e1e1e;
+    }
+    .route-table td {
+      font: 400 11px/1.4 'Be Vietnam Pro'; color: #888;
+      padding: 10px 12px; border-bottom: 1px solid #141414;
+      vertical-align: top;
+    }
+    .route-table tr:last-child td { border-bottom: none; }
+    .route-path { font: 600 12px/1 'Be Vietnam Pro'; color: #EDEDED; }
+    .comp-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .comp-chip {
+      font: 400 10px/1 'Be Vietnam Pro'; padding: 2px 7px;
+      border-radius: 999px; background: #1a1a1a; border: 1px solid #2a2a2a; color: #888;
+    }
+    .comp-chip.gap  { border-color: rgba(239,68,68,.3); color: #f87171; }
+    .comp-chip.ok   { border-color: rgba(22,163,74,.25); color: #4ade80; }
+    .comp-chip.warn { border-color: rgba(245,158,11,.3); color: #fbbf24; }
+
+    hr { border: none; border-top: 1px solid #1a1a1a; margin: 40px 0; }
+
+    /* ── Summary bar ── */
+    .summary {
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px;
+      margin-bottom: 40px;
+    }
+    .summary-card {
+      background: #111; border: 1px solid #1e1e1e; border-radius: 14px;
+      padding: 16px 18px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .summary-card .num { font: 800 28px/1 'Be Vietnam Pro'; }
+    .summary-card .lbl { font: 400 11px/1.3 'Be Vietnam Pro'; color: #666; }
+    .num-match   { color: #4ade80; }
+    .num-gap     { color: #f87171; }
+    .num-close   { color: #fbbf24; }
+    .num-missing { color: #a78bfa; }
+    .num-new     { color: #2dd4bf; }
+
+    /* DS token reference box */
+    .token-box {
+      background: #0f0f0f; border: 1px solid #1a1a1a; border-radius: 10px;
+      padding: 10px 14px; display: flex; flex-direction: column; gap: 5px;
+      margin-top: 4px;
+    }
+    .token-row { display: flex; justify-content: space-between; gap: 8px; }
+    .token-key { font: 400 10px/1 'Be Vietnam Pro'; color: #555; }
+    .token-val { font: 600 10px/1 'Be Vietnam Pro'; color: #EDEDED; }
+    .token-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
+  </style>
+</head>
+<body>
+
+<h1>UI Tree × Design System</h1>
+<p class="subtitle">Every layout and component extracted from ui-tree.md, mapped against the Once UI design system bundle.</p>
+
+<!-- ── Summary ── -->
+<div class="summary">
+  <div class="summary-card"><div class="num num-match">12</div><div class="lbl">Match — already aligned</div></div>
+  <div class="summary-card"><div class="num num-close">8</div><div class="lbl">Close — minor token tuning</div></div>
+  <div class="summary-card"><div class="num num-gap">6</div><div class="lbl">Gap — needs rework</div></div>
+  <div class="summary-card"><div class="num num-missing">3</div><div class="lbl">Missing — in DS, not in codebase</div></div>
+  <div class="summary-card"><div class="num num-new">5</div><div class="lbl">New — in codebase, not in DS</div></div>
+</div>
+
+<div class="legend">
+  <span class="pill pill-match">✓ Matches DS</span>
+  <span class="pill pill-close">≈ Close / minor tune</span>
+  <span class="pill pill-gap">✗ Gap — adopt DS</span>
+  <span class="pill pill-missing">⬡ In DS, missing here</span>
+  <span class="pill pill-new">+ In codebase, not in DS</span>
+</div>
+
+<!-- ════════════════════════════ LAYOUT TREE ════════════════════════════ -->
+<div class="section">
+  <div class="section-title">Layout hierarchy</div>
+  <div class="layout-tree">
+
+    <!-- Root -->
+    <div class="tree-node">
+      <div class="tree-icon" style="background:#1a1a1a; color:#888;">⚙</div>
+      <span class="tree-name">RootLayout</span>
+      <span class="tree-file">app/layout.tsx</span>
+      <span class="tree-badge" style="background:rgba(22,163,74,.1);color:#4ade80;border:1px solid rgba(22,163,74,.2);">✓ match</span>
+    </div>
+    <div class="tree-node" style="padding-left:16px;">
+      <div class="tree-indent"></div>
+      <div class="tree-icon" style="background:#1a1a1a;color:#888;">P</div>
+      <span class="tree-name">Providers</span>
+      <span class="tree-file">components/providers/index.tsx</span>
+      <span class="tree-badge" style="background:rgba(22,163,74,.1);color:#4ade80;border:1px solid rgba(22,163,74,.2);">✓ match</span>
+    </div>
+    <div class="tree-node" style="padding-left:32px;">
+      <div class="tree-indent"></div><div class="tree-indent"></div>
+      <div class="tree-icon" style="background:#1a2a1a;color:#4ade80;">T</div>
+      <span class="tree-name">ThemeProvider</span>
+      <span class="tree-file">components/providers/theme-provider.tsx</span>
+      <span class="tree-badge" style="background:rgba(20,184,166,.1);color:#2dd4bf;border:1px solid rgba(20,184,166,.2);">+ not in DS</span>
+    </div>
+    <div class="tree-node" style="padding-left:32px;">
+      <div class="tree-indent"></div><div class="tree-indent"></div>
+      <div class="tree-icon" style="background:#1a2a1a;color:#4ade80;">T</div>
+      <span class="tree-name">ToastProvider</span>
+      <span class="tree-file">components/ui/toast-provider.tsx</span>
+      <span class="tree-badge" style="background:rgba(20,184,166,.1);color:#2dd4bf;border:1px solid rgba(20,184,166,.2);">+ not in DS</span>
+    </div>
+
+    <!-- Marketing Layout -->
+    <div class="tree-node" style="margin-top:6px;">
+      <div class="tree-icon" style="background:#1a1200;color:#fbbf24;">M</div>
+      <span class="tree-name">MarketingLayout</span>
+      <span class="tree-file">app/(marketing)/layout.tsx</span>
+      <span class="tree-badge" style="background:rgba(22,163,74,.1);color:#4ade80;border:1px solid rgba(22,163,74,.2);">✓ match — dark pill header</span>
+    </div>
+
+    <!-- Auth Layout -->
+    <div class="tree-node">
+      <div class="tree-icon" style="background:#1a0020;color:#a78bfa;">A</div>
+      <span class="tree-name">AuthLayout</span>
+      <span class="tree-file">app/(auth)/layout.tsx</span>
+      <span class="tree-badge" style="background:rgba(245,158,11,.1);color:#fbbf24;border:1px solid rgba(245,158,11,.2);">≈ not reviewed in DS</span>
+    </div>
+
+    <!-- Dashboard Layout -->
+    <div class="tree-node">
+      <div class="tree-icon" style="background:#001a20;color:#2dd4bf;">D</div>
+      <span class="tree-name">DashboardLayout</span>
+      <span class="tree-file">app/(dashboard)/dashboard/layout.tsx</span>
+      <span class="tree-badge" style="background:rgba(22,163,74,.1);color:#4ade80;border:1px solid rgba(22,163,74,.2);">✓ match — shell + inset</span>
+    </div>
+    <div class="tree-node" style="padding-left:16px;">
+      <div class="tree-indent"></div>
+      <div class="tree-icon" style="background:#001a20;color:#2dd4bf;">W</div>
+      <span class="tree-name">WorkspaceInitializer</span>
+      <span class="tree-file">components/workspace/workspace-initializer.tsx</span>
+      <span class="tree-badge" style="background:rgba(20,184,166,.1);color:#2dd4bf;border:1px solid rgba(20,184,166,.2);">+ not in DS (workspace concept)</span>
+    </div>
+    <div class="tree-node" style="padding-left:16px;">
+      <div class="tree-indent"></div>
+      <div class="tree-icon" style="background:#001a20;color:#2dd4bf;">S</div>
+      <span class="tree-name">DashboardShell</span>
+      <span class="tree-file">components/layout/dashboard-shell.tsx</span>
+      <span class="tree-badge" style="background:rgba(22,163,74,.1);color:#4ade80;border:1px solid rgba(22,163,74,.2);">✓ match — inset card + pr-3 pb-3</span>
+    </div>
+    <div class="tree-node" style="padding-left:32px;">
+      <div class="tree-indent"></div><div class="tree-indent"></div>
+      <div class="tree-icon" style="background:#001a20;color:#2dd4bf;">N</div>
+      <span class="tree-name">Sidebar</span>
+      <span class="tree-file">components/layout/sidebar.tsx</span>
+      <span class="tree-badge" style="background:rgba(22,163,74,.1);color:#4ade80;border:1px solid rgba(22,163,74,.2);">✓ match — gradient active + green pill</span>
+    </div>
+    <div class="tree-node" style="padding-left:32px;">
+      <div class="tree-indent"></div><div class="tree-indent"></div>
+      <div class="tree-icon" style="background:#001a20;color:#2dd4bf;">T</div>
+      <span class="tree-name">TopBar</span>
+      <span class="tree-file">components/layout/topbar.tsx</span>
+      <span class="tree-badge" style="background:rgba(22,163,74,.1);color:#4ade80;border:1px solid rgba(22,163,74,.2);">✓ richer than DS (theme toggle + notifs)</span>
+    </div>
+    <div class="tree-node" style="padding-left:32px;">
+      <div class="tree-indent"></div><div class="tree-indent"></div>
+      <div class="tree-icon" style="background:#001a20;color:#2dd4bf;">P</div>
+      <span class="tree-name">PageTransition</span>
+      <span class="tree-file">components/motion/page-transition.tsx</span>
+      <span class="tree-badge" style="background:rgba(20,184,166,.1);color:#2dd4bf;border:1px solid rgba(20,184,166,.2);">+ not in DS</span>
+    </div>
+  </div>
+</div>
+
+<!-- ════════════════════════════ PRIMITIVES ════════════════════════════ -->
+<div class="section">
+  <div class="section-title">UI Primitives — used on every page</div>
+  <div class="comp-grid">
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Button</div>
+          <div class="comp-file">components/ui/button.tsx</div>
+          <div class="comp-used">Used on: all routes</div>
+        </div>
+        <span class="tag tag-gap">✗ Gap</span>
+      </div>
+      <div class="comp-desc">5 variants × 5 sizes + loading state. Cornerstone of every interaction.</div>
+      <div class="comp-diff">
+        <strong>Radius:</strong> 8px now → DS wants 12px<br>
+        <strong>Weight:</strong> font-medium → DS wants font-semibold (600)<br>
+        <strong>Primary border:</strong> missing the green glow <code style="color:#7EE27E;background:#1a1a1a;padding:1px 4px;border-radius:3px;">1px solid rgba(120,220,160,0.5)</code>
+      </div>
+      <div class="token-box">
+        <div class="token-row"><span class="token-key">--radius-btn DS</span><span class="token-val">12px</span></div>
+        <div class="token-row"><span class="token-key">--radius-btn now</span><span class="token-val">8px (rounded-btn)</span></div>
+        <div class="token-row"><span class="token-key">Fix in</span><span class="token-val">globals.css @theme</span></div>
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Input</div>
+          <div class="comp-file">components/ui/input.tsx</div>
+          <div class="comp-used">Used on: auth, settings, library, modals</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Text input with label, hint, error states. 36px height.</div>
+      <div class="comp-diff">
+        <strong>Light mode:</strong> matches well — white bg, brand focus ring<br>
+        <strong>Dark mode bg:</strong> <code style="color:#94a3b8;background:#1a1a1a;padding:1px 4px;border-radius:3px;">#334155</code> now → DS wants <code style="color:#EDEDED;background:#1a1a1a;padding:1px 4px;border-radius:3px;">#1e1e1e</code>
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Textarea</div>
+          <div class="comp-file">components/ui/textarea.tsx</div>
+          <div class="comp-used">Used on: library/references, settings</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Resizable textarea. Same focus ring pattern as Input.</div>
+      <div class="comp-diff">Same dark mode bg issue as Input.</div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Select</div>
+          <div class="comp-file">components/ui/select.tsx</div>
+          <div class="comp-used">Used on: library, settings, modals</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Radix Select with trigger, content, items, group labels.</div>
+      <div class="comp-diff">
+        <strong>Trigger radius:</strong> rounded-btn (8px) → DS 12px<br>
+        <strong>Content:</strong> rounded-card (12px) — DS wants 20px for floating menus
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">DropdownMenu</div>
+          <div class="comp-file">components/ui/dropdown-menu.tsx</div>
+          <div class="comp-used">Used on: sidebar WorkspaceSwitcher, topbar user menu, env page actions</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Radix Dropdown — content, label, item, separator, group.</div>
+      <div class="comp-diff">
+        <strong>Content radius:</strong> rounded-card (12px) → DS uses 18–20px for menus<br>
+        <strong>Dark bg:</strong> surface-50 (#1e293b) → DS wants #151515
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Dialog / Modal</div>
+          <div class="comp-file">components/ui/dialog.tsx · modal.tsx</div>
+          <div class="comp-used">Used on: library/datasets, library/references</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Radix Dialog with overlay, content, header, title, close.</div>
+      <div class="comp-diff">
+        <strong>Overlay:</strong> black/50 blur — matches DS ✓<br>
+        <strong>Content radius:</strong> rounded-card (12px) → DS panels use 22–28px<br>
+        <strong>Content bg:</strong> surface-0 → DS uses #151515 dark
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Badge</div>
+          <div class="comp-file">components/ui/badge.tsx</div>
+          <div class="comp-used">Used on: library, projects, project detail</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Status labels — semantic colour variants, pill shape.</div>
+      <div class="comp-diff">
+        Pill shape (999px) ✓ — fill opacity and border style close to DS.<br>
+        Dark mode fills are lighter than DS spec.
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Skeleton</div>
+          <div class="comp-file">components/ui/skeleton.tsx</div>
+          <div class="comp-used">Used on: all loading states</div>
+        </div>
+        <span class="tag tag-match">✓ Match</span>
+      </div>
+      <div class="comp-desc">Shimmer loading placeholder.</div>
+      <div class="comp-diff">Uses <code style="color:#EDEDED;background:#1a1a1a;padding:1px 4px;border-radius:3px;">animate-shimmer</code> utility from globals.css — already aligned with DS motion tokens ✓</div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Card</div>
+          <div class="comp-file">components/ui/card.tsx</div>
+          <div class="comp-used">Used on: settings/design-system page</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">CardHeader + CardContent wrapper.</div>
+      <div class="comp-diff">radius-card = 12px → DS card radius is 20–28px for major surfaces</div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">Toggle</div>
+          <div class="comp-file">components/ui/toggle.tsx</div>
+          <div class="comp-used">Used on: settings</div>
+        </div>
+        <span class="tag tag-missing">⬡ Missing DS spec</span>
+      </div>
+      <div class="comp-desc">On/off toggle switch.</div>
+      <div class="comp-diff">DS has no explicit toggle spec — close enough with brand-600 checked state.</div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ════════════════════════════ CANVAS / ENVIRONMENT ════════════════════════════ -->
+<div class="section">
+  <div class="section-title">Canvas & Energy System — /dashboard/environments/[id]</div>
+  <div class="comp-grid">
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">FloatingCanvasToolbar</div>
+          <div class="comp-file">components/energy-system/floating-canvas-toolbar.tsx</div>
+        </div>
+        <span class="tag tag-match">✓ Match</span>
+      </div>
+      <div class="comp-desc">Undo/redo pill floating above canvas.</div>
+      <div class="comp-diff">
+        Pill shape + backdrop-blur + surface-0/86 bg — matches DS floating toolbar pattern ✓<br>
+        Round icon buttons (36×36) — ✓
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">NodeContextMenu</div>
+          <div class="comp-file">components/energy-system/node-context-menu.tsx</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Right-click menu on canvas nodes.</div>
+      <div class="comp-diff">
+        <strong>Radius:</strong> 18px ✓<br>
+        <strong>Bg:</strong> surface-0 (white light / #0f172a dark) → DS uses #151515<br>
+        <strong>Items:</strong> 12px text, 12px radius items — ✓
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">PropertiesPanel</div>
+          <div class="comp-file">components/energy-system/properties-panel.tsx</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Side panel for editing selected node properties.</div>
+      <div class="comp-diff">
+        <strong>Radius:</strong> 22px ✓<br>
+        <strong>Shadow:</strong> 0.08 opacity — DS wants 0.5 in dark mode<br>
+        <strong>Bg:</strong> surface-0 — DS #151515 in dark<br>
+        <strong>Field inputs:</strong> surface-100 bg — DS uses #1e1e1e
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">RunSimulationConfig</div>
+          <div class="comp-file">components/dashboard/dashboard-run-simulation-modal.tsx</div>
+        </div>
+        <span class="tag tag-gap">✗ Gap</span>
+      </div>
+      <div class="comp-desc">Modal for configuring simulation runs.</div>
+      <div class="comp-diff">
+        Uses Dialog (12px radius) + Button (8px radius)<br>
+        Both radii need updating to DS spec (22–28px modal, 12px btn)
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">NodeShell (all energy nodes)</div>
+          <div class="comp-file">components/energy-system/nodes/node-shell.tsx</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">White card wrapper for PV, BESS, GridNode, HeatPump, Boiler, ElecDemand, HeatDemand nodes.</div>
+      <div class="comp-diff">
+        <strong>Radius:</strong> 18px ✓<br>
+        <strong>Border:</strong> #d9dde5 light → DS #3F3F3F<br>
+        <strong>Bg light:</strong> #fff ✓ | <strong>Dark:</strong> still white — should be #151515<br>
+        <strong>Shadow:</strong> 0.06 opacity — DS deep shadow 0.5 in dark
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">EnergyEdge</div>
+          <div class="comp-file">components/energy-system/edges/energy-edge.tsx</div>
+        </div>
+        <span class="tag tag-missing">⬡ No DS spec</span>
+      </div>
+      <div class="comp-desc">Animated SVG edges — electricity (green), heat (red), conductor.</div>
+      <div class="comp-diff">No direct DS equivalent — energy-specific. Current implementation is solid ✓</div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ════════════════════════════ VISUALIZATION & CHARTS ════════════════════════════ -->
+<div class="section">
+  <div class="section-title">Visualization & Charts</div>
+  <div class="comp-grid">
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">EChartsBase</div>
+          <div class="comp-file">components/charts/echarts-base.tsx</div>
+          <div class="comp-used">Used on: compare, comparison, visualization pages</div>
+        </div>
+        <span class="tag tag-new">+ Not in DS</span>
+      </div>
+      <div class="comp-desc">ECharts wrapper replacing Recharts. Handles resize, theme, init.</div>
+      <div class="comp-diff">DS has no chart primitives — DigiRES-specific. Should follow DS color tokens for axis colors, grid lines, tooltip bg.</div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">HourlyDispatchChart</div>
+          <div class="comp-file">components/visualization/hourly-dispatch-chart.tsx</div>
+        </div>
+        <span class="tag tag-new">+ Not in DS</span>
+      </div>
+      <div class="comp-desc">Stacked area/bar chart for 8,760h energy dispatch.</div>
+      <div class="comp-diff">Uses energy color tokens (solar #f59e0b, battery #3b82f6, etc.) — consistent with DS energy palette ✓</div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">ComparisonKpiTable</div>
+          <div class="comp-file">components/visualization/comparison-kpi-table.tsx</div>
+        </div>
+        <span class="tag tag-new">+ Not in DS</span>
+      </div>
+      <div class="comp-desc">KPI table comparing scenarios side-by-side.</div>
+      <div class="comp-diff">Should use DS table row pattern: 1px #3F3F3F border between rows, surface-0 bg.</div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ════════════════════════════ DASHBOARD & WORKSPACE ════════════════════════════ -->
+<div class="section">
+  <div class="section-title">Dashboard, Library & Workspace</div>
+  <div class="comp-grid">
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">WorkspaceSwitcher</div>
+          <div class="comp-file">components/workspace/workspace-switcher.tsx</div>
+          <div class="comp-used">Used on: all dashboard routes (inside Sidebar)</div>
+        </div>
+        <span class="tag tag-gap">✗ Gap</span>
+      </div>
+      <div class="comp-desc">Dropdown to switch between workspaces. Sits at top of sidebar.</div>
+      <div class="comp-diff">
+        DS shows: avatar + name + plan + chevron in a <code style="color:#EDEDED;background:#1a1a1a;padding:1px 4px;border-radius:3px;">rgba(255,255,255,0.04)</code> pill<br>
+        Codebase uses generic DropdownMenu — visual styling not aligned
+      </div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">CreateProjectEnvModal</div>
+          <div class="comp-file">components/dashboard/create-project-env-modal.tsx</div>
+          <div class="comp-used">Used on: /dashboard</div>
+        </div>
+        <span class="tag tag-gap">✗ Gap</span>
+      </div>
+      <div class="comp-desc">Modal for creating a new environment.</div>
+      <div class="comp-diff">Inherits Dialog (12px radius) + Button (8px). Both need DS radius update.</div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">SimulationsTab / DatasetsTab / ReferencesTab</div>
+          <div class="comp-file">components/library/</div>
+          <div class="comp-used">Used on: /dashboard/library</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Tab panels with tables, badges, selects, modals.</div>
+      <div class="comp-diff">Uses Badge + Select + Button — all inherit the gap items above. Table row borders should use DS border style.</div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">SettingsClient + ConfigParamsSection</div>
+          <div class="comp-file">app/(dashboard)/dashboard/settings/settings-client.tsx</div>
+          <div class="comp-used">Used on: /dashboard/settings</div>
+        </div>
+        <span class="tag tag-close">≈ Close</span>
+      </div>
+      <div class="comp-desc">Settings form — Input, Button, Toggle, config param list.</div>
+      <div class="comp-diff">Input + Button inherit gap items. Toggle needs DS checked color (#17A957).</div>
+    </div>
+
+    <div class="comp-card">
+      <div class="comp-card-header">
+        <div>
+          <div class="comp-name">DemoSitesContent + DemoSiteCard</div>
+          <div class="comp-file">components/demos/</div>
+          <div class="comp-used">Used on: /demos (marketing)</div>
+        </div>
+        <span class="tag tag-missing">⬡ No DS spec</span>
+      </div>
+      <div class="comp-desc">Europe map + country filter + site cards. Marketing surface.</div>
+      <div class="comp-diff">Should adopt dark marketing aesthetic from DS — #0a0a0a bg, #151515 cards, Be Vietnam Pro, green accent.</div>
+    </div>
+
+  </div>
+</div>
+
+<hr />
+
+<!-- ════════════════════════════ ROUTES × COMPONENTS MAP ════════════════════════════ -->
+<div class="section">
+  <div class="section-title">Routes × component gaps at-a-glance</div>
+  <table class="route-table">
+    <thead>
+      <tr>
+        <th>Route</th>
+        <th>Key components</th>
+        <th>Gap items on this route</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="route-path">/</span><br><span style="font:400 10px 'Be Vietnam Pro';color:#555;">marketing home</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip ok">MarketingLayout ✓</span>
+            <span class="comp-chip ok">Hero / InteractiveBoard ✓</span>
+            <span class="comp-chip ok">FeatureGrid ✓</span>
+          </div>
+        </td>
+        <td style="color:#4ade80; font:400 11px 'Be Vietnam Pro';">Nothing — fully aligned with DS ✓</td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/auth/login<br>/auth/register</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip warn">Input ≈</span>
+            <span class="comp-chip gap">Button ✗</span>
+          </div>
+        </td>
+        <td style="color:#fbbf24; font:400 11px 'Be Vietnam Pro';">Button radius 8→12px. Input dark bg tone.</td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/dashboard</span><br><span style="font:400 10px 'Be Vietnam Pro';color:#555;">env list + KPI cards</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip ok">DashboardShell ✓</span>
+            <span class="comp-chip ok">Greeting + StatCards ✓</span>
+            <span class="comp-chip gap">CreateProjectEnvModal ✗</span>
+            <span class="comp-chip gap">Button ✗</span>
+          </div>
+        </td>
+        <td style="color:#fbbf24; font:400 11px 'Be Vietnam Pro';">Modal + Button radius. Env cards look good in light.</td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/dashboard/environments/[id]</span><br><span style="font:400 10px 'Be Vietnam Pro';color:#555;">canvas whiteboard</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip ok">FloatingCanvasToolbar ✓</span>
+            <span class="comp-chip warn">PropertiesPanel ≈</span>
+            <span class="comp-chip warn">NodeContextMenu ≈</span>
+            <span class="comp-chip warn">NodeShell ≈</span>
+            <span class="comp-chip gap">Button ✗</span>
+            <span class="comp-chip gap">RunSimulationConfig ✗</span>
+          </div>
+        </td>
+        <td style="color:#f87171; font:400 11px 'Be Vietnam Pro';">
+          Biggest surface-area page. Node shells white in dark mode. Panel/menu bg not #151515. Buttons need 12px radius.
+        </td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/dashboard/environments/[id]/simulations</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip gap">Button ✗</span>
+            <span class="comp-chip warn">Skeleton ≈</span>
+          </div>
+        </td>
+        <td style="color:#fbbf24; font:400 11px 'Be Vietnam Pro';">Button radius only.</td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/dashboard/environments/[id]/visualization</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip ok">EChartsBase ✓</span>
+            <span class="comp-chip warn">Skeleton ≈</span>
+          </div>
+        </td>
+        <td style="color:#4ade80; font:400 11px 'Be Vietnam Pro';">Charts use correct energy color tokens ✓</td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/dashboard/environments/[id]/comparison</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip ok">HourlyDispatchChart ✓</span>
+            <span class="comp-chip warn">ComparisonKpiTable ≈</span>
+          </div>
+        </td>
+        <td style="color:#fbbf24; font:400 11px 'Be Vietnam Pro';">Table border color in dark mode.</td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/dashboard/library</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip warn">SimulationsTab ≈</span>
+            <span class="comp-chip gap">Modal/Dialog ✗</span>
+            <span class="comp-chip gap">Button ✗</span>
+            <span class="comp-chip warn">Select ≈</span>
+            <span class="comp-chip warn">Badge ≈</span>
+          </div>
+        </td>
+        <td style="color:#f87171; font:400 11px 'Be Vietnam Pro';">Dialog 12→22px radius. Button 8→12px. Select trigger 8→12px.</td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/dashboard/settings</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip warn">Input ≈</span>
+            <span class="comp-chip gap">Button ✗</span>
+            <span class="comp-chip warn">Toggle ≈</span>
+          </div>
+        </td>
+        <td style="color:#fbbf24; font:400 11px 'Be Vietnam Pro';">Button radius + Toggle checked bg (#16a34a vs #17A957 — negligible).</td>
+      </tr>
+      <tr>
+        <td><span class="route-path">/demos</span></td>
+        <td>
+          <div class="comp-chips">
+            <span class="comp-chip warn">DemoSiteCard ≈</span>
+            <span class="comp-chip warn">DemoEuropeMap ≈</span>
+          </div>
+        </td>
+        <td style="color:#fbbf24; font:400 11px 'Be Vietnam Pro';">Marketing surface — should adopt dark DS aesthetic (currently light).</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<hr />
+
+<!-- ════════════════════════════ PRIORITY FIXES ════════════════════════════ -->
+<div class="section">
+  <div class="section-title">Priority fix list — shortest path to full DS alignment</div>
+  <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:12px;">
+
+    <div style="background:#140a0a; border:1px solid rgba(239,68,68,.2); border-radius:16px; padding:20px;">
+      <div style="font:600 11px 'Be Vietnam Pro'; color:#f87171; text-transform:uppercase; letter-spacing:.08em; margin-bottom:12px;">P1 — One-line fix, all routes</div>
+      <ul style="font:400 12px/1.9 'Be Vietnam Pro'; color:#888; list-style:none;">
+        <li>1. <strong style="color:#fff;">globals.css:</strong> <code style="color:#7EE27E;background:#1a1a1a;padding:1px 5px;border-radius:3px;">--radius-btn: 0.75rem</code> (8→12px)</li>
+        <li>2. <strong style="color:#fff;">button.tsx:</strong> primary variant add <code style="color:#7EE27E;background:#1a1a1a;padding:1px 5px;border-radius:3px;">border: 1px solid rgba(120,220,160,0.4)</code></li>
+        <li>3. <strong style="color:#fff;">button.tsx:</strong> base weight <code style="color:#7EE27E;background:#1a1a1a;padding:1px 5px;border-radius:3px;">font-medium → font-semibold</code></li>
+      </ul>
+    </div>
+
+    <div style="background:#0a100a; border:1px solid rgba(245,158,11,.2); border-radius:16px; padding:20px;">
+      <div style="font:600 11px 'Be Vietnam Pro'; color:#fbbf24; text-transform:uppercase; letter-spacing:.08em; margin-bottom:12px;">P2 — Dark mode surfaces</div>
+      <ul style="font:400 12px/1.9 'Be Vietnam Pro'; color:#888; list-style:none;">
+        <li>4. <strong style="color:#fff;">globals.css:</strong> dark <code style="color:#7EE27E;background:#1a1a1a;padding:1px 5px;border-radius:3px;">--surface-50</code> → #151515 or keep slate hierarchy</li>
+        <li>5. <strong style="color:#fff;">node-shell.tsx:</strong> add <code style="color:#7EE27E;background:#1a1a1a;padding:1px 5px;border-radius:3px;">dark:bg-[#151515]</code></li>
+        <li>6. <strong style="color:#fff;">properties-panel.tsx:</strong> shadow opacity in dark</li>
+        <li>7. <strong style="color:#fff;">dialog.tsx:</strong> content radius 12→22px</li>
+      </ul>
+    </div>
+
+    <div style="background:#0a0a15; border:1px solid rgba(139,92,246,.2); border-radius:16px; padding:20px;">
+      <div style="font:600 11px 'Be Vietnam Pro'; color:#a78bfa; text-transform:uppercase; letter-spacing:.08em; margin-bottom:12px;">P3 — Floating UI polish</div>
+      <ul style="font:400 12px/1.9 'Be Vietnam Pro'; color:#888; list-style:none;">
+        <li>8. <strong style="color:#fff;">dropdown-menu.tsx:</strong> content radius 12→18px</li>
+        <li>9. <strong style="color:#fff;">select.tsx:</strong> content radius 12→18px</li>
+        <li>10. <strong style="color:#fff;">workspace-switcher.tsx:</strong> restyle to DS pill spec</li>
+        <li>11. <strong style="color:#fff;">/demos:</strong> adopt dark marketing surface</li>
+      </ul>
+    </div>
+
+  </div>
+</div>
+
+</body>
+</html>

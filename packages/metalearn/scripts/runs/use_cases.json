@@ -1,0 +1,40 @@
+{
+  "description": "Editable placeholders, not validated against the dataset. Time indices use exclusive stops; grid limits are kW and apply to the selected portfolio.",
+  "dataset": "innova_demo_sites",
+  "episode_steps": 96,
+  "seconds_per_time_step": 900,
+  "seed": 42,
+  "scenarios": ["ImbalanceVolume", "ImbalanceCost", "MultiMarketCost"],
+  "optimizer": {
+    "terminal_soc_penalty": 0.0
+  },
+  "use_cases": {
+    "1": {
+      "buildings": ["innova_building"],
+      "train_start": 0,
+      "train_stop": 35040,
+      "test_start": 35040,
+      "test_stop": 68352,
+      "grid_import_nominal_power": 100,
+      "grid_export_nominal_power": 100
+    },
+    "2": {
+      "buildings": ["befo_building"],
+      "train_start": 0,
+      "train_stop": 17376,
+      "test_start": 17376,
+      "test_stop": 35040,
+      "grid_import_nominal_power": 200,
+      "grid_export_nominal_power": 0
+    },
+    "3": {
+      "buildings": ["Building_1", "Building_2", "Building_7"],
+      "train_start": 0,
+      "train_stop": 17376,
+      "test_start": 17376,
+      "test_stop": 35040,
+      "grid_import_nominal_power": 100,
+      "grid_export_nominal_power": 100
+    }
+  }
+}

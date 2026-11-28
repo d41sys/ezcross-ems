@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../colors_and_type.css"><style>
+html,body{margin:0;background:var(--page-bg);color:#fff;font-family:var(--font-primary)}
+.card{padding:24px;display:flex;flex-direction:column;gap:12px}
+.inp{border:1px solid #3F3F3F;border-radius:16px;padding:10px 16px;display:flex;flex-direction:column;background:#151515}
+.inp .lb{font:400 14px Inter;color:#D2D2D2}
+.inp .vl{font:400 16px Inter;color:#fff}
+.inp.focus{border-color:#033CF8;box-shadow:0 0 0 2px rgba(3,60,248,.25)}
+.inp.err{border-color:#FF5F53}
+.desc{font:400 14px Inter;color:#EDEDED;padding:0 16px}
+</style></head><body>
+<div class="card">
+  <div class="inp"><span class="lb">Email</span><span class="vl">you@oncelabs.com</span></div>
+  <div class="inp focus"><span class="lb">Password</span><span class="vl">••••••••</span></div>
+  <div class="inp err"><span class="lb">Workspace</span><span class="vl" style="color:#FF5F53">acme (taken)</span></div>
+</div>
+</body></html>
