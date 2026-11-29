@@ -61,4 +61,15 @@ describe('Auth.js session cookie configuration', () => {
       }),
     )
   })
+
+  it('gives the session the signed-in user id from the token', async () => {
+    await import('@/lib/auth')
+    const { callbacks } = (nextAuthMock.mock.calls[0] as unknown[])[0] as {
+      callbacks: { session: (args: { session: { user: Record<string, unknown> }; token: Record<string, unknown> }) => { user: { id?: string } } }
+    }
+
+    const session = callbacks.session({ session: { user: {} }, token: { sub: '7', accessToken: 'jwt', role: 'user' } })
+
+    expect(session.user.id).toBe('7')
+  })
 })
