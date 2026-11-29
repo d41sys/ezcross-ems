@@ -1,4 +1,4 @@
-import type { Building } from '@/lib/api'
+import type { Building } from '@/lib/api/environments'
 
 /** [longitude, latitude]: the order maps and GeoJSON use. */
 export type LonLat = [number, number]
