@@ -1,13 +1,14 @@
 'use client'
 
-import { BarChart3, Download, PanelsTopLeft, Play, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { BarChart3, BatteryCharging, Download, PanelsTopLeft, Play, SolarPanel, ThermometerSun, TriangleAlert, X, type LucideIcon } from 'lucide-react'
 import type { Asset, Building, EnvironmentRun, LEC } from '@/lib/api'
 import { Button, Card } from '@/components/ui'
 import { BUILDING_TYPES } from '@/lib/constants'
 import { formatDateTime } from '@/lib/formatters'
 import { cn, formatArea, formatEnergy, formatPower } from '@/lib/utils'
+import { CHIP_COLORS } from './nodes/building-node'
 
-// Floating panels declare elevation once: a shadow and no border (ADR 0015, decision 5).
+// Floating panels declare elevation once: the float hairline ring and no border of their own.
 const FLOATING = 'border-transparent'
 const HEADING = 'text-sm font-semibold'
 const META = 'text-xs text-(--text-muted)'
@@ -42,6 +43,9 @@ interface Row {
   label: string
   value: string
   swatch?: string
+  icon?: LucideIcon
+  /** Background and ink of the square the icon sits in. */
+  tint?: { background: string; color: string }
 }
 
 function Rows({ rows }: { rows: Row[] }) {
@@ -49,7 +53,12 @@ function Rows({ rows }: { rows: Row[] }) {
     <dl className="flex flex-col gap-1.5">
       {rows.map((row) => (
         <div key={row.label} className="flex items-center justify-between gap-3">
-          <dt className="flex min-w-0 items-center gap-1.5 text-(--text-muted)">
+          <dt className="flex min-w-0 items-center gap-2 text-(--text-muted)">
+            {row.icon && (
+              <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-[4px]" style={row.tint}>
+                <row.icon className="size-3.5" />
+              </span>
+            )}
             {row.swatch && <Swatch className={row.swatch} />}
             <span className="truncate">{row.label}</span>
           </dt>
@@ -60,33 +69,30 @@ function Rows({ rows }: { rows: Row[] }) {
   )
 }
 
-interface SiteSummaryCardProps {
+interface SiteSummaryProps {
   buildings: Building[]
   assets: Asset[]
-  lecs: Array<Pick<LEC, 'transformer_capacity_kw'>>
-  className?: string
+  /** Only counted. */
+  lecs: readonly unknown[]
 }
 
-/** What is installed on the site, with the swatches the canvas uses for each kind. */
-export function SiteSummaryCard({ buildings, assets, lecs, className }: SiteSummaryCardProps) {
+/** What is installed on the site, each kind with the icon the editor uses for it elsewhere, in the tint of its chip on a building tile. It is the body of the tools strip's Installed panel. */
+export function SiteSummary({ buildings, assets, lecs }: SiteSummaryProps) {
   const ofType = (type: string) => assets.filter((asset) => asset.asset_type === type)
   const rows: Row[] = [
-    { label: 'Solar', value: power(sum(ofType('SOLAR_PV').map((asset) => asset.capacity_kw))), swatch: ASSET_KIND.SOLAR_PV.swatch },
-    { label: 'Storage', value: energy(sum(ofType('BATTERY').map((asset) => asset.storage_kwh ?? 0))), swatch: ASSET_KIND.BATTERY.swatch },
-    { label: 'Heat pumps', value: power(sum(ofType('HEAT_PUMP').map((asset) => asset.capacity_kw))), swatch: ASSET_KIND.HEAT_PUMP.swatch },
-    { label: 'Transformers', value: power(sum(lecs.map((lec) => lec.transformer_capacity_kw ?? 0))), swatch: 'bg-(--text-default)' },
+    { label: 'Solar', value: power(sum(ofType('SOLAR_PV').map((asset) => asset.capacity_kw))), icon: SolarPanel, tint: CHIP_COLORS.PV },
+    { label: 'Storage', value: energy(sum(ofType('BATTERY').map((asset) => asset.storage_kwh ?? 0))), icon: BatteryCharging, tint: CHIP_COLORS.BESS },
+    { label: 'Heat pumps', value: power(sum(ofType('HEAT_PUMP').map((asset) => asset.capacity_kw))), icon: ThermometerSun, tint: CHIP_COLORS.HP },
   ]
 
   return (
-    <Card as="section" shadow aria-label="Installed on this site" className={cn(FLOATING, 'w-52 p-3 text-sm', className)}>
-      <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h2 className={HEADING}>Installed</h2>
-        <span className={META}>
-          {buildings.length} {buildings.length === 1 ? 'building' : 'buildings'}
-        </span>
-      </div>
+    <section aria-label="Installed on this site" className="text-sm">
+      <p className={cn(META, 'mb-2')}>
+        {buildings.length} {buildings.length === 1 ? 'building' : 'buildings'}
+        {lecs.length > 0 && `, ${lecs.length} ${lecs.length === 1 ? 'community' : 'communities'}`}
+      </p>
       <Rows rows={rows} />
-    </Card>
+    </section>
   )
 }
 
@@ -98,23 +104,12 @@ const RUN_STATUS_LABEL: Record<EnvironmentRun['status'], string> = {
   FAILED: 'Failed',
 }
 
-function ActionButton({ icon: Icon, label, primary, onClick }: { icon: LucideIcon; label: string; primary?: boolean; onClick: () => void }) {
+function ActionButton({ icon: Icon, label, variant = 'ghost', onClick }: { icon: LucideIcon; label: string; variant?: 'outline' | 'ghost'; onClick: () => void }) {
   return (
-    <div className="flex w-14 flex-col items-center gap-1">
-      <Button
-        variant={primary ? 'default' : 'secondary'}
-        size="bare"
-        data-round=""
-        className="size-8 rounded-full [&_svg]:size-3.5"
-        aria-label={label}
-        onClick={onClick}
-      >
-        <Icon aria-hidden="true" />
-      </Button>
-      <span aria-hidden="true" className="text-xs font-medium">
-        {label}
-      </span>
-    </div>
+    <Button variant={variant} size="sm" onClick={onClick}>
+      <Icon aria-hidden="true" />
+      {label}
+    </Button>
   )
 }
 
@@ -158,14 +153,14 @@ export function BuildingInspector({ building, assets, lec, runs, className, onCl
               {lec ? `In ${lec.name}` : 'Not in an energy community'}
             </p>
           </div>
-          <Button variant="secondary" size="bare" data-round="" className="size-6 shrink-0 rounded-full [&_svg]:size-3" aria-label="Close details" onClick={onClose}>
+          <Button variant="ghost" size="icon" className="-mt-1 -mr-1 shrink-0" aria-label="Close details" onClick={onClose}>
             <X aria-hidden="true" />
           </Button>
         </div>
 
-        <div className="flex gap-2">
-          {/* A run covers the whole site, not this building: the label says so. */}
-          <ActionButton icon={Play} label="Run site" primary onClick={onRun} />
+        <div className="flex flex-wrap gap-1">
+          {/* A run covers the whole site, not this building: the label says so. Outline, so Publish stays the one green action. */}
+          <ActionButton icon={Play} label="Run site" variant="outline" onClick={onRun} />
           <ActionButton icon={PanelsTopLeft} label="Details" onClick={onOpenDetails} />
           <ActionButton icon={BarChart3} label="Compare" onClick={onCompare} />
           <ActionButton icon={Download} label="Export" onClick={onExport} />

@@ -45,9 +45,6 @@
 
   /* focus ring in ink, so the green stays free to mean "selected" */
   --focus-ring: #18181a;
-
-  /* one elevation with an offset and a soft blur; floating panels drop their border and rely on it */
-  --app-shadow-float: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -4px rgb(0 0 0 / 0.1);
 }
 
 :root:not(.dark):has([data-look='workbench']) ::selection {

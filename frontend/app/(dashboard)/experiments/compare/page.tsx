@@ -7,7 +7,7 @@ import { CompareExperimentsClient } from './compare-experiments-client'
 import { PageHeader } from '@/components/ui'
 
 export const metadata: Metadata = {
-  title: 'Compare Experiments | DigiRES',
+  title: 'Compare experiments | DigiRES',
   description:
     'Compare experiment results across multiple runs with head-to-head metric analysis.',
 }

@@ -142,7 +142,7 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
             <Button
               variant="ghost"
               size="icon"
-              className="-ml-2 size-8 text-(--text-soft) hover:text-(--text-default)"
+              className="-ml-2 text-(--text-soft) hover:text-(--text-default)"
               aria-label="Rename forecast"
               title="Rename"
               onClick={() => setRenaming(true)}
@@ -176,7 +176,7 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
                 </Badge>
               }
             >
-              <CardTitle>Live Run Configuration</CardTitle>
+              <CardTitle>Live run configuration</CardTitle>
               <CardDescription>{wb.taskName || 'Untitled forecast'}</CardDescription>
             </CardHeader>
 
@@ -379,7 +379,6 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
                       value={wb.sourceTab}
                       onValueChange={(value) => value && wb.setSourceTab(value as DataSource)}
                       aria-label="Historical data source"
-                      className="h-10"
                     >
                       <ToggleGroupItem value="api">Connect API</ToggleGroupItem>
                       <ToggleGroupItem value="upload">Upload CSV</ToggleGroupItem>

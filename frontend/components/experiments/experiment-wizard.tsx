@@ -812,20 +812,20 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
           showCloseButton={false}
           className={WIZARD_DIALOG_CLASS}
         >
-          <DialogTitle className="sr-only">{editingExperiment ? 'Edit Experiment' : 'New Experiment'}</DialogTitle>
+          <DialogTitle className="sr-only">{editingExperiment ? 'Edit experiment' : 'New experiment'}</DialogTitle>
           <div data-slot="experiment-wizard-panel" className={WIZARD_PANEL_CLASS}>
       <div className="flex h-full flex-col">
 
         {/* Header */}
         <div className="border-b border-(--border-subtle) px-6 pb-4 pt-5">
           <Text variant="eyebrow" tone="muted">
-            {editingExperiment ? 'Edit Experiment' : 'New Experiment'}
+            {editingExperiment ? 'Edit experiment' : 'New experiment'}
           </Text>
           <div className="mt-1.5 flex items-center justify-between gap-4">
             <Text as="h2" variant="heading" leading="snug">
-              {editingExperiment ? 'Update Configuration' : 'Configure Experiment'}
+              {editingExperiment ? 'Update configuration' : 'Configure experiment'}
             </Text>
-            <Button ref={closeBtnRef} type="button" onClick={handleClose} variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Close wizard">
+            <Button ref={closeBtnRef} type="button" onClick={handleClose} variant="ghost" size="icon" className="shrink-0" aria-label="Close wizard">
               <X className="size-3.5" aria-hidden="true" />
             </Button>
           </div>
@@ -1008,7 +1008,7 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
               size="sm"
             >
               {!submitting && <Play className="size-3" aria-hidden="true" />}
-              {submitting ? 'Starting...' : 'Run Experiment'}
+              {submitting ? 'Starting...' : 'Run experiment'}
             </Button>
           ) : (
             <Button

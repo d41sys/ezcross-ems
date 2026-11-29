@@ -1,0 +1,106 @@
+import type { Building } from '@/lib/api/environments'
+
+/** [longitude, latitude]: the order maps and GeoJSON use. */
+export type LonLat = [number, number]
+
+/** One registered building: its outline on the ground, part by part, and how tall each part stands. */
+export interface BuildingShape {
+  id: string
+  parts: { polygon: LonLat[][]; height: number }[]
+  centre: LonLat
+}
+
+export interface PlacedBuilding {
+  building: Building
+  shape: BuildingShape
+  /** No registered building matched the saved point; the shape is a box sized from the floor area. */
+  boxed: boolean
+}
+
+const MARGIN_M = 250
+const SNAP_M = 30
+const STOREY_M = 3
+const M_PER_DEG_LAT = 110540
+const mPerDegLon = (lat: number) => 111320 * Math.cos((lat * Math.PI) / 180)
+
+export const metresBetween = (a: LonLat, b: LonLat) => Math.hypot((a[0] - b[0]) * mPerDegLon(a[1]), (a[1] - b[1]) * M_PER_DEG_LAT)
+
+export const pointOf = (place: { latitude: number | null; longitude: number | null } | null): LonLat | null =>
+  place && place.latitude != null && place.longitude != null ? [place.longitude, place.latitude] : null
+
+const inside = ([x, y]: LonLat, ring: LonLat[]) => {
+  let hit = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]
+    const [xj, yj] = ring[j]
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit
+  }
+  return hit
+}
+
+const centreOf = (parts: BuildingShape['parts']): LonLat => {
+  const points = parts.flatMap((part) => part.polygon[0])
+  return [points.reduce((sum, p) => sum + p[0], 0) / points.length, points.reduce((sum, p) => sum + p[1], 0) / points.length]
+}
+
+interface BagFeature {
+  geometry?: { type?: unknown; coordinates?: unknown }
+  properties?: { identificatie?: unknown; b3_h_70p?: unknown; b3_h_maaiveld?: unknown }
+}
+
+const isRing = (ring: unknown): ring is LonLat[] => Array.isArray(ring) && ring.length >= 4 && ring.every((p) => Array.isArray(p) && typeof p[0] === 'number' && typeof p[1] === 'number')
+
+/** A 3DBAG answer as shapes: the parts of one registered building become one shape. Anything malformed is left out. */
+export function shapesFrom(collection: unknown): BuildingShape[] {
+  const features = collection && typeof collection === 'object' && 'features' in collection ? collection.features : null
+  if (!Array.isArray(features)) return []
+  const parts = new Map<string, BuildingShape['parts']>()
+  for (const feature of features as BagFeature[]) {
+    const { geometry, properties } = feature ?? {}
+    const polygon = geometry?.coordinates
+    const id = properties?.identificatie
+    if (geometry?.type !== 'Polygon' || typeof id !== 'string' || !Array.isArray(polygon) || polygon.length === 0 || !polygon.every(isRing)) continue
+    const roof = properties?.b3_h_70p
+    const ground = properties?.b3_h_maaiveld
+    const height = typeof roof === 'number' && typeof ground === 'number' ? Math.max(STOREY_M, roof - ground) : 2 * STOREY_M
+    parts.set(id, [...(parts.get(id) ?? []), { polygon, height }])
+  }
+  return [...parts].map(([id, list]) => ({ id, parts: list, centre: centreOf(list) }))
+}
+
+/** West, south, east, north of the area around `points`, with a margin so the site has its surroundings. */
+export function areaAround(points: LonLat[]): [number, number, number, number] {
+  const dLon = MARGIN_M / mPerDegLon(points[0][1])
+  const dLat = MARGIN_M / M_PER_DEG_LAT
+  const lons = points.map((p) => p[0])
+  const lats = points.map((p) => p[1])
+  return [Math.min(...lons) - dLon, Math.min(...lats) - dLat, Math.max(...lons) + dLon, Math.max(...lats) + dLat]
+}
+
+function boxOf(building: Building, at: LonLat): BuildingShape {
+  const half = Math.sqrt(Math.max(building.floor_area_m2 / Math.max(building.num_floors, 1), 25)) / 2
+  const dx = half / mPerDegLon(at[1])
+  const dy = half / M_PER_DEG_LAT
+  const ring: LonLat[] = [[at[0] - dx, at[1] - dy], [at[0] + dx, at[1] - dy], [at[0] + dx, at[1] + dy], [at[0] - dx, at[1] + dy], [at[0] - dx, at[1] - dy]]
+  return { id: `box-${building.id}`, parts: [{ polygon: [ring], height: building.height_m ?? Math.max(building.num_floors, 1) * STOREY_M }], centre: at }
+}
+
+/**
+ * Gives every building with a saved point its shape. A point saved by placing the building on the map is a shape's
+ * centre; a typed-in one lies inside the building or just beside it. A building that matches nothing gets a box at
+ * its point. No two buildings share a shape, and a building without a point is left out.
+ */
+export function placeBuildings(buildings: Building[], shapes: BuildingShape[]): PlacedBuilding[] {
+  const taken = new Set<BuildingShape>()
+  return buildings.flatMap((building): PlacedBuilding[] => {
+    const at = pointOf(building)
+    if (!at) return []
+    const free = shapes.filter((shape) => !taken.has(shape))
+    const nearest = free.reduce<BuildingShape | undefined>((best, shape) => (!best || metresBetween(shape.centre, at) < metresBetween(best.centre, at) ? shape : best), undefined)
+    const gap = nearest ? metresBetween(nearest.centre, at) : Infinity
+    const shape = (gap < 1 ? nearest : undefined) ?? free.find((candidate) => candidate.parts.some((part) => inside(at, part.polygon[0]))) ?? (gap < SNAP_M ? nearest : undefined)
+    if (!shape) return [{ building, shape: boxOf(building, at), boxed: true }]
+    taken.add(shape)
+    return [{ building, shape, boxed: false }]
+  })
+}

@@ -33,10 +33,10 @@ interface SmartAlgorithmSelectorProps {
 
 const ALGORITHM_DESCRIPTIONS: Record<string, string> = {
   milp: 'MILP (Optimal)',
-  sac: 'SAC (Deep RL)',
-  ppo: 'PPO (Deep RL)',
-  rule_based: 'Greedy Rule-based',
-  qmix: 'QMIX (Multi-Agent)',
+  sac: 'SAC (deep RL)',
+  ppo: 'PPO (deep RL)',
+  rule_based: 'Greedy rule-based',
+  qmix: 'QMIX (multi-agent)',
 }
 
 /** No per-algorithm color overrides; the Badge variant provides the tint. */
@@ -73,7 +73,7 @@ export function SmartAlgorithmSelector({
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-sm">
           <Lightbulb className="h-4 w-4 text-(--warning-solid)" aria-hidden="true" />
-          Algorithm Recommendation
+          Algorithm recommendation
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -85,7 +85,7 @@ export function SmartAlgorithmSelector({
             loading={loading}
           >
             {!loading && <Zap className="h-4 w-4" data-icon="inline-start" aria-hidden="true" />}
-            {loading ? 'Analyzing…' : 'Get Smart Recommendation'}
+            {loading ? 'Analyzing…' : 'Get smart recommendation'}
           </Button>
         )}
 
@@ -132,7 +132,7 @@ export function SmartAlgorithmSelector({
                 onClick={() => onSelect(recommendation.algorithm)}
                 className="flex-1"
               >
-                Use Recommended
+                Use recommended
               </Button>
               <Select
                 value={selectedAlgorithm || ''}

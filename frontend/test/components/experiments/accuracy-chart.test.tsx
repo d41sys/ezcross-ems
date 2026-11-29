@@ -21,7 +21,7 @@ describe('AccuracyChart', () => {
   it('renders with default props', () => {
     render(<AccuracyChart experimentId={1} />)
 
-    expect(screen.getByText('Forecast Accuracy Over Time')).toBeTruthy()
+    expect(screen.getByText('Forecast accuracy over time')).toBeTruthy()
     expect(screen.getByText(/Daily SMAPE and MAE for the last 30 days/)).toBeTruthy()
   })
 

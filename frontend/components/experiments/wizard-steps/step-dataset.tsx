@@ -219,7 +219,7 @@ export const StepDataset = memo(function StepDataset({
       {/* Forecasting Type Selection - Load or Pricing */}
       {isForecasting && (
         <CardSection
-          title="Forecasting Type"
+          title="Forecasting type"
           subtitle="Choose what you want to forecast."
         >
           <div className="flex flex-col gap-2">
@@ -233,7 +233,7 @@ export const StepDataset = memo(function StepDataset({
                 <Database className="size-5 shrink-0 mt-0.5 text-(--text-muted)" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
                   <Text weight="medium" size="sm" className="text-(--text-default)">
-                    Load Forecasting
+                    Load forecasting
                   </Text>
                   <Text size="sm" tone="soft" className="mt-0.5">
                     Forecast building energy demand and consumption patterns
@@ -251,7 +251,7 @@ export const StepDataset = memo(function StepDataset({
                 <Database className="size-5 shrink-0 mt-0.5 text-(--text-muted)" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
                   <Text weight="medium" size="sm" className="text-(--text-default)">
-                    Pricing Forecasting
+                    Pricing forecasting
                   </Text>
                   <Text size="sm" tone="soft" className="mt-0.5">
                     Forecast electricity tariffs and market prices
@@ -266,7 +266,7 @@ export const StepDataset = memo(function StepDataset({
       {/* Historical Dataset */}
       <Collapse open={!isForecasting || categoryFilter !== 'all'} className="-mt-4" innerClassName="pt-4">
         <CardSection
-          title="Historical Dataset"
+          title="Historical dataset"
           subtitle="Select the time-series CSV to use."
         >
           <div className="flex flex-col gap-2">
@@ -313,7 +313,7 @@ export const StepDataset = memo(function StepDataset({
         innerClassName="flex flex-col gap-4 pt-4"
       >
           <CardSection
-            title="Forecast Target"
+            title="Forecast target"
             subtitle="Configure which column the model predicts."
           >
             {columns.length > 0 ? (
@@ -529,7 +529,7 @@ export const StepDataset = memo(function StepDataset({
           )}
 
           <CardSection
-            title="Forecast Horizon"
+            title="Forecast horizon"
             subtitle="Pick a duration; the engine receives the matching step count for the dataset cadence."
           >
             <div className="flex flex-col gap-2" role="radiogroup" aria-label="Forecast horizon">
@@ -562,7 +562,7 @@ export const StepDataset = memo(function StepDataset({
           </CardSection>
 
           <CardSection
-            title="Validation Period"
+            title="Validation period"
             subtitle="Last N days of the dataset reserved for validation. The model trains on all preceding data."
           >
             <div className="flex flex-col gap-2">

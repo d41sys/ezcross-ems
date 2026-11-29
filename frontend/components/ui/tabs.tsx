@@ -91,11 +91,12 @@ const TabsList = React.forwardRef<
       )}
       {...props}
     >
-      {/* Hover surface glides between triggers; horizontal tabs keep it clear of the underline. */}
+      {/* Hover surface glides between triggers; horizontal tabs keep it clear of the underline. The vertical rail uses the
+          translucent Hover Wash, so it shows on white and on a tinted block alike. */}
       <SlidingHighlight
         items="[data-slot=tabs-trigger]:not([disabled])"
         inset={vertical ? undefined : { top: 4, bottom: 6 }}
-        className={vertical ? 'rounded-md bg-(--surface-100)' : 'rounded-xs bg-(--surface-200)'}
+        className={vertical ? 'rounded-md bg-(--surface-hover)' : 'rounded-xs bg-(--surface-200)'}
       />
       {children}
     </TabsPrimitive.List>
@@ -122,7 +123,10 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
           'group/tab relative isolate inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-(--text-muted) transition-colors duration-150 hover:text-(--text-default) data-[state=active]:text-(--text-default)',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
           vertical
-            ? cn('w-full justify-start rounded-md text-left', size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-sm')
+            ? cn(
+                'w-full justify-start rounded-md text-left data-[state=active]:font-semibold data-[state=active]:text-(--accent-text)',
+                size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-sm'
+              )
             : cn('-mb-px justify-center', size === 'sm' ? 'px-2.5 pb-2.5 pt-2 text-xs' : 'px-3 pb-3 pt-2.5 text-sm'),
           className
         )}
@@ -136,8 +140,8 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
             aria-hidden="true"
             className={
               vertical
-                ? // Vertical rail: the active surface itself glides between rows.
-                  'pointer-events-none absolute inset-0 -z-10 rounded-md bg-(--surface-200)'
+                ? // Vertical rail: the active surface itself glides between rows, in the Selected Wash (DESIGN.md: rows).
+                  'pointer-events-none absolute inset-0 -z-10 rounded-md bg-(--interactive-selected-bg)'
                 : 'pointer-events-none absolute inset-x-2.5 bottom-0 h-0.5 rounded-full bg-(--interactive-primary-bg)'
             }
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}

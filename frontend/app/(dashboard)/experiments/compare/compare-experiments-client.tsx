@@ -13,7 +13,7 @@ import { getExperiment, type Experiment } from '@/lib/api/experiments'
 const METRIC_LABELS: Record<string, string> = {
   mae: 'MAE', rmse: 'RMSE', mape: 'MAPE %', r2: 'R²',
   pinball: 'Pinball', crps: 'CRPS', coverage: 'Coverage %',
-  cost_saving: 'Cost Saving', peak_reduction: 'Peak Red. %',
+  cost_saving: 'Cost saving', peak_reduction: 'Peak red. %',
   self_suff: 'Self-suff. %', self_consumption: 'Self-cons. %',
 }
 
@@ -235,7 +235,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
                 <div className="flex items-start gap-3">
                   <div className="flex-1">
                     <Text size="sm" weight="medium">
-                      Comparison Insights
+                      Comparison insights
                     </Text>
                     <Text size="sm" className="mt-1">
                       Comparing <Text as="span" mono>{experiments.length}</Text> experiments across <Text as="span" mono>{metricKeys.length}</Text> metrics.
@@ -266,7 +266,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
             >
               <CardTitle className="flex items-center gap-2">
                 <GitCompare className="size-5 text-(--text-muted)" aria-hidden="true" />
-                Metrics Comparison
+                Metrics comparison
               </CardTitle>
               <CardDescription>
                 Bold = best value for that metric. Lower-is-better: MAE, RMSE, MAPE, Pinball, CRPS. Higher-is-better: R², Coverage, Self-sufficiency.

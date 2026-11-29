@@ -49,7 +49,7 @@ export function CanvasContextMenu({
       {onCreateLec && (
         <DropdownMenuItem onSelect={onCreateLec}>
           <Users size={13} className="opacity-60" />
-          <Text as="span" size="sm">Create Energy Community</Text>
+          <Text as="span" size="sm">Create energy community</Text>
         </DropdownMenuItem>
       )}
 

@@ -20,11 +20,11 @@ interface FloatingCanvasToolbarProps {
   style?: React.CSSProperties
 }
 
-// Dock styling: segmented groups inside a floating bar (shadow, no border).
+// Dock styling: segmented groups inside a floating bar (hairline ring, no shadow).
 const EASE_OUT = 'cubic-bezier(0.32,0.72,0,1)'
 
 const TOOL_BUTTON_CLASS =
-  'flex size-8 items-center justify-center rounded-sm text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)'
+  'flex size-7 items-center justify-center rounded-sm text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)'
 
 export function FloatingCanvasToolbar({
   onUndo,
@@ -39,7 +39,7 @@ export function FloatingCanvasToolbar({
     <TooltipProvider delayDuration={200}>
       <div
         className={cn(
-          'flex items-center gap-1.5 rounded-lg bg-(--surface-bg) p-1.5 shadow-float',
+          'flex items-center gap-1.5 rounded-lg bg-(--surface-bg) p-1 shadow-float',
           className,
         )}
         style={style}
@@ -106,7 +106,7 @@ export function FloatingCanvasToolbar({
                 <LayoutGrid size={16} aria-hidden />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Organize — tidy auto-layout</TooltipContent>
+            <TooltipContent>Organize: tidy auto-layout</TooltipContent>
           </Tooltip>
         )}
       </div>

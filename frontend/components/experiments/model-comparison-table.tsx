@@ -86,7 +86,7 @@ export default function ModelComparisonTable({ token }: ModelComparisonTableProp
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Comparison Summary</CardTitle>
+          <CardTitle>Comparison summary</CardTitle>
           <CardDescription>
             Dataset: {data.dataset} · Processing time: <Text as="span" mono>{data.comparison_time_ms.toFixed(1)}ms</Text>
           </CardDescription>
@@ -106,7 +106,7 @@ export default function ModelComparisonTable({ token }: ModelComparisonTableProp
       {/* Comparison Table */}
       <Card>
         <CardHeader>
-          <CardTitle>Model Performance Metrics</CardTitle>
+          <CardTitle>Model performance metrics</CardTitle>
           <CardDescription>
             Lower SMAPE, MAE, and RMSE are better. Higher R² is better.
           </CardDescription>

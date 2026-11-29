@@ -136,7 +136,7 @@ export function SimulationsTable({
   const newAction = onNewSimulation ? (
     <Button size="sm" onClick={onNewSimulation}>
       <Plus data-icon="inline-start" aria-hidden="true" />
-      New Simulation
+      New simulation
     </Button>
   ) : undefined
 

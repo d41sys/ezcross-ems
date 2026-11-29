@@ -5,7 +5,6 @@ import { expect, fireEvent, fn, screen, userEvent, within } from 'storybook/test
 import { Text } from '@/components/ui'
 import { AlignmentGuides } from './alignment-guides'
 import { CanvasContextMenu } from './canvas-context-menu'
-import { DragPalette } from './drag-palette'
 import { EdgeContextMenu } from './edge-context-menu'
 import { EditorDock } from './editor-dock'
 import { EnergySystemFlow } from './energy-system-flow'
@@ -334,14 +333,9 @@ export const Overview: Story = {
         <State label="Multi-selection" className="flex h-24 items-center justify-center">
           <MultiSelectToolbar count={3} onAction={fn()} />
         </State>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <State label="Component palette (collapsed)" className="h-40">
-            <DragPalette />
-          </State>
-          <State label="Editor dock (collapsed)" className="h-40">
-            <EditorDock {...dockHandlers} lecs={LEC_ITEMS} activeLecId={null} hoveredLecId={null} templates={TEMPLATES} selectedCount={0} />
-          </State>
-        </div>
+        <State label="Tools strip (diagram view, no panel open)" className="relative h-64">
+          <EditorDock {...dockHandlers} lecs={LEC_ITEMS} activeLecId={null} hoveredLecId={null} templates={TEMPLATES} selectedCount={0} components />
+        </State>
       </Section>
 
       <CanvasDocksSection />
@@ -426,11 +420,11 @@ function Frame({ children }: { children: ReactNode }) {
   )
 }
 
-/** Former DragPalette/Open. */
+/** Former DragPalette/Open: the components are a panel of the tools strip. */
 export const PaletteOpen: Story = {
   render: () => (
     <Frame>
-      <DragPalette />
+      <EditorDock {...dockHandlers} lecs={LEC_ITEMS} activeLecId={null} hoveredLecId={null} templates={TEMPLATES} selectedCount={0} components />
     </Frame>
   ),
   play: async ({ canvasElement }) => {

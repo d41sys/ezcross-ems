@@ -16,8 +16,8 @@ describe('SmartAlgorithmSelector', () => {
       <SmartAlgorithmSelector simulationId={1} onSelect={vi.fn()} />
     )
 
-    expect(screen.getByText('Algorithm Recommendation')).toBeInTheDocument()
-    expect(screen.getByText('Get Smart Recommendation')).toBeInTheDocument()
+    expect(screen.getByText('Algorithm recommendation')).toBeInTheDocument()
+    expect(screen.getByText('Get smart recommendation')).toBeInTheDocument()
   })
 
   it('shows loading state while fetching', async () => {
@@ -34,7 +34,7 @@ describe('SmartAlgorithmSelector', () => {
       <SmartAlgorithmSelector simulationId={1} onSelect={vi.fn()} />
     )
 
-    fireEvent.click(screen.getByText('Get Smart Recommendation'))
+    fireEvent.click(screen.getByText('Get smart recommendation'))
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /analyzing/i })).toBeInTheDocument()
@@ -55,7 +55,7 @@ describe('SmartAlgorithmSelector', () => {
       <SmartAlgorithmSelector simulationId={42} onSelect={vi.fn()} />
     )
 
-    fireEvent.click(screen.getByText('Get Smart Recommendation'))
+    fireEvent.click(screen.getByText('Get smart recommendation'))
 
     await waitFor(() => {
       expect(screen.getByText('MILP (Optimal)')).toBeInTheDocument()
@@ -77,10 +77,10 @@ describe('SmartAlgorithmSelector', () => {
       <SmartAlgorithmSelector simulationId={1} onSelect={vi.fn()} />
     )
 
-    fireEvent.click(screen.getByText('Get Smart Recommendation'))
+    fireEvent.click(screen.getByText('Get smart recommendation'))
 
     await waitFor(() => {
-      expect(screen.getByText('SAC (Deep RL)')).toBeInTheDocument()
+      expect(screen.getByText('SAC (deep RL)')).toBeInTheDocument()
     })
 
     fireEvent.click(screen.getByText('Show rationale'))
@@ -88,7 +88,7 @@ describe('SmartAlgorithmSelector', () => {
     expect(screen.getByText('Fast inference for single battery.')).toBeInTheDocument()
   })
 
-  it('calls onSelect when "Use Recommended" is clicked', async () => {
+  it('calls onSelect when "Use recommended" is clicked', async () => {
     const onSelect = vi.fn()
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -103,13 +103,13 @@ describe('SmartAlgorithmSelector', () => {
       <SmartAlgorithmSelector simulationId={1} onSelect={onSelect} />
     )
 
-    fireEvent.click(screen.getByText('Get Smart Recommendation'))
+    fireEvent.click(screen.getByText('Get smart recommendation'))
 
     await waitFor(() => {
-      expect(screen.getByText('Use Recommended')).toBeInTheDocument()
+      expect(screen.getByText('Use recommended')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByText('Use Recommended'))
+    fireEvent.click(screen.getByText('Use recommended'))
     expect(onSelect).toHaveBeenCalledWith('sac')
   })
 
@@ -127,7 +127,7 @@ describe('SmartAlgorithmSelector', () => {
       <SmartAlgorithmSelector simulationId={99} onSelect={vi.fn()} />
     )
 
-    fireEvent.click(screen.getByText('Get Smart Recommendation'))
+    fireEvent.click(screen.getByText('Get smart recommendation'))
 
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith(
@@ -143,11 +143,11 @@ describe('SmartAlgorithmSelector', () => {
       <SmartAlgorithmSelector simulationId={1} onSelect={vi.fn()} />
     )
 
-    fireEvent.click(screen.getByText('Get Smart Recommendation'))
+    fireEvent.click(screen.getByText('Get smart recommendation'))
 
     await waitFor(() => {
       // Should return to initial state, not crash
-      expect(screen.getByText('Get Smart Recommendation')).toBeInTheDocument()
+      expect(screen.getByText('Get smart recommendation')).toBeInTheDocument()
     })
   })
 })

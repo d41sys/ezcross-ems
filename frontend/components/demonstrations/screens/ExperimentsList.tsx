@@ -160,7 +160,7 @@ export function ExperimentsList({ token }: { token: string }) {
                         />
                       </TableHead>
                       <TableHead>Run</TableHead>
-                      <TableHead>Environment & Engine</TableHead>
+                      <TableHead>Environment & engine</TableHead>
                       <TableHead>Headline KPI</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead className="text-right">Actions</TableHead>

@@ -217,6 +217,18 @@
   letter-spacing: -0.01em;
 }
 
+/* The room the left panel takes (set on the environment pane). Registered as a length so it can
+   ease: the panel's width and every offset that reads it then move as one. */
+@property --side-w {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent-background-medium) 32%, transparent);
+}
+
 @layer base {
   :root {
     color-scheme: light;
@@ -231,10 +243,10 @@
     --text-secondary: #6b7280;
     --text-muted:     #9ca3af;
 
-    /* One elevation for the whole app, deliberately faint: floating surfaces
-       are separated by their hairline border, the shadow only lifts them a
-       hair. sm/md/lg are aliases so every caller gets the same shadow. */
-    --app-shadow-float: 0 1px 2px rgba(17, 24, 20, 0.04), 0 2px 8px rgba(17, 24, 20, 0.04);
+    /* One elevation for the whole app and it is not a shadow: a floating
+       surface is edged by a 1px hairline ring. sm/md/lg are aliases so every
+       caller gets the same edge. Surfaces with their own border skip it. */
+    --app-shadow-float: 0 0 0 1px var(--border-default);
     --app-shadow-warm-sm: var(--app-shadow-float);
     --app-shadow-warm-md: var(--app-shadow-float);
     --app-shadow-warm-lg: var(--app-shadow-float);
@@ -318,7 +330,8 @@
     --success-solid: #10b981;
     --success-surface: color-mix(in srgb, #10b981 12%, var(--surface-default));
     --success-border: color-mix(in srgb, #10b981 26%, transparent);
-    --success-foreground: color-mix(in srgb, #10b981 82%, var(--text-default));
+    /* 62%, not 82%: 4.63:1 on the success surface (was 3.12:1). */
+    --success-foreground: color-mix(in srgb, #10b981 62%, var(--text-default));
     --success-text: var(--success-foreground);
     --error-text: var(--danger-foreground);
     --status-blue: #3b82f6;
@@ -338,7 +351,8 @@
     --warning-solid: #f59e0b;
     --warning-surface: color-mix(in srgb, #f59e0b 14%, var(--surface-default));
     --warning-border: color-mix(in srgb, #f59e0b 28%, transparent);
-    --warning-foreground: color-mix(in srgb, #f59e0b 78%, var(--text-default));
+    /* 56%, not 78%: 4.66:1 on the warning surface (was 2.91:1). */
+    --warning-foreground: color-mix(in srgb, #f59e0b 56%, var(--text-default));
     --info-solid: #0ea5e9;
 
     /* ── Node icon colours — single source of truth for canvas, panel, palette ── */
@@ -382,7 +396,8 @@
     --market-be:       #8b5cf6;
     --info-surface: color-mix(in srgb, #0ea5e9 12%, var(--surface-default));
     --info-border: color-mix(in srgb, #0ea5e9 24%, transparent);
-    --info-foreground: color-mix(in srgb, #0ea5e9 82%, var(--text-default));
+    /* 66%, not 82%: 4.54:1 on the info surface (was 3.36:1). */
+    --info-foreground: color-mix(in srgb, #0ea5e9 66%, var(--text-default));
     --danger-solid: #dc2626;
     --danger-border: color-mix(in srgb, #ef4444 42%, transparent);
     --danger-surface: color-mix(in srgb, #ef4444 8%, var(--surface-default));
@@ -434,7 +449,7 @@
     --text-secondary: var(--graphite-300);
     --text-muted:     var(--graphite-400);
 
-    --app-shadow-float: 0 1px 2px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.18);
+    --app-shadow-float: 0 0 0 1px var(--border-default);
     --app-shadow-warm-sm: var(--app-shadow-float);
     --app-shadow-warm-md: var(--app-shadow-float);
     --app-shadow-warm-lg: var(--app-shadow-float);

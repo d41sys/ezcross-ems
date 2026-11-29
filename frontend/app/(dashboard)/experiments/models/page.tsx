@@ -5,7 +5,7 @@ import { PageHeader } from '@/components/ui'
 import { ModelsClient } from './models-client'
 
 export const metadata: Metadata = {
-  title: 'Model Comparison | DigiRES',
+  title: 'Model comparison | DigiRES',
   description:
     'Compare forecasting model performance, review accuracy metrics, and identify the best model.',
 }
@@ -16,7 +16,7 @@ export default function ModelsPage() {
       <PageHeader
         eyebrow="Analytics"
         icon={<FlaskConical aria-hidden="true" />}
-        title="Model Comparison"
+        title="Model comparison"
         description="Compare forecasting model performance across all available models. Review metrics, accuracy trends, and identify the best model for your use case."
         back={{ href: '/experiments', label: 'Experiments' }}
       />

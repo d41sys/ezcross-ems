@@ -272,7 +272,7 @@ function DatePicker({
         data-slot="date-picker-inline"
         className={cn(
           "inline-block p-3",
-          !inPopover && "rounded-lg border border-(--border-subtle) bg-(--surface-bg) shadow-float",
+          !inPopover && "rounded-lg border border-(--border-subtle) bg-(--surface-bg)",
           className
         )}
       >
@@ -300,7 +300,7 @@ function DatePicker({
           disabled={disabled}
           data-slot="date-picker-trigger"
           className={cn(
-            "flex h-10 w-full items-center justify-between rounded-md border border-(--border-default) bg-(--surface-bg) px-3 py-2 text-sm font-normal text-(--text-default) text-left transition-[border-color,box-shadow] active:scale-100",
+            "flex h-7 w-full items-center justify-between rounded-md border border-(--border-default) bg-(--surface-bg) px-2.5 text-sm font-normal text-(--text-default) text-left transition-[border-color,box-shadow] active:scale-100",
             "focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20",
             "disabled:cursor-not-allowed disabled:opacity-50",
             className
@@ -378,7 +378,7 @@ function DateRangePicker({
           id={id}
           data-slot="date-range-picker-trigger"
           className={cn(
-            "flex h-10 w-full items-center justify-between rounded-md border border-(--border-default) bg-(--surface-bg) px-3 py-2 text-sm font-normal text-(--text-default) text-left transition-[border-color,box-shadow] active:scale-100",
+            "flex h-7 w-full items-center justify-between rounded-md border border-(--border-default) bg-(--surface-bg) px-2.5 text-sm font-normal text-(--text-default) text-left transition-[border-color,box-shadow] active:scale-100",
             "focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20",
             "disabled:cursor-not-allowed disabled:opacity-50",
             className
@@ -521,7 +521,7 @@ function TimePicker({
           aria-invalid={ariaInvalid}
           data-slot="time-picker-trigger"
           className={cn(
-            "flex h-10 w-full items-center justify-between gap-2 rounded-md border border-(--border-default) bg-(--surface-bg) px-3 py-2 text-sm font-normal text-(--text-default) text-left transition-[border-color,box-shadow] active:scale-100",
+            "flex h-7 w-full items-center justify-between gap-2 rounded-md border border-(--border-default) bg-(--surface-bg) px-2.5 text-sm font-normal text-(--text-default) text-left transition-[border-color,box-shadow] active:scale-100",
             "focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20",
             "aria-invalid:border-(--danger-solid) disabled:cursor-not-allowed disabled:opacity-50",
             className

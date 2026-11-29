@@ -28,7 +28,7 @@ const data = [
 describe('ForecastChart', () => {
   it('plots actual and forecast on the shared energy time-series chart', () => {
     render(<ForecastChart data={data} allData={data} />)
-    expect(screen.getByText('Forecast vs Actual')).toBeInTheDocument()
+    expect(screen.getByText('Forecast vs actual')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Toggle Actual visibility' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Toggle Forecasted visibility' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Toggle P10 visibility' })).toBeNull()
@@ -83,7 +83,7 @@ describe('OptimizationResultsChart', () => {
   it('renders a comparison chart for optimisation algorithms with built-in card header', () => {
     render(<OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={['cost_saving', 'peak_reduction']} />)
 
-    expect(screen.getByText('Optimisation KPI Comparison')).toBeTruthy()
+    expect(screen.getByText('Optimisation KPI comparison')).toBeTruthy()
     expect(screen.getByTestId('echarts')).toBeTruthy()
   })
 
@@ -92,7 +92,7 @@ describe('OptimizationResultsChart', () => {
 
     const option = JSON.parse(screen.getByTestId('echarts').getAttribute('data-option') ?? '{}')
     expect(option.xAxis.data).toEqual(['rule_based', 'milp', 'mpc'])
-    expect(option.series.map((s: { name: string }) => s.name)).toEqual(['Cost Saving', 'Peak Reduction'])
+    expect(option.series.map((s: { name: string }) => s.name)).toEqual(['Cost saving', 'Peak reduction'])
     expect(option.series[0].data).toEqual([1200, 1560, null])
     expect(option.series[1].data).toEqual([8.5, 11.2, null])
   })
@@ -112,12 +112,12 @@ describe('OptimizationDispatchChart', () => {
 
   it('renders the engine dispatch result chart with net grid and battery lines', () => {
     render(<OptimizationDispatchChart data={dispatchData} />)
-    expect(screen.getByText('Engine Dispatch Result')).toBeTruthy()
+    expect(screen.getByText('Engine dispatch result')).toBeTruthy()
     expect(screen.getByTestId('echarts')).toBeTruthy()
 
     const option = JSON.parse(screen.getByTestId('echarts').getAttribute('data-option') ?? '{}')
     const names = option.series.map((s: { name: string }) => s.name)
-    expect(names).toEqual(['PV Generation', 'Base Load', 'Grid', 'Battery', 'SoE'])
+    expect(names).toEqual(['PV generation', 'Base load', 'Grid', 'Battery', 'SoE'])
     // Battery is one net line: + charging, − discharging (hour 1 discharges 1.5 kW).
     const battery = option.series.find((s: { name: string }) => s.name === 'Battery')
     expect(battery.data.some(([, y]: [number, number | null]) => y === -1.5)).toBe(true)
@@ -146,13 +146,13 @@ describe('AggregatorSubstationChart', () => {
 
   it('renders the aggregator substation chart card and series', () => {
     render(<AggregatorSubstationChart data={aggData} />)
-    expect(screen.getByText('Aggregator Substation & Market Dispatch')).toBeTruthy()
-    expect(screen.getByText('Aggregator Level')).toBeTruthy()
+    expect(screen.getByText('Aggregator substation & market dispatch')).toBeTruthy()
+    expect(screen.getByText('Aggregator level')).toBeTruthy()
     expect(screen.getByTestId('echarts')).toBeTruthy()
 
     const option = JSON.parse(screen.getByTestId('echarts').getAttribute('data-option') ?? '{}')
     const names = option.series.map((s: { name: string }) => s.name)
-    expect(names).toEqual(['Substation', 'Wholesale Price', 'Retail Tariff (Imp)', 'Retail Tariff (Exp)'])
+    expect(names).toEqual(['Substation', 'Wholesale price', 'Retail tariff (imp)', 'Retail tariff (exp)'])
     // One net substation line, taken from netLoad (hour 1: 8 import − 2 export = 6).
     const substation = option.series.find((s: { name: string }) => s.name === 'Substation')
     expect(substation.data.some(([, y]: [number, number | null]) => y === 6)).toBe(true)
@@ -182,7 +182,7 @@ describe('BuildingDispatchChart', () => {
 
     const option = JSON.parse(screen.getByTestId('echarts').getAttribute('data-option') ?? '{}')
     const names = option.series.map((s: { name: string }) => s.name)
-    expect(names).toEqual(['PV Generation', 'Base Load', 'Grid', 'Battery', 'SoC', 'SoE'])
+    expect(names).toEqual(['PV generation', 'Base load', 'Grid', 'Battery', 'SoC', 'SoE'])
 
     for (const name of names) {
       expect(screen.getByRole('button', { name: `Toggle ${name} visibility` })).toBeTruthy()

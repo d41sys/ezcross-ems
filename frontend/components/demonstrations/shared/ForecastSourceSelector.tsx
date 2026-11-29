@@ -51,10 +51,10 @@ const NOTICE_ICON = {
 } as const
 
 const ROLE_LABELS: Record<ForecastType, string> = {
-  electric_demand: 'Electric Demand Forecast',
-  pv_generation: 'PV Generation Forecast',
-  market_price: 'Market Price Forecast',
-  heat_demand: 'Heat Demand Forecast',
+  electric_demand: 'Electric demand forecast',
+  pv_generation: 'PV generation forecast',
+  market_price: 'Market price forecast',
+  heat_demand: 'Heat demand forecast',
 }
 
 export function ForecastSourceSelector({
@@ -160,7 +160,7 @@ export function ForecastSourceSelector({
             <Button asChild size="sm" variant="outline">
               <Link href="/forecasting/new" animation="none">
                 <TrendingUp aria-hidden className="size-3.5" />
-                Configure in Forecasting Workbench
+                Configure in forecasting workbench
               </Link>
             </Button>
           }
@@ -171,7 +171,7 @@ export function ForecastSourceSelector({
             value={selectedId ? String(selectedId) : ''}
             onValueChange={(val) => onSelect(val ? Number(val) : undefined)}
           >
-            <SelectTrigger id={`forecast-source-${role}`} className="h-9">
+            <SelectTrigger id={`forecast-source-${role}`}>
               <SelectValue placeholder={`Select ${ROLE_LABELS[role]} source...`} />
             </SelectTrigger>
             <SelectContent>

@@ -39,11 +39,11 @@ interface P2PTransactionGraphProps {
 
 // Color coding legend entries (DS status tokens)
 const LEGEND_ENTRIES = [
-  { color: "var(--success-solid)", label: "Strong Exporter" },
-  { color: "var(--status-green)", label: "Weak Exporter" },
+  { color: "var(--success-solid)", label: "Strong exporter" },
+  { color: "var(--status-green)", label: "Weak exporter" },
   { color: "var(--status-gray)", label: "Balanced" },
-  { color: "var(--warning-solid)", label: "Weak Importer" },
-  { color: "var(--danger-solid)", label: "Strong Importer" },
+  { color: "var(--warning-solid)", label: "Weak importer" },
+  { color: "var(--danger-solid)", label: "Strong importer" },
 ] as const;
 
 // Color coding based on net position
@@ -161,7 +161,7 @@ export function P2PTransactionGraph({
 
   return (
     <ChartCard
-      title="P2P Energy Transactions"
+      title="P2P energy transactions"
       description={`${lecs.length} communities · ${transactions.length} trades`}
       legend={LEGEND_ENTRIES.map((entry) => ({ label: entry.label, color: entry.color, shape: 'dot' as const }))}
       height={500}
@@ -169,7 +169,7 @@ export function P2PTransactionGraph({
       <div
         className="h-full w-full"
         role="group"
-        aria-label={`Peer-to-peer energy trading graph showing ${lecs.length} Local Energy Communities and ${transactions.length} transactions. ${lecs.map((l) => `${l.name}: net ${l.net_position_kw > 0 ? 'exporter' : 'importer'}`).join('; ')}.`}
+        aria-label={`Peer-to-peer energy trading graph showing ${lecs.length} local energy communities and ${transactions.length} transactions. ${lecs.map((l) => `${l.name}: net ${l.net_position_kw > 0 ? 'exporter' : 'importer'}`).join('; ')}.`}
       >
         <ReactFlow
           nodes={nodes}

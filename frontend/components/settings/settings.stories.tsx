@@ -105,13 +105,13 @@ export const SectionNav: Story = {
     if (tab && tab.checkVisibility()) {
       await userEvent.click(tab)
       await waitFor(() => expect(tab).toHaveAttribute('aria-selected', 'true'))
-      await expect(await canvas.findByLabelText('Current Password')).toBeVisible()
+      await expect(await canvas.findByLabelText('Current password')).toBeVisible()
     } else {
       const select = canvas.getByRole('combobox', { name: /settings section/i })
       await userEvent.click(select)
       await userEvent.click(await within(canvasElement.ownerDocument.body).findByRole('option', { name: 'Security' }))
       await waitFor(() => expect(select).toHaveTextContent('Security'))
-      await expect(await canvas.findByLabelText('Current Password')).toBeVisible()
+      await expect(await canvas.findByLabelText('Current password')).toBeVisible()
     }
   },
 }
@@ -121,9 +121,9 @@ export const PasswordMismatch: Story = {
   render: () => <SettingsPage defaultTab="security" />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await userEvent.type(canvas.getByLabelText('Current Password'), 'demo1234')
-    await userEvent.type(canvas.getByLabelText('New Password'), 'flexibility-2030')
-    await userEvent.type(canvas.getByLabelText('Confirm New Password'), 'flexibility-2031')
+    await userEvent.type(canvas.getByLabelText('Current password'), 'demo1234')
+    await userEvent.type(canvas.getByLabelText('New password'), 'flexibility-2030')
+    await userEvent.type(canvas.getByLabelText('Confirm new password'), 'flexibility-2031')
     await userEvent.click(canvas.getByRole('button', { name: /change password/i }))
     await expect(await canvas.findByText('Passwords do not match')).toBeVisible()
   },
@@ -149,7 +149,7 @@ export const WorkspaceInvitesError: Story = {
     },
   },
   play: async ({ canvasElement }) => {
-    const invites = within(await within(canvasElement).findByRole('region', { name: 'Pending Invites' }))
+    const invites = within(await within(canvasElement).findByRole('region', { name: 'Pending invites' }))
     await expect(await invites.findByRole('alert')).toBeInTheDocument()
   },
 }

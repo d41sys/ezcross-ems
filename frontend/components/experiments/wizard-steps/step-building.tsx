@@ -82,7 +82,7 @@ function DatasetProfileSelect({
           value={assignedProfile ?? '__auto__'}
           onValueChange={(profile) => onAssignProfile(profile === '__auto__' ? null : profile)}
         >
-          <SelectTrigger className="h-9 w-full text-sm">
+          <SelectTrigger className="w-full text-sm">
             <SelectValue placeholder="Auto (selection order)" />
           </SelectTrigger>
           <SelectContent>
@@ -336,7 +336,7 @@ export function StepBuilding({
       <div className="flex flex-col gap-2">
         <div className="px-1">
           <Text weight="semibold" className="text-(--text-default)">
-            Target Buildings
+            Target buildings
           </Text>
           {datasetBuildingCount !== null && datasetName ? (
             <Text size="sm" tone="soft" className="mt-0.5">

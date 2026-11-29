@@ -5,7 +5,7 @@ export default function ExperimentsModelsLoading() {
   return (
     <DashboardPageShell aria-busy="true">
       <PageHeader
-        title="Model Comparison"
+        title="Model comparison"
         description="Compare forecasting model performance across all available models. Review metrics, accuracy trends, and identify the best model for your use case."
         back={{ href: '/experiments', label: 'Experiments' }}
       />
@@ -31,7 +31,7 @@ export default function ExperimentsModelsLoading() {
         </Card>
 
         {/* AccuracyChart (ChartCard) */}
-        <ChartCard title="Forecast Accuracy Over Time" loading height={384} />
+        <ChartCard title="Forecast accuracy over time" loading height={384} />
       </div>
     </DashboardPageShell>
   )

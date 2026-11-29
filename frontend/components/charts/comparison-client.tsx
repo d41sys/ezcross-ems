@@ -20,7 +20,6 @@ import {
   Collapse,
   CardContent,
   CardDescription,
-  CardEyebrow,
   CardHeader,
   CardTitle,
   EmptyState,
@@ -218,8 +217,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
     <DashboardPageShell className="animate-fade-in">
       <PageHeader
         icon={<Layers aria-hidden="true" />}
-        eyebrow="Three-algorithm workflow"
-        title="Algorithm Comparison"
+        title="Algorithm comparison"
         description={`${environment?.name ?? 'Environment'} · Rule-based, MILP, and Rolling MPC strategies for measured building profiles`}
         stats={
           comparisons.length > 0 ? (
@@ -246,7 +244,6 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
           <CardHeader
             action={comparisonsLoading ? <Spinner size="sm" aria-label="Loading comparisons" /> : null}
           >
-            <CardEyebrow>Configuration</CardEyebrow>
             <CardTitle>Run new comparison</CardTitle>
             <CardDescription>
               Pick a building, confirm its uploaded profiles, and launch the three-algorithm run.
@@ -320,7 +317,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
                 description={canRun ? 'Demand + PV profiles ready' : 'Upload both demand and PV profiles first'}
               />
               <Button type="button" onClick={() => void handleRun()} disabled={!canRun} loading={submitting}>
-                Run Comparison
+                Run comparison
               </Button>
             </div>
 
@@ -343,8 +340,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
         <Collapse open={Boolean(selectedBuildingId)} innerClassName="flex flex-col">
           <Card as="section" className="flex-1">
             <CardHeader>
-              <CardEyebrow>Building profiles</CardEyebrow>
-              <CardTitle>Data Profiles</CardTitle>
+              <CardTitle>Data profiles</CardTitle>
               <CardDescription>Upload measured full-year hourly demand and PV CSVs for this building.</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -395,7 +391,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
               value={String(activeComparisonId ?? '')}
               onValueChange={(value) => setSelectedComparisonId(Number(value))}
             >
-              <SelectTrigger aria-label="Comparison" className="h-9 w-fit min-w-56">
+              <SelectTrigger aria-label="Comparison" className="w-fit min-w-56">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

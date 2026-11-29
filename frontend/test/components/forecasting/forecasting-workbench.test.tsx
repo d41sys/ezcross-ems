@@ -151,7 +151,7 @@ describe('Forecasting Workbench UI Suite', () => {
   describe('ForecastingOverview', () => {
     it('renders overview stats and task table with type badges', () => {
       render(<ForecastingOverview initialTasks={[sampleTask]} token="test-token" />)
-      expect(screen.getByText('Forecasting Workbench')).toBeInTheDocument()
+      expect(screen.getByText('Forecasting workbench')).toBeInTheDocument()
       expect(screen.getAllByText('District Load Model').length).toBeGreaterThanOrEqual(1)
       expect(screen.getByText('Electric demand')).toBeInTheDocument()
       expect(screen.getByText('Active schedules')).toBeInTheDocument()
@@ -162,7 +162,7 @@ describe('Forecasting Workbench UI Suite', () => {
   describe('ForecastingWorkbench', () => {
     it('renders the run rail and the five playground sections', () => {
       render(<ForecastingWorkbench initialTask={sampleTask} token="test-token" />)
-      expect(screen.getByText('Live Run Configuration')).toBeInTheDocument()
+      expect(screen.getByText('Live run configuration')).toBeInTheDocument()
       for (const title of [
         '1. Historical data',
         '2. Data profile and test range',
@@ -179,7 +179,7 @@ describe('Forecasting Workbench UI Suite', () => {
       const btn = screen.getByRole('button', { name: /detailed analysis/i })
       fireEvent.click(btn)
       await waitFor(() => {
-        expect(screen.getByText('Detailed Data Analysis')).toBeInTheDocument()
+        expect(screen.getByText('Detailed data analysis')).toBeInTheDocument()
       })
     })
 

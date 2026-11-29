@@ -1,82 +1,25 @@
 import { DashboardPageShell } from '@/components/layout'
-import {
-  PageHeader,
-  Skeleton,
-  SkeletonCard,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-  Text,
-} from '@/components/ui'
-import { cn } from '@/lib/utils'
+import { PageHeader, Skeleton, Text } from '@/components/ui'
 
 /**
- * Dashboard grid, shared by `DashboardClient` and `DashboardSkeleton` so the loading
- * state occupies the same columns and section rhythm as the loaded page.
+ * Home's layout, shared by `DashboardClient` and `DashboardSkeleton` so the loading state occupies the same frame as the
+ * loaded page: the AI bar on top, then from 1024px a 264px rail of two tinted blocks beside the result, both columns
+ * ending on one line.
  */
-export const DASHBOARD_LAYOUT = {
-  main: 'grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]',
-  column: 'flex min-w-0 flex-col gap-4',
-  section: 'flex min-w-0 flex-col gap-3',
-  sectionHeading: 'flex h-9 items-center justify-between gap-3',
-  cards: 'grid gap-4 sm:grid-cols-2 xl:grid-cols-3',
-  card: 'h-40',
+export const HOME_LAYOUT = {
+  // White page on the pane; from 1024px exactly as tall as the pane, so nothing scrolls but the rail's own lists.
+  page: 'flex min-h-full flex-col bg-(--surface-default) lg:h-full lg:min-h-[40rem]',
+  top: 'flex shrink-0 justify-center px-4 pt-4 pb-2',
+  // The rail keeps 264px at every width: at 240px a building name and the finish date did not fit.
+  frame: 'grid min-h-0 flex-1 lg:grid-cols-[264px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]',
+  // The left column holds two tinted blocks parted by 8px of white.
+  rail: 'm-2 flex min-h-0 min-w-0 flex-col gap-2',
+  // The result sits on a hairline (One Lift Rule: a surface that sits takes a hairline, no shadow).
+  main: 'm-2 flex min-h-0 min-w-0 flex-col rounded-xl border border-(--border-default) lg:ml-0',
 } as const
 
-/** Rows the dashboard's runs and schedules tables show. */
-export const DASHBOARD_LIST_ROWS = 5
 /** Subtitle of the activity page (shared with its loading state). */
 export const ACTIVITY_DESCRIPTION = 'Every change to your environments, runs, schedules and datasets, newest first.'
-/** Entries the dashboard's recent-activity table shows. */
-export const DASHBOARD_ACTIVITY_ROWS = 5
-
-function HeadingSkeleton({ action = true }: { action?: boolean }) {
-  return (
-    <div className={DASHBOARD_LAYOUT.sectionHeading} aria-hidden="true">
-      <Skeleton variant="text" className="h-4 w-32" />
-      {action ? <Skeleton variant="pill" className="h-8 w-20" /> : null}
-    </div>
-  )
-}
-
-/** A framed `Table` whose cells hold skeleton bars; `twoLine` rows mirror name + caption cells. */
-function TableSkeleton({ columns, rows, twoLine = false }: { columns: number; rows: number; twoLine?: boolean }) {
-  const end = (c: number) => (c === columns - 1 && columns > 1 ? 'ml-auto' : undefined)
-  return (
-    <Table framed aria-hidden="true">
-      <TableHeader>
-        <TableRow>
-          {Array.from({ length: columns }, (_, c) => (
-            <TableHead key={c}>
-              <Skeleton variant="text" className={cn('block h-3', c === 0 ? 'w-24' : 'w-14', end(c))} />
-            </TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {Array.from({ length: rows }, (_, r) => (
-          <TableRow key={r}>
-            {Array.from({ length: columns }, (_, c) => (
-              <TableCell key={c}>
-                {c === columns - 1 && columns > 2 ? (
-                  <Skeleton variant="pill" className={cn('block h-4.5 w-20', end(c))} />
-                ) : (
-                  <div className="flex flex-col gap-1">
-                    <Skeleton variant="text" className={cn('block h-4', c === 0 ? 'w-40' : 'w-16', end(c))} />
-                    {twoLine && c === 0 ? <Skeleton variant="text" className="block h-3 w-24" /> : null}
-                  </div>
-                )}
-              </TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-  )
-}
 
 /** Icon-timeline silhouettes: disc, title line, description line. */
 export function ActivityRowsSkeleton({ rows }: { rows: number }) {
@@ -95,61 +38,26 @@ export function ActivityRowsSkeleton({ rows }: { rows: number }) {
   )
 }
 
-/** Four placeholder metrics: `PageHeader loading` renders each as a skeleton metric card. */
-const STAT_PLACEHOLDERS = Array.from({ length: 4 }, (_, i) => ({ label: `stat-${i}`, value: null }))
-
-/** Loading state of the dashboard: the loaded page's grid filled with Skeleton presets. */
-export function DashboardSkeleton({ label = 'Loading dashboard' }: { label?: string }) {
+/** Loading state of Home: the AI bar, the rail's two blocks and the result, as silhouettes. */
+export function DashboardSkeleton({ label = 'Loading home' }: { label?: string }) {
   return (
-    <DashboardPageShell
-      role="status"
-      aria-label={label}
-      aria-busy="true"
-      header={
-        <PageHeader
-          loading
-          actions={
-            <>
-              <Skeleton variant="pill" className="h-8 w-32" />
-              <Skeleton variant="pill" className="h-8 w-36" />
-            </>
-          }
-          stats={STAT_PLACEHOLDERS}
-        />
-      }
-    >
+    <div role="status" aria-label={label} aria-busy="true" className={HOME_LAYOUT.page}>
       <Text className="sr-only">{label}</Text>
-      <div className={DASHBOARD_LAYOUT.main}>
-        <div className={DASHBOARD_LAYOUT.column}>
-          <div className={DASHBOARD_LAYOUT.section}>
-            <HeadingSkeleton action={false} />
-            <div className="flex min-h-9 items-center justify-between gap-2" aria-hidden="true">
-              <Skeleton className="h-9 w-full max-w-xs" />
-              <Skeleton className="h-9 w-52" />
-            </div>
-            <div className={DASHBOARD_LAYOUT.cards}>
-              {Array.from({ length: 3 }, (_, i) => (
-                <SkeletonCard key={i} media={false} className={cn(DASHBOARD_LAYOUT.card, 'justify-between')} />
-              ))}
-            </div>
-          </div>
-          <div className={DASHBOARD_LAYOUT.section}>
-            <HeadingSkeleton />
-            <TableSkeleton rows={DASHBOARD_LIST_ROWS} columns={4} />
-          </div>
+      <div className={HOME_LAYOUT.top} aria-hidden="true">
+        <Skeleton className="h-9 w-full max-w-2xl rounded-xl" />
+      </div>
+      <div className={HOME_LAYOUT.frame} aria-hidden="true">
+        <div className={HOME_LAYOUT.rail}>
+          <Skeleton className="h-28 rounded-xl" />
+          <Skeleton className="min-h-48 flex-1 rounded-xl" />
         </div>
-        <div className={DASHBOARD_LAYOUT.column}>
-          <div className={DASHBOARD_LAYOUT.section}>
-            <HeadingSkeleton />
-            <TableSkeleton rows={DASHBOARD_LIST_ROWS} columns={2} />
-          </div>
-          <div className={DASHBOARD_LAYOUT.section}>
-            <HeadingSkeleton />
-            <TableSkeleton rows={DASHBOARD_ACTIVITY_ROWS} columns={2} twoLine />
-          </div>
+        <div className={`${HOME_LAYOUT.main} gap-4 p-4`}>
+          <Skeleton className="h-12 w-80 max-w-full rounded-md" />
+          <Skeleton className="min-h-72 flex-1 rounded-md" />
+          <Skeleton className="h-24 rounded-md" />
         </div>
       </div>
-    </DashboardPageShell>
+    </div>
   )
 }
 

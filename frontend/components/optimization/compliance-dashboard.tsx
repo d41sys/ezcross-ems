@@ -110,12 +110,12 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
   const handleDownloadPdf = useCallback(() => {
     if (!report) return
     const sections: string[] = []
-    sections.push(`<h1>EU AI Act Compliance Report — Simulation ${simulationId}</h1>`)
+    sections.push(`<h1>EU AI Act compliance report — simulation ${simulationId}</h1>`)
     sections.push(`<p><strong>Algorithm:</strong> ${report.algorithm_summary?.algorithm_used || 'N/A'}</p>`)
     sections.push(`<p><strong>Status:</strong> ${report.algorithm_summary?.status || 'N/A'}</p>`)
 
     if (report.extracted_rules?.rules?.length) {
-      sections.push('<h2>Extracted Decision Rules</h2><ul>')
+      sections.push('<h2>Extracted decision rules</h2><ul>')
       for (const rule of report.extracted_rules.rules) {
         sections.push(
           `<li><strong>IF</strong> ${rule.if} <strong>THEN</strong> ${rule.then} (confidence: ${(rule.confidence * 100).toFixed(0)}%)</li>`
@@ -125,14 +125,14 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
     }
 
     if (report.override_history?.overrides?.length) {
-      sections.push('<h2>Override History</h2><ul>')
+      sections.push('<h2>Override history</h2><ul>')
       for (const o of report.override_history.overrides) {
         sections.push(`<li>${o.timestamp ?? ''}: ${o.reason ?? 'No reason provided'}</li>`)
       }
       sections.push('</ul>')
     }
 
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Compliance Report</title>
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Compliance report</title>
       <style>body{font-family:sans-serif;max-width:800px;margin:0 auto;padding:20px}
       h1{border-bottom:2px solid #333;padding-bottom:8px}ul{line-height:1.8}</style></head>
       <body>${sections.join('')}</body></html>`
@@ -165,14 +165,14 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-(--success-solid)" aria-hidden="true" />
-              EU AI Act Compliance Report
+              EU AI Act compliance report
             </CardTitle>
           </CardHeader>
           <CardContent>
             {complianceStatus && (
               <div className="mb-6">
                 <div className="flex items-center justify-between mb-2">
-                  <Text as="span" variant="eyebrow">Overall Compliance</Text>
+                  <Text as="span" variant="eyebrow">Overall compliance</Text>
                   <Text as="span" size="xl" weight="bold" mono tone="success">
                     {complianceStatus.percentage}%
                   </Text>
@@ -219,7 +219,7 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
             <div className="mt-5 flex gap-2">
               <Button variant="outline" size="sm" onClick={handleDownloadPdf}>
                 <Download aria-hidden="true" data-icon="inline-start" />
-                Download PDF Report
+                Download PDF report
               </Button>
               <Button variant="outline" size="sm" onClick={handleExportJson}>
                 <FileText aria-hidden="true" data-icon="inline-start" />
@@ -233,7 +233,7 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
         {checklist && (
           <Card>
             <CardHeader>
-              <CardTitle>EU AI Act Requirements</CardTitle>
+              <CardTitle>EU AI Act requirements</CardTitle>
             </CardHeader>
             <CardContent>
               <Table aria-label="EU AI Act compliance requirements checklist">
@@ -266,7 +266,7 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
         {report?.algorithm_summary && (
           <Card>
             <CardHeader>
-              <CardTitle>Algorithm Summary</CardTitle>
+              <CardTitle>Algorithm summary</CardTitle>
             </CardHeader>
             <CardContent>
               <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
@@ -274,8 +274,8 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
                   { label: 'Algorithm', value: report.algorithm_summary.algorithm_used },
                   { label: 'Type', value: report.algorithm_summary.algorithm_type },
                   { label: 'Objective', value: report.algorithm_summary.objective },
-                  { label: 'Total Cost', value: `€${report.algorithm_summary.total_cost_eur?.toFixed(2) || '—'}`, mono: true },
-                  { label: 'Solve Time', value: `${report.algorithm_summary.solve_time_s?.toFixed(2) || '—'}s`, mono: true },
+                  { label: 'Total cost', value: `€${report.algorithm_summary.total_cost_eur?.toFixed(2) || '—'}`, mono: true },
+                  { label: 'Solve time', value: `${report.algorithm_summary.solve_time_s?.toFixed(2) || '—'}s`, mono: true },
                   { label: 'Violations', value: report.algorithm_summary.violations || 0, mono: true },
                 ].map((item) => (
                   <div key={item.label} className="flex flex-col gap-1">
@@ -292,7 +292,7 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
         {report?.shap_summary?.available && (
           <Card>
             <CardHeader>
-              <CardTitle>Feature Importance (SHAP)</CardTitle>
+              <CardTitle>Feature importance (SHAP)</CardTitle>
             </CardHeader>
             <CardContent>
               {report.shap_summary.disclaimer && (
@@ -329,7 +329,7 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
           report.extracted_rules.rules.length > 0 && (
             <Card>
               <CardHeader>
-                <CardTitle>Extracted Decision Rules</CardTitle>
+                <CardTitle>Extracted decision rules</CardTitle>
               </CardHeader>
               <CardContent>
                 {report.extracted_rules.fidelity_score != null && (
@@ -365,7 +365,7 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
         {report?.override_history?.available && (
           <Card>
             <CardHeader>
-              <CardTitle>Human Override History</CardTitle>
+              <CardTitle>Human override history</CardTitle>
             </CardHeader>
             <CardContent>
               {report.override_history.total_overrides > 0 && report.override_history.overrides ? (
@@ -374,8 +374,8 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
                     <TableRow>
                       <TableHead>Timestamp</TableHead>
                       <TableHead>User</TableHead>
-                      <TableHead>Original Decision</TableHead>
-                      <TableHead>Override Action</TableHead>
+                      <TableHead>Original decision</TableHead>
+                      <TableHead>Override action</TableHead>
                       <TableHead>Reason</TableHead>
                     </TableRow>
                   </TableHeader>

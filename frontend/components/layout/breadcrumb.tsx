@@ -14,7 +14,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   projects: 'Projects',
   settings: 'Settings',
   library: 'Library',
-  models: 'Model Comparison',
+  models: 'Model comparison',
   compare: 'Compare',
   results: 'Results',
   experiments: 'Experiments',
@@ -25,10 +25,10 @@ const SEGMENT_LABELS: Record<string, string> = {
   visualization: 'Visualization',
   comparison: 'Comparison',
   simulations: 'Simulations',
-  buildings: 'Building Info',
+  buildings: 'Building info',
   workspaces: 'Workspaces',
-  files: 'Files & Data',
-  lec: 'Energy Community',
+  files: 'Files & data',
+  lec: 'Energy community',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */

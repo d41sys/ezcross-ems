@@ -72,7 +72,7 @@ function BusBar() {
   return (
     <div className="flex flex-col items-center gap-1" aria-hidden="true">
       <div className="h-16 w-0.5 bg-(--text-muted)" />
-      <div className="h-1 w-24 rounded-full bg-(--text-muted)" title="AC Bus" />
+      <div className="h-1 w-24 rounded-full bg-(--text-muted)" title="AC bus" />
       <div className="h-16 w-0.5 bg-(--text-muted)" />
     </div>
   )
@@ -195,7 +195,7 @@ export function OneLineDiagram({ assets, loadKw, gridKw, dispatchData }: Props) 
       className="w-full overflow-x-auto rounded-lg border border-(--border-default) bg-(--surface-bg) p-5"
     >
       <Text as="figcaption" variant="eyebrow" tone="muted" className="mb-4">
-        One-Line Diagram
+        One-line diagram
       </Text>
       {/* Main horizontal line: Grid → Meter → Bus → Load */}
       <div className="mx-auto flex w-fit min-w-max items-center gap-0">
@@ -208,7 +208,7 @@ export function OneLineDiagram({ assets, loadKw, gridKw, dispatchData }: Props) 
             weight="bold"
             className="flex h-12 w-12 items-center justify-center rounded-full border-2"
             style={{ borderColor: gridColor, color: gridColor, backgroundColor: tint(gridColor, 8) }}
-            title="Utility Grid"
+            title="Utility grid"
             aria-label={`Grid ${effectiveGridKw !== undefined ? (effectiveGridKw > 0 ? 'import' : 'export') + ' ' + formatPower(Math.abs(effectiveGridKw)) : ''}`}
           >
             GRID
@@ -228,8 +228,8 @@ export function OneLineDiagram({ assets, loadKw, gridKw, dispatchData }: Props) 
           mono
           tone="muted"
           className="flex h-9 w-9 items-center justify-center rounded-md border-2 border-(--border-subtle) bg-(--surface-bg)"
-          title="Smart Meter"
-          aria-label="Smart Meter"
+          title="Smart meter"
+          aria-label="Smart meter"
         >
           kWh
         </Text>
@@ -263,7 +263,7 @@ export function OneLineDiagram({ assets, loadKw, gridKw, dispatchData }: Props) 
             weight="bold"
             tone="warning"
             className="flex h-12 w-16 items-center justify-center rounded-lg border-2 border-(--warning-border) bg-(--warning-surface)"
-            title="Building Load"
+            title="Building load"
             aria-label={`Building load${loadKw !== undefined ? ' ' + formatPower(loadKw) : ''}`}
           >
             LOAD

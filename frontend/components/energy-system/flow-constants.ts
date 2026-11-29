@@ -58,12 +58,38 @@ export const FLOW_COLORS = {
 export const FIT_VIEW_OPTIONS  = { padding: 0.42 }
 export const FLOW_CANVAS_STYLE = { background: FLOW_COLORS.canvas }
 export const BACKGROUND_STYLE  = { opacity: 1 }
+
+/** Distinct token colours for energy communities: the diagram's highlights and the map's buildings. */
+export const LEC_HIGHLIGHT_COLORS = [
+  'var(--status-red)',
+  'var(--status-yellow)',
+  'var(--status-green)',
+  'var(--status-cyan)',
+  'var(--status-blue)',
+  'var(--status-magenta)',
+] as const
 // A flat control: a border and no shadow.
 export const CONTROLS_STYLE: React.CSSProperties = {
   border: '1px solid var(--border-default)',
   borderRadius: 'var(--radius-md)',
   background: FLOW_COLORS.controlsBackground,
   overflow: 'hidden',
+  boxShadow: 'none',
+  // the same corner offset as the map view's zoom stack, so it does not jump on a view switch
+  margin: 10,
+  // React Flow paints its buttons from these; without them they stay white in the dark theme.
+  '--xy-controls-button-background-color': 'var(--surface-bg)',
+  '--xy-controls-button-background-color-hover': 'var(--interactive-ghost-hover)',
+  '--xy-controls-button-color': 'var(--text-default)',
+  '--xy-controls-button-color-hover': 'var(--text-default)',
+  '--xy-controls-button-border-color': 'var(--border-subtle)',
+} as React.CSSProperties
+
+// Sentence case, the same names as the map and network views' zoom stacks.
+export const CONTROLS_LABELS = {
+  'controls.zoomIn.ariaLabel': 'Zoom in',
+  'controls.zoomOut.ariaLabel': 'Zoom out',
+  'controls.fitView.ariaLabel': 'Fit view',
 }
 
 function arrowMarker(color: string) {

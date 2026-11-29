@@ -110,11 +110,11 @@ describe('P2PTransactionGraph', () => {
     render(
       <P2PTransactionGraph lecs={mockLecs} transactions={mockTransactions} />,
     )
-    expect(screen.getByText('Strong Exporter')).toBeTruthy()
-    expect(screen.getByText('Weak Exporter')).toBeTruthy()
+    expect(screen.getByText('Strong exporter')).toBeTruthy()
+    expect(screen.getByText('Weak exporter')).toBeTruthy()
     expect(screen.getByText('Balanced')).toBeTruthy()
-    expect(screen.getByText('Weak Importer')).toBeTruthy()
-    expect(screen.getByText('Strong Importer')).toBeTruthy()
+    expect(screen.getByText('Weak importer')).toBeTruthy()
+    expect(screen.getByText('Strong importer')).toBeTruthy()
   })
 
   it('handles empty LECs and transactions', () => {

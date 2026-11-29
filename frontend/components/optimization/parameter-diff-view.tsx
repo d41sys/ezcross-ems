@@ -41,7 +41,7 @@ function formatValue(value: number | string, unit?: string): string {
 export function ParameterDiffView({
   parameters,
   algorithms,
-  title = 'Parameter Comparison',
+  title = 'Parameter comparison',
 }: ParameterDiffViewProps) {
   const { uniqueValues, hasDifferences } = useMemo(() => {
     const uniqueValues = new Map<string, Set<string>>()

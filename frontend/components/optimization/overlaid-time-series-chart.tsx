@@ -94,7 +94,7 @@ export interface OverlaidTimeSeriesChartHandle {
 export const OverlaidTimeSeriesChart = forwardRef<OverlaidTimeSeriesChartHandle, OverlaidTimeSeriesChartProps>(function OverlaidTimeSeriesChart({
   algorithms,
   hours,
-  title = 'Algorithm Comparison',
+  title = 'Algorithm comparison',
   yAxisLabel = 'Power (kW)',
   xAxisLabel = 'Hour',
   height = 400,

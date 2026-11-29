@@ -81,7 +81,7 @@ export function ScenarioPanel({ scenarios, onRun, onRunAll, onDelete }: Props) {
         <div className="flex-1" />
         <Button size="sm" onClick={onRunAll} loading={anyRunning}>
           {!anyRunning && <Play fill="currentColor" aria-hidden />}
-          Run All
+          Run all
         </Button>
       </div>
 
@@ -171,7 +171,7 @@ function ScenarioCard({ scenario: s, color, onRun, onDelete }: CardProps) {
           </Button>
         ) : (
           <Button size="sm" onClick={onRun} loading={s.running} className="w-full">
-            {s.running ? 'Running…' : <><Play fill="currentColor" aria-hidden /> Run Simulation</>}
+            {s.running ? 'Running…' : <><Play fill="currentColor" aria-hidden /> Run simulation</>}
           </Button>
         )}
       </CardFooter>
@@ -227,7 +227,7 @@ function ComparisonSection({ scenarios }: { scenarios: ScenarioWithResult[] }) {
       {/* Row 1: Energy independence + BESS 24h */}
       <div className="grid grid-cols-1 gap-4 @4xl:grid-cols-2">
         <ChartCard
-          title="Energy Independence (%)"
+          title="Energy independence (%)"
           legend={scenarios.map((s, idx) => ({
             label: s.name,
             color: seriesColor(idx),
@@ -281,7 +281,7 @@ function ComparisonSection({ scenarios }: { scenarios: ScenarioWithResult[] }) {
         </ChartCard>
 
         <ChartCard
-          title="Battery State of Charge — 24h (%)"
+          title="Battery state of charge — 24h (%)"
           empty={!hasBess ? 'Add BESS to a scenario to see the 24h charge/discharge profile.' : false}
           height={240}
         >

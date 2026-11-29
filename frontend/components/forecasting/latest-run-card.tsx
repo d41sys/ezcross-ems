@@ -177,7 +177,7 @@ export function LatestRunCard({ token, unit, ...comparison }: LatestRunCardProps
     <Card as="section">
       <CardHeader
         action={
-          <Button variant="ghost" size="sm" className="h-9 gap-1.5" disabled={runs.length === 0 && !comparison.scheduled} onClick={() => setPanelOpen(true)}>
+          <Button variant="ghost" size="sm" className="gap-1.5" disabled={runs.length === 0 && !comparison.scheduled} onClick={() => setPanelOpen(true)}>
             <PanelBottomOpen className="size-4" aria-hidden="true" />
             Compare runs
           </Button>
@@ -287,7 +287,7 @@ export function LatestRunCard({ token, unit, ...comparison }: LatestRunCardProps
               />
             )}
             {taskId != null && (
-              <Button asChild variant="ghost" size="sm" className="h-9 gap-1.5 self-start">
+              <Button asChild variant="ghost" size="sm" className="gap-1.5 self-start">
                 <Link href={`/forecasting/${taskId}/result/${latest.experiment_id}`}>
                   Open full result
                   <ArrowRight className="size-3.5" aria-hidden="true" />

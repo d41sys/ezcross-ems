@@ -48,7 +48,7 @@ describe('PropertiesPanel uploads', () => {
 
     expect(screen.getByRole('button', { name: /stored-production\.csv/i })).toBeInTheDocument()
 
-    const input = screen.getByLabelText('PV File') as HTMLInputElement
+    const input = screen.getByLabelText('PV file') as HTMLInputElement
     const file = new File(['Timestamp,production\n01/01/2021 00:00,0\n'], 'replacement.csv', {
       type: 'text/csv',
     })

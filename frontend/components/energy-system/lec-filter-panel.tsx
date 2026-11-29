@@ -53,8 +53,8 @@ export function LECFilterPanel({
           variant="ghost"
           size="sm"
           onClick={onToggleCollapse}
-          className="gap-2 rounded-full border border-(--border-subtle) bg-(--surface-bg) px-3 shadow-float"
-          aria-label="Expand Communities"
+          className="gap-2 rounded-full border border-(--border-subtle) bg-(--surface-bg) px-3"
+          aria-label="Expand communities"
         >
           <ChevronLeft className="h-3.5 w-3.5 text-(--text-soft)" />
           <Users className="h-3.5 w-3.5 text-(--text-soft)" />
@@ -68,7 +68,7 @@ export function LECFilterPanel({
       <div
         className={cn(
           'w-full max-w-[13.75rem] origin-top-right overflow-hidden rounded-token-lg',
-          'border border-(--border-subtle) bg-(--surface-bg) shadow-float',
+          'border border-(--border-subtle) bg-(--surface-bg)',
           'transition-[transform,opacity] duration-250 ease-[cubic-bezier(0.32,0.72,0,1)]',
           isCollapsed
             ? 'pointer-events-none scale-95 opacity-0'
@@ -89,7 +89,7 @@ export function LECFilterPanel({
               size="icon"
               onClick={onToggleCollapse}
               className="h-5 w-5 rounded text-(--text-soft)"
-              aria-label="Collapse Communities"
+              aria-label="Collapse communities"
             >
               <ChevronRight className="h-3 w-3" />
             </Button>
@@ -119,7 +119,7 @@ export function LECFilterPanel({
                   : 'font-normal text-(--text-soft) hover:bg-transparent hover:text-(--text-default)',
               )}
             >
-              <Text size="sm" weight="medium">All Buildings</Text>
+              <Text size="sm" weight="medium">All buildings</Text>
               <Text size="sm" tone="soft" className="text-numeric">
                 {lecs.reduce((sum, l) => sum + l.building_ids.length, 0)}
               </Text>

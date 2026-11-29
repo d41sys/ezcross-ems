@@ -17,7 +17,7 @@ export default function Error({ error, reset }: Props) {
           className="p-6"
         >
           <AlertTitle className="mb-2 text-lg font-semibold text-(--text-default)">
-            Local Energy Community failed to load
+            Local energy community failed to load
           </AlertTitle>
           <AlertDescription className="mb-4">
             {error?.message || 'An unexpected error occurred.'}

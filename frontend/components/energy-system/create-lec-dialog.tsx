@@ -100,7 +100,7 @@ export function CreateLecDialog({
               <div className="rounded-token-lg bg-(--interactive-selected-bg) p-2">
                 <Users className="h-4 w-4 text-(--accent-text)" />
               </div>
-              <DialogTitle className="text-lg">New Energy Community</DialogTitle>
+              <DialogTitle className="text-lg">New energy community</DialogTitle>
             </div>
           </DialogHeader>
 
@@ -113,7 +113,7 @@ export function CreateLecDialog({
 
             <Input
               id="lec-name"
-              label="Community Name"
+              label="Community name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Campus LEC"
@@ -122,7 +122,7 @@ export function CreateLecDialog({
 
             <Input
               id="transformer-capacity"
-              label="Transformer Capacity"
+              label="Transformer capacity"
               type="number"
               stepper
               value={capacity}
@@ -134,7 +134,7 @@ export function CreateLecDialog({
 
             <FieldSet className="gap-1.5">
               <FieldLegend variant="label" className="mb-0 flex items-center gap-1.5">
-                Member Buildings
+                Member buildings
                 {selectedBuildingIds.length > 0 && (
                   <Text as="span" mono size="sm" tone="soft">
                     ({selectedBuildingIds.length} selected)

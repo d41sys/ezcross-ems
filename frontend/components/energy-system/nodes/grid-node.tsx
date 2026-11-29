@@ -38,7 +38,7 @@ export const GridNode = memo(function GridNode({ selected }: NodeProps) {
         height={H}
         viewBox={`0 0 ${W} ${H}`}
         style={{ display: 'block', overflow: 'visible' }}
-        aria-label="MV Grid Source"
+        aria-label="MV grid source"
       >
         <defs>
           <clipPath id="grid-box-clip">

@@ -1,7 +1,7 @@
 import { SIDE_PANEL_SHELL_CLASS } from '@/lib/panel-disclosure'
 
 const EDITOR_PANEL_LAYOUT_VARS_CLASS =
-  '[--editor-panel-inline-size:min(22rem,calc(100dvw-2rem))] [--editor-panel-expanded-block-size:40rem]'
+  '[--editor-panel-inline-size:min(25rem,calc(100dvw-2rem))] [--editor-panel-expanded-block-size:40rem]'
 
 export const EDITOR_FIELD_NUMERIC_CLASS =
   'h-7 min-h-7 [inline-size:min(34%,7rem)] rounded-sm border-transparent bg-surface-50 px-2 py-1 text-right text-sm tabular-nums text-(--text-soft)'

@@ -67,7 +67,7 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
           <DialogHeader>
             <div className="flex items-center gap-2">
               <BookTemplate size={16} className="text-(--text-soft)" />
-              <DialogTitle>Edit Template</DialogTitle>
+              <DialogTitle>Edit template</DialogTitle>
             </div>
           </DialogHeader>
 

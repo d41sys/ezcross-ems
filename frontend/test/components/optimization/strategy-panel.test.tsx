@@ -67,7 +67,7 @@ describe('StrategyPanel', () => {
 
   it('renders the strategy form', () => {
     render(<StrategyPanel {...defaultProps} />)
-    expect(screen.getByText('Add New Strategy')).toBeInTheDocument()
+    expect(screen.getByText('Add new strategy')).toBeInTheDocument()
   })
 
   it('renders name input', () => {
@@ -87,7 +87,7 @@ describe('StrategyPanel', () => {
 
   it('renders BESS constraints fieldset', () => {
     render(<StrategyPanel {...defaultProps} />)
-    expect(screen.getByText('BESS Constraints')).toBeInTheDocument()
+    expect(screen.getByText('BESS constraints')).toBeInTheDocument()
     expect(screen.getByLabelText(/soc min/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/soc max/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/initial soc/i)).toBeInTheDocument()

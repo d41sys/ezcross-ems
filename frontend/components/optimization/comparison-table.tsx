@@ -105,7 +105,7 @@ export function ComparisonTable({
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          Algorithm Comparison Results
+          Algorithm comparison results
           {results.length > 0 && (
             <Badge variant="neutral">
               <Text as="span" mono className="text-numeric">{results.length}</Text> algorithms
@@ -176,8 +176,8 @@ export function ComparisonTable({
                   {renderSortIcon('violations')}
                 </div>
               </TableHead>
-              <TableHead>Self-Consumption</TableHead>
-              <TableHead>Self-Sufficiency</TableHead>
+              <TableHead>Self-consumption</TableHead>
+              <TableHead>Self-sufficiency</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

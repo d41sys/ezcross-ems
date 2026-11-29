@@ -169,7 +169,7 @@ export function WhatIfPanel({
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Lightbulb className="size-4 text-(--warning-solid)" aria-hidden="true" />
-          What-If Analysis
+          What-if analysis
         </CardTitle>
         <CardDescription>Explore counterfactual scenarios by adjusting key parameters. Changes are constraint-aware.</CardDescription>
       </CardHeader>
@@ -178,7 +178,7 @@ export function WhatIfPanel({
         <div className="flex flex-col gap-4">
           <ParameterSlider
             id="battery-capacity-label"
-            label="Battery Capacity"
+            label="Battery capacity"
             value={batteryCapacity}
             base={baseScenario.batteryCapacityKwh}
             min={5}
@@ -191,7 +191,7 @@ export function WhatIfPanel({
           />
           <ParameterSlider
             id="pv-capacity-label"
-            label="PV Capacity"
+            label="PV capacity"
             value={pvCapacity}
             base={baseScenario.pvCapacityKwp}
             min={0}
@@ -204,7 +204,7 @@ export function WhatIfPanel({
           />
           <ParameterSlider
             id="ev-shift-label"
-            label="EV Charging Time Shift"
+            label="EV charging time shift"
             value={evChargingShift}
             base={0}
             min={-6}
@@ -225,7 +225,7 @@ export function WhatIfPanel({
             ) : (
               <>
                 <Play data-icon="inline-start" aria-hidden="true" />
-                Generate Counterfactual
+                Generate counterfactual
               </>
             )}
           </Button>

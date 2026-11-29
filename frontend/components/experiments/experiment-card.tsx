@@ -13,7 +13,6 @@ import {
   Text,
 } from '@/components/ui'
 import { formatDuration } from '@/lib/formatters'
-import { cn } from '@/lib/utils'
 import type { Experiment, ServiceType } from '@/lib/api/experiments'
 
 const SERVICE_LABEL: Record<ServiceType, string> = {
@@ -47,7 +46,6 @@ export const ExperimentCard = memo(function ExperimentCard({
   }, [experiment.createdAt])
 
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const iconButtonClass = 'size-8'
 
   const actionButtons = (
     <div className="flex shrink-0 items-center justify-end gap-0.5">
@@ -55,7 +53,6 @@ export const ExperimentCard = memo(function ExperimentCard({
         asChild
         variant="ghost"
         size="icon"
-        className={iconButtonClass}
         aria-label={`Open results for ${experiment.name}`}
       >
         <Link
@@ -70,7 +67,6 @@ export const ExperimentCard = memo(function ExperimentCard({
         type="button"
         variant="ghost"
         size="icon"
-        className={iconButtonClass}
         aria-label="Edit experiment"
         onClick={() => onEdit(experiment)}
       >
@@ -81,7 +77,6 @@ export const ExperimentCard = memo(function ExperimentCard({
           type="button"
           variant="ghost"
           size="icon"
-          className={iconButtonClass}
           aria-label="Duplicate experiment"
           onClick={() => onDuplicate(experiment.id)}
         >
@@ -92,7 +87,7 @@ export const ExperimentCard = memo(function ExperimentCard({
         type="button"
         variant="ghost"
         size="icon"
-        className={cn(iconButtonClass, 'text-(--danger-foreground)')}
+        className="text-(--danger-foreground)"
         aria-label="Delete experiment"
         onClick={() => setConfirmDelete(true)}
       >

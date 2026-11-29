@@ -67,8 +67,8 @@ describe('ExperimentWizard', () => {
         token="test-token"
       />
     )
-    expect(screen.getAllByText('New Experiment').length).toBeGreaterThan(0)
-    expect(screen.getByText('Configure Experiment')).toBeTruthy()
+    expect(screen.getAllByText('New experiment').length).toBeGreaterThan(0)
+    expect(screen.getByText('Configure experiment')).toBeTruthy()
   })
 
   it('renders the phase-grouped workflow rail', () => {
@@ -145,7 +145,7 @@ describe('ExperimentWizard', () => {
     fireEvent.click(await screen.findByRole('radio', { name: /Citylearn Challenge 2020 Climate Zone 1/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     if (scope === 'lec') {
-      fireEvent.click(await screen.findByRole('radio', { name: /Local Energy Community/ }))
+      fireEvent.click(await screen.findByRole('radio', { name: /Local energy community/ }))
       fireEvent.click(await screen.findByRole('radio', { name: /Demo LEC/ }))
     } else {
       fireEvent.click(await screen.findByRole('radio', { name: /Building/ }))

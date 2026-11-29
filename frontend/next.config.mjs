@@ -18,7 +18,10 @@ const cspReportOnly = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   // unsafe-eval required by Next.js dev mode; tighten in prod via nonce when ready
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-  `connect-src 'self' ${apiUrl} https://api.open-meteo.com${ezcWireUrl}`,
+  // Map view: base map from OpenFreeMap, building outlines from 3DBAG
+  `connect-src 'self' ${apiUrl} https://api.open-meteo.com https://tiles.openfreemap.org https://data.3dbag.nl${ezcWireUrl}`,
+  // MapLibre draws its tiles in a worker it starts from a blob
+  "worker-src 'self' blob:",
   // OpenStreetMap tiles for Leaflet
   "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
   "font-src 'self' https://fonts.gstatic.com",
@@ -45,8 +48,6 @@ const nextConfig = {
       { source: '/docs', destination: '/dashboard?panel=docs', permanent: false },
       { source: '/compliance', destination: '/dashboard?panel=docs&tab=compliance', permanent: false },
       { source: '/workspaces/new', destination: '/workspaces?create=1', permanent: false },
-      // The environment list lives on the dashboard; /environments was a hard-coded placeholder.
-      { source: '/environments', destination: '/dashboard', permanent: false },
       { source: '/demonstrations', destination: '/optimization', permanent: false },
       // Forecast run results moved from /runs/<id> to /result/<id>.
       { source: '/forecasting/:taskId/runs/:runId', destination: '/forecasting/:taskId/result/:runId', permanent: false },

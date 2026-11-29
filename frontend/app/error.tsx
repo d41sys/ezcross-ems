@@ -50,7 +50,7 @@ export default function AppError({ error, reset }: Props) {
               color: 'var(--text-soft)', fontSize: 12, fontWeight: 500, textDecoration: 'none',
             }}
           >
-            Back to Dashboard
+            Back to dashboard
           </a>
         </div>
       </div>

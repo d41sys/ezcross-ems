@@ -6,7 +6,7 @@ interface ComparisonPageProps {
 }
 
 export const metadata: Metadata = {
-  title: 'Algorithm Comparison | DigiRES',
+  title: 'Algorithm comparison | DigiRES',
   description:
     'Run and compare energy system algorithms across different configurations for an environment.',
 }

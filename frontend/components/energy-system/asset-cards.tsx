@@ -48,7 +48,7 @@ function getCards(topology: AssetCardsProps['topology']): AssetCardConfig[] {
     {
       id: 'grid',
       kind: 'gridNode',
-      label: 'Electricity Grid',
+      label: 'Electricity grid',
       icon: <Zap className="size-4" strokeWidth={1.8} />,
       accentColor: 'bg-(--node-grid)',
       accentText: 'text-(--text-soft)',
@@ -96,7 +96,7 @@ function getCards(topology: AssetCardsProps['topology']): AssetCardConfig[] {
     cards.push({
       id: 'heatPump',
       kind: 'heatPumpNode',
-      label: 'Heat Pump',
+      label: 'Heat pump',
       icon: <Heater className="size-4" strokeWidth={1.8} />,
       accentColor: 'bg-(--node-heat-pump)',
       accentText: 'text-(--danger-foreground)',

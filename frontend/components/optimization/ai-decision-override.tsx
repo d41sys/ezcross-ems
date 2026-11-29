@@ -65,29 +65,29 @@ export function AIDecisionOverride({
         className={className}
         action={
           <Button variant="outline" size="sm" onClick={() => setIsOpen(true)}>
-            Override Decision
+            Override decision
           </Button>
         }
       >
-        <AlertTitle>AI Recommended: {algorithmRecommendation}</AlertTitle>
+        <AlertTitle>AI recommended: {algorithmRecommendation}</AlertTitle>
         {rationale && <AlertDescription>{rationale}</AlertDescription>}
       </Alert>
 
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
         <DialogContent size="md">
           <DialogHeader>
-            <DialogTitle>Override AI Recommendation</DialogTitle>
-            <DialogDescription>EU AI Act Article 14 — Human Oversight</DialogDescription>
+            <DialogTitle>Override AI recommendation</DialogTitle>
+            <DialogDescription>EU AI Act Article 14 — Human oversight</DialogDescription>
           </DialogHeader>
 
           <DialogBody className="flex flex-col gap-4">
             <Alert variant="warning">
-              <AlertTitle>AI Recommendation: {algorithmRecommendation}</AlertTitle>
+              <AlertTitle>AI recommendation: {algorithmRecommendation}</AlertTitle>
               {rationale && <AlertDescription>Rationale: {rationale}</AlertDescription>}
             </Alert>
             <Textarea
               id="override-reason"
-              label="Reason for Override"
+              label="Reason for override"
               hint="Your override will be logged for compliance and audit purposes per EU AI Act Article 12."
               value={reason}
               onChange={(e) => setReason(e.target.value)}
@@ -106,11 +106,11 @@ export function AIDecisionOverride({
             </DialogClose>
             <Button onClick={handleOverride} disabled={!reason.trim()} loading={isSubmitting}>
               {isSubmitting ? (
-                'Recording Override…'
+                'Recording override…'
               ) : (
                 <>
                   <CheckCircle data-icon="inline-start" aria-hidden="true" />
-                  Confirm Override
+                  Confirm override
                 </>
               )}
             </Button>
@@ -141,7 +141,7 @@ export function OverrideHistory({ overrides, className }: OverrideHistoryProps) 
 
   return (
     <div className={cn('flex flex-col gap-3', className)}>
-      <Text variant="eyebrow">Override History</Text>
+      <Text variant="eyebrow">Override history</Text>
       {overrides.map((override) => (
         <div key={override.id} className="flex flex-col gap-1 rounded-lg border border-(--border-default) p-4">
           <div className="flex items-baseline justify-between gap-3">

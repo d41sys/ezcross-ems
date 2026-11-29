@@ -29,7 +29,7 @@ export function StepService({ value, onChange }: StepServiceProps) {
     <div className="flex flex-col gap-3">
       <div className="px-1">
         <Text weight="semibold" className="text-(--text-default)">
-          Service Type
+          Service type
         </Text>
         <Text size="sm" tone="soft" className="mt-0.5">
           Choose the experiment mode.

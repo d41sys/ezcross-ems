@@ -92,7 +92,7 @@ export function AlgorithmComparisonDashboard({
     if (!comparisonResults) return
     
     // CSV export
-    const headers = ['Algorithm', 'Cost (€)', 'Runtime (s)', 'Violations', 'Self-Consumption (%)', 'Self-Sufficiency (%)']
+    const headers = ['Algorithm', 'Cost (€)', 'Runtime (s)', 'Violations', 'Self-consumption (%)', 'Self-sufficiency (%)']
     const rows = comparisonResults.algorithms.map(r => [
       r.name,
       r.cost_eur?.toFixed(2) ?? '-',
@@ -145,7 +145,7 @@ export function AlgorithmComparisonDashboard({
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            Select Algorithms to Compare
+            Select algorithms to compare
             <Badge variant="neutral"><Text as="span" mono className="text-numeric">{selectedAlgorithms.size}</Text> selected</Badge>
           </CardTitle>
         </CardHeader>
@@ -190,11 +190,11 @@ export function AlgorithmComparisonDashboard({
               loading={isRunning}
             >
               {isRunning ? (
-                'Running Comparison…'
+                'Running comparison…'
               ) : (
                 <>
                   <RefreshCw className="h-4 w-4" data-icon="inline-start" aria-hidden="true" />
-                  Run Comparison
+                  Run comparison
                 </>
               )}
             </Button>
@@ -207,7 +207,7 @@ export function AlgorithmComparisonDashboard({
                 </Button>
                 <Button variant="outline" onClick={exportChartPng}>
                   <ImageDown className="h-4 w-4" data-icon="inline-start" aria-hidden="true" />
-                  Export Chart PNG
+                  Export chart PNG
                 </Button>
               </>
             )}
@@ -239,7 +239,7 @@ export function AlgorithmComparisonDashboard({
                 ? Array.from({ length: comparisonResults.algorithms[0].metadata.hourly_cost_eur.length }, (_, i) => i)
                 : []
               }
-              title="Cost Over Time (EUR/hour)"
+              title="Cost over time (EUR/hour)"
               yAxisLabel="Cost (€)"
               xAxisLabel="Hour"
             />
@@ -249,14 +249,14 @@ export function AlgorithmComparisonDashboard({
           {comparisonResults.problem_summary && (
             <Card>
               <CardHeader>
-                <CardTitle>Problem Summary</CardTitle>
+                <CardTitle>Problem summary</CardTitle>
               </CardHeader>
               <CardContent>
                 <dl className="grid grid-cols-3 gap-4">
                   {[
                     { label: 'Horizon', value: `${comparisonResults.problem_summary.horizon_hours} h` },
                     { label: 'Assets', value: comparisonResults.problem_summary.num_assets },
-                    { label: 'Grid Limit', value: `${comparisonResults.problem_summary.grid_limit_kw} kW` },
+                    { label: 'Grid limit', value: `${comparisonResults.problem_summary.grid_limit_kw} kW` },
                   ].map((item) => (
                     <div key={item.label} className="flex flex-col gap-1">
                       <Text as="dt" variant="eyebrow">{item.label}</Text>

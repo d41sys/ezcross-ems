@@ -107,7 +107,7 @@ export function DatasetsClient({
                 aria-hidden="true"
                 data-icon="inline-start"
               />
-              Upload Dataset
+              Upload dataset
             </Button>
           }
         />
@@ -118,11 +118,11 @@ export function DatasetsClient({
         <>
           {/* KPI summary: one card split by hairlines */}
           <Card className="grid grid-cols-1 divide-y divide-(--border-subtle) overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            <CardStat className="min-h-28 p-5" label="Total Datasets" value={datasets.length} icon={<Database />} />
-            <CardStat className="min-h-28 p-5" label="Total Volume" value={formatBytes(totalSize)} icon={<FileSpreadsheet />} />
+            <CardStat className="min-h-28 p-5" label="Total datasets" value={datasets.length} icon={<Database />} />
+            <CardStat className="min-h-28 p-5" label="Total volume" value={formatBytes(totalSize)} icon={<FileSpreadsheet />} />
             <CardStat
               className="min-h-28 p-5"
-              label="Time-Series Rows"
+              label="Time-series rows"
               value={totalRows > 0 ? totalRows.toLocaleString() : '—'}
               icon={<Layers />}
             />

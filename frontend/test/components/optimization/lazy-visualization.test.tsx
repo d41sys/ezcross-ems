@@ -27,10 +27,10 @@ vi.mock('@/components/optimization/shap-explanation-panel', () => ({
 }))
 
 const cases = [
-  ['LazyParetoFrontierPlot', LazyParetoFrontierPlot, 'Pareto Frontier', 'loaded-pareto'],
-  ['LazyDispatchHeatmap', LazyDispatchHeatmap, 'Dispatch Schedule', 'loaded-heatmap'],
-  ['LazyOverlaidTimeSeriesChart', LazyOverlaidTimeSeriesChart, 'Algorithm Comparison', 'loaded-overlaid'],
-  ['LazyShapChart', LazyShapChart, 'SHAP Explanations', 'loaded-shap-chart'],
+  ['LazyParetoFrontierPlot', LazyParetoFrontierPlot, 'Pareto frontier', 'loaded-pareto'],
+  ['LazyDispatchHeatmap', LazyDispatchHeatmap, 'Dispatch schedule', 'loaded-heatmap'],
+  ['LazyOverlaidTimeSeriesChart', LazyOverlaidTimeSeriesChart, 'Algorithm comparison', 'loaded-overlaid'],
+  ['LazyShapChart', LazyShapChart, 'SHAP explanations', 'loaded-shap-chart'],
   ['LazyShapExplanationPanel', LazyShapExplanationPanel, 'Explanations', 'loaded-shap-panel'],
 ] as const
 

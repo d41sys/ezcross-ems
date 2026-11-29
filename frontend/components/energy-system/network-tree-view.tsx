@@ -1,9 +1,9 @@
 'use client'
 
 import { useMemo, useState, useCallback, useLayoutEffect, useRef } from 'react'
-import { Button, Select, SelectTrigger, SelectValue, SelectContent, SelectItem, Text } from '@/components/ui'
+import { Button, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui'
 import { cn } from '@/lib/utils'
-import { ZoomIn, ZoomOut, Maximize2 } from 'lucide-react'
+import { Maximize, Minus, Plus } from 'lucide-react'
 import { TopologyNodeCard } from './topology-node-card'
 import {
   buildTopologyTree,
@@ -162,54 +162,11 @@ export function NetworkTreeView({
   }, [flatNodes])
 
   return (
-    <div className={cn('flex h-full flex-col overflow-hidden', className)}>
-      {/* Filter bar */}
-      <div className="flex items-center gap-3 shrink-0 border-b border-(--border-subtle) px-4 py-2">
-        <Text size="sm" tone="muted">
-          Filter
-        </Text>
-        <Select value={filterVoltage} onValueChange={setFilterVoltage}>
-          <SelectTrigger aria-label="Filter by voltage" className="h-7 w-[120px] text-sm">
-            <SelectValue placeholder="Voltage" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All levels</SelectItem>
-            <SelectItem value="110/10 kV">HV/MV</SelectItem>
-            <SelectItem value="10 kV">MV</SelectItem>
-            <SelectItem value="0.4 kV">LV</SelectItem>
-          </SelectContent>
-        </Select>
-        {lecs.length > 0 && (
-          <Select value={filterLecId} onValueChange={setFilterLecId}>
-            <SelectTrigger aria-label="Filter by community" className="h-7 w-[140px] text-sm">
-              <SelectValue placeholder="Community" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All LECs</SelectItem>
-              {lecs.map(l => (
-                <SelectItem key={l.id} value={String(l.id)}>{l.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-        <div className="flex-1" />
-        <div className="flex gap-1">
-          <Button variant="ghost" size="icon" onClick={() => setZoom(z => Math.min(3, z * 1.2))} aria-label="Zoom in">
-            <ZoomIn size={14} />
-          </Button>
-          <Button variant="ghost" size="icon" onClick={() => setZoom(z => Math.max(0.3, z * 0.8))} aria-label="Zoom out">
-            <ZoomOut size={14} />
-          </Button>
-          <Button variant="ghost" size="icon" onClick={handleFitView} aria-label="Fit view">
-            <Maximize2 size={14} />
-          </Button>
-        </div>
-      </div>
-
-      {/* SVG Canvas */}
+    <div className={cn('relative h-full overflow-hidden', className)}>
+      {/* Canvas */}
       <div
         ref={containerRef}
-        className="relative flex-1 overflow-hidden"
+        className="absolute inset-0 overflow-hidden"
         onWheel={handleWheel}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -223,7 +180,7 @@ export function NetworkTreeView({
           }}
         >
           {/* Edge lines */}
-          <svg className="absolute inset-0 w-full h-full pointer-events-none" style={{ overflow: 'visible' }}>
+          <svg aria-hidden="true" className="absolute inset-0 w-full h-full pointer-events-none" style={{ overflow: 'visible' }}>
             {flatNodes.map(fn => {
               if (!fn.parentId) return null
               const parentPos = nodePositions.get(fn.parentId)
@@ -272,6 +229,47 @@ export function NetworkTreeView({
             </div>
           ))}
         </div>
+      </div>
+
+      {/* Filters float where the other views keep the Installed card, under the action row and right of the left panel. */}
+      <div className="absolute top-14 left-[calc(var(--side-w,0px)+0.625rem)] z-10 flex gap-2">
+        <Select value={filterVoltage} onValueChange={setFilterVoltage}>
+          <SelectTrigger aria-label="Filter by voltage" className="w-[120px]">
+            <SelectValue placeholder="Voltage" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All levels</SelectItem>
+            <SelectItem value="110/10 kV">HV/MV</SelectItem>
+            <SelectItem value="10 kV">MV</SelectItem>
+            <SelectItem value="0.4 kV">LV</SelectItem>
+          </SelectContent>
+        </Select>
+        {lecs.length > 0 && (
+          <Select value={filterLecId} onValueChange={setFilterLecId}>
+            <SelectTrigger aria-label="Filter by community" className="w-[140px]">
+              <SelectValue placeholder="Community" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All LECs</SelectItem>
+              {lecs.map(l => (
+                <SelectItem key={l.id} value={String(l.id)}>{l.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+
+      {/* Same zoom stack and corner as the map view. */}
+      <div role="group" aria-label="View controls" className="absolute bottom-2.5 right-2.5 z-10 flex flex-col overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--surface-bg)]">
+        <Button variant="ghost" size="icon" className="rounded-none" onClick={() => setZoom(z => Math.min(3, z * 1.2))} aria-label="Zoom in">
+          <Plus className="size-4" />
+        </Button>
+        <Button variant="ghost" size="icon" className="rounded-none border-t border-[var(--border-subtle)]" onClick={() => setZoom(z => Math.max(0.3, z * 0.8))} aria-label="Zoom out">
+          <Minus className="size-4" />
+        </Button>
+        <Button variant="ghost" size="icon" className="rounded-none border-t border-[var(--border-subtle)]" onClick={handleFitView} aria-label="Fit view">
+          <Maximize className="size-4" />
+        </Button>
       </div>
     </div>
   )

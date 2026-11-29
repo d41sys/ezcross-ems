@@ -9,7 +9,7 @@ const LoadingFallback = ({ title }: { title: string }) => <ChartCard title={titl
 export const LazyParetoFrontierPlot = dynamic(
   () => import('./pareto-frontier-plot').then((mod) => ({ default: mod.ParetoFrontierPlot })),
   {
-    loading: () => <LoadingFallback title="Pareto Frontier" />,
+    loading: () => <LoadingFallback title="Pareto frontier" />,
     ssr: false,
   }
 )
@@ -17,7 +17,7 @@ export const LazyParetoFrontierPlot = dynamic(
 export const LazyDispatchHeatmap = dynamic(
   () => import('./dispatch-heatmap').then((mod) => ({ default: mod.DispatchHeatmap })),
   {
-    loading: () => <LoadingFallback title="Dispatch Schedule" />,
+    loading: () => <LoadingFallback title="Dispatch schedule" />,
     ssr: false,
   }
 )
@@ -25,7 +25,7 @@ export const LazyDispatchHeatmap = dynamic(
 export const LazyOverlaidTimeSeriesChart = dynamic(
   () => import('./overlaid-time-series-chart').then((mod) => ({ default: mod.OverlaidTimeSeriesChart })),
   {
-    loading: () => <LoadingFallback title="Algorithm Comparison" />,
+    loading: () => <LoadingFallback title="Algorithm comparison" />,
     ssr: false,
   }
 )
@@ -33,7 +33,7 @@ export const LazyOverlaidTimeSeriesChart = dynamic(
 export const LazyShapChart = dynamic(
   () => import('./shap-chart').then((mod) => ({ default: mod.ShapChart })),
   {
-    loading: () => <LoadingFallback title="SHAP Explanations" />,
+    loading: () => <LoadingFallback title="SHAP explanations" />,
     ssr: false,
   }
 )

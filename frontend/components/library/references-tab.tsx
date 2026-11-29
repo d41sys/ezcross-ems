@@ -162,7 +162,7 @@ function CreateReferenceDialog({
           <Text variant="eyebrow" tone="muted">
             Knowledge base
           </Text>
-          <DialogTitle>Add Reference</DialogTitle>
+          <DialogTitle>Add reference</DialogTitle>
           <DialogDescription>
             Add research papers, technical reports, links, or documentation.
           </DialogDescription>
@@ -173,7 +173,7 @@ function CreateReferenceDialog({
             <Input
               label="Name"
               required
-              placeholder="e.g. EN 15232 — Building Automation"
+              placeholder="e.g. EN 15232 — Building automation"
               value={name}
               onChange={(e) => setName(e.target.value)}
               error={error && !name.trim() ? error : undefined}
@@ -298,7 +298,7 @@ function CreateReferenceDialog({
               aria-label="Save reference"
             >
               <Plus data-icon="inline-start" aria-hidden="true" />
-              Add Reference
+              Add reference
             </Button>
           </DialogFooter>
         </form>
@@ -382,7 +382,7 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
   const addAction = (
     <Button size="sm" onClick={() => setShowAdd(true)}>
       <Plus data-icon="inline-start" aria-hidden="true" />
-      Add Reference
+      Add reference
     </Button>
   )
 
@@ -554,7 +554,7 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
                             external
                             showExternalIcon={false}
                             aria-label={`Open link for ${ref.name}`}
-                            className="inline-flex size-8 items-center justify-center rounded-md text-(--text-muted) hover:text-(--text-default) hover:bg-(--surface-hover) transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="inline-flex size-7 items-center justify-center rounded-md text-(--text-muted) hover:text-(--text-default) hover:bg-(--surface-hover) transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <ExternalLink className="size-4" aria-hidden="true" />
                           </Link>
@@ -565,7 +565,7 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
                           size="icon"
                           onClick={() => handleDelete(ref)}
                           aria-label={`Delete reference ${ref.name}`}
-                          className="size-8 text-(--text-muted) hover:text-(--danger-foreground) hover:bg-(--danger-surface)"
+                          className="text-(--text-muted) hover:text-(--danger-foreground) hover:bg-(--danger-surface)"
                         >
                           <Trash2 className="size-4" aria-hidden="true" />
                         </Button>

@@ -91,8 +91,8 @@ export function ExplanationPanel({
 
       <Tabs defaultValue="text">
         <TabsList className="mb-4">
-          <TabsTrigger value="text" icon={MessageSquare}>Text Explanation</TabsTrigger>
-          <TabsTrigger value="shap" icon={BarChart3}>Feature Importance</TabsTrigger>
+          <TabsTrigger value="text" icon={MessageSquare}>Text explanation</TabsTrigger>
+          <TabsTrigger value="shap" icon={BarChart3}>Feature importance</TabsTrigger>
         </TabsList>
 
         <TabsContent value="text" className="space-y-4">
@@ -103,7 +103,7 @@ export function ExplanationPanel({
               onClick={() => fetchExplanation(currentHour)}
               loading={loading}
             >
-              {loading ? 'Loading…' : `Explain Hour ${currentHour}`}
+              {loading ? 'Loading…' : `Explain hour ${currentHour}`}
             </Button>
             <ToggleGroup
               type="single"

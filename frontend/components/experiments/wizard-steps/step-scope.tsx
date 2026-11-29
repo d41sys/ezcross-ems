@@ -24,13 +24,13 @@ const SCOPES: { id: OptimizationScope; label: string; description: string; icon:
   },
   {
     id: 'lec',
-    label: 'Local Energy Community',
+    label: 'Local energy community',
     description: 'Optimise shared energy flows and peer-to-peer trading across a group of buildings',
     icon: Network,
   },
   {
     id: 'all',
-    label: 'Entire Environment',
+    label: 'Entire environment',
     description: 'Optimise all energy assets across every building and LEC in the environment',
     icon: Globe,
   },
@@ -66,7 +66,7 @@ export function StepScope({ value, onChange, lecId, onLecChange, environmentId, 
     <div className="flex flex-col gap-3">
       <div className="px-1">
         <Text weight="semibold" className="text-(--text-default)">
-          Optimisation Scope
+          Optimisation scope
         </Text>
         <Text size="sm" tone="soft" className="mt-0.5">
           Define how broadly the optimiser should look.
@@ -103,17 +103,17 @@ export function StepScope({ value, onChange, lecId, onLecChange, environmentId, 
       {value === 'lec' && (
         <div className="mt-2 flex flex-col gap-2">
           <Text weight="medium" size="sm" className="text-(--text-default)">
-            Select Local Energy Community
+            Select local energy community
           </Text>
           {isLecLoading ? (
             <div className="p-4 flex items-center justify-center">
-              <Spinner size="sm" label="Loading Local Energy Communities..." />
+              <Spinner size="sm" label="Loading local energy communities..." />
             </div>
           ) : lecOptions.length === 0 ? (
             <EmptyState
               size="compact"
               icon={<Network />}
-              title="No Local Energy Communities found in this environment"
+              title="No local energy communities found in this environment"
             />
           ) : (
             <div className="flex flex-col gap-2">

@@ -310,8 +310,8 @@ function buildHourlySeries({ series: s, config }: HourlyRun): EnergyTimeSeriesSe
       ? s.soc.map((kwh) => (config.batteryCapacityKwh > 0 ? +((kwh / config.batteryCapacityKwh) * 100).toFixed(1) : Number.NaN))
       : s.soc.map((fraction) => +(fraction * 100).toFixed(1))
   return [
-    { id: 'pv', label: 'PV Generation', unit: 'kW', axis: 'power', values: s.pv, color: 'var(--series-pv)', step: 'end' },
-    { id: 'load', label: 'Base Load', unit: 'kW', axis: 'power', values: s.demand, color: 'var(--series-load)', step: 'end' },
+    { id: 'pv', label: 'PV generation', unit: 'kW', axis: 'power', values: s.pv, color: 'var(--series-pv)', step: 'end' },
+    { id: 'load', label: 'Base load', unit: 'kW', axis: 'power', values: s.demand, color: 'var(--series-load)', step: 'end' },
     {
       id: 'grid',
       label: 'Grid',
@@ -345,8 +345,8 @@ function buildSocReferenceLines({ config }: HourlyRun): EnergyTimeSeriesReferenc
 /** Monthly preview spread over quarter-hour steps; same series ids as the hourly run. */
 function buildFallbackSeries(data: ChartDatum[]): EnergyTimeSeriesSeries[] {
   return [
-    { id: 'pv', label: 'PV Generation', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.pvGeneration, { min: 0, max: Infinity }), color: 'var(--series-pv)', step: 'end' },
-    { id: 'load', label: 'Base Load', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.baseLoad), color: 'var(--series-load)', step: 'end' },
+    { id: 'pv', label: 'PV generation', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.pvGeneration, { min: 0, max: Infinity }), color: 'var(--series-pv)', step: 'end' },
+    { id: 'load', label: 'Base load', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.baseLoad), color: 'var(--series-load)', step: 'end' },
     { id: 'grid', label: 'Grid', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.powerExchange), color: 'var(--series-grid)', step: 'end' },
     // The monthly discharge figure is already negative, so charge + discharge is the net battery line.
     { id: 'battery', label: 'Battery', unit: 'kW', axis: 'power', values: expandMonthlySeries(data, (d) => d.batteryCharge + d.batteryDischarge), color: 'var(--series-battery)', step: 'end' },

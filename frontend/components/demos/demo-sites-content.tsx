@@ -38,8 +38,7 @@ export function DemoSitesContent({ sites }: Props) {
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-10 px-4 py-8 sm:px-6 lg:px-8">
       <PageHeader
-        eyebrow="EU pilot programme"
-        title="Demo Sites"
+        title="Demo sites"
         description="Real-world EU pilot sites demonstrating district energy flexibility across the Netherlands, Sweden and Belgium."
         stats={
           withKpis.length > 0

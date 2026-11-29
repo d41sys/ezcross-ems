@@ -116,7 +116,7 @@ export function BuildingInfoForm({ buildingInfo, onChange, buildings = [] }: Bui
             <Field>
               <FieldLabel htmlFor="building-group">Group</FieldLabel>
               <Select value={buildingInfo.groupBuildingId} onValueChange={(v) => set('groupBuildingId', v)}>
-                <SelectTrigger id="building-group" aria-label="Building group" className="h-9 text-xs">
+                <SelectTrigger id="building-group" aria-label="Building group" className="text-xs">
                   <SelectValue placeholder="Select a building" />
                 </SelectTrigger>
                 <SelectContent>

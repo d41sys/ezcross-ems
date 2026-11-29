@@ -87,7 +87,7 @@ export default function AccuracyChart({
 
   return (
     <ChartCard
-      title="Forecast Accuracy Over Time"
+      title="Forecast accuracy over time"
       description={description}
       loading={loading}
       error={authError ? 'Sign in to view forecast accuracy.' : (error ?? undefined)}

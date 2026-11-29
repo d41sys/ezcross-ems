@@ -305,7 +305,7 @@ export function RunComparison({
     <Stack gap={3}>
       <Stack direction="row" align="center" justify="between" gap={2}>
         <Select value={type} onValueChange={(v) => setType(v as ForecastType)}>
-          <SelectTrigger aria-label="Compare runs of type" className="h-10 w-auto min-w-0 gap-2">
+          <SelectTrigger aria-label="Compare runs of type" className="w-auto min-w-0 gap-2">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -317,7 +317,7 @@ export function RunComparison({
           </SelectContent>
         </Select>
         {taskId != null && latestFinished ? (
-          <Button asChild variant="ghost" className="h-10 gap-1.5 px-3">
+          <Button asChild variant="ghost" className="gap-1.5 px-3">
             <Link href={`/forecasting/${taskId}/result/${latestFinished.experiment_id}`}>
               View full result
               <ArrowRight className="size-3.5" aria-hidden="true" />

@@ -1,11 +1,9 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DashboardClient } from '@/components/dashboard/dashboard-client'
-import { getEnvironments, getExperiments, type Environment, type Experiment } from '@/lib/api'
+import { getEnvironments, getExperimentResults, getExperiments, type Environment, type Experiment } from '@/lib/api'
 import type * as ApiModule from '@/lib/api'
-import { getActivity } from '@/lib/api/activity'
-import { getSchedules } from '@/lib/api/schedules'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -15,170 +13,106 @@ vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { name: 'Alex Doe', accessToken: 'token' } }, status: 'authenticated' }),
 }))
 
+vi.mock('@/components/agent/agent-provider', () => ({
+  useAgent: () => ({ draft: '', setDraft: vi.fn(), open: vi.fn(), isOpen: false, send: vi.fn(), pending: false, enqueue: vi.fn() }),
+}))
+
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
   getEnvironments: vi.fn(),
   getExperiments: vi.fn(),
+  getExperimentResults: vi.fn(),
 }))
 
-vi.mock('@/lib/api/schedules', () => ({
-  getSchedules: vi.fn(),
-}))
+const environment = (id: number, name: string, environment_type: Environment['environment_type']): Environment => ({
+  id,
+  name,
+  description: null,
+  environment_type,
+  status: 'PUBLISHED',
+  country: 'NL',
+  latitude: null,
+  longitude: null,
+  metadata: null,
+  created_at: '2026-04-22T10:00:00.000Z',
+  updated_at: '2026-04-22T10:00:00.000Z',
+})
 
-vi.mock('@/lib/api/activity', () => ({
-  getActivity: vi.fn(),
-}))
+const environments = [environment(7, 'Amsterdam District', 'BUILDING'), environment(9, 'Rotterdam LEC', 'LEC')]
 
-const environments: Environment[] = [
-  {
-    id: 7,
-    name: 'Amsterdam District',
-    description: 'Mixed-use district with storage and PV.',
-    environment_type: 'BUILDING',
-    status: 'PUBLISHED',
-    country: 'NL',
-    latitude: null,
-    longitude: null,
-    metadata: null,
-    created_at: '2026-04-23T08:30:00.000Z',
-    updated_at: '2026-04-23T08:30:00.000Z',
-  },
-  {
-    id: 9,
-    name: 'Rotterdam LEC',
-    description: 'Community orchestration workspace.',
-    environment_type: 'LEC',
-    status: 'DRAFT',
-    country: 'NL',
-    latitude: null,
-    longitude: null,
-    metadata: null,
-    created_at: '2026-04-22T10:00:00.000Z',
-    updated_at: '2026-04-22T10:00:00.000Z',
-  },
-]
-
-const experiment: Experiment = {
-  id: 3,
-  name: 'MPC Optimisation - LEC District',
+const run: Experiment = {
+  id: 40,
+  name: 'LEC dispatch',
   environmentId: 9,
   environmentName: 'Rotterdam LEC',
-  engineId: 'pypsa',
-  engineName: 'PyPSA',
+  engineId: 'metalearn',
+  engineName: 'metalearn',
   service: 'optimisation',
   datasetId: 2,
   targetColumn: null,
   baselineColumn: null,
   covariateColumns: [],
-  algorithmIds: ['mpc'],
-  kpiIds: ['cost_saving'],
-  status: 'running',
-  progressPct: 47,
+  algorithmIds: ['metalearn_gurobi_aggregator'],
+  kpiIds: [],
+  status: 'completed',
+  progressPct: 100,
   logs: [],
   results: null,
   errorMessage: null,
   createdAt: '2026-05-12T15:10:00Z',
-  completedAt: null,
-  durationSec: null,
+  completedAt: '2026-05-12T15:11:00Z',
+  durationSec: 4,
   forecastHorizonDays: 1,
 }
 
 describe('DashboardClient', () => {
   beforeEach(() => {
     vi.mocked(getEnvironments).mockResolvedValue(environments)
-    vi.mocked(getExperiments).mockResolvedValue([
-      experiment,
-      { ...experiment, id: 4, name: 'Load forecast', engineName: 'LightGBM', service: 'forecasting', status: 'completed', forecastTaskId: 11 },
-      { ...experiment, id: 5, name: 'Ad-hoc forecast', engineName: 'LightGBM', service: 'forecasting', status: 'completed', forecastTaskId: null },
-    ])
-    vi.mocked(getSchedules).mockResolvedValue([])
-    vi.mocked(getActivity).mockResolvedValue({ items: [], total: 0, hasMore: false })
-  })
-
-  it('renders the portfolio overview with stats and links runs into their own flows', async () => {
-    render(<DashboardClient />)
-
-    expect(await screen.findByRole('heading', { level: 1, name: /, Alex\.$/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /amsterdam district environment/i })).toHaveAttribute('href', '/environments/7')
-    expect(screen.getByRole('region', { name: 'Environments' })).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Recent activity' })).toBeInTheDocument()
-    expect(screen.getByTestId('dashboard-kpi-published')).toHaveTextContent(/Published\s*1/)
-
-    // Runs never link into the hidden /experiments pages.
-    expect(screen.getByRole('link', { name: /mpc optimisation/i })).toHaveAttribute('href', '/optimization/run/3')
-    expect(screen.getByRole('link', { name: /load forecast run/i })).toHaveAttribute('href', '/forecasting/11/result/4')
-    expect(screen.queryByRole('link', { name: /ad-hoc forecast/i })).not.toBeInTheDocument()
-    expect(screen.getByText('PyPSA / optimisation')).toBeInTheDocument()
-    expect(screen.getByTestId('dashboard-runs-count')).toHaveTextContent('3')
-    expect(screen.getByText('No scheduled runs')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'View all activity' })).toHaveAttribute('href', '/dashboard/activity')
-  })
-
-  it('shows recent activity from the change log, and a fallback when it fails', async () => {
-    vi.mocked(getActivity).mockResolvedValue({
-      items: [
-        {
-          id: 'experiment:4:ran',
-          category: 'forecast',
-          action: 'ran',
-          objectType: 'experiment',
-          objectId: 4,
-          objectName: 'Load forecast',
-          status: 'completed',
-          detail: 'lightgbm',
-          environmentId: 9,
-          environmentName: 'Rotterdam LEC',
-          forecastTaskId: 11,
-          scheduleId: null,
-          actorName: 'Alex Doe',
-          occurredAt: '2026-05-12T15:10:00Z',
-        },
-      ],
-      total: 1,
-      hasMore: false,
+    vi.mocked(getExperiments).mockResolvedValue([run, { ...run, id: 41, service: 'forecasting', environmentId: 7 }])
+    vi.mocked(getExperimentResults).mockResolvedValue({
+      metrics: { aggregator_margin_eur: 13.69, self_sufficiency_pct: 1.4 },
+      buildingNames: ['North Office', 'South Housing'],
+      buildingChartData: {},
     })
-    const { unmount } = render(<DashboardClient />)
-    const recent = within(await screen.findByRole('region', { name: 'Recent activity' }))
-    expect(recent.getByRole('link', { name: 'Load forecast' })).toHaveAttribute('href', '/forecasting/11/result/4')
-    expect(recent.getByText(/ran forecast/)).toBeInTheDocument()
-    unmount()
-
-    vi.mocked(getActivity).mockRejectedValue(new Error('API error 500'))
-    render(<DashboardClient />)
-    expect(await screen.findByText('Activity unavailable')).toBeInTheDocument()
-    expect(screen.getByRole('region', { name: 'Environments' })).toBeInTheDocument()
   })
 
-  it('opens the create-environment dialog from the header and links to a new forecast', async () => {
+  it('puts the environment with the newest run first and shows that run, its configuration and figures', async () => {
     render(<DashboardClient />)
 
-    expect(await screen.findByRole('link', { name: /new forecast/i })).toHaveAttribute('href', '/forecasting/new')
-    fireEvent.click(screen.getByRole('button', { name: /new environment/i }))
-
-    expect(await screen.findByRole('dialog', { name: 'New environment' })).toBeInTheDocument()
+    const tabs = await screen.findAllByRole('tab')
+    // Forecast runs do not count: only Rotterdam has an optimisation run, so it leads and is selected.
+    expect(tabs[0]).toHaveAccessibleName(/^Rotterdam LEC, Energy community, 1 run/)
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('heading', { level: 2, name: 'LEC dispatch' })).toBeInTheDocument()
+    expect(screen.getByText('Gurobi aggregator').closest('[title]')).toHaveAttribute('title', 'metalearn_gurobi_aggregator')
+    expect(screen.getByRole('link', { name: 'Open result' })).toHaveAttribute('href', '/optimization/run/40')
+    expect(await screen.findByText('Aggregator margin')).toBeInTheDocument()
+    expect(screen.queryByText('Cost saving')).not.toBeInTheDocument()
+    expect(getExperimentResults).toHaveBeenCalledTimes(1)
   })
 
-  it('filters environments by search text and type, and resets an empty result', async () => {
+  it('shows what an environment is when it has no run, without reading any result', async () => {
     render(<DashboardClient />)
 
-    const search = await screen.findByRole('searchbox', { name: 'Search environments' })
-    fireEvent.change(search, { target: { value: 'rotterdam' } })
-    expect(screen.queryByRole('link', { name: /amsterdam district environment/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /rotterdam lec environment/i })).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('radio', { name: 'Buildings' }))
-    expect(screen.getByText('No matching environments')).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /reset filters/i }))
-    expect(screen.getByRole('link', { name: /amsterdam district environment/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /rotterdam lec environment/i })).toBeInTheDocument()
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: /^Amsterdam District/ }))
+    expect(await screen.findByText('No optimisation result yet')).toBeInTheDocument()
+    expect(screen.getByText('Published')).toBeInTheDocument()
+    expect(getExperimentResults).toHaveBeenCalledTimes(1)
   })
 
-  it('shows the empty state and a load error when environments fail', async () => {
-    vi.mocked(getEnvironments).mockRejectedValue(new Error('API error 502'))
+  it('points to the environments page when there are none', async () => {
+    vi.mocked(getEnvironments).mockResolvedValue([])
     render(<DashboardClient />)
 
-    expect(await screen.findByText('Failed to load environments: API error 502')).toBeInTheDocument()
-    expect(screen.getByText('No environments yet')).toBeInTheDocument()
+    expect(await screen.findByText('No environments yet')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /new environment/i })).toHaveAttribute('href', '/environments')
+  })
+
+  it('says Home did not load and retries', async () => {
+    vi.mocked(getEnvironments).mockRejectedValueOnce(new Error('API error 502'))
+    render(<DashboardClient />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'LEC dispatch' })).toBeInTheDocument())
   })
 })

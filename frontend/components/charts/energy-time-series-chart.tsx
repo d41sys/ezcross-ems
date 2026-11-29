@@ -84,6 +84,8 @@ interface EnergyTimeSeriesChartProps {
   onViewChange?: (view: EnergyTimeSeriesView) => void
   /** Hide this chart's own day controls when a parent renders one shared `DayNavigator`. */
   showDayControls?: boolean
+  /** Hairline above the legend; off where the chart sits bare on a page that already parts by space. */
+  legendRule?: boolean
 }
 
 /** Samples per day from the step between the first two `HH:MM` label endings (e.g. 00:00 → 00:15 gives 96). */
@@ -148,7 +150,7 @@ export function DayNavigator({ day, dayCount, onDayChange, view, onViewChange, d
           {selectedDate ? (
             <Popover>
               <PopoverTrigger asChild>
-                <Button type="button" variant="ghost" size="sm" className="h-10 px-2 text-xs font-medium tabular-nums text-(--text-default)" aria-label={`Choose day, ${dayTitle}`}>
+                <Button type="button" variant="ghost" size="sm" className="px-2 text-xs font-medium tabular-nums text-(--text-default)" aria-label={`Choose day, ${dayTitle}`}>
                   {dayTitle}
                 </Button>
               </PopoverTrigger>
@@ -595,6 +597,7 @@ export function EnergyTimeSeriesChart({
   view: viewProp,
   onViewChange,
   showDayControls = true,
+  legendRule = true,
 }: EnergyTimeSeriesChartProps) {
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set())
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
@@ -1149,7 +1152,7 @@ export function EnergyTimeSeriesChart({
         // Each item is one line: dot, coloured name, then the coloured number + unit. Names cap at 22 characters
         // (full name on hover) and the number slot is sized from the series' own extremes, so hovering never
         // reflows the row. When the items don't fit (narrow cards) they wrap onto a second line.
-        <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-t border-(--border-subtle) px-1 pt-2" aria-label="Chart series filter">
+        <div className={cn('flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 px-1 pt-2', legendRule && 'border-t border-(--border-subtle)')} aria-label="Chart series filter">
           {resolvedSeries.map((item) => {
             const isVisible = !hiddenSeries.has(item.id)
             const shownIndex = hoverIndex ?? lastHoverIndex

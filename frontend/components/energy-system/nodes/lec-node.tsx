@@ -27,7 +27,7 @@ export const LecNode = memo(function LecNode({ data, selected }: NodeProps) {
         iconBg="var(--node-elec-demand)"
         icon={<Network className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />}
         label={d.label}
-        spec="Energy Community"
+        spec="Energy community"
         specColor="text-(--success-foreground)"
         showSpec={false}
       >

@@ -52,7 +52,7 @@ describe('ConfigParamsSection', () => {
     })
 
     await waitFor(() => {
-      expect(screen.getByText('Configuration Parameters')).toBeInTheDocument()
+      expect(screen.getByText('Configuration parameters')).toBeInTheDocument()
       expect(screen.getByText('enabled')).toBeInTheDocument()
       expect(screen.getByText('auto_invoice')).toBeInTheDocument()
     })

@@ -218,10 +218,13 @@ function AgentPanel() {
       role="dialog"
       aria-label="AI Agent"
       className={cn(
-        'fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-(--surface-bg) shadow-float motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-6 motion-safe:duration-200',
-        'transition-[max-width]',
+        // Below `lg` it lies over the page, parted by a hairline (no shadow anywhere); from `lg` up it is the right pane of
+        // the shell, a quarter of the window.
+        'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-(--border-default) bg-(--surface-bg) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-6 motion-safe:duration-200',
+        'lg:static lg:z-auto lg:min-w-80 lg:max-w-none lg:shrink-0 lg:overflow-hidden lg:rounded-xl lg:border',
+        'transition-[max-width,width]',
         AGENT_MOTION,
-        expanded ? 'max-w-[720px]' : 'max-w-[440px]',
+        expanded ? 'max-w-[720px] lg:w-2/5' : 'max-w-[440px] lg:w-1/4',
       )}
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-(--border-subtle) pl-4 pr-2">

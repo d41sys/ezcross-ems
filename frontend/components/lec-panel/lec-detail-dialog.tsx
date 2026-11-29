@@ -55,9 +55,9 @@ const LEC_TYPE_OPTIONS = [
 const ASSET_BADGE_LABELS: Record<string, string> = {
   SOLAR_PV: 'Solar PV',
   BATTERY: 'Battery',
-  HEAT_PUMP: 'Heat Pump',
+  HEAT_PUMP: 'Heat pump',
   BOILER: 'Boiler',
-  EV_CHARGER: 'EV Charger',
+  EV_CHARGER: 'EV charger',
 }
 
 function assetBadgeLabel(assetType: string): string {
@@ -190,7 +190,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
             <div className="flex min-w-0 items-center gap-2">
               <DialogTitle className="truncate">{lec.name}</DialogTitle>
               <Badge variant="success" size="sm" className="shrink-0">
-                Energy Community
+                Energy community
               </Badge>
             </div>
             <DialogDescription className="sr-only">
@@ -327,7 +327,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
               <TabsContent value="parameters" className="m-0">
                 <div className="flex max-w-sm flex-col gap-4">
                   <Field>
-                    <FieldLabel htmlFor="lec-community-type">Energy Community type</FieldLabel>
+                    <FieldLabel htmlFor="lec-community-type">Energy community type</FieldLabel>
                     <Select
                       value={String(params['lec.type'] ?? 'informal')}
                       onValueChange={(value) => setParams({ ...params, 'lec.type': value })}

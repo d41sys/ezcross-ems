@@ -12,8 +12,8 @@ describe('AIDecisionOverride', () => {
       />
     )
 
-    expect(screen.getByText(/AI Recommended: SAC \(Deep RL\)/)).toBeInTheDocument()
-    expect(screen.getByText('Override Decision')).toBeInTheDocument()
+    expect(screen.getByText(/AI recommended: SAC \(Deep RL\)/)).toBeInTheDocument()
+    expect(screen.getByText('Override decision')).toBeInTheDocument()
   })
 
   it('shows rationale when provided', () => {
@@ -38,7 +38,7 @@ describe('AIDecisionOverride', () => {
       />
     )
 
-    expect(screen.getByText(/AI Recommended: SAC/)).toBeInTheDocument()
+    expect(screen.getByText(/AI recommended: SAC/)).toBeInTheDocument()
   })
 })
 
@@ -68,7 +68,7 @@ describe('OverrideHistory', () => {
 
     render(<OverrideHistory overrides={overrides} />)
 
-    expect(screen.getByText('Override History')).toBeInTheDocument()
+    expect(screen.getByText('Override history')).toBeInTheDocument()
     expect(screen.getByText('admin@digires.eu')).toBeInTheDocument()
     expect(screen.getByText('operator@digires.eu')).toBeInTheDocument()
     expect(screen.getByText(/Overrode: SAC/)).toBeInTheDocument()

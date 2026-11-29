@@ -275,7 +275,7 @@ export function ColorInput({
   }
 
   return (
-    <div className="rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-1 shadow-float">
+    <div className="rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-1">
       {panelContent}
     </div>
   )

@@ -173,7 +173,7 @@ export function DatasetGridEditor({
       <SheetContent
         ref={focusTrapRef}
         side="right"
-        className="flex h-full w-full max-w-full flex-col gap-0 overflow-hidden border-l border-(--border-subtle) bg-(--surface-bg) p-0 shadow-float sm:max-w-4xl"
+        className="flex h-full w-full max-w-full flex-col gap-0 overflow-hidden border-l border-(--border-subtle) bg-(--surface-bg) p-0 sm:max-w-4xl"
       >
         <SheetHeader className="shrink-0 gap-1.5 space-y-0 border-b border-(--border-subtle) p-6">
           <Text variant="eyebrow" tone="muted">
@@ -285,7 +285,7 @@ export function DatasetGridEditor({
               <Stack direction="row" align="center" gap={2}>
                 <FileSpreadsheet className="size-4 text-(--text-soft)" aria-hidden="true" />
                 <Text variant="eyebrow" tone="muted">
-                  Data Preview
+                  Data preview
                 </Text>
               </Stack>
               <Stack direction="row" align="center" gap={3}>

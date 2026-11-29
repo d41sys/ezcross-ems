@@ -1,19 +1,6 @@
 'use client'
 
-import {
-  BarChart3,
-  Check,
-  ChevronDown,
-  Download,
-  Eye,
-  MoreHorizontal,
-  Pencil,
-  Plus,
-  Search,
-  Send,
-  Trash2,
-  Upload,
-} from 'lucide-react'
+import { ArrowLeft, BarChart3, Download, MoreHorizontal, Pencil, Plus, Send, Trash2, Upload } from 'lucide-react'
 import {
   Badge,
   type BadgeStatus,
@@ -24,7 +11,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  Kbd,
+  Link,
   Text,
   Tooltip,
   TooltipContent,
@@ -33,25 +20,20 @@ import {
 } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
-/** 28 px controls with 8 px corners: the workbench top bar's one control size. */
+/** 28 px controls with 8 px corners; on the canvas the bordered ones are filled with the ground. */
 const CONTROL = 'h-7 gap-1.5 rounded-md px-2.5 text-sm font-medium [&_svg]:size-3.5'
-const ICON_CONTROL = 'size-7 rounded-md text-(--text-default) [&_svg]:size-3.5'
+const ON_CANVAS = 'bg-(--surface-bg) hover:bg-(--surface-hover)'
+const ICON_CONTROL = cn('size-7 rounded-md text-(--text-default) [&_svg]:size-3.5', ON_CANVAS)
 
 interface EnvironmentEditorToolbarProps {
   title: string
   status: string
-  /** The Home and environment tabs; they sit where a back link would. */
-  tabs: React.ReactNode
-  /** Every environment the user can switch to; the current one is marked by `currentId`. */
-  environments: Array<{ id: number; name: string }>
-  currentId: number
+  /** The `?returnTo=` of the address: the page this environment was opened from, when it asked for a way back. */
+  returnTo?: string
   runPanelOpen: boolean
   updatingStatus: boolean
   disabledRenaming?: boolean
-  onEnvironmentSelect: (id: number) => void
-  onSearchOpen: () => void
   onRunPanelToggle: () => void
-  onVisualizationOpen: () => void
   onCompareRunsOpen: () => void
   onStatusToggle: () => void
   onRename: () => void
@@ -60,19 +42,15 @@ interface EnvironmentEditorToolbarProps {
   onDelete: () => void
 }
 
+/** The row floating at the top of the editor's canvas: the environment's status on the left, the actions on it on the right. */
 export function EnvironmentEditorToolbar({
   title,
   status,
-  tabs,
-  environments,
-  currentId,
+  returnTo,
   runPanelOpen,
   updatingStatus,
   disabledRenaming = false,
-  onEnvironmentSelect,
-  onSearchOpen,
   onRunPanelToggle,
-  onVisualizationOpen,
   onCompareRunsOpen,
   onStatusToggle,
   onRename,
@@ -81,57 +59,30 @@ export function EnvironmentEditorToolbar({
   onDelete,
 }: EnvironmentEditorToolbarProps) {
   const publishLabel = status.toLowerCase() === 'published' ? 'Move to draft' : 'Publish'
+  // The address is user input: only a path on this site becomes a link.
+  const backHref = returnTo?.startsWith('/') && !returnTo.startsWith('//') ? returnTo : undefined
 
   return (
     <TooltipProvider delayDuration={200}>
-      <header className="grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_minmax(0,375px)_minmax(0,1fr)] items-center gap-3 px-3.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          {tabs}
+      <header className="pointer-events-none absolute top-3.5 right-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex h-7 items-center gap-3 *:pointer-events-auto">
+        <div className="flex min-w-0 items-center gap-2">
+          {backHref && (
+            <Link href={backHref} animation="none" className={cn(CONTROL, ON_CANVAS, 'flex shrink-0 items-center border border-(--border-default) text-(--text-default)')}>
+              <ArrowLeft aria-hidden="true" />
+              Back
+            </Link>
+          )}
+          {/* The side navigation shows the name; here it is the page heading for screen readers. */}
           <Text as="h1" className="sr-only">
             {title}
           </Text>
-          <DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="bare" className={cn(ICON_CONTROL, 'size-6 shrink-0 text-(--text-muted)')} aria-label="Switch environment">
-                    <ChevronDown aria-hidden="true" />
-                  </Button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              <TooltipContent>Switch environment</TooltipContent>
-            </Tooltip>
-            <DropdownMenuContent align="start" sideOffset={6} className="max-h-80 min-w-56 overflow-y-auto">
-              {environments.map((environment) => (
-                <DropdownMenuItem
-                  key={environment.id}
-                  aria-current={environment.id === currentId ? 'page' : undefined}
-                  onClick={() => onEnvironmentSelect(environment.id)}
-                >
-                  <span className="min-w-0 flex-1 truncate">{environment.name}</span>
-                  {environment.id === currentId && <Check className="size-3.5 text-(--text-muted)" aria-hidden="true" />}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Badge status={status.toLowerCase() as BadgeStatus} className="shrink-0" />
+          <Badge status={status.toLowerCase() as BadgeStatus} className="shrink-0 bg-(--surface-bg)" />
         </div>
 
-        <Button
-          variant="secondary"
-          size="bare"
-          onClick={onSearchOpen}
-          className="h-7 w-full justify-start gap-2 rounded-md px-2.5 text-sm font-normal text-(--text-muted) [&_svg]:size-3.5"
-        >
-          <Search aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate text-left">Search routes and actions</span>
-          <Kbd className="h-[18px] bg-(--surface-bg) text-2xs">⌘K</Kbd>
-        </Button>
-
-        <div className="flex min-w-0 items-center justify-end gap-2">
-          <Button variant="outline" size="bare" className={CONTROL} aria-pressed={runPanelOpen} onClick={onRunPanelToggle}>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button variant="outline" size="bare" className={cn(CONTROL, ON_CANVAS)} aria-pressed={runPanelOpen} onClick={onRunPanelToggle}>
             <Plus aria-hidden="true" />
-            New run
+            <span className="max-sm:sr-only">New run</span>
           </Button>
 
           <DropdownMenu>
@@ -146,16 +97,10 @@ export function EnvironmentEditorToolbar({
               <TooltipContent>More actions</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="end" sideOffset={6} className="min-w-48">
-              <DropdownMenuGroup>
-                <DropdownMenuItem onClick={onVisualizationOpen}>
-                  <Eye aria-hidden="true" />
-                  Visualization
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={onCompareRunsOpen}>
-                  <BarChart3 aria-hidden="true" />
-                  Compare runs
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
+              <DropdownMenuItem onClick={onCompareRunsOpen}>
+                <BarChart3 aria-hidden="true" />
+                Compare runs
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuItem onClick={onRename} disabled={disabledRenaming}>

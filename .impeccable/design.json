@@ -1,0 +1,601 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-21T10:00:00Z",
+  "title": "Design System: DigiRES",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Workbench Green",
+        "canonical": "#0B6E3B",
+        "tonalRamp": [
+          "#002a12",
+          "#034724",
+          "#0f6637",
+          "#2d8550",
+          "#4fa46d",
+          "#6fc48b",
+          "#9ee0b1",
+          "#cbfdd9"
+        ],
+        "canonicalOklch": "oklch(47% 0.117 153)"
+      },
+      "green-medium": {
+        "role": "accent",
+        "displayName": "Signal Green",
+        "canonical": "#17A957",
+        "tonalRamp": [
+          "#022a11",
+          "#004720",
+          "#0a6732",
+          "#0a8844",
+          "#1aaa58",
+          "#49cb77",
+          "#88e7a2",
+          "#c8ffd4"
+        ]
+      },
+      "green-soft": {
+        "role": "accent",
+        "displayName": "Pale Leaf",
+        "canonical": "#7EE27E",
+        "tonalRamp": [
+          "#012b04",
+          "#004907",
+          "#066813",
+          "#1c8925",
+          "#43a846",
+          "#64c865",
+          "#97e495",
+          "#ccfeca"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Window White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#222222",
+          "#3a3a3a",
+          "#555555",
+          "#717171",
+          "#8f8f8f",
+          "#aeaeae",
+          "#cecece",
+          "#eeeeee"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas Grey",
+        "canonical": "#f7f7f7",
+        "tonalRamp": [
+          "#222222",
+          "#3a3a3a",
+          "#555555",
+          "#717171",
+          "#8f8f8f",
+          "#aeaeae",
+          "#cecece",
+          "#eeeeee"
+        ],
+        "canonicalOklch": "oklch(98% 0.000 90)"
+      },
+      "surface-tint": {
+        "role": "neutral",
+        "displayName": "Quiet Tint",
+        "canonical": "#f5f5f6",
+        "tonalRamp": [
+          "#212122",
+          "#3a3a3b",
+          "#555556",
+          "#717172",
+          "#8f8f90",
+          "#aeaeaf",
+          "#cdcdce",
+          "#eeeeef"
+        ]
+      },
+      "surface-pressed": {
+        "role": "neutral",
+        "displayName": "Pressed Grey",
+        "canonical": "#ebebed",
+        "tonalRamp": [
+          "#212123",
+          "#3a3a3c",
+          "#555557",
+          "#717173",
+          "#8f8f91",
+          "#aeaeaf",
+          "#cdcdcf",
+          "#eeeeef"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#18181a",
+        "tonalRamp": [
+          "#212123",
+          "#3a3a3c",
+          "#555557",
+          "#717174",
+          "#8f8f91",
+          "#adadb0",
+          "#cdcdd0",
+          "#eeeef0"
+        ],
+        "canonicalOklch": "oklch(21% 0.004 286)"
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Soft Ink",
+        "canonical": "#3f3f41",
+        "tonalRamp": [
+          "#212123",
+          "#3a3a3c",
+          "#555557",
+          "#717173",
+          "#8f8f91",
+          "#aeaeb0",
+          "#cdcdcf",
+          "#eeeef0"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#6e6e73",
+        "tonalRamp": [
+          "#212124",
+          "#3a3a3e",
+          "#555559",
+          "#717176",
+          "#8e8e94",
+          "#adadb3",
+          "#cdcdd2",
+          "#eeeef1"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e5e5e7",
+        "tonalRamp": [
+          "#212123",
+          "#3a3a3c",
+          "#555557",
+          "#717173",
+          "#8f8f91",
+          "#aeaeaf",
+          "#cdcdcf",
+          "#eeeeef"
+        ],
+        "canonicalOklch": "oklch(92% 0.003 286)"
+      },
+      "hairline-subtle": {
+        "role": "neutral",
+        "displayName": "Fine Hairline",
+        "canonical": "#efeff1",
+        "tonalRamp": [
+          "#212123",
+          "#3a3a3c",
+          "#555557",
+          "#717173",
+          "#8f8f91",
+          "#aeaeaf",
+          "#cdcdcf",
+          "#eeeeef"
+        ]
+      },
+      "success": {
+        "role": "status",
+        "displayName": "Success",
+        "canonical": "#10b981",
+        "tonalRamp": [
+          "#01291a",
+          "#07462f",
+          "#046545",
+          "#00875c",
+          "#10a975",
+          "#35cb91",
+          "#7fe6b7",
+          "#c3fee0"
+        ]
+      },
+      "warning": {
+        "role": "status",
+        "displayName": "Warning",
+        "canonical": "#f59e0b",
+        "tonalRamp": [
+          "#321c00",
+          "#533202",
+          "#754b0c",
+          "#9b640e",
+          "#c27f1c",
+          "#ea9a23",
+          "#fec178",
+          "#ffebd5"
+        ]
+      },
+      "danger": {
+        "role": "status",
+        "displayName": "Danger",
+        "canonical": "#dc2626",
+        "tonalRamp": [
+          "#470002",
+          "#720408",
+          "#9f1215",
+          "#d2161c",
+          "#f7453e",
+          "#ff8579",
+          "#fdbbb2",
+          "#ffe9e6"
+        ]
+      },
+      "info": {
+        "role": "status",
+        "displayName": "Info",
+        "canonical": "#0ea5e9",
+        "tonalRamp": [
+          "#012538",
+          "#003f5d",
+          "#085c83",
+          "#077aae",
+          "#179ad8",
+          "#46bafa",
+          "#9ad6fd",
+          "#dff2fe"
+        ]
+      },
+      "series-pv": {
+        "role": "series",
+        "displayName": "PV line",
+        "canonical": "#e0a912",
+        "tonalRamp": [
+          "#2d1f00",
+          "#4b3703",
+          "#6d5000",
+          "#8f6b12",
+          "#b58701",
+          "#dba400",
+          "#f3c769",
+          "#ffecc8"
+        ]
+      },
+      "series-load": {
+        "role": "series",
+        "displayName": "Load line",
+        "canonical": "#e15759",
+        "tonalRamp": [
+          "#470007",
+          "#720315",
+          "#9f1024",
+          "#c23a40",
+          "#e55b5c",
+          "#fe8482",
+          "#fdbab7",
+          "#ffe9e7"
+        ]
+      },
+      "series-grid": {
+        "role": "series",
+        "displayName": "Grid line",
+        "canonical": "#4e79a7",
+        "tonalRamp": [
+          "#022241",
+          "#113c66",
+          "#2e5883",
+          "#4a75a2",
+          "#6793c2",
+          "#85b2e3",
+          "#add2fa",
+          "#e3f0fe"
+        ]
+      },
+      "series-battery": {
+        "role": "series",
+        "displayName": "Battery line",
+        "canonical": "#59a14f",
+        "tonalRamp": [
+          "#032a00",
+          "#0e4805",
+          "#1c6711",
+          "#3d8433",
+          "#5ba351",
+          "#7ac370",
+          "#a5e09d",
+          "#d1fdca"
+        ]
+      },
+      "series-soc": {
+        "role": "series",
+        "displayName": "State of charge line",
+        "canonical": "#b07aa1",
+        "tonalRamp": [
+          "#35132d",
+          "#56274a",
+          "#734266",
+          "#925e84",
+          "#b17ba2",
+          "#d299c2",
+          "#ecbdde",
+          "#fee6f7"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Workbench Green, hover",
+        "canonical": "#37885E",
+        "tonalRamp": [
+          "#012a17",
+          "#004729",
+          "#06663e",
+          "#32835a",
+          "#53a277",
+          "#72c295",
+          "#a0dfb9",
+          "#cdfcdf"
+        ]
+      },
+      "green-weak": {
+        "role": "accent",
+        "displayName": "Selected Wash",
+        "canonical": "rgba(23, 169, 87, 0.10)",
+        "tonalRamp": [
+          "#1b241f",
+          "#323e38",
+          "#4c5952",
+          "#68756e",
+          "#85938c",
+          "#a4b2aa",
+          "#c5d1cb",
+          "#e8f1ec"
+        ]
+      },
+      "surface-hover": {
+        "role": "neutral",
+        "displayName": "Hover Wash",
+        "canonical": "color-mix(in oklab, #ebebed 30%, transparent)",
+        "tonalRamp": [
+          "#212122",
+          "#3a3a3b",
+          "#555556",
+          "#717172",
+          "#8f8f90",
+          "#aeaeaf",
+          "#cdcdce",
+          "#eeeeef"
+        ]
+      },
+      "on-primary": {
+        "role": "primary",
+        "displayName": "On Green",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#222222",
+          "#3a3a3a",
+          "#555555",
+          "#717171",
+          "#8f8f8f",
+          "#aeaeae",
+          "#cecece",
+          "#eeeeee"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Largest page heading."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Page titles."
+      },
+      "heading": {
+        "displayName": "Heading",
+        "purpose": "Section headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Rows, forms, navigation."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons and the tab in view; the current left-panel row is semibold."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "The 'Environment' or 'Workspace' line in the left panel, meta text, badges, table cells."
+      },
+      "figure": {
+        "displayName": "Figure",
+        "purpose": "KPI values and table numbers, tabular digits."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float-light",
+        "value": "0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -4px rgb(0 0 0 / 0.1)",
+        "purpose": "The only elevation: floating panels, drawers, dialogs, toolbar pills. No border."
+      },
+      {
+        "name": "float-dark",
+        "value": "0 1px 2px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.18)",
+        "purpose": "Same role in the dark theme."
+      },
+      {
+        "name": "focus-ring",
+        "value": "0 0 0 2px #18181a",
+        "purpose": "Focus on native and bare controls in the light theme; ring-2 with a 2px offset on Button."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-soft",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Colour and press transitions on controls."
+      },
+      {
+        "name": "duration-fast",
+        "value": "150ms",
+        "purpose": "Hover and selection colour changes in tabs, rows and buttons."
+      },
+      {
+        "name": "press-scale",
+        "value": "scale(0.96)",
+        "purpose": "Button press; off under reduced motion."
+      },
+      {
+        "name": "duration-sm",
+        "value": "0.22s",
+        "purpose": "Fields, panels and popovers."
+      },
+      {
+        "name": "side-w-ease",
+        "value": "200ms var(--ease-out-soft)",
+        "purpose": "The environment pane eases `--side-w`, so the left panel width and every offset that reads it move together; off under reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one primary action on a screen, such as Publish.",
+      "html": "<button class=\"ds-btn-primary\"><svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z'/><path d='m21.854 2.147-10.94 10.939'/></svg>Publish</button>",
+      "css": ".ds-btn-primary{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:8px;background:var(--interactive-primary-bg,#0B6E3B);color:var(--interactive-primary-text,#fff);font-size:13px;font-weight:500;cursor:pointer;transition:background-color 150ms cubic-bezier(0.22,1,0.36,1),transform 150ms cubic-bezier(0.22,1,0.36,1)} .ds-btn-primary:hover{background:var(--interactive-primary-hover,#37885E)} .ds-btn-primary:focus-visible{outline:none;box-shadow:0 0 0 2px #18181a} .ds-btn-primary:active{transform:scale(0.96)} @media (prefers-reduced-motion:reduce){.ds-btn-primary:active{transform:none}}"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Secondary actions in a bar, such as New run.",
+      "html": "<button class=\"ds-btn-outline\"><svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M5 12h14'/><path d='M12 5v14'/></svg>New run</button>",
+      "css": ".ds-btn-outline{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--border-default,#e5e5e7);border-radius:8px;background:transparent;color:var(--text-default,#18181a);font-size:13px;font-weight:500;cursor:pointer;transition:background-color 150ms cubic-bezier(0.22,1,0.36,1)} .ds-btn-outline:hover{background:var(--interactive-ghost-hover,#f5f5f6)} .ds-btn-outline:focus-visible{outline:none;box-shadow:0 0 0 2px #18181a}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Quiet bar controls: search, datasets, docs, the AI agent button, close, collapse.",
+      "html": "<button class=\"ds-btn-ghost\"><svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M16 7h6v6'/><path d='m22 7-8.5 8.5-5-5L2 17'/></svg>Agent</button>",
+      "css": ".ds-btn-ghost{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--text-soft,#3f3f41);font-size:13px;font-weight:500;cursor:pointer;transition:background-color 150ms cubic-bezier(0.22,1,0.36,1),color 150ms} .ds-btn-ghost:hover{background:var(--interactive-ghost-hover,#f5f5f6);color:var(--text-default,#18181a)} .ds-btn-ghost:focus-visible{outline:none;box-shadow:0 0 0 2px #18181a}"
+    },
+    {
+      "name": "Header Tabs",
+      "kind": "nav",
+      "refersTo": "tab",
+      "description": "Home, a divider, one tab per open environment and a plus. The tab in view is a bordered chip on Canvas Grey; other tabs show their close button on hover or focus.",
+      "html": "<nav class=\"ds-tabs\" aria-label=\"Open tabs\"><a class=\"ds-tab\" href=\"#\"><svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8'/><path d='M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/></svg>Home</a><span class=\"ds-div\" aria-hidden=\"true\"></span><span class=\"ds-tab ds-tab-current\"><a href=\"#\" aria-current=\"page\">Demo District</a><button aria-label=\"Close Demo District\"><svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M18 6 6 18'/><path d='m6 6 12 12'/></svg></button></span><span class=\"ds-tab\"><a href=\"#\">LEC Template</a><button aria-label=\"Close LEC Template\"><svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M18 6 6 18'/><path d='m6 6 12 12'/></svg></button></span><a class=\"ds-tab ds-plus\" href=\"#\" aria-label=\"Open an environment\"><svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M5 12h14'/><path d='M12 5v14'/></svg></a></nav>",
+      "css": ".ds-tabs{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;display:flex;align-items:center;gap:4px} .ds-tab{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid transparent;border-radius:8px;color:var(--text-soft,#3f3f41);font-size:13px;text-decoration:none;white-space:nowrap;transition:background-color 150ms cubic-bezier(0.22,1,0.36,1),color 150ms} .ds-tab:hover{background:var(--surface-hover,#f9f9fa);color:var(--text-default,#18181a)} .ds-tab a{color:inherit;text-decoration:none} .ds-tab:has(button){padding:0 2px 0 0} .ds-tab:has(button) a{padding:0 4px 0 10px} .ds-tab button{display:flex;align-items:center;justify-content:center;width:20px;height:20px;border:0;border-radius:4px;background:transparent;color:var(--text-muted,#6e6e73);cursor:pointer;opacity:0} .ds-tab:hover button,.ds-tab button:focus-visible,.ds-tab-current button{opacity:1} .ds-tab button:hover{color:var(--text-default,#18181a)} .ds-tab-current{border-color:var(--border-default,#e5e5e7);background:var(--surface-canvas,#f7f7f7);color:var(--text-default,#18181a);font-weight:500} .ds-plus{width:28px;padding:0;justify-content:center} .ds-div{height:16px;border-left:1px solid var(--border-default,#e5e5e7)} .ds-tab:focus-visible,.ds-tab a:focus-visible,.ds-tab button:focus-visible{outline:2px solid #18181a;outline-offset:2px}"
+    },
+    {
+      "name": "Left Panel",
+      "kind": "nav",
+      "refersTo": "left-panel",
+      "description": "Floats on the environment pane inside an environment's tab (12px corners; Home has none): a green tile with the environment's name, hairline-split groups of 32px rows with 8px corners, and Docs at the foot. The current row has the green wash and green semibold text. Its width follows the eased `--side-w`.",
+      "html": "<aside class=\"ds-lp\"><span class=\"ds-tile\"><svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z'/><path d='m3.3 7 8.7 5 8.7-5'/><path d='M12 22V12'/></svg></span><p class=\"ds-lp-name\">Demo District</p><p class=\"ds-lp-sub\">Environment</p><hr class=\"ds-lp-rule\"><nav aria-label=\"Environment navigation\"><a class=\"ds-row\" href=\"#\"><svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z'/><path d='M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2'/><path d='M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2'/></svg>Energy system</a><a class=\"ds-row ds-row-current\" aria-current=\"page\" href=\"#\"><svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M16 7h6v6'/><path d='m22 7-8.5 8.5-5-5L2 17'/></svg>Forecasting</a><hr class=\"ds-lp-rule\"><a class=\"ds-row\" href=\"#\"><svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M15 12h-5'/><path d='M15 8h-5'/><path d='M19 17V5a2 2 0 0 0-2-2H4'/><path d='M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3'/></svg>Logs</a></nav><div class=\"ds-lp-foot\"><button class=\"ds-row\"><svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><circle cx='12' cy='12' r='10'/><path d='M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3'/><path d='M12 17h.01'/></svg>Docs</button></div></aside>",
+      "css": ".ds-lp{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;width:224px;box-sizing:border-box;padding:8px;border-radius:12px;background:var(--surface-bg,#fff);box-shadow:0 1px 2px rgb(0 0 0 / 0.06),0 8px 24px -4px rgb(0 0 0 / 0.1);display:flex;flex-direction:column} .ds-tile{display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:8px;background:var(--interactive-primary-bg,#0B6E3B);color:#fff} .ds-lp-name{margin:8px 0 0;padding:0 2px;font-size:13px;font-weight:600;color:var(--text-default,#18181a)} .ds-lp-sub{margin:0;padding:0 2px;font-size:11px;color:var(--text-muted,#6e6e73)} .ds-lp-rule{margin:8px 0;border:0;border-top:1px solid var(--border-default,#e5e5e7)} .ds-lp nav{display:flex;flex-direction:column;gap:2px} .ds-lp-foot{display:flex;flex-direction:column;gap:2px;margin-top:12px} .ds-row{display:flex;align-items:center;gap:10px;height:32px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--text-soft,#3f3f41);font:inherit;font-size:13px;text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color 150ms,color 150ms} .ds-row svg{flex:none} .ds-row:hover{background:var(--surface-hover,#f9f9fa);color:var(--text-default,#18181a)} .ds-row-current,.ds-row-current:hover{background:var(--interactive-selected-bg,rgba(23,169,87,0.10));color:var(--interactive-primary-bg,#0B6E3B);font-weight:600} .ds-row:focus-visible{outline:2px solid #18181a;outline-offset:2px}"
+    },
+    {
+      "name": "Floating Panel",
+      "kind": "card",
+      "refersTo": "floating-panel",
+      "description": "Panels that float over the canvas: shadow, no border, 12px corners. In the editor these are the tools strip (8px corners) with its 256px panel, the inspector and the node properties panel. The account panel is the one that also keeps its menu border.",
+      "html": "<div class=\"ds-float\"><p class=\"ds-float-title\">Inspector</p><p class=\"ds-float-text\">Battery storage</p></div>",
+      "css": ".ds-float{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;width:400px;padding:12px;border-radius:12px;background:var(--surface-bg,#fff);color:var(--text-default,#18181a);box-shadow:0 1px 2px rgb(0 0 0 / 0.06),0 8px 24px -4px rgb(0 0 0 / 0.1)} .ds-float-title{margin:0 0 4px;font-size:13px;font-weight:500} .ds-float-text{margin:0;font-size:11px;color:var(--text-muted,#6e6e73)}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "A flat card on the canvas: white, 12px corners, hairline, no shadow, no hover fill.",
+      "html": "<div class=\"ds-card\"><p class=\"ds-card-title\">Demo District</p><p class=\"ds-card-text\">Last run finished</p></div>",
+      "css": ".ds-card{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;padding:16px;border:1px solid var(--border-default,#e5e5e7);border-radius:12px;background:var(--surface-bg,#fff);color:var(--text-default,#18181a);transition:border-color 150ms} .ds-card:hover{border-color:var(--border-strong,rgba(24,24,26,0.2))} .ds-card-title{margin:0 0 4px;font-size:16px;font-weight:600;letter-spacing:-0.025em} .ds-card-text{margin:0;font-size:13px;color:var(--text-soft,#3f3f41)}"
+    },
+    {
+      "name": "Status Badge",
+      "kind": "chip",
+      "refersTo": "badge",
+      "description": "Round, 11px, tinted fill and border with deepened text; one tone per lifecycle status.",
+      "html": "<span class=\"ds-badge ds-badge-ok\">Published</span> <span class=\"ds-badge ds-badge-run\">Running</span> <span class=\"ds-badge ds-badge-bad\">Failed</span>",
+      "css": ".ds-badge{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;display:inline-flex;align-items:center;padding:2px 10px;border:1px solid;border-radius:9999px;font-size:11px;font-weight:500} .ds-badge-ok{border-color:color-mix(in srgb,#10b981 26%,transparent);background:color-mix(in srgb,#10b981 12%,#fff);color:color-mix(in srgb,#10b981 82%,#18181a)} .ds-badge-run{border-color:rgba(23,169,87,0.35);background:rgba(23,169,87,0.10);color:#0B6E3B} .ds-badge-bad{border-color:color-mix(in srgb,#ef4444 42%,transparent);background:color-mix(in srgb,#ef4444 8%,#fff);color:color-mix(in srgb,#ef4444 78%,#18181a)}"
+    },
+    {
+      "name": "Canvas Frame",
+      "kind": "custom",
+      "refersTo": "canvas-frame",
+      "description": "The framed environment pane: Canvas Grey, hairline, 12px corners, 10px clear of the window at the left, right and bottom. Inside an environment's tab the left panel floats on it, and the pane eases `--side-w` over 200ms.",
+      "html": "<div class=\"ds-window\"><div class=\"ds-canvas\"><p>Page content</p></div></div>",
+      "css": ".ds-window{font-family:'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;padding:0 10px 10px 0;background:var(--surface-bg,#fff);height:120px;box-sizing:border-box} .ds-canvas{height:100%;box-sizing:border-box;padding:16px;border:1px solid var(--border-default,#e5e5e7);border-radius:12px;background-color:var(--surface-canvas,#f7f7f7);background-image:linear-gradient(to right,var(--border-subtle,#efeff1) 1px,transparent 1px),linear-gradient(to bottom,var(--border-subtle,#efeff1) 1px,transparent 1px);background-size:72px 72px;color:var(--text-soft,#3f3f41);font-size:13px} .ds-canvas p{margin:0}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Planning Workbench",
+    "overview": "DigiRES looks like a desktop window with one work surface in it. The window ground is white. A single framed canvas fills it, with a hairline border and 12px corners. Panels float over the canvas with a soft shadow and no border. The drawing on the canvas, an isometric view of the district on a faint measuring grid, is the picture; the chrome around it stays quiet.\n\nThe system is neutral grey and near-black ink with one green, `#0B6E3B`, the brand colour. Green marks the thing that is selected and the one action that starts work. Controls are small (28px bars, 8px corners) and type is three fixed steps (11, 13 and 16px) set in one sans family. It is dense on purpose: a planner keeps several environments open as tabs and reads a lot at once.\n\nThis is the world pinned by the owner (ADR 0015, decisions 5 to 8): \"keep previous one\", the workbench look. The structure follows three references the owner chose: the header follows Tern, the environment view follows Dify's source, and the two panes follow the owner's split-pane picture. A 36px header carries the account and the tabs; below it the environment pane and, when open, the AI agent pane stand side by side. Inside an environment's tab a left panel floats on the environment pane; Home has no left panel and is a start page. The owner rejected navigation pills in the top bar. The look was left as it was.",
+    "keyCharacteristics": [
+      "White ground, one framed grey canvas, floating panels that carry a shadow instead of a border.",
+      "Green is for the selected thing and the primary action. Focus is drawn in ink, so green keeps that meaning.",
+      "28px controls and 32px left-panel rows with 8px corners; 12px corners on panes, panels and cards; 16px on dialogs.",
+      "One family (Be Vietnam Pro). Labels and figures use the same sans; figures keep equal-width digits.",
+      "Depth is one shadow plus hairlines. Motion is short and functional: the left panel's width eases over 200ms, the editor's tool panel fades in, the agent pane slides in; all of it stops under reduced motion."
+    ],
+    "rules": [
+      {
+        "name": "The Selected Green Rule",
+        "body": "Green means selected, active or the one primary action on a screen. It does not decorate headings, backgrounds or charts.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink Focus Rule",
+        "body": "In the light theme the focus ring is ink (#18181a), 2px, so that green stays free to mean selected.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "Labels, names and figures are set in the same sans as the text, sentence case, with `tabular-nums` on numbers. The mono is for code only.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Lift Rule",
+        "body": "There is one elevation. A surface either floats (shadow, no border) or sits (hairline, no shadow); it does not do both. The one exception is the account panel, which opens over the left panel and carries both its menu border and the float shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** use the shared control size in bars: 28px high, 8px corners, 13px medium text, 14px icons.",
+      "**Do** keep one primary (green) button per screen and make the rest outline or ghost.",
+      "**Do** mark the selected thing with Workbench Green: the 10% wash and green semibold text for the current left-panel row, and a filled green AI agent button while its pane is open. Use Canvas Grey and a hairline for the tab in view.",
+      "**Do** let a floating panel rely on the float shadow and drop its border; let a flat card use a hairline and no shadow.",
+      "**Do** set labels and figures in the sans, sentence case, with equal-width digits on numbers.",
+      "**Do** build new interface from `@/components/ui` primitives and the semantic tokens in `globals.css` and `workbench-look.css`; the code wins where `docs/frontend-design-system-playbook.md` disagrees.",
+      "**Do** keep text at 11, 13 or 16px, and keep muted text at #6e6e73 or darker on white."
+    ],
+    "donts": [
+      "**Don't** add a second shadow or a second elevation; there is one float shadow.",
+      "**Don't** use green for headings, decoration, backgrounds or chart series.",
+      "**Don't** change the fill of a card on hover.",
+      "**Don't** put a different corner size on a control than 8px, or on a panel than 12px, to suit one screen.",
+      "**Don't** let the header or its tab strip wrap or overflow the window: tabs scroll inside their strip, and datasets and docs hide at the stated width.",
+      "**Don't** put navigation pills in the header or give the left panel a column of its own; it floats on the environment pane.",
+      "**Don't** rely on colour alone for state; badges carry words and rows carry `aria-current`."
+    ]
+  }
+}

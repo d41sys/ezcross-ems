@@ -50,19 +50,19 @@ const NAVIGATION_ROUTES: RouteItem[] = [
 ]
 
 const ENVIRONMENT_ROUTES: Omit<RouteItem, 'href'>[] = [
-  { id: 'env-energy', label: 'Energy System', description: 'Canvas editor for energy nodes', icon: Zap, category: 'environment' },
-  { id: 'env-buildings', label: 'Building Info', description: 'Building details and parameters', icon: Building2, category: 'environment' },
+  { id: 'env-energy', label: 'Energy system', description: 'Canvas editor for energy nodes', icon: Zap, category: 'environment' },
+  { id: 'env-buildings', label: 'Building info', description: 'Building details and parameters', icon: Building2, category: 'environment' },
   { id: 'env-simulations', label: 'Simulations', description: 'Run and compare simulations', icon: Play, category: 'environment' },
   { id: 'env-visualization', label: 'Visualization', description: 'Charts and performance graphs', icon: BarChart2, category: 'environment' },
   { id: 'env-comparison', label: 'Comparison', description: 'Compare algorithms and runs', icon: GitCompare, category: 'environment' },
 ]
 
 const ACTION_ROUTES: RouteItem[] = [
-  { id: 'new-forecast', label: 'New Forecast', description: 'Set up a new forecasting task', href: '/forecasting/new', icon: TrendingUp, category: 'action' },
-  { id: 'new-optimization', label: 'New Optimization Run', description: 'Configure and run an optimization', href: '/optimization/new', icon: Gauge, category: 'action' },
-  { id: 'new-schedule', label: 'New Schedule', description: 'Create a recurring automation schedule', href: '/schedules', icon: CalendarClock, category: 'action' },
-  { id: 'upload-dataset', label: 'Upload Dataset', description: 'Import a new data file', href: '', panel: 'data', icon: Database, category: 'action' },
-  { id: 'new-workspace', label: 'New Workspace', description: 'Create a new planning workspace', href: '/workspaces', icon: Plus, category: 'action' },
+  { id: 'new-forecast', label: 'New forecast', description: 'Set up a new forecasting task', href: '/forecasting/new', icon: TrendingUp, category: 'action' },
+  { id: 'new-optimization', label: 'New optimization run', description: 'Configure and run an optimization', href: '/optimization/new', icon: Gauge, category: 'action' },
+  { id: 'new-schedule', label: 'New schedule', description: 'Create a recurring automation schedule', href: '/schedules', icon: CalendarClock, category: 'action' },
+  { id: 'upload-dataset', label: 'Upload dataset', description: 'Import a new data file', href: '', panel: 'data', icon: Database, category: 'action' },
+  { id: 'new-workspace', label: 'New workspace', description: 'Create a new planning workspace', href: '/workspaces', icon: Plus, category: 'action' },
 ]
 
 function extractEid(pathname: string): string | undefined {
@@ -93,7 +93,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   const toggleThemeItem = useMemo(() => ({
     id: 'toggle-theme',
-    label: theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+    label: theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
     description: 'Toggle appearance',
     href: '',
     icon: theme === 'dark' ? Sun : Moon,

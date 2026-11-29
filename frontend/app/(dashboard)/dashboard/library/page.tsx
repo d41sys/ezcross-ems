@@ -13,7 +13,6 @@ export default function LibraryPage() {
     <DashboardPageShell
       header={
         <PageHeader
-          eyebrow="Workspace resources"
           title="Library"
           description="Workspace-wide resources: simulations, datasets, and reference documents."
         />

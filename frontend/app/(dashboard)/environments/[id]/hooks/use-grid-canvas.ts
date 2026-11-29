@@ -253,6 +253,18 @@ export function useGridCanvas({
     [buildings.length, commitGridCanvasUpdate, env, setBuildings, setSelectedNodeId, token],
   )
 
+  /** The map view's "place on the map": the building takes the point of the registered building the user picked. */
+  const handlePlaceBuilding = useCallback(
+    (buildingId: number, latitude: number, longitude: number) => {
+      updateBuilding(token, buildingId, { latitude, longitude })
+        .then((updated) => {
+          setBuildings((prev) => prev.map((b) => (b.id === buildingId ? updated : b)))
+        })
+        .catch(() => onError('Could not save the building location.'))
+    },
+    [onError, setBuildings, token],
+  )
+
   return {
     handleNodePositionChange,
     handleNodeSizeChange,
@@ -264,5 +276,6 @@ export function useGridCanvas({
     handleOrganizeGrid,
     handleAddBuildingAtPosition,
     handleDropNode,
+    handlePlaceBuilding,
   }
 }

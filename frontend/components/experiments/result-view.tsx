@@ -34,7 +34,7 @@ export function ResultView({ experiment }: ResultViewProps) {
       {/* Raw output */}
       {experiment.results.rawOutput && (
         <div className="space-y-2">
-          <Text variant="eyebrow" tone="muted">Raw Output</Text>
+          <Text variant="eyebrow" tone="muted">Raw output</Text>
           <CodeBlock
             language="json"
             code={

@@ -295,7 +295,7 @@ export function buildGridCanvasNodes({
       draggable: true,
       selected: false,
       style: BARE,
-      data: { ...BASE_NODE_DATA, label: 'Grid Source', kind: 'gridNode' as const },
+      data: { ...BASE_NODE_DATA, label: 'Grid source', kind: 'gridNode' as const },
     },
     {
       id: 'mvBus',
@@ -305,7 +305,7 @@ export function buildGridCanvasNodes({
       draggable: true,
       selected: false,
       style: { ...BARE, width: mvBusWidth },
-      data: { ...BASE_NODE_DATA, label: 'MV Bus', kind: 'busBarNode' as const } as unknown as EnergyNodeData,
+      data: { ...BASE_NODE_DATA, label: 'MV bus', kind: 'busBarNode' as const } as unknown as EnergyNodeData,
     },
     ...zones.map((zone) => ({
       id: `transformer-${zone.zoneIdx}`,
@@ -327,7 +327,7 @@ export function buildGridCanvasNodes({
       style: { ...BARE, width: gridCanvasState.nodeSizes[`lvBus-${zone.zoneIdx}`]?.width ?? zone.width },
       data: {
         ...BASE_NODE_DATA,
-        label: `${ZONE_DEFS[zone.zoneIdx].label} LV Bus`,
+        label: `${ZONE_DEFS[zone.zoneIdx].label} LV bus`,
         kind: 'busBarNode' as const,
       } as unknown as EnergyNodeData,
     })),
@@ -571,7 +571,7 @@ function _buildNodes(
   }
 
   const nodes = []
-  nodes.push({ id: 'grid', type: 'gridNode', position: positions.grid, selected: selectedNodeId === 'grid', draggable: false, data: make('grid', 'Electricity Grid', 'gridNode') })
+  nodes.push({ id: 'grid', type: 'gridNode', position: positions.grid, selected: selectedNodeId === 'grid', draggable: false, data: make('grid', 'Electricity grid', 'gridNode') })
   if (config.hasBess) {
     nodes.push({ id: 'bessTap', type: 'junctionNode', position: positions.bessTap, selected: false, draggable: false, selectable: false, data: { carrier: 'electricity' } as unknown as EnergyNodeData })
   }
@@ -587,10 +587,10 @@ function _buildNodes(
   }
   if (config.hasBess) nodes.push({ id: 'bess', type: 'bessNode', position: positions.bess, selected: selectedNodeId === 'bess', data: make('bess', 'Battery (BESS)', 'bessNode') })
   if (config.hasPv) nodes.push({ id: 'pv', type: 'pvNode', position: positions.pv, selected: selectedNodeId === 'pv', data: make('pv', 'Photovoltaic', 'pvNode') })
-  if (config.hasHeatPump) nodes.push({ id: 'heatPump', type: 'heatPumpNode', position: positions.heatPump, selected: selectedNodeId === 'heatPump', data: make('heatPump', 'Heat Pump', 'heatPumpNode') })
-  if (config.hasBoiler) nodes.push({ id: 'boiler', type: 'boilerNode', position: positions.boiler, selected: selectedNodeId === 'boiler', data: make('boiler', 'Gas Boiler', 'boilerNode') })
-  nodes.push({ id: 'elecDemand', type: 'electricityDemandNode', position: positions.elecDemand, selected: selectedNodeId === 'elecDemand', draggable: false, data: make('elecDemand', 'Electricity Demand', 'electricityDemandNode') })
-  nodes.push({ id: 'heatDemand', type: 'heatDemandNode', position: positions.heatDemand, selected: selectedNodeId === 'heatDemand', draggable: false, data: make('heatDemand', 'Heat Demand', 'heatDemandNode') })
+  if (config.hasHeatPump) nodes.push({ id: 'heatPump', type: 'heatPumpNode', position: positions.heatPump, selected: selectedNodeId === 'heatPump', data: make('heatPump', 'Heat pump', 'heatPumpNode') })
+  if (config.hasBoiler) nodes.push({ id: 'boiler', type: 'boilerNode', position: positions.boiler, selected: selectedNodeId === 'boiler', data: make('boiler', 'Gas boiler', 'boilerNode') })
+  nodes.push({ id: 'elecDemand', type: 'electricityDemandNode', position: positions.elecDemand, selected: selectedNodeId === 'elecDemand', draggable: false, data: make('elecDemand', 'Electricity demand', 'electricityDemandNode') })
+  nodes.push({ id: 'heatDemand', type: 'heatDemandNode', position: positions.heatDemand, selected: selectedNodeId === 'heatDemand', draggable: false, data: make('heatDemand', 'Heat demand', 'heatDemandNode') })
   lecs.forEach((lec, index) => {
     const nodeId = `lec-${lec.id}`
     nodes.push({

@@ -26,7 +26,7 @@ describe('ParameterDiffView', () => {
 
   it('renders parameter comparison table', () => {
     render(<ParameterDiffView parameters={mockParameters} algorithms={algorithms} />)
-    expect(screen.getByText('Parameter Comparison')).toBeInTheDocument()
+    expect(screen.getByText('Parameter comparison')).toBeInTheDocument()
     expect(screen.getByText('battery_capacity')).toBeInTheDocument()
     expect(screen.getByText('charging_power')).toBeInTheDocument()
     expect(screen.getByText('efficiency')).toBeInTheDocument()
@@ -109,7 +109,7 @@ describe('ParameterDiffView', () => {
 
   it('renders empty table when no parameters provided', () => {
     render(<ParameterDiffView parameters={[]} algorithms={algorithms} />)
-    expect(screen.getByText('Parameter Comparison')).toBeInTheDocument()
+    expect(screen.getByText('Parameter comparison')).toBeInTheDocument()
     // Table headers should still be present
     expect(screen.getByText('SAC')).toBeInTheDocument()
   })

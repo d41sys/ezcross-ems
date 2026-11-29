@@ -180,7 +180,7 @@ export const DialogAssets: Story = {
     await expect(within(editor).getByRole('button', { name: /^air-source heat pump/i })).toHaveTextContent('COP 3.5')
     await userEvent.click(within(editor).getByRole('button', { name: /^community bess/i }))
     await expect(await body.findByRole('button', { name: /remove battery/i })).toBeVisible()
-    await expect(within(editor).getByLabelText('SoC Min')).toHaveValue(10)
+    await expect(within(editor).getByLabelText('SoC min')).toHaveValue(10)
   },
 }
 
@@ -200,7 +200,7 @@ export const DialogAddAsset: Story = {
     await expect(within(editor).getByRole('button', { name: /^battery/i })).toBeInTheDocument()
     await expect(within(body.getByRole('list', { name: 'Site energy assets' })).getByRole('button', { name: /^battery/i })).toBeInTheDocument()
     // New assets start from their own figures (40 kWh for a battery).
-    const storage = await within(editor).findByLabelText('Battery Capacity')
+    const storage = await within(editor).findByLabelText('Battery capacity')
     await expect(storage).toHaveValue(40)
     await userEvent.type(storage, '{backspace}5')
     await expect(storage).toHaveValue(45)

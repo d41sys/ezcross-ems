@@ -89,9 +89,9 @@ export function EvidenceAgentThread({ selection, artifact, blocks = [] }: Eviden
           onChange={e => setInput(e.target.value)}
           placeholder={artifact?.workload === 'optimisation' ? 'Ask about cost, limits, optimality…' : 'Ask about drivers, accuracy, hours…'}
           aria-label="Ask the evidence assistant"
-          className="h-8 flex-1 text-xs"
+          className="flex-1 text-xs"
         />
-        <Button type="submit" disabled={!input.trim()} size="sm" className="h-8">
+        <Button type="submit" disabled={!input.trim()} size="sm">
           Ask
         </Button>
       </form>

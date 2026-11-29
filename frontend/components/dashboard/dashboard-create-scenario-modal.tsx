@@ -118,48 +118,48 @@ export const BASE_SIMULATION_PARAMETERS: readonly SimulationParameter[] = [
   {
     kind: "select",
     key: "isThermal",
-    label: "Add Thermal Demand?",
+    label: "Add thermal demand?",
     options: ["No", "Yes"],
   },
   {
     kind: "select",
     key: "retrofitPackage",
-    label: "Retrofit Package",
+    label: "Retrofit package",
     options: ["Basecase", "Basic", "Advanced"],
   },
   {
     kind: "input",
     key: "retrofitParameters",
-    label: "Retrofit Parameters (REXT,RINT,UWIN,INFRATE)",
+    label: "Retrofit parameters (REXT,RINT,UWIN,INFRATE)",
     layout: "full",
   },
-  { kind: "input", key: "pvFactor", label: "PV Factor", layout: "row" },
-  { kind: "input", key: "batteryCapacity", label: "Battery Capacity (kWh)", layout: "row" },
-  { kind: "input", key: "batteryScale", label: "Battery Factor", layout: "row" },
-  { kind: "input", key: "batteryCycle", label: "Battery Cycle", layout: "row" },
-  { kind: "input", key: "batteryUse", label: "Bat. Use (%)", layout: "row" },
-  { kind: "input", key: "socMax", label: "Battery SoC Max (%)", layout: "row" },
-  { kind: "input", key: "socMin", label: "Battery SoC Min (%)", layout: "row" },
-  { kind: "input", key: "socLast", label: "Battery SoC Last (%)", layout: "row", readOnly: true },
-  { kind: "input", key: "powerContract", label: "Power Contract (kW)", layout: "row" },
-  { kind: "input", key: "batteryRate", label: "Pess Limit (kW)", layout: "row" },
-  { kind: "input", key: "chargeEff", label: "Efficiency Charge (%)", layout: "row" },
-  { kind: "input", key: "dischargeEff", label: "Efficiency Discharge (%)", layout: "row" },
+  { kind: "input", key: "pvFactor", label: "PV factor", layout: "row" },
+  { kind: "input", key: "batteryCapacity", label: "Battery capacity (kWh)", layout: "row" },
+  { kind: "input", key: "batteryScale", label: "Battery factor", layout: "row" },
+  { kind: "input", key: "batteryCycle", label: "Battery cycle", layout: "row" },
+  { kind: "input", key: "batteryUse", label: "Bat. use (%)", layout: "row" },
+  { kind: "input", key: "socMax", label: "Battery SoC max (%)", layout: "row" },
+  { kind: "input", key: "socMin", label: "Battery SoC min (%)", layout: "row" },
+  { kind: "input", key: "socLast", label: "Battery SoC last (%)", layout: "row", readOnly: true },
+  { kind: "input", key: "powerContract", label: "Power contract (kW)", layout: "row" },
+  { kind: "input", key: "batteryRate", label: "Pess limit (kW)", layout: "row" },
+  { kind: "input", key: "chargeEff", label: "Efficiency charge (%)", layout: "row" },
+  { kind: "input", key: "dischargeEff", label: "Efficiency discharge (%)", layout: "row" },
   {
     kind: "select",
     key: "status",
-    label: "Simulation Status",
+    label: "Simulation status",
     options: ["pending", "changed", "running", "completed", "failed"],
   },
 ] as const;
 
 export const ADVANCED_SIMULATION_PARAMETERS: readonly SimulationParameter[] = [
-  { kind: "input", key: "batteryRamp", label: "Battery Ramp (kW/step)", layout: "row" },
+  { kind: "input", key: "batteryRamp", label: "Battery ramp (kW/step)", layout: "row" },
   { kind: "input", key: "socInit", label: "Initial SoC (%)", layout: "row" },
   {
     kind: "select",
     key: "weatherStation",
-    label: "Weather Station",
+    label: "Weather station",
     options: NL_WEATHER_STATIONS,
   },
 ] as const;
@@ -262,7 +262,7 @@ export function DashboardCreateScenarioModal({
       <DialogContent size="lg">
         <DialogHeader>
           <Text variant="eyebrow">Simulation setup</Text>
-          <DialogTitle>Create New Simulation</DialogTitle>
+          <DialogTitle>Create new simulation</DialogTitle>
           <DialogDescription>Configure the planning scenario before adding it to the list.</DialogDescription>
         </DialogHeader>
 

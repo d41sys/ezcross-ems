@@ -233,7 +233,7 @@ export function DatasetTable({
               setPage(1)
             }}
           >
-            <SelectTrigger aria-label="Filter by category" className="h-9 w-40">
+            <SelectTrigger aria-label="Filter by category" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -248,7 +248,7 @@ export function DatasetTable({
           </Select>
 
           <Select value={sort} onValueChange={(v) => setSort(v as SortValue)}>
-            <SelectTrigger aria-label="Sort datasets" className="h-9 w-40">
+            <SelectTrigger aria-label="Sort datasets" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
