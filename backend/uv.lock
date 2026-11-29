@@ -879,7 +879,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=7.1.0" },
     { name = "python-jose", extras = ["cryptography"], specifier = ">=3.5.0" },
     { name = "python-multipart", specifier = ">=0.0.33" },
-    { name = "ragkit", extras = ["st", "pdf"], url = "https://github.com/d41sys/ragkit/releases/download/v0.4.0/ragkit-0.4.0-py3-none-any.whl" },
+    { name = "ragkit", extras = ["st", "pdf"], url = "https://github.com/d41sys/ragkit/releases/download/v0.4.1/ragkit-0.4.1-py3-none-any.whl" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.4" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "seaborn", marker = "extra == 'ml'", specifier = ">=0.13.0" },
@@ -2891,14 +2891,14 @@ wheels = [
 
 [[package]]
 name = "ragkit"
-version = "0.4.0"
-source = { url = "https://github.com/d41sys/ragkit/releases/download/v0.4.0/ragkit-0.4.0-py3-none-any.whl" }
+version = "0.4.1"
+source = { url = "https://github.com/d41sys/ragkit/releases/download/v0.4.1/ragkit-0.4.1-py3-none-any.whl" }
 dependencies = [
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
     { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
 wheels = [
-    { url = "https://github.com/d41sys/ragkit/releases/download/v0.4.0/ragkit-0.4.0-py3-none-any.whl", hash = "sha256:2bac4737b4dc948c978bc502cd93e712cac6426e848229cd1b4b0e6bad519ac2" },
+    { url = "https://github.com/d41sys/ragkit/releases/download/v0.4.1/ragkit-0.4.1-py3-none-any.whl", hash = "sha256:57a0cb0e9ced7c9b5489b64db0dce0c197fa54a11e2b845a998554cb7626225d" },
 ]
 
 [package.optional-dependencies]

@@ -48,7 +48,7 @@ explicit = true
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 ezcross-engine = { path = "../packages/ezcross-engine", editable = true }
 metalearn = { path = "../packages/metalearn", editable = true }
-ragkit = { url = "https://github.com/d41sys/ragkit/releases/download/v0.4.0/ragkit-0.4.0-py3-none-any.whl" }
+ragkit = { url = "https://github.com/d41sys/ragkit/releases/download/v0.4.1/ragkit-0.4.1-py3-none-any.whl" }
 
 [project.optional-dependencies]
 dev = [
