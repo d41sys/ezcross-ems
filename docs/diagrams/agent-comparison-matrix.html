@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Energy AI agents compared with ezcross-ems</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Geist', system-ui, sans-serif; background: #f5f5f5; color: #2d3142; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 3rem 2rem; }
+    .frame { max-width: 1388px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow { font-family: 'Geist Mono', ui-monospace, monospace; font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: #4f5d75; margin-bottom: 0.5rem; }
+    h1 { font-family: 'Instrument Serif', serif; font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.15; margin-bottom: 0.5rem; }
+    .note { font-family: 'Instrument Serif', serif; font-style: italic; color: #4f5d75; margin-bottom: 1.5rem; }
+    svg { width: 100%; min-width: 1348px; display: block; }
+    svg .nn { font-family: 'Geist', system-ui, sans-serif; font-weight: 600; }
+    svg .sl { font-family: 'Geist Mono', ui-monospace, monospace; font-size: 9px; }
+    svg .sl8 { font-family: 'Geist Mono', ui-monospace, monospace; font-size: 8px; }
+    svg .eb { font-family: 'Geist Mono', ui-monospace, monospace; font-size: 9px; letter-spacing: 0.14em; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Comparison matrix · docs/research/agent-literature-review.md §4.2</p>
+    <h1>Energy AI agents and TROEF vs. ezcross-ems</h1>
+    <p class="note">Paper rows checked against each paper&#x27;s full text on 2026-11-23 (figures not read). TROEF row: NoviqTech architecture case study (2024) and the TU/e assessment, not code. Only ezcross has an attribution method (SHAP). Blue &quot;plan:&quot; lines are ezcross next steps.</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1348 684" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="agent-comparison-matrix-title agent-comparison-matrix-desc">
+        <title id="agent-comparison-matrix-title">Energy AI agents and TROEF vs. ezcross-ems</title>
+        <desc id="agent-comparison-matrix-desc">Eight published energy AI agent studies, the TROEF platform and ezcross-ems compared on data, algorithms, forecasting, scheduling, markets, AI-agent reporting, explainable AI and user interface.</desc>
+        <rect width="1348" height="684" fill="#f5f5f5"/>
+        <rect x="12" y="72" width="196" height="52" rx="6" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="110.0" y="96" text-anchor="middle" class="nn" font-size="11" fill="#2d3142">Study / platform</text>
+        <text x="110.0" y="112" text-anchor="middle" class="sl" fill="#4f5d75">lab · energy scope</text>
+        <rect x="220" y="72" width="128" height="52" rx="6" fill="#2d3142"/>
+        <text x="284.0" y="94" text-anchor="middle" class="nn" font-size="11" fill="#ffffff">Data</text>
+        <text x="284.0" y="110" text-anchor="middle" class="sl" fill="#ffffff" opacity="0.85">inputs</text>
+        <rect x="356" y="72" width="128" height="52" rx="6" fill="#2d3142"/>
+        <text x="420.0" y="94" text-anchor="middle" class="nn" font-size="11" fill="#ffffff">Algorithms</text>
+        <text x="420.0" y="110" text-anchor="middle" class="sl" fill="#ffffff" opacity="0.85">methods</text>
+        <rect x="492" y="72" width="128" height="52" rx="6" fill="#2d3142"/>
+        <text x="556.0" y="94" text-anchor="middle" class="nn" font-size="11" fill="#ffffff">Forecast</text>
+        <text x="556.0" y="110" text-anchor="middle" class="sl" fill="#ffffff" opacity="0.85">load · PV · price</text>
+        <rect x="628" y="72" width="128" height="52" rx="6" fill="#2d3142"/>
+        <text x="692.0" y="94" text-anchor="middle" class="nn" font-size="11" fill="#ffffff">Schedule</text>
+        <text x="692.0" y="110" text-anchor="middle" class="sl" fill="#ffffff" opacity="0.85">dispatch</text>
+        <rect x="764" y="72" width="128" height="52" rx="6" fill="#2d3142"/>
+        <text x="828.0" y="94" text-anchor="middle" class="nn" font-size="11" fill="#ffffff">Market &amp; tariff</text>
+        <text x="828.0" y="110" text-anchor="middle" class="sl" fill="#ffffff" opacity="0.85">prices · products</text>
+        <rect x="900" y="72" width="128" height="52" rx="6" fill="#2d3142"/>
+        <text x="964.0" y="94" text-anchor="middle" class="nn" font-size="11" fill="#ffffff">Report (AI agent)</text>
+        <text x="964.0" y="110" text-anchor="middle" class="sl" fill="#ffffff" opacity="0.85">LLM output</text>
+        <rect x="1036" y="72" width="128" height="52" rx="6" fill="#2d3142"/>
+        <text x="1100.0" y="94" text-anchor="middle" class="nn" font-size="11" fill="#ffffff">Explainable AI</text>
+        <text x="1100.0" y="110" text-anchor="middle" class="sl" fill="#ffffff" opacity="0.85">why it decided</text>
+        <rect x="1172" y="72" width="128" height="52" rx="6" fill="#2d3142"/>
+        <text x="1236.0" y="94" text-anchor="middle" class="nn" font-size="11" fill="#ffffff">UI &amp; visuals</text>
+        <text x="1236.0" y="110" text-anchor="middle" class="sl" fill="#ffffff" opacity="0.85">dashboards</text>
+        <rect x="12" y="140" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="160" class="nn" font-size="11" fill="#2d3142">GridMind</text>
+        <text x="24" y="174" class="sl" fill="#4f5d75">Argonne · transmission</text>
+        <rect x="220" y="140" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="166" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ IEEE 14–300 bus</text>
+        <rect x="356" y="140" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="166" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ AC-OPF, N-1</text>
+        <rect x="492" y="140" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="166" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="628" y="140" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="166" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Snapshot dispatch</text>
+        <rect x="764" y="140" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="166" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Gen. cost only</text>
+        <rect x="900" y="140" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="166" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Narrated report</text>
+        <rect x="1036" y="140" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="166" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Criticality ranking</text>
+        <rect x="1172" y="140" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="166" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">CLI chat</text>
+        <rect x="12" y="188" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="208" class="nn" font-size="11" fill="#2d3142">Grid-Orch</text>
+        <text x="24" y="222" class="sl" fill="#4f5d75">ORNL · distribution</text>
+        <rect x="220" y="188" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="214" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ IEEE + SmartDS</text>
+        <rect x="356" y="188" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="214" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ OpenDSS, QSTS, PSO</text>
+        <rect x="492" y="188" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="214" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="628" y="188" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="214" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">— equipment only</text>
+        <rect x="764" y="188" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="214" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="900" y="188" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="214" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Text, charts, HTML</text>
+        <rect x="1036" y="188" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="214" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Root-cause skill</text>
+        <rect x="1172" y="188" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="214" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Dashboard + map</text>
+        <rect x="12" y="236" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="256" class="nn" font-size="11" fill="#2d3142">Grid-Agent</text>
+        <text x="24" y="270" class="sl" fill="#4f5d75">Toronto · distribution</text>
+        <rect x="220" y="236" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="262" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ IEEE 30/69, CIGRE</text>
+        <rect x="356" y="236" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="262" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ AC power flow</text>
+        <rect x="492" y="236" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="262" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="628" y="236" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="262" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">One-shot actions</text>
+        <rect x="764" y="236" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="262" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="900" y="236" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="262" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Summarizer agent</text>
+        <rect x="1036" y="236" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="262" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Why-summary</text>
+        <rect x="1172" y="236" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="262" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="12" y="284" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="304" class="nn" font-size="11" fill="#2d3142">OptAgent</text>
+        <text x="24" y="318" class="sl" fill="#4f5d75">Syracuse/PNNL · building</text>
+        <rect x="220" y="284" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="310" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">1 reference building</text>
+        <rect x="356" y="284" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="310" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ PIML simulator</text>
+        <rect x="492" y="284" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="310" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="628" y="284" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="310" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Rule-based DER</text>
+        <rect x="764" y="284" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="310" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Peak hours, cost</text>
+        <rect x="900" y="284" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="310" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Exec. summary</text>
+        <rect x="1036" y="284" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="310" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Causal narration</text>
+        <rect x="1172" y="284" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="310" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Chat + plots</text>
+        <rect x="12" y="332" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="352" class="nn" font-size="11" fill="#2d3142">TU Wien HEMS</text>
+        <text x="24" y="366" class="sl" fill="#4f5d75">TU Wien · home</text>
+        <rect x="220" y="332" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="358" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ ENTSO-E, 15-min</text>
+        <rect x="356" y="332" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="358" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Window sums</text>
+        <rect x="492" y="332" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="358" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="628" y="332" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="358" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ 3 appliances</text>
+        <rect x="764" y="332" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="358" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Wholesale only</text>
+        <rect x="900" y="332" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="358" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Cost summary</text>
+        <rect x="1036" y="332" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="358" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Slot rationale</text>
+        <rect x="1172" y="332" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="358" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Web chat + dash</text>
+        <rect x="12" y="380" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="400" class="nn" font-size="11" fill="#2d3142">HEMA</text>
+        <text x="24" y="414" class="sl" fill="#4f5d75">Arizona · home</text>
+        <rect x="220" y="380" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="406" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Household CSV, sim.</text>
+        <rect x="356" y="380" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="406" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Stats tools + RAG</text>
+        <rect x="492" y="380" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="406" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Weather only</text>
+        <rect x="628" y="380" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="406" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Sim. devices</text>
+        <rect x="764" y="380" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="406" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">TOU + rebates</text>
+        <rect x="900" y="380" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="406" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Analysis + advice</text>
+        <rect x="1036" y="380" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="406" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Action explanations</text>
+        <rect x="1172" y="380" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="406" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ React chat app</text>
+        <rect x="12" y="428" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="448" class="nn" font-size="11" fill="#2d3142">EcoHome</text>
+        <text x="24" y="462" class="sl" fill="#4f5d75">Coventry · home</text>
+        <rect x="220" y="428" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="454" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Agile, Open-Meteo</text>
+        <rect x="356" y="428" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="454" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">LLM vs MILP oracle</text>
+        <rect x="492" y="428" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="454" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">PV from irradiance</text>
+        <rect x="628" y="428" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="454" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Appliance slots</text>
+        <rect x="764" y="428" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="454" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Agile 30-min</text>
+        <rect x="900" y="428" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="454" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Schedule + savings</text>
+        <rect x="1036" y="428" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="454" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Prose rationale</text>
+        <rect x="1172" y="428" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="454" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Chat + charts</text>
+        <rect x="12" y="476" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="496" class="nn" font-size="11" fill="#2d3142">TimeCopilot</text>
+        <text x="24" y="510" class="sl" fill="#4f5d75">general · forecasting</text>
+        <rect x="220" y="476" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="502" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ GIFT-Eval</text>
+        <rect x="356" y="476" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="502" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Stats → TSFMs</text>
+        <rect x="492" y="476" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="502" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Quantiles, CRPS</text>
+        <rect x="628" y="476" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="502" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="764" y="476" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="502" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">—</text>
+        <rect x="900" y="476" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="502" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Structured report</text>
+        <rect x="1036" y="476" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="502" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Model-choice why</text>
+        <rect x="1172" y="476" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="502" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">CLI + Python API</text>
+        <rect x="12" y="524" width="196" height="44" rx="4" fill="#ffffff" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="24" y="544" class="nn" font-size="11" fill="#2d3142">TROEF</text>
+        <text x="24" y="558" class="sl" fill="#4f5d75">NL · energy community</text>
+        <rect x="220" y="524" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="550" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ ESDL data model</text>
+        <rect x="356" y="524" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="550" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">LEC MILP, opaque</text>
+        <rect x="492" y="524" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="550" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Load (architecture)</text>
+        <rect x="628" y="524" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="550" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Manual-config plans</text>
+        <rect x="764" y="524" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="550" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">P2P, flex aggregation</text>
+        <rect x="900" y="524" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="550" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">— no agent</text>
+        <rect x="1036" y="524" width="128" height="44" rx="4" fill="#f5f5f5" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1100.0" y="550" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#6b7489">— opaque results</text>
+        <rect x="1172" y="524" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="550" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Dashboards</text>
+        <rect x="12" y="572" width="196" height="44" rx="4" fill="rgba(122,140,71,0.06)" stroke="rgba(122,140,71,0.45)" stroke-width="0.8"/>
+        <text x="24" y="592" class="nn" font-size="11" fill="#7a8c47">ezcross-ems</text>
+        <text x="24" y="606" class="sl" fill="#4f5d75">TU/e · research EMS</text>
+        <rect x="220" y="572" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="284.0" y="591" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Innova, weather</text>
+        <text x="284.0" y="605" text-anchor="middle" class="sl8" fill="#2e5aa8">plan: clean site sets</text>
+        <rect x="356" y="572" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="420.0" y="591" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ MILP, MPC, RL</text>
+        <text x="420.0" y="605" text-anchor="middle" class="sl8" fill="#2e5aa8">plan: one interface</text>
+        <rect x="492" y="572" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="556.0" y="591" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ TiDE, LGBM</text>
+        <text x="556.0" y="605" text-anchor="middle" class="sl8" fill="#4f5d75">P10–P90</text>
+        <rect x="628" y="572" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="692.0" y="591" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">DA engine, RT env</text>
+        <text x="692.0" y="605" text-anchor="middle" class="sl8" fill="#2e5aa8">plan: one DA → RT</text>
+        <rect x="764" y="572" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="828.0" y="591" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Catalogue, P2P</text>
+        <text x="828.0" y="605" text-anchor="middle" class="sl8" fill="#4f5d75">no bidding yet</text>
+        <rect x="900" y="572" width="128" height="44" rx="4" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="964.0" y="591" text-anchor="middle" class="nn" font-size="10" font-weight="400" fill="#4f5d75">Forecast agent</text>
+        <text x="964.0" y="605" text-anchor="middle" class="sl8" fill="#2e5aa8">plan: study archive</text>
+        <rect x="1036" y="572" width="128" height="44" rx="4" fill="rgba(191,69,32,0.07)" stroke="#bf4520" stroke-width="1.4"/>
+        <text x="1100.0" y="591" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#bf4520">✓ Per-decision XAI</text>
+        <text x="1100.0" y="605" text-anchor="middle" class="sl8" fill="#bf4520">SHAP · CF · forecast</text>
+        <rect x="1172" y="572" width="128" height="44" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.6"/>
+        <text x="1236.0" y="591" text-anchor="middle" class="nn" font-size="10" font-weight="600" fill="#2d3142">✓ Run dashboards</text>
+        <text x="1236.0" y="605" text-anchor="middle" class="sl8" fill="#4f5d75">+ compare runs</text>
+        <line x1="12" y1="636" x2="1300" y2="636" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="12" y="662" class="eb" fill="#4f5d75">LEGEND</text>
+        <rect x="92" y="652" width="14" height="12" rx="2" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="112" y="662" class="sl" fill="#4f5d75">Has it</text>
+        <rect x="177.2" y="652" width="14" height="12" rx="2" fill="rgba(79,93,117,0.08)" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="197.2" y="662" class="sl" fill="#4f5d75">Partial</text>
+        <rect x="268.6" y="652" width="14" height="12" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.25)" stroke-width="0.8"/>
+        <text x="288.6" y="662" class="sl" fill="#4f5d75">Not found</text>
+        <rect x="372.40000000000003" y="652" width="14" height="12" rx="2" fill="rgba(191,69,32,0.07)" stroke="#bf4520" stroke-width="0.8"/>
+        <text x="392.40000000000003" y="662" class="sl" fill="#4f5d75">Main ezcross difference</text>
+        <text x="563.0" y="662" class="sl" fill="#2e5aa8">plan: = ezcross next step</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>
