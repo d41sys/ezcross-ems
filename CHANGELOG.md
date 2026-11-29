@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+* **agent:** `search_papers` returns `also_matched`, the papers that matched but did not fit the token budget, and searches inside one of them with `reference_id`, so a paper hidden by a long paper that filled the budget is listed and the agent can search inside it (ragkit 0.5.0, #288).
+
 ### Bug Fixes
 
 * **agent:** keep provider stores and default transports in lazy state, with transport-owned conversation IDs and post-commit auth synchronization, avoiding render-time ref access under the upgraded React hooks lint rules.

@@ -190,6 +190,17 @@ export interface PaperHit {
 	text: string;
 }
 
+/** A paper that matched but did not fit the token budget (no text): search inside it with `reference_id`. */
+export interface PaperMatch {
+	reference_id: number;
+	workspace_id: number;
+	title: string;
+	authors: string | null;
+	year: number | null;
+	/** Pages of its best-matching part. */
+	pages: string | null;
+}
+
 export interface PaperSearchResult {
 	query: string;
 	/** `hybrid+ce`; null when no retriever ran (nothing searchable). */
@@ -197,6 +208,8 @@ export interface PaperSearchResult {
 	estimated_tokens: number;
 	/** In rank order; empty when the library holds no searchable file (PDF, .md, .txt). */
 	papers: PaperHit[];
+	/** Best first; empty when everything that matched fit, or with `reference_id`. */
+	also_matched: PaperMatch[];
 }
 
 export class BackendError extends Error {
@@ -255,7 +268,10 @@ export interface BackendClient {
 	/** `POST /regulation/search`: EU-law articles that match the query (retrieval only). */
 	searchRegulation(body: { query: string; max_tokens?: number }, signal?: AbortSignal): Promise<RegulationSearchResult>;
 	/** `POST /library/references/search`: papers in the user's workspace libraries that match the query (retrieval only). */
-	searchPapers(body: { query: string; compare?: boolean; max_tokens?: number; workspace_id?: number }, signal?: AbortSignal): Promise<PaperSearchResult>;
+	searchPapers(
+		body: { query: string; compare?: boolean; max_tokens?: number; workspace_id?: number; reference_id?: number },
+		signal?: AbortSignal,
+	): Promise<PaperSearchResult>;
 	appendSessionEntries(
 		sessionId: string,
 		body: { entries: Array<{ seq: number; entry: unknown }> },

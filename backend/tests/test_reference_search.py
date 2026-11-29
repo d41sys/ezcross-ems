@@ -21,26 +21,41 @@ def upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def fake_ragkit(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    """Stub ``ragkit``: every file of the corpus directory is returned as one article."""
+    """Stub ``ragkit``: every file of the corpus directory is returned as one article.
+
+    Files whose stem is in ``ragkit.unfit`` are listed in ``also_matched`` instead;
+    ``documents`` returns only those files.
+    """
     calls: list[dict[str, Any]] = []
+    unfit: set[str] = set()
 
     def search(query: str, **kwargs: Any) -> SimpleNamespace:
         calls.append({"query": query, **kwargs})
         files = sorted(Path(kwargs["corpus_dir"]).iterdir())
+        documents = kwargs.get("documents")
+        if documents is not None:
+            files = [f for f in files if f.stem in documents]
         articles = [
             {"id": f.stem, "text": f"text of {f.name}", "pages": "1-2", "rank": i}
             for i, f in enumerate(files, 1)
+            if documents is not None or f.stem not in unfit
         ]
         payload = {
             "query": query,
             "retriever": "hybrid+ce",
             "articles": articles,
             "estimated_tokens": 10 * len(articles),
+            "also_matched": [
+                {"id": f.stem, "pages": "3"}
+                for f in files
+                if documents is None and f.stem in unfit
+            ],
         }
         return SimpleNamespace(to_dict=lambda: payload)
 
     module = ModuleType("ragkit")
     module.search = search  # type: ignore[attr-defined]
+    module.unfit = unfit  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "ragkit", module)
     return calls
 
@@ -113,6 +128,37 @@ async def test_search_passes_the_token_budget_and_the_compare_window(
     assert fake_ragkit[1]["window_tokens"] == 18_000
 
 
+async def test_a_paper_that_did_not_fit_is_listed_and_can_be_searched_inside(
+    auth_client: AsyncClient, upload_dir: Path, fake_ragkit: list[dict[str, Any]]
+) -> None:
+    workspace_id = await _workspace_id(auth_client)
+    paper = await _upload_paper(auth_client, workspace_id)
+    stem = Path(paper["file_path"]).stem
+    sys.modules["ragkit"].unfit.add(stem)  # type: ignore[attr-defined]
+
+    listed = await auth_client.post(URL, json={"query": "patching"})
+    inside = await auth_client.post(
+        URL, json={"query": "patching", "reference_id": paper["id"]}
+    )
+
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["papers"] == []
+    assert listed.json()["also_matched"] == [
+        {
+            "reference_id": paper["id"],
+            "workspace_id": workspace_id,
+            "title": "A Time Series is Worth 64 Words",
+            "authors": "Nie et al.",
+            "year": 2023,
+            "pages": "3",
+        }
+    ]
+    assert inside.status_code == 200, inside.text
+    assert fake_ragkit[0]["documents"] is None
+    assert fake_ragkit[1]["documents"] == [stem]
+    assert [p["reference_id"] for p in inside.json()["papers"]] == [paper["id"]]
+
+
 async def test_search_of_an_empty_library_returns_no_papers_without_ragkit(
     auth_client: AsyncClient, upload_dir: Path, fake_ragkit: list[dict[str, Any]]
 ) -> None:
@@ -127,7 +173,7 @@ async def test_search_never_reads_a_workspace_the_user_is_not_a_member_of(
     auth_client: AsyncClient, upload_dir: Path, fake_ragkit: list[dict[str, Any]]
 ) -> None:
     workspace_id = await _workspace_id(auth_client)
-    await _upload_paper(auth_client, workspace_id)
+    paper = await _upload_paper(auth_client, workspace_id)
     registered = await auth_client.post(
         "/api/v1/auth/register",
         json={
@@ -143,8 +189,12 @@ async def test_search_never_reads_a_workspace_the_user_is_not_a_member_of(
         URL, json={"query": "patching", "workspace_id": workspace_id}, headers=outsider
     )
     own = await auth_client.post(URL, json={"query": "patching"}, headers=outsider)
+    inside = await auth_client.post(
+        URL, json={"query": "patching", "reference_id": paper["id"]}, headers=outsider
+    )
 
     assert named.status_code == 404
+    assert inside.status_code == 404
     assert own.status_code == 200
     assert own.json()["papers"] == []
     assert fake_ragkit == []

@@ -113,6 +113,11 @@ class ReferenceSearchRequest(BaseModel):
         description="The question compares or surveys several papers: long papers "
         "are cut to their best-matching part so that more papers fit",
     )
+    reference_id: int | None = Field(
+        default=None,
+        description="Search inside this paper only (a `reference_id` from "
+        "`also_matched`)",
+    )
 
 
 class ReferenceSearchHit(BaseModel):
@@ -129,6 +134,17 @@ class ReferenceSearchHit(BaseModel):
     text: str = Field(description="The paper, or the matching part of a long one")
 
 
+class ReferenceMatch(BaseModel):
+    """A paper that matched but did not fit the token budget: no text."""
+
+    reference_id: int
+    workspace_id: int
+    title: str
+    authors: str | None
+    year: int | None
+    pages: str | None = Field(description="Pages of its best-matching part")
+
+
 class ReferenceSearchResponse(BaseModel):
     """Result of ``POST /library/references/search``, best match first."""
 
@@ -136,6 +152,11 @@ class ReferenceSearchResponse(BaseModel):
     retriever: str | None = Field(description="null when no file could be searched")
     estimated_tokens: int
     papers: list[ReferenceSearchHit]
+    also_matched: list[ReferenceMatch] = Field(
+        default_factory=list,
+        description="Papers that also matched but did not fit; search again with "
+        "their `reference_id` to read one",
+    )
 
 
 # ── Simulations library ───────────────────────────────────────────────────────
