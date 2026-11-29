@@ -97,14 +97,14 @@ interface KpiMeta {
 
 const KPI_META: Record<string, KpiMeta> = {
   aggregator_margin_eur: {
-    label: 'Aggregator Margin',
+    label: 'Aggregator margin',
     sub: 'Operating profit',
     icon: DollarSign,
     tone: 'success',
     toStr: formatCurrency,
   },
   grid_import_kwh: {
-    label: 'Grid Import',
+    label: 'Grid import',
     sub: 'Energy from grid',
     unit: 'kWh',
     icon: BarChart3,
@@ -112,7 +112,7 @@ const KPI_META: Record<string, KpiMeta> = {
     toStr: (v) => formatNumber(Math.round(v)),
   },
   pv_generation_kwh: {
-    label: 'PV Generation',
+    label: 'PV generation',
     sub: 'Total solar produced',
     unit: 'kWh',
     icon: Sun,
@@ -136,7 +136,7 @@ const KPI_META: Record<string, KpiMeta> = {
     toStr: (v) => formatNumber(v, 1),
   },
   peak_reduction_pct: {
-    label: 'Peak Reduction',
+    label: 'Peak reduction',
     sub: 'vs baseline demand',
     unit: '%',
     icon: Zap,
@@ -144,7 +144,7 @@ const KPI_META: Record<string, KpiMeta> = {
     toStr: (v) => formatNumber(v, 1),
   },
   cost_saving: {
-    label: 'Cost Saving',
+    label: 'Cost saving',
     sub: 'vs no-battery baseline, run horizon',
     unit: '€',
     icon: Euro,
@@ -236,7 +236,7 @@ export function ResultsPage({ token }: { token: string }) {
           description={error ?? 'Not found.'}
           action={
             <Button asChild variant="outline">
-              <Link href="/optimization" animation="none">Back to Optimization</Link>
+              <Link href="/optimization" animation="none">Back to optimization</Link>
             </Button>
           }
         />
@@ -268,7 +268,7 @@ export function ResultsPage({ token }: { token: string }) {
             onClick={() => router.push(`/optimization/new?clone=${experiment.id}`)}
           >
             <Settings2 aria-hidden="true" />
-            Edit &amp; Rerun
+            Edit and rerun
           </Button>
         }
         stats={stats.length > 0 ? stats : undefined}
@@ -290,7 +290,7 @@ export function ResultsPage({ token }: { token: string }) {
           <OptimizationRunDetails experiment={experiment} results={results} />
         </TabsContent>
 
-        <TabsContent value="xai" className="mt-6" aria-label="Explanation Lab">
+        <TabsContent value="xai" className="mt-6" aria-label="Explanation lab">
           <ExplanationLab
             artifacts={explanations}
             experimentId={experiment.id}

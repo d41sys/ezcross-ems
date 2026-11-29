@@ -1,13 +1,16 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { BookTemplate, Pencil, Plus, Trash2, Users } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { BookTemplate, LayoutList, Pencil, Plus, Sparkles, Trash2, Users, Zap } from 'lucide-react'
 import { Button, EmptyState, Text, Stack } from '@/components/ui'
 import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { cn } from '@/lib/utils'
+import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
+import { PaletteItems } from './drag-palette'
 import type { LECItem } from './lec-filter-panel'
 import type { SpatialTemplate } from '@/types/environment-metadata'
 
-type DockTab = 'communities' | 'templates' | null
+type DockTab = 'installed' | 'components' | 'communities' | 'templates' | null
 
 interface EditorDockProps {
   lecs: LECItem[]
@@ -25,20 +28,28 @@ interface EditorDockProps {
   closeSignal?: number
   /** A panel opened: the page closes whatever else sits in the same corner. */
   onOpen?: () => void
+  /** Offer the draggable components: only the diagram view takes a drop. */
+  components?: boolean
+  /** What is installed on the site: the first tool, open from 640px when the editor loads. Without it the tool is not offered. */
+  installed?: ReactNode
 }
 
 const TABS: Array<{ id: DockTab & string; icon: typeof Users; label: string }> = [
+  { id: 'installed', icon: Zap, label: 'Installed' },
+  { id: 'components', icon: LayoutList, label: 'Components' },
   { id: 'communities', icon: Users, label: 'Communities' },
   { id: 'templates', icon: BookTemplate, label: 'Templates' },
 ]
 
-// Soft-borderless design language: flat surface + hairline border, no drop
-// shadow; calm hover (soft gray), press scale.
-const PANEL_SURFACE = 'var(--surface-bg)'
-const PANEL_BORDER = '1px solid var(--border-subtle)'
-const EASE_OUT = 'cubic-bezier(0.32,0.72,0,1)'
-const EASE_SPRING = 'cubic-bezier(0.34, 1.56, 0.64, 1)'
+const TOOL = 'flex size-7 items-center justify-center rounded-[6px] transition-[background-color,color] duration-150 ease-out'
+const TOOL_IDLE = 'text-(--text-muted) hover:bg-transparent'
+const PANEL_HEADING = 'flex shrink-0 items-center gap-2 px-3.5 pt-3 pb-2'
 
+/**
+ * The editor's tools, at the top left of the canvas beside the left panel: a strip of icons, and
+ * the panel of the chosen tool to its right. The AI agent button is the strip's last item; while
+ * the strip is on the page the header hides its own (it looks for `data-slot="editor-tools"`).
+ */
 export function EditorDock({
   lecs,
   activeLecId,
@@ -54,43 +65,109 @@ export function EditorDock({
   onSaveTemplate,
   closeSignal,
   onOpen,
+  components = false,
+  installed,
 }: EditorDockProps) {
-  const [activeTab, setActiveTab] = useState<DockTab>(null)
-  const isExpanded = activeTab !== null
+  const [activeTab, setActiveTab] = useState<DockTab>(() =>
+    installed && typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches ? 'installed' : null,
+  )
+  const agentOpen = useEnvironmentTabsStore((state) => state.agentOpen)
+  const tabs = TABS.filter((tab) => (components || tab.id !== 'components') && (installed || tab.id !== 'installed'))
+  // A panel the view no longer offers closes with it.
+  const shownTab = tabs.some((tab) => tab.id === activeTab) ? activeTab : null
+  const isExpanded = shownTab !== null
 
   useEffect(() => {
-    if (closeSignal !== undefined) setActiveTab(null) // eslint-disable-line react-hooks/set-state-in-effect
+    // A click on the canvas closes a tool's panel; the summary of the site stays until its own button is pressed.
+    if (closeSignal !== undefined) setActiveTab((tab) => (tab === 'installed' ? tab : null)) // eslint-disable-line react-hooks/set-state-in-effect
   }, [closeSignal])
 
   return (
-    <>
-      {/* Expanded panel — anchored to the top-right corner; grows out of the
-          rail. The rail (below) is anchored to the SAME corner at a higher
-          z-index so its buttons overlay the panel's top-right edge (ref #14). */}
+    <div className="pointer-events-none absolute top-14 right-2.5 bottom-14 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-start gap-2">
       <div
-        aria-hidden={!isExpanded}
-        className="pointer-events-auto absolute right-2 top-2.5 z-30 w-64 origin-top-right rounded-lg shadow-float"
-        style={{
-          transformOrigin: '100% 0',
-          opacity: isExpanded ? 1 : 0,
-          transform: isExpanded ? 'scale(1)' : 'scale(0.4)',
-          pointerEvents: isExpanded ? 'auto' : 'none',
-          transition: `opacity 520ms ${EASE_OUT}, transform 320ms ${EASE_SPRING}`,
-        }}
+        role="toolbar"
+        data-slot="editor-tools"
+        aria-label="Editor tools"
+        aria-orientation="vertical"
+        className="pointer-events-auto relative isolate flex shrink-0 flex-col gap-0.5 rounded-md bg-(--surface-bg) p-0.5 shadow-float"
       >
-        <div
-          className="flex flex-col rounded-lg pr-9"
-          style={{ background: PANEL_SURFACE }}
+        <SlidingHighlight items="[data-slot=button]:not([aria-pressed=true])" className="rounded-[6px] bg-(--surface-subtle)" />
+        {tabs.map(({ id, icon: Icon, label }) => {
+          const active = shownTab === id
+          return (
+            <Button
+              key={id}
+              variant="ghost"
+              size="icon"
+              onClick={() => {
+                setActiveTab(active ? null : id)
+                if (!active) onOpen?.()
+              }}
+              aria-label={label}
+              aria-pressed={active}
+              title={label}
+              className={cn(TOOL, active ? 'bg-(--interactive-selected-bg) text-(--interactive-primary-bg) hover:bg-(--interactive-selected-bg)' : TOOL_IDLE)}
+            >
+              <Icon size={15} aria-hidden="true" />
+            </Button>
+          )
+        })}
+        {tabs.length > 0 && <span aria-hidden="true" className="mx-1.5 my-0.5 border-t border-(--border-default)" />}
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => window.dispatchEvent(new Event('agent:toggle'))}
+          aria-label="Open AI agent"
+          aria-pressed={agentOpen}
+          title="AI agent"
+          className={cn(TOOL, agentOpen ? 'bg-(--interactive-primary-bg) text-(--interactive-primary-text) hover:bg-(--interactive-primary-bg)' : TOOL_IDLE)}
         >
-          {activeTab === 'communities' && (
-            <div className="flex flex-col gap-0">
-              <div className="flex items-center gap-2 px-4 pb-2 pt-3.5 pr-12">
-                <Users size={14} className="text-(--text-soft)" />
+          <Sparkles size={15} aria-hidden="true" />
+        </Button>
+      </div>
+
+      {/* The panel stands right of the strip, level with its top, and grows down as far as the strip's
+          own bottom margin, its list scrolling inside. In a narrow window it shrinks to the room left. */}
+      <div
+        inert={!isExpanded}
+        className={cn(
+          'flex max-h-full w-64 min-w-0 origin-left flex-col overflow-hidden rounded-lg bg-(--surface-bg) shadow-float transition-[opacity,translate] duration-200 ease-(--ease-out-soft) motion-reduce:transition-none',
+          isExpanded ? 'pointer-events-auto' : '-translate-x-1.5 opacity-0',
+        )}
+      >
+          {shownTab === 'installed' && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className={PANEL_HEADING}>
+                <Zap size={14} className="text-(--text-soft)" aria-hidden="true" />
+                <Text as="span" size="sm" className="font-semibold">
+                  Installed
+                </Text>
+              </div>
+              <div className="px-3.5 pb-3.5">{installed}</div>
+            </div>
+          )}
+
+          {shownTab === 'components' && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className={PANEL_HEADING}>
+                <LayoutList size={14} className="text-(--text-soft)" aria-hidden="true" />
+                <Text as="span" size="sm" className="font-semibold">
+                  Components
+                </Text>
+              </div>
+              <PaletteItems />
+            </div>
+          )}
+
+          {shownTab === 'communities' && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className={PANEL_HEADING}>
+                <Users size={14} className="text-(--text-soft)" aria-hidden="true" />
                 <Text as="span" size="sm" className="font-semibold">
                   Communities
                 </Text>
               </div>
-              <div className="relative isolate flex flex-col gap-0 max-h-[450px] overflow-y-auto p-1.5 pr-2.5 pt-0">
+              <div className="relative isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5 pt-0">
                 {/* The box follows the pointer, and the row whose buildings are hovered on the map
                     (`data-highlighted`), so map hover and list hover share one gliding surface. */}
                 <SlidingHighlight
@@ -145,33 +222,32 @@ export function EditorDock({
                 })}
               </div>
               {onCreateLec && (
-                <div className="border-t border-(--border-subtle) p-1.5 pr-2.5">
+                <div className="shrink-0 border-t border-(--border-subtle) p-1.5">
                   <Button
                     variant="ghost"
                     onClick={onCreateLec}
                     className="flex h-auto w-full items-center justify-center gap-2 rounded-md px-2.5 py-2 transition-[background-color] duration-150 ease-out hover:bg-(--surface-subtle)"
                   >
                     <Plus size={14} aria-hidden />
-                    <Text as="span" size="sm" className="font-medium">Create Community</Text>
+                    <Text as="span" size="sm" className="font-medium">Create community</Text>
                   </Button>
                 </div>
               )}
             </div>
           )}
 
-          {activeTab === 'templates' && (
-            <div className="flex flex-col gap-0">
-              <div className="flex items-center gap-2 px-4 pb-2 pt-3.5 pr-12">
-                <BookTemplate size={14} className="text-(--text-soft)" />
+          {shownTab === 'templates' && (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className={PANEL_HEADING}>
+                <BookTemplate size={14} className="text-(--text-soft)" aria-hidden="true" />
                 <Text as="span" size="sm" className="font-semibold">
                   Templates
                 </Text>
               </div>
-              <div className="relative isolate flex flex-col gap-0 max-h-100 overflow-y-auto p-1.5 pr-2.5 pt-0">
+              <div className="relative isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5 pt-0">
                 <SlidingHighlight items="[data-template-row]" className="rounded-md bg-(--surface-subtle)" />
                 {templates.length === 0 ? (
                   <EmptyState
-                    variant="dashed"
                     size="compact"
                     icon={<BookTemplate className="size-4" aria-hidden />}
                     title="No templates yet"
@@ -230,7 +306,7 @@ export function EditorDock({
                 )}
               </div>
               {selectedCount >= 1 && (
-                <div className="p-2 pt-1">
+                <div className="shrink-0 p-2 pt-1">
                   <Button
                     variant="outline"
                     size="sm"
@@ -243,57 +319,7 @@ export function EditorDock({
               )}
             </div>
           )}
-        </div>
       </div>
-
-      {/* Icon rail — anchored to the SAME top-right corner as the panel, one
-          z-level above, so its buttons overlay the panel's top-right edge when
-          open. Standalone pill when collapsed; frame dissolves when open. */}
-      <div
-        className="pointer-events-auto absolute right-2 top-2.5 z-40 isolate flex flex-col gap-0.5 p-0.5"
-        style={{
-          background: isExpanded ? 'transparent' : PANEL_SURFACE,
-          border: isExpanded ? '1px solid transparent' : PANEL_BORDER,
-          borderRadius: 'var(--radius-md)',
-          transition: `background-color 320ms ${EASE_OUT}, border-color 320ms ${EASE_OUT}`,
-        }}
-      >
-        <SlidingHighlight items="[data-slot=button]:not([aria-pressed=true])" className="rounded-[6px] bg-(--surface-subtle)" />
-        {TABS.map(({ id, icon: Icon, label }) => {
-          const active = activeTab === id
-          return (
-            <Button
-              key={id}
-              variant="ghost"
-              size="icon"
-              onClick={() => {
-                setActiveTab(active ? null : id)
-                if (!active) onOpen?.()
-              }}
-              aria-label={label}
-              aria-pressed={active}
-              title={label}
-              className="flex size-7 items-center justify-center rounded-[6px] transition-[background-color,color] duration-150 ease-out hover:bg-transparent"
-              style={{
-                // Active + open → accent-tinted; active + closed → solid accent;
-                // inactive → muted ghost icon.
-                background: active
-                  ? isExpanded
-                    ? 'var(--interactive-selected-bg)'
-                    : 'var(--interactive-primary-bg)'
-                  : undefined,
-                color: active
-                  ? isExpanded
-                    ? 'var(--interactive-primary-bg)'
-                    : 'var(--interactive-primary-text)'
-                  : 'var(--text-muted)',
-              }}
-            >
-              <Icon size={15} />
-            </Button>
-          )
-        })}
-      </div>
-    </>
+    </div>
   )
 }

@@ -6,7 +6,7 @@ interface ComparePageProps {
 }
 
 export const metadata: Metadata = {
-  title: 'Compare Runs | DigiRES',
+  title: 'Compare runs | DigiRES',
   description:
     'Compare simulation runs side by side for an energy environment.',
 }

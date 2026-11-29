@@ -307,7 +307,7 @@ export const WorkbenchEditProfiled: Story = {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: /detailed analysis/i }))
     const drawer = within(await within(canvasElement.ownerDocument.body).findByRole('dialog'))
-    await expect(drawer.getByText('Detailed Data Analysis')).toBeInTheDocument()
+    await expect(drawer.getByText('Detailed data analysis')).toBeInTheDocument()
     await expect(drawer.getByText('temperature_c')).toBeInTheDocument()
   },
 }

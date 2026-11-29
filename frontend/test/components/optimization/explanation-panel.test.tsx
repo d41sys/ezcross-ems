@@ -11,13 +11,13 @@ describe('ExplanationPanel', () => {
   it('renders the panel', () => {
     render(<ExplanationPanel {...defaultProps} />)
     // Multiple elements contain "explanation", be more specific
-    expect(screen.getByText('Text Explanation')).toBeInTheDocument()
+    expect(screen.getByText('Text explanation')).toBeInTheDocument()
   })
 
   it('shows current hour', () => {
     render(<ExplanationPanel {...defaultProps} />)
     // Multiple elements contain "12", be more specific
-    expect(screen.getByText(/Explain Hour 12/)).toBeInTheDocument()
+    expect(screen.getByText(/Explain hour 12/)).toBeInTheDocument()
   })
 
   it('displays generate button', () => {

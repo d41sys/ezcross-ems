@@ -6,9 +6,9 @@ import { CanvasViewToggle } from '@/components/energy-system/canvas-view-toggle'
 
 describe('CanvasViewToggle', () => {
   it('marks the current view as selected', () => {
-    render(<CanvasViewToggle view="isometric" onViewChange={vi.fn()} />)
+    render(<CanvasViewToggle view="map" onViewChange={vi.fn()} />)
 
-    expect(screen.getByRole('radio', { name: 'Isometric' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Map' })).toBeChecked()
     expect(screen.getByRole('radio', { name: 'Diagram' })).not.toBeChecked()
   })
 

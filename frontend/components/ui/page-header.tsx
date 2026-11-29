@@ -131,7 +131,8 @@ export function PageHeader({
             </div>
           ) : (
             <>
-              {(eyebrow || icon) && (
+              {/* The icon only leads an eyebrow; alone it floats above the title. */}
+              {eyebrow && (
                 <div className="flex items-center gap-2">
                   {icon && (
                     <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center text-(--accent-text) [&_svg]:size-4">

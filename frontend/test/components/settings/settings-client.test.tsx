@@ -52,7 +52,7 @@ describe('SettingsClient', () => {
     // Switch to Security tab
     fireEvent.mouseDown(within(nav).getByRole('tab', { name: /security/i }))
     expect(screen.getByRole('region', { name: 'Security' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Current Password')).toBeInTheDocument()
+    expect(screen.getByLabelText('Current password')).toBeInTheDocument()
 
     // Switch to Configuration tab
     fireEvent.mouseDown(within(nav).getByRole('tab', { name: /configuration/i }))

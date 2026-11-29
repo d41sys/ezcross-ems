@@ -27,11 +27,12 @@ const buttonVariants = cva(
         bare: "",
       },
       size: {
-        default: "h-10 px-4 py-2 rounded-full",
-        sm: "h-9 px-3 rounded-md text-xs",
+        // 28px, the control height of DESIGN.md; only lg is taller.
+        default: "h-7 px-2.5 rounded-md",
+        sm: "h-7 px-2.5 rounded-md text-xs",
         lg: "h-11 px-8 rounded-md text-base",
-        icon: "size-10 rounded-full",
-        "icon-sm": "size-8 rounded-full",
+        icon: "size-7 rounded-md",
+        "icon-sm": "size-7 rounded-md",
         // No box metrics; the caller sizes the element.
         bare: "",
       },

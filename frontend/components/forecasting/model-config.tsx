@@ -53,7 +53,7 @@ type ModelConfigProps = Pick<
 
 /** Box of a Select trigger, for a DropdownMenu trigger that must look like one. */
 const SELECT_LIKE_TRIGGER = cn(
-  'group flex h-10 w-full items-center justify-between gap-2 rounded-md border border-(--border-default) bg-(--surface-bg) px-3 py-2 text-sm font-normal text-(--text-default) transition-[border-color,box-shadow] active:scale-100',
+  'group flex h-7 w-full items-center justify-between gap-2 rounded-md border border-(--border-default) bg-(--surface-bg) px-2.5 text-sm font-normal text-(--text-default) transition-[border-color,box-shadow] active:scale-100',
   'focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20',
   'disabled:cursor-not-allowed disabled:opacity-50 data-[state=open]:border-ring',
 )

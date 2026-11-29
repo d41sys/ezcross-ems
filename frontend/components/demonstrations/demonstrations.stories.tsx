@@ -340,7 +340,7 @@ export const SetupBuildingDataSource: Story = {
     await userEvent.click(await canvas.findByRole('button', { name: 'Heat', pressed: false }))
     await expect(await canvas.findByLabelText('Annual heat demand')).toBeVisible()
     await userEvent.click(await canvas.findByRole('tab', { name: 'Forecast' }))
-    await expect(await canvas.findByRole('combobox', { name: 'Electric Demand Forecast' })).toBeVisible()
+    await expect(await canvas.findByRole('combobox', { name: 'Electric demand forecast' })).toBeVisible()
   },
 }
 

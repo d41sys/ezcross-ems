@@ -81,7 +81,7 @@ export function EdgePropertiesPanel({
         <Field orientation="horizontal" className="gap-3">
           <FieldLabel htmlFor="edge-cable-type" className="whitespace-nowrap">Cable type</FieldLabel>
           <Select value={cable_type} onValueChange={(v) => onCableTypeChange(v as CableType)}>
-            <SelectTrigger id="edge-cable-type" className="h-9 w-36 shrink-0">
+            <SelectTrigger id="edge-cable-type" className="w-36 shrink-0">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

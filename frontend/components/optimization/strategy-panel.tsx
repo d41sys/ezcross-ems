@@ -81,9 +81,9 @@ const ALGORITHMS: {
   description: string
   lecOnly?: boolean
 }[] = [
-  { value: 'MILP', label: 'MILP', description: 'Mixed-Integer Linear Programming (Recommended)' },
-  { value: 'MPC', label: 'MPC', description: 'Model Predictive Control' },
-  { value: 'RULE_BASED', label: 'Rule-Based', description: 'Heuristic rule-based dispatch' },
+  { value: 'MILP', label: 'MILP', description: 'Mixed-integer linear programming (recommended)' },
+  { value: 'MPC', label: 'MPC', description: 'Model predictive control' },
+  { value: 'RULE_BASED', label: 'Rule-based', description: 'Heuristic rule-based dispatch' },
   {
     value: 'DISTRICT_MILP',
     label: 'District MILP',
@@ -92,7 +92,7 @@ const ALGORITHMS: {
   },
   {
     value: 'QMIX',
-    label: 'QMIX (Multi-Agent RL)',
+    label: 'QMIX (multi-agent RL)',
     description: 'Multi-agent RL battery coordination across the community',
     lecOnly: true,
   },
@@ -138,16 +138,16 @@ export function StrategyPanel({
     if (form.scope === 'BUILDING' && !form.building_id)
       return 'Please select a building for BUILDING scope.'
     if (form.scope === 'LEC' && !form.lec_id)
-      return 'Please select an Energy Community for LEC scope.'
+      return 'Please select an energy community for LEC scope.'
     if (form.scope === 'NETWORK' && form.lec_ids.length < 2)
-      return 'Please select at least two Energy Communities for NETWORK scope.'
+      return 'Please select at least two energy communities for NETWORK scope.'
     const min = parseFloat(form.soc_min)
     const max = parseFloat(form.soc_max)
     const init = parseFloat(form.initial_soc)
-    if (isNaN(min) || min < 0 || min > 100) return 'SoC Min must be between 0 and 100.'
-    if (isNaN(max) || max < 0 || max > 100) return 'SoC Max must be between 0 and 100.'
+    if (isNaN(min) || min < 0 || min > 100) return 'SoC min must be between 0 and 100.'
+    if (isNaN(max) || max < 0 || max > 100) return 'SoC max must be between 0 and 100.'
     if (isNaN(init) || init < 0 || init > 100) return 'Initial SoC must be between 0 and 100.'
-    if (min >= max) return 'SoC Min must be less than SoC Max.'
+    if (min >= max) return 'SoC min must be less than SoC max.'
     return null
   }
 
@@ -203,7 +203,7 @@ export function StrategyPanel({
       <CardHeader>
         <CardTitle className="text-sm flex items-center gap-2">
           <Plus className="h-4 w-4 text-(--accent-text)" aria-hidden="true" />
-          Add New Strategy
+          Add new strategy
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -216,13 +216,13 @@ export function StrategyPanel({
 
           {/* Name */}
           <FormItem>
-            <FormLabel htmlFor="strategy-name">Strategy Name</FormLabel>
+            <FormLabel htmlFor="strategy-name">Strategy name</FormLabel>
             <FormControl>
               <Input
                 id="strategy-name"
                 value={form.name}
                 onChange={e => update({ name: e.target.value })}
-                placeholder="e.g. Building MILP Optimisation"
+                placeholder="e.g. Building MILP optimisation"
                 required
                 aria-required="true"
               />
@@ -255,7 +255,7 @@ export function StrategyPanel({
                   <SelectItem value="LEC">
                     <Text as="span" className="flex items-center gap-1.5">
                       <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                      Energy Community
+                      Energy community
                     </Text>
                   </SelectItem>
                   <SelectItem value="NETWORK">
@@ -273,7 +273,7 @@ export function StrategyPanel({
                 className="text-base font-medium text-(--text-soft)"
                 id="target-label"
               >
-                {isBuilding ? 'Building' : isNetwork ? 'Energy Communities' : 'Energy Community'}
+                {isBuilding ? 'Building' : isNetwork ? 'Energy communities' : 'Energy community'}
               </FieldLabel>
               <div>
               <Collapse open={isBuilding} innerClassName="-m-1 p-1">
@@ -389,11 +389,11 @@ export function StrategyPanel({
           {/* BESS Constraints */}
           <fieldset className="space-y-3 rounded-lg border border-(--border-default) p-4">
             <Text as="legend" variant="eyebrow" className="px-1">
-              BESS Constraints
+              BESS constraints
             </Text>
             <div className="grid grid-cols-3 gap-3">
               <FormItem>
-                <FormLabel htmlFor="soc-min">SoC Min (%)</FormLabel>
+                <FormLabel htmlFor="soc-min">SoC min (%)</FormLabel>
                 <FormControl>
                   <Input
                     id="soc-min"
@@ -407,7 +407,7 @@ export function StrategyPanel({
                 </FormControl>
               </FormItem>
               <FormItem>
-                <FormLabel htmlFor="soc-max">SoC Max (%)</FormLabel>
+                <FormLabel htmlFor="soc-max">SoC max (%)</FormLabel>
                 <FormControl>
                   <Input
                     id="soc-max"
@@ -437,7 +437,7 @@ export function StrategyPanel({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <FormItem>
-                <FormLabel htmlFor="ramp-rate">Ramp Rate (kW)</FormLabel>
+                <FormLabel htmlFor="ramp-rate">Ramp rate (kW)</FormLabel>
                 <FormControl>
                   <Input
                     id="ramp-rate"
@@ -452,7 +452,7 @@ export function StrategyPanel({
                 <Text size="xs" tone="soft" className="mt-1">Maximum charge/discharge ramp per hour</Text>
               </FormItem>
               <FormItem>
-                <FormLabel htmlFor="cycle-limit">Cycle Limit (per day)</FormLabel>
+                <FormLabel htmlFor="cycle-limit">Cycle limit (per day)</FormLabel>
                 <FormControl>
                   <Input
                     id="cycle-limit"
@@ -471,7 +471,7 @@ export function StrategyPanel({
 
           <div className="flex justify-end">
             <Button type="submit" loading={isPending} aria-live="polite">
-              {isPending ? 'Adding…' : <><Plus className="h-4 w-4" data-icon="inline-start" aria-hidden="true" /> Add Strategy</>}
+              {isPending ? 'Adding…' : <><Plus className="h-4 w-4" data-icon="inline-start" aria-hidden="true" /> Add strategy</>}
             </Button>
           </div>
         </Form>

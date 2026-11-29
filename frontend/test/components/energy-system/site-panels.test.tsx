@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { BuildingInspector, SiteSummaryCard } from '@/components/energy-system/site-panels'
+import { BuildingInspector, SiteSummary } from '@/components/energy-system/site-panels'
 import type { Asset, Building, EnvironmentRun } from '@/lib/api'
 
 const building: Building = {
@@ -48,10 +48,10 @@ function run(id: number, status: EnvironmentRun['status'], algorithm: string): E
 /** The row (`<div>` holding label and value) of a label inside a panel. */
 const rowOf = (panel: HTMLElement, label: string) => within(panel).getByText(label).closest('div')
 
-describe('SiteSummaryCard', () => {
-  it('totals what is installed per kind from the given assets and transformers', () => {
+describe('SiteSummary', () => {
+  it('totals what is installed per kind from the given assets, without a transformer row', () => {
     render(
-      <SiteSummaryCard
+      <SiteSummary
         buildings={[building, { ...building, id: 2 }]}
         assets={[
           asset(1, 'SOLAR_PV', 'Roof A', 120),
@@ -64,15 +64,15 @@ describe('SiteSummaryCard', () => {
     )
 
     const card = screen.getByRole('region', { name: 'Installed on this site' })
-    expect(within(card).getByText('2 buildings')).toBeInTheDocument()
+    expect(within(card).getByText('2 buildings, 2 communities')).toBeInTheDocument()
     expect(rowOf(card, 'Solar')).toHaveTextContent('200 kW')
     expect(rowOf(card, 'Storage')).toHaveTextContent('200 kWh')
     expect(rowOf(card, 'Heat pumps')).toHaveTextContent('30 kW')
-    expect(rowOf(card, 'Transformers')).toHaveTextContent('1 MW')
+    expect(within(card).queryByText('Transformers')).toBeNull()
   })
 
   it('reads 0 for kinds that are not installed and counts one building in the singular', () => {
-    render(<SiteSummaryCard buildings={[building]} assets={[]} lecs={[]} />)
+    render(<SiteSummary buildings={[building]} assets={[]} lecs={[]} />)
 
     const card = screen.getByRole('region', { name: 'Installed on this site' })
     expect(within(card).getByText('1 building')).toBeInTheDocument()

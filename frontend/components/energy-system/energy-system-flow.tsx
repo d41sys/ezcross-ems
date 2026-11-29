@@ -31,6 +31,8 @@ import {
   FLOW_CANVAS_STYLE,
   BACKGROUND_STYLE,
   CONTROLS_STYLE,
+  CONTROLS_LABELS,
+  LEC_HIGHLIGHT_COLORS,
 } from './flow-constants'
 import type {
   EnergyFlowEdge,
@@ -56,16 +58,6 @@ import {
 
 // ── Re-exports (preserve the module's public API for existing importers/tests) ──
 export type { SystemConfig, PlannerLiveSnapshot }
-
-/** Distinct token colours for energy-community highlights on the canvas. */
-const LEC_HIGHLIGHT_COLORS = [
-  'var(--status-red)',
-  'var(--status-yellow)',
-  'var(--status-green)',
-  'var(--status-cyan)',
-  'var(--status-blue)',
-  'var(--status-magenta)',
-] as const
 
 interface EnergySystemFlowProps {
   buildings: Building[]
@@ -419,6 +411,7 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
       <ReactFlow
         nodes={nodes}
         edges={edges}
+        ariaLabelConfig={CONTROLS_LABELS}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={handleNodesChange}
@@ -453,6 +446,8 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
           position="bottom-right"
           showInteractive={false}
           style={CONTROLS_STYLE}
+          // React Flow's stylesheet is unlayered, so it beats a plain utility: hence the `!`.
+          className="[&_button]:size-7!"
         />
       </ReactFlow>
 

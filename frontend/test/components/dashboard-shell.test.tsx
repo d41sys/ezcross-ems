@@ -29,11 +29,21 @@ function renderShell(pathname: string) {
 
 describe('DashboardShell', () => {
   it('puts the page inside the labelled main landmark, under the top bar', () => {
-    renderShell('/dashboard')
+    renderShell('/environments/12/visualization')
 
     const main = screen.getByRole('main', { name: 'Dashboard content' })
     expect(main).toContainElement(screen.getByRole('heading', { name: 'Page content' }))
     expect(main).not.toContainElement(screen.getByTestId('mock-topbar'))
+    // The left panel is inside the environment pane, beside the page and not in it.
+    expect(screen.getByTestId('environment-pane')).toContainElement(screen.getByTestId('side-nav'))
+    expect(main).not.toContainElement(screen.getByTestId('side-nav'))
+  })
+
+  it('gives Home the pane without a left panel', () => {
+    renderShell('/dashboard')
+
+    expect(screen.getByRole('main', { name: 'Dashboard content' })).toBeInTheDocument()
+    expect(screen.queryByTestId('side-nav')).not.toBeInTheDocument()
   })
 
   it('shows the breadcrumb for a nested page', () => {
@@ -50,11 +60,12 @@ describe('DashboardShell', () => {
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument()
   })
 
-  it('gives the environment editor the bare page, without top bar or breadcrumb', () => {
+  it('keeps the top bar and navigation around the environment editor, without a breadcrumb', () => {
     renderShell('/environments/12')
 
     expect(screen.getByRole('heading', { name: 'Page content' })).toBeInTheDocument()
-    expect(screen.queryByTestId('mock-topbar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('mock-topbar')).toBeInTheDocument()
+    expect(screen.getByTestId('side-nav')).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument()
   })
 

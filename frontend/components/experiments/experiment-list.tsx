@@ -105,7 +105,7 @@ export function ExperimentList({ experiments, onOpen, onEdit, onDelete, onDuplic
         />
         <ToolbarFilters>
           <Select value={filter} onValueChange={(v) => { setFilter(v as FilterValue); setPage(1) }}>
-            <SelectTrigger aria-label="Filter experiments" className="h-9 w-40">
+            <SelectTrigger aria-label="Filter experiments" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -117,7 +117,7 @@ export function ExperimentList({ experiments, onOpen, onEdit, onDelete, onDuplic
             </SelectContent>
           </Select>
           <Select value={sort} onValueChange={(v) => setSort(v as SortValue)}>
-            <SelectTrigger aria-label="Sort experiments" className="h-9 w-40">
+            <SelectTrigger aria-label="Sort experiments" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -153,7 +153,7 @@ export function ExperimentList({ experiments, onOpen, onEdit, onDelete, onDuplic
           description={
             experiments.length > 0
               ? 'Change the filter or search to see more experiment runs.'
-              : 'Use New Experiment to run forecasting or optimisation models.'
+              : 'Use New experiment to run forecasting or optimisation models.'
           }
           onReset={
             experiments.length > 0 && (search !== '' || filter !== 'all' || sort !== 'newest')

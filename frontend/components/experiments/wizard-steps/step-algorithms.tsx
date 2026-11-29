@@ -89,11 +89,11 @@ export function StepAlgorithms({
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {alg.id === 'day_ahead_aggregator' ? (
                       <>
-                        <Badge variant="success" size="sm">Bilevel & Bill Protected</Badge>
+                        <Badge variant="success" size="sm">Bilevel & bill protected</Badge>
                         {priceFileAttached ? (
-                          <Badge variant="info" size="sm">Wholesale Price CSV: Attached</Badge>
+                          <Badge variant="info" size="sm">Wholesale price CSV: attached</Badge>
                         ) : (
-                          <Badge variant="neutral" size="sm">Default Wholesale Pricing</Badge>
+                          <Badge variant="neutral" size="sm">Default wholesale pricing</Badge>
                         )}
                       </>
                     ) : hasModels ? (

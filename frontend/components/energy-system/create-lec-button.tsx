@@ -14,7 +14,7 @@ export function CreateLecButton({ onCreateLec }: CreateLecButtonProps) {
         size="sm"
         onClick={onCreateLec}
         className="rounded-full shadow-float"
-        aria-label="Create Energy Community"
+        aria-label="Create energy community"
       >
         <Plus className="h-4 w-4" />
         <Text as="span" size="sm" className="ml-1.5">Add LEC</Text>

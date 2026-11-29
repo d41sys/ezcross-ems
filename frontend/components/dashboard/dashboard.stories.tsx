@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, screen, userEvent, within } from 'storybook/test'
 import { Stack, Text } from '@/components/ui'
+import { AgentProvider } from '@/components/agent/agent-provider'
 import { SizingRecommendations } from '@/components/assets/sizing-recommendations'
 import type { Asset } from '@/lib/api/environments'
 import { cn } from '@/lib/utils'
@@ -21,6 +22,7 @@ import {
   environmentRunsFixture,
   environmentsFixture,
   experimentsApiFixture,
+  optimisationResultsApiFixture,
   schedulesApiFixture,
   simulationRowsFixture,
 } from './__fixtures__/dashboard'
@@ -31,6 +33,9 @@ const dashboardApi = {
   // Honours `limit` like the API: the dashboard rail asks for 6 entries, the activity page for 25.
   '/activity': (url: string) => activityApiPage(activityFixture.slice(0, Number(/limit=(\d+)/.exec(url)?.[1] ?? 25)), activityFixture.length),
   '/environments': environmentsFixture,
+  // Home reads the result of the run on show. First match wins: the solved run, then any other run (none stored), then the list.
+  '/experiments/322/results': optimisationResultsApiFixture,
+  '/results': { status: 404, body: { detail: 'No results' } },
   '/experiments': experimentsApiFixture,
   '/schedules': schedulesApiFixture,
 }
@@ -123,6 +128,8 @@ const meta: Meta<typeof DashboardClient> = {
   component: DashboardClient,
   tags: ['autodocs'],
   beforeEach: () => seedWorkspaceStore(),
+  // Home's AI bar shares its draft with the agent pane.
+  decorators: [(Story) => <AgentProvider><Story /></AgentProvider>],
   parameters: {
     layout: 'fullscreen',
     nextjs: { appDirectory: true, navigation: { pathname: '/dashboard' } },
@@ -141,11 +148,11 @@ export const Overview: Story = {
   render: () => (
     <div className="mx-auto flex max-w-[1440px] flex-col gap-12 p-8">
       <Section
-        title="Dashboard"
-        description="Home page: header with portfolio stats, environments and recent runs, and a hairline-separated rail with scheduled runs and recent activity. Empty and error states are separate stories (they need different API responses)."
+        title="Home"
+        description="The AI bar on top; the recent environments and the chosen run's configuration in a 264px rail beside its dispatch chart and figures. Empty and error states are separate stories (they need different API responses)."
       >
         <div className="grid gap-6">
-          <State label="Dashboard · loaded" className={cn(FRAME, 'flex h-[980px] flex-col')}>
+          <State label="Dashboard · loaded" className={cn(FRAME, 'flex h-[760px] flex-col')}>
             <DashboardClient />
           </State>
           <State label="Dashboard · loading" className={cn(FRAME, 'flex h-[760px] flex-col')}>
@@ -218,17 +225,17 @@ export const Overview: Story = {
     </div>
   ),
   play: async ({ canvasElement, step }) => {
-    await step('Dashboard: recent activity opens the activity page', async () => {
+    await step('Home: the newest solved run with its result and link', async () => {
       const group = within(within(canvasElement).getByRole('group', { name: 'Dashboard · loaded' }))
-      await expect(await group.findByRole('link', { name: 'View all activity' })).toHaveAttribute('href', '/dashboard/activity')
-      await expect(group.getByRole('link', { name: 'View all runs' })).toHaveAttribute(
-        'href',
-        '/dashboard/activity?category=forecast&category=optimisation',
-      )
+      await expect(await group.findByRole('heading', { level: 2, name: 'Community dispatch · Leidsche Rijn' })).toBeInTheDocument()
+      // The link reads "Open run" until the result has loaded.
+      await expect(await group.findByRole('link', { name: 'Open result' })).toHaveAttribute('href', '/optimization/run/322')
+      await expect(group.getByText('Aggregator margin')).toBeInTheDocument()
     })
     await step('Activity page: entries grouped by day link into their own flows', async () => {
       const group = within(within(canvasElement).getByRole('group', { name: 'Activity page · loaded' }))
-      await expect(await group.findByRole('region', { name: 'Today' })).toBeInTheDocument()
+      // Day names depend on the clock (just after midnight nothing is "Today"), so count the groups.
+      await expect((await group.findAllByRole('region')).length).toBeGreaterThan(1)
       await expect(group.getAllByRole('link', { name: 'PV day-ahead forecast · Leidsche Rijn' })[0]).toHaveAttribute(
         'href',
         '/forecasting/12/result/318',
@@ -262,9 +269,9 @@ function DashboardPage({ children }: { children: ReactNode }) {
   return <div className="flex h-[900px] flex-col overflow-y-auto bg-(--surface-bg)">{children}</div>
 }
 
-/** First run: no environments, runs, schedules or activity. */
+/** First run: no environments or runs. */
 export const DashboardEmpty: Story = {
-  parameters: { mockApi: { '/activity': activityApiPage([]), '/environments': [], '/experiments': [], '/schedules': [] } },
+  parameters: { mockApi: { '/environments': [], '/experiments': [] } },
   render: () => (
     <DashboardPage>
       <DashboardClient />
@@ -272,14 +279,12 @@ export const DashboardEmpty: Story = {
   ),
 }
 
-/** Environments fail (502): error banner; runs/schedules fall back to empty lists; the activity feed fails on its own (500). */
+/** Environments fail (502): Home says so and offers Retry. */
 export const DashboardEnvironmentsError: Story = {
   parameters: {
     mockApi: {
-      '/activity': { status: 500, body: { detail: 'Internal error' } },
       '/environments': { status: 502, body: { detail: 'Bad gateway' } },
       '/experiments': experimentsApiFixture,
-      '/schedules': schedulesApiFixture,
     },
   },
   render: () => (
@@ -378,11 +383,11 @@ export const CreateScenarioAdvanced: Story = {
   },
 }
 
-/** Retrofit Package panel open: rows are as tall as the h-10 trigger. */
+/** Retrofit package panel open: rows are as tall as the h-10 trigger. */
 export const CreateScenarioRetrofitOpen: Story = {
   render: CreateScenario.render,
   play: async () => {
-    await userEvent.click(await screen.findByRole('combobox', { name: 'Retrofit Package' }))
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Retrofit package' }))
   },
 }
 

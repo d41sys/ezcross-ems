@@ -95,24 +95,24 @@ interface OptimizationDispatchChartProps {
 }
 
 const OPTIMIZATION_KPI_LABELS: Record<string, string> = {
-  cost_saving: 'Cost Saving',
-  peak_reduction: 'Peak Reduction',
-  peak_reduction_pct: 'Peak Reduction',
+  cost_saving: 'Cost saving',
+  peak_reduction: 'Peak reduction',
+  peak_reduction_pct: 'Peak reduction',
   self_suff: 'Self-sufficiency',
   self_sufficiency_pct: 'Self-sufficiency',
   self_consumption: 'Self-consumption',
   self_consumption_pct: 'Self-consumption',
-  co2_reduction: 'CO₂ Saved',
-  co2_reduction_kg: 'CO₂ Saved',
-  grid_import: 'Grid Import',
-  grid_import_kwh: 'Grid Import',
-  grid_export: 'Grid Export',
-  grid_export_kwh: 'Grid Export',
-  pv_generation: 'PV Generation',
-  pv_generation_kwh: 'PV Generation',
-  bess_cycles: 'Battery Cycles',
-  bess_utilisation: 'Battery Use',
-  bess_utilisation_pct: 'Battery Use',
+  co2_reduction: 'CO₂ saved',
+  co2_reduction_kg: 'CO₂ saved',
+  grid_import: 'Grid import',
+  grid_import_kwh: 'Grid import',
+  grid_export: 'Grid export',
+  grid_export_kwh: 'Grid export',
+  pv_generation: 'PV generation',
+  pv_generation_kwh: 'PV generation',
+  bess_cycles: 'Battery cycles',
+  bess_utilisation: 'Battery use',
+  bess_utilisation_pct: 'Battery use',
 }
 
 /** Categorical KPI colours, resolved from `--status-*` / semantic tokens. */
@@ -121,12 +121,20 @@ function optimizationKpiColors(ct: ChartTheme): string[] {
   return [status.green, ct.warning, ct.info, status.violet, status.emerald, status.gray, status.moss, status.yellow, status.blue, status.red]
 }
 
+/** Tokens of a snake_case KPI key that keep a fixed spelling (units, acronyms). */
+const KPI_TOKEN_CASE: Record<string, string> = {
+  kw: 'kW', kwh: 'kWh', mw: 'MW', mwh: 'MWh', kg: 'kg', eur: 'EUR', co2: 'CO₂',
+  pv: 'PV', bess: 'BESS', soc: 'SoC', soe: 'SoE', lec: 'LEC', mape: 'MAPE', mae: 'MAE', rmse: 'RMSE',
+}
+
 function formatKpiLabel(kpiId: string): string {
-  return OPTIMIZATION_KPI_LABELS[kpiId] ?? kpiId
+  if (OPTIMIZATION_KPI_LABELS[kpiId]) return OPTIMIZATION_KPI_LABELS[kpiId]
+  const label = kpiId
     .split('_')
     .filter(Boolean)
-    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .map(part => KPI_TOKEN_CASE[part.toLowerCase()] ?? part.toLowerCase())
     .join(' ')
+  return label.charAt(0).toUpperCase() + label.slice(1)
 }
 
 function getNumericKpiIds(
@@ -198,7 +206,7 @@ export const ForecastChart = memo(function ForecastChart({
 
   return (
     <ChartCard
-      title="Forecast vs Actual"
+      title="Forecast vs actual"
       description={mode === 'forecast' ? `${resolution} · dashed line is the model forecast` : `${resolution} · forecast error per step (above zero = over-forecast)`}
       actions={
         <ToggleGroup
@@ -294,7 +302,7 @@ export const OptimizationResultsChart = memo(function OptimizationResultsChart({
   )
   return (
     <ChartCard
-      title={title ?? 'Optimisation KPI Comparison'}
+      title={title ?? 'Optimisation KPI comparison'}
       description={description ?? 'KPI values by solver — unavailable algorithms remain visible in the run evidence'}
       actions={toolbar}
       legend={legend}
@@ -325,7 +333,7 @@ export const OptimizationDispatchChart = memo(function OptimizationDispatchChart
     return [
       {
         id: 'pv',
-        label: 'PV Generation',
+        label: 'PV generation',
         unit: 'kW',
         axis: 'power',
         color: 'var(--series-pv)',
@@ -333,7 +341,7 @@ export const OptimizationDispatchChart = memo(function OptimizationDispatchChart
       },
       {
         id: 'load',
-        label: 'Base Load',
+        label: 'Base load',
         unit: 'kW',
         axis: 'power',
         color: 'var(--series-load)',
@@ -379,7 +387,7 @@ export const OptimizationDispatchChart = memo(function OptimizationDispatchChart
 
   return (
     <ChartCard
-      title="Engine Dispatch Result"
+      title="Engine dispatch result"
       description={description}
       actions={toolbar}
       height={360}
@@ -442,7 +450,7 @@ export const AggregatorSubstationChart = memo(function AggregatorSubstationChart
       },
       {
         id: 'wholesale-price',
-        label: 'Wholesale Price',
+        label: 'Wholesale price',
         unit: 'EUR/kWh',
         axis: 'state',
         color: 'var(--series-cat-9)',
@@ -450,7 +458,7 @@ export const AggregatorSubstationChart = memo(function AggregatorSubstationChart
       },
       {
         id: 'retail-tariff-imp',
-        label: 'Retail Tariff (Imp)',
+        label: 'Retail tariff (imp)',
         unit: 'EUR/kWh',
         axis: 'state',
         color: 'var(--series-cat-6)',
@@ -458,7 +466,7 @@ export const AggregatorSubstationChart = memo(function AggregatorSubstationChart
       },
       {
         id: 'retail-tariff-exp',
-        label: 'Retail Tariff (Exp)',
+        label: 'Retail tariff (exp)',
         unit: 'EUR/kWh',
         axis: 'state',
         color: 'var(--series-cat-5)',
@@ -470,7 +478,7 @@ export const AggregatorSubstationChart = memo(function AggregatorSubstationChart
 
   const toolbar = (
     <div className="flex items-center gap-1.5">
-      <Badge variant="neutral" size="sm">Aggregator Level</Badge>
+      <Badge variant="neutral" size="sm">Aggregator level</Badge>
       <Badge variant="neutral" size="sm" icon={<Activity className="size-3" aria-hidden="true" />}>
         kW · EUR/kWh
       </Badge>
@@ -479,7 +487,7 @@ export const AggregatorSubstationChart = memo(function AggregatorSubstationChart
 
   return (
     <ChartCard
-      title="Aggregator Substation & Market Dispatch"
+      title="Aggregator substation & market dispatch"
       description={`${visibleData.length.toLocaleString()} points · wholesale arbitrage & peak congestion management`}
       actions={toolbar}
       height={360}
@@ -514,6 +522,25 @@ export interface BuildingDispatchPoint {
   netLoad?: number
 }
 
+/** PV, base load, net grid and net battery power of a dispatch, in kW on one axis. Shared by the result page and Home. */
+export function dispatchPowerSeries(points: BuildingDispatchPoint[]): EnergyTimeSeriesSeries[] {
+  const power = { unit: 'kW', axis: 'power' as const }
+  return [
+    { ...power, id: 'pv', label: 'PV generation', color: 'var(--series-pv)', values: points.map((p) => p.pv ?? 0) },
+    { ...power, id: 'load', label: 'Base load', color: 'var(--series-load)', values: points.map((p) => p.demand ?? 0) },
+    // Net grid power: + import, − export.
+    { ...power, id: 'grid', label: 'Grid', color: 'var(--series-grid)', values: points.map((p) => (p.gridImport ?? 0) - (p.gridExport ?? 0)) },
+    // Net battery power: + charging, − discharging.
+    {
+      ...power,
+      id: 'battery',
+      label: 'Battery',
+      color: 'var(--series-battery)',
+      values: points.map((p) => (p.batteryCharge ?? 0) - (p.batteryDischarge ?? 0)),
+    },
+  ]
+}
+
 export interface BuildingDispatchChartProps {
   buildingData: Record<string, BuildingDispatchPoint[]>
   buildingNames?: string[]
@@ -544,40 +571,7 @@ export const BuildingDispatchChart = memo(function BuildingDispatchChart({
     // leave a missing field out instead of drawing a fake line at 0.
     const has = (field: 'soc' | 'soe') => visibleData.some((p) => typeof p[field] === 'number' && Number.isFinite(p[field]))
     const all: EnergyTimeSeriesSeries[] = [
-      {
-        id: 'pv',
-        label: 'PV Generation',
-        unit: 'kW',
-        axis: 'power',
-        color: 'var(--series-pv)',
-        values: visibleData.map((p) => p.pv ?? 0),
-      },
-      {
-        id: 'load',
-        label: 'Base Load',
-        unit: 'kW',
-        axis: 'power',
-        color: 'var(--series-load)',
-        values: visibleData.map((p) => p.demand ?? 0),
-      },
-      {
-        // Net grid power: + import, − export.
-        id: 'grid',
-        label: 'Grid',
-        unit: 'kW',
-        axis: 'power',
-        color: 'var(--series-grid)',
-        values: visibleData.map((p) => (p.gridImport ?? 0) - (p.gridExport ?? 0)),
-      },
-      {
-        // Net battery power: + charging, − discharging.
-        id: 'battery',
-        label: 'Battery',
-        unit: 'kW',
-        axis: 'power',
-        color: 'var(--series-battery)',
-        values: visibleData.map((p) => (p.batteryCharge ?? 0) - (p.batteryDischarge ?? 0)),
-      },
+      ...dispatchPowerSeries(visibleData),
       {
         id: 'soc',
         label: 'SoC',
@@ -606,7 +600,7 @@ export const BuildingDispatchChart = memo(function BuildingDispatchChart({
     <Select value={currentBuilding} onValueChange={setSelectedBuilding}>
       <SelectTrigger
         aria-label="Select building"
-        className="h-8 w-auto min-w-44 max-w-72 justify-start gap-2 text-xs [&>svg:last-child]:ml-auto"
+        className="w-auto min-w-44 max-w-72 justify-start gap-2 text-xs [&>svg:last-child]:ml-auto"
       >
         <Building2 className="size-3.5 shrink-0 text-(--text-muted)" aria-hidden="true" />
         <SelectValue placeholder="Select building" />

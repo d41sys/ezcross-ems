@@ -65,6 +65,8 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
       return token
     },
     session({ session, token }) {
+      // Auth.js keeps the id in the token only; the environment tabs need it to tell accounts apart.
+      if (token.sub) session.user.id = token.sub
       session.user.accessToken = token.accessToken as string
       session.user.role = token.role as string
       return session

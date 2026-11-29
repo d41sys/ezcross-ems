@@ -459,7 +459,7 @@ export function SetupPage({ token }: { token: string }) {
         title={
           clonedFrom ? (
             <>
-              Edit &amp; Rerun · <Text as="span" mono>EXP-{clonedFrom}</Text>
+              Edit and rerun · <Text as="span" mono>EXP-{clonedFrom}</Text>
             </>
           ) : (
             'New optimization run'
@@ -483,7 +483,7 @@ export function SetupPage({ token }: { token: string }) {
             setRunError(null)
           }}
         >
-          <SelectTrigger id="setup-environment" aria-label="Environment" className="h-9 w-[280px]">
+          <SelectTrigger id="setup-environment" aria-label="Environment" className="w-[280px]">
             <SelectValue placeholder={envsLoading ? 'Loading…' : 'Pick an environment'} />
           </SelectTrigger>
           <SelectContent>
@@ -1535,7 +1535,7 @@ function RunPanel({
                       <InlineHelp text="MILP: exact optimal schedule. Solver list comes from the engines registered in the workspace." />
                     </div>
                     <Select value={solver} onValueChange={setSolver}>
-                      <SelectTrigger id="solver" className="h-9 min-w-0 text-xs">
+                      <SelectTrigger id="solver" className="min-w-0 text-xs">
                         <SelectValue placeholder={activeEngine ? activeEngine.name : 'Loading…'} />
                       </SelectTrigger>
                       <SelectContent>

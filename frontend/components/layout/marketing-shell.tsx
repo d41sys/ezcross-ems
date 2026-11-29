@@ -12,7 +12,7 @@ interface MarketingShellProps {
 }
 
 const primaryNav = [
-  { href: '/demos', label: 'Demo Sites' },
+  { href: '/demos', label: 'Demo sites' },
   { href: '/about', label: 'About' },
 ]
 

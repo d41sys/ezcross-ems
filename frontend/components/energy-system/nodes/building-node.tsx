@@ -4,11 +4,12 @@ import { memo } from 'react'
 import { Building2 } from 'lucide-react'
 import { Handle, Position, useStore, type NodeProps } from '@xyflow/react'
 import { Text } from '@/components/ui'
+import { BUILDING_TYPES } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 import type { EnergyNodeData } from '../types'
 
-/** Asset chip tints — node colour tokens mixed onto the building tile. */
-const CHIP_COLORS: Record<string, { background: string; color: string }> = {
+/** Asset chip tints: node colour tokens mixed onto the white building tile. */
+export const CHIP_COLORS: Record<string, { background: string; color: string }> = {
   PV:     { background: 'color-mix(in srgb, var(--node-pv) 22%, var(--surface-bg))', color: 'var(--warning-foreground)' },
   BESS:   { background: 'color-mix(in srgb, var(--node-bess) 18%, var(--surface-bg))', color: 'var(--info-foreground)' },
   HP:     { background: 'color-mix(in srgb, var(--node-heat-pump) 16%, var(--surface-bg))', color: 'var(--danger-foreground)' },
@@ -17,7 +18,7 @@ const CHIP_COLORS: Record<string, { background: string; color: string }> = {
 }
 
 function chipStyle(badge: string): { background: string; color: string } {
-  return CHIP_COLORS[badge] ?? { background: 'color-mix(in srgb, var(--surface-bg) 25%, transparent)', color: 'var(--interactive-primary-text)' }
+  return CHIP_COLORS[badge] ?? { background: 'var(--surface-subtle)', color: 'var(--text-muted)' }
 }
 
 export const BuildingNode = memo(function BuildingNode({ data, selected, dragging }: NodeProps) {
@@ -32,18 +33,9 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
   // LEC highlight color from node data
   const lecHighlightColor = d.lecHighlightColor as string | undefined
 
-  const borderStyle = selected
-    ? '2px solid var(--interactive-primary-bg)'
-    : lecHighlightColor
-    ? `2px solid ${lecHighlightColor}`
-    : '2px solid transparent'
-
-  // Selection / LEC highlight halos only — canvas glyphs carry no drop shadow.
-  const shadow = selected
-    ? '0 0 0 3px color-mix(in srgb, var(--interactive-primary-bg) 20%, transparent)'
-    : lecHighlightColor
-    ? `0 0 0 4px color-mix(in srgb, ${lecHighlightColor} 25%, transparent)`
-    : undefined
+  // Selected is a green tint with no border; a community highlight is a coloured edge and halo.
+  const borderColor = selected ? 'transparent' : lecHighlightColor ?? 'var(--border-default)'
+  const halo = !selected && lecHighlightColor ? `0 0 0 3px color-mix(in srgb, ${lecHighlightColor} 25%, transparent)` : undefined
 
   return (
     <div className={cn('relative flex flex-col items-center', !dragging && 'group')} style={{ width: 80 }}>
@@ -59,30 +51,30 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
         }}
         aria-hidden="true"
       >
-        {/* Floating hover card — flat surface, hairline border, token overlay shadow. */}
-        <div className="rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3 shadow-float">
+        {/* Floating hover card: the float hairline ring, no border of its own. */}
+        <div className="rounded-lg bg-(--surface-bg) p-3 shadow-float">
           <Text size="sm" weight="semibold" truncate>{d.label}</Text>
           {d.buildingType && (
-            <Text size="sm" tone="muted" className="mt-0.5">{d.buildingType}</Text>
+            <Text size="sm" tone="muted" className="mt-0.5">{BUILDING_TYPES.find((t) => t.value === d.buildingType)?.label ?? d.buildingType}</Text>
           )}
           <div className="my-2 border-t border-(--border-subtle)" />
           <div className="space-y-1">
             {d.elec_demand_kw != null && (
               <div className="flex justify-between">
                 <Text size="sm" tone="muted">Elec demand</Text>
-                <Text size="sm" weight="medium" mono tone="success">{d.elec_demand_kw.toFixed(1)} kW</Text>
+                <Text size="sm" weight="medium" className="tabular-nums">{d.elec_demand_kw.toFixed(1)} kW</Text>
               </div>
             )}
             {d.heat_demand_kw != null && d.heat_demand_kw > 0 && (
               <div className="flex justify-between">
                 <Text size="sm" tone="muted">Heat demand</Text>
-                <Text size="sm" weight="medium" mono tone="danger">{d.heat_demand_kw.toFixed(1)} kW</Text>
+                <Text size="sm" weight="medium" className="tabular-nums">{d.heat_demand_kw.toFixed(1)} kW</Text>
               </div>
             )}
             {d.floorAreaM2 != null && (
               <div className="flex justify-between">
                 <Text size="sm" tone="muted">Floor area</Text>
-                <Text size="sm" weight="medium" mono tone="soft">{d.floorAreaM2.toLocaleString()} m²</Text>
+                <Text size="sm" weight="medium" className="tabular-nums">{d.floorAreaM2.toLocaleString()} m²</Text>
               </div>
             )}
             <div className="flex justify-between">
@@ -107,17 +99,18 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
           )}
         </div>
       </div>
-      {/* Building node glyph — indigo tile, halo ring on selection / LEC highlight */}
+      {/* Building node glyph: a white tile with a hairline, like the network view's cards */}
       <div
-        style={{ border: borderStyle, boxShadow: shadow }}
+        style={{ borderColor, boxShadow: halo }}
         className={cn(
-          'flex w-16 flex-col items-center gap-1 rounded-xl bg-(--status-indigo) pt-2 transition-[border-color,box-shadow] duration-150 group-hover:ring-1 group-hover:ring-(--border-strong)',
+          'flex w-16 flex-col items-center gap-1 rounded-xl border pt-2 transition-[border-color,background-color,box-shadow] duration-150 group-hover:ring-1 group-hover:ring-(--border-strong)',
+          selected ? 'bg-(--interactive-selected-bg)' : 'bg-(--surface-bg)',
           d.assetBadges && d.assetBadges.length > 0 ? 'pb-1.5' : 'pb-2',
         )}
         aria-label={`Building: ${d.label}`}
         aria-describedby={`building-tooltip-${d.buildingId}`}
       >
-        <Building2 size={28} className="text-(--interactive-primary-text)" strokeWidth={1.5} />
+        <Building2 size={28} className={selected ? 'text-(--accent-text)' : 'text-(--text-default)'} strokeWidth={1.5} />
 
         {/* Asset chips — inside the block */}
         {d.assetBadges && d.assetBadges.length > 0 && (
@@ -126,7 +119,7 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
               <Text
                 as="div"
                 key={badge}
-                className="text-eyebrow-sm flex h-3.5 w-full items-center justify-center rounded-xs"
+                className="flex h-4 w-full items-center justify-center rounded-xs text-xs font-medium leading-none"
                 style={chipStyle(badge)}
               >
                 {badge}
@@ -135,8 +128,8 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
           </div>
         )}
       </div>
-      {/* Label */}
-      <Text as="span" size="sm" weight="medium" tone="soft" truncate align="center" className="mt-1.5 w-20 leading-none">
+      {/* Label: wider than the tile and up to two lines, so a name is not cut off */}
+      <Text as="span" size="sm" weight="medium" tone="soft" align="center" className="mt-1.5 line-clamp-2 w-28 leading-tight">
         {d.label}
       </Text>
       {/* Handles */}

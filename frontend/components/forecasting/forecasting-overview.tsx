@@ -137,7 +137,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Forecasting Workbench"
+        title="Forecasting workbench"
         description="Create, schedule, profile, and review typed forecasts for demand, generation, and price."
         actions={
           <Button asChild size="sm">
@@ -180,7 +180,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
               setTaskPage(1)
             }}
           >
-            <SelectTrigger className="h-8 w-44 text-xs" aria-label="Filter by type">
+            <SelectTrigger className="w-44 text-xs" aria-label="Filter by type">
               <SelectValue placeholder="All types" />
             </SelectTrigger>
             <SelectContent>
@@ -216,12 +216,12 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
           <Table framed className="[&_td]:px-2.5 [&_th]:px-2.5">
             <TableHeader>
               <TableRow>
-                <TableHead>Forecast Name</TableHead>
+                <TableHead>Forecast name</TableHead>
                 <TableHead>Type</TableHead>
-                <TableHead>Data & Resolution</TableHead>
-                <TableHead>Model & Metric</TableHead>
+                <TableHead>Data & resolution</TableHead>
+                <TableHead>Model & metric</TableHead>
                 <TableHead>Freshness</TableHead>
-                <TableHead>Latest Execution</TableHead>
+                <TableHead>Latest execution</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -376,7 +376,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
         <div className="space-y-3 pt-4">
           <div>
             <Text as="h2" variant="subheading" weight="semibold" leading="snug">
-              Active Forecast Schedules
+              Active forecast schedules
             </Text>
             <Text size="xs" tone="soft">
               Recurring forecasts refresh your predictions automatically before optimisation runs.
@@ -387,9 +387,9 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
             <Table framed>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Task Name</TableHead>
-                  <TableHead>Recurrence Cadence</TableHead>
-                  <TableHead>First / Next Run</TableHead>
+                  <TableHead>Task name</TableHead>
+                  <TableHead>Recurrence cadence</TableHead>
+                  <TableHead>First / next run</TableHead>
                   <TableHead>Timezone</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
@@ -455,7 +455,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
         }}
         title="Delete forecast task"
         itemName={deletingTask?.name || ''}
-        itemKind="Forecast Task"
+        itemKind="Forecast task"
         description="This will remove the saved forecast configuration and any active schedules attached to it. Existing experiment results will be preserved."
         onConfirm={handleConfirmDelete}
         confirmLoading={deletePending}

@@ -289,7 +289,7 @@ export function ProfilePreview({
               rangeLabel="All time"
             />
           )}
-          <Button variant="ghost" size="sm" onClick={onOpenAnalysis} className="h-10 gap-1.5 px-3">
+          <Button variant="ghost" size="sm" onClick={onOpenAnalysis} className="gap-1.5 px-3">
             Detailed analysis
             <ArrowRight className="size-3.5" aria-hidden="true" />
           </Button>
@@ -439,7 +439,7 @@ function TestRangePicker({
                 size="icon"
                 disabled={disabled}
                 aria-label="Pick the test range on a calendar"
-                className="absolute right-1 top-1/2 size-8 -translate-y-1/2 text-(--text-muted) hover:text-(--text-default)"
+                className="absolute right-0.5 top-1/2 size-6 -translate-y-1/2 text-(--text-muted) hover:text-(--text-default)"
               >
                 <CalendarIcon className="size-4" aria-hidden="true" />
               </Button>

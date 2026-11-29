@@ -3,9 +3,10 @@
 import { startTransition, useCallback, useEffect, useMemo, useState, use } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useSession } from 'next-auth/react'
+import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Building2 } from 'lucide-react'
-import { getEnvironments, getLecs, type Asset, type Environment } from '@/lib/api'
+import { getLecs, type Asset, type Environment } from '@/lib/api'
 import { EmptyState, useFilePicker, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import {
@@ -27,11 +28,8 @@ import {
   type SystemConfig,
 } from '@/components/energy-system/energy-system-flow'
 import { EnvironmentEditorToolbar } from '@/components/energy-system/environment-editor-toolbar'
-import { EnvironmentTabs } from '@/components/layout/environment-tabs'
 import { CanvasViewToggle, type CanvasView } from '@/components/energy-system/canvas-view-toggle'
-import { IsometricSiteView } from '@/components/energy-system/isometric-site-view'
-import { BuildingInspector, SiteSummaryCard } from '@/components/energy-system/site-panels'
-import { useCommandPalette } from '@/components/command-palette'
+import { BuildingInspector, SiteSummary } from '@/components/energy-system/site-panels'
 import { NetworkTreeView } from '@/components/energy-system/network-tree-view'
 import { CreateLecDialog } from '@/components/energy-system/create-lec-dialog'
 import { calculateDistance, formatDistance } from '@/lib/spatial-utils'
@@ -40,7 +38,6 @@ import { connectInChain, arrangeInGrid, distributeEvenly } from '@/lib/bulk-oper
 import { SuggestionPanel } from '@/components/energy-system/suggestion-panel'
 import { MultiSelectToolbar, type BulkAction } from '@/components/energy-system/multi-select-toolbar'
 import { EditorDock } from '@/components/energy-system/editor-dock'
-import { DragPalette } from '@/components/energy-system/drag-palette'
 import { SaveTemplateDialog } from '@/components/energy-system/save-template-dialog'
 import { EditTemplateDialog } from '@/components/energy-system/edit-template-dialog'
 import { RenameEnvironmentDialog } from '@/components/energy-system/rename-environment-dialog'
@@ -59,6 +56,9 @@ import { useGridCanvas } from './hooks/use-grid-canvas'
 import { useEnvironmentMutations } from './hooks/use-environment-mutations'
 import { useSpatialTemplates } from './hooks/use-spatial-templates'
 import { useSimulationRun } from './hooks/use-simulation-run'
+
+// The map needs WebGL and is large: it loads in the browser, when its view first opens.
+const SiteMapView = dynamic(() => import('@/components/energy-system/site-map-view').then((m) => m.SiteMapView), { ssr: false })
 
 interface NodeMenuState {
   nodeId: string
@@ -79,13 +79,13 @@ const KIND_MAP: Record<string, EnergyNodeKind> = {
 }
 
 const DEFAULT_LABEL_MAP: Record<string, string> = {
-  grid: 'Electricity Grid',
+  grid: 'Electricity grid',
   bess: 'Battery (BESS)',
   pv: 'Photovoltaic',
-  heatPump: 'Heat Pump',
-  boiler: 'Gas Boiler',
-  elecDemand: 'Electricity Demand',
-  heatDemand: 'Heat Demand',
+  heatPump: 'Heat pump',
+  boiler: 'Gas boiler',
+  elecDemand: 'Electricity demand',
+  heatDemand: 'Heat demand',
 }
 
 export default function EnvironmentPage({ params }: { params: Promise<{ id: string }> }) {
@@ -110,8 +110,6 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [selectedSimulationRowId, setSelectedSimulationRowId] = useState<string | null>(null)
   const [showSimulationPanel, setShowSimulationPanel] = useState(false)
   const [chosenView, setView] = useState<CanvasView | null>(null)
-  const [environments, setEnvironments] = useState<Environment[]>([])
-  const { openCommandPalette } = useCommandPalette()
   const [showCreateLecDialog, setShowCreateLecDialog] = useState(false)
   const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null)
   const [simulationPanelHeight, setSimulationPanelHeight] = useState(0)
@@ -157,7 +155,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   } = data
   // Decided once per load: an empty site opens on the diagram, where the first building is added,
   // and stays there while buildings are dropped in.
-  if (chosenView === null && !loading) setView(buildings.length > 0 ? 'isometric' : 'diagram')
+  if (chosenView === null && !loading) setView(buildings.length > 0 ? 'map' : 'diagram')
   const view: CanvasView = chosenView ?? 'diagram'
   const showNetworkView = view === 'network'
 
@@ -345,7 +343,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     }))
   }, [commitGridCanvasUpdate])
 
-  // The run panel lives on the diagram and isometric views; the network tree replaces the canvas.
+  // The run panel lives on the diagram and map views; the network tree replaces the canvas.
   const handleViewChange = useCallback((next: CanvasView) => {
     setView(next)
     if (next === 'network') {
@@ -359,20 +357,6 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     setView((current) => (current === 'network' ? 'diagram' : current))
     setSelectedNodeId(null)
   }, [])
-
-  // The list behind the title's environment switcher; without it the switcher shows only this one.
-  useEffect(() => {
-    if (!token) return
-    let live = true
-    getEnvironments(token)
-      .then((list) => {
-        if (live) setEnvironments(list)
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-    }
-  }, [token])
 
   const handleLecCreated = useCallback(async () => {
     if (!token) return
@@ -525,21 +509,17 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-(--surface-bg)">
+    <div className="flex h-full flex-col overflow-hidden">
+        {/* The canvas fills the environment pane: the action row and every floating panel are placed inside it, right of the left panel (`--side-w`). */}
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          {metadataPicker.input}
         <EnvironmentEditorToolbar
           title={env.name}
           status={env.status}
-          tabs={<EnvironmentTabs homeHref={returnTo ?? undefined} />}
-          environments={environments.length > 0 ? environments : [env]}
-          currentId={env.id}
+          returnTo={returnTo ?? undefined}
           runPanelOpen={showSimulationPanel}
           updatingStatus={mutations.isUpdatingStatus}
-          onEnvironmentSelect={(nextId) => {
-            if (nextId !== env.id) router.push(`/environments/${nextId}`)
-          }}
-          onSearchOpen={openCommandPalette}
           onRunPanelToggle={handleRunPanelToggle}
-          onVisualizationOpen={() => router.push(`/environments/${env.id}/visualization`)}
           onCompareRunsOpen={() => router.push(`/environments/${env.id}/compare`)}
           onStatusToggle={() => void mutations.handleStatusToggle()}
           onRename={() => mutations.setRenameOpen(true)}
@@ -548,9 +528,6 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           onExportMetadata={mutations.handleExportMetadata}
           onDelete={() => void mutations.handleDeleteEnvironment()}
         />
-        {/* The canvas frame: every floating panel below is placed inside it. */}
-        <div className="relative mx-2.5 mb-2.5 min-h-0 flex-1 overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-canvas)">
-          {metadataPicker.input}
 
           {showNetworkView ? (
             <NetworkTreeView
@@ -562,8 +539,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             />
           ) : (
             <>
-              {/* The diagram stays mounted under the isometric view, so switching back keeps its viewport. */}
-              <div inert={view === 'isometric'} className="size-full">
+              {/* The diagram stays mounted under the map view, so switching back keeps its viewport. */}
+              <div inert={view === 'map'} className="size-full">
               <EnergySystemFlow
                 buildings={buildings}
                 assets={assets}
@@ -591,15 +568,16 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
               />
               </div>
 
-              {view === 'isometric' && (
-                <IsometricSiteView
-                  className="look-grid absolute inset-0 z-20 size-full"
+              {view === 'map' && (
+                <SiteMapView
+                  className="absolute inset-0 z-20"
                   buildings={buildings}
                   assets={assets}
                   lecs={lecs}
-                  gridCanvasState={gridCanvasState}
+                  centre={env}
                   selectedNodeId={selectedNodeId}
                   onNodeSelect={handleNodeSelect}
+                  onPlaceBuilding={grid.handlePlaceBuilding}
                 />
               )}
 
@@ -610,15 +588,10 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                     icon={<Building2 aria-hidden="true" />}
                     title="No buildings yet"
                     description="Drag a building from the palette on the left, or right-click the canvas to add one."
-                    className="pointer-events-auto rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-8 py-6 shadow-float"
+                    className="pointer-events-auto rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-8 py-6"
                   />
                 </div>
               )}
-
-              <div className="pointer-events-none absolute left-2.5 top-2.5 z-30 flex flex-col items-start gap-2">
-                <SiteSummaryCard buildings={buildings} assets={assets} lecs={lecs} className="pointer-events-auto" />
-                {view === 'diagram' && !showSimulationPanel && <DragPalette closeSignal={panelCloseSignal} />}
-              </div>
 
               {view === 'diagram' && !showSimulationPanel && selectedNodeIds.length >= 2 && (
                 <div className="pointer-events-none absolute bottom-16 left-1/2 z-40 -translate-x-1/2">
@@ -628,7 +601,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
               {view === 'diagram' && (
                 <FloatingCanvasToolbar
-                  className={cn('absolute left-1/2 z-40 -translate-x-1/2', !showSimulationPanel && 'bottom-2.5')}
+                  // Beside the zoom controls: the pane is narrower with the agent pane open, and the centre is taken by the site summary.
+                  className={cn('absolute right-14 z-40 max-sm:hidden', !showSimulationPanel && 'bottom-2.5')}
                   style={floatingToolbarStyle}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
@@ -675,7 +649,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
               )}
 
               {selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu && (
-                <div className="absolute right-[50px] top-2.5 z-20">
+                <div className="absolute top-14 right-2.5 z-20">
                   <PropertiesPanel
                     nodeId={selectedNodeId}
                     nodeKind={KIND_MAP[selectedNodeId] ?? 'electricityDemandNode'}
@@ -690,7 +664,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
               )}
 
               {inspectedBuilding && !showSimulationPanel && !nodeMenu && (
-                <aside aria-label="Selection" className="absolute right-[50px] top-2.5 z-20 flex max-h-[calc(100%-20px)] w-72">
+                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-20 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
                   <BuildingInspector
                     building={inspectedBuilding}
                     assets={assets.filter((asset) => asset.building_id === inspectedBuilding.id)}
@@ -709,7 +683,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 {showSimulationPanel && (
                   <motion.div
                     key="simulation-panel"
-                    className="pointer-events-none absolute inset-x-3 bottom-3 z-50"
+                    className="pointer-events-none absolute right-3 bottom-3 left-[calc(var(--side-w,0px)+0.75rem)] z-50"
                     initial={{ opacity: 0, y: 24 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 24 }}
@@ -738,22 +712,18 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             </>
           )}
 
-          <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-30 flex items-end gap-3" style={floatingToolbarStyle}>
+          <div className="pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-end gap-3" style={floatingToolbarStyle}>
             <CanvasViewToggle view={view} onViewChange={handleViewChange} className="pointer-events-auto" />
-            {!showNetworkView && !showSimulationPanel && (buildings.length > 0 || suggestions.length > 0) && (
+            {!showNetworkView && !showSimulationPanel && (
               <SuggestionPanel
                 suggestions={suggestions}
-                summary={{
-                  buildingCount: buildings.length,
-                  lecCount: lecs.length,
-                  totalCapacityKw: lecs.reduce((sum, l) => sum + (l.transformer_capacity_kw ?? 0), 0),
-                }}
                 onApply={handleSuggestionApply}
                 onDismiss={handleSuggestionDismiss}
                 closeSignal={panelCloseSignal}
               />
             )}
           </div>
+        {/* With the run panel open or in the network view there is no tools strip; the header then shows the AI agent button. */}
         {!showSimulationPanel && !showNetworkView && (
           <EditorDock
             lecs={lecsWithColors}
@@ -770,6 +740,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             onCreateLec={() => setShowCreateLecDialog(true)}
             closeSignal={panelCloseSignal}
             onOpen={() => setSelectedNodeId(null)}
+            components={view === 'diagram'}
+            installed={<SiteSummary buildings={buildings} assets={assets} lecs={lecs} />}
           />
         )}
       </div>

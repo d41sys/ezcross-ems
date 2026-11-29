@@ -122,9 +122,9 @@ describe('SimulationsFormDialog', () => {
       />,
     )
 
-    expect(screen.getByText('New Simulation')).toBeTruthy()
-    expect(screen.getByLabelText('PV Factor')).toBeTruthy()
-    expect(screen.getByLabelText('Battery Factor')).toBeTruthy()
+    expect(screen.getByText('New simulation')).toBeTruthy()
+    expect(screen.getByLabelText('PV factor')).toBeTruthy()
+    expect(screen.getByLabelText('Battery factor')).toBeTruthy()
     expect(screen.getByLabelText('Horizon hours')).toBeTruthy()
   })
 })
@@ -170,7 +170,7 @@ describe('ReferencesTab', () => {
     const addBtn = screen.getByRole('button', { name: /add reference/i })
     fireEvent.click(addBtn)
 
-    expect(screen.getByRole('heading', { name: 'Add Reference' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Add reference' })).toBeTruthy()
   })
 })
 

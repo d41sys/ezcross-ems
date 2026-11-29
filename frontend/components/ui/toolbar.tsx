@@ -49,7 +49,7 @@ function ToolbarSearch({ value, onValueChange, className, placeholder = 'Search'
         onChange={(e) => onValueChange(e.target.value)}
         placeholder={placeholder}
         aria-label={props['aria-label'] ?? placeholder}
-        className="h-9 pl-9"
+        className="h-7 pl-9"
         {...props}
       />
     </div>
@@ -87,7 +87,7 @@ function ToolbarFacetFilter({ title, options, selected, onSelectedChange, icon }
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="h-9 gap-1.5">
+        <Button variant="outline" size="sm" className="gap-1.5">
           {icon ?? <ListFilter aria-hidden="true" />}
           {title}
           {selected.length > 0 && (
@@ -120,7 +120,7 @@ function ToolbarFacetFilter({ title, options, selected, onSelectedChange, icon }
         {selected.length > 0 && (
           <>
             <div className={MENU_SEPARATOR} />
-            <Button variant="ghost" size="sm" className="h-9 w-full rounded-md font-normal" onClick={() => onSelectedChange([])}>
+            <Button variant="ghost" size="sm" className="w-full rounded-md font-normal" onClick={() => onSelectedChange([])}>
               Clear filters
             </Button>
           </>

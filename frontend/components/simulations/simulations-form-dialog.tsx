@@ -142,7 +142,7 @@ export function SimulationsFormDialog({
           <Text variant="eyebrow" tone="muted">
             Create
           </Text>
-          <DialogTitle>New Simulation</DialogTitle>
+          <DialogTitle>New simulation</DialogTitle>
           <DialogDescription>
             Configure simulation parameters for energy system evaluation.
           </DialogDescription>
@@ -178,7 +178,7 @@ export function SimulationsFormDialog({
 
             <div className="grid grid-cols-2 gap-3">
               <Input
-                label="PV Factor"
+                label="PV factor"
                 type="number"
                 min={0.1}
                 max={10}
@@ -186,10 +186,10 @@ export function SimulationsFormDialog({
                 unit="x"
                 value={pvFactor}
                 onChange={(e) => setPvFactor(e.target.value)}
-                aria-label="PV Factor"
+                aria-label="PV factor"
               />
               <Input
-                label="Battery Factor"
+                label="Battery factor"
                 type="number"
                 min={0.1}
                 max={10}
@@ -197,7 +197,7 @@ export function SimulationsFormDialog({
                 unit="x"
                 value={bessFactor}
                 onChange={(e) => setBessFactor(e.target.value)}
-                aria-label="Battery Factor"
+                aria-label="Battery factor"
               />
             </div>
 
@@ -244,14 +244,14 @@ export function SimulationsFormDialog({
               type="submit"
               loading={loading}
               variant="default"
-              aria-label="Run Simulation"
+              aria-label="Run simulation"
             >
               {loading ? (
                 'Queuing…'
               ) : (
                 <>
                   <PlayCircle data-icon="inline-start" aria-hidden="true" />
-                  Run Simulation
+                  Run simulation
                 </>
               )}
             </Button>

@@ -27,7 +27,7 @@ export function ParetoFrontierPlot({
   points,
   xMetric = 'runtime_s',
   yMetric = 'cost_eur',
-  title = 'Pareto Frontier',
+  title = 'Pareto frontier',
   height = 400,
 }: ParetoFrontierPlotProps) {
   const ct = useChartTheme()
@@ -52,7 +52,7 @@ export function ParetoFrontierPlot({
       ...(sortedPareto.length > 1
         ? [
             {
-              name: 'Pareto Frontier',
+              name: 'Pareto frontier',
               type: 'line' as const,
               data: sortedPareto.map((p) => [getCoord(p, xMetric), getCoord(p, yMetric)]),
               smooth: false,
@@ -68,7 +68,7 @@ export function ParetoFrontierPlot({
         : []),
       // Non-dominated points
       {
-        name: 'Pareto Optimal',
+        name: 'Pareto optimal',
         type: 'scatter',
         data: paretoPoints.map((p) => ({
           value: [getCoord(p, xMetric), getCoord(p, yMetric)],
@@ -115,7 +115,7 @@ export function ParetoFrontierPlot({
           const algo = params.data?.algorithm || 'Unknown'
           const isPareto = !dominatedPoints.find((d) => d.algorithm === algo)
           const statusBadge = isPareto
-            ? `<span style="color:${optimalColor};">● Pareto Optimal</span>`
+            ? `<span style="color:${optimalColor};">● Pareto optimal</span>`
             : `<span style="color:${dominatedColor};">● Dominated</span>`
 
           return `
@@ -133,7 +133,7 @@ export function ParetoFrontierPlot({
         },
       },
       legend: {
-        data: ['Pareto Optimal', 'Dominated'],
+        data: ['Pareto optimal', 'Dominated'],
         bottom: 0,
         textStyle: { fontSize: 12 },
       },

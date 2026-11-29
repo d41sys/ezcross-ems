@@ -51,7 +51,7 @@ describe('PropertiesPanel — bessNode', () => {
     const moreBtn = screen.queryByRole('button', { name: /more/i })
     if (moreBtn) fireEvent.click(moreBtn)
 
-    expect(screen.getByText(/Battery Capacity/i)).toBeInTheDocument()
+    expect(screen.getByText(/Battery capacity/i)).toBeInTheDocument()
     expect(screen.getByText(/SoC Max/i)).toBeInTheDocument()
     expect(screen.getByText(/SoC Min/i)).toBeInTheDocument()
     expect(screen.getByText(/Initial SoC/i)).toBeInTheDocument()
@@ -73,7 +73,7 @@ describe('PropertiesPanel — bessNode', () => {
     )
 
     // Find the input next to the "Battery Capacity (kWh)" label.
-    const label = screen.getByText(/Battery Capacity/i)
+    const label = screen.getByText(/Battery capacity/i)
     // The input is a sibling in the same flex row.
     const row = label.closest('div')!
     const input = row.parentElement!.querySelector('input[type="number"]') as HTMLInputElement

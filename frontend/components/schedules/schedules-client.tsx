@@ -125,7 +125,7 @@ export function SchedulesClient({
               setPage(1)
             }}
           >
-            <SelectTrigger aria-label="Filter by status" className="h-9 w-40">
+            <SelectTrigger aria-label="Filter by status" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -140,7 +140,7 @@ export function SchedulesClient({
           </Select>
 
           <Select value={sort} onValueChange={(v) => setSort(v as SortValue)}>
-            <SelectTrigger aria-label="Sort schedules" className="h-9 w-40">
+            <SelectTrigger aria-label="Sort schedules" className="w-40">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

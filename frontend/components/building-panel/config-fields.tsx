@@ -82,7 +82,7 @@ export function ParamRow({ label, hint, unit, value, min, max, step, onChange }:
           </Text>
         ) : null}
       </div>
-      <InputGroup className="h-8 w-28 shrink-0">
+      <InputGroup className="w-28 shrink-0">
         <InputGroupInput
           id={id}
           type="number"
@@ -225,7 +225,7 @@ export function ProfileSourceField({
             }}
             disabled={datasets === null || applying || options.length === 0}
           >
-            <SelectTrigger id={`${id}-dataset`} aria-label={`${title} dataset`} className="h-9 text-xs">
+            <SelectTrigger id={`${id}-dataset`} aria-label={`${title} dataset`} className="text-xs">
               <SelectValue placeholder={datasets === null ? 'Loading…' : options.length ? 'Select a dataset' : `No ${NOUN[kind]} CSV datasets yet`} />
             </SelectTrigger>
             <SelectContent>

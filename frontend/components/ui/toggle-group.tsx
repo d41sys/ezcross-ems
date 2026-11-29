@@ -81,7 +81,8 @@ const ToggleGroupRoot = React.forwardRef<React.ElementRef<typeof ToggleGroupPrim
           ref={ref}
           data-slot="toggle-group"
           data-size={size}
-          className={cn('relative isolate inline-flex items-center gap-1 rounded-lg bg-[color-mix(in_oklab,var(--surface-100),var(--surface-200))] p-1 dark:bg-(--graphite-850)', className)}
+          // Both sizes: 2px inset round 24px items, so the control is 28px like the buttons and fields beside it.
+          className={cn('relative isolate inline-flex items-center gap-1 rounded-lg bg-[color-mix(in_oklab,var(--surface-100),var(--surface-200))] dark:bg-(--graphite-850) p-0.5', className)}
           {...rootProps}
         >
           <SlidingHighlight
@@ -112,7 +113,7 @@ const ToggleGroupItem = React.forwardRef<
         'relative inline-flex flex-1 select-none items-center justify-center whitespace-nowrap rounded-md transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
         'disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
-        size === 'sm' ? 'min-h-7 px-2.5 text-xs' : 'min-h-8 px-3 text-sm',
+        size === 'sm' ? 'min-h-6 px-2.5 text-xs' : 'min-h-6 px-3 text-sm',
         'text-(--text-muted) hover:text-(--text-default)',
         'data-[state=on]:font-medium data-[state=on]:text-(--text-default)',
         !sliding && 'data-[state=on]:bg-(--surface-bg) dark:data-[state=on]:bg-(--graphite-700)',

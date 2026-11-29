@@ -71,7 +71,7 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
           aria-roledescription="dialog"
           className={cn(
             // Fade and scale in place: the centring uses `translate`, so a slide here adds to it and the dialog flies in from a corner.
-            'fixed left-[50%] top-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full translate-x-[-50%] translate-y-[-50%] flex-col gap-5 overflow-y-auto overscroll-contain rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-6 shadow-float duration-150 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none',
+            'fixed left-[50%] top-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full translate-x-[-50%] translate-y-[-50%] flex-col gap-5 overflow-y-auto overscroll-contain rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-6 duration-150 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none',
             sizeClass,
             className
           )}

@@ -135,13 +135,12 @@ export function SimulationsClient({ envId }: { envId: number }) {
         titleAs="h2"
         size="sm"
         icon={<PlayCircle aria-hidden="true" />}
-        eyebrow="Energy optimisation"
         title="Simulations"
         description="Evaluate PV and battery sizing across this environment's scenarios."
         actions={
           <Button onClick={() => setShowModal(true)}>
             <Plus data-icon="inline-start" aria-hidden="true" />
-            New Simulation
+            New simulation
           </Button>
         }
       >

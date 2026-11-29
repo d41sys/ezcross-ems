@@ -30,7 +30,7 @@ describe('BuildingSimulationPanel', () => {
 
     const dialog = screen.getByRole('dialog')
 
-    expect(within(dialog).getByRole('heading', { level: 2, name: 'Create New Simulation' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Create new simulation' })).toBeInTheDocument()
 
     fireEvent.change(within(dialog).getByPlaceholderText('Enter the simulation description'), {
       target: { value: 'new local simulation' },
@@ -38,7 +38,7 @@ describe('BuildingSimulationPanel', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
 
     expect(screen.getByText('new local simulation')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { level: 2, name: 'Create New Simulation' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Create new simulation' })).not.toBeInTheDocument()
   })
 
   it('renders simulations provided by persisted state', () => {

@@ -127,7 +127,7 @@ export function DatasetUploadDialog({
       <DialogContent ref={focusTrapRef} size="lg" className="gap-5">
         <DialogHeader>
           <Text variant="eyebrow" tone="muted">Dataset</Text>
-          <DialogTitle>Upload Dataset</DialogTitle>
+          <DialogTitle>Upload dataset</DialogTitle>
           <DialogDescription>
             Import a CSV file to use in forecasting experiments.
           </DialogDescription>

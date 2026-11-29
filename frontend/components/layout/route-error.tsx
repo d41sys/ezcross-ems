@@ -69,7 +69,7 @@ export function RouteError({ error, reset, label }: RouteErrorProps) {
               color: 'var(--text-default)', fontSize: 13, fontWeight: 500, textDecoration: 'none',
             }}
           >
-            Back to Dashboard
+            Back to dashboard
           </a>
         </div>
       </div>

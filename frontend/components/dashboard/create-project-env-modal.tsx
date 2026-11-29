@@ -84,7 +84,7 @@ export function CreateProjectEnvModal({ onClose, token: tokenProp }: CreateProje
         <DialogHeader>
           <DialogTitle>New environment</DialogTitle>
           <DialogDescription className="text-pretty">
-            A low-voltage grid for Energy Communities, buildings and assets.
+            A low-voltage grid for energy communities, buildings and assets.
           </DialogDescription>
         </DialogHeader>
         <Form id="create-env-form" onSubmit={handleSubmit} className="gap-4">

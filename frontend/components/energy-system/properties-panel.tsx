@@ -63,22 +63,22 @@ function getFieldValue(state: NodeState, key: NumericNodeStateKey): number {
 }
 
 const KIND_LABEL: Record<EnergyNodeKind, string> = {
-  gridNode: 'Electricity Grid',
+  gridNode: 'Electricity grid',
   transformerNode: 'Transformer',
   feederNode: 'Feeder',
   buildingNode: 'Building',
-  busBarNode: 'MV Bus Bar',
+  busBarNode: 'MV bus bar',
   zoneBoundaryNode: 'Zone',
-  textNoteNode: 'Text Note',
+  textNoteNode: 'Text note',
   highlightNode: 'Highlight',
   pvNode: 'Solar PV',
   bessNode: 'Battery (BESS)',
-  heatPumpNode: 'Heat Pump',
+  heatPumpNode: 'Heat pump',
   boilerNode: 'Boiler',
-  electricityDemandNode: 'Electricity Demand',
-  heatDemandNode: 'Heat Demand',
-  lecNode: 'Energy Community',
-  tapNode: 'Tap Point',
+  electricityDemandNode: 'Electricity demand',
+  heatDemandNode: 'Heat demand',
+  lecNode: 'Energy community',
+  tapNode: 'Tap point',
 }
 
 const KIND_COLOR: Record<EnergyNodeKind, string> = {
@@ -145,8 +145,8 @@ export function PropertiesPanel({
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const [showScrollHint, setShowScrollHint] = useState(false)
   const uploadConfig: Partial<Record<EnergyNodeKind, { label: string; button: string }>> = {
-    pvNode: { label: 'PV File', button: 'Upload CSV' },
-    electricityDemandNode: { label: 'Upload Demand File', button: 'Upload CSV' },
+    pvNode: { label: 'PV file', button: 'Upload CSV' },
+    electricityDemandNode: { label: 'Upload demand file', button: 'Upload CSV' },
   }
   const uploadSection = uploadConfig[nodeKind]
   const uploadValue =

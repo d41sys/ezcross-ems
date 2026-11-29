@@ -204,9 +204,10 @@ const inputVariants = cva(
   {
     variants: {
       inputSize: {
-        sm: 'h-9 px-2.5 text-xs',
-        default: 'h-10 px-3 text-sm',
-        md: 'h-10 px-3 text-sm',
+        // 28px, the control height of DESIGN.md; only lg is taller.
+        sm: 'h-7 px-2.5 text-xs',
+        default: 'h-7 px-2.5 text-sm',
+        md: 'h-7 px-2.5 text-sm',
         lg: 'h-11 px-3.5 text-base',
       },
     },
@@ -317,9 +318,9 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     const renderControl = () => {
       if (type === 'number' && stepper) {
         const sizeContainer =
-          inputSize === 'sm' ? 'h-9' : inputSize === 'lg' ? 'h-11' : 'h-10'
+          inputSize === 'lg' ? 'h-11' : 'h-7'
         const buttonSize =
-          inputSize === 'sm' ? 'size-6' : inputSize === 'lg' ? 'size-8' : 'size-7'
+          inputSize === 'lg' ? 'size-8' : 'size-6'
         const iconSize =
           inputSize === 'sm' ? 'size-3.5' : inputSize === 'lg' ? 'size-4.5' : 'size-4'
 
@@ -547,7 +548,7 @@ function InputGroup({ className, ...props }: React.ComponentProps<'div'>) {
       role="group"
       className={cn(
         'group/input-group relative flex w-full items-center rounded-md border border-(--border-default) bg-(--surface-bg) text-(--text-default) outline-none transition-[border-color,box-shadow]',
-        'h-10 has-[>textarea]:h-auto',
+        'h-7 has-[>textarea]:h-auto',
         'has-[>[data-align=inline-start]]:[&>input]:pl-2',
         'has-[>[data-align=inline-end]]:[&>input]:pr-2',
         'has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>[data-align=block-start]]:[&>input]:pb-3',

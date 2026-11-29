@@ -25,7 +25,7 @@ describe('SmartAlgorithmSelector', () => {
 
   it('renders the recommendation card', () => {
     render(<SmartAlgorithmSelector {...defaultProps} />)
-    expect(screen.getByText('Algorithm Recommendation')).toBeInTheDocument()
+    expect(screen.getByText('Algorithm recommendation')).toBeInTheDocument()
   })
 
   it('shows get recommendation button initially', () => {
@@ -80,7 +80,7 @@ describe('SmartAlgorithmSelector', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Recommended')).toBeInTheDocument()
-      expect(screen.getByText('SAC (Deep RL)')).toBeInTheDocument()
+      expect(screen.getByText('SAC (deep RL)')).toBeInTheDocument()
       expect(screen.getByText((_, el) => el?.textContent === 'Confidence: 85%')).toBeInTheDocument()
     })
   })

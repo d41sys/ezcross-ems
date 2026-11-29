@@ -9,7 +9,7 @@ import {
 describe('XAIDisclaimerBanner', () => {
   it('renders default variant with full explanation', () => {
     render(<XAIDisclaimerBanner />)
-    expect(screen.getByText('Understanding Feature Importance')).toBeInTheDocument()
+    expect(screen.getByText('Understanding feature importance')).toBeInTheDocument()
     expect(screen.getByText(/SHAP values show/)).toBeInTheDocument()
     expect(screen.getByText(/correlation, not causation/i)).toBeInTheDocument()
   })
@@ -19,7 +19,7 @@ describe('XAIDisclaimerBanner', () => {
     expect(
       screen.getByText(/Feature importance indicates correlation strength/)
     ).toBeInTheDocument()
-    expect(screen.queryByText('Understanding Feature Importance')).not.toBeInTheDocument()
+    expect(screen.queryByText('Understanding feature importance')).not.toBeInTheDocument()
   })
 
   it('mentions counterfactual tool in default variant', () => {

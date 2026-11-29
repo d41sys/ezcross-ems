@@ -18,7 +18,7 @@ export const BoilerNode = memo(function BoilerNode({ data, selected }: NodeProps
         glowColor="color-mix(in srgb, var(--node-boiler) 25%, transparent)"
         iconBg="var(--node-boiler)"
         icon={<Flame className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />}
-        label="Gas Boiler"
+        label="Gas boiler"
         spec={`${d.capacity_kw} kW · η ${d.efficiency}%`}
         specColor="text-(--warning-foreground)"
       />

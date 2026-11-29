@@ -380,7 +380,7 @@ export function SettingsClient({ token, user, defaultTab = 'profile' }: ISetting
                 <Form onSubmit={handleChangePassword} className="gap-4">
                   <Input
                     id="current-pw"
-                    label="Current Password"
+                    label="Current password"
                     type="password"
                     autoComplete="current-password"
                     required
@@ -390,7 +390,7 @@ export function SettingsClient({ token, user, defaultTab = 'profile' }: ISetting
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Input
                       id="new-pw"
-                      label="New Password"
+                      label="New password"
                       type="password"
                       autoComplete="new-password"
                       required
@@ -401,7 +401,7 @@ export function SettingsClient({ token, user, defaultTab = 'profile' }: ISetting
                     />
                     <Input
                       id="confirm-pw"
-                      label="Confirm New Password"
+                      label="Confirm new password"
                       type="password"
                       autoComplete="new-password"
                       required
@@ -447,9 +447,9 @@ export function SettingsClient({ token, user, defaultTab = 'profile' }: ISetting
           </TabsContent>
 
           <TabsContent value="workspace" className="mt-0 flex flex-col gap-6">
-            <Card as="section" aria-label="Pending Invites">
+            <Card as="section" aria-label="Pending invites">
               <CardHeader>
-                <CardTitle>Pending Invites</CardTitle>
+                <CardTitle>Pending invites</CardTitle>
                 <CardDescription>
                   Invitations to the active workspace that haven&apos;t been accepted yet.
                 </CardDescription>

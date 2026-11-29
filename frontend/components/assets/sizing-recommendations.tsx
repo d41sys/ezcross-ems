@@ -40,11 +40,11 @@ interface SizingResponse {
 const ASSET_TYPE_LABELS: Record<string, string> = {
   SOLAR_PV: 'Solar PV',
   BATTERY: 'Battery',
-  EV_CHARGER: 'EV Charger',
-  HEAT_PUMP: 'Heat Pump',
+  EV_CHARGER: 'EV charger',
+  HEAT_PUMP: 'Heat pump',
   CHP: 'CHP',
   BOILER: 'Boiler',
-  SOLAR_THERMAL: 'Solar Thermal',
+  SOLAR_THERMAL: 'Solar thermal',
 }
 
 /** The API's `detail` when it is readable text, otherwise a generic message. */

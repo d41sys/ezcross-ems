@@ -127,13 +127,13 @@ const ASSET_DEFINITIONS: AssetDefinition[] = [
   {
     kind: 'heatPumpNode',
     assetType: 'HEAT_PUMP',
-    label: 'Heat Pump',
+    label: 'Heat pump',
     icon: ThermometerSun,
     defaultCapacityKw: 12,
     defaultEfficiency: 0.35,
   },
   { kind: 'boilerNode', assetType: 'BOILER', label: 'Boiler', icon: Flame, defaultCapacityKw: 20, defaultEfficiency: 0.9 },
-  { kind: 'evChargerNode', assetType: 'EV_CHARGER', label: 'EV Charger', icon: Zap, defaultCapacityKw: 11 },
+  { kind: 'evChargerNode', assetType: 'EV_CHARGER', label: 'EV charger', icon: Zap, defaultCapacityKw: 11 },
 ]
 
 const DEF_BY_TYPE: Record<string, AssetDefinition> = Object.fromEntries(
@@ -692,7 +692,7 @@ export function BuildingDetailDialog({
                 <Text size="xs" tone="muted" truncate>
                   {dirtyIds.size > 0
                     ? `${dirtyIds.size} asset${dirtyIds.size === 1 ? '' : 's'} with unsaved parameters`
-                    : 'Building details save as you type'}
+                    : 'No unsaved changes'}
                 </Text>
                 <div className="flex shrink-0 items-center gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={onClose}>

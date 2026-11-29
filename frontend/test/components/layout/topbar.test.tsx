@@ -32,10 +32,6 @@ vi.mock('@/components/notifications/notification-bell', () => ({
   NotificationBell: () => <button type="button">Notifications</button>,
 }))
 
-vi.mock('@/components/workspace/workspace-switcher', () => ({
-  WorkspaceSwitcher: () => <div>Workspace</div>,
-}))
-
 function renderBar(pathname: string) {
   mockPathname = pathname
   render(
@@ -48,33 +44,7 @@ function renderBar(pathname: string) {
 describe('TopBar', () => {
   beforeEach(() => {
     openCommandPalette.mockClear()
-    useEnvironmentTabsStore.setState({ tabs: [], homePath: '/dashboard' })
-  })
-
-  it('marks the link of the current page, and only that one', () => {
-    renderBar('/forecasting/12/result/34')
-
-    const nav = screen.getByRole('navigation', { name: 'Main navigation' })
-    expect(within(nav).getByRole('link', { name: 'Forecasting' })).toHaveAttribute('aria-current', 'page')
-    expect(within(nav).getByRole('link', { name: 'Dashboard' })).not.toHaveAttribute('aria-current')
-    expect(within(nav).getByRole('link', { name: 'Optimization' })).not.toHaveAttribute('aria-current')
-  })
-
-  it('does not mark Dashboard as current on a deeper path of its own', () => {
-    renderBar('/dashboard/activity')
-
-    const nav = screen.getByRole('navigation', { name: 'Main navigation' })
-    expect(within(nav).getByRole('link', { name: 'Dashboard' })).not.toHaveAttribute('aria-current')
-  })
-
-  it('switches to the environment links inside an environment, with Home as the way out', () => {
-    renderBar('/environments/12/visualization')
-
-    const nav = screen.getByRole('navigation', { name: 'Environment navigation' })
-    expect(within(nav).getByRole('link', { name: 'Visualization' })).toHaveAttribute('aria-current', 'page')
-    expect(within(nav).getByRole('link', { name: 'Simulations' })).toHaveAttribute('href', '/environments/12/simulations')
-    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/dashboard')
-    expect(within(nav).queryByRole('link', { name: 'Forecasting' })).not.toBeInTheDocument()
+    useEnvironmentTabsStore.setState({ tabs: [], active: null, homePath: '/dashboard' })
   })
 
   it('opens the command palette from the search button', async () => {
@@ -83,6 +53,38 @@ describe('TopBar', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Search routes and actions' }))
 
     expect(openCommandPalette).toHaveBeenCalledTimes(1)
+  })
+
+  it('marks the Home tab on a Home page and points it back at the dashboard', () => {
+    useEnvironmentTabsStore.setState({ homePath: '/forecasting' })
+    renderBar('/forecasting/12/result/34')
+
+    const home = within(screen.getByRole('navigation', { name: 'Open tabs' })).getByRole('link', { name: 'Home' })
+    expect(home).toHaveAttribute('aria-current', 'page')
+    expect(home).toHaveAttribute('href', '/dashboard')
+  })
+
+  it('inside an environment, points the unmarked Home tab at the last Home page and offers the list of environments', () => {
+    useEnvironmentTabsStore.setState({ homePath: '/forecasting' })
+    renderBar('/environments/12/visualization')
+
+    const tabs = screen.getByRole('navigation', { name: 'Open tabs' })
+    expect(within(tabs).getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
+    expect(within(tabs).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/forecasting')
+    expect(within(tabs).getByRole('link', { name: 'Open an environment' })).toHaveAttribute('href', '/environments')
+  })
+
+  it('asks for the AI agent pane and shows whether it is open', async () => {
+    const toggled = vi.fn()
+    window.addEventListener('agent:toggle', toggled)
+    useEnvironmentTabsStore.setState({ agentOpen: true })
+    renderBar('/environments/12/simulations')
+
+    const button = screen.getByRole('button', { name: 'Open AI agent' })
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(button)
+    expect(toggled).toHaveBeenCalledTimes(1)
+    window.removeEventListener('agent:toggle', toggled)
   })
 
   it('opens the account menu with identity and signs out', async () => {

@@ -22,10 +22,6 @@ vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 
-vi.mock('@/components/workspace/workspace-switcher', () => ({
-  WorkspaceSwitcher: () => <div data-testid="workspace-switcher" />,
-}))
-
 vi.mock('@/components/notifications/notification-bell', () => ({
   NotificationBell: () => <button type="button" aria-label="Notifications, none unread" />,
 }))
@@ -47,7 +43,7 @@ describe('layout shell primitives', () => {
     expect(screen.getByTestId('dashboard-product-shell')).toBeInTheDocument()
     expect(screen.getByTestId('dashboard-content-frame')).toBeInTheDocument()
     expect(screen.getByRole('main')).toHaveTextContent('Dashboard content')
-    expect(screen.getByTestId('workspace-switcher')).toBeInTheDocument()
+    expect(screen.getByTestId('environment-pane')).toContainElement(screen.getByRole('main'))
   })
 
   it('renders page, marketing, and loading shells with stable dimensions', () => {

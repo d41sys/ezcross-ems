@@ -26,7 +26,7 @@ describe('ModelComparisonTable', () => {
 
     // Component starts in loading state
     // Check that it's not showing the error or data state
-    expect(screen.queryByText('Model Performance Metrics')).toBeNull()
+    expect(screen.queryByText('Model performance metrics')).toBeNull()
     expect(screen.queryByText('Error')).toBeNull()
 
     // Resolve to clean up
@@ -71,7 +71,7 @@ describe('ModelComparisonTable', () => {
 
     // Wait for data to load
     await waitFor(() => {
-      expect(screen.getByText('Model Performance Metrics')).toBeTruthy()
+      expect(screen.getByText('Model performance metrics')).toBeTruthy()
     })
 
     // Should show TiDE model (use getAllByText since it appears twice)
@@ -134,7 +134,7 @@ describe('ModelComparisonTable', () => {
     render(<ModelComparisonTable />)
 
     await waitFor(() => {
-      expect(screen.getByText('Model Performance Metrics')).toBeTruthy()
+      expect(screen.getByText('Model performance metrics')).toBeTruthy()
     })
 
     // Get all rows

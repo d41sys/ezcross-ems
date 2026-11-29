@@ -133,7 +133,7 @@ export function DatasetsTab({ token, workspaceId }: DatasetsTabProps) {
           action={
             <Button size="sm" onClick={() => setUploadOpen(true)}>
               <UploadCloud data-icon="inline-start" aria-hidden="true" />
-              Upload Dataset
+              Upload dataset
             </Button>
           }
         />

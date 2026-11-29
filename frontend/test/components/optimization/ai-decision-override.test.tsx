@@ -28,7 +28,7 @@ describe('AIDecisionOverride', () => {
     render(<AIDecisionOverride {...defaultProps} />)
     const overrideButton = screen.getByRole('button', { name: /override decision/i })
     fireEvent.click(overrideButton)
-    expect(await screen.findByText(/Override AI Recommendation/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Override AI recommendation/i)).toBeInTheDocument()
   })
 
   it('requires reason for override', async () => {

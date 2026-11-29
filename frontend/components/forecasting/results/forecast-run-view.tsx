@@ -191,7 +191,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
               </TabsTrigger>
               <TabsTrigger value="explanation" className="gap-1.5">
                 <Sparkles className="size-4" aria-hidden="true" />
-                Explanation Lab
+                Explanation lab
                 {run.explanations.length > 0 && <Badge size="xs">{run.explanations.length}</Badge>}
               </TabsTrigger>
             </TabsList>
@@ -200,7 +200,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
           {view === 'result' ? (
             <ForecastResultsView experiment={experiment} results={results} drift={run.drift} unit={unit} />
           ) : (
-            <div role="tabpanel" aria-label="Explanation Lab">
+            <div role="tabpanel" aria-label="Explanation lab">
               <ExplanationLab
                 artifacts={run.explanations}
                 experimentId={experiment.id}

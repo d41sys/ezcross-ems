@@ -41,8 +41,8 @@ describe('DashboardCreateScenarioModal', () => {
   it('renders the create scenario modal used by the dashboard flow', () => {
     render(<DashboardCreateScenarioModal open onClose={() => {}} />)
 
-    expect(screen.getByRole('heading', { level: 2, name: 'Create New Simulation' })).toBeInTheDocument()
-    expect(screen.getByText('Retrofit Package')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Create new simulation' })).toBeInTheDocument()
+    expect(screen.getByText('Retrofit package')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
@@ -50,9 +50,9 @@ describe('DashboardCreateScenarioModal', () => {
   it('hides advanced fields by default', () => {
     render(<DashboardCreateScenarioModal open onClose={() => {}} />)
 
-    expect(screen.queryByText('Battery Ramp (kW/step)')).not.toBeInTheDocument()
+    expect(screen.queryByText('Battery ramp (kW/step)')).not.toBeInTheDocument()
     expect(screen.queryByText('Initial SoC (%)')).not.toBeInTheDocument()
-    expect(screen.queryByText('Weather Station')).not.toBeInTheDocument()
+    expect(screen.queryByText('Weather station')).not.toBeInTheDocument()
   })
 
   it('shows advanced fields after opening the Advanced options disclosure', () => {
@@ -60,9 +60,9 @@ describe('DashboardCreateScenarioModal', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /advanced options/i }))
 
-    expect(screen.getByText('Battery Ramp (kW/step)')).toBeInTheDocument()
+    expect(screen.getByText('Battery ramp (kW/step)')).toBeInTheDocument()
     expect(screen.getByText('Initial SoC (%)')).toBeInTheDocument()
-    expect(screen.getByText('Weather Station')).toBeInTheDocument()
+    expect(screen.getByText('Weather station')).toBeInTheDocument()
   })
 
   it('collapses advanced fields on second Advanced click', () => {
@@ -70,10 +70,10 @@ describe('DashboardCreateScenarioModal', () => {
 
     const toggle = screen.getByRole('button', { name: /advanced options/i })
     fireEvent.click(toggle)
-    expect(screen.getByText('Battery Ramp (kW/step)')).toBeInTheDocument()
+    expect(screen.getByText('Battery ramp (kW/step)')).toBeInTheDocument()
 
     fireEvent.click(toggle)
-    expect(screen.queryByText('Battery Ramp (kW/step)')).not.toBeInTheDocument()
+    expect(screen.queryByText('Battery ramp (kW/step)')).not.toBeInTheDocument()
   })
 
   it('preserves advanced field values in the draft submitted to onCreate', () => {

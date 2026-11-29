@@ -18,6 +18,7 @@ import {
   type ExperimentResults,
   type ExperimentStatus,
 } from '@/lib/api/experiments'
+import { getEnvironments } from '@/lib/api/environments'
 import { formatCurrency, formatDuration, formatPercent, formatRelativeTime } from '@/lib/formatters'
 
 export type { Experiment, ExperimentResults }
@@ -60,6 +61,27 @@ function toDemoRun(e: Experiment): DemoRun {
   }
 }
 
+/** Environment id -> name, fetched once; the experiments API only returns the id. */
+function useEnvironmentNames(token: string): Map<number, string> {
+  const [names, setNames] = useState<Map<number, string>>(() => new Map())
+  useEffect(() => {
+    if (!token) return
+    let alive = true
+    getEnvironments(token)
+      .then((envs) => alive && setNames(new Map(envs.map((env) => [env.id, env.name]))))
+      .catch(() => {}) // keep the "Environment N" fallback from the mapper
+    return () => {
+      alive = false
+    }
+  }, [token])
+  return names
+}
+
+function named(e: Experiment, names: Map<number, string>): Experiment {
+  const name = names.get(e.environmentId)
+  return name ? { ...e, environmentName: name } : e
+}
+
 /** Hook: live optimisation runs for this workspace (forecasting runs are excluded). */
 export function useDemoRuns(token: string) {
   const [experiments, setExperiments] = useState<Experiment[]>([])
@@ -80,9 +102,10 @@ export function useDemoRuns(token: string) {
     return () => clearInterval(iv)
   }, [load])
 
+  const names = useEnvironmentNames(token)
   const runs = useMemo(
-    () => experiments.filter((e) => e.service === 'optimisation').map(toDemoRun),
-    [experiments],
+    () => experiments.filter((e) => e.service === 'optimisation').map((e) => toDemoRun(named(e, names))),
+    [experiments, names],
   )
   return { runs, loading, error, reload: load }
 }
@@ -144,5 +167,7 @@ export function useDemoExperiment(id: number | null, token: string) {
     }
   }, [id, token])
 
-  return { experiment, results, loading, error }
+  const names = useEnvironmentNames(token)
+  const namedExperiment = useMemo(() => (experiment ? named(experiment, names) : null), [experiment, names])
+  return { experiment: namedExperiment, results, loading, error }
 }

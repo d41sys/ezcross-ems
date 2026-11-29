@@ -168,7 +168,7 @@ function LayoutOverview() {
             TopBar &amp; Breadcrumb Hierarchy
           </Text>
           <Text size="sm" tone="soft">
-            One 48 px bar: brand, page links, command search trigger, workspace switcher, agent, notifications and user avatar. The breadcrumb sits above the page content.
+            One 48 px bar: brand, workspace switcher, environment tabs, command search trigger, data, docs, agent, notifications and user avatar. Page links are in the side navigation; the breadcrumb sits above the page content.
           </Text>
         </div>
 
@@ -376,26 +376,20 @@ function TopBarFrame() {
   )
 }
 
-/** Topbar menus: user menu, workspace switcher, then the notifications popover left open. */
+/** Header menus: the account panel with the workspace switch, then the notifications popover left open. */
 export const TopBarMenus: StoryObj = {
   render: () => <TopBarFrame />,
   beforeEach: () => seedWorkspaceStore(),
   play: async ({ canvasElement, step }) => {
     const canvas = within(canvasElement)
-    await step('User menu: identity, workspace, theme switch, links, sign out', async () => {
+    await step('Account panel: identity, settings, theme, sign out, workspace', async () => {
       await userEvent.click(canvas.getByRole('button', { name: 'User menu' }))
       const menu = within(await screen.findByRole('menu'))
       await expect(menu.getByText('elena.rossi@digires.eu')).toBeVisible()
       await expect(menu.getByRole('radiogroup', { name: 'Theme' })).toBeVisible()
       await expect(menu.getByRole('menuitem', { name: /settings/i })).toBeVisible()
       await expect(menu.getByRole('menuitem', { name: /sign out/i })).toBeVisible()
-      await userEvent.keyboard('{Escape}')
-      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
-    })
-
-    await step('Workspace switcher', async () => {
-      await userEvent.click(canvas.getByRole('button', { name: 'Switch workspace' }))
-      await expect(await screen.findByText('Workspaces')).toBeInTheDocument()
+      await expect(menu.getByRole('menuitem', { name: 'Switch workspace' })).toBeVisible()
       await userEvent.keyboard('{Escape}')
       await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
     })

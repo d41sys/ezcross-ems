@@ -361,7 +361,7 @@ export function ConfigParamsSection({ token, workspaceId, id, className }: Props
   return (
     <Card as="section" id={id} className={className}>
       <CardHeader>
-        <CardTitle>Configuration Parameters</CardTitle>
+        <CardTitle>Configuration parameters</CardTitle>
         <CardDescription>
           Workspace-level overrides. Leave blank to inherit global defaults.
         </CardDescription>
@@ -459,7 +459,7 @@ export function ConfigParamsSection({ token, workspaceId, id, className }: Props
                   <TableRow>
                     <TableHead>Parameter</TableHead>
                     <TableHead>Description</TableHead>
-                    <TableHead>Override Value</TableHead>
+                    <TableHead>Override value</TableHead>
                     <TableHead className="w-24">
                       <Text as="span" className="sr-only">
                         Actions

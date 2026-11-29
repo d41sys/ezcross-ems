@@ -47,7 +47,7 @@ export function ModelsClient() {
         <AccuracyChart experimentId={latestExperiment.id} days={30} />
       ) : (
         <ChartCard
-          title="Forecast Accuracy Over Time"
+          title="Forecast accuracy over time"
           description="Daily SMAPE and MAE for the latest forecasting run"
           loading={experimentLoading}
           empty="Run a forecasting experiment to view real accuracy trends."

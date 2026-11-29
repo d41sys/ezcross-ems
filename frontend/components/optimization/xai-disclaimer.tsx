@@ -23,7 +23,7 @@ export function XAIDisclaimerBanner({ variant = 'default', className }: XAIDiscl
 
   return (
     <Alert variant="info" className={className}>
-      <AlertTitle>Understanding Feature Importance</AlertTitle>
+      <AlertTitle>Understanding feature importance</AlertTitle>
       <AlertDescription>
         SHAP values show how much each feature contributes to the model&apos;s prediction.{' '}
         <Text as="span" weight="semibold">

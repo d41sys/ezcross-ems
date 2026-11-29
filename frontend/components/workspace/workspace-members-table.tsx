@@ -105,7 +105,7 @@ export function WorkspaceMembersTable({
                 >
                   <SelectTrigger
                     aria-label={`Role for ${email}`}
-                    className="h-8 w-[7.5rem]"
+                    className="w-[7.5rem]"
                   >
                     <SelectValue />
                   </SelectTrigger>

@@ -134,7 +134,7 @@ export function DetailedAnalysisDrawer({ open, onOpenChange, profile, targetColu
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-4xl">
         <SheetHeader className="gap-1.5 space-y-0 border-b border-(--border-subtle) p-6 pr-14 text-left">
-          <SheetTitle>Detailed Data Analysis</SheetTitle>
+          <SheetTitle>Detailed data analysis</SheetTitle>
           <SheetDescription>
             What the history of{' '}
             <Text as="span" mono tone="default">

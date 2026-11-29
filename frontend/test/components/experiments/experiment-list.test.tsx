@@ -67,7 +67,7 @@ describe('ExperimentList', () => {
     render(<ExperimentList experiments={[]} onOpen={() => {}} onEdit={() => {}} onDelete={() => {}} />)
 
     expect(screen.getByText('No experiments yet')).toBeInTheDocument()
-    expect(screen.getByText('Use New Experiment to run forecasting or optimisation models.')).toBeInTheDocument()
+    expect(screen.getByText('Use New experiment to run forecasting or optimisation models.')).toBeInTheDocument()
     expect(screen.queryByText('Empty State')).not.toBeInTheDocument()
   })
 

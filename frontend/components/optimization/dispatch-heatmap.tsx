@@ -23,7 +23,7 @@ interface DispatchHeatmapProps {
 export function DispatchHeatmap({
   data,
   assets,
-  title = 'Dispatch Schedule',
+  title = 'Dispatch schedule',
   height = 350,
   hours,
 }: DispatchHeatmapProps) {
@@ -118,7 +118,7 @@ export function DispatchHeatmap({
       },
       series: [
         {
-          name: 'Power Flow',
+          name: 'Power flow',
           type: 'heatmap',
           data: seriesData,
           label: { show: false },

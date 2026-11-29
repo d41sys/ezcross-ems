@@ -71,7 +71,7 @@ export function ShapChart({
       },
       xAxis: {
         type: 'value',
-        name: 'Feature Importance',
+        name: 'Feature importance',
         nameLocation: 'middle',
         nameGap: 30,
         nameTextStyle: { fontSize: 12 },
@@ -157,7 +157,7 @@ export function ShapChart({
           onClick={() => setShowAllFeatures(!showAllFeatures)}
           aria-pressed={showAllFeatures}
         >
-          {showAllFeatures ? 'Show Top 5' : `Show All ${totalFeatures}`}
+          {showAllFeatures ? 'Show top 5' : `Show all ${totalFeatures}`}
         </Button>
       )}
       <TooltipProvider>
@@ -191,7 +191,7 @@ export function ShapChart({
   return (
     <div className={cn('flex flex-col gap-4', className)}>
       <ChartCard
-        title="Feature Importance (SHAP)"
+        title="Feature importance (SHAP)"
         description={`${algorithm} algorithm - Showing ${displayedFeatures} of ${totalFeatures} features`}
         actions={toolbar}
         legend={[

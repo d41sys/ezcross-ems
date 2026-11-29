@@ -218,7 +218,7 @@ export function useForecastWorkbench(
   const advanced = initialTask?.advanced_config ?? {}
   const [taskId, setTaskId] = useState<number | null>(initialTask?.id ?? null)
   // ── Definition ──────────────────────────────────────────────────────────────
-  const [taskName, setTaskName] = useState(initialTask?.name || 'New Forecast Model')
+  const [taskName, setTaskName] = useState(initialTask?.name || 'New forecast model')
   const [forecastType, setForecastType] = useState<ForecastType>(initialType)
 
   // ── Data ────────────────────────────────────────────────────────────────────

@@ -9,7 +9,7 @@ test('public demos page is accessible without login', async ({ page }) => {
 test('demos page shows site cards', async ({ page }) => {
   await page.goto('/demos')
   // Wait for the page heading to confirm page shell has loaded
-  await expect(page.getByRole('heading', { name: 'Demo Sites' })).toBeVisible({ timeout: 5000 })
+  await expect(page.getByRole('heading', { name: 'Demo sites' })).toBeVisible({ timeout: 5000 })
   // The site cards show as h3 headings. Amsterdam Science Park is one of four seeded sites.
   // The page is SSR so data should be present immediately — we look for the h3.
   // If the backend is unavailable, sites.length === 0 and the page renders an empty state.

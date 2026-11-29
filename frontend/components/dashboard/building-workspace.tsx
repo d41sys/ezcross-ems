@@ -361,71 +361,55 @@ export function BuildingSimulationPanel({
           <Text as="h2" variant="heading">Simulation</Text>
           <Stack direction="row" wrap justify="end" align="center" gap={2}>
             {onClose && (
-              <Button
-                type="button"
-                onClick={onClose}
-                variant="secondary"
-                size="sm"
-                shape="pill"
-              >
+              <Button type="button" onClick={onClose} variant="ghost" size="sm">
                 <X size={14} />
-                Cancel
+                Close
               </Button>
             )}
-            <Button
-              type="button"
-              onClick={() => {
-                if (isRunning) {
-                  stopRunning()
-                  return
-                }
-                setShowRunModal(true)
-              }}
-              disabled={selectedRowIds.length === 0 && !isRunning}
-              variant={isRunning ? 'destructive' : 'default'}
-              size="sm"
-              shape="pill"
-            >
-              {isRunning ? (
-                <>
-                  <Square size={12} strokeWidth={2.4} fill="currentColor" />
-                  Stop following
-                </>
-              ) : (
-                <>
-                  <Play size={14} />
-                  {`Run ${selectedRowIds.length} simulation${selectedRowIds.length === 1 ? '' : 's'}`}
-                </>
-              )}
-            </Button>
-            <Button
-              type="button"
-              onClick={() => setShowCreateModal(true)}
-              size="sm"
-              shape="pill"
-            >
+            {selectedRowIds.length > 0 ? (
+              <Button type="button" onClick={handleDeleteSelected} variant="ghost" size="sm" aria-label="Delete simulation">
+                <Trash2 size={14} />
+                Delete
+              </Button>
+            ) : null}
+            <Button type="button" onClick={() => setShowCreateModal(true)} variant="outline" size="sm">
               <Plus size={14} />
               Create new simulation
             </Button>
-            {selectedRowIds.length > 0 ? (
+            {/* The one filled action of the panel, and only once there is something to run or stop. */}
+            {selectedRowIds.length > 0 || isRunning ? (
               <Button
                 type="button"
-                onClick={handleDeleteSelected}
-                variant="destructive"
+                onClick={() => {
+                  if (isRunning) {
+                    stopRunning()
+                    return
+                  }
+                  setShowRunModal(true)
+                }}
+                variant={isRunning ? 'destructive' : 'default'}
                 size="sm"
-                shape="pill"
-                aria-label="Delete simulation"
               >
-                <Trash2 size={14} />
-                Delete
+                {isRunning ? (
+                  <>
+                    <Square size={12} strokeWidth={2.4} fill="currentColor" />
+                    Stop following
+                  </>
+                ) : (
+                  <>
+                    <Play size={14} />
+                    {`Run ${selectedRowIds.length} simulation${selectedRowIds.length === 1 ? '' : 's'}`}
+                  </>
+                )}
               </Button>
             ) : null}
           </Stack>
         </Stack>
 
         <div className="mt-4 min-h-[220px] overflow-x-auto">
-          <div className="flex min-w-[1210px] flex-col">
-            <div className="grid grid-cols-[40px_minmax(220px,1fr)_132px_132px_96px_96px_132px_152px_40px] items-center gap-3 px-2 py-1 text-eyebrow text-(--text-muted)">
+          {/* The nine-column grid and its headings exist only once there is a row; the empty state centres in the panel. */}
+          <div className={cn('flex flex-col', rows.length > 0 && 'min-w-[1210px]')}>
+            <div className={cn('grid grid-cols-[40px_minmax(220px,1fr)_132px_132px_96px_96px_132px_152px_40px] items-center gap-3 px-2 py-1 text-eyebrow text-(--text-muted)', rows.length === 0 && 'hidden')}>
               <Text as="span" className="text-center">Select</Text>
               <Text as="span">Name</Text>
               <Text as="span" className="whitespace-nowrap text-right">Self consumption</Text>

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -37,21 +37,18 @@ describe('EnvironmentTabs', () => {
       { id: 13, name: 'Harbour site' },
     ])
     mockUser = { id: '1', accessToken: 'token' }
-    useEnvironmentTabsStore.setState({ owner: '1', tabs: [], homePath: '/dashboard' })
+    useEnvironmentTabsStore.setState({ owner: '1', tabs: [], active: null, homePath: '/dashboard' })
   })
 
-  it('opens a named tab for the environment in view, and Home returns to the last page outside it', async () => {
+  it('opens a named tab for the environment in view', async () => {
     const view = render(at('/forecasting'))
-    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('link', { name: 'LEC Template' })).not.toBeInTheDocument()
 
     view.rerender(at('/environments/12/simulations'))
 
     const tab = await screen.findByRole('link', { name: 'LEC Template' })
     expect(tab).toHaveAttribute('aria-current', 'page')
     expect(tab).toHaveAttribute('href', '/environments/12/simulations')
-    const home = screen.getByRole('link', { name: 'Home' })
-    expect(home).toHaveAttribute('href', '/forecasting')
-    expect(home).not.toHaveAttribute('aria-current')
   })
 
   it('keeps a tab on the page of its environment that was open last', async () => {
@@ -61,6 +58,22 @@ describe('EnvironmentTabs', () => {
     view.rerender(at('/dashboard'))
 
     expect(screen.getByRole('link', { name: 'LEC Template' })).toHaveAttribute('href', '/environments/12/visualization')
+  })
+
+  it('keeps a forecasting page opened inside an environment in that tab, until a page outside the tabs is chosen', async () => {
+    const view = render(at('/environments/12'))
+    await screen.findByRole('link', { name: 'LEC Template' })
+
+    view.rerender(at('/forecasting/151'))
+
+    const tab = screen.getByRole('link', { name: 'LEC Template' })
+    expect(tab).toHaveAttribute('aria-current', 'page')
+    expect(tab).toHaveAttribute('href', '/forecasting/151')
+
+    // What a link of the main navigation does on click.
+    act(() => useEnvironmentTabsStore.getState().activate(null))
+
+    expect(tab).not.toHaveAttribute('aria-current')
   })
 
   it('closing the tab in view goes to its neighbour; closing another tab stays put', async () => {
@@ -76,19 +89,21 @@ describe('EnvironmentTabs', () => {
 
     expect(push).toHaveBeenCalledWith('/environments/13/comparison')
     expect(screen.queryByRole('link', { name: 'LEC Template' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Harbour site' })).toHaveFocus()
 
     push.mockClear()
     await userEvent.click(screen.getByRole('button', { name: 'Close Harbour site' }))
     expect(push).not.toHaveBeenCalled()
   })
 
-  it('closing the last tab in view goes Home', async () => {
+  it('closing the last tab in view goes to the last Home page', async () => {
     useEnvironmentTabsStore.setState({ tabs: [{ id: 12, name: 'LEC Template', path: '/environments/12' }], homePath: '/optimization' })
     render(at('/environments/12'))
 
     await userEvent.click(screen.getByRole('button', { name: 'Close LEC Template' }))
 
     expect(push).toHaveBeenCalledWith('/optimization')
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveFocus()
   })
 
   it('drops a stored tab whose environment no longer exists', async () => {

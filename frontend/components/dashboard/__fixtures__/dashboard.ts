@@ -168,7 +168,36 @@ const experimentsFixture: Experiment[] = [
   experiment({ id: 319, name: 'BESS peak shaving · 2.4 MWh', environmentId: 42, engineName: 'milp', service: 'optimisation', status: 'running', createdAt: hoursAgo(1) }),
   experiment({ id: 320, name: 'Heat pump flexibility · Hyllie', environmentId: 43, engineName: 'milp', service: 'optimisation', status: 'failed', errorMessage: 'Infeasible' }),
   experiment({ id: 321, name: 'Load forecast · Strijp-S', environmentId: 45, engineName: 'prophet', service: 'forecasting', status: 'queued' }),
+  experiment({
+    id: 322,
+    name: 'Community dispatch · Leidsche Rijn',
+    environmentId: 42,
+    engineName: 'metalearn',
+    service: 'optimisation',
+    status: 'completed',
+    algorithmIds: ['metalearn_gurobi_aggregator'],
+    durationSec: 4,
+  }),
 ]
+
+/** A day at 15 minutes for two buildings: PV by day, an evening load peak, the battery charging at noon. */
+function dispatchDay(scale: number) {
+  return Array.from({ length: 96 }, (_, i) => {
+    const hour = i / 4
+    const pv = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI)) * 6 * scale
+    const demand = (2 + 3 * Math.exp(-((hour - 19) ** 2) / 4)) * scale
+    const charge = pv > demand ? (pv - demand) / 2 : 0
+    const t = `2025-07-01T${String(Math.floor(hour)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}:00`
+    return { t, pv, demand, batteryCharge: charge, gridImport: Math.max(0, demand + charge - pv), gridExport: Math.max(0, pv - demand - charge) }
+  })
+}
+
+/** Raw `/api/v1/experiments/322/results` (the result of the solved run above). */
+export const optimisationResultsApiFixture = {
+  metrics: { aggregator_margin_eur: 13.69, self_sufficiency_pct: 41.2, peak_reduction_pct: 12.5, cost_saving: 13.69 },
+  buildingNames: ['North Office', 'South Housing'],
+  buildingChartData: { 'North Office': dispatchDay(1), 'South Housing': dispatchDay(0.6) },
+}
 
 /** Raw `/api/v1/experiments` rows (snake_case) for API-backed stories. */
 export const experimentsApiFixture = experimentsFixture.map((item) => ({

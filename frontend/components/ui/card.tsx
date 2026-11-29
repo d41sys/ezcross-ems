@@ -28,7 +28,7 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
   rounded?: CardRounded
   /** Interactive cards show border highlight, hover animation, and cursor pointer. */
   interactive?: boolean
-  /** Selectable card: green border, tint and check badge (no radio/checkbox dot). */
+  /** Selectable card: green tint and check badge, no border (no radio/checkbox dot). */
   selectable?: boolean
   /** `single` exposes the card as a radio, `multiple` as a checkbox. */
   selectionMode?: 'single' | 'multiple'
@@ -128,7 +128,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
         data-interactive={isClickable ? '' : undefined}
         data-selected={selected ? '' : undefined}
         className={cn(
-          'group/card relative isolate overflow-hidden border transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          'group/card relative isolate overflow-hidden border transition-[border-color,background-color,box-shadow] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
           roundedClassMap[rounded],
           elevationClassMap[resolvedElevation],
           surfaceClassMap[surface],
@@ -137,10 +137,10 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
           // Interactive styling
           isClickable &&
             'cursor-pointer hover:border-(--border-strong) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-          // Selectable styling (no radio/checkbox dot, green border + tint)
+          // Selectable styling: green tint and check badge; no border on selected states
           selectable &&
             selected &&
-            'border-(--interactive-primary-bg) bg-(--interactive-selected-bg) hover:border-(--interactive-primary-bg)',
+            'border-transparent bg-(--interactive-selected-bg) hover:border-transparent',
           className,
         )}
         {...props}
@@ -162,7 +162,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
           <span
             aria-hidden="true"
             data-slot="card-arrow"
-            className="absolute top-4 right-4 flex size-6 items-center justify-center text-(--text-muted) transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/card:text-(--text-default) group-hover/card:translate-x-0.5 group-hover/card:-translate-y-0.5 group-focus-visible/card:text-(--text-default) group-focus-visible/card:translate-x-0.5 group-focus-visible/card:-translate-y-0.5 motion-reduce:group-hover/card:transform-none"
+            className="absolute top-4 right-4 flex size-6 items-center justify-center text-(--text-muted) transition-[color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/card:text-(--text-default) group-hover/card:translate-x-0.5 group-hover/card:-translate-y-0.5 group-focus-visible/card:text-(--text-default) group-focus-visible/card:translate-x-0.5 group-focus-visible/card:-translate-y-0.5 motion-reduce:group-hover/card:transform-none"
           >
             {arrow === 'right' ? (
               <ChevronRight className="size-4" />

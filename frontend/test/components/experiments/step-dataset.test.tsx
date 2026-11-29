@@ -51,7 +51,7 @@ describe('StepDataset', () => {
       />,
     )
 
-    expect(screen.getByText('Forecast Target')).toBeInTheDocument()
+    expect(screen.getByText('Forecast target')).toBeInTheDocument()
     expect(screen.getByText('Covariates')).toBeInTheDocument()
     expect(screen.getByText('load_kw')).toBeInTheDocument()
     expect(screen.getByLabelText('temperature_c')).toBeChecked()
@@ -84,7 +84,7 @@ describe('StepDataset', () => {
       />,
     )
 
-    expect(screen.getByText('Forecast Horizon')).toBeInTheDocument()
+    expect(screen.getByText('Forecast horizon')).toBeInTheDocument()
     expect(screen.getByText('15 min')).toBeInTheDocument()
     expect(screen.getByText('1 hour')).toBeInTheDocument()
     expect(screen.getByText('24 hours')).toBeInTheDocument()

@@ -113,7 +113,7 @@ function LabContent({ artifacts, experimentId, onGenerate, generating, generatio
   const setCohort = (cohort: string | null) => setSelection(updateSelection(selection, { cohort }))
 
   return (
-    <div className="flex flex-col gap-4" role="region" aria-label="Explanation Lab">
+    <div className="flex flex-col gap-4" role="region" aria-label="Explanation lab">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <ToggleGroup

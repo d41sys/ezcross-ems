@@ -87,7 +87,7 @@ export function buildTopologyTree(
     const lvBus: TopologyNode = {
       id: `lvBus-${zoneIdx}`,
       type: 'lv-bus',
-      label: `LV Bus ${zoneIdx + 1}`,
+      label: `LV bus ${zoneIdx + 1}`,
       children: buildingNodes,
       metadata: { voltage_level: '0.4 kV' },
     }
@@ -106,7 +106,7 @@ export function buildTopologyTree(
   const mvBus: TopologyNode = {
     id: 'mvBus',
     type: 'substation',
-    label: 'MV Bus',
+    label: 'MV bus',
     children: transformerNodes,
     metadata: { voltage_level: '10 kV' },
   }
@@ -114,7 +114,7 @@ export function buildTopologyTree(
   return {
     id: 'gridSource',
     type: 'grid-source',
-    label: 'Grid Connection',
+    label: 'Grid connection',
     children: [mvBus],
     metadata: { voltage_level: '110/10 kV' },
   }

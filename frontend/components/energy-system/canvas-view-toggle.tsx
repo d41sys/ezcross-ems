@@ -1,13 +1,13 @@
 'use client'
 
-import { Box, DraftingCompass, Network } from 'lucide-react'
+import { DraftingCompass, Map as MapIcon, Network } from 'lucide-react'
 import { ToggleGroup, ToggleGroupItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui'
 
-export type CanvasView = 'diagram' | 'isometric' | 'network'
+export type CanvasView = 'diagram' | 'map' | 'network'
 
 const VIEWS = [
   { value: 'diagram', label: 'Diagram', hint: 'Diagram: edit the site', icon: DraftingCompass },
-  { value: 'isometric', label: 'Isometric', hint: 'Isometric: look at the site', icon: Box },
+  { value: 'map', label: 'Map', hint: 'Map: the site where it stands', icon: MapIcon },
   { value: 'network', label: 'Network', hint: 'Network: the connection tree', icon: Network },
 ] as const
 

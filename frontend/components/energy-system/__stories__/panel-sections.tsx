@@ -151,16 +151,7 @@ const TOPOLOGY = {
 }
 
 const TOOLBAR_HANDLERS = {
-  tabs: null,
-  environments: [
-    { id: 1, name: 'Amersfoort Vathorst' },
-    { id: 2, name: 'Göteborg Hammarkullen' },
-  ],
-  currentId: 1,
-  onEnvironmentSelect: fn(),
-  onSearchOpen: fn(),
   onRunPanelToggle: fn(),
-  onVisualizationOpen: fn(),
   onCompareRunsOpen: fn(),
   onStatusToggle: fn(),
   onRename: fn(),
@@ -313,27 +304,27 @@ export function CanvasDocksSection() {
         </State>
       </div>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <State label="Structure summary · 3 suggestions (click the lightbulb)" className="flex h-[320px] items-end p-6">
-          <SuggestionPanel {...suggestion} suggestions={SUGGESTIONS} summary={{ buildingCount: 6, lecCount: 2, totalCapacityKw: 1630 }} />
+        <State label="Suggestions, 3 open (click the button)" className="flex h-[320px] items-end p-6">
+          <SuggestionPanel {...suggestion} suggestions={SUGGESTIONS} />
         </State>
-        <State label="Structure summary · healthy network" className="flex h-[320px] items-end p-6">
-          <SuggestionPanel {...suggestion} suggestions={[]} summary={{ buildingCount: 4, lecCount: 1, totalCapacityKw: 630 }} />
+        <State label="No suggestions (renders nothing)" className="flex h-[320px] items-end p-6">
+          <SuggestionPanel {...suggestion} suggestions={[]} />
         </State>
       </div>
     </Section>
   )
 }
 
-/** Editor top bar (title, lifecycle badge, environment switcher, search, actions). */
+/** Editor toolbar (title, lifecycle badge, actions). */
 export function ToolbarSection() {
   return (
-    <Section title="Editor toolbar" description="Document identity with lifecycle status badge, the environment switcher, search, New run and the action menu.">
+    <Section title="Editor toolbar" description="Document identity with lifecycle status badge, New run and the action menu.">
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <State label="Draft" className="h-[80px]">
           <EnvironmentEditorToolbar {...TOOLBAR_HANDLERS} title="Amersfoort Vathorst" status="draft" runPanelOpen={false} updatingStatus={false} />
         </State>
         <State label="Published · run panel open" className="h-[80px]">
-          <EnvironmentEditorToolbar {...TOOLBAR_HANDLERS} title="Göteborg Hammarkullen" status="published" currentId={2} runPanelOpen updatingStatus={false} />
+          <EnvironmentEditorToolbar {...TOOLBAR_HANDLERS} title="Göteborg Hammarkullen" status="published" runPanelOpen updatingStatus={false} />
         </State>
         <State label="Publishing (saving)" className="h-[80px]">
           <EnvironmentEditorToolbar {...TOOLBAR_HANDLERS} title="Leuven Kessel-Lo" status="draft" runPanelOpen={false} updatingStatus />
@@ -407,7 +398,7 @@ export function ScenariosSection() {
 // ── Plays (former per-component story plays) ────────────────────────────────
 
 async function fillCreateLecForm() {
-  await userEvent.type(await screen.findByLabelText('Community Name'), 'Vathorst Noord LEC')
+  await userEvent.type(await screen.findByLabelText('Community name'), 'Vathorst Noord LEC')
   await userEvent.click(screen.getByRole('checkbox', { name: 'Supermarkt Vathorst' }))
   await userEvent.click(screen.getByRole('checkbox', { name: 'Basisschool De Horizon' }))
 }

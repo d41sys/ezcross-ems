@@ -42,11 +42,11 @@ interface DashboardRunSimulationModalProps {
 }
 
 const KPI_OPTIONS = [
-  { id: 'SC', label: 'Self-Consumption (SC)' },
-  { id: 'SS', label: 'Self-Sufficiency (SS)' },
-  { id: 'BESS', label: 'Battery Use' },
-  { id: 'FP', label: 'Battery Flex' },
-  { id: 'Cap', label: 'Battery Capacity' },
+  { id: 'SC', label: 'Self-consumption (SC)' },
+  { id: 'SS', label: 'Self-sufficiency (SS)' },
+  { id: 'BESS', label: 'Battery use' },
+  { id: 'FP', label: 'Battery flex' },
+  { id: 'Cap', label: 'Battery capacity' },
   { id: 'Cost', label: 'Cost' },
 ] as const
 
