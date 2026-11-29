@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.user import User
 from app.repositories import reference_repository, workspace_repository
 from app.schemas.library import (
+    ReferenceMatch,
     ReferenceSearchHit,
     ReferenceSearchRequest,
     ReferenceSearchResponse,
@@ -60,6 +61,19 @@ async def search_references(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
         )
+    documents: list[str] | None = None  # ragkit file ids to search inside
+    if data.reference_id is not None:
+        reference = await reference_repository.get_by_id(db, data.reference_id)
+        if (
+            reference is None
+            or reference.workspace_id not in workspace_ids
+            or not reference.file_path
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Paper not found"
+            )
+        workspace_ids = [reference.workspace_id]
+        documents = [Path(reference.file_path).stem]
     corpora: list[tuple[int, Path]] = []
     for workspace_id in workspace_ids:
         corpus_dir = _corpus_dir(workspace_id)
@@ -91,6 +105,7 @@ async def search_references(
                 window_tokens=COMPARE_WINDOW_TOKENS if data.compare else None,
                 # a sibling folder: a cache file inside the corpus would be searched
                 index_dir=corpus_dir.with_name("references_index"),
+                documents=documents,
             )
         except ImportError as exc:  # PDFs need ragkit's [pdf] extra
             raise _unavailable("a PDF reader is not installed") from exc
@@ -116,6 +131,20 @@ async def search_references(
                     url=reference.url,
                     pages=article.get("pages"),
                     text=article["text"],
+                )
+            )
+        for match in payload["also_matched"]:
+            reference = by_file.get(match["id"])
+            if reference is None:
+                continue
+            response.also_matched.append(
+                ReferenceMatch(
+                    reference_id=reference.id,
+                    workspace_id=workspace_id,
+                    title=reference.title,
+                    authors=reference.authors,
+                    year=reference.year,
+                    pages=match["pages"],
                 )
             )
     return response

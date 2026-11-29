@@ -182,7 +182,7 @@ export function fakeBackend(): FakeBackend {
 		runs: [],
 		profile: PROFILE,
 		regulation: { query: "", retriever: "hybrid+ce", articles: [], estimated_tokens: 0, answerable_score: null, answerable_threshold: null, answerable: null },
-		papers: { query: "", retriever: "hybrid+ce", estimated_tokens: 0, papers: [] },
+		papers: { query: "", retriever: "hybrid+ce", estimated_tokens: 0, papers: [], also_matched: [] },
 		audit: new Map(),
 		fetch: async (input, init) => {
 			const url = new URL(input);
