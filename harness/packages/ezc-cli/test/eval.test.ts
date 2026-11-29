@@ -3,14 +3,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AssistantMessageEventStreamImpl, AuthStorage, emptyUsage, type FetchLike, type StreamFn } from "@ezcross/ezc-ai";
-import { type SessionEntry } from "@ezcross/ezc-harness";
+import { preflight, type SessionEntry } from "@ezcross/ezc-harness";
 import { type ScriptStep, scriptedModel, TEST_MODEL, tempSessionFile } from "../../ezc-harness/test/fixtures.ts";
 import { runCli } from "../src/cli.ts";
 import { CATEGORIES, type EvalCase, EvalSetError, parseCases } from "../src/eval/cases.ts";
 import { type CaseScore } from "../src/eval/score.ts";
 import { renderReport, summarize } from "../src/eval/report.ts";
 import { runCase } from "../src/eval/run.ts";
-import { WORLD_NAMES } from "../src/eval/worlds.ts";
+import { buildWorld, WORLD_NAMES } from "../src/eval/worlds.ts";
 import { PERFECT, policyStream } from "./eval-policies.ts";
 import { startScriptedServer } from "./scripted-openai-server.ts";
 
@@ -45,8 +45,29 @@ describe("eval set loader", () => {
 			refusal: 2,
 			approval_denied: 1,
 		});
-		for (const world of ["m1_ok", "late_weather", "leaky", "short_history", "rollout_confirm", "worse", "not_significant", "no_baseline", "failed_run", "two_datasets", "empty"]) {
+		for (const world of ["m1_ok", "late_weather", "leaky", "short_history", "rollout_confirm", "worse", "not_significant", "no_baseline", "failed_run", "two_datasets", "empty", "unscoped"]) {
 			expect(WORLD_NAMES).toContain(world as (typeof WORLD_NAMES)[number]);
+		}
+	});
+
+	it("builds every world; a <situation>_<site> variant keeps the pre-flight outcome and run verdict of its situation", () => {
+		const outcome = (name: (typeof WORLD_NAMES)[number]) => {
+			const world = buildWorld(name);
+			const task = world.tasks[0];
+			const issues = task ? preflight({ task, profile: task.eda_profile, catalog: world.catalog }) : [];
+			const verdict = world.nextRun?.baseline;
+			return {
+				issues: [...new Set(issues.map(issue => `${issue.severity}:${issue.id.split(".")[0]}`))].sort(),
+				verdict: verdict ? `${verdict.mae_delta < 0 ? "better" : "worse"}/${verdict.significant}` : "none",
+			};
+		};
+		const bases = WORLD_NAMES.slice(0, 12);
+		const variants = WORLD_NAMES.slice(12);
+		expect(variants).toHaveLength(24);
+		for (const name of variants) {
+			const base = bases.find(candidate => name.startsWith(`${candidate}_`))!;
+			expect(base).toBeDefined();
+			expect(outcome(name)).toEqual(outcome(base));
 		}
 	});
 
