@@ -7,7 +7,6 @@
 - **Methodology**: Claude Code agents, GitHub feature branches, CI/CD
 - **Timeline**: May 2025 -- May 2027 (24-month EngD)
 - **Current**: March 2026 (M10)
-- **Inspiration**: nPro.energy (district planning, demand profiles, scenario comparison)
 
 ---
 

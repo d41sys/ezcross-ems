@@ -23,14 +23,14 @@ DigiRES is a split-stack SaaS platform: Next.js 14 frontend communicating with a
 └─────────────────────────────────┘
 ```
 
-## Feature Modules (inspired by nPro.energy)
+## Feature Modules
 
 ### 1. Project Management
 - Create projects with type: District, Single Building, Energy Hub
 - Select country (NL, SE, BE) — sets weather data and market context
 - Import/export project parameters
 
-### 2. Interactive Map (nPro-style)
+### 2. Interactive Map
 - OpenStreetMap base layer via Leaflet
 - Draw district boundary polygon
 - Place buildings with type, floor area, construction year
@@ -59,7 +59,7 @@ DigiRES is a split-stack SaaS platform: Next.js 14 frontend communicating with a
 - Aggregated portfolio flexibility with confidence bands
 - 24h stacked area visualization
 
-### 6. Energy System Optimization (simplified nPro approach)
+### 6. Energy System Optimization (simplified)
 - Given demand profiles + available technologies → cost-optimal sizing
 - Compare different technology combinations
 - CAPEX/OPEX analysis
@@ -123,6 +123,6 @@ POST /api/v1/projects/:id/demand-profiles/generate → FastAPI → Celery task d
 | Alembic | Over raw SQL | Auto-generate from models, versioned migrations |
 | Pydantic v2 | Over dataclasses | Validation, serialization, OpenAPI schema generation |
 | Recharts | Over D3 directly | React-friendly, declarative, good for dashboards |
-| Leaflet | Over Mapbox | Open source, no API key needed, nPro uses OpenStreetMap |
+| Leaflet | Over Mapbox | Open source, no API key needed |
 | Redis + Celery | Over in-process | Heavy calculations (8,760 timesteps) need async processing |
 | JWT | Over session cookies | Stateless, works across frontend/backend split |

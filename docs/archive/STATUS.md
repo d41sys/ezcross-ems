@@ -6,7 +6,7 @@
 
 ## Overview
 
-DigiRES is an EU-funded Flexibility-as-a-Service (FaaS) platform for planning multi-energy flexibility in districts, inspired by nPro.energy. The platform is built as a Next.js 14 frontend + Python FastAPI backend monorepo with PostgreSQL 16 and Redis 7.
+DigiRES is an EU-funded Flexibility-as-a-Service (FaaS) platform for planning multi-energy flexibility in districts. The platform is built as a Next.js 14 frontend + Python FastAPI backend monorepo with PostgreSQL 16 and Redis 7.
 
 ---
 
@@ -102,7 +102,7 @@ monorepo/
 ## Key Architectural Decisions
 
 - **Split frontend/backend**: Python for numerical computation; Next.js for SSR and React ecosystem
-- **nPro-inspired feature set**: Interactive map, building management, demand profiles, scenario comparison — plus flexibility market layer on top
+- **Feature set**: Interactive map, building management, demand profiles, scenario comparison — plus flexibility market layer on top
 - **Vercel skills integrated**: `vercel-react-best-practices`, `web-design-guidelines`, `vercel-composition-patterns` for consistent frontend patterns
 
 ---

@@ -100,7 +100,7 @@ class ScenarioStrategy(str, Enum):
 | user_id | Integer | FK → users.id, ondelete CASCADE |
 | created_at / updated_at | DateTime | Timestamps |
 
-### Building (nPro-inspired)
+### Building
 | Column | Type | Constraints |
 |--------|------|-------------|
 | id | Integer | PK |

@@ -8,7 +8,6 @@
 - **Methodology**: Scrum (2-week sprints) with Claude Code agents as development team
 - **Timeline**: May 2025 — May 2027 (24-month EngD)
 - **Current**: March 2026 (M10), Sprint S01
-- **Inspiration**: nPro.energy (district planning, demand profiles, scenario comparison)
 
 ### What's Built (v1)
 
