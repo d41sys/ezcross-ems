@@ -12,6 +12,25 @@
 * **agent:** preserve warning and failure outcomes for tool envelopes without a data payload after the Zod update.
 * **deps:** align the Vitest runner, V8 coverage and Playwright browser provider at 5.0.5 to satisfy their exact peer dependencies.
 
+## [1.1.0](https://github.com/d41sys/ezcross-ems/compare/v1.0.0...v1.1.0) (2026-11-30)
+
+
+### Features
+
+* **agent:** list papers that did not fit and search inside one ([#5](https://github.com/d41sys/ezcross-ems/issues/5)) ([642c2e6](https://github.com/d41sys/ezcross-ems/commit/642c2e6ab11b9c0cce329e6eff309df463576810))
+* **desktop:** show the app's dot-grid spinner on the start screen ([62ea39c](https://github.com/d41sys/ezcross-ems/commit/62ea39c2582ac9d5aaa15da9e98c0e58f4080ac0))
+* **desktop:** use the app header as the title bar on macOS and style the start screen ([49e082c](https://github.com/d41sys/ezcross-ems/commit/49e082cab337c740fe394d768d00f7254e05daf8))
+* **frontend:** tabbed header, floating left panel and agent pane ([#6](https://github.com/d41sys/ezcross-ems/issues/6)) ([7ef5fc8](https://github.com/d41sys/ezcross-ems/commit/7ef5fc84df23b63ff3893d5eab080d82435d434f))
+* **harness:** 24 more ezc eval fixture worlds ([#3](https://github.com/d41sys/ezcross-ems/issues/3)) ([3d75afa](https://github.com/d41sys/ezcross-ems/commit/3d75afa7bd164a30a8c7c1a0b8e8345bbc9489b6))
+* publish ezcross-ems ([a6e870b](https://github.com/d41sys/ezcross-ems/commit/a6e870b20921872128b7b8ec8f1866ed610e122d))
+
+
+### Bug Fixes
+
+* **agent:** pin ragkit 0.4.1 so backend workers cannot read half-written paper index files ([#2](https://github.com/d41sys/ezcross-ems/issues/2)) ([73bfa20](https://github.com/d41sys/ezcross-ems/commit/73bfa201d26ab6b3726d704b16558dc7415c6aaa))
+* **desktop:** keep the marketing header clear of the window buttons ([9ec0a1e](https://github.com/d41sys/ezcross-ems/commit/9ec0a1e7ed2e353427eeea687ded8eaf0e656f31))
+* **frontend:** give the session the user id so environment tabs appear ([#1](https://github.com/d41sys/ezcross-ems/issues/1)) ([4db9a3d](https://github.com/d41sys/ezcross-ems/commit/4db9a3d687369bef66f51edc5c0cc5ea545d8e32))
+
 ## 1.0.0 (2026-09-30)
 
 
