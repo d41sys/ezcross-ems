@@ -130,3 +130,6 @@ GEMINI.md
 
 # ezc eval runs (transcripts and reports of `ezc eval`)
 harness/evals/runs/
+
+# Design-agent working files stay local.
+.impeccable/
