@@ -35,17 +35,22 @@ const WINDOW_CSS = `
 `
 
 const STATUS_PAGE = (text) => `<!doctype html><meta charset="utf-8"><style>
-  :root { color-scheme: light dark; --bg: ${BACKGROUND}; --text: #111827; --muted: #6b7280; --track: #e3e6e4; --accent: #0b6e3b; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111413; --text: #f3f4f6; --muted: #9ca3af; --track: #2a2f2d; --accent: #4fa46d; } }
+  :root { color-scheme: light dark; --bg: ${BACKGROUND}; --text: #111827; --muted: #6b7280; --accent: #0b6e3b; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111413; --text: #f3f4f6; --muted: #9ca3af; --accent: #4fa46d; } }
   body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; gap: 10px;
     background: var(--bg); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; user-select: none; }
   h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
   p { margin: 0; color: var(--muted); }
-  div { width: 168px; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--track); overflow: hidden; }
-  div::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: var(--accent); animation: slide 1.2s ease-in-out infinite; }
-  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-  @media (prefers-reduced-motion: reduce) { div::after { animation: none; width: 100%; opacity: 0.5; } }
-</style><h1>ezcross-ems</h1><p>${text}</p><div role="progressbar" aria-label="${text}"></div>`
+  /* The app's default Spinner (frontend/components/ui/spinner.tsx, "matrix"): 3×3 dots, diagonal wave. */
+  div { display: grid; grid-template-columns: repeat(3, 1fr); place-items: center; width: 32px; height: 32px; margin-bottom: 8px; color: var(--accent); }
+  i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: dot-wave 0.85s ease-in-out infinite; }
+  i:is(:nth-child(2), :nth-child(4)) { animation-delay: 80ms; }
+  i:is(:nth-child(3), :nth-child(5), :nth-child(7)) { animation-delay: 160ms; }
+  i:is(:nth-child(6), :nth-child(8)) { animation-delay: 240ms; }
+  i:nth-child(9) { animation-delay: 320ms; }
+  @keyframes dot-wave { 0%, 100% { opacity: 0.25; transform: scale(0.65); } 50% { opacity: 1; transform: scale(1); } }
+  @media (prefers-reduced-motion: reduce) { i { animation: none; opacity: 0.8; } }
+</style><div role="status" aria-label="${text}">${'<i></i>'.repeat(9)}</div><h1>ezcross-ems</h1><p>${text}</p>`
 
 const children = []
 let quitting = false
