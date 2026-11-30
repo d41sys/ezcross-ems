@@ -29,7 +29,8 @@ cd backend
 cp .env.example .env            # set SECRET_KEY to a random string of 32+ characters
 uv sync --extra dev --extra rl
 uv run alembic upgrade head
-uv run python -m app.seed       # demo data, safe to run again
+uv run python -m app.seed       # demo user and market data, safe to run again
+uv run python -m app.seed_demo  # two demo sites with buildings and assets
 uv run uvicorn app.main:app --reload --port 8000 --http h11
 
 # 3. Frontend, on http://localhost:3000 (in a second terminal, from the repo root)
