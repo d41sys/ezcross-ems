@@ -18,11 +18,11 @@ An energy management system for buildings and energy communities: model a site, 
 
 ## Run it
 
-Needs Node.js 22.13+ with pnpm, Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Docker.
+Needs Node.js 22.13+ with pnpm, Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and [Kiri](https://runkiri.com) for the PostgreSQL and Redis containers.
 
 ```bash
 # 1. Database and queue
-docker compose up -d
+kiri compose up -d
 
 # 2. Backend, on http://localhost:8000 (API docs at /docs)
 cd backend

@@ -17,7 +17,7 @@ cd backend && DATABASE_URL=postgresql+asyncpg://digires:digires_dev@localhost:54
 cd packages/ems-harness && uv sync --extra dev && uv run pytest -q   # EMS agent harness (standalone)
 cd harness && bun install && bun test && bunx tsc --noEmit           # agent harness (Pi core, forecasting)
 cd desktop/electron && pnpm install && pnpm start                    # desktop window on a production build (pnpm dev: dev server; pnpm test: local smoke test, needs Postgres + Redis)
-docker compose up -d
+kiri compose up -d
 ```
 Tests refuse to run against a non-`*_test` database. Prefix `unset DATABASE_URL &&` if a stale shell var points elsewhere.
 

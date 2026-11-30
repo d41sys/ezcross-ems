@@ -16,7 +16,7 @@ DigiRES is an EU-funded Flexibility-as-a-Service (FaaS) platform for planning mu
 
 | Phase | Description | Status |
 |-------|-------------|--------|
-| 0 | Bootstrap (Next.js 14, FastAPI, Docker Compose, Vitest, Playwright, pytest, seed data) | ✅ |
+| 0 | Bootstrap (Next.js 14, FastAPI, Kiri Compose, Vitest, Playwright, pytest, seed data) | ✅ |
 | 1 | Auth + Layout Shell (backend auth, NextAuth v5, middleware, UI primitives) | ✅ |
 | 2 | Projects + Buildings + Map (CRUD, Leaflet, demand profiles) | ✅ |
 | 3 | Assets + Flexibility (CRUD, flexibility calc, charts, KPIs) | ✅ |
@@ -92,7 +92,7 @@ monorepo/
 │   ├── app/services/  # Business logic (pure calculations in services/calculations/)
 │   ├── app/repositories/
 │   └── app/models/
-└── docker-compose.yml # PostgreSQL 16 + Redis 7
+└── compose.yml # PostgreSQL 16 + Redis 7
 ```
 
 **Async stack**: SQLAlchemy 2.0 + asyncpg · Redis broker for Celery (8,760-timestep tasks)
@@ -110,7 +110,7 @@ monorepo/
 ## Next Steps (Remaining Improvement Phases)
 
 1. **Phase 5 — Performance**: Redis caching decorator for calculations, frontend bundle optimization (`optimizePackageImports`, dynamic imports), pagination on list endpoints
-2. **Phase 6 — DevOps**: Multi-stage production Dockerfiles, `docker-compose.prod.yml`, CI/CD coverage threshold + Docker build, pre-commit hooks
+2. **Phase 6 — DevOps**: Multi-stage production Dockerfiles, `docker-compose.prod.yml`, CI/CD coverage threshold + image build, pre-commit hooks
 3. **Phase 7 — Security**: Content-Security-Policy header, Pydantic max-length constraints, JWT algorithm pinning, `pip-audit` + `pnpm audit` in CI
 4. **Phase 8 — UI/UX Polish**: Mobile responsive audit, granular error boundaries, WCAG 2.1 AA accessibility audit
 

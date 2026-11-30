@@ -37,9 +37,9 @@
 - Duplicate button on ExperimentCard → `cloneExperiment()` prepends clone to list.
 - **371 backend tests pass · 7 new model/cron tests.**
 
-**Remaining:** Pyomo/HiGHS MILP (defer — only when integer constraints needed), visual E2E (needs Docker/Redis).
+**Remaining:** Pyomo/HiGHS MILP (defer — only when integer constraints needed), visual E2E (needs the containers and Redis).
 
-**Notes:** Local infra uses brew **postgresql@15** (Docker unavailable); role `digires`/`digires_dev`, DBs `digires`+`digires_test` migrated to head; test with `DATABASE_URL=postgresql+asyncpg://digires:digires_dev@localhost:5432/digires_test`. Pre-existing unrelated failure on `dev`: `tests/test_lstm_forecasting.py::test_registry_lists_lstm_only_for_forecasting` (stale assertion). Live status also in memory `forecasting-overhaul-progress.md`.
+**Notes:** Local infra uses brew **postgresql@15** (no container engine available); role `digires`/`digires_dev`, DBs `digires`+`digires_test` migrated to head; test with `DATABASE_URL=postgresql+asyncpg://digires:digires_dev@localhost:5432/digires_test`. Pre-existing unrelated failure on `dev`: `tests/test_lstm_forecasting.py::test_registry_lists_lstm_only_for_forecasting` (stale assertion). Live status also in memory `forecasting-overhaul-progress.md`.
 
 ---
 

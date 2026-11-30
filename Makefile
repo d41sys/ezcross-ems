@@ -3,7 +3,7 @@
 help:
 	@echo "DigiRES — common development targets"
 	@echo ""
-	@echo "  make dev-up            Start postgres + redis (docker compose)"
+	@echo "  make dev-up            Start postgres + redis (kiri compose)"
 	@echo "  make dev-down          Stop dev containers"
 	@echo "  make backend-install   Install backend dependencies (including dev)"
 	@echo "  make frontend-install  Install frontend dependencies"
@@ -17,10 +17,10 @@ help:
 	@echo "  make worker            Run Celery worker with auto-reload on code changes"
 
 dev-up:
-	docker compose up -d
+	kiri compose up -d
 
 dev-down:
-	docker compose down
+	kiri compose down
 
 backend-install:
 	cd backend && pip install -e ".[dev]" && pip install "redis[asyncio]>=5.0" "slowapi>=0.1.9" "reportlab>=4.0"

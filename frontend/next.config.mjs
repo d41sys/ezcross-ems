@@ -36,7 +36,7 @@ const nextConfig = {
   reactStrictMode: true,
   // The dev badge sits on the bottom-left canvas controls; build errors still show as an overlay.
   devIndicators: false,
-  // Self-contained server bundle for the Docker runtime image (frontend/Dockerfile).
+  // Self-contained server bundle for the container runtime image (frontend/Dockerfile).
   output: 'standalone',
 
   // Legacy /dashboard/* URLs (redirect-only routes need no page, loading or error file).

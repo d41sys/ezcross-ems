@@ -4,7 +4,7 @@ The desktop app's window: Electron showing the same web interface as the browser
 
 ## Run
 
-PostgreSQL and Redis must be running (`docker compose up -d postgres redis`), and the frontend and backend must be installed once (see `AGENTS.md`).
+PostgreSQL and Redis must be running (`kiri compose up -d postgres redis`), and the frontend and backend must be installed once (see `AGENTS.md`).
 
 ```sh
 cd desktop/electron

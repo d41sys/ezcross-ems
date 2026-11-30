@@ -47,12 +47,12 @@ Complete remaining improvement phases before building new features. These run in
 
 | # | Task | Agent | Verify |
 |---|------|-------|--------|
-| S.2.1 | Multi-stage production Dockerfiles (frontend + backend) | backend-dev | `docker build` succeeds, image < 500MB |
-| S.2.2 | `docker-compose.prod.yml` with health checks, restart policies, volume mounts | backend-dev | `docker compose -f docker-compose.prod.yml up` works |
-| S.2.3 | CI/CD pipeline: lint + test + coverage threshold (80%) + Docker build | backend-dev | GitHub Actions green on PR |
+| S.2.1 | Multi-stage production Dockerfiles (frontend + backend) | backend-dev | `kiri build` succeeds, image < 500MB |
+| S.2.2 | `docker-compose.prod.yml` with health checks, restart policies, volume mounts | backend-dev | `kiri compose -f docker-compose.prod.yml up` works |
+| S.2.3 | CI/CD pipeline: lint + test + coverage threshold (80%) + image build | backend-dev | GitHub Actions green on PR |
 | S.2.4 | Pre-commit hooks (ruff, black, eslint, prettier, type-check) | backend-dev | Hooks run on `git commit` |
 
-**Exit**: Production Docker stack runs end-to-end. CI pipeline passes. Pre-commit hooks active.
+**Exit**: Production container stack runs end-to-end. CI pipeline passes. Pre-commit hooks active.
 
 ### S.3 Security Hardening (Week 3--4)
 
@@ -202,7 +202,7 @@ Complete remaining improvement phases before building new features. These run in
 | F.4 | Simulation validation: run Befo site model with real PV data | backend-dev | Results documented |
 | F.5 | Validation report: methodology, results, error analysis, recommendations | architect | Report ready for DigiRES Mst 3.2 |
 | F.6 | API documentation (OpenAPI/Swagger) for all external-facing endpoints | backend-dev | Swagger UI accessible at `/docs` |
-| F.7 | Kubernetes deployment configuration (or Docker Compose production) for consortium infrastructure | backend-dev | Deployment runs on target infrastructure |
+| F.7 | Kubernetes deployment configuration (or Kiri Compose production) for consortium infrastructure | backend-dev | Deployment runs on target infrastructure |
 | F.8 | Tests: integration tests against IoE mock API, validation result reproducibility | tester | Integration tests pass |
 
 **Exit**: EneCross integrated with IoE platform. Simulation validated at 2 demo sites. D4.2 finalized. Deployment ready for consortium infrastructure.
@@ -371,5 +371,5 @@ Phases overlap intentionally: forecasting (B) feeds the optimizer (C); KPIs (D) 
 | Database | PostgreSQL (+ TimescaleDB for operational phase) | Time-series optimized |
 | ML tracking | MLflow (local) | Lightweight experiment tracking |
 | Auth | NextAuth v5 -> FastAPI JWT | Existing; Supabase migration optional |
-| Deploy | Docker Compose (now) -> Kubernetes (M20+) | Start simple, scale for IoE |
+| Deploy | Kiri Compose (now) -> Kubernetes (M20+) | Start simple, scale for IoE |
 | CI/CD | GitHub Actions | Lint + test + build + deploy |

@@ -190,7 +190,7 @@ Also present: a **second, Python-side agent** in `backend/app/services/agent/` (
 | Keep (semantics and artifacts) | Replace | Delete at cutover (clean, no shims) |
 |---|---|---|
 | `ezc-wire` v2 frame set, tags, `WIRE_PROTO`, idempotent-prompt/snapshot/approval-replay behaviour | TS implementation of codec → Rust `ezc-protocol` crate (serde + schemars; TS types **generated**, replacing hand-mirrored `ezc-wire-types.ts`; Codex does this **[secondary]**) | `harness/packages/ezc-core`, `ezc-ai`, `ezc-harness`, `ezc-server`, `ezc-wire` |
-| Approval ladder `read/simulate/write_task/dispatch`, `ask_user` + preflight gates, extensions list, outcome envelope | Loop, model client, extensions, tools → Rust (`ezc-core`, `ezc-model`, `ezc-tools`) | Bun runtime from the desktop bundle (ADR 0008 lists "Bun for `ezc-server`") and from `docker-compose.yml` |
+| Approval ladder `read/simulate/write_task/dispatch`, `ask_user` + preflight gates, extensions list, outcome envelope | Loop, model client, extensions, tools → Rust (`ezc-core`, `ezc-model`, `ezc-tools`) | Bun runtime from the desktop bundle (ADR 0008 lists "Bun for `ezc-server`") and from `compose.yml` |
 | JSONL session format incl. `<sessionId>:<index>` ids; backend append-only audit copy | JSONL writer/reader in Rust (byte-compatible; old sessions must resume) | `emsd`'s WebSocket+ticket bridge to a local `ezc-server` (replaced by a stdio child) |
 | ADR 0007 ticket handshake for the web host | WS host in Rust | Python lead-run LLM gateway (if owner agrees) |
 | `ezc eval` runner, 20-case set, D4/D5 gates, `fakeBackend` worlds | Keep as **dev-only Bun client** that drives the Rust binary over stdio (no need to port 2.5k LOC CLI); fixture backend becomes a small mock MCP/REST server | — |
@@ -203,7 +203,7 @@ Shared Rust types are a real gain: `emsd`/`emswin`/`proto` can depend on `ezc-pr
 1. **Freeze the contract before writing the loop.** The existing NDJSON fixtures, session JSONL samples and the 20 eval cases become the acceptance suite for the Rust host (characterization tests).
 2. Ship `ezc-protocol` first; the frontend gets generated types; fixtures pass in both languages.
 3. Build the Rust core with a `ToolProvider` trait and two implementations: `RestTools` (port of the 8 existing tools, same REST calls) so behaviour is comparable 1:1 with TS; then `McpTools` (rmcp). Do **not** change protocol, loop, and tool transport simultaneously.
-4. Run the Rust host on a different port behind a flag (`EZC_HOST=rust`) in docker-compose and as an opt-in in `emsd`; compare eval reports TS vs Rust.
+4. Run the Rust host on a different port behind a flag (`EZC_HOST=rust`) in compose.yml and as an opt-in in `emsd`; compare eval reports TS vs Rust.
 5. Move new capabilities (optimisation, simulation, reports) to MCP tools first; migrate the 8 forecast tools to MCP when job tools and contract tests are green.
 6. Cut over `emsd` to the stdio child, delete the Bun stack, write ADR 0009 superseding the relevant parts of ADR 0007/0008.
 
@@ -326,7 +326,7 @@ Option 2 is a legitimate fallback if MCP's Python/Tasks story stalls; the `ToolP
 | P5 Eval parity | 1–1.5 | `ezc eval` (Bun) drives `ezc-agent` over stdio against a mock backend | **20/20 pass and D5 = 0 violations with Claude** (same gate as TS) |
 | P6 MCP + jobs | 2 | `McpTools`, job runner (poll/progress/cancel/idempotency), MRTR→approval mapping, output-schema validation; Python tools for optimisation/simulation/reports; golden-schema CI | Same eval passes with forecast tools via MCP; cancel test: queued run revoked, running run flagged |
 | P7 Desktop integration | 1 | `emsd` spawns `ezc-agent` over stdio, passes/refreshes JWT (additive `credentials` frame), restore/interrupted-tools recovery, drops Bun | `emsd` restart mid-run shows interrupted tool, no duplicate run |
-| P8 Cutover | 1 | Delete TS stack and WS bridge; ADR 0009; docs/changelog; decide Python orchestrator | CI green; docker-compose and desktop bundle without Bun |
+| P8 Cutover | 1 | Delete TS stack and WS bridge; ADR 0009; docs/changelog; decide Python orchestrator | CI green; compose.yml and desktop bundle without Bun |
 | **Total** | **≈ 13–16** (12 if parts parallelised) | | |
 
 Optional later: ACP adapter (~1 wk), SQLite session index for the sidebar (~0.5–1 wk), Seatbelt profile for `ezc-agent` (~1 wk), MCP Tasks swap (~1 wk once Python supports it), number-slot rendering (~1–2 wk).

@@ -485,8 +485,8 @@ ruff check . && ruff format .
 mypy app/
 
 # Infrastructure
-docker compose up -d postgres redis
-docker compose down
+kiri compose up -d postgres redis
+kiri compose down
 ```
 
 ### Credentials
@@ -571,7 +571,7 @@ If starting from original DigiRES:
 
 1. **Backup database**
    ```bash
-   docker compose exec postgres pg_dump -U digires digires > backup.sql
+   kiri compose exec postgres pg_dump -U digires digires > backup.sql
    ```
 
 2. **Run migrations**
@@ -597,7 +597,7 @@ If starting from original DigiRES:
 
 6. **Start services**
    ```bash
-   docker compose up -d
+   kiri compose up -d
    cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000 --http h11 &
    cd frontend && pnpm dev
    ```

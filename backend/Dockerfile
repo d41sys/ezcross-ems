@@ -64,5 +64,5 @@ USER digires
 
 EXPOSE 8000
 
-# Default: run the API server. Override CMD in docker-compose for Celery worker.
+# Default: run the API server. Override CMD in the compose file for the Celery worker.
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--http", "h11", "--workers", "2"]

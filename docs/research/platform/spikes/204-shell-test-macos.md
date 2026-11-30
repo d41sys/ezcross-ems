@@ -140,7 +140,7 @@ Each soak repeats 10 s of the scripted interaction and 20 s idle for 1800 s (59 
 
 ## How to reproduce
 
-Needs: Node 24, pnpm, `uv` or the repo's backend venv, Docker (PostgreSQL and Redis containers), Rust (stable for Tauri, 1.92.0 for emswin, from `desktop/rust-toolchain.toml`). About 3 GB of disk for the frontend build and 1.5 GB for Rust build output. Delete `target/` afterwards.
+Needs: Node 24, pnpm, `uv` or the repo's backend venv, Kiri (PostgreSQL and Redis containers), Rust (stable for Tauri, 1.92.0 for emswin, from `desktop/rust-toolchain.toml`). About 3 GB of disk for the frontend build and 1.5 GB for Rust build output. Delete `target/` afterwards.
 
 1. **Database.** Use your **own** database. A shared `digires_test` was emptied twice by other test runs during this spike.
    `createdb digires_test_s204`, then in `backend/`: `DATABASE_URL=postgresql+asyncpg://…/digires_test_s204 alembic upgrade head` and `python -m app.seed_demo`.

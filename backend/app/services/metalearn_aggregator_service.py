@@ -43,7 +43,7 @@ if settings.GRB_WLSACCESSID and settings.GRB_WLSSECRET and settings.GRB_LICENSEI
     os.environ.setdefault("GRB_LICENSEID", settings.GRB_LICENSEID)
 
 # packages/metalearn/data/datasets, resolved from the repo root (backend/app/services
-# → parents[3]). The Docker image copies the datasets to the same relative path.
+# → parents[3]). The container image copies the datasets to the same relative path.
 METALEARN_DATA_ROOT = (
     Path(__file__).resolve().parents[3] / "packages" / "metalearn" / "data" / "datasets"
 )

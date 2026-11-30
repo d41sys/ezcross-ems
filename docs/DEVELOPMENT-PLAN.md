@@ -39,7 +39,7 @@ EneCross v1 is a functional FaaS planning platform with authentication, project/
 | Database | PostgreSQL 16 (+ TimescaleDB optional) | Async via SQLAlchemy 2.0 + asyncpg |
 | ML tracking | MLflow (local) | Experiment tracking (Phase B) |
 | Auth | NextAuth v5 → FastAPI JWT | Stateless, cross-service |
-| Deploy | Docker Compose → Kubernetes (M20+) | Start simple, scale for IoE |
+| Deploy | Kiri Compose → Kubernetes (M20+) | Start simple, scale for IoE |
 | CI/CD | GitHub Actions | Lint + test + build + deploy |
 
 ---
@@ -309,12 +309,12 @@ Complete remaining improvement phases before building new features.
 
 | # | Task | Agent | Verify |
 |---|------|-------|--------|
-| S.2.1 | Multi-stage production Dockerfiles (frontend + backend) | backend-dev | `docker build` succeeds, image < 500MB |
-| S.2.2 | `docker-compose.prod.yml` with health checks, restart policies, volume mounts | backend-dev | `docker compose -f docker-compose.prod.yml up` works |
-| S.2.3 | CI/CD pipeline: lint + test + coverage threshold (80%) + Docker build | backend-dev | GitHub Actions green on PR |
+| S.2.1 | Multi-stage production Dockerfiles (frontend + backend) | backend-dev | `kiri build` succeeds, image < 500MB |
+| S.2.2 | `docker-compose.prod.yml` with health checks, restart policies, volume mounts | backend-dev | `kiri compose -f docker-compose.prod.yml up` works |
+| S.2.3 | CI/CD pipeline: lint + test + coverage threshold (80%) + image build | backend-dev | GitHub Actions green on PR |
 | S.2.4 | Pre-commit hooks (ruff, black, eslint, prettier, type-check) | backend-dev | Hooks run on `git commit` |
 
-**Exit**: Production Docker stack runs end-to-end. CI pipeline passes. Pre-commit hooks active.
+**Exit**: Production container stack runs end-to-end. CI pipeline passes. Pre-commit hooks active.
 
 #### S.3 Security Hardening (S02–S03)
 
@@ -452,7 +452,7 @@ Complete remaining improvement phases before building new features.
 | F.4 | Validation: Befo site model with real PV data | backend-dev | S19–S20 | Results documented |
 | F.5 | Validation report: methodology, results, error analysis | architect | S20 | Ready for Mst 3.2 |
 | F.6 | API documentation (OpenAPI/Swagger) for external endpoints | backend-dev | S20 | `/docs` accessible |
-| F.7 | Kubernetes/Docker Compose production deployment config | backend-dev | S21 | Runs on target infrastructure |
+| F.7 | Kubernetes/Kiri Compose production deployment config | backend-dev | S21 | Runs on target infrastructure |
 | F.8 | Integration tests against IoE mock API | tester | S20–S22 | Tests pass |
 
 **Exit**: IoE integrated. Simulation validated at 2 sites. Deployment ready.

@@ -50,7 +50,7 @@ Full output of the last run: `spikes/206-agent-tool-link/output.txt`.
 ```bash
 git worktree add ../ezcross-ems-wt/spike-206 spike/206
 cd backend && uv sync                      # installs mcp 2.3.0 from the lockfile
-docker start digires-postgres digires-redis   # or: docker compose up -d postgres redis
+kiri start digires-postgres digires-redis   # or: kiri compose up -d postgres redis
 export DATABASE_URL='postgresql+asyncpg://digires:digires_dev@localhost:5432/digires_test'
 export SECRET_KEY=spike-206-test-secret-key-not-for-prod REDIS_URL=redis://localhost:6379/0
 .venv/bin/alembic upgrade head             # test database only

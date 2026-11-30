@@ -18,7 +18,7 @@ We considered three approaches:
 - **Ticket handshake**: `POST /api/v1/agent/ws-ticket` (JWT user) stores a single-use ticket in Redis (TTL 60s, no in-memory fallback). `POST /api/v1/agent/ws-ticket/{ticket}/redeem` is protected by header `X-EZC-Server-Secret` and returns `{user_id, email, access_token}` minted with the existing auth service. Frontend `openAgentSocket()` issues the ticket via `lib/api` and opens the socket; it is not wired into the drawer store yet.
 - **One session per user**: the first connection lazily creates an `AgentSession` with EMS forecast tools pointed at the backend using the redeemed token. A second connection of the same user attaches to the same session and receives the same event fan-out. Disconnect does not kill a running session; `abort` does.
 - **Wire**: additive `hello.ticket?: string` on `ezc-wire` ClientFrame. Host streams `HostFrame`s for agent/session events; client `prompt` / `steer` / `followUp` / `abort` / `approve` / `deny` dispatch to the session. Invalid frames yield `error` and leave the connection open.
-- **Compose**: `ezc-server` is added to `docker-compose.yml` as a Bun service with env wiring; existing services are unchanged.
+- **Compose**: `ezc-server` is added to `compose.yml` as a Bun service with env wiring; existing services are unchanged.
 
 ## Consequences
 

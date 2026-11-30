@@ -1181,7 +1181,7 @@ Modify `frontend/app/(dashboard)/dashboard/page.tsx`:
 - rule_based.py and mpc.py (minor constraint additions only)
 - All market, revenue, cost, sensitivity, agent, demo, NGSI-LD endpoints
 - Frontend: lib/api.ts, all shadcn/ui components, chart components, layout shell, project-selector
-- Docker Compose, Redis, Celery infrastructure
+- Kiri Compose, Redis, Celery infrastructure
 
 ## What Gets Deprecated (Keep, Stop Using)
 

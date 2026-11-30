@@ -9,7 +9,7 @@ By participating you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md)
 ### Prerequisites
 - Python 3.11+
 - Node.js 22.13+ (22.x), 24.x, or 26+ and pnpm 9+
-- Docker and Docker Compose
+- [Kiri](https://runkiri.com), which runs PostgreSQL and Redis in containers
 - Git
 
 ### Quick Start
@@ -20,7 +20,7 @@ git clone https://github.com/digires/enecross-ems.git
 cd enecross-ems
 
 # Start infrastructure
-docker compose up -d
+kiri compose up -d
 
 # Backend
 cd backend
