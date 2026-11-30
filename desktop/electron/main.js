@@ -13,15 +13,49 @@ const WEB = 'http://localhost:3210'
 const API = 'http://localhost:8010'
 const START_TIMEOUT_MS = 180_000
 const DEV = process.env.EZCROSS_DESKTOP_DEV === '1'
+const MAC = process.platform === 'darwin'
+// The page background of the web interface, so the window never flashes white.
+const BACKGROUND = '#f0f2f1'
+// Selector of the app's own header (frontend/components/layout/topbar.tsx).
+const HEADER = 'header[role="banner"][data-testid]'
+
+// On macOS the window has no title bar of its own: the app header is the title bar.
+// Its empty space drags the window, and it makes room for the window buttons while they show.
+const BUTTONS_CSS = `${HEADER} { padding-left: 82px; }`
+const WINDOW_CSS = `
+  ${HEADER} { -webkit-app-region: drag; }
+  ${HEADER} :is(button, a, input, [role="tab"], [role="button"]) { -webkit-app-region: no-drag; }
+  body:not(:has(header[role="banner"]))::before {
+    content: ""; position: fixed; inset: 0 0 auto 0; height: 28px; z-index: 2147483647; -webkit-app-region: drag;
+  }
+`
+
+const STATUS_PAGE = (text) => `<!doctype html><meta charset="utf-8"><style>
+  :root { color-scheme: light dark; --bg: ${BACKGROUND}; --text: #111827; --muted: #6b7280; --track: #e3e6e4; --accent: #0b6e3b; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111413; --text: #f3f4f6; --muted: #9ca3af; --track: #2a2f2d; --accent: #4fa46d; } }
+  body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; gap: 10px;
+    background: var(--bg); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; user-select: none; }
+  h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+  p { margin: 0; color: var(--muted); }
+  div { width: 168px; height: 3px; margin-top: 6px; border-radius: 2px; background: var(--track); overflow: hidden; }
+  div::after { content: ""; display: block; width: 40%; height: 100%; border-radius: 2px; background: var(--accent); animation: slide 1.2s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @media (prefers-reduced-motion: reduce) { div::after { animation: none; width: 100%; opacity: 0.5; } }
+</style><h1>ezcross-ems</h1><p>${text}</p><div role="progressbar" aria-label="${text}"></div>`
 
 const children = []
 let quitting = false
 let win
 
 function showStatus(text) {
-  win?.loadURL(
-    `data:text/html;charset=utf-8,<body style="font:14px system-ui;display:grid;place-items:center;height:100vh;margin:0;color:%2371717a">${encodeURIComponent(text)}</body>`,
-  )
+  win?.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STATUS_PAGE(text))}`)
+}
+
+// Full screen hides the window buttons, so the header takes its space back.
+let buttonsCss
+async function roomForWindowButtons() {
+  if (buttonsCss) await win.webContents.removeInsertedCSS(buttonsCss).catch(() => {})
+  buttonsCss = win.isFullScreen() ? undefined : await win.webContents.insertCSS(BUTTONS_CSS)
 }
 
 function fail(message) {
@@ -155,7 +189,27 @@ else {
   app.on('will-quit', stopAll)
 
   app.whenReady().then(async () => {
-    win = new BrowserWindow({ width: 1440, height: 900, minWidth: 1024, minHeight: 640, title: 'ezcross-ems' })
+    win = new BrowserWindow({
+      width: 1440,
+      height: 900,
+      minWidth: 1024,
+      minHeight: 640,
+      title: 'ezcross-ems',
+      backgroundColor: BACKGROUND,
+      show: false,
+      // Window buttons sit inside the 36px app header, centred on its height.
+      ...(MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 11 } } : {}),
+    })
+    win.once('ready-to-show', () => win.show())
+    if (MAC) {
+      win.webContents.on('dom-ready', () => {
+        win.webContents.insertCSS(WINDOW_CSS)
+        buttonsCss = undefined
+        roomForWindowButtons()
+      })
+      win.on('enter-full-screen', roomForWindowButtons)
+      win.on('leave-full-screen', roomForWindowButtons)
+    }
     // Links that leave the app open in the system browser, not in a second app window.
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (/^https?:\/\//.test(url) && !url.startsWith(WEB)) shell.openExternal(url)
