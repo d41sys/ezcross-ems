@@ -318,13 +318,11 @@
     --focus-ring: var(--accent-background-strong);
     --focus-ring-soft: color-mix(in srgb, var(--accent-background-medium) 18%, transparent);
     /* ── Aliases for tokens referenced by components but never defined ──
-       marketing-shell.tsx uses --accent-solid (4x), --accent-surface, and --shadow-card;
-       none existed, so the nav logo tile, the accent badge, and the page background
-       gradient all resolved to nothing. Mapped to their semantic equivalents:
+       --accent-solid and --accent-surface had no definition, so the components using them
+       resolved to nothing. Mapped to their semantic equivalents:
        accent-solid pairs with --interactive-primary-text (white) at 6.35:1. */
     --accent-solid: var(--accent-background-strong);
     --accent-surface: var(--accent-background-weak);
-    --shadow-card: var(--shadow-sm);
 
     --border-strong: color-mix(in srgb, var(--neutral-on-background-strong) 20%, transparent);
     --success-solid: #10b981;
@@ -509,13 +507,11 @@
     --focus-ring: color-mix(in srgb, var(--accent-background-soft) 55%, transparent);
     --focus-ring-soft: color-mix(in srgb, var(--accent-background-soft) 18%, transparent);
     /* ── Aliases for tokens referenced by components but never defined ──
-       marketing-shell.tsx uses --accent-solid (4x), --accent-surface, and --shadow-card;
-       none existed, so the nav logo tile, the accent badge, and the page background
-       gradient all resolved to nothing. Mapped to their semantic equivalents:
+       --accent-solid and --accent-surface had no definition, so the components using them
+       resolved to nothing. Mapped to their semantic equivalents:
        accent-solid pairs with --interactive-primary-text (white) at 6.35:1. */
     --accent-solid: var(--accent-background-strong);
     --accent-surface: var(--accent-background-weak);
-    --shadow-card: var(--shadow-sm);
 
     --border-strong: var(--graphite-600);
     --success-solid: #34d399;

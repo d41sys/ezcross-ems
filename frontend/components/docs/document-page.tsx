@@ -3,8 +3,6 @@
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
 import {
-  Button,
-  Link,
   PageHeader,
   Tabs,
   TabsContent,
@@ -39,13 +37,6 @@ export function DocumentPage({ initialTab = 'guidance' }: { initialTab?: DocTab 
       <PageHeader
         title="Docs"
         description="Design-system guidance, page composition rules and the EU AI Act compliance reference in one place."
-        actions={
-          <Button asChild variant="outline" size="sm">
-            <Link href="/demos" animation="arrow" variant="subtle">
-              View demo sites
-            </Link>
-          </Button>
-        }
       />
 
       <div className="grid w-full gap-8 lg:grid-cols-[15rem_minmax(0,1fr)]">

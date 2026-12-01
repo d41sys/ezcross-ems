@@ -52,7 +52,7 @@ By default, this checks Git-touched frontend source files under `frontend/app`, 
 For a narrow review or CI integration, pass an explicit file list:
 
 ```bash
-node frontend/scan.ts --ds-check --files frontend/app/(marketing)/page.tsx,frontend/components/dashboard/example-panel.tsx
+node frontend/scan.ts --ds-check --files frontend/app/(dashboard)/dashboard/page.tsx,frontend/components/dashboard/example-panel.tsx
 ```
 
 The DS check is intended for new and touched frontend files first, not as a one-shot migration gate for every legacy file.

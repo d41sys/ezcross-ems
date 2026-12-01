@@ -62,9 +62,6 @@ export function DocumentContentsRail({ activeId, onNavigate }: DocumentContentsR
         <Text variant="eyebrow" as="p">
           Related
         </Text>
-        <Link href="/demos" size="sm" variant="subtle">
-          Demo sites
-        </Link>
         <Link href="/dashboard" size="sm" variant="subtle">
           Dashboard
         </Link>

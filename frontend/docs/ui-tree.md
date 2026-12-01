@@ -1,11 +1,4 @@
 [App Router] - frontend/app
-├── [route /] - frontend/app/(marketing)/page.tsx
-│   ├── [layout] - frontend/app/layout.tsx
-│   │   └── [Providers] - frontend/components/providers/index.tsx
-│   │       ├── [ThemeProvider] - frontend/components/providers/theme-provider.tsx
-│   │       └── [ToastProvider] - frontend/components/ui/toast-provider.tsx (h-5 w-5 shrink-0 flex-1 rounded p-0.5 h-4 w-4 fixed bottom-4 right-4 z-[9999] flex flex-col)
-│   ├── [layout] - frontend/app/(marketing)/layout.tsx (min-h-screen flex flex-col fixed inset-0 z-0 sticky top-4 z-50 justify-center px-4 items-center gap-1 gap-2)
-│   └── [page] - frontend/app/(marketing)/page.tsx
 ├── [route / (error)] - frontend/app/error.tsx
 │   ├── [layout] - frontend/app/layout.tsx
 │   │   └── [Providers] - frontend/components/providers/index.tsx
@@ -19,13 +12,6 @@
 │   │       └── [ToastProvider] - frontend/components/ui/toast-provider.tsx (h-5 w-5 shrink-0 flex-1 rounded p-0.5 h-4 w-4 fixed bottom-4 right-4 z-[9999] flex flex-col)
 │   ├── [layout] - frontend/app/(auth)/layout.tsx (relative flex min-h-screen items-center justify-center overflow-hidden p-4 absolute h-[480px] w-[480px] rounded-full top-1/3 left-1/2 h-64)
 │   └── [layout] - frontend/app/(auth)/layout.tsx (relative flex min-h-screen items-center justify-center overflow-hidden p-4 absolute h-[480px] w-[480px] rounded-full top-1/3 left-1/2 h-64)
-├── [route / (layout)] - frontend/app/(marketing)/layout.tsx
-│   ├── [layout] - frontend/app/layout.tsx
-│   │   └── [Providers] - frontend/components/providers/index.tsx
-│   │       ├── [ThemeProvider] - frontend/components/providers/theme-provider.tsx
-│   │       └── [ToastProvider] - frontend/components/ui/toast-provider.tsx (h-5 w-5 shrink-0 flex-1 rounded p-0.5 h-4 w-4 fixed bottom-4 right-4 z-[9999] flex flex-col)
-│   ├── [layout] - frontend/app/(marketing)/layout.tsx (min-h-screen flex flex-col fixed inset-0 z-0 sticky top-4 z-50 justify-center px-4 items-center gap-1 gap-2)
-│   └── [layout] - frontend/app/(marketing)/layout.tsx (min-h-screen flex flex-col fixed inset-0 z-0 sticky top-4 z-50 justify-center px-4 items-center gap-1 gap-2)
 ├── [route / (layout)] - frontend/app/layout.tsx
 │   ├── [layout] - frontend/app/layout.tsx
 │   │   └── [Providers] - frontend/components/providers/index.tsx
@@ -41,13 +27,6 @@
 │   │       ├── [ThemeProvider] - frontend/components/providers/theme-provider.tsx
 │   │       └── [ToastProvider] - frontend/components/ui/toast-provider.tsx (h-5 w-5 shrink-0 flex-1 rounded p-0.5 h-4 w-4 fixed bottom-4 right-4 z-[9999] flex flex-col)
 │   └── [not-found] - frontend/app/not-found.tsx (min-h-screen flex items-center justify-center p-4 rounded-xl p-8 max-w-md w-full mb-2 mb-6 flex-col sm:flex-row gap-3)
-├── [route /about] - frontend/app/(marketing)/about/page.tsx
-│   ├── [layout] - frontend/app/layout.tsx
-│   │   └── [Providers] - frontend/components/providers/index.tsx
-│   │       ├── [ThemeProvider] - frontend/components/providers/theme-provider.tsx
-│   │       └── [ToastProvider] - frontend/components/ui/toast-provider.tsx (h-5 w-5 shrink-0 flex-1 rounded p-0.5 h-4 w-4 fixed bottom-4 right-4 z-[9999] flex flex-col)
-│   ├── [layout] - frontend/app/(marketing)/layout.tsx (min-h-screen flex flex-col fixed inset-0 z-0 sticky top-4 z-50 justify-center px-4 items-center gap-1 gap-2)
-│   └── [page] - frontend/app/(marketing)/about/page.tsx (max-w-3xl mx-auto px-4 py-16 mb-6 space-y-6 mt-8 space-y-1 ml-2 mt-12 p-6 rounded-xl mt-1)
 ├── [route /auth/login] - frontend/app/(auth)/auth/login/page.tsx
 │   ├── [layout] - frontend/app/layout.tsx
 │   │   └── [Providers] - frontend/components/providers/index.tsx
@@ -788,17 +767,4 @@
 │   │       └── [PageTransition] - frontend/components/motion/page-transition.tsx (h-full)
 │   └── [loading] - frontend/app/(dashboard)/dashboard/visualization/loading.tsx (flex flex-col gap-6 gap-2 h-7 w-56 h-4 w-96 rounded-xl p-5 flex-wrap gap-3 gap-1.5 h-3)
 │       └── [Skeleton] - frontend/components/ui/skeleton.tsx
-└── [route /demos] - frontend/app/(marketing)/demos/page.tsx
-    ├── [layout] - frontend/app/layout.tsx
-    │   └── [Providers] - frontend/components/providers/index.tsx
-    │       ├── [ThemeProvider] - frontend/components/providers/theme-provider.tsx
-    │       └── [ToastProvider] - frontend/components/ui/toast-provider.tsx (h-5 w-5 shrink-0 flex-1 rounded p-0.5 h-4 w-4 fixed bottom-4 right-4 z-[9999] flex flex-col)
-    ├── [layout] - frontend/app/(marketing)/layout.tsx (min-h-screen flex flex-col fixed inset-0 z-0 sticky top-4 z-50 justify-center px-4 items-center gap-1 gap-2)
-    └── [page] - frontend/app/(marketing)/demos/page.tsx
-        ├── [DemoSite] - frontend/types/demo.ts
-        └── [DemoSitesContent] - frontend/components/demos/demo-sites-content.tsx (relative overflow-hidden absolute inset-0 h-64 w-64 rounded-full bottom-0 left-0 h-48 w-48 max-w-7xl mx-auto px-4)
-            ├── [DemoEuropeMap] - frontend/components/demos/demo-europe-map.tsx (relative w-full h-auto)
-            ├── [DemoCountryFilter] - frontend/components/demos/demo-country-filter.tsx (flex flex-wrap items-center gap-2 mb-8 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 py-16 mb-3 mt-1 gap-1.5)
-            │   └── [DemoSiteCard] - frontend/components/demos/demo-site-card.tsx (absolute inset-0 bottom-3 left-4 px-2.5 py-0.5 rounded-full top-3 right-3 flex flex-col gap-3 p-5 flex-1)
-            └── [DemoSiteSpecs] - frontend/components/demos/demo-site-specs.tsx (rounded-xl overflow-hidden flex w-full items-center justify-between gap-3 px-5 py-4 min-w-0 shrink-0 pb-5 flex-col gap-4)
                 └── [Skeleton] - frontend/components/ui/skeleton.tsx
