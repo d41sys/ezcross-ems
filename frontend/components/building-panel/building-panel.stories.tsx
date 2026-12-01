@@ -153,7 +153,7 @@ export const Dialog: Story = {
     await expect(within(demand).getByRole('radio', { name: 'Upload file' })).toHaveAttribute('aria-checked', 'true')
     await userEvent.click(within(demand).getByRole('radio', { name: 'Dataset' }))
     await expect(within(demand).getByRole('radio', { name: 'Dataset' })).toBeChecked()
-    await waitFor(() => expect(within(demand).getByRole('status')).toHaveTextContent('Simulations use the 2025 profile'))
+    await waitFor(() => expect(within(demand).getByRole('status')).toHaveTextContent('Stored 2025 profile · 8,760 h'))
 
     // Picking a dataset uploads its values as the building's demand profile.
     profileUpload.mockClear()

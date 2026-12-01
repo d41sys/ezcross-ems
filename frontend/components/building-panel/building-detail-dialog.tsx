@@ -224,7 +224,7 @@ export function BuildingDetailDialog({
   const [initialLoading, setInitialLoading] = useState(true)
   const [datasets, setDatasets] = useState<Dataset[] | null>(null)
   const [forecastTasks, setForecastTasks] = useState<ForecastTask[] | null>(null)
-  /** Profiles stored for the building; simulations read the newest year of each kind. */
+  /** Stored profile summaries; scoped simulations read the selected run year. */
   const [storedProfiles, setStoredProfiles] = useState<BuildingProfileSummary[] | null>(null)
   const [profileSlots, setProfileSlots] = useState<Record<BuildingProfileKind, ProfileSlot>>({ demand: IDLE_PROFILE, pv: IDLE_PROFILE })
 
