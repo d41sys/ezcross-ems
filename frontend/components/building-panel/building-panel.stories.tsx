@@ -148,7 +148,7 @@ export const Dialog: Story = {
   play: async () => {
     const body = within(document.body)
     const demand = await body.findByRole('group', { name: 'Demand profile' })
-    // Simulations read uploaded full-year profiles: pick a workspace dataset or upload a CSV.
+    // Experiments read uploaded full-year profiles: pick a workspace dataset or upload a CSV.
     await userEvent.click(within(demand).getByRole('radio', { name: 'Upload file' }))
     await expect(within(demand).getByRole('radio', { name: 'Upload file' })).toHaveAttribute('aria-checked', 'true')
     await userEvent.click(within(demand).getByRole('radio', { name: 'Dataset' }))
@@ -238,8 +238,6 @@ export const Embedded: Story = {
   args: {
     embedded: true,
     runs: embeddedRuns,
-    buildings: [residentialBlock],
-    onSelectBuilding: fn(),
     onOpenRun: fn(),
     onDirtyChange: fn(),
   },
@@ -250,6 +248,9 @@ export const Embedded: Story = {
   ),
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
+    // Identity on top: the name is a field, there is no building switcher.
+    await expect(await canvas.findByRole('textbox', { name: 'Building name' })).toHaveValue(residentialBlock.name)
+    await expect(canvas.queryByRole('combobox', { name: 'Building' })).not.toBeInTheDocument()
     await userEvent.click(await canvas.findByRole('tab', { name: 'Solar PV' }))
     await expect(await canvas.findByRole('group', { name: 'PV generation profile' })).toBeVisible()
     await expect(canvas.getByRole('group', { name: 'Generation reference' })).toBeVisible()

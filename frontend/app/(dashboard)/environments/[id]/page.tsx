@@ -164,9 +164,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     ...lecs.map((lec) => ({ kind: 'community' as const, id: lec.id, name: lec.name, buildingIds: lec.building_ids ?? [] })),
   ], [buildings, lecs])
   const runScope = scopeOptions.find((scope) => `${scope.kind}-${scope.id}` === runScopeKey)
-  // Decided once per load: an empty site opens on the diagram, where the first building is added,
-  // and stays there while buildings are dropped in.
-  if (chosenView === null && !loading) setView(buildings.length > 0 ? 'map' : 'diagram')
+  // Every environment can begin by placing its first building directly on the map.
+  if (chosenView === null && !loading) setView('map')
   const view: CanvasView = chosenView ?? 'diagram'
   const showNetworkView = view === 'network'
 
@@ -534,7 +533,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-        {/* The canvas fills the environment pane: the action row and every floating panel are placed inside it, right of the left panel (`--side-w`). */}
+        {/* The canvas fills the center work surface; tools and content open above it. */}
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {metadataPicker.input}
         <EnvironmentEditorToolbar
@@ -606,16 +605,20 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   onNodeSelect={handleNodeSelect}
                   onNodeContextMenu={handleNodeContextMenu}
                   onPlaceBuilding={grid.handlePlaceBuilding}
+                  onCreateBuilding={async (location) => {
+                    if (buildingEditorDirty) throw new Error('Save or discard the current building edits before adding another building.')
+                    await grid.handleCreateBuildingOnMap(location)
+                  }}
                 />
               )}
 
-              {buildings.length === 0 && (
+              {buildings.length === 0 && view === 'diagram' && (
                 <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
                   <EmptyState
                     size="compact"
                     icon={<Building2 aria-hidden="true" />}
                     title="No buildings yet"
-                    description="Drag a building from the palette on the left, or right-click the canvas to add one."
+                    description="Open Components to drag in a building, or right-click the canvas to add one. You can also place buildings directly in Map view."
                     className="pointer-events-auto rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-8 py-6"
                   />
                 </div>
@@ -704,17 +707,16 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
               )}
 
               {inspectedBuilding && !showSimulationPanel && (
-                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-20 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
+                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-20 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-1.25rem)]">
                   <BuildingDetailDialog
                     key={inspectedBuilding.id}
                     embedded
                     building={inspectedBuilding}
-                    buildings={buildings}
                     token={token}
-                    onSelectBuilding={handleOpenBuilding}
                     onDirtyChange={setBuildingEditorDirty}
                     onClose={() => handleNodeSelect('')}
                     onAssetsUpdated={handleDialogAssetsUpdated}
+                    onBuildingUpdated={(building) => setBuildings((current) => current.map((item) => item.id === building.id ? building : item))}
                     buildingInfo={buildingInfo}
                     onBuildingInfoChange={setBuildingInfo}
                     runs={latestRuns.filter((run) => {
@@ -733,7 +735,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 {showSimulationPanel && (
                   <motion.div
                     key="simulation-panel"
-                    className="pointer-events-none absolute right-3 bottom-3 left-[calc(var(--side-w,0px)+0.75rem)] z-50"
+                    className="pointer-events-none absolute right-3 bottom-3 left-3 z-50"
                     initial={{ opacity: 0, y: 24 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 24 }}
@@ -765,7 +767,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             </>
           )}
 
-          <div className="pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-end gap-3" style={floatingToolbarStyle}>
+          <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-30 flex items-end gap-3" style={floatingToolbarStyle}>
             <CanvasViewToggle view={view} onViewChange={handleViewChange} className="pointer-events-auto" />
             {!showNetworkView && !showSimulationPanel && (
               <SuggestionPanel

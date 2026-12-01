@@ -81,7 +81,7 @@ export function NodeContextMenu({
       {onOpenRuns && (
         <DropdownMenuItem onSelect={onOpenRuns}>
           <Play size={13} className="opacity-60" />
-          <Text as="span" size="sm">Open runs</Text>
+          <Text as="span" size="sm">Open experiments</Text>
         </DropdownMenuItem>
       )}
       <DropdownMenuItem onSelect={onEdit}>

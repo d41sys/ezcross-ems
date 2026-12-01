@@ -44,7 +44,7 @@ export function DashboardSkeleton({ label = 'Loading home' }: { label?: string }
     <div role="status" aria-label={label} aria-busy="true" className={HOME_LAYOUT.page}>
       <Text className="sr-only">{label}</Text>
       <div className={HOME_LAYOUT.top} aria-hidden="true">
-        <Skeleton className="h-9 w-full max-w-2xl rounded-xl" />
+        <Skeleton className="h-[82px] w-full max-w-2xl rounded-xl" />
       </div>
       <div className={HOME_LAYOUT.frame} aria-hidden="true">
         <div className={HOME_LAYOUT.rail}>

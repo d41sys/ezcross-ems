@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Building } from '@/lib/api'
-import { placeBuildings, shapesFrom, type BuildingShape, type LonLat } from '@/lib/building-shapes'
+import { clampArea, covers, mergeShapes, overlapsNetherlands, placeBuildings, shapesFrom, type BuildingShape, type LonLat } from '@/lib/building-shapes'
 
 const building = (id: number, at: LonLat | null, overrides: Partial<Building> = {}): Building => ({
   id,
@@ -75,5 +75,41 @@ describe('shapesFrom', () => {
   it('leaves out anything that is not a usable outline', () => {
     expect(shapesFrom({ features: [feature(7, 28), feature('a', 28, { type: 'Point', coordinates: [5.48, 51.442] }), feature('b', 28, { type: 'Polygon', coordinates: [[[5.48, 'x']]] }), null] })).toEqual([])
     expect(shapesFrom('not a collection')).toEqual([])
+  })
+})
+
+describe('clampArea', () => {
+  it('cuts a wide, tilted view down to the radius around its centre and leaves a small view alone', () => {
+    const [west, south, east, north] = clampArea([5.3, 51.3, 5.7, 51.6], [5.48, 51.44], 600)
+
+    expect((east - west) * 111320 * Math.cos((51.44 * Math.PI) / 180)).toBeCloseTo(1200, -1)
+    expect((north - south) * 110540).toBeCloseTo(1200, -1)
+    expect(clampArea([5.479, 51.439, 5.481, 51.441], [5.48, 51.44], 600)).toEqual([5.479, 51.439, 5.481, 51.441])
+  })
+})
+
+describe('overlapsNetherlands and covers', () => {
+  it('skips views that cannot hold a Dutch building', () => {
+    expect(overlapsNetherlands([5.47, 51.44, 5.49, 51.45])).toBe(true)
+    expect(overlapsNetherlands([-74.01, 40.7, -74.0, 40.71])).toBe(false)
+  })
+
+  it('knows when a loaded area already holds a view', () => {
+    expect(covers([5.4, 51.4, 5.6, 51.5], [5.47, 51.44, 5.49, 51.45])).toBe(true)
+    expect(covers([5.47, 51.44, 5.49, 51.45], [5.46, 51.44, 5.49, 51.45])).toBe(false)
+  })
+})
+
+describe('mergeShapes', () => {
+  const shape = (id: string): BuildingShape => square(id, [5.48, 51.442])
+
+  it('keeps the shape it already knew and drops the least recently seen past the limit', () => {
+    const known = new Map<string, BuildingShape>()
+    const first = shape('a')
+    mergeShapes(known, [first, shape('b'), shape('c')], 3)
+    const all = mergeShapes(known, [shape('a'), shape('d')], 3)
+
+    expect(all.map((s) => s.id)).toEqual(['c', 'a', 'd'])
+    expect(all[1]).toBe(first)
   })
 })

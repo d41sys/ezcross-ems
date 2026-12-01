@@ -38,7 +38,7 @@ describe('EnvironmentEditorToolbar', () => {
   it('toggles the run panel and publishes', () => {
     const handlers = renderToolbar()
 
-    const run = screen.getByRole('button', { name: /new run/i })
+    const run = screen.getByRole('button', { name: /new experiment/i })
     expect(run).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(run)
     expect(handlers.onRunPanelToggle).toHaveBeenCalledTimes(1)

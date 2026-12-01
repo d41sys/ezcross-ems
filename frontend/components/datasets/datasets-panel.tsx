@@ -11,7 +11,7 @@ import {
   type Dataset,
 } from '@/lib/api/datasets'
 
-/** The workspace's data files: list, upload, preview and delete. Shown in the Data side panel. */
+/** The workspace's data files: list, upload, preview and delete. Shown in the Datasets tab. */
 export function DatasetsPanel() {
   const { data: session } = useSession()
   const token = session?.user?.accessToken ?? ''

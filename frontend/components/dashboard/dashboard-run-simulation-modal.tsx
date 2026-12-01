@@ -83,13 +83,13 @@ export function DashboardRunSimulationModal({
     <Dialog open={open} onOpenChange={(next) => { if (!next && !isRunning) onClose() }}>
       <DialogContent size="lg" showCloseButton={!isRunning}>
         <DialogHeader>
-          <Text variant="eyebrow">Run simulation</Text>
+          <Text variant="eyebrow">Run experiment</Text>
           <DialogTitle>
             Run{' '}
             <Text as="span" variant="inherit" mono>
               {selectedCount}
             </Text>{' '}
-            {selectedCount === 1 ? 'Simulation' : 'Simulations'}
+            {selectedCount === 1 ? 'Experiment' : 'Experiments'}
           </DialogTitle>
           <DialogDescription className="text-pretty">
             {scope ? `Target: ${scope.kind === 'community' ? 'community' : 'building'} ${scope.name}. ` : ''}
@@ -101,21 +101,21 @@ export function DashboardRunSimulationModal({
           {isRunning ? (
             <Alert
               variant="success"
-              title="AI runner is processing your simulations"
-              description="Preparing optimisation inputs and dispatching the selected runs. Visualization opens when results are ready."
+              title="AI runner is processing your experiments"
+              description="Preparing optimisation inputs and dispatching the selected experiments. Visualization opens when results are ready."
             >
               <Progress value={Math.round(progress)} variant="success" size="md" label="Progress" showValue className="mt-3" />
             </Alert>
           ) : null}
 
           <Field>
-            <FieldLabel htmlFor="run-simulation-algorithm">Method</FieldLabel>
+            <FieldLabel htmlFor="run-experiment-algorithm">Method</FieldLabel>
             <Select
               value={config.algorithm}
               onValueChange={(algorithm) => onChange({ ...config, algorithm })}
               disabled={isRunning || scope?.kind === 'community'}
             >
-              <SelectTrigger id="run-simulation-algorithm" aria-label="Algorithm method">
+              <SelectTrigger id="run-experiment-algorithm" aria-label="Algorithm method">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -126,7 +126,7 @@ export function DashboardRunSimulationModal({
                 ))}
               </SelectContent>
             </Select>
-            <FieldDescription>Dispatch strategy used for every selected simulation.</FieldDescription>
+            <FieldDescription>Dispatch strategy used for every selected experiment.</FieldDescription>
           </Field>
 
           <FieldSet>

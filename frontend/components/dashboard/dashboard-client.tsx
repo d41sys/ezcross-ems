@@ -5,18 +5,16 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import {
-  ArrowBigUp,
   ArrowUp,
   Building2,
   ChevronLeft,
   ChevronRight,
-  CornerDownLeft,
   Layers,
+  Lightbulb,
   MessageSquarePlus,
   MoreHorizontal,
   Network,
   Plus,
-  Sparkles,
   UsersRound,
   type LucideIcon,
 } from 'lucide-react'
@@ -32,13 +30,11 @@ import {
   Badge,
   Button,
   CardStat,
-  Collapse,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   EmptyState,
-  Kbd,
   Link,
   Select,
   SelectContent,
@@ -264,13 +260,16 @@ function RunBadge({ experiment }: { experiment: Experiment }) {
 const buildingsOf = (results: ExperimentResults | null | undefined) =>
   results ? (results.buildingNames ?? Object.keys(results.buildingChartData ?? {})) : []
 
-// ── Top: the command bar ──────────────────────────────────────────────────────
+// ── Top: the AI prompt ────────────────────────────────────────────────────────
 
 /**
- * The command bar. Resting it is one line; focus or text opens it over the page (the layout below does not move)
- * to show what the agent will be asked about, example prompts and the keys. The prompt stays here until it is sent:
- * only then does the agent pane open, in the chat already running unless "New chat" is on.
- * Enter sends, Shift+Enter breaks the line; the pane's composer shares the same text.
+ * The prompt to the AI agent: one hairline box in the top rail, the same height whether or not it has focus,
+ * so nothing on the page moves or is covered when it is used. The field grows with the text up to about six
+ * lines, then scrolls. Under it one quiet row: the run Home is showing, example prompts (a menu, not chips),
+ * "New chat", and Send. That row says so when the agent is busy (the message will queue) or a send failed
+ * (the text stays in the field). Enter sends, Shift+Enter breaks the line, Enter confirming an IME composition
+ * does neither. The prompt stays here until it is sent: only then does the agent pane open, in the chat already
+ * running unless "New chat" is on. The pane's composer shares the same text.
  */
 function Composer({ run, context }: { run: Experiment | undefined; context: string | null }) {
   const { draft, setDraft, open, isOpen, send, pending, enqueue, newConversation } = useAgent()
@@ -278,16 +277,15 @@ function Composer({ run, context }: { run: Experiment | undefined; context: stri
   const inputRef = useRef<HTMLTextAreaElement>(null)
   // WebKit fires the confirming Enter keydown after `compositionend`; the reset waits a tick.
   const composingRef = useRef(false)
-  const [focused, setFocused] = useState(false)
   const [newChat, setNewChat] = useState(false)
+  const [failed, setFailed] = useState(false)
   const empty = !draft.trim()
-  const expanded = focused || draft.length > 0
-  // Starter prompts name the run on show; with none, they are the agent pane's own examples.
+  // Examples name the run on show; with none, they are the agent pane's own examples.
   const prompts = run
     ? [`Explain the dispatch of EXP-${run.id}`, `What drove the result of EXP-${run.id}?`, `Compare EXP-${run.id} with my other runs`]
     : AGENT_PROMPT_SUGGESTIONS
 
-  // Grow with the text (the CSS max-height stops it at about six lines); the expanded minimum height animates in CSS.
+  // Grow with the text; the CSS max-height stops it and the field scrolls from there.
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return
@@ -297,135 +295,139 @@ function Composer({ run, context }: { run: Experiment | undefined; context: stri
 
   // Same rule as the agent pane's composer: a message typed while one is in flight is queued, and a failed send gives the text back.
   const submit = async () => {
-    const text = draft
     if (empty) return
-    // A new chat cannot start under a running turn; the text then joins the current chat's queue.
-    if (newChat && !pending) await newConversation()
-    setNewChat(false)
-    open()
-    setDraft('')
-    if (pending) return enqueue(text)
-    if (!(await send(text))) setDraft(text)
+    const text = draft
+    setFailed(false)
+    try {
+      // A new chat cannot start under a running turn; the text then joins the current chat's queue.
+      if (newChat && !pending) await newConversation()
+      setNewChat(false)
+      open()
+      setDraft('')
+      if (pending) return enqueue(text)
+      if (await send(text)) return
+    } catch {
+      // Falls through: the text goes back and the row says it was not sent.
+    }
+    setDraft(text)
+    setFailed(true)
   }
   return (
-    // Fixed 36px slot: the form inside is absolute, so opening it never pushes the page down.
-    <div className="relative z-20 h-9 w-full max-w-2xl">
-      <form
-        ref={formRef}
-        data-expanded={expanded || undefined}
-        className={`absolute inset-x-0 top-0 flex flex-col rounded-xl border transition-[background-color,border-color] duration-200 ease-(--ease-out-soft) motion-reduce:transition-none ${
-          expanded
-            ? 'border-(--border-default) bg-(--surface-default) focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20'
-            : 'border-transparent bg-(--surface-100) dark:bg-(--surface-subtle)'
-        }`}
-        onSubmit={(event) => {
-          event.preventDefault()
-          void submit()
+    <form
+      ref={formRef}
+      className="flex w-full max-w-2xl flex-col rounded-xl border border-(--border-default) bg-(--surface-default) p-2 transition-[border-color,box-shadow] duration-200 ease-(--ease-out-soft) focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 motion-reduce:transition-none"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void submit()
+      }}
+    >
+      <Textarea
+        ref={inputRef}
+        rows={1}
+        aria-label="Ask the AI agent"
+        placeholder={run ? `Ask the agent about EXP-${run.id}` : 'Ask the agent'}
+        value={draft}
+        onChange={(event) => {
+          setFailed(false)
+          setDraft(event.target.value)
         }}
-        onFocus={() => setFocused(true)}
-        onBlur={(event) => {
-          // Focus moving between the bar's own controls keeps it open.
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
+        onCompositionStart={() => {
+          composingRef.current = true
         }}
-        // Safari does not focus a button it is pressed on; without this the text field blurs and the bar folds before the click lands.
-        onMouseDown={(event) => {
-          if (!(event.target instanceof HTMLTextAreaElement)) event.preventDefault()
+        onCompositionEnd={() => {
+          setTimeout(() => {
+            composingRef.current = false
+          }, 0)
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && draft.length === 0) (document.activeElement as HTMLElement | null)?.blur()
+          const { key, shiftKey, nativeEvent } = event
+          if (shouldSubmitOnEnter({ key, shiftKey, isComposing: nativeEvent.isComposing, keyCode: nativeEvent.keyCode }, composingRef.current)) {
+            event.preventDefault()
+            formRef.current?.requestSubmit()
+          } else if (key === 'Escape' && draft.length === 0) {
+            event.currentTarget.blur()
+          }
         }}
-      >
-        <div className="flex items-start gap-2 px-2.5">
-          <Sparkles aria-hidden="true" className="mt-2.5 size-4 shrink-0 text-(--text-muted)" />
-          <Textarea
-            ref={inputRef}
-            rows={1}
-            aria-label="Ask the AI agent"
-            placeholder={run ? `Ask the agent about EXP-${run.id}` : 'Ask the agent'}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onCompositionStart={() => {
-              composingRef.current = true
-            }}
-            onCompositionEnd={() => {
-              setTimeout(() => {
-                composingRef.current = false
-              }, 0)
-            }}
-            onKeyDown={(event) => {
-              const { key, shiftKey, nativeEvent } = event
-              if (shouldSubmitOnEnter({ key, shiftKey, isComposing: nativeEvent.isComposing, keyCode: nativeEvent.keyCode }, composingRef.current)) {
-                event.preventDefault()
-                formRef.current?.requestSubmit()
-              }
-            }}
-            className={`max-h-40 min-w-0 flex-1 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-0 py-2 leading-5 shadow-none transition-[min-height] duration-200 ease-(--ease-out-soft) focus-visible:border-0 focus-visible:ring-0 motion-reduce:transition-none ${
-              expanded ? 'min-h-16' : 'min-h-9'
-            }`}
-          />
-          {/* The screen's one filled action, and only once there is something to send. While the agent pane is open its own send button is the filled one. */}
-          <Button
-            type="submit"
-            size="icon-sm"
-            variant={empty || isOpen ? 'ghost' : 'default'}
-            className="mt-1 shrink-0"
-            aria-label="Send to the AI agent"
-            disabled={empty}
-          >
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        </div>
-        <Collapse open={expanded} innerClassName="flex flex-col gap-2 px-3 pb-2.5">
-          {context ? (
-            <Text as="p" variant="caption" truncate>
-              About {context}
+        className="max-h-36 min-h-0 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-1.5 py-1 leading-6 shadow-none focus-visible:border-0 focus-visible:ring-0"
+      />
+      <div className="mt-1 flex items-center gap-1">
+        <div className="min-w-0 flex-1 px-1.5" aria-live="polite">
+          {failed ? (
+            <Text as="p" variant="caption" tone="danger" role="alert" truncate>
+              Not sent. Your message is still here.
             </Text>
-          ) : null}
-          <div role="group" aria-label="Example prompts" className="flex flex-wrap gap-1.5">
+          ) : pending ? (
+            <Text as="p" variant="caption" truncate>
+              The agent is working. Sent messages queue.
+            </Text>
+          ) : context ? (
+            <Text as="p" variant="caption" truncate title={context}>
+              Viewing <span className="text-(--text-soft)">{context}</span>
+            </Text>
+          ) : (
+            <Text as="p" variant="caption" truncate>
+              No run in view
+            </Text>
+          )}
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" aria-label="Example prompts" className="h-8 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft)">
+              <Lightbulb aria-hidden="true" />
+              <span className="hidden sm:inline">Examples</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="max-w-80"
+            onCloseAutoFocus={(event) => {
+              // Back to the field, not the trigger: an example is a start for the prompt.
+              event.preventDefault()
+              inputRef.current?.focus()
+            }}
+          >
             {prompts.map((prompt) => (
-              <Button
+              <DropdownMenuItem
                 key={prompt}
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="h-7 max-w-full px-2.5 font-normal"
-                onClick={() => {
+                className="whitespace-normal py-1.5 leading-snug"
+                onSelect={() => {
+                  setFailed(false)
                   setDraft(prompt)
-                  inputRef.current?.focus()
                 }}
               >
-                <span className="truncate">{prompt}</span>
-              </Button>
+                {prompt}
+              </DropdownMenuItem>
             ))}
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-pressed={newChat}
-              disabled={pending}
-              onClick={() => setNewChat((on) => !on)}
-              className="h-7 gap-1.5 px-2 font-normal text-(--text-soft) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)"
-            >
-              <MessageSquarePlus aria-hidden="true" />
-              New chat
-            </Button>
-            <Text as="span" variant="caption" aria-hidden="true" className="ml-auto flex items-center gap-1 whitespace-nowrap">
-              <Kbd>
-                <CornerDownLeft />
-              </Kbd>
-              send
-              <Kbd className="ml-1.5">
-                <ArrowBigUp />
-                <CornerDownLeft />
-              </Kbd>
-              new line
-            </Text>
-          </div>
-        </Collapse>
-      </form>
-    </div>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label="New chat"
+          aria-pressed={newChat}
+          disabled={pending}
+          onClick={() => setNewChat((on) => !on)}
+          className="h-8 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)"
+        >
+          <MessageSquarePlus aria-hidden="true" />
+          <span className="hidden sm:inline">New chat</span>
+        </Button>
+        {/* The screen's one filled action, and only once there is something to send. While the agent pane is open its own send button is the filled one. */}
+        <Button
+          type="submit"
+          size="icon-sm"
+          variant={empty || isOpen ? 'ghost' : 'default'}
+          className="shrink-0"
+          aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
+          aria-keyshortcuts="Enter"
+          title="Enter sends, Shift+Enter starts a new line"
+          disabled={empty}
+        >
+          <ArrowUp aria-hidden="true" />
+        </Button>
+      </div>
+    </form>
   )
 }
 
@@ -696,7 +698,7 @@ function Result({
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link href="/optimization/new" animation="none">
-                  New run
+                  New experiment
                 </Link>
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -725,7 +727,7 @@ function Result({
                 <Button asChild variant="outline" size="sm">
                   <Link href="/optimization/new" animation="none" variant="subtle" className="text-(--text-default)">
                     <Plus aria-hidden="true" />
-                    New run
+                    New experiment
                   </Link>
                 </Button>
               )

@@ -68,7 +68,7 @@ export function EnvironmentEditorToolbar({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <header className="pointer-events-none absolute top-3.5 right-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex h-7 items-center gap-3 *:pointer-events-auto">
+      <header className="pointer-events-none absolute top-3.5 right-2.5 left-2.5 z-30 flex h-7 items-center gap-3 *:pointer-events-auto">
         <div className="flex min-w-0 items-center gap-2">
           {backHref && (
             <Link href={backHref} animation="none" className={cn(CONTROL, ON_CANVAS, 'flex shrink-0 items-center border border-(--border-default) text-(--text-default)')}>
@@ -76,7 +76,7 @@ export function EnvironmentEditorToolbar({
               Back
             </Link>
           )}
-          {/* The side navigation shows the name; here it is the page heading for screen readers. */}
+          {/* The header tab shows the name; here it is the page heading for screen readers. */}
           <Text as="h1" className="sr-only">
             {title}
           </Text>
@@ -86,7 +86,7 @@ export function EnvironmentEditorToolbar({
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Button variant="outline" size="bare" className={cn(CONTROL, ON_CANVAS)} aria-pressed={runPanelOpen} onClick={onRunPanelToggle}>
             <Plus aria-hidden="true" />
-            <span className="max-sm:sr-only">New run</span>
+            <span className="max-sm:sr-only">New experiment</span>
           </Button>
 
           <DropdownMenu>

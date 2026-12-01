@@ -8,7 +8,7 @@ import { formatDateTime, formatRelativeTime, formatTime } from '@/lib/formatters
 /** Filter facets, in the order the activity toolbar lists them. */
 export const ACTIVITY_CATEGORIES: { value: ActivityCategory; label: string; icon: LucideIcon }[] = [
   { value: 'environment', label: 'Environments', icon: Building2 },
-  { value: 'simulation', label: 'Simulations', icon: Cpu },
+  { value: 'simulation', label: 'Experiments', icon: Cpu },
   { value: 'forecast', label: 'Forecasts', icon: TrendingUp },
   { value: 'optimisation', label: 'Optimisations', icon: Zap },
   { value: 'schedule', label: 'Schedules', icon: CalendarClock },
@@ -60,7 +60,7 @@ export function activityVerb(item: ActivityItem): string {
     case 'environment':
       return `${item.action} environment`
     case 'environment_run':
-      return 'ran simulation'
+      return 'ran experiment'
     case 'experiment':
       return item.category === 'optimisation' ? 'ran optimisation' : 'ran forecast'
     case 'forecast_task':

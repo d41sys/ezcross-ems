@@ -52,7 +52,7 @@ const NAVIGATION_ROUTES: RouteItem[] = [
 const ENVIRONMENT_ROUTES: Omit<RouteItem, 'href'>[] = [
   { id: 'env-energy', label: 'Energy system', description: 'Canvas editor for energy nodes', icon: Zap, category: 'environment' },
   { id: 'env-buildings', label: 'Building info', description: 'Building details and parameters', icon: Building2, category: 'environment' },
-  { id: 'env-simulations', label: 'Simulations', description: 'Run and compare simulations', icon: Play, category: 'environment' },
+  { id: 'env-simulations', label: 'Experiments', description: 'Run and compare experiments', icon: Play, category: 'environment' },
   { id: 'env-visualization', label: 'Visualization', description: 'Charts and performance graphs', icon: BarChart2, category: 'environment' },
   { id: 'env-comparison', label: 'Comparison', description: 'Compare algorithms and runs', icon: GitCompare, category: 'environment' },
 ]

@@ -319,7 +319,7 @@ export function CanvasDocksSection() {
 /** Editor toolbar (title, lifecycle badge, actions). */
 export function ToolbarSection() {
   return (
-    <Section title="Editor toolbar" description="Document identity with lifecycle status badge, New run and the action menu.">
+    <Section title="Editor toolbar" description="Document identity with lifecycle status badge, New experiment and the action menu.">
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <State label="Draft" className="h-[80px]">
           <EnvironmentEditorToolbar {...TOOLBAR_HANDLERS} title="Amersfoort Vathorst" status="draft" runPanelOpen={false} updatingStatus={false} />

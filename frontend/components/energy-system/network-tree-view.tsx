@@ -330,8 +330,8 @@ export function NetworkTreeView({
         </div>
       </div>
 
-      {/* Filters float where the other views keep the Installed card, under the action row and right of the left panel. */}
-      <div className="absolute top-14 left-[calc(var(--side-w,0px)+0.625rem)] z-10 flex gap-2">
+      {/* Voltage and community filters stay below the action row on the center work surface. */}
+      <div className="absolute top-14 left-2.5 z-10 flex gap-2">
         <Select value={filterVoltage} onValueChange={setFilterVoltage}>
           <SelectTrigger aria-label="Filter by voltage" className="w-[120px]">
             <SelectValue placeholder="Voltage" />

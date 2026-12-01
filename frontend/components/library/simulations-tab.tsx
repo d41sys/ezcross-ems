@@ -53,8 +53,8 @@ export function SimulationsTab({ token, workspaceId }: SimulationsTabProps) {
     <SimulationsTable
       simulations={records}
       loading={loading}
-      emptyTitle="No simulations found"
-      emptyDescription="Completed simulation runs will appear here once they are associated with this workspace."
+      emptyTitle="No experiments found"
+      emptyDescription="Completed experiment runs will appear here once they are associated with this workspace."
     />
   )
 }

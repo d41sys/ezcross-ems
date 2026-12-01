@@ -34,16 +34,16 @@ describe('DashboardShell', () => {
     const main = screen.getByRole('main', { name: 'Dashboard content' })
     expect(main).toContainElement(screen.getByRole('heading', { name: 'Page content' }))
     expect(main).not.toContainElement(screen.getByTestId('mock-topbar'))
-    // The left panel is inside the environment pane, beside the page and not in it.
-    expect(screen.getByTestId('environment-pane')).toContainElement(screen.getByTestId('side-nav'))
-    expect(main).not.toContainElement(screen.getByTestId('side-nav'))
+    // The page row sits under the header, above the panes, and no left panel stands beside the page.
+    expect(screen.getByTestId('environment-nav')).not.toContainElement(main)
+    expect(screen.getByTestId('environment-pane')).not.toContainElement(screen.getByTestId('environment-nav'))
   })
 
-  it('gives Home the pane without a left panel', () => {
+  it('gives Home the pane without environment navigation', () => {
     renderShell('/dashboard')
 
     expect(screen.getByRole('main', { name: 'Dashboard content' })).toBeInTheDocument()
-    expect(screen.queryByTestId('side-nav')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('environment-nav')).not.toBeInTheDocument()
   })
 
   it('shows the breadcrumb for a nested page', () => {
@@ -65,7 +65,7 @@ describe('DashboardShell', () => {
 
     expect(screen.getByRole('heading', { name: 'Page content' })).toBeInTheDocument()
     expect(screen.getByTestId('mock-topbar')).toBeInTheDocument()
-    expect(screen.getByTestId('side-nav')).toBeInTheDocument()
+    expect(screen.getByTestId('environment-nav')).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument()
   })
 

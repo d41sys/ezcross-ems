@@ -561,7 +561,7 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
       });
     }
     if (runState.status === 'FAILED') {
-      setRunError(runState.error ?? 'Simulation failed.');
+      setRunError(runState.error ?? 'Experiment failed.');
       setPollingRunId(null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -622,7 +622,7 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
         try {
           const run = await getEnvironmentRun(token, envId, runId);
           if (run.status === 'FAILED') {
-            setRunError(run.error_message ?? 'Simulation failed.');
+            setRunError(run.error_message ?? 'Experiment failed.');
           } else if (run.status === 'RUNNING') {
             // Actively running — poll for completion
             setPollingRunId(runId);
@@ -767,7 +767,7 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
         router.push("/auth/login");
         return;
       }
-      setRunError('Failed to start simulation. Please try again.');
+      setRunError('Failed to start experiment. Please try again.');
     } finally {
       setIsPlotting(false);
     }
@@ -818,7 +818,7 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
         {simulationOptions.length > 0 && (
           <>
             <Select value={selectedPrimaryId} onValueChange={setSelectedPrimaryId}>
-              <SelectTrigger className={TOOLBAR_SELECT_CLASS} aria-label="Primary simulation">
+              <SelectTrigger className={TOOLBAR_SELECT_CLASS} aria-label="Primary experiment">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -840,7 +840,7 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
 
             {comparisonMode && (
               <Select value={selectedSecondaryId} onValueChange={setSelectedSecondaryId}>
-                <SelectTrigger className={TOOLBAR_SELECT_CLASS} aria-label="Secondary simulation">
+                <SelectTrigger className={TOOLBAR_SELECT_CLASS} aria-label="Secondary experiment">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -889,10 +889,10 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
             role="status"
             aria-live="polite"
             icon={<Spinner size="xs" />}
-            description="Simulation in progress — results will appear automatically when ready."
+            description="Experiment in progress — results will appear automatically when ready."
           />
         )}
-        {runError != null && <Alert variant="danger" title="Simulation failed" description={runError} />}
+        {runError != null && <Alert variant="danger" title="Experiment failed" description={runError} />}
 
         {primaryOption ? (
           <div className={cn('grid flex-1 gap-4', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
@@ -928,8 +928,8 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
             variant="dashed"
             icon={<BarChart3 aria-hidden="true" />}
             className="flex-1"
-            title="No simulations to visualize"
-            description="Create a simulation for this environment first, then plot its results here."
+            title="No experiments to visualize"
+            description="Create an experiment for this environment first, then plot its results here."
           />
         )}
       </div>

@@ -141,8 +141,8 @@ export const Overview: Story = {
             <CardContent>
               <SimulationsTable
                 simulations={[]}
-                emptyTitle="No simulations found"
-                emptyDescription="Completed simulation runs will appear here once they are associated with this workspace."
+                emptyTitle="No experiments found"
+                emptyDescription="Completed experiment runs will appear here once they are associated with this workspace."
               />
             </CardContent>
           </Card>
@@ -246,7 +246,7 @@ export const EmptyWorkspace: Story = {
   parameters: { mockApi: emptyLibraryMockApi },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByText(/no simulations found/i)).toBeVisible()
+    await expect(await canvas.findByText(/no experiments found/i)).toBeVisible()
     await userEvent.click(canvas.getByRole('tab', { name: /datasets/i }))
     await expect(await canvas.findByRole('button', { name: /upload dataset/i })).toBeVisible()
   },

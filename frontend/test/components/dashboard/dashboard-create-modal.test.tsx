@@ -41,7 +41,7 @@ describe('DashboardCreateScenarioModal', () => {
   it('renders the create scenario modal used by the dashboard flow', () => {
     render(<DashboardCreateScenarioModal open onClose={() => {}} />)
 
-    expect(screen.getByRole('heading', { level: 2, name: 'Create new simulation' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'New experiment' })).toBeInTheDocument()
     expect(screen.getByText('Retrofit package')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()

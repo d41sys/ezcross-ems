@@ -6,9 +6,9 @@ interface ComparePageProps {
 }
 
 export const metadata: Metadata = {
-  title: 'Compare runs | DigiRES',
+  title: 'Compare experiments | DigiRES',
   description:
-    'Compare simulation runs side by side for an energy environment.',
+    'Compare optimization experiment results side by side for an energy environment.',
 }
 
 export default async function ComparePage({ params }: ComparePageProps) {

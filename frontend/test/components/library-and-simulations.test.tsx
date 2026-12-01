@@ -74,7 +74,7 @@ describe('SimulationsTable', () => {
   it('filters simulations by search query', async () => {
     render(<SimulationsTable simulations={MOCK_SIMULATIONS} />)
 
-    const searchInput = screen.getByLabelText('Search simulations')
+    const searchInput = screen.getByLabelText('Search experiments')
     fireEvent.change(searchInput, { target: { value: 'Amsterdam' } })
 
     expect(screen.getByText('Amsterdam Baseline')).toBeTruthy()
@@ -87,13 +87,13 @@ describe('SimulationsTable', () => {
     const gridBtn = screen.getByLabelText('Grid view')
     fireEvent.click(gridBtn)
 
-    expect(screen.getByRole('list', { name: 'Simulations cards' })).toBeTruthy()
+    expect(screen.getByRole('list', { name: 'Experiments cards' })).toBeTruthy()
     expect(screen.getByText('Amsterdam Baseline')).toBeTruthy()
 
     const tableBtn = screen.getByLabelText('Table view')
     fireEvent.click(tableBtn)
 
-    expect(screen.getByRole('table', { name: 'Simulations table' })).toBeTruthy()
+    expect(screen.getByRole('table', { name: 'Experiments table' })).toBeTruthy()
   })
 
   it('displays empty state when list is empty', () => {
@@ -122,7 +122,7 @@ describe('SimulationsFormDialog', () => {
       />,
     )
 
-    expect(screen.getByText('New simulation')).toBeTruthy()
+    expect(screen.getByText('New experiment')).toBeTruthy()
     expect(screen.getByLabelText('PV factor')).toBeTruthy()
     expect(screen.getByLabelText('Battery factor')).toBeTruthy()
     expect(screen.getByLabelText('Horizon hours')).toBeTruthy()
@@ -217,7 +217,7 @@ describe('LibraryClient', () => {
     mockActiveWorkspaceId = 1
     render(<LibraryClient token="test-token" />)
 
-    expect(screen.getByRole('tab', { name: /simulations/i })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: /experiments/i })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /datasets/i })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /references/i })).toBeTruthy()
   })

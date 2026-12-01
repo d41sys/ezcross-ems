@@ -72,11 +72,20 @@ const sizingApi = {
 }
 
 const panelScope: SimulationScope = { kind: 'building', id: 1, name: 'Rooftop block A', buildingIds: [1] }
+const panelCommunity: SimulationScope = { kind: 'community', id: 1, name: 'Rooftop LEC', buildingIds: [1, 2] }
+
+/** Two building experiments and one community experiment, so the target column shows both kinds. */
+const panelRows = simulationRowsFixture.map((row, index) =>
+  index === 2
+    ? { ...row, scopeKind: 'community', scopeId: panelCommunity.id, scopeName: panelCommunity.name }
+    : { ...row, scopeKind: 'building', scopeId: panelScope.id, scopeName: panelScope.name },
+)
 
 const panelProps = {
   scope: panelScope,
+  scopeOptions: [panelScope, panelCommunity],
   visualizationHref: '/environments/42/visualization',
-  initialRows: simulationRowsFixture,
+  initialRows: panelRows,
   environmentRuns: environmentRunsFixture,
 }
 
@@ -113,9 +122,9 @@ function State({ label, className, children }: { label: string; className?: stri
 const FRAME = 'overflow-hidden rounded-lg border border-(--border-default) bg-(--surface-bg)'
 
 async function expandPanelRow(canvasElement: HTMLElement) {
-  const group = within(within(canvasElement).getByRole('group', { name: 'Simulation panel · row expanded' }))
-  await userEvent.click(group.getByRole('button', { name: /select simulation leidsche rijn · pv 1\.0/i }))
-  await userEvent.click(group.getByRole('button', { name: /toggle run history for leidsche rijn · pv 1\.0/i }))
+  const group = within(within(canvasElement).getByRole('group', { name: 'Experiment panel · row expanded' }))
+  await userEvent.click(group.getAllByRole('button', { name: /select experiment leidsche rijn · pv 1\.0/i })[0])
+  await userEvent.click(group.getAllByRole('button', { name: /toggle details for leidsche rijn · pv 1\.0/i })[0])
 }
 
 async function fetchSizing(canvasElement: HTMLElement, label: string) {
@@ -187,17 +196,17 @@ export const Overview: Story = {
       </Section>
 
       <Section
-        title="Simulation panel"
-        description="Building simulation panel: rows with latest KPIs, run status and run history."
+        title="Experiment panel"
+        description="Building and community experiments: every saved run is a row with its target, status and KPIs; configurations that never ran stay listed."
       >
         <div className="grid gap-6">
-          <State label="Simulation panel · rows with runs">
+          <State label="Experiment panel · rows with runs">
             <BuildingSimulationPanel {...panelProps} />
           </State>
-          <State label="Simulation panel · row expanded">
+          <State label="Experiment panel · row expanded">
             <BuildingSimulationPanel {...panelProps} />
           </State>
-          <State label="Simulation panel · empty">
+          <State label="Experiment panel · empty">
             <BuildingSimulationPanel visualizationHref="/environments/42/visualization" onClose={() => {}} />
           </State>
         </div>
@@ -244,7 +253,7 @@ export const Overview: Story = {
         '/forecasting/12/result/318',
       )
     })
-    await step('Simulation panel: select a row and expand its run history', () => expandPanelRow(canvasElement))
+    await step('Experiment panel: select a row and expand its details', () => expandPanelRow(canvasElement))
     await step('Sizing: recommendations table', async () => {
       const group = await fetchSizing(canvasElement, 'Sizing · with recommendations')
       await expect(await group.findByRole('table')).toBeInTheDocument()
@@ -270,6 +279,26 @@ export const OverviewLight: Story = { ...Overview, globals: { theme: 'light' } }
 
 function DashboardPage({ children }: { children: ReactNode }) {
   return <div className="flex h-[900px] flex-col overflow-y-auto bg-(--surface-bg)">{children}</div>
+}
+
+/** Home's AI prompt with a long multi-line message: the field grows to a bound and scrolls, the bar keeps its width. */
+export const HomePromptLongText: Story = {
+  render: () => (
+    <DashboardPage>
+      <DashboardClient />
+    </DashboardPage>
+  ),
+  play: async ({ canvasElement }) => {
+    const input = await within(canvasElement).findByRole('textbox', { name: 'Ask the AI agent' })
+    const bar = input.closest('form')!
+    const rest = bar.getBoundingClientRect()
+    await userEvent.type(input, Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of a long question`).join('{Shift>}{Enter}{/Shift}'))
+    const grown = bar.getBoundingClientRect()
+    await expect(grown.height).toBeGreaterThan(rest.height)
+    // Bounded: twelve lines do not make a twelve-line bar.
+    await expect(grown.height).toBeLessThan(rest.height + 160)
+    await expect(grown.width).toBe(rest.width)
+  },
 }
 
 /** First run: no environments or runs. */

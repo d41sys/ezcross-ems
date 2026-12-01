@@ -18,8 +18,8 @@ const cspReportOnly = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   // unsafe-eval required by Next.js dev mode; tighten in prod via nonce when ready
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-  // Map view: base map from OpenFreeMap, building outlines from 3DBAG
-  `connect-src 'self' ${apiUrl} https://api.open-meteo.com https://tiles.openfreemap.org https://data.3dbag.nl${ezcWireUrl}`,
+  // Map view: OpenFreeMap tiles, 3DBAG buildings and submit-only OpenStreetMap address search.
+  `connect-src 'self' ${apiUrl} https://api.open-meteo.com https://tiles.openfreemap.org https://data.3dbag.nl https://nominatim.openstreetmap.org${ezcWireUrl}`,
   // MapLibre draws its tiles in a worker it starts from a blob
   "worker-src 'self' blob:",
   // OpenStreetMap tiles for Leaflet

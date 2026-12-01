@@ -26,12 +26,25 @@ import {
 } from "@/components/ui";
 import type { SimulationDraft } from "@/types/environment-metadata";
 
+/** Which building or community the experiment belongs to; rendered above the scenario fields. */
+export interface ExperimentTargetField {
+  value: string;
+  options: { value: string; label: string }[];
+  /** Fixed once the experiment exists: its saved runs belong to this target. */
+  locked?: boolean;
+  onChange: (value: string) => void;
+}
+
 interface DashboardCreateScenarioModalProps {
   open: boolean;
   onClose?: () => void;
   closeHref?: string;
   onCreate?: (simulation: SimulationDraft) => void;
   initialDraft?: SimulationDraft;
+  /** Shows the target picker; without it the modal edits parameters only. */
+  target?: ExperimentTargetField;
+  /** Editing an existing experiment rather than adding a new one. */
+  editing?: boolean;
 }
 
 export type { SimulationDraft };
@@ -107,7 +120,7 @@ export const BASE_SIMULATION_PARAMETERS: readonly SimulationParameter[] = [
     key: "description",
     label: "Description",
     layout: "full",
-    placeholder: "Enter the simulation description",
+    placeholder: "Enter the experiment description",
   },
   {
     kind: "select",
@@ -148,7 +161,7 @@ export const BASE_SIMULATION_PARAMETERS: readonly SimulationParameter[] = [
   {
     kind: "select",
     key: "status",
-    label: "Simulation status",
+    label: "Experiment status",
     options: ["pending", "changed", "running", "completed", "failed"],
   },
 ] as const;
@@ -189,6 +202,8 @@ export function DashboardCreateScenarioModal({
   closeHref,
   onCreate,
   initialDraft,
+  target,
+  editing = false,
 }: DashboardCreateScenarioModalProps) {
   const [draft, setDraft] = useState<SimulationDraft>(initialDraft ?? DEFAULT_SIMULATION_DRAFT);
   // Reset the draft when the modal opens or a new initialDraft arrives ("adjust state in render").
@@ -261,13 +276,33 @@ export function DashboardCreateScenarioModal({
     <Dialog open={open} onOpenChange={(next) => { if (!next) handleClose(); }}>
       <DialogContent size="lg">
         <DialogHeader>
-          <Text variant="eyebrow">Simulation setup</Text>
-          <DialogTitle>Create new simulation</DialogTitle>
+          <Text variant="eyebrow">Experiment setup</Text>
+          <DialogTitle>{editing ? "Edit experiment" : "New experiment"}</DialogTitle>
           <DialogDescription>Configure the planning scenario before adding it to the list.</DialogDescription>
         </DialogHeader>
 
         {/* Only the fields scroll; `-m-1 p-1` keeps the 3px focus halo of edge fields unclipped. */}
         <DialogBody className="-m-1 flex flex-col gap-6 p-1">
+          {target ? (
+            <FieldSet>
+              <FieldLegend>Target</FieldLegend>
+              <Field>
+                <FieldLabel htmlFor="experiment-target">Building or community</FieldLabel>
+                <Select value={target.value} onValueChange={target.onChange} disabled={target.locked}>
+                  <SelectTrigger id="experiment-target" aria-label="Experiment target">
+                    <SelectValue placeholder="Choose a building or community" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {target.options.map((option) => (
+                      <SelectItem key={option.value} value={option.value} className="min-h-10">
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </FieldSet>
+          ) : null}
           <FieldSet>
             <FieldLegend>Scenario</FieldLegend>
             <ParameterGrid>{SCENARIO_PARAMETERS.map(renderParameter)}</ParameterGrid>
@@ -301,9 +336,9 @@ export function DashboardCreateScenarioModal({
           <Button type="button" variant="secondary" onClick={handleClose}>
             Cancel
           </Button>
-          <Button type="button" onClick={handleCreate}>
-            <Plus aria-hidden="true" />
-            Create
+          <Button type="button" onClick={handleCreate} disabled={target ? target.value === "" : false}>
+            {editing ? null : <Plus aria-hidden="true" />}
+            {editing ? "Save" : "Create"}
           </Button>
         </DialogFooter>
       </DialogContent>

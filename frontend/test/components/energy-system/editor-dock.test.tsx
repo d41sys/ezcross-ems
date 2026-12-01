@@ -52,25 +52,60 @@ describe('EditorDock', () => {
     expect(toggled).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the Installed panel open on a canvas click, which closes the other panels', async () => {
-    const { rerender } = render(dock({ installed: 'Solar 200 kW', closeSignal: 0 }))
-    expect(tools()[0]).toBe('Installed')
+  it('opens Installed, Communities and Templates as a centred dialog, never beside the strip', async () => {
+    render(dock({ installed: 'Solar 200 kW' }))
 
     await userEvent.click(screen.getByRole('button', { name: 'Installed' }))
-    rerender(dock({ installed: 'Solar 200 kW', closeSignal: 1 }))
-    expect(screen.getByText('Solar 200 kW')).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog', { name: 'Installed' })
+    expect(dialog).toHaveTextContent('Solar 200 kW')
+    expect(screen.getByRole('toolbar', { name: 'Editor tools', hidden: true })).not.toContainElement(dialog)
+    expect(screen.getByRole('button', { name: 'Installed', hidden: true })).toHaveAttribute('aria-pressed', 'true')
 
-    await userEvent.click(screen.getByRole('button', { name: 'Communities' }))
-    expect(screen.queryByText('Solar 200 kW')).not.toBeInTheDocument()
-    rerender(dock({ installed: 'Solar 200 kW', closeSignal: 2 }))
-    expect(screen.getByRole('button', { name: 'Communities' })).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Installed' })).toHaveAttribute('aria-pressed', 'false')
 
-    await userEvent.click(screen.getByRole('button', { name: 'Installed' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Installed' }))
-    expect(screen.queryByText('Solar 200 kW')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Templates' }))
+    expect(screen.getByRole('dialog', { name: 'Templates' })).toHaveTextContent('No templates yet')
   })
 
-  it('starts with every panel closed at any width, and opens Installed on request', async () => {
+  it('applies a community from its dialog, closes it, and clears the map highlight', async () => {
+    const onSelectLec = vi.fn()
+    const onHoverLec = vi.fn()
+    render(
+      <EditorDock
+        lecs={[{ id: 7, name: 'North', color: '#0b6e3b', building_ids: [1, 2], transformer_capacity_kw: 400 }]}
+        activeLecId={null}
+        hoveredLecId={null}
+        onHoverLec={onHoverLec}
+        onSelectLec={onSelectLec}
+        templates={[]}
+        onApplyTemplate={vi.fn()}
+        onDeleteTemplate={vi.fn()}
+        selectedCount={0}
+        onSaveTemplate={vi.fn()}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Communities' }))
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Communities' })).getByRole('button', { name: /North/ }))
+
+    expect(onSelectLec).toHaveBeenCalledWith(7)
+    expect(onHoverLec).toHaveBeenLastCalledWith(null)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('closes the components palette on a canvas click', async () => {
+    const { rerender } = render(dock({ components: true, closeSignal: 0 }))
+    await userEvent.click(screen.getByRole('button', { name: 'Components' }))
+    expect(screen.getByTitle('Drag to add Building')).toBeInTheDocument()
+
+    rerender(dock({ components: true, closeSignal: 1 }))
+    expect(screen.queryByTitle('Drag to add Building')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Components' })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('starts with every tool closed at any width, and opens Installed on request', async () => {
     vi.mocked(window.matchMedia).mockImplementation((query) => ({ matches: true, media: query }) as MediaQueryList)
     render(dock({ installed: 'Solar 200 kW' }))
     expect(screen.queryByText('Solar 200 kW')).not.toBeInTheDocument()

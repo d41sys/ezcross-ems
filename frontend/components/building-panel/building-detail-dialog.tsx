@@ -30,11 +30,7 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   IconTile,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  Input,
   Separator,
   Spinner,
   Tabs,
@@ -51,9 +47,12 @@ import {
   deleteAsset,
   getAssetParameters,
   getBuildingAssets,
+  getBuildingParameters,
+  setBuildingParameters,
   setAssetParameters,
   type Asset,
   type Building,
+  updateBuilding,
   type EnvironmentRun,
 } from '@/lib/api/environments'
 import { downloadDataset, getDatasets, type Dataset } from '@/lib/api/datasets'
@@ -106,9 +105,6 @@ export interface BuildingDetailDialogProps {
   runs?: readonly EnvironmentRun[]
   /** Open one run's results (embedded only). */
   onOpenRun?: (run: EnvironmentRun) => void
-  /** Buildings the selector switches between (embedded only; needs `onSelectBuilding`). */
-  buildings?: readonly Building[]
-  onSelectBuilding?: (buildingId: number) => void
   /** Reports whether asset parameters are edited but not saved. Reports false when it unmounts. */
   onDirtyChange?: (dirty: boolean) => void
 }
@@ -203,8 +199,7 @@ export function BuildingDetailDialog({
   embedded = false,
   runs = [],
   onOpenRun,
-  buildings,
-  onSelectBuilding,
+  onBuildingUpdated,
   onDirtyChange,
 }: BuildingDetailDialogProps) {
   // Controlled by the environment page; falls back to local state so the fields always respond.
@@ -219,12 +214,19 @@ export function BuildingDetailDialog({
   const [openAssetId, setOpenAssetId] = useState('')
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  /** The building's name as stored, and the name being typed (saved with the footer's Save). */
+  const [nameBase, setNameBase] = useState(building.name)
+  const [nameDraft, setNameDraft] = useState(building.name)
+  const [addressBase, setAddressBase] = useState('')
+  const [addressDraft, setAddressDraft] = useState('')
+  const [addressReady, setAddressReady] = useState(false)
   const [creatingType, setCreatingType] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [initialLoading, setInitialLoading] = useState(true)
   const [datasets, setDatasets] = useState<Dataset[] | null>(null)
   const [forecastTasks, setForecastTasks] = useState<ForecastTask[] | null>(null)
-  /** Stored profile summaries; scoped simulations read the selected run year. */
+  /** Stored profile summaries; scoped experiments read the selected run year. */
   const [storedProfiles, setStoredProfiles] = useState<BuildingProfileSummary[] | null>(null)
   const [profileSlots, setProfileSlots] = useState<Record<BuildingProfileKind, ProfileSlot>>({ demand: IDLE_PROFILE, pv: IDLE_PROFILE })
 
@@ -238,7 +240,15 @@ export function BuildingDetailDialog({
     onAssetsUpdatedRef.current = onAssetsUpdated
   })
 
-  const dirty = dirtyIds.size > 0
+  const nameInvalid = nameDraft.trim() === ''
+  const nameChanged = nameDraft.trim() !== nameBase
+  const addressChanged = addressDraft.trim() !== addressBase
+  const dirty = dirtyIds.size > 0 || nameChanged || addressChanged
+  // The stored name moved on (another save, an edit elsewhere): the field follows it.
+  useEffect(() => {
+    setNameBase(building.name)
+    setNameDraft(building.name)
+  }, [building.id, building.name])
   const onDirtyChangeRef = useRef(onDirtyChange)
   useEffect(() => {
     onDirtyChangeRef.current = onDirtyChange
@@ -247,6 +257,22 @@ export function BuildingDetailDialog({
     onDirtyChangeRef.current?.(dirty)
   }, [dirty])
   useEffect(() => () => onDirtyChangeRef.current?.(false), [])
+
+  // Identity belongs to this building, not to the environment-wide weather/configuration form.
+  useEffect(() => {
+    let live = true
+    setAddressReady(false)
+    getBuildingParameters(token, building.id)
+      .then(({ parameters }) => {
+        if (!live) return
+        const address = typeof parameters['identity.address'] === 'string' ? parameters['identity.address'] : ''
+        setAddressBase(address)
+        setAddressDraft(address)
+        setAddressReady(true)
+      })
+      .catch(() => { if (live) setSaveError('Could not load this building’s address. Reopen the building to retry.') })
+    return () => { live = false }
+  }, [token, building.id])
 
   // Load building assets and their initial parameters
   useEffect(() => {
@@ -370,7 +396,20 @@ export function BuildingDetailDialog({
 
   async function handleSave() {
     setSaving(true)
+    setSaveError(null)
     try {
+      if (nameChanged) {
+        const updated = await updateBuilding(token, building.id, { name: nameDraft.trim() })
+        setNameBase(updated.name)
+        setNameDraft(updated.name)
+        onBuildingUpdated?.(updated)
+      }
+      if (addressChanged) {
+        const response = await setBuildingParameters(token, building.id, { 'identity.address': addressDraft.trim() })
+        const address = String(response.parameters['identity.address'] ?? '')
+        setAddressBase(address)
+        setAddressDraft(address)
+      }
       const saved = await Promise.all(
         [...dirtyIds].map(async (id) => {
           const r = await setAssetParameters(token, id, paramDrafts[id] ?? {})
@@ -379,9 +418,16 @@ export function BuildingDetailDialog({
       )
       setParamDrafts((p) => ({ ...p, ...Object.fromEntries(saved) }))
       setDirtyIds(new Set())
+    } catch (err) {
+      setSaveError(err instanceof Error ? `Could not save: ${err.message}` : 'Could not save the changes.')
     } finally {
       setSaving(false)
     }
+  }
+
+  /** A forecast task created or updated by a run from this panel replaces its entry in the list. */
+  function saveForecastTask(task: ForecastTask) {
+    setForecastTasks((prev) => [...(prev ?? []).filter((t) => t.id !== task.id), task])
   }
 
   /** Stores (or with null removes) the asset's reference and takes the value back from what the backend holds. */
@@ -406,7 +452,7 @@ export function BuildingDetailDialog({
 
   /**
    * Uploads a CSV file, or a workspace dataset's file, as the building's
-   * profile: the backend stores it per year and scoped simulations read their run year.
+   * profile: the backend stores it per year and scoped experiments read their run year.
    */
   async function applyProfile(kind: BuildingProfileKind, source: { dataset: Dataset } | { file: File }) {
     const patch = (next: Partial<ProfileSlot>) => setProfileSlots((slots) => ({ ...slots, [kind]: { ...slots[kind], ...next } }))
@@ -487,8 +533,11 @@ export function BuildingDetailDialog({
             kind={kind}
             token={token}
             context={building.name}
+            binding={`building:${building.id}:${kind}`}
+            datasets={datasets}
             tasks={forecastTasks}
-            onTaskCreated={(task) => setForecastTasks((prev) => [...(prev ?? []), task])}
+            onTaskSaved={saveForecastTask}
+            onDatasetCreated={(dataset) => setDatasets((prev) => [...(prev ?? []), dataset])}
             onImport={(file) => void applyProfile(kind, { file })}
             disabled={slot.applying}
           />
@@ -516,12 +565,13 @@ export function BuildingDetailDialog({
               slot={sourceSlot}
               token={token}
               context={`${building.name} · ${asset.name || def.label}`}
+              binding={`building:${building.id}:asset:${asset.id}`}
               value={draft[sourceSlot.key]}
               datasets={datasets}
               forecastTasks={forecastTasks}
               onAttach={(ref) => attachSource(asset, sourceSlot.key, ref)}
               onDatasetCreated={(dataset) => setDatasets((prev) => [...(prev ?? []), dataset])}
-              onForecastCreated={(task) => setForecastTasks((prev) => [...(prev ?? []), task])}
+              onForecastSaved={saveForecastTask}
             />
             <Separator />
           </>
@@ -607,8 +657,22 @@ export function BuildingDetailDialog({
   }
 
   const dirtyLabel = dirty
-    ? `${dirtyIds.size} asset${dirtyIds.size === 1 ? '' : 's'} with unsaved parameters`
+    ? [
+        dirtyIds.size > 0 ? `${dirtyIds.size} asset${dirtyIds.size === 1 ? '' : 's'} with unsaved parameters` : null,
+        nameChanged ? 'unsaved building name' : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
     : 'No unsaved changes'
+  const statusLine = saveError ? (
+    <Text size="xs" role="alert" className="text-(--danger-foreground)" truncate>
+      {saveError}
+    </Text>
+  ) : (
+    <Text size="xs" tone="muted" truncate>
+      {dirtyLabel}
+    </Text>
+  )
 
   const summaryFigures = [
     { label: 'Floor area', value: `${formatNumber(building.floor_area_m2)} m²` },
@@ -664,7 +728,6 @@ export function BuildingDetailDialog({
   // ── Inline panel: information on top, asset configuration, results below ───
 
   if (embedded) {
-    const canSwitch = Boolean(buildings && buildings.length > 0 && onSelectBuilding)
     return (
       <Card
         as="section"
@@ -672,36 +735,56 @@ export function BuildingDetailDialog({
         aria-label={`${building.name} details`}
         className="look-scroll flex max-h-full min-h-0 w-full flex-col overflow-hidden border-transparent p-0 text-sm"
       >
-        <div className="flex shrink-0 items-start justify-between gap-2 p-3.5 pb-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            {canSwitch ? (
-              <Select value={String(building.id)} onValueChange={(next) => onSelectBuilding?.(Number(next))}>
-                <SelectTrigger aria-label="Building" className="h-8 text-sm font-semibold">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {buildings?.map((b) => (
-                    <SelectItem key={b.id} value={String(b.id)}>
-                      {b.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : (
-              <Text as="h2" variant="subheading" weight="semibold" leading="snug" truncate>
-                {building.name}
-              </Text>
-            )}
-            {buildingBadges}
+        {/* Identity: the building's name (editable) with its type, then where it is and what it is. */}
+        <div className="flex shrink-0 flex-col gap-2 p-3.5 pb-3">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <Input
+                  inputSize="sm"
+                  aria-label="Building name"
+                  value={nameDraft}
+                  onChange={(event) => setNameDraft(event.target.value)}
+                  aria-invalid={nameInvalid}
+                  className={cn('font-semibold', nameInvalid && 'border-(--danger-border)')}
+                />
+                {nameInvalid ? <Text size="xs" tone="danger" role="alert">A building needs a name.</Text> : null}
+              </div>
+              <Badge variant="neutral" size="sm" className="mt-1 shrink-0">
+                {BUILDING_TYPE_LABEL[building.building_type] ?? building.building_type}
+              </Badge>
+            </div>
+            <Button type="button" variant="ghost" size="icon-sm" className="shrink-0" aria-label="Close details" onClick={onClose}>
+              <X aria-hidden />
+            </Button>
           </div>
-          <Button type="button" variant="ghost" size="icon-sm" className="shrink-0" aria-label="Close details" onClick={onClose}>
-            <X aria-hidden />
-          </Button>
+          <Input
+            inputSize="sm"
+            aria-label="Address"
+            placeholder="Address"
+            value={addressDraft}
+            disabled={!addressReady}
+            onChange={(event) => setAddressDraft(event.target.value)}
+          />
+          {building.is_energy_hub || !building.connected_to_network ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {building.is_energy_hub ? (
+                <Badge variant="brand" size="sm">
+                  Energy hub
+                </Badge>
+              ) : null}
+              {building.connected_to_network ? null : (
+                <Badge variant="warning" size="sm">
+                  Off-grid
+                </Badge>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pb-3.5" data-testid="building-inspector-scroll">
           <div className="flex flex-col gap-5">
-            <FormSection title="Information">
+            <FormSection title="Physical">
               <dl className="grid grid-cols-2 gap-x-6 gap-y-3" data-testid="building-summary">
                 {summaryFigures.map((figure) => (
                   <div key={figure.label} className="flex flex-col gap-1">
@@ -740,7 +823,7 @@ export function BuildingDetailDialog({
                 </div>
 
                 <TabsContent value="building" className="flex flex-col gap-6 pt-1">
-                  <BuildingInfoForm buildingInfo={info} onChange={setInfo} />
+                  <BuildingInfoForm buildingInfo={info} onChange={setInfo} showIdentity={false} />
                   <FormSection title="Profiles">{renderProfile('demand')}</FormSection>
                 </TabsContent>
 
@@ -763,10 +846,8 @@ export function BuildingDetailDialog({
         </div>
 
         <div className="flex shrink-0 items-center justify-between gap-3 border-t border-(--border-subtle) px-3.5 py-2.5">
-          <Text size="xs" tone="muted" truncate>
-            {dirtyLabel}
-          </Text>
-          <Button type="button" size="sm" className="shrink-0" disabled={!dirty || saving} onClick={() => void handleSave()}>
+          {statusLine}
+          <Button type="button" size="sm" className="shrink-0" disabled={!dirty || nameInvalid || saving} onClick={() => void handleSave()}>
             {saving ? 'Saving…' : 'Save changes'}
           </Button>
         </div>
@@ -914,9 +995,7 @@ export function BuildingDetailDialog({
 
               {/* ── Footer ───────────────────────────────────────── */}
               <div className="flex shrink-0 items-center justify-between gap-4 border-t border-(--border-subtle) px-6 py-4">
-                <Text size="xs" tone="muted" truncate>
-                  {dirtyLabel}
-                </Text>
+                {statusLine}
                 <div className="flex shrink-0 items-center gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={onClose}>
                     Cancel
@@ -924,7 +1003,7 @@ export function BuildingDetailDialog({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={dirtyIds.size === 0 || saving}
+                    disabled={!dirty || saving}
                     onClick={() => void handleSave()}
                   >
                     {saving ? 'Saving…' : 'Save changes'}

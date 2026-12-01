@@ -22,6 +22,8 @@ export interface BuildingInfoFormProps {
   buildingInfo: BuildingInfoState
   onChange: (info: BuildingInfoState) => void
   buildings?: readonly { id: number | string; name: string }[]
+  /** Name and address; false where the caller already shows them above (the inspector header). */
+  showIdentity?: boolean
 }
 
 const RETROFIT_PACKAGES: readonly BuildingInfoState['retrofitPackage'][] = ['Basecase', 'Basic', 'Advanced']
@@ -73,7 +75,7 @@ export function joinAddress({ streetCity, postalCode }: AddressParts): string {
 }
 
 /** Building identity and envelope settings as compact sections. */
-export function BuildingInfoForm({ buildingInfo, onChange, buildings = [] }: BuildingInfoFormProps) {
+export function BuildingInfoForm({ buildingInfo, onChange, buildings = [], showIdentity = true }: BuildingInfoFormProps) {
   function set<K extends keyof BuildingInfoState>(key: K, value: BuildingInfoState[K]) {
     onChange({ ...buildingInfo, [key]: value })
   }
@@ -101,6 +103,7 @@ export function BuildingInfoForm({ buildingInfo, onChange, buildings = [] }: Bui
 
   return (
     <div className="@container flex flex-col gap-6">
+      {showIdentity ? (
       <FormSection title="Identity">
         <div className="grid grid-cols-1 gap-x-4 gap-y-3 @md:grid-cols-2">
           <div className={buildings.length === 0 ? '@md:col-span-2' : undefined}>
@@ -147,6 +150,7 @@ export function BuildingInfoForm({ buildingInfo, onChange, buildings = [] }: Bui
           />
         </div>
       </FormSection>
+      ) : null}
 
       {/* Climate (weather station) is resolved by the backend from the location; not edited here. */}
       <FormSection title="Envelope parameters">

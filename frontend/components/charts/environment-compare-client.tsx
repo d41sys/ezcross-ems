@@ -197,7 +197,7 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
               size="compact"
               icon={<BarChart3 aria-hidden="true" />}
               title="No completed runs yet"
-              description="Plot a simulation on the visualization page to create the first run."
+              description="Run an optimization experiment for this environment to compare its results."
             />
           ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

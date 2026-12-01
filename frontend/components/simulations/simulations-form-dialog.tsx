@@ -125,7 +125,7 @@ export function SimulationsFormDialog({
 
       onCreated()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create simulation.')
+      setError(err instanceof Error ? err.message : 'Failed to create experiment.')
       setLoading(false)
     }
   }
@@ -142,9 +142,9 @@ export function SimulationsFormDialog({
           <Text variant="eyebrow" tone="muted">
             Create
           </Text>
-          <DialogTitle>New simulation</DialogTitle>
+          <DialogTitle>New experiment</DialogTitle>
           <DialogDescription>
-            Configure simulation parameters for energy system evaluation.
+            Configure experiment parameters for energy system evaluation.
           </DialogDescription>
         </DialogHeader>
 
@@ -244,14 +244,14 @@ export function SimulationsFormDialog({
               type="submit"
               loading={loading}
               variant="default"
-              aria-label="Run simulation"
+              aria-label="Run experiment"
             >
               {loading ? (
                 'Queuing…'
               ) : (
                 <>
                   <PlayCircle data-icon="inline-start" aria-hidden="true" />
-                  Run simulation
+                  Run experiment
                 </>
               )}
             </Button>

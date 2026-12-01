@@ -115,21 +115,21 @@ components:
   tab-current:
     backgroundColor: "{colors.canvas}"
     textColor: "{colors.ink}"
-  left-panel:
+  environment-navigation:
     backgroundColor: "{colors.ground}"
     textColor: "{colors.ink}"
     rounded: "{rounded.control}"
-    width: "56px"
-  left-panel-row:
+    height: "32px"
+  environment-navigation-tab:
     textColor: "{colors.ink-soft}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
     height: "32px"
     padding: "0 8px"
-  left-panel-row-hover:
+  environment-navigation-tab-hover:
     backgroundColor: "{colors.surface-hover}"
     textColor: "{colors.ink}"
-  left-panel-row-current:
+  environment-navigation-tab-current:
     backgroundColor: "{colors.green-weak}"
     textColor: "{colors.primary}"
   canvas-frame:
@@ -161,27 +161,27 @@ DigiRES looks like a desktop window with one work surface in it. The window grou
 
 The system is neutral grey and near-black ink with one green, `#0B6E3B`, the brand colour. Green marks the thing that is selected and the one action that starts work. Controls are small (28px bars, 8px corners) and type is three fixed steps (11, 13 and 16px) set in one sans family. It is dense on purpose: a planner keeps several environments open as tabs and reads a lot at once.
 
-This is the world pinned by the owner (ADR 0015, decisions 5 to 8): "keep previous one", the workbench look. The structure follows three references the owner chose: the header follows Tern, the environment view follows Dify's source, and the two panes follow the owner's split-pane picture. A 36px header carries the account and the tabs; below it the environment pane and, when open, the AI agent pane stand side by side. Inside an environment's tab a left panel floats on the environment pane; Home has no left panel and is a start page. The owner rejected navigation pills in the top bar. The look was left as it was.
+The structure follows the owner's desktop workbench direction: a 36px header carries account and application tabs. Environment navigation is a compact horizontal row below it. The center pane is the work surface; datasets and editor tools open there rather than in left-side drawers. The optional AI agent pane remains on the right. Home has no environment navigation.
 
 **Key Characteristics:**
 - Quiet grey ground, one framed canvas, floating panels edged by a hairline. No shadows anywhere.
 - Green is for the selected thing and the primary action. Focus is drawn in ink, so green keeps that meaning.
-- 28px controls and 32px left-panel rows with 8px corners; the side navigation has 8px corners, other panes and panels 12px, and dialogs 16px.
+- 28px controls and 32px environment navigation with 8px corners; work panes and inspectors use 12px corners, dialogs 16px.
 - One family (Be Vietnam Pro). Labels and figures use the same sans; figures keep equal-width digits.
-- Depth is white on grey plus hairlines; there is no shadow. Motion is short and functional: the left panel's width eases over 200ms, the editor's tool panel fades in, the agent pane slides in; all of it stops under reduced motion.
+- Depth is neutral surfaces and hairlines; no shadow. Motion is short and functional, with reduced-motion support.
 
 ## Colors
 
 A neutral ramp of whites and cool greys, near-black ink, and one green. Status colours and chart series are separate vocabularies and never stand in for the brand green.
 
 ### Primary
-- **Workbench Green** (#0B6E3B): the primary button fill, the text and icon of the current left-panel row, the tile at the top of the left panel, the AI agent button while its pane is open, link and active text. White text on it is 6.35:1. Hover mixes it 82% with white (#37885E).
+- **Workbench Green** (#0B6E3B): the primary action, current navigation text/underline, selected controls and active agent button. White text on it is 6.35:1. Hover mixes it 82% with white (#37885E).
 - **Signal Green** (#17A957): the lighter accent. Its 10% wash (`green-weak`) is the fill of the selected state and the brand badge; text on that wash is Workbench Green.
 - **Pale Leaf** (#7EE27E): the softest accent; it appears mainly in the dark theme (selected borders, focus ring tint).
 - **Text selection:** selected text is tinted with the medium accent (`--accent-background-medium`) at 32%, in place of the browser default.
 
 ### Neutral
-- **Window White** (#ffffff): the left panel, the agent pane, cards, floating panels, table surfaces, and Home's page inside its pane.
+- **Window White** (#ffffff): agent pane, cards, centered content dialogs, tables and Home's page.
 - **Canvas Grey** (#f7f7f7): the framed environment pane.
 - **Quiet Tint** (#f5f5f6): the window ground (behind the header and between the panes), Home's AI bar and rail blocks, secondary buttons, ghost and outline hover, code chips. In the header, ghost hover is black at 5% (white at 10% in the dark theme) so it shows on the tint.
 - **Pressed Grey** (#ebebed): the second step of the neutral ramp; source of the hover wash; the fill of the tab in view in the header.
@@ -215,8 +215,8 @@ Dark mode uses the graphite scale to separate layers: the canvas is graphite-950
 - **Title** (600, 18 to 24px fluid, tight tracking): page titles.
 - **Heading** (600, 16px, tight tracking): section headings and subheads.
 - **Body** (400, 13px, relaxed leading): rows, form text, table text at its largest, navigation. Keep running text near 65 to 75ch.
-- **Label** (500, 13px): buttons and the tab in view in the header. The current left-panel row and the name at its top are semibold (600).
-- **Caption** (400, 11px, muted ink): the "Environment" or "Workspace" line under the name in the left panel, table cells and meta text, badge text. 11px is the smallest size in use.
+- **Label** (500, 13px): buttons, navigation and the tab in view in the header.
+- **Caption** (400, 11px, muted ink): table metadata, context text and badges. 11px is the smallest size in use.
 - **Figure** (400, 13px, tabular digits): KPI values, prices, durations, table numbers. Same family as the text.
 
 ### Named Rules
@@ -228,17 +228,19 @@ The window is a column: a 36px header on the ground, then a row of two panes. Gu
 
 The header has three parts. At the left, the account avatar (a 28px button, no name). Next to it, the tabs: pinned Home, open environments and open resources. The plus reveals a launcher on hover or keyboard focus; clicking or tapping pins it open. It links to Environments, Datasets, Documents, Forecasting algorithms and Optimization algorithms. Resources open as application tabs, not right-hand panels. Tabs scroll inside their strip. Search, notifications and the AI agent button stay at the right; the agent button hides while the editor's tools strip supplies it. Page changes are announced to screen readers.
 
-The environment pane is the framed canvas: Canvas Grey, a hairline, 12px corners. It sets `--side-w`, the room the left panel takes: 0px on Home, 4rem in an environment (the rail), 15.5rem from 1024px when the user opens the list. `--side-w` is a registered length that eases over 200ms, so the panel's width and every offset that reads it move together; the panel's labels stay rendered and are clipped by the row, so rail and list are one layout at two widths. Ordinary pages start after the panel and scroll inside the pane.
+The environment pane is the framed canvas: Canvas Grey, one hairline, 12px corners. There is no reserved sidebar width. Environment navigation sits above the pane as a horizontal row; it preserves access to Energy system, Forecasting, Optimization, Logs, Comparison, Monitoring and Docs. Narrow windows scroll the row within its own bounds.
 
-The left panel exists only inside an environment's tab. It floats on the pane 4px from its edges: a 56px icon rail, or from 1024px a 240px list when the user opens it; it starts as the rail. At its top are the open or close toggle (from 1024px) and a green 32px tile with the environment's name and the word "Environment". Groups follow, split by hairlines, as 32px rows with 16px icons and 8px side padding, 2px apart: Energy system, Forecasting, Optimization; then Logs, Comparison; then Monitoring. At the foot is Docs.
+Editor tools form a compact horizontal strip above the canvas. Installed, Communities and Templates open centered dialogs; Components is a nonmodal palette so items can be dragged onto the diagram. Dataset preview opens a centered dialog. Content does not open in a left drawer.
 
-Home has no left panel. Its centred AI composer expands on focus or typing to show the current context, starter prompts and new-chat control; submission opens the agent pane with the prompt. Expansion respects reduced motion. Below, a borderless Recent environments list and Configuration rail sit beside the result. List items have no persistent border, but retain keyboard focus indication. The result shows the run name, status, result actions and dispatch chart. A day picker and previous/next controls navigate the stored dispatch days, with controls disabled at the bounds. Changing the run resets the day; changing the building keeps it where available. The chart shows one day; the figures below describe the whole run.
+Home's prompt is a stable, in-flow input above the results. It grows only with typed text, up to a bounded height, rather than overlaying the result. Its footer holds current viewing context, Examples, New chat and Send. Examples populate the field without sending; Enter sends, Shift+Enter adds a line, and IME confirmation does not send. Failed sends retain the draft. The result chart has a stored-day picker and previous/next controls, disabled at the bounds.
 
 The AI agent pane stands at the right of the environment pane from 1024px: a quarter of the window and at least 320px wide, two fifths when expanded, framed like the environment pane. Below 1024px it lies over the page with a hairline at its left edge and no shadow. Closed, it is gone and the environment pane takes the full width; whether it is open is remembered in the browser.
 
-A nested page has a breadcrumb with 32px side padding. The environment editor starts with a dotted diagram background. Its floating action row is 14px from the top: status, New run, More and Publish, with 28px controls. More includes Create template, and its actions have the same height as Publish. The tools strip and building inspector start 56px from the top. All tools begin closed, including Installed. The inspector is a nonmodal, switchable building panel: information above asset configuration tabs, then scoped run results. Unsaved asset parameters require confirmation before leaving the building. The simulation panel requires an explicit building or community target; rows and dispatch belong to that target. The tools strip is absent while this panel is open or in network view.
+A nested page has a breadcrumb with 32px side padding. The environment editor starts on the map, including an empty environment. Its action row offers status, New experiment, More and Publish, with 28px controls. More includes Create template, with matching action heights. The building inspector has editable identity and an adjacent type badge first, then asset configuration and data sources, then optimization results. It has no building-switch dropdown; selecting another building on the canvas opens that building. Unsaved edits are guarded.
 
-The map uses light community and neutral tints for building shapes, with a stronger outline for the selected building rather than a saturated green extrusion. Name pills remain readable above the roofs. The selected-building bar offers placement/movement and an actions menu with even inset spacing. Right-clicking a building, pressing its context-menu key, or using the actions button opens configuration, scoped runs, community membership and template actions. Right-dragging remains a camera operation. Zoom controls and map attribution stay at the lower right.
+Experiment rows identify their building or community target and display the actual run's status and KPIs. Persistent simulation identifiers remain an API detail. Forecast sources select an algorithm and input data, run in place and display the returned line chart. Annual simulation-profile imports still require valid full-year data; shorter forecasts are not silently extended.
+
+The map uses light community and neutral building tints with a stronger selected outline. Add building places a new persisted building at a geographic point. Address search moves the camera to a provider result. Detailed 3DBAG geometry follows the viewport within the Netherlands; elsewhere the base map can show available OpenStreetMap building heights. Coverage is data-dependent, not a promise of detailed worldwide 3D. Right-click and accessible actions offer configuration, experiments, community membership and templates.
 
 Spacing in use is 4, 8, 10, 16 and 32px; there is no larger scale.
 
@@ -255,7 +257,7 @@ Depth is fill and hairlines; the owner's rule is "never use shadow". A floating 
 
 ## Shapes
 
-Corners come in four sizes, and the size says what the thing is: 6px for small tags, 8px for controls (buttons, fields, header tabs, left-panel rows and toggle, menu items), 12px for panes, panels, cards and the left panel itself, 16px for dialogs. Buttons are rounded rectangles; the stylesheet overrides the old pill shape unless an element opts in with `data-round`. Badges and status pills are fully round. Icons are Lucide line icons at 14px in header controls and 16px in the left panel, always with an accessible name when they stand alone.
+Corners communicate role: 6px small tags, 8px controls and navigation, 12px panes and inspectors, 16px dialogs. Badges are fully round. Icons use Lucide with accessible names when standing alone.
 
 ## Components
 
@@ -265,7 +267,7 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - **Shape:** 8px corners, 28px high in the bars (`size="bare"` with the shared control classes), 13px medium text, 14px icons, 10px side padding.
 - **Sizes:** every size is 28px (`default`, `sm`, `icon`, `icon-sm`), and so are fields, select triggers, input groups, the toolbar search and the small segmented control (2px inset round 24px items); `sm` only uses the smaller text, for page-header actions and toolbars. `lg` (44px) is the one exception. Call sites do not set their own control height.
 - **Primary:** green fill, white text, hover mixes toward white. One per screen, such as Publish or the run action.
-- **Outline:** transparent with a hairline, ink text; hover fills Quiet Tint. For New run and More.
+- **Outline:** transparent with a hairline and neutral hover fill. Used for New experiment and More.
 - **Ghost:** no surface, soft ink text; hover fills Quiet Tint and darkens the text. For the search icon, Data, Docs, Agent, close and collapse.
 - **Secondary:** Quiet Tint fill; the primitive's variant, not used in the bars.
 - **Focus / press:** ring in ink, 2px; colour changes take 150ms; pressing scales to 0.96, switched off under reduced motion. Loading shows a spinner and disables the button.
@@ -276,26 +278,25 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - **AI agent button:** the last icon of the header's right controls, filled Workbench Green with a white icon while the pane is open. It is always rendered and hides itself with CSS while the editor's tools strip is on the page; there is no check of the page address.
 - **Narrow windows:** the tab strip scrolls without wrapping; the plus remains available by click or tap.
 
-### Left panel
-- **Shell:** only in an environment's tab. White, 8px corners, hairline edge, no shadow, 4px from the pane's edges; a 56px rail or, from 1024px when opened, a 240px list. Its width follows `--side-w` and eases with it.
-- **Top:** the toggle (32px, 8px corners), then a 32px Workbench Green tile with 8px corners and a white icon, the name in 13px semibold and "Environment" in 11px muted ink, then a hairline.
-- **Rows:** 32px, 8px corners, 16px icon, soft ink when idle with the Hover Wash on hover. The current row has the Selected Wash (Signal Green at 10%) with Workbench Green text at semibold (`aria-current="page"`). Groups are split by hairlines.
-- **Foot:** Docs, as a plain row.
-- **Rail:** icons only; the labels stay in the page, clipped by the row, and are readable to screen readers and as tooltips.
+### Environment navigation
+- A horizontal row below the application header, never a left panel.
+- Links preserve the environment's Energy system, Forecasting, Optimization, Logs, Comparison and Monitoring routes, plus Docs.
+- Current route uses accent text and an underline. Narrow layouts keep accessible names and scroll within the row.
 
 ### Vertical tabs
 - A list of choices in a column (Home's environments, the settings sections): rows with 8px corners and soft ink, the Hover Wash gliding between rows on hover, and the selected row in the Selected Wash with Workbench Green text at semibold, no border.
 
-### Editor tools strip
-- **Strip:** a white vertical bar with 8px corners and 28px tool buttons: Installed, Components (diagram only), Communities, Templates and the AI agent. Every selected tool uses the same wash and accent icon, including the agent. The strip is absent while the run panel is open or in network view.
-- **Panel:** one tool panel opens at a time, beside the strip, with a scrolling list. All panels start closed, including Installed. Opening and closing respects reduced motion.
+### Editor tools
+- **Strip:** a horizontal group of 28px controls above the canvas. Every selected tool uses the same accent treatment, including the agent.
+- **Content:** Installed, Communities and Templates use centered dialogs; Components remains a draggable palette. All tools begin closed.
+- The strip is absent while the experiment panel is open or in network view.
 
 ### Cards / Containers
 - **Corner style:** 12px. **Background:** white. **Border:** 1px hairline; no shadow by default. Interactive cards darken the border on hover; selectable cards turn the border green with a tint and a check. Hover does not change the fill.
 - **Padding:** set by the page, not by a shared token.
 
 ### Floating panels
-- Floating editor panels retain a single hairline and no drop shadow; the side navigation uses 8px corners while the framed canvas and inspector use 12px. The inspector is 400px wide and sits below the action row. On narrow windows the controls remain usable without covering the entire canvas. Installed starts closed at every width.
+- Floating editor surfaces retain a single hairline and no drop shadow. The building inspector is 400px wide below the action row, bounded by the viewport. Dataset viewing uses a centered dialog rather than a side sheet. Installed starts closed.
 
 ### Badges
 - Fully round, 11px medium text, 1px tinted border and a 12 to 14% tinted fill with a deepened text colour. Status words are fixed (draft, published, queued, running, completed, failed, paused, cancelled, warning, pending), each mapped to one tone: neutral, success, info, brand (running), danger or warning.
@@ -311,7 +312,7 @@ Characters: small, flat, ink on white; green only where something is chosen.
 ### Do:
 - **Do** use the shared control size in bars: 28px high, 8px corners, 13px medium text, 14px icons.
 - **Do** keep one primary (green) button per screen and make the rest outline or ghost.
-- **Do** mark the selected thing with Workbench Green: the 10% wash and green semibold text for the current left-panel row, and a filled green AI agent button while its pane is open. Use Canvas Grey and a hairline for the tab in view.
+- **Do** use green for the selected control, current navigation and the primary action. Keep the application tab neutral.
 - **Do** give a floating panel the float hairline ring and no border of its own; let a flat card use its hairline border.
 - **Do** set labels and figures in the sans, sentence case, with equal-width digits on numbers.
 - **Do** build new interface from `@/components/ui` primitives and the semantic tokens in `globals.css` and `workbench-look.css`; the code wins where `docs/frontend-design-system-playbook.md` disagrees.
@@ -323,5 +324,5 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - **Don't** change the fill of a card on hover.
 - **Don't** put a different corner size on a control than 8px, or on a panel than 12px, to suit one screen.
 - **Don't** let the header or its tab strip wrap or overflow the window: tabs scroll inside their strip, and datasets and docs hide at the stated width.
-- **Don't** put navigation pills in the header or give the left panel a column of its own; it floats on the environment pane.
+- **Don't** introduce left-side navigation or content drawers; use the horizontal navigation and center work surface.
 - **Don't** rely on colour alone for state; badges carry words and rows carry `aria-current`.

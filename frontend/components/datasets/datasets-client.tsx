@@ -153,11 +153,8 @@ export function DatasetsClient({
         <DatasetGridEditor
           dataset={previewDataset}
           token={token}
+          readOnly
           onClose={() => setPreviewId(null)}
-          onSaved={() => {
-            setPreviewId(null)
-            onRefresh()
-          }}
         />
       )}
     </div>

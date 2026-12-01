@@ -26,7 +26,7 @@ test(
     await expect(page.getByRole('tab', { name: /simulate/i })).toBeVisible()
 
     await page.getByRole('tab', { name: /simulate/i }).click()
-    await expect(page.getByRole('button', { name: /create new simulation/i })).toBeVisible()
+    await expect(page.getByRole('button', { name: /new experiment/i })).toBeVisible()
   },
   { timeout: 90000 },
 )

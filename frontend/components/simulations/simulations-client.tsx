@@ -135,12 +135,12 @@ export function SimulationsClient({ envId }: { envId: number }) {
         titleAs="h2"
         size="sm"
         icon={<PlayCircle aria-hidden="true" />}
-        title="Simulations"
+        title="Experiments"
         description="Evaluate PV and battery sizing across this environment's scenarios."
         actions={
           <Button onClick={() => setShowModal(true)}>
             <Plus data-icon="inline-start" aria-hidden="true" />
-            New simulation
+            New experiment
           </Button>
         }
       >
@@ -159,7 +159,7 @@ export function SimulationsClient({ envId }: { envId: number }) {
       <SimulationsTable
         simulations={records}
         loading={loading}
-        emptyDescription="Run your first simulation to see self-consumption and self-sufficiency KPIs."
+        emptyDescription="Run your first experiment to see self-consumption and self-sufficiency KPIs."
         onNewSimulation={records.length === 0 ? () => setShowModal(true) : undefined}
       />
 

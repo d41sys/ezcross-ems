@@ -61,17 +61,17 @@ export function useSimulationRun({
   return useCallback(
     async (selectedIds: string[], rows: SimulationRow[], nextRunConfig: RunSimulationConfig, scope: SimulationScope) => {
       if (!token || !env || !config || !gridCanvasState) return
-      if (!scope || selectedIds.length === 0) throw new Error('Choose a building or community and at least one simulation.')
+      if (!scope || selectedIds.length === 0) throw new Error('Choose a building or community and at least one experiment.')
       const selectedRows = rows.filter((row) => selectedIds.includes(row.id))
       if (selectedRows.length !== selectedIds.length || selectedRows.some((row) => row.scopeKind !== scope.kind || row.scopeId !== scope.id)) {
-        throw new Error('Selected simulations must belong to the chosen building or community.')
+        throw new Error('Selected experiments must belong to the same building or community.')
       }
       const community = scope.kind === 'community' ? lecs.find((lec) => lec.id === scope.id) : undefined
       if (scope.kind === 'community' && (!community || nextRunConfig.algorithm !== 'TROEF LEC Model')) {
-        throw new Error('Choose a community and its LEC simulation model.')
+        throw new Error('Choose a community and its LEC optimization model.')
       }
       if (scope.kind === 'building' && nextRunConfig.algorithm === 'TROEF LEC Model') {
-        throw new Error('The LEC simulation model requires a community.')
+        throw new Error('The LEC optimization model requires a community.')
       }
 
       const nextMetadata = {

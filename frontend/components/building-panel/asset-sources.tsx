@@ -19,13 +19,14 @@ import {
   ToggleGroupItem,
 } from '@/components/ui'
 import { uploadDataset, type Dataset, type DatasetCategory } from '@/lib/api/datasets'
-import { createForecastTask, type ForecastTask, type ForecastType } from '@/lib/api/forecast-tasks'
+import type { ForecastTask, ForecastType } from '@/lib/api/forecast-tasks'
 import { formatNumber } from '@/lib/formatters'
+import { ForecastRunner } from './forecast-runner'
 
 /**
- * What an asset can be linked to besides the demand and PV profiles the simulations read: one
+ * What an asset can be linked to besides the demand and PV profiles the experiments read: one
  * reference per asset, stored in the asset's parameters under `source_refs.*` and read back from
- * there. The reference is data to model the asset from, not a simulation input.
+ * there. The reference is data to model the asset from, not an experiment input.
  */
 export interface AssetSourceSlot {
   /** Parameter key the reference is stored under. */
@@ -34,11 +35,11 @@ export interface AssetSourceSlot {
   forecastType: ForecastType
   /** Category an uploaded CSV is filed under in the workspace datasets. */
   category: DatasetCategory
-  /** What the reference means for this asset, including whether simulations read it. */
+  /** What the reference means for this asset, including whether experiments read it. */
   note: string
 }
 
-const NOT_READ = 'Stored with this asset as a reference. Simulations do not read it.'
+const NOT_READ = 'Stored with this asset as a reference. Experiments do not read it.'
 
 export const ASSET_SOURCE_SLOTS: Record<string, AssetSourceSlot> = {
   SOLAR_PV: {
@@ -46,7 +47,7 @@ export const ASSET_SOURCE_SLOTS: Record<string, AssetSourceSlot> = {
     title: 'Generation reference',
     forecastType: 'pv_generation',
     category: 'PV',
-    note: 'Stored with this asset as a reference. Simulations read the PV generation profile above, not this.',
+    note: 'Stored with this asset as a reference. Experiments read the PV generation profile above, not this.',
   },
   BATTERY: { key: 'source_refs.price_signal', title: 'Price signal reference', forecastType: 'market_price', category: 'TARIFF', note: NOT_READ },
   HEAT_PUMP: { key: 'source_refs.heat_demand', title: 'Heat demand reference', forecastType: 'heat_demand', category: 'OTHER', note: NOT_READ },
@@ -74,8 +75,10 @@ type Mode = 'dataset' | 'file' | 'forecast'
 export interface AssetSourceFieldProps {
   slot: AssetSourceSlot
   token: string
-  /** Names the uploaded dataset and the new forecast, so they trace back to this building and asset. */
+  /** Names the uploaded dataset and the forecast run, so they trace back to this building and asset. */
   context: string
+  /** Identifies this asset's reference source; the forecast task a run makes is bound to it. */
+  binding: string
   /** The stored reference as read back from the asset's parameters. */
   value: unknown
   /** Workspace datasets (`null` while loading). */
@@ -85,7 +88,8 @@ export interface AssetSourceFieldProps {
   /** Persist the reference (`null` detaches it); resolves once the asset's parameters hold it. */
   onAttach: (ref: SourceRef | null) => Promise<void>
   onDatasetCreated: (dataset: Dataset) => void
-  onForecastCreated: (task: ForecastTask) => void
+  /** A forecast task was created or updated by a run from here. */
+  onForecastSaved: (task: ForecastTask) => void
 }
 
 /** Link an asset to a workspace dataset, a CSV uploaded as a new dataset, or a forecast. */
@@ -93,12 +97,13 @@ export function AssetSourceField({
   slot,
   token,
   context,
+  binding,
   value,
   datasets,
   forecastTasks,
   onAttach,
   onDatasetCreated,
-  onForecastCreated,
+  onForecastSaved,
 }: AssetSourceFieldProps) {
   const id = useId()
   const [mode, setMode] = useState<Mode>('dataset')
@@ -124,13 +129,6 @@ export function AssetSourceField({
       const dataset = await uploadDataset(file, { name: `${context} · ${slot.title.toLowerCase()}`, category: slot.category }, token)
       onDatasetCreated(dataset)
       await onAttach({ kind: 'dataset', id: dataset.id, name: dataset.name })
-    })
-
-  const createForecast = () =>
-    run(async () => {
-      const task = await createForecastTask({ name: `${context} · ${slot.title.toLowerCase()}`, forecastType: slot.forecastType }, token)
-      onForecastCreated(task)
-      await onAttach({ kind: 'forecast', id: task.id, name: task.name })
     })
 
   return (
@@ -205,7 +203,7 @@ export function AssetSourceField({
         </Collapse>
 
         <Collapse open={mode === 'forecast'} innerClassName="-m-1 p-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-col gap-3">
             <Select
               value={attached?.kind === 'forecast' ? String(attached.id) : ''}
               onValueChange={(next) => {
@@ -214,8 +212,8 @@ export function AssetSourceField({
               }}
               disabled={forecastTasks === null || busy || tasks.length === 0}
             >
-              <SelectTrigger id={`${id}-forecast`} aria-label={`${slot.title} forecast`} className="min-w-0 flex-1 text-xs">
-                <SelectValue placeholder={forecastTasks === null ? 'Loading…' : tasks.length ? 'Select a forecast' : 'No forecasts of this kind yet'} />
+              <SelectTrigger id={`${id}-forecast`} aria-label={`${slot.title} forecast`} className="min-w-0 text-xs">
+                <SelectValue placeholder={forecastTasks === null ? 'Loading…' : tasks.length ? 'Attach an existing forecast' : 'No forecasts of this kind yet'} />
               </SelectTrigger>
               <SelectContent>
                 {tasks.map((t) => (
@@ -225,9 +223,31 @@ export function AssetSourceField({
                 ))}
               </SelectContent>
             </Select>
-            <Button type="button" variant="outline" size="sm" className="shrink-0" disabled={busy} onClick={() => void createForecast()}>
-              New forecast
-            </Button>
+            <ForecastRunner
+              forecastType={slot.forecastType}
+              token={token}
+              taskName={`${context} · ${slot.title.toLowerCase()}`}
+              binding={binding}
+              datasets={datasets}
+              tasks={forecastTasks}
+              onTaskSaved={onForecastSaved}
+              onDatasetCreated={onDatasetCreated}
+              disabled={busy}
+            >
+              {({ task }) => (
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || (attached?.kind === 'forecast' && attached.id === task.id)}
+                    onClick={() => void run(() => onAttach({ kind: 'forecast', id: task.id, name: task.name }))}
+                  >
+                    Use as reference
+                  </Button>
+                </div>
+              )}
+            </ForecastRunner>
           </div>
         </Collapse>
       </div>

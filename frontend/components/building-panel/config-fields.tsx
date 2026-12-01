@@ -141,8 +141,8 @@ const DATASET_CATEGORY: Record<BuildingProfileKind, Dataset['category']> = { dem
 const NOUN: Record<BuildingProfileKind, string> = { demand: 'demand', pv: 'PV' }
 
 /**
- * Simulations read the building's newest uploaded full-year (8,760 h) profile, so the sources are
- * the ways to upload one: a workspace dataset, a CSV file or a completed forecast run.
+ * Experiments read the building's stored full-year (8,760 h) profile of their run year, so the sources
+ * are the ways to store one: a workspace dataset, a CSV file or a forecast run covering a whole year.
  */
 type ProfileSourceMode = 'dataset' | 'file' | 'forecast'
 
@@ -160,7 +160,7 @@ export interface ProfileSourceFieldProps {
   kind: BuildingProfileKind
   /** Workspace datasets (`null` while loading). */
   datasets: readonly Dataset[] | null
-  /** Profiles stored for the building (`null` while loading); simulations use the newest year. */
+  /** Profiles stored for the building, one per kind and year (`null` while loading); the newest is the one shown. */
   stored: readonly BuildingProfileSummary[] | null
   applied: AppliedProfile | null
   applying: boolean
@@ -174,8 +174,8 @@ export interface ProfileSourceFieldProps {
 }
 
 /**
- * An hourly profile for simulations: store workspace data, a CSV or forecast
- * values per year. Scoped simulations read the profile matching their run year.
+ * An hourly profile for experiments: store workspace data, a CSV or forecast values per year.
+ * Each stored year is kept; an experiment reads the profile matching its run year.
  */
 export function ProfileSourceField({
   title,
@@ -296,7 +296,7 @@ export function ProfileSourceField({
       {shadowed ? (
         <Alert
           variant="warning"
-          description={`${applied.origin} was stored as ${applied.year}. Set the simulation year to ${applied.year} to use it; the latest stored profile is ${inUse.year}.`}
+          description={`${applied.origin} was stored as ${applied.year}. Set the experiment year to ${applied.year} to use it; the latest stored profile is ${inUse.year}.`}
         />
       ) : null}
       {error ? <Alert variant="danger" description={error} /> : null}

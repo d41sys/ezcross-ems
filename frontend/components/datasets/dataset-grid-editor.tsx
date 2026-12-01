@@ -6,6 +6,11 @@ import {
   Alert,
   Badge,
   Button,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   EmptyState,
   Field,
   FieldLabel,
@@ -15,11 +20,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Sheet,
-  SheetContent,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
   Skeleton,
   Stack,
   Table,
@@ -169,17 +169,17 @@ export function DatasetGridEditor({
   })
 
   return (
-    <Sheet open onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
-      <SheetContent
+    <Dialog open onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
+      <DialogContent
         ref={focusTrapRef}
-        side="right"
-        className="flex h-full w-full max-w-full flex-col gap-0 overflow-hidden border-l border-(--border-subtle) bg-(--surface-bg) p-0 sm:max-w-4xl"
+        size="2xl"
+        className="h-[calc(100dvh-2.5rem)] max-h-[880px] flex-col gap-0 overflow-hidden p-0"
       >
-        <SheetHeader className="shrink-0 gap-1.5 space-y-0 border-b border-(--border-subtle) p-6">
+        <DialogHeader className="shrink-0 gap-1.5 border-b border-(--border-subtle) p-6">
           <Text variant="eyebrow" tone="muted">
             Dataset
           </Text>
-          <SheetTitle className="text-xl leading-snug">{name || dataset.name}</SheetTitle>
+          <DialogTitle className="text-xl leading-snug">{name || dataset.name}</DialogTitle>
           <Stack direction="row" align="center" gap={2}>
             <Badge variant={CATEGORY_BADGE[category] ?? 'neutral'} size="sm">
               {CATEGORY_LABEL[category]}
@@ -188,7 +188,7 @@ export function DatasetGridEditor({
               {dataset.file_type} · {formatBytes(dataset.file_size_bytes)}
             </Text>
           </Stack>
-        </SheetHeader>
+        </DialogHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto p-6">
           <section
@@ -369,7 +369,7 @@ export function DatasetGridEditor({
           </section>
         </div>
 
-        <SheetFooter className="shrink-0 items-center gap-2 border-t border-(--border-subtle) px-6 py-4 sm:space-x-0">
+        <DialogFooter className="shrink-0 items-center gap-2 border-t border-(--border-subtle) px-6 py-4">
           {savedFeedback && (
             <Text role="status" size="sm" tone="success" className="sm:mr-auto">
               Metadata updated successfully.
@@ -383,9 +383,9 @@ export function DatasetGridEditor({
               Save changes
             </Button>
           )}
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 

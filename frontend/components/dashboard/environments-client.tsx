@@ -47,7 +47,7 @@ function EnvironmentCard({ env }: { env: Environment }) {
   const simulations = Array.isArray(env.metadata?.simulation_rows) ? env.metadata.simulation_rows.length : 0
   const facts = [
     { label: 'Country', value: env.country },
-    { label: 'Simulations', value: simulations > 0 ? String(simulations) : 'None' },
+    { label: 'Experiments', value: simulations > 0 ? String(simulations) : 'None' },
     { label: 'Updated', value: <time dateTime={env.updated_at}>{formatDate(env.updated_at)}</time> },
   ]
 
