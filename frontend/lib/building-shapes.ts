@@ -42,6 +42,71 @@ const centreOf = (parts: BuildingShape['parts']): LonLat => {
   return [points.reduce((sum, p) => sum + p[0], 0) / points.length, points.reduce((sum, p) => sum + p[1], 0) / points.length]
 }
 
+/** Whether a saved point is in this footprint, excluding courtyards. */
+export const containsPoint = (shape: BuildingShape, at: LonLat) =>
+  shape.parts.some(({ polygon }) => polygon.every((ring, index) => index === 0 ? inside(at, ring) : !inside(at, ring)))
+
+/** A rendered OpenStreetMap footprint, also usable where there is no 3DBAG coverage. */
+export function osmShapeFrom(feature: {
+  id?: unknown
+  geometry?: { type?: unknown; coordinates?: unknown }
+  properties?: Record<string, unknown> | null
+}): BuildingShape | null {
+  const { geometry, properties } = feature
+  const polygons = geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : null
+  if (!Array.isArray(polygons) || polygons.length === 0) return null
+  const roof = properties?.render_height
+  const height = typeof roof === 'number' && Number.isFinite(roof) && roof >= 0 ? roof : 0
+  const parts: BuildingShape['parts'] = []
+  for (const polygon of polygons) {
+    if (!Array.isArray(polygon) || polygon.length === 0 || !polygon.every(isRing)) return null
+    if (polygon.some((ring) => ring.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y)))) return null
+    parts.push({ polygon, height })
+  }
+  return { id: `osm-${feature.id ?? parts[0].polygon[0][0].join(':')}`, parts, centre: centreOf(parts) }
+}
+
+/**
+ * Vector tiles may merge unrelated footprints into a MultiPolygon. Pick the single volume
+ * intersected nearest the camera, along the pointer's ground-to-roof ray, including wall hits.
+ */
+export function pickBuildingPart(shape: BuildingShape, ground: LonLat, roof: LonLat): BuildingShape | null {
+  if (shape.parts.length === 1) return shape
+  const dx = roof[0] - ground[0]
+  const dy = roof[1] - ground[1]
+  let chosen = -1
+  let nearest = -1
+  for (let index = 0; index < shape.parts.length; index++) {
+    const { polygon } = shape.parts[index]
+    let hit = polygon.every((ring, hole) => hole === 0 ? inside(roof, ring) : !inside(roof, ring)) ? 1 : -1
+    if (hit === 1) {
+      chosen = index
+      break
+    }
+    for (const ring of polygon) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [ax, ay] = ring[j]
+        const ex = ring[i][0] - ax
+        const ey = ring[i][1] - ay
+        const denominator = dx * ey - dy * ex
+        if (denominator === 0) continue
+        const rx = ax - ground[0]
+        const ry = ay - ground[1]
+        const t = (rx * ey - ry * ex) / denominator
+        const u = (rx * dy - ry * dx) / denominator
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) hit = Math.max(hit, t)
+      }
+    }
+    if (hit > nearest) {
+      nearest = hit
+      chosen = index
+    }
+  }
+  if (chosen < 0) return null
+  const parts = [shape.parts[chosen]]
+  return { id: `${shape.id}:${chosen}`, parts, centre: centreOf(parts) }
+}
+
 interface BagFeature {
   geometry?: { type?: unknown; coordinates?: unknown }
   properties?: { identificatie?: unknown; b3_h_70p?: unknown; b3_h_maaiveld?: unknown }

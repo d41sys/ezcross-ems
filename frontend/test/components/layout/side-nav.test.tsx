@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { EnvironmentNav } from '@/components/layout/environment-nav'
+import { SideNav } from '@/components/layout/side-nav'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 
 let mockPathname = '/dashboard'
@@ -16,12 +16,12 @@ vi.mock('next-auth/react', () => ({
 
 function renderNav(pathname: string) {
   mockPathname = pathname
-  render(<EnvironmentNav />)
+  render(<SideNav />)
 }
 
-describe('EnvironmentNav', () => {
+describe('SideNav', () => {
   beforeEach(() => {
-    useEnvironmentTabsStore.setState({ owner: '1', tabs: [], active: null, homePath: '/dashboard', agentOpen: false })
+    useEnvironmentTabsStore.setState({ owner: '1', tabs: [], active: null, homePath: '/dashboard', agentOpen: false, navCollapsed: true })
   })
 
   it('shows the pages of the environment in view and marks the current one', () => {
@@ -50,7 +50,7 @@ describe('EnvironmentNav', () => {
     expect(screen.queryByRole('navigation', { name: 'Environment navigation' })).not.toBeInTheDocument()
   })
 
-  it('opens the documents tab from the end of the row', () => {
+  it('opens the documents tab from the navigation footer', () => {
     renderNav('/environments/12')
 
     expect(screen.getByRole('link', { name: 'Open docs' })).toHaveAttribute('href', '/dashboard/library/documents')

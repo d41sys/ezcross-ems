@@ -115,21 +115,21 @@ components:
   tab-current:
     backgroundColor: "{colors.canvas}"
     textColor: "{colors.ink}"
-  environment-navigation:
+  left-panel:
     backgroundColor: "{colors.ground}"
     textColor: "{colors.ink}"
     rounded: "{rounded.control}"
-    height: "32px"
-  environment-navigation-tab:
+    width: "56px"
+  left-panel-row:
     textColor: "{colors.ink-soft}"
     typography: "{typography.body}"
     rounded: "{rounded.control}"
     height: "32px"
     padding: "0 8px"
-  environment-navigation-tab-hover:
+  left-panel-row-hover:
     backgroundColor: "{colors.surface-hover}"
     textColor: "{colors.ink}"
-  environment-navigation-tab-current:
+  left-panel-row-current:
     backgroundColor: "{colors.green-weak}"
     textColor: "{colors.primary}"
   canvas-frame:
@@ -161,12 +161,12 @@ DigiRES looks like a desktop window with one work surface in it. The window grou
 
 The system is neutral grey and near-black ink with one green, `#0B6E3B`, the brand colour. Green marks the thing that is selected and the one action that starts work. Controls are small (28px bars, 8px corners) and type is three fixed steps (11, 13 and 16px) set in one sans family. It is dense on purpose: a planner keeps several environments open as tabs and reads a lot at once.
 
-The structure follows the owner's desktop workbench direction: a 36px header carries account and application tabs. Environment navigation is a compact horizontal row below it. The center pane is the work surface; datasets and editor tools open there rather than in left-side drawers. The optional AI agent pane remains on the right. Home has no environment navigation.
+The environment layout remains the desktop workbench pinned in ADR 0015: a 36px account/application-tab header above the environment pane and optional right AI pane. Environment navigation floats inside the canvas as a collapsible left rail; editor tools retain their vertical strip beside it. Resource content such as dataset previews opens in the center. Redesigns of the building inspector do not change this shell.
 
 **Key Characteristics:**
 - Quiet grey ground, one framed canvas, floating panels edged by a hairline. No shadows anywhere.
 - Green is for the selected thing and the primary action. Focus is drawn in ink, so green keeps that meaning.
-- 28px controls and 32px environment navigation with 8px corners; work panes and inspectors use 12px corners, dialogs 16px.
+- 28px controls and 32px navigation rows with 8px corners; work panes and inspectors use 12px corners, dialogs 16px.
 - One family (Be Vietnam Pro). Labels and figures use the same sans; figures keep equal-width digits.
 - Depth is neutral surfaces and hairlines; no shadow. Motion is short and functional, with reduced-motion support.
 
@@ -175,7 +175,7 @@ The structure follows the owner's desktop workbench direction: a 36px header car
 A neutral ramp of whites and cool greys, near-black ink, and one green. Status colours and chart series are separate vocabularies and never stand in for the brand green.
 
 ### Primary
-- **Workbench Green** (#0B6E3B): the primary action, current navigation text/underline, selected controls and active agent button. White text on it is 6.35:1. Hover mixes it 82% with white (#37885E).
+- **Workbench Green** (#0B6E3B): the primary action, current navigation row, selected controls and active agent button. White text on it is 6.35:1. Hover mixes it 82% with white (#37885E).
 - **Signal Green** (#17A957): the lighter accent. Its 10% wash (`green-weak`) is the fill of the selected state and the brand badge; text on that wash is Workbench Green.
 - **Pale Leaf** (#7EE27E): the softest accent; it appears mainly in the dark theme (selected borders, focus ring tint).
 - **Text selection:** selected text is tinted with the medium accent (`--accent-background-medium`) at 32%, in place of the browser default.
@@ -228,9 +228,9 @@ The window is a column: a 36px header on the ground, then a row of two panes. Gu
 
 The header has three parts. At the left, the account avatar (a 28px button, no name). Next to it, the tabs: pinned Home, open environments and open resources. The plus reveals a launcher on hover or keyboard focus; clicking or tapping pins it open. It links to Environments, Datasets, Documents, Forecasting algorithms and Optimization algorithms. Resources open as application tabs, not right-hand panels. Tabs scroll inside their strip. Search, notifications and the AI agent button stay at the right; the agent button hides while the editor's tools strip supplies it. Page changes are announced to screen readers.
 
-The environment pane is the framed canvas: Canvas Grey, one hairline, 12px corners. There is no reserved sidebar width. Environment navigation sits above the pane as a horizontal row; it preserves access to Energy system, Forecasting, Optimization, Logs, Comparison, Monitoring and Docs. Narrow windows scroll the row within its own bounds.
+The environment pane is the framed canvas: Canvas Grey, one hairline, 12px corners. It sets `--side-w`: 0px on Home, 4rem for an environment's icon rail, or 15.5rem from 1024px when expanded. Navigation floats inside the pane; ordinary pages and canvas controls respect that width. Registered length transitions keep the rail and offsets synchronized.
 
-Editor tools form a compact horizontal strip above the canvas. Installed, Communities and Templates open centered dialogs; Components is a nonmodal palette so items can be dragged onto the diagram. Dataset preview opens a centered dialog. Content does not open in a left drawer.
+Editor tools retain their vertical strip beside the navigation rail. Installed, Communities and Templates open centered dialogs; Components is a nonmodal palette beside the strip so items can be dragged onto the diagram. Dataset preview opens a centered dialog. Content does not open in a left drawer.
 
 Home's prompt is a stable, in-flow input above the results. It grows only with typed text, up to a bounded height, rather than overlaying the result. Its footer holds current viewing context, Examples, New chat and Send. Examples populate the field without sending; Enter sends, Shift+Enter adds a line, and IME confirmation does not send. Failed sends retain the draft. The result chart has a stored-day picker and previous/next controls, disabled at the bounds.
 
@@ -240,7 +240,7 @@ A nested page has a breadcrumb with 32px side padding. The environment editor st
 
 Experiment rows identify their building or community target and display the actual run's status and KPIs. Persistent simulation identifiers remain an API detail. Forecast sources select an algorithm and input data, run in place and display the returned line chart. Annual simulation-profile imports still require valid full-year data; shorter forecasts are not silently extended.
 
-The map uses light community and neutral building tints with a stronger selected outline. Add building places a new persisted building at a geographic point. Address search moves the camera to a provider result. Detailed 3DBAG geometry follows the viewport within the Netherlands; elsewhere the base map can show available OpenStreetMap building heights. Coverage is data-dependent, not a promise of detailed worldwide 3D. Right-click and accessible actions offer configuration, experiments, community membership and templates.
+The map uses light community and neutral building tints with a stronger selected outline. Clicking any mapped footprint selects it; right-click offers Add and configure for a new building, or the registered building's existing actions. Creation saves the footprint's location and opens its inspector. Search is a small icon in the unchanged vertical toolbar; its address field opens only on demand. Detailed 3DBAG geometry follows the viewport within the Netherlands; elsewhere available OpenStreetMap footprints and heights remain selectable. Coverage is data-dependent, not a promise of detailed worldwide 3D.
 
 Spacing in use is 4, 8, 10, 16 and 32px; there is no larger scale.
 
@@ -279,15 +279,15 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - **Narrow windows:** the tab strip scrolls without wrapping; the plus remains available by click or tap.
 
 ### Environment navigation
-- A horizontal row below the application header, never a left panel.
-- Links preserve the environment's Energy system, Forecasting, Optimization, Logs, Comparison and Monitoring routes, plus Docs.
-- Current route uses accent text and an underline. Narrow layouts keep accessible names and scroll within the row.
+- Keep the existing floating left rail: icons by default, expandable labels from 1024px, no extra navigation row above the canvas.
+- Links preserve Energy system, Forecasting, Optimization, Logs, Comparison, Monitoring and Docs.
+- Current route uses selected wash and accent text. Home has no environment rail.
 
 ### Vertical tabs
 - A list of choices in a column (Home's environments, the settings sections): rows with 8px corners and soft ink, the Hover Wash gliding between rows on hover, and the selected row in the Selected Wash with Workbench Green text at semibold, no border.
 
 ### Editor tools
-- **Strip:** a horizontal group of 28px controls above the canvas. Every selected tool uses the same accent treatment, including the agent.
+- **Strip:** the existing vertical group of 28px controls beside the environment rail. Every selected tool uses the same accent treatment, including the agent.
 - **Content:** Installed, Communities and Templates use centered dialogs; Components remains a draggable palette. All tools begin closed.
 - The strip is absent while the experiment panel is open or in network view.
 
@@ -324,5 +324,5 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - **Don't** change the fill of a card on hover.
 - **Don't** put a different corner size on a control than 8px, or on a panel than 12px, to suit one screen.
 - **Don't** let the header or its tab strip wrap or overflow the window: tabs scroll inside their strip, and datasets and docs hide at the stated width.
-- **Don't** introduce left-side navigation or content drawers; use the horizontal navigation and center work surface.
+- **Don't** redesign the environment shell while changing the building inspector. Keep content drawers centered without moving the navigation rail or tool strip.
 - **Don't** rely on colour alone for state; badges carry words and rows carry `aria-current`.

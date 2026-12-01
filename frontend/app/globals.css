@@ -217,6 +217,14 @@
   letter-spacing: -0.01em;
 }
 
+/* The room the left panel takes (set on the environment pane). Registered as a length so it can
+   ease: the panel's width and every offset that reads it then move as one. */
+@property --side-w {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--accent-background-medium) 32%, transparent);
 }

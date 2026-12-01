@@ -3,10 +3,11 @@
 import { useEffect } from 'react'
 import { usePathname } from 'next/navigation'
 import { Link, PageScrollArea } from '@/components/ui'
+import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { Breadcrumb } from './breadcrumb'
 import { useTabInView } from './environment-tabs'
-import { EnvironmentNav } from './environment-nav'
+import { SideNav } from './side-nav'
 import { TopBar } from './topbar'
 import { HeaderStateProvider } from './header-state'
 import { AgentProvider, useAgent } from '../agent/agent-provider'
@@ -36,16 +37,18 @@ function AgentPaneMemory() {
 }
 
 /**
- * The frame of every signed-in page: the header with the tabs, in an environment's tab the row of
- * its pages under it, then two panes side by side. The first pane holds the page, edge to edge:
- * there is no left panel. The AI agent pane sits to its right and is gone when closed. In the
- * environment editor the grid fills the whole pane.
+ * The frame of every signed-in page: the header with the tabs, then two panes side by side. The
+ * first pane holds the page; in an environment's tab the left panel floats on it, and Home has
+ * none. The AI agent pane sits to its right and is gone when closed. In the environment editor the
+ * grid fills the whole pane.
  */
 export function DashboardShell({ children, userName, userEmail }: DashboardShellProps) {
   const pathname = usePathname() ?? ''
-  const { resourceId } = useTabInView(pathname)
+  const navCollapsed = useEnvironmentTabsStore((state) => state.navCollapsed)
+  const { environmentId, resourceId } = useTabInView(pathname)
+  const inEnvironment = environmentId !== null
   const ownCanvas = /^\/environments\/\d+$/.test(pathname)
-  // Inside an environment the page row already names the page, and a resource's tab names its own.
+  // Inside an environment the left panel already names the page, and a resource's tab names its own.
   const nested = pathname.split('/').filter(Boolean).length > 1 && !pathname.startsWith('/environments/') && resourceId === null
 
   return (
@@ -62,19 +65,25 @@ export function DashboardShell({ children, userName, userEmail }: DashboardShell
           </Link>
 
           <TopBar userName={userName} userEmail={userEmail} />
-          <EnvironmentNav />
 
           <div className="flex min-h-0 flex-1 gap-1.5 px-2.5 pb-2.5">
+            {/* `--side-w` is the room the left panel takes: pages start after it, the editor's grid runs behind it.
+                It is a registered length (globals.css), so the panel and everything beside it ease as one. */}
             <div
               data-testid="environment-pane"
-              className="relative isolate min-w-0 flex-1 overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-canvas)"
+              className={cn(
+                'relative isolate min-w-0 flex-1 overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-canvas) transition-[--side-w] duration-200 ease-(--ease-out-soft) motion-reduce:transition-none',
+                inEnvironment ? '[--side-w:4rem]' : '[--side-w:0px]',
+                inEnvironment && !navCollapsed && 'lg:[--side-w:15.5rem]',
+              )}
             >
+              <SideNav />
               <main
                 id="main-content"
                 tabIndex={-1}
                 aria-label="Dashboard content"
                 data-testid="dashboard-content-frame"
-                className="flex size-full min-h-0 flex-col overflow-hidden focus:outline-none"
+                className={cn('flex size-full min-h-0 flex-col overflow-hidden focus:outline-none', !ownCanvas && 'pl-(--side-w)')}
               >
                 {/* A page with its own back link already names its parent; the trail would say it twice. */}
                 {!ownCanvas && nested && (

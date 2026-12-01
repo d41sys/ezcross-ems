@@ -130,11 +130,11 @@ The current product UI is a dense planning tool, not a marketing surface. Future
 
 ### Layout Shell
 
-- Desktop chrome: a 36px account/application-tab header, then horizontal environment navigation (`environment-nav.tsx`) above the center work surface. There is no left panel or reserved sidebar width. Resource tabs open datasets, documents and algorithm catalogs. The optional AI pane remains on the right. Home has a stable, bounded prompt input above its recent-environment list and results; it does not overlay the chart.
+- Desktop chrome stays unchanged: a 36px account/application-tab header above the framed work surface, with a floating collapsible navigation rail (`side-nav.tsx`) inside an environment and the optional AI pane on the right. Home has no environment rail. Resource tabs open datasets, documents and algorithm catalogs in the center. Home's bounded prompt input does not overlay its chart.
 - Main dashboard pages should fill the available height: root page container `flex h-full flex-col`, KPI rows `shrink-0`, primary content `min-h-0 flex-1`, inner lists `overflow-y-auto`.
 - Dashboard cards use `rounded-lg`, `border-(--border-subtle)`, `bg-(--surface-light-gray)`, and restrained `shadow-sm` or no elevation. Avoid large floating section cards inside other cards.
 - Shared `TableBody` uses `bg-(--surface-light-gray)` for dense data rows; action buttons stay on the ghost variant so the tokenized `--interactive-ghost-hover` state remains visible without changing layout.
-- Editor controls float above the canvas: status, New experiment, More and Publish at `top-3.5`; a horizontal `EditorDock` in the center; address search below at `top-14`. Installed, Communities and Templates open centered dialogs. Components stays a draggable palette. Dataset preview uses a centered dialog. The building inspector orders editable identity, asset configuration/data sources and results, with no building-switch dropdown.
+- Editor controls keep their existing placement: status, New experiment, More and Publish at `top-3.5`; a vertical `EditorDock` beside the environment rail at `top-14`; canvas controls respect `--side-w`. Installed, Communities and Templates open centered dialogs, and Components remains a draggable palette beside the strip. Dataset preview uses a centered dialog. Only the building inspector layout is redesigned: editable identity, asset configuration/data sources, then results, with no building-switch dropdown.
 
 ### Typography
 

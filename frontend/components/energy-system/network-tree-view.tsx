@@ -330,8 +330,8 @@ export function NetworkTreeView({
         </div>
       </div>
 
-      {/* Voltage and community filters stay below the action row on the center work surface. */}
-      <div className="absolute top-14 left-2.5 z-10 flex gap-2">
+      {/* Filters stay under the action row and beside the environment navigation. */}
+      <div className="absolute top-14 left-[calc(var(--side-w,0px)+0.625rem)] z-10 flex gap-2">
         <Select value={filterVoltage} onValueChange={setFilterVoltage}>
           <SelectTrigger aria-label="Filter by voltage" className="w-[120px]">
             <SelectValue placeholder="Voltage" />

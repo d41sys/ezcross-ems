@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { EditorDock } from '@/components/energy-system/editor-dock'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 
-function dock(props: { components?: boolean; installed?: React.ReactNode; closeSignal?: number }) {
+function dock(props: { components?: boolean; installed?: React.ReactNode; closeSignal?: number; searchOpen?: boolean; onSearch?: () => void }) {
   return (
     <EditorDock
       lecs={[]}
@@ -126,5 +126,15 @@ describe('EditorDock', () => {
     expect(agent).toHaveAttribute('aria-pressed', 'true')
     expect(agent.className).toBe(components.className)
     act(() => useEnvironmentTabsStore.setState({ agentOpen: false }))
+  })
+
+  it('offers map search in the existing toolbar without opening a tool dialog', async () => {
+    const onSearch = vi.fn()
+    render(dock({ onSearch, searchOpen: true }))
+    const search = within(screen.getByRole('toolbar', { name: 'Editor tools' })).getByRole('button', { name: 'Search map' })
+    expect(search).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(search)
+    expect(onSearch).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

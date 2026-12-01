@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { BookTemplate, LayoutList, Pencil, Plus, Sparkles, Trash2, Users, Zap } from 'lucide-react'
+import { BookTemplate, LayoutList, Pencil, Plus, Search, Sparkles, Trash2, Users, Zap } from 'lucide-react'
 import {
   Button,
   Dialog,
@@ -43,6 +43,9 @@ interface EditorDockProps {
   components?: boolean
   /** What is installed on the site: the first tool, opened from its button. Without it the tool is not offered. */
   installed?: ReactNode
+  /** Map search uses the existing tool styling and placement. */
+  searchOpen?: boolean
+  onSearch?: () => void
 }
 
 const TABS: Array<{ id: DockTab & string; icon: typeof Users; label: string }> = [
@@ -92,10 +95,10 @@ function ToolDialog({
 }
 
 /**
- * The editor's tools, a horizontal strip centred at the top of the canvas: Installed, Communities
- * and Templates open as a dialog in the middle of the page; Components hangs under the strip
- * because its items are dragged onto the canvas. The AI agent button is the strip's last item;
- * while the strip is on the page the header hides its own (it looks for `data-slot="editor-tools"`).
+ * The editor's tools stay in their vertical strip beside the environment navigation. Installed,
+ * Communities and Templates open centered dialogs; Components is a nonmodal draggable palette.
+ * The AI agent button is the strip's last item; while it is on the page the header hides its own
+ * (it looks for `data-slot="editor-tools"`).
  */
 export function EditorDock({
   lecs,
@@ -114,6 +117,8 @@ export function EditorDock({
   onOpen,
   components = false,
   installed,
+  searchOpen = false,
+  onSearch,
 }: EditorDockProps) {
   const [activeTab, setActiveTab] = useState<DockTab>(null)
   const agentOpen = useEnvironmentTabsStore((state) => state.agentOpen)
@@ -132,15 +137,28 @@ export function EditorDock({
   }
 
   return (
-    <div className="pointer-events-none absolute top-3.5 left-1/2 z-30 flex -translate-x-1/2 flex-col items-center">
+    <div className="pointer-events-none absolute top-14 right-2.5 bottom-14 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-start gap-2">
       <div
         role="toolbar"
         data-slot="editor-tools"
         aria-label="Editor tools"
-        aria-orientation="horizontal"
-        className="pointer-events-auto relative isolate flex shrink-0 items-center gap-0.5 rounded-md bg-(--surface-bg) p-0.5 shadow-float"
+        aria-orientation="vertical"
+        className="pointer-events-auto relative isolate flex shrink-0 flex-col gap-0.5 rounded-md bg-(--surface-bg) p-0.5 shadow-float"
       >
         <SlidingHighlight items="[data-slot=button]:not([aria-pressed=true])" className="rounded-[6px] bg-(--surface-subtle)" />
+        {onSearch && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Search map"
+            aria-pressed={searchOpen}
+            title="Search map"
+            onClick={() => { setActiveTab(null); onSearch() }}
+            className={cn(TOOL, searchOpen ? TOOL_ACTIVE : TOOL_IDLE)}
+          >
+            <Search size={15} aria-hidden="true" />
+          </Button>
+        )}
         {tabs.map(({ id, icon: Icon, label }) => {
           const active = shownTab === id
           return (
@@ -162,7 +180,7 @@ export function EditorDock({
             </Button>
           )
         })}
-        {tabs.length > 0 && <span aria-hidden="true" className="mx-1.5 h-4 border-l border-(--border-default)" />}
+        {tabs.length > 0 && <span aria-hidden="true" className="mx-1.5 my-0.5 border-t border-(--border-default)" />}
         <Button
           variant="ghost"
           size="icon"
@@ -176,9 +194,9 @@ export function EditorDock({
         </Button>
       </div>
 
-      {/* Not modal: the drag starts here and ends on the canvas. It hangs under the strip, its list scrolling inside. */}
+      {/* Not modal: the drag starts here and ends on the canvas. The palette sits beside the strip. */}
       {shownTab === 'components' && (
-        <div className="pointer-events-auto mt-2 flex max-h-[min(32rem,60vh)] w-64 min-w-0 flex-col overflow-hidden rounded-lg bg-(--surface-bg) shadow-float animate-in fade-in-0 duration-150 motion-reduce:animate-none">
+        <div className="pointer-events-auto flex max-h-full w-64 min-w-0 flex-col overflow-hidden rounded-lg bg-(--surface-bg) shadow-float animate-in fade-in-0 duration-150 motion-reduce:animate-none">
           <div className={PANEL_HEADING}>
             <LayoutList size={14} className="text-(--text-soft)" aria-hidden="true" />
             <Text as="span" size="sm" className="font-semibold">

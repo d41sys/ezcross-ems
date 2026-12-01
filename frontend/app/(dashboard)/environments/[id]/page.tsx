@@ -116,6 +116,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null)
   const [simulationPanelHeight, setSimulationPanelHeight] = useState(0)
   const [panelCloseSignal, setPanelCloseSignal] = useState(0)
+  const [mapSearchOpen, setMapSearchOpen] = useState(false)
 
   const requestEditorAction = useCallback((action: () => void) => {
     if (buildingEditorDirty) setPendingEditorAction(() => action)
@@ -125,6 +126,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
   const closeAllPanels = useCallback(() => {
     setPanelCloseSignal((p) => p + 1)
+    setMapSearchOpen(false)
     closeAll()
   }, [closeAll])
 
@@ -533,7 +535,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-        {/* The canvas fills the center work surface; tools and content open above it. */}
+        {/* The canvas fills the environment pane; floating controls respect the navigation rail. */}
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {metadataPicker.input}
         <EnvironmentEditorToolbar
@@ -605,6 +607,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   onNodeSelect={handleNodeSelect}
                   onNodeContextMenu={handleNodeContextMenu}
                   onPlaceBuilding={grid.handlePlaceBuilding}
+                  searchOpen={mapSearchOpen}
+                  onSearchClose={() => setMapSearchOpen(false)}
                   onCreateBuilding={async (location) => {
                     if (buildingEditorDirty) throw new Error('Save or discard the current building edits before adding another building.')
                     await grid.handleCreateBuildingOnMap(location)
@@ -618,7 +622,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                     size="compact"
                     icon={<Building2 aria-hidden="true" />}
                     title="No buildings yet"
-                    description="Open Components to drag in a building, or right-click the canvas to add one. You can also place buildings directly in Map view."
+                    description="Open Components to drag in a building, or right-click the diagram to add one. In Map view, right-click a mapped building and choose Add and configure."
                     className="pointer-events-auto rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-8 py-6"
                   />
                 </div>
@@ -707,7 +711,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
               )}
 
               {inspectedBuilding && !showSimulationPanel && (
-                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-20 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-1.25rem)]">
+                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-20 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
                   <BuildingDetailDialog
                     key={inspectedBuilding.id}
                     embedded
@@ -735,7 +739,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 {showSimulationPanel && (
                   <motion.div
                     key="simulation-panel"
-                    className="pointer-events-none absolute right-3 bottom-3 left-3 z-50"
+                    className="pointer-events-none absolute right-3 bottom-3 left-[calc(var(--side-w,0px)+0.75rem)] z-50"
                     initial={{ opacity: 0, y: 24 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 24 }}
@@ -767,7 +771,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             </>
           )}
 
-          <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-30 flex items-end gap-3" style={floatingToolbarStyle}>
+          <div className="pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-end gap-3" style={floatingToolbarStyle}>
             <CanvasViewToggle view={view} onViewChange={handleViewChange} className="pointer-events-auto" />
             {!showNetworkView && !showSimulationPanel && (
               <SuggestionPanel
@@ -795,6 +799,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             onCreateLec={() => setShowCreateLecDialog(true)}
             closeSignal={panelCloseSignal}
             onOpen={() => handleNodeSelect('')}
+            searchOpen={view === 'map' && mapSearchOpen}
+            onSearch={view === 'map' ? () => setMapSearchOpen((open) => !open) : undefined}
             components={view === 'diagram'}
             installed={<SiteSummary buildings={buildings} assets={assets} lecs={lecs} />}
           />

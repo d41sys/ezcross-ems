@@ -9,7 +9,7 @@ import { useCommandPalette } from '@/components/command-palette'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { EnvironmentTabs, useTabInView } from './environment-tabs'
-import { environmentNav, HOME_NAV, isCurrent } from './environment-nav'
+import { environmentNav, HOME_NAV, isCurrent } from './side-nav'
 import { resourceEntry } from './resource-tabs'
 import { UserMenu } from './user-menu'
 

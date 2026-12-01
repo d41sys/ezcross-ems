@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Building } from '@/lib/api'
-import { clampArea, covers, mergeShapes, overlapsNetherlands, placeBuildings, shapesFrom, type BuildingShape, type LonLat } from '@/lib/building-shapes'
+import { clampArea, containsPoint, covers, mergeShapes, osmShapeFrom, overlapsNetherlands, pickBuildingPart, placeBuildings, shapesFrom, type BuildingShape, type LonLat } from '@/lib/building-shapes'
 
 const building = (id: number, at: LonLat | null, overrides: Partial<Building> = {}): Building => ({
   id,
@@ -111,5 +111,50 @@ describe('mergeShapes', () => {
 
     expect(all.map((s) => s.id)).toEqual(['c', 'a', 'd'])
     expect(all[1]).toBe(first)
+  })
+})
+
+describe('OpenStreetMap building selection', () => {
+  const shape = square('paris', [2.2945, 48.8584])
+
+  it('uses the clicked worldwide footprint and mapped roof height for creation', () => {
+    const picked = osmShapeFrom({ id: 42, geometry: { type: 'Polygon', coordinates: shape.parts[0].polygon }, properties: { render_height: 18 } })!
+    expect(picked.id).toBe('osm-42')
+    expect(picked.parts[0].height).toBe(18)
+    expect(containsPoint(picked, picked.centre)).toBe(true)
+    expect(placeBuildings([building(3, picked.centre)], [picked])[0]).toMatchObject({ boxed: false, shape: picked })
+  })
+
+  it('keeps multipart buildings together and does not treat courtyards as existing buildings', () => {
+    const hole = square('courtyard', shape.centre).parts[0].polygon[0].map(([x, y]): LonLat => [shape.centre[0] + (x - shape.centre[0]) / 2, shape.centre[1] + (y - shape.centre[1]) / 2])
+    const picked = osmShapeFrom({ geometry: { type: 'MultiPolygon', coordinates: [[shape.parts[0].polygon[0], hole], square('annex', [2.295, 48.8584]).parts[0].polygon] } })!
+    expect(picked.parts).toHaveLength(2)
+    expect(containsPoint(picked, shape.centre)).toBe(false)
+    expect(containsPoint(picked, [2.295, 48.8584])).toBe(true)
+  })
+
+  it.each([null, [], [[[0, 0], [1, 0], [NaN, 1], [0, 0]]]])('rejects malformed or non-finite footprints: %j', (coordinates) => {
+    expect(osmShapeFrom({ geometry: { type: 'Polygon', coordinates } })).toBeNull()
+  })
+})
+
+describe('pickBuildingPart', () => {
+  const west = square('west', [2.294, 48.8584])
+  const east = square('east', [2.295, 48.8584])
+  const merged: BuildingShape = { id: 'merged-tile-feature', centre: west.centre, parts: [...west.parts, ...east.parts] }
+
+  it('selects only the clicked roof, not all buildings merged into a tile feature', () => {
+    const picked = pickBuildingPart(merged, west.centre, east.centre)!
+    expect(picked.parts).toEqual(east.parts)
+    expect(picked.centre[0]).toBeGreaterThan(2.2945)
+  })
+
+  it('selects the nearest wall when the pointer ray crosses several buildings', () => {
+    const picked = pickBuildingPart(merged, [2.293, 48.8584], [2.296, 48.8584])!
+    expect(picked.parts).toEqual(east.parts)
+  })
+
+  it('does not add an unrelated part when the pointer ray misses every footprint', () => {
+    expect(pickBuildingPart(merged, [2.293, 48.86], [2.296, 48.86])).toBeNull()
   })
 })

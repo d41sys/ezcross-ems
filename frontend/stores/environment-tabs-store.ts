@@ -34,6 +34,8 @@ interface EnvironmentTabsStore {
   active: number | null
   /** The last page opened under Home; the Home tab returns to it. */
   homePath: string
+  /** The left panel shows icons only. */
+  navCollapsed: boolean
   /** The AI agent pane is open beside the environment pane. */
   agentOpen: boolean
   /** The signed-in user id the tabs belong to. */
@@ -48,6 +50,7 @@ interface EnvironmentTabsStore {
   closeResource: (id: ResourceId) => void
   /** Name the tabs from the environment list and drop tabs whose environment is gone. */
   reconcile: (environments: Array<{ id: number; name: string }>) => void
+  toggleNav: () => void
   setAgentOpen: (open: boolean) => void
 }
 
@@ -80,6 +83,7 @@ export const useEnvironmentTabsStore = create<EnvironmentTabsStore>()(
       resources: [],
       active: null,
       homePath: '/dashboard',
+      navCollapsed: true,
       agentOpen: false,
       claim: (owner) =>
         set((state) => (state.owner === owner ? state : { owner, tabs: [], resources: [], active: null, homePath: '/dashboard' })),
@@ -112,6 +116,7 @@ export const useEnvironmentTabsStore = create<EnvironmentTabsStore>()(
           const names = new Map(environments.map((environment) => [environment.id, environment.name]))
           return { tabs: state.tabs.filter((tab) => names.has(tab.id)).map((tab) => ({ ...tab, name: names.get(tab.id) })) }
         }),
+      toggleNav: () => set((state) => ({ navCollapsed: !state.navCollapsed })),
       setAgentOpen: (agentOpen) => set({ agentOpen }),
     }),
     // Read from storage after the first render (see EnvironmentTabs), so server and client HTML match.

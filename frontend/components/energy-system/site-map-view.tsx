@@ -1,17 +1,17 @@
 'use client'
 
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
-import maplibregl, { type Map as BaseMap } from 'maplibre-gl'
-import type { PickingInfo } from '@deck.gl/core'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import maplibregl, { type Map as BaseMap, type MapMouseEvent } from 'maplibre-gl'
 import { PolygonLayer } from '@deck.gl/layers'
 import { MapLibreOverlay } from '@deck.gl/maplibre'
-import { Building2, EllipsisVertical, MapPin, Maximize, Minus, Plus, Search } from 'lucide-react'
-import { Button, Input } from '@/components/ui'
+import { EllipsisVertical, MapPin, Maximize, Minus, Plus, Search } from 'lucide-react'
+import { Button, DropdownMenuItem, Input } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { BASE_MAP_STYLES, BAG3D_MIN_ZOOM, BAG3D_RADIUS_M, fetchBuildingShapes, searchPlaces, type Asset, type Building, type LEC, type Place } from '@/lib/api'
-import { clampArea, covers, mergeShapes, overlapsNetherlands, placeBuildings, pointOf, type Area, type BuildingShape, type LonLat, type PlacedBuilding } from '@/lib/building-shapes'
+import { clampArea, containsPoint, covers, mergeShapes, osmShapeFrom, overlapsNetherlands, pickBuildingPart, placeBuildings, pointOf, type Area, type BuildingShape, type LonLat, type PlacedBuilding } from '@/lib/building-shapes'
 import { LEC_HIGHLIGHT_COLORS } from './flow-constants'
+import { FloatingMenu } from './floating-menu'
 
 export interface SiteMapViewProps {
   buildings: Building[]
@@ -23,10 +23,13 @@ export interface SiteMapViewProps {
   onNodeSelect: (nodeId: string) => void
   /** Saves the point of the registered building the user picked for one of the site's buildings. */
   onPlaceBuilding: (buildingId: number, latitude: number, longitude: number) => void
-  /** The user picked a spot for a new building on the map (a building outline's centre, or the clicked point). Resolves once it is saved; a rejection is shown on the map. */
+  /** Adds the mapped footprint to this environment and opens its configuration. */
   onCreateBuilding?: (location: { latitude: number; longitude: number }) => Promise<void>
   /** A right-click on a building, or the keyboard alternative: the node id (`building-<id>`) and where to anchor its menu, in viewport (client) coordinates. */
   onNodeContextMenu?: (nodeId: string, position: { x: number; y: number }) => void
+  /** The existing editor toolbar owns the compact search toggle. */
+  searchOpen?: boolean
+  onSearchClose?: () => void
   className?: string
 }
 
@@ -123,7 +126,7 @@ function readPalette(host: HTMLElement) {
 }
 
 /** The site where it stands: a tilted street map with the site's buildings raised and coloured by community. */
-export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, onNodeSelect, onPlaceBuilding, onNodeContextMenu, onCreateBuilding, className }: SiteMapViewProps) {
+export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, onNodeSelect, onPlaceBuilding, onNodeContextMenu, onCreateBuilding, searchOpen = false, onSearchClose, className }: SiteMapViewProps) {
   const host = useRef<HTMLDivElement>(null)
   const fitted = useRef('')
   const dark = useSyncExternalStore(watchTheme, isDark, () => false)
@@ -138,10 +141,23 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
   const [coverage, setCoverage] = useState<Coverage>({ kind: 'idle' })
   const [loading, setLoading] = useState(false)
   const [placingId, setPlacingId] = useState<number | null>(null)
-  const [adding, setAdding] = useState<'picking' | 'saving' | null>(null)
+  const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<string | null>(null)
   const [text, setText] = useState('')
   const [search, setSearch] = useState<SearchState | null>(null)
+  const [candidate, setCandidate] = useState<BuildingShape | null>(null)
+  const [candidateMenu, setCandidateMenu] = useState<{ x: number; y: number } | null>(null)
+  const candidateParts = useMemo(() => candidate?.parts.map((part): CityPart => ({ ...part, shape: candidate })) ?? [], [candidate])
+  const placed = useMemo(() => placeBuildings(buildings, shapes), [buildings, shapes])
+  const cityParts = useMemo(() => {
+    const ours = new Set(placed.map((p) => p.shape))
+    return shapes.filter((shape) => !ours.has(shape)).flatMap((shape) => shape.parts.map((part): CityPart => ({ ...part, shape })))
+  }, [placed, shapes])
+  const siteParts = useMemo(() => placed.flatMap((p) => p.shape.parts.map((part): SitePart => ({ ...part, placed: p }))), [placed])
+  const unplaced = buildings.filter((b) => !pointOf(b))
+  const selectedId = selectedNodeId?.startsWith('building-') ? Number(selectedNodeId.slice('building-'.length)) : null
+  const selected = buildings.find((b) => b.id === selectedId)
+  const placing = buildings.find((b) => b.id === placingId)
 
   const points = useMemo(() => buildings.map(pointOf).filter((p): p is LonLat => p !== null), [buildings])
   const home = points[0] ?? pointOf(centre)
@@ -212,7 +228,8 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
     if (!container) return
     const map = new maplibregl.Map({ container, style: isDark() ? BASE_MAP_STYLES.dark : BASE_MAP_STYLES.light, center: start, zoom: 16.5, ...CAMERA, attributionControl: false })
     map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '<a href="https://3dbag.nl" target="_blank" rel="noreferrer">3DBAG</a>' }), 'bottom-right')
-    const overlay = new MapLibreOverlay({ interleaved: true, layers: [] })
+    // Keep deck's picking buffer separate from the base map's 3D depth/color state.
+    const overlay = new MapLibreOverlay({ layers: [] })
     map.addControl(overlay)
     // Anywhere on earth the base map's own buildings are raised to their mapped height; the flat outlines would show through
     // the extrusions and the shapes drawn here. A theme change replaces the style, and this puts the extrusions back.
@@ -259,6 +276,40 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
 
   useEffect(() => () => searching.current?.abort(), [])
 
+  const osmAt = useCallback((x: number, y: number) => {
+    if (!view?.map.getLayer(OSM_BUILDINGS)) return null
+    const feature = view.map.queryRenderedFeatures([x, y], { layers: [OSM_BUILDINGS] })[0]
+    if (!feature) return null
+    const shape = osmShapeFrom(feature)
+    if (!shape || shape.parts.length === 1) return shape
+    const { map } = view
+    const ground = map.unproject([x, y])
+    const camera = map.unproject(map.transform.getCameraPoint())
+    const from = maplibregl.MercatorCoordinate.fromLngLat(ground)
+    const cameraPoint = maplibregl.MercatorCoordinate.fromLngLat(camera)
+    const cameraHeight = map.transform.cameraToCenterDistance * Math.cos(map.transform.pitchInRadians) / map.transform.worldSize
+    const height = maplibregl.MercatorCoordinate.fromLngLat(ground, shape.parts[0].height).z
+    const t = Math.min(height / cameraHeight, 1)
+    const roof = new maplibregl.MercatorCoordinate(from.x + (cameraPoint.x - from.x) * t, from.y + (cameraPoint.y - from.y) * t).toLngLat()
+    return pickBuildingPart(shape, [ground.lng, ground.lat], [roof.lng, roof.lat])
+  }, [view])
+
+  const createCandidate = async () => {
+    if (!candidate || !onCreateBuilding || adding) return
+    setAdding(true)
+    setCandidateMenu(null)
+    setAddError(null)
+    try {
+      await onCreateBuilding({ latitude: candidate.centre[1], longitude: candidate.centre[0] })
+      setShapes(mergeShapes(known.current, [candidate], MAX_KNOWN_SHAPES))
+      setCandidate(null)
+    } catch (error) {
+      setAddError(error instanceof Error ? error.message : 'Something went wrong.')
+    } finally {
+      setAdding(false)
+    }
+  }
+
   // a press on the map puts the search results away
   useEffect(() => {
     const el = host.current
@@ -266,81 +317,93 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
     const close = () => {
       searching.current?.abort()
       setSearch(null)
+      onSearchClose?.()
+      setCandidateMenu(null)
     }
     el.addEventListener('pointerdown', close)
     return () => el.removeEventListener('pointerdown', close)
-  }, [view])
+  }, [view, onSearchClose])
 
-  // Escape leaves placing wherever the focus is: the button that started it is gone by then
-  const picking = placingId !== null || adding === 'picking'
+  // Escape cancels a footprint selection or building move without creating anything.
+  const picking = placingId !== null
   useEffect(() => {
-    if (!picking) return
+    if (!picking && !candidate) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPlacingId(null)
-        setAdding(null)
+        setCandidate(null)
+        setCandidateMenu(null)
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [picking])
+  }, [picking, candidate])
 
-  // a right-click on a building asks the page for its menu; the browser's own menu never opens over the map
+  // MapLibre normalizes macOS's mousedown context event to mouseup and suppresses right-drags.
   useEffect(() => {
-    const el = host.current
-    if (!view || !el) return
-    let pressed: { x: number; y: number } | null = null
-    const onDown = (e: PointerEvent) => {
-      if (e.button === 2) pressed = { x: e.clientX, y: e.clientY }
+    if (!view) return
+    const onMenu = (event: MapMouseEvent) => {
+      const e = event.originalEvent
+      const x = event.point.x
+      const y = event.point.y
+      const hit = view.overlay.pickObject({ x, y, radius: 2 })?.object as CityPart | SitePart | undefined
+      if (hit && 'placed' in hit) {
+        setCandidate(null)
+        onNodeContextMenu?.(`building-${hit.placed.building.id}`, { x: e.clientX, y: e.clientY })
+        return
+      }
+      const shape = hit && 'shape' in hit ? hit.shape : osmAt(x, y)
+      if (!shape) return
+      const existing = buildings.find((building) => {
+        const at = pointOf(building)
+        return at && containsPoint(shape, at)
+      })
+      if (existing) {
+        setCandidate(null)
+        onNodeContextMenu?.(`building-${existing.id}`, { x: e.clientX, y: e.clientY })
+      } else if (onCreateBuilding && !adding) {
+        setCandidate(shape)
+        setCandidateMenu({ x: e.clientX, y: e.clientY })
+      }
     }
-    const onMenu = (e: MouseEvent) => {
-      e.preventDefault()
-      const start = pressed
-      pressed = null
-      // a right-drag turns the camera; it is not a request for the menu
-      if (!onNodeContextMenu || (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4)) return
-      const box = el.getBoundingClientRect()
-      const hit = view.overlay.pickObject({ x: e.clientX - box.left, y: e.clientY - box.top, radius: 2 })?.object as CityPart | SitePart | undefined
-      if (hit && 'placed' in hit) onNodeContextMenu(`building-${hit.placed.building.id}`, { x: e.clientX, y: e.clientY })
-    }
-    el.addEventListener('pointerdown', onDown, true)
-    el.addEventListener('contextmenu', onMenu)
-    return () => {
-      el.removeEventListener('pointerdown', onDown, true)
-      el.removeEventListener('contextmenu', onMenu)
-    }
-  }, [view, onNodeContextMenu])
+    view.map.on('contextmenu', onMenu)
+    return () => { view.map.off('contextmenu', onMenu) }
+  }, [view, onNodeContextMenu, onCreateBuilding, buildings, adding, osmAt])
 
-  const placed = useMemo(() => placeBuildings(buildings, shapes), [buildings, shapes])
-  const cityParts = useMemo(() => {
-    const ours = new Set(placed.map((p) => p.shape))
-    return shapes.filter((shape) => !ours.has(shape)).flatMap((shape) => shape.parts.map((part): CityPart => ({ ...part, shape })))
-  }, [placed, shapes])
-  const siteParts = useMemo(() => placed.flatMap((p) => p.shape.parts.map((part): SitePart => ({ ...part, placed: p }))), [placed])
-  const unplaced = buildings.filter((b) => !pointOf(b))
-  const selectedId = selectedNodeId?.startsWith('building-') ? Number(selectedNodeId.slice('building-'.length)) : null
-  const selected = buildings.find((b) => b.id === selectedId)
-  const placing = buildings.find((b) => b.id === placingId)
+  useEffect(() => {
+    if (!view) return
+    const onClick = (event: MapMouseEvent) => {
+      const { x, y } = event.point
+      const hit = view.overlay.pickObject({ x, y, radius: 2 })?.object as CityPart | SitePart | undefined
+      const shape = hit && 'shape' in hit ? hit.shape : hit && 'placed' in hit ? hit.placed.shape : osmAt(x, y)
+      if (placingId !== null) {
+        const at = shape?.centre ?? (detailed ? null : [event.lngLat.lng, event.lngLat.lat] as LonLat)
+        if (!at) return
+        onPlaceBuilding(placingId, at[1], at[0])
+        setPlacingId(null)
+        return
+      }
+      setCandidateMenu(null)
+      if (hit && 'placed' in hit) {
+        setCandidate(null)
+        onNodeSelect(`building-${hit.placed.building.id}`)
+      } else {
+        const existing = shape && buildings.find((building) => {
+          const at = pointOf(building)
+          return at && containsPoint(shape, at)
+        })
+        setCandidate(existing || !onCreateBuilding ? null : shape)
+        onNodeSelect(existing ? `building-${existing.id}` : '')
+      }
+    }
+    view.map.on('click', onClick)
+    return () => { view.map.off('click', onClick) }
+  }, [view, placingId, detailed, onPlaceBuilding, onNodeSelect, onCreateBuilding, osmAt, buildings])
+
 
   useEffect(() => {
     if (!view || !host.current) return
-    const { map } = view
     const palette = readPalette(host.current)
-    const groundAt = (info: PickingInfo): LonLat => {
-      const at = map.unproject([info.x, info.y])
-      return [at.lng, at.lat]
-    }
-    const create = async (at: LonLat) => {
-      setAdding('saving')
-      setAddError(null)
-      try {
-        await onCreateBuilding?.({ latitude: at[1], longitude: at[0] })
-      } catch (error) {
-        setAddError(error instanceof Error ? error.message : 'Something went wrong.')
-      } finally {
-        setAdding(null)
-      }
-    }
     const colourOf = (part: SitePart): Rgb => {
       const { id } = part.placed.building
       if (id === selectedId) return palette.selected
@@ -349,23 +412,6 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
     }
     view.overlay.setProps({
       getCursor: ({ isDragging, isHovering }) => (isDragging ? 'grabbing' : isHovering ? 'pointer' : picking ? 'crosshair' : 'grab'),
-      onClick: (info: PickingInfo<CityPart | SitePart>) => {
-        const hit = info.object
-        if (!picking) {
-          onNodeSelect(hit && 'placed' in hit ? `building-${hit.placed.building.id}` : '')
-          return
-        }
-        const outline = hit && 'shape' in hit ? hit.shape.centre : null
-        if (placingId !== null) {
-          // a registered building is a precise target; the ground is only a target where there are no outlines to pick
-          const at = outline ?? (detailed ? null : groundAt(info))
-          if (!at) return
-          onPlaceBuilding(placingId, at[1], at[0])
-          setPlacingId(null)
-          return
-        }
-        void create(outline ?? groundAt(info))
-      },
       layers: [
         new PolygonLayer<CityPart>({
           id: 'city',
@@ -378,9 +424,21 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
           getFillColor: palette.city,
           getLineColor: palette.cityEdge,
           material: MATT,
-          pickable: picking,
+          pickable: true,
           autoHighlight: picking,
           highlightColor: [...palette.pick, 255],
+        }),
+        new PolygonLayer<CityPart>({
+          id: 'candidate',
+          data: candidateParts,
+          getPolygon: (part) => part.polygon,
+          getElevation: (part) => part.height + 0.05,
+          extruded: true,
+          wireframe: true,
+          getFillColor: palette.pick,
+          getLineColor: palette.outline,
+          material: MATT,
+          pickable: true,
         }),
         new PolygonLayer<SitePart>({
           id: 'site',
@@ -411,7 +469,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
         }),
       ],
     })
-  }, [view, cityParts, siteParts, selectedId, placingId, picking, detailed, lecs, dark, onNodeSelect, onPlaceBuilding, onCreateBuilding])
+  }, [view, cityParts, siteParts, candidateParts, selectedId, picking, detailed, lecs, dark])
 
   const fit = (animate: boolean) => {
     if (!view || placed.length === 0) return
@@ -463,13 +521,9 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
     const frame = place.bounds && view.map.cameraForBounds([[place.bounds[0], place.bounds[1]], [place.bounds[2], place.bounds[3]]], { padding: 60, maxZoom: PLACE_ZOOM })
     view.map.flyTo({ center: frame?.center ?? [place.longitude, place.latitude], zoom: frame?.zoom ?? PLACE_ZOOM, ...CAMERA })
     setSearch(null)
+    onSearchClose?.()
   }
 
-  const startAdding = () => {
-    setPlacingId(null)
-    setAddError(null)
-    setAdding('picking')
-  }
 
   const note = coverageNote(coverage, loading)
   const matches = search ? [...search.saved, ...search.found] : []
@@ -492,23 +546,24 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
       {/* MapLibre makes its container position: relative, so the size cannot come from inset-0 */}
       <div ref={host} className="size-full" />
 
-      {/* the second row of the canvas, below the editor's tool strip */}
-      <div
-        className="absolute left-1/2 top-14 z-20 flex w-[min(36rem,calc(100%-1.5rem))] -translate-x-1/2 flex-col gap-1.5"
+      {/* Address search is revealed by the existing toolbar's search icon, not a persistent bar. */}
+      {searchOpen && <div
+        className="absolute top-14 left-[calc(var(--side-w,0px)+3.125rem)] z-30 flex w-[min(22rem,calc(100%-var(--side-w,0px)-4rem))] flex-col gap-1.5"
         onKeyDown={(e) => {
-          if (e.key !== 'Escape' || !search) return
+          if (e.key !== 'Escape') return
           searching.current?.abort()
           setSearch(null)
+          onSearchClose?.()
           e.stopPropagation()
         }}
       >
-        <div className="flex items-center gap-1.5">
           <form role="search" className={cn(BAR, 'flex min-w-0 flex-1 items-center gap-1 p-0.5 shadow-sm')} onSubmit={runSearch}>
             <Input
               type="search"
+              autoFocus
               inputSize="sm"
               aria-label="Search for an address or place"
-              placeholder="Search an address or place, e.g. Innova Building Eindhoven"
+              placeholder="Building name or full address"
               value={text}
               onChange={(e) => setText(e.target.value)}
               className="min-w-0 flex-1 border-0 bg-transparent focus-visible:ring-0"
@@ -517,20 +572,6 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
               <Search aria-hidden="true" className="size-4" />
             </Button>
           </form>
-          {onCreateBuilding && (
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn('shrink-0 bg-[var(--surface-bg)] shadow-sm', adding === 'picking' && 'border-[var(--interactive-primary-bg)]')}
-              aria-pressed={adding === 'picking'}
-              disabled={!view || adding === 'saving'}
-              onClick={() => (adding === 'picking' ? setAdding(null) : startAdding())}
-            >
-              <Building2 aria-hidden="true" className="size-3.5" />
-              Add building
-            </Button>
-          )}
-        </div>
         {search && (
           <div role="region" aria-label="Search results" aria-live="polite" className={cn(BAR, 'max-h-72 overflow-y-auto p-1 text-xs shadow-sm')}>
             {matches.map((place) => (
@@ -552,7 +593,16 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
             {search.status === 'done' && search.found.length > 0 && <p className="px-2 pb-0.5 pt-1 text-[var(--text-muted)]">Places from OpenStreetMap Nominatim</p>}
           </div>
         )}
-      </div>
+      </div>}
+
+      {candidate && candidateMenu && onCreateBuilding && (
+        <FloatingMenu x={candidateMenu.x} y={candidateMenu.y} title="Map building" onClose={() => setCandidateMenu(null)}>
+          <DropdownMenuItem disabled={adding} onClick={() => void createCandidate()}>
+            <Plus aria-hidden="true" />
+            Add and configure
+          </DropdownMenuItem>
+        </FloatingMenu>
+      )}
 
       {placed.map((p) => {
         const spot = spotOf(p)
@@ -601,17 +651,18 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
             </Button>
           </div>
         )}
-        {adding === 'picking' ? (
-          <div role="status" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            <span className="px-2">Click where the new building stands: a building outline, or any spot on the map.</span>
-            <Button variant="ghost" size="sm" onClick={() => setAdding(null)}>
-              Cancel
+        {adding ? (
+          <p role="status" className={cn(BAR, 'px-2.5 py-1')}>Adding the building…</p>
+        ) : candidate ? (
+          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+            <span className="px-2">Selected map building</span>
+            <Button variant="ghost" size="icon" aria-label="Selected map building actions" aria-haspopup="menu" onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect()
+              setCandidateMenu({ x: box.left, y: box.top })
+            }}>
+              <EllipsisVertical aria-hidden="true" className="size-4" />
             </Button>
           </div>
-        ) : adding === 'saving' ? (
-          <p role="status" className={cn(BAR, 'px-2.5 py-1')}>
-            Adding the building…
-          </p>
         ) : placing ? (
           <div role="status" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
             <span className="px-2">{detailed ? `Click the building on the map that is ${placing.name}.` : `Click the spot on the map where ${placing.name} stands.`}</span>
@@ -627,7 +678,6 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
               size="sm"
               disabled={!view}
               onClick={() => {
-                setAdding(null)
                 setPlacingId(selected.id)
               }}
             >
@@ -660,7 +710,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
             {unplaced.length > UNPLACED_SHOWN && <span className="px-2 text-[var(--text-muted)]">and {unplaced.length - UNPLACED_SHOWN} more</span>}
           </div>
         ) : !home ? (
-          <p className={cn(BAR, 'px-2.5 py-1')}>This site has no saved location yet. Search for an address or place{onCreateBuilding ? ', then use Add building' : ''}.</p>
+          <p className={cn(BAR, 'px-2.5 py-1')}>Use Search in the toolbar to find an address, then right-click a mapped building to add and configure it.</p>
         ) : null}
       </div>
 
