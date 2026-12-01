@@ -105,7 +105,7 @@ function BrandSection() {
         <Card>
           <CardHeader>
             <Text variant="eyebrow" tone="muted">Lockup sizes</Text>
-            <CardDescription>sm 20 · md 24 · lg 32 (auth, marketing) · xl 44; wordmark 18.</CardDescription>
+            <CardDescription>sm 20 · md 24 · lg 32 (auth) · xl 44; wordmark 18.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col items-start gap-4">
             <DigiresLogo size="sm" />
