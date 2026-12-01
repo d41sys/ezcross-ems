@@ -151,6 +151,7 @@ const TOPOLOGY = {
 }
 
 const TOOLBAR_HANDLERS = {
+  onCreateTemplate: fn(),
   onRunPanelToggle: fn(),
   onCompareRunsOpen: fn(),
   onStatusToggle: fn(),

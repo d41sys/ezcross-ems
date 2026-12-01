@@ -49,4 +49,10 @@ describe('SideNav', () => {
 
     expect(screen.queryByTestId('side-nav')).not.toBeInTheDocument()
   })
+
+  it('opens the documents tab from the bottom of the panel', () => {
+    renderNav('/environments/12')
+
+    expect(screen.getByRole('link', { name: 'Open docs' })).toHaveAttribute('href', '/dashboard/library/documents')
+  })
 })

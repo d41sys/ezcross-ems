@@ -32,7 +32,9 @@ from ezcross_engine.data import EnergyProfile
 from ezcross_engine.devices import Battery
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.enums import SimulationStatus
+from app.models.enums import ProfileKind, SimulationStatus
+from app.repositories import building as building_repo
+from app.repositories import building_timeseries as timeseries_repo
 from app.repositories import environment_run as run_repo
 from app.services.calculations.troef_building_kpis import KpiResult, compute_kpis
 from app.services.calculations.troef_building_solver import SolverParams, solve_year
@@ -148,13 +150,115 @@ async def run_environment_run(
 # ---------------------------------------------------------------------------
 
 
+def _run_scope(metadata: dict[str, Any]) -> tuple[str, int] | None:
+    """Explicit (kind, id) target of a run; None for legacy unscoped runs."""
+    scope = metadata.get("scope")
+    if scope is None:
+        return None
+    if not isinstance(scope, dict):
+        raise ValueError("Run scope must be an object")
+    kind = scope.get("kind")
+    target_id = scope.get("id")
+    if (
+        kind not in ("building", "community")
+        or not isinstance(target_id, int)
+        or isinstance(target_id, bool)
+    ):
+        raise ValueError("Run scope must be a building or community with an integer id")
+    return kind, target_id
+
+
+def _check_row_scope(
+    row: dict[str, Any], kind: str, target_id: int, row_id: str, *, require: bool
+) -> None:
+    """A row stamped for another target must not run under this one."""
+    row_kind = row.get("scopeKind")
+    raw_id = row.get("scopeId")
+    if row_kind is None and raw_id is None:
+        if require:
+            raise ValueError(
+                f"Simulation row {row_id!r} has no target; expected {kind} {target_id}"
+            )
+        return
+    row_target: int | None
+    try:
+        row_target = int(raw_id)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        row_target = None
+    if row_kind != kind or row_target != target_id:
+        raise ValueError(
+            f"Simulation row {row_id!r} targets {row_kind} {raw_id},"
+            f" not {kind} {target_id}"
+        )
+
+
+def _validate_community_scope(
+    scope: tuple[str, int],
+    metadata: dict[str, Any],
+    rows: dict[str, dict[str, Any]],
+    selected_ids: list[str],
+) -> None:
+    """An explicitly scoped LEC run must target exactly the LEC it dispatches."""
+    kind, target_id = scope
+    if kind != "community":
+        raise ValueError(
+            f"'{TROEF_LEC_ALGORITHM}' runs a community; scope is {kind} {target_id}"
+        )
+    try:
+        lec_id = int(metadata.get("lec_id"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        lec_id = None
+    if lec_id != target_id:
+        raise ValueError(
+            f"Run scope community {target_id} does not match lec_id"
+            f" {metadata.get('lec_id')}"
+        )
+    for row_id in selected_ids:
+        if row_id in rows:
+            _check_row_scope(rows[row_id], kind, target_id, row_id, require=True)
+
+
+async def _load_scoped_profiles(
+    db: AsyncSession, building_id: int, year: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Stored hourly demand and PV of one building; never falls back to defaults."""
+    arrays: list[np.ndarray] = []
+    for kind in (ProfileKind.DEMAND, ProfileKind.PV):
+        series = await timeseries_repo.get_building_timeseries(
+            db, building_id=building_id, kind=kind, year=year
+        )
+        label = "demand" if kind == ProfileKind.DEMAND else "PV"
+        if series is None:
+            raise ValueError(
+                f"Building {building_id} has no {label} profile for {year};"
+                " upload it before running"
+            )
+        values = np.asarray(series.values, dtype=float)
+        if values.shape != (8760,):
+            raise ValueError(
+                f"Building {building_id} {label} profile for {year} must have"
+                f" 8760 hourly values, found {values.size}"
+            )
+        arrays.append(values)
+    return arrays[0], arrays[1]
+
+
 async def _execute_run(run: Any, db: AsyncSession, loader: CsvLoader) -> dict[str, Any]:
     """Run the solver for each selected simulation row and collect KPIs."""
-    if run.algorithm == TROEF_LEC_ALGORITHM:
-        return await execute_lec_run(run, db)
-
     metadata: dict[str, Any] = run.input_metadata_snapshot or {}
+    scope = _run_scope(metadata)
+    simulation_rows: list[dict[str, Any]] = [
+        r for r in (metadata.get("simulation_rows") or []) if isinstance(r, dict)
+    ]
+    row_by_id: dict[str, dict[str, Any]] = {
+        str(r.get("id", "")): r for r in simulation_rows
+    }
     selected_ids: list[str] = list(run.selected_simulation_ids or [])
+
+    if run.algorithm == TROEF_LEC_ALGORITHM:
+        if scope is not None:
+            _validate_community_scope(scope, metadata, row_by_id, selected_ids)
+        return await execute_lec_run(run, db)
 
     if not selected_ids:
         raise ValueError(
@@ -162,12 +266,22 @@ async def _execute_run(run: Any, db: AsyncSession, loader: CsvLoader) -> dict[st
             " selected_simulation_ids"
         )
 
-    simulation_rows: list[dict[str, Any]] = [
-        r for r in (metadata.get("simulation_rows") or []) if isinstance(r, dict)
-    ]
-    row_by_id: dict[str, dict[str, Any]] = {r.get("id", ""): r for r in simulation_rows}
+    building_id: int | None = None
+    if scope is not None:
+        if scope[0] == "community":
+            raise ValueError(
+                f"Community scope requires the '{TROEF_LEC_ALGORITHM}' algorithm"
+            )
+        building_id = scope[1]
+        building = await building_repo.get_building(db, building_id)
+        if building is None or building.environment_id != run.environment_id:
+            raise ValueError(
+                f"Building {building_id} does not belong to"
+                f" environment {run.environment_id}"
+            )
 
     by_simulation_id: dict[str, Any] = {}
+    profiles_by_year: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
     for row_id in selected_ids:
         row = row_by_id.get(row_id)
@@ -177,6 +291,20 @@ async def _execute_run(run: Any, db: AsyncSession, loader: CsvLoader) -> dict[st
             )
             continue
 
+        profiles: tuple[np.ndarray, np.ndarray] | None = None
+        if building_id is not None:
+            _check_row_scope(row, "building", building_id, row_id, require=False)
+            year = map_metadata_to_runtime_input(
+                environment_id=run.environment_id,
+                simulation_row=row,
+                metadata=metadata,
+            ).sim_year
+            if year not in profiles_by_year:
+                profiles_by_year[year] = await _load_scoped_profiles(
+                    db, building_id, year
+                )
+            profiles = profiles_by_year[year]
+
         if _is_ai_dispatch_algorithm(run.algorithm):
             kpi_dict = _solve_single_row_ai(
                 run.environment_id,
@@ -184,6 +312,7 @@ async def _execute_run(run: Any, db: AsyncSession, loader: CsvLoader) -> dict[st
                 row,
                 metadata,
                 loader,
+                profiles,
             )
         else:
             kpi_dict = _solve_single_row(
@@ -192,6 +321,7 @@ async def _execute_run(run: Any, db: AsyncSession, loader: CsvLoader) -> dict[st
                 row,
                 metadata,
                 loader,
+                profiles,
             )
         by_simulation_id[row_id] = kpi_dict
 
@@ -206,6 +336,7 @@ def _solve_single_row(
     row: dict[str, Any],
     metadata: dict[str, Any],
     loader: CsvLoader,
+    profiles: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> dict[str, Any]:
     """Map metadata to runtime params, solve the year, and return KPI dict."""
     runtime = map_metadata_to_runtime_input(
@@ -214,8 +345,10 @@ def _solve_single_row(
         metadata=metadata,
     )
 
-    demand = loader(runtime.demand_csv_path)
-    pv_raw = loader(runtime.pv_csv_path)
+    demand, pv_raw = profiles or (
+        loader(runtime.demand_csv_path),
+        loader(runtime.pv_csv_path),
+    )
     pv = pv_raw * runtime.pv_factor
 
     params = SolverParams(
@@ -354,6 +487,7 @@ def _solve_single_row_ai(
     row: dict[str, Any],
     metadata: dict[str, Any],
     loader: CsvLoader,
+    profiles: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> dict[str, Any]:
     """Run ezcross-engine AI dispatch for one environment simulation row."""
     runtime = map_metadata_to_runtime_input(
@@ -362,8 +496,10 @@ def _solve_single_row_ai(
         metadata=metadata,
     )
 
-    demand = loader(runtime.demand_csv_path)
-    pv_raw = loader(runtime.pv_csv_path)
+    demand, pv_raw = profiles or (
+        loader(runtime.demand_csv_path),
+        loader(runtime.pv_csv_path),
+    )
     pv = pv_raw * runtime.pv_factor
     horizon = len(demand)
     import_prices = _price_series_from_metadata(metadata, loader, horizon)

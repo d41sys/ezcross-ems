@@ -62,6 +62,41 @@ export function getEnergyEdgeVisualPolicy(
   }
 }
 
+export interface BusBarSpan {
+  left: number
+  right: number
+}
+
+interface FeederEnds {
+  sourceX: number
+  targetX: number
+  sourcePosition: string
+  targetPosition: string
+  /** Horizontal extent of the source node when it is a bus bar. */
+  sourceBar?: BusBarSpan | null
+  /** Horizontal extent of the target node when it is a bus bar. */
+  targetBar?: BusBarSpan | null
+}
+
+/**
+ * A feeder that hangs from a bus bar's underside, or lands on its top, meets the bar at the x of the
+ * equipment at its other end, so it drops straight down instead of slanting away from one of the bar's
+ * fixed handles. Past the bar's end it meets the bar at that end, and the orthogonal path steps across.
+ */
+export function alignFeederToBus({
+  sourceX,
+  targetX,
+  sourcePosition,
+  targetPosition,
+  sourceBar,
+  targetBar,
+}: FeederEnds): { sourceX: number; targetX: number } {
+  if (sourcePosition !== 'bottom' || targetPosition !== 'top') return { sourceX, targetX }
+  const alignedSourceX = sourceBar ? Math.min(Math.max(targetX, sourceBar.left), sourceBar.right) : sourceX
+  const alignedTargetX = targetBar ? Math.min(Math.max(alignedSourceX, targetBar.left), targetBar.right) : targetX
+  return { sourceX: alignedSourceX, targetX: alignedTargetX }
+}
+
 function distanceBetween(a: EnergyEdgePoint, b: EnergyEdgePoint): number {
   return Math.hypot(b.x - a.x, b.y - a.y)
 }

@@ -5,6 +5,7 @@ import type { GridCanvasCustomEdge, GridCanvasNodeSize, GridCanvasState } from '
 import { calculateEdgeDistance } from '@/lib/spatial-utils'
 import type { EnergyNodeData, NodeState } from './types'
 import type { EnergyFlowNode, FlowLec, GuidedMovableNodeId, PlannerLiveSnapshot, SystemConfig } from './flow-types'
+import { assetBadge, assetRow } from './asset-notation'
 import {
   BLDG_SPACING,
   BLDG_WIDTH,
@@ -47,7 +48,8 @@ function zoneTotalWidth(n: number): number {
   return zoneContentWidth(n) + 2 * ZONE_PADDING
 }
 
-function assignZoneIdx(building: Building): number {
+/** The zone a building belongs to, by its type: the diagram and the network view place it the same. */
+export function assignZoneIdx(building: { id: number; building_type?: string | null }): number {
   const bt = (building.building_type ?? '').toLowerCase()
   for (let i = 0; i < ZONE_DEFS.length; i++) {
     if (ZONE_DEFS[i].keywords.some((kw) => bt.includes(kw))) return i
@@ -242,25 +244,6 @@ const BASE_NODE_DATA: Pick<
   elec_demand_kw: 0,
   onToggle: () => undefined,
   onSelect: () => undefined,
-}
-
-function assetBadge(assetType: string): string | null {
-  const badges: Record<string, string> = {
-    SOLAR_PV: 'PV',
-    BATTERY: 'BESS',
-    HEAT_PUMP: 'HP',
-    BOILER: 'Boiler',
-    EV_CHARGER: 'EV',
-  }
-  return badges[assetType] ?? null
-}
-
-function assetRow(asset: Asset): { label: string; value: string } {
-  const label = assetBadge(asset.asset_type) ?? asset.asset_type
-  if (asset.asset_type === 'BATTERY' && asset.storage_kwh != null) {
-    return { label, value: `${asset.storage_kwh} kWh / ${asset.capacity_kw} kW` }
-  }
-  return { label, value: `${asset.capacity_kw} kW` }
 }
 
 export function buildGridCanvasNodes({

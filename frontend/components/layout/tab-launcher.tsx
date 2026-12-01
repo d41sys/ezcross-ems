@@ -1,0 +1,161 @@
+'use client'
+
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Boxes, Plus } from 'lucide-react'
+import { Button, Link } from '@/components/ui'
+import { cn } from '@/lib/utils'
+import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
+import { RESOURCES } from './resource-tabs'
+
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)'
+const ROW = cn(
+  'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm whitespace-nowrap text-(--text-soft) transition-colors duration-150',
+  'hover:bg-(--surface-hover) hover:text-(--text-default) [&_svg]:size-4 [&_svg]:shrink-0',
+  FOCUS,
+)
+
+/**
+ * The plus at the end of the tabs. It opens a launcher with the ways to add a tab: an environment, or
+ * a resource (datasets, documents, forecasting algorithms, optimization algorithms). A mouse reveals
+ * it by hovering, the keyboard by focusing the button, and a click or tap keeps it open until Escape,
+ * a second click, or a click elsewhere. Each entry is a link to the resource's own page, whose tab
+ * then opens in the strip.
+ */
+export function TabLauncher() {
+  const activate = useEnvironmentTabsStore((state) => state.activate)
+  const [open, setOpen] = useState(false)
+  const pinned = useRef(false)
+  const pointerDown = useRef(false)
+  const returningFocus = useRef(false)
+  const closeTimer = useRef<number | undefined>(undefined)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const listId = useId()
+
+  const show = useCallback(() => {
+    clearTimeout(closeTimer.current)
+    setOpen(true)
+  }, [])
+  const hide = useCallback(() => {
+    clearTimeout(closeTimer.current)
+    pinned.current = false
+    setOpen(false)
+  }, [])
+  const hideSoon = () => {
+    clearTimeout(closeTimer.current)
+    if (!pinned.current) closeTimer.current = window.setTimeout(hide, 150)
+  }
+
+  useEffect(() => () => clearTimeout(closeTimer.current), [])
+
+  // A tap or click elsewhere closes the launcher, pinned or not.
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) hide()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open, hide])
+
+  function onKeyDown(event: React.KeyboardEvent) {
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation()
+      hide()
+      // Returning focus to the plus must not reveal the launcher again.
+      returningFocus.current = true
+      buttonRef.current?.focus()
+      returningFocus.current = false
+      return
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+    const items = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('a[href]') ?? [])
+    if (items.length === 0 && event.key === 'ArrowDown') {
+      show()
+      return
+    }
+    if (items.length === 0) return
+    event.preventDefault()
+    const at = items.indexOf(document.activeElement as HTMLElement)
+    const next = event.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length : at) - 1
+    items[next].focus()
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      className="relative shrink-0"
+      onPointerEnter={(event) => event.pointerType === 'mouse' && show()}
+      onPointerLeave={(event) => event.pointerType === 'mouse' && hideSoon()}
+      onPointerDownCapture={() => {
+        pointerDown.current = true
+      }}
+      onPointerUp={() => {
+        pointerDown.current = false
+      }}
+      onPointerCancel={() => {
+        pointerDown.current = false
+      }}
+      // Keyboard focus reveals the launcher; focus that comes from a press is left to the click.
+      onFocus={() => !pointerDown.current && !returningFocus.current && show()}
+      onBlur={(event) => {
+        if (!rootRef.current?.contains(event.relatedTarget as Node | null)) hide()
+      }}
+      onKeyDown={onKeyDown}
+    >
+      <Button
+        ref={buttonRef}
+        variant="ghost"
+        size="bare"
+        aria-label="Open a tab"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        title="Open a tab"
+        onClick={() => {
+          if (open && !pinned.current) {
+            pinned.current = true
+            return
+          }
+          if (open) {
+            hide()
+            return
+          }
+          pinned.current = true
+          show()
+        }}
+        className={cn('size-7 rounded-md text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3.5', open && 'bg-(--surface-hover) text-(--text-default)')}
+      >
+        <Plus aria-hidden="true" />
+      </Button>
+
+      {open && (
+        // The padding bridges the gap to the button, so the pointer can cross it without closing the launcher.
+        <div className="absolute top-full left-0 z-50 pt-1">
+          <div id={listId} role="group" aria-label="Open in a tab" className="flex w-60 flex-col gap-0.5 rounded-md border border-(--border-default) bg-(--surface-overlay) p-1">
+            <Link
+              href="/environments"
+              animation="none"
+              variant="subtle"
+              title="Open or create an environment"
+              onClick={() => {
+                activate(null)
+                hide()
+              }}
+              className={ROW}
+            >
+              <Boxes aria-hidden="true" />
+              Environments
+            </Link>
+            <div aria-hidden="true" className="my-1 border-t border-(--border-default)" />
+            {RESOURCES.map(({ id, label, href, icon: Icon }) => (
+              <Link key={id} href={href} animation="none" variant="subtle" onClick={hide} className={ROW}>
+                <Icon aria-hidden="true" />
+                {label}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

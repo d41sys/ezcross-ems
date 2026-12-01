@@ -62,6 +62,16 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
         token.accessToken = (user as { accessToken: string }).accessToken
         token.role = (user as { role: string }).role
       }
+      // The backend token expires before Auth.js's cookie. Do not keep a signed-in
+      // session that can only receive 401s. FastAPI still verifies the signature.
+      try {
+        const { exp } = JSON.parse(
+          Buffer.from(token.accessToken.split('.')[1], 'base64url').toString('utf8'),
+        ) as { exp?: number }
+        if (typeof exp !== 'number' || !Number.isFinite(exp) || exp * 1000 <= Date.now()) return null
+      } catch {
+        return null
+      }
       return token
     },
     session({ session, token }) {

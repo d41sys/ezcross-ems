@@ -10,7 +10,7 @@ import { MOCK_PENDING } from '../../.storybook/harness'
 import { seedWorkspaceStore } from '../workspace/__fixtures__/workspaces'
 import { ActivityClient } from './activity-client'
 import { ActivityTimeline } from './activity-feed'
-import { BuildingSimulationPanel } from './building-workspace'
+import { BuildingSimulationPanel, type SimulationScope } from './building-workspace'
 import { CreateProjectEnvModal } from './create-project-env-modal'
 import { DashboardClient } from './dashboard-client'
 import { DashboardCreateScenarioModal, DEFAULT_SIMULATION_DRAFT } from './dashboard-create-scenario-modal'
@@ -71,7 +71,10 @@ const sizingApi = {
   [`/environments/${SIZING_ENV.error}/sizing`]: { status: 500, body: { detail: 'Sizing engine unavailable' } },
 }
 
+const panelScope: SimulationScope = { kind: 'building', id: 1, name: 'Rooftop block A', buildingIds: [1] }
+
 const panelProps = {
+  scope: panelScope,
   visualizationHref: '/environments/42/visualization',
   initialRows: simulationRowsFixture,
   environmentRuns: environmentRunsFixture,

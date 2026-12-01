@@ -29,10 +29,16 @@ import type { RunSimulationConfig } from '@/types/environment-metadata'
 
 export type { RunSimulationConfig }
 
+/** Backend algorithm that dispatches a whole community (LEC); every other algorithm solves one building. */
+export const COMMUNITY_ALGORITHM = 'TROEF LEC Model'
+export const DEFAULT_BUILDING_ALGORITHM = 'TROEF Building Model'
+
 interface DashboardRunSimulationModalProps {
   open: boolean
   selectedCount: number
   config: RunSimulationConfig
+  /** Target of the run; a community run offers only the community algorithm. */
+  scope?: { kind: 'building' | 'community'; name: string }
   progress?: number
   onChange: (config: RunSimulationConfig) => void
   onClose: () => void
@@ -51,7 +57,7 @@ const KPI_OPTIONS = [
 ] as const
 
 const ALGORITHM_OPTIONS = [
-  'TROEF Building Model',
+  DEFAULT_BUILDING_ALGORITHM,
   'Cost Priority',
   'Self-Consumption Priority',
   'Rule-Based',
@@ -63,6 +69,7 @@ export function DashboardRunSimulationModal({
   open,
   selectedCount,
   config,
+  scope,
   progress = 0,
   onChange,
   onClose,
@@ -85,6 +92,7 @@ export function DashboardRunSimulationModal({
             {selectedCount === 1 ? 'Simulation' : 'Simulations'}
           </DialogTitle>
           <DialogDescription className="text-pretty">
+            {scope ? `Target: ${scope.kind === 'community' ? 'community' : 'building'} ${scope.name}. ` : ''}
             Choose the execution method and which TROEF KPIs appear in the results.
           </DialogDescription>
         </DialogHeader>
@@ -105,13 +113,13 @@ export function DashboardRunSimulationModal({
             <Select
               value={config.algorithm}
               onValueChange={(algorithm) => onChange({ ...config, algorithm })}
-              disabled={isRunning}
+              disabled={isRunning || scope?.kind === 'community'}
             >
               <SelectTrigger id="run-simulation-algorithm" aria-label="Algorithm method">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {ALGORITHM_OPTIONS.map((option) => (
+                {(scope?.kind === 'community' ? [COMMUNITY_ALGORITHM] : ALGORITHM_OPTIONS).map((option) => (
                   <SelectItem key={option} value={option}>
                     {option}
                   </SelectItem>

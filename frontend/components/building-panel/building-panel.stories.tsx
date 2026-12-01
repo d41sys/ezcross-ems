@@ -213,3 +213,47 @@ export const DialogAddAsset: Story = {
     )
   },
 }
+
+const embeddedRuns: ComponentProps<typeof BuildingDetailDialog>['runs'] = [
+  {
+    id: 12,
+    environment_id: residentialBlock.environment_id,
+    status: 'COMPLETED',
+    algorithm: 'MILP',
+    selected_simulation_ids: [],
+    input_metadata_snapshot: {},
+    result_summary: null,
+    error_message: null,
+    celery_task_id: null,
+    started_at: null,
+    completed_at: null,
+    created_at: '2026-03-02T10:00:00Z',
+    updated_at: '2026-03-02T10:05:00Z',
+  },
+]
+
+/** The inline inspector in the environment's 400px side panel: information, one tab per asset, runs below. The canvas stays usable. */
+export const Embedded: Story = {
+  parameters: { layout: 'padded' },
+  args: {
+    embedded: true,
+    runs: embeddedRuns,
+    buildings: [residentialBlock],
+    onSelectBuilding: fn(),
+    onOpenRun: fn(),
+    onDirtyChange: fn(),
+  },
+  render: (args) => (
+    <div className="flex h-[760px] w-[400px]">
+      <ControlledDialog {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(await canvas.findByRole('tab', { name: 'Solar PV' }))
+    await expect(await canvas.findByRole('group', { name: 'PV generation profile' })).toBeVisible()
+    await expect(canvas.getByRole('group', { name: 'Generation reference' })).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Open results of run R-12' }))
+    await expect(args.onOpenRun).toHaveBeenCalled()
+  },
+}

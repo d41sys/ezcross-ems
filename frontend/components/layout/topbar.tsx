@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
-import { BookText, Database, Search, Sparkles } from 'lucide-react'
+import { Search, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui'
 import { NotificationBell } from '@/components/notifications/notification-bell'
 import { useCommandPalette } from '@/components/command-palette'
@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { EnvironmentTabs, useTabInView } from './environment-tabs'
 import { environmentNav, HOME_NAV, isCurrent } from './side-nav'
-import { openPanel } from './side-panels'
+import { resourceEntry } from './resource-tabs'
 import { UserMenu } from './user-menu'
 
 interface TopBarProps {
@@ -22,15 +22,18 @@ interface TopBarProps {
 const CONTROL = 'size-7 rounded-md text-(--text-default) [&_svg]:size-3.5'
 
 /**
- * The app's header, 36 px tall: the account on the left, then the tabs (Home and one per open
- * environment), and search, datasets, docs, notifications and the AI agent on the right. While the
+ * The app's header, 36 px tall: the account on the left, then the tabs (Home, one per open
+ * environment and resource, and the launcher that adds more), and search, notifications and the AI
+ * agent on the right. While the
  * editor shows its tools strip, the AI agent button is in that strip and hidden here.
  */
 export function TopBar({ userName, userEmail }: TopBarProps) {
   const pathname = usePathname() ?? ''
   const { openCommandPalette } = useCommandPalette()
-  const { environmentId } = useTabInView(pathname)
-  const page = (environmentId === null ? HOME_NAV : environmentNav(environmentId)).flat().find((item) => isCurrent(item, pathname))
+  const { environmentId, resourceId } = useTabInView(pathname)
+  const page = resourceId
+    ? resourceEntry(resourceId)
+    : (environmentId === null ? HOME_NAV : environmentNav(environmentId)).flat().find((item) => isCurrent(item, pathname))
   const agentOpen = useEnvironmentTabsStore((state) => state.agentOpen)
 
   // Screen readers get no page load on a client navigation, so the new page is announced.
@@ -58,13 +61,6 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
       <div role="toolbar" aria-label="User controls" className="flex shrink-0 items-center gap-1">
         <Button variant="ghost" size="bare" onClick={openCommandPalette} className={CONTROL} aria-label="Search routes and actions" title="Search (⌘K)">
           <Search aria-hidden="true" />
-        </Button>
-        {/* Below `md` the header keeps its room for the tabs; Datasets and Docs stay in search (⌘K). */}
-        <Button variant="ghost" size="bare" onClick={() => openPanel('data')} className={`${CONTROL} max-md:hidden`} aria-label="Open datasets" title="Datasets">
-          <Database aria-hidden="true" />
-        </Button>
-        <Button variant="ghost" size="bare" onClick={() => openPanel('docs')} className={`${CONTROL} max-md:hidden`} aria-label="Open docs" title="Docs">
-          <BookText aria-hidden="true" />
         </Button>
         <NotificationBell />
         <Button

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 
-import { BuildingSimulationPanel } from '@/components/dashboard/building-workspace'
+import { BuildingSimulationPanel, type SimulationScope } from '@/components/dashboard/building-workspace'
 import type { EnvironmentRun } from '@/lib/api'
 import { extractStoredSimulationRows, serializeSimulationRows } from '@/lib/environment-metadata'
 import type { EnvironmentMetadata } from '@/components/energy-system/types'
@@ -12,9 +12,11 @@ vi.mock('next/navigation', () => ({
   }),
 }))
 
+const BUILDING_SCOPE: SimulationScope = { kind: 'building', id: 7, name: 'Block A', buildingIds: [7] }
+
 describe('BuildingSimulationPanel', () => {
   it('renders the empty simulation panel', () => {
-    render(<BuildingSimulationPanel visualizationHref="/dashboard/visualization" />)
+    render(<BuildingSimulationPanel scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization" />)
 
     expect(screen.getByRole('heading', { level: 2, name: 'Simulation' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Create new simulation' })).toBeInTheDocument()
@@ -22,7 +24,7 @@ describe('BuildingSimulationPanel', () => {
   })
 
   it('opens the create scenario modal from the simulation panel and adds a row', () => {
-    render(<BuildingSimulationPanel visualizationHref="/dashboard/visualization" />)
+    render(<BuildingSimulationPanel scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization" />)
 
     expect(screen.queryByText('new local simulation')).not.toBeInTheDocument()
 
@@ -44,7 +46,7 @@ describe('BuildingSimulationPanel', () => {
   it('renders simulations provided by persisted state', () => {
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         initialRows={[
           {
             id: '1',
@@ -77,7 +79,7 @@ describe('BuildingSimulationPanel', () => {
   it('shows delete only after selecting a simulation row and removes it', () => {
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         initialRows={[
           {
             id: '1',
@@ -122,7 +124,7 @@ describe('BuildingSimulationPanel', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[
           {
@@ -173,6 +175,7 @@ describe('BuildingSimulationPanel', () => {
       ['1'],
       expect.arrayContaining([expect.objectContaining({ id: '1', description: 'test sim' })]),
       expect.objectContaining({ algorithm: 'TROEF Building Model' }),
+      expect.objectContaining({ kind: 'building', id: 7 }),
     )
   })
 
@@ -182,7 +185,7 @@ describe('BuildingSimulationPanel', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[
           {
@@ -296,7 +299,7 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
@@ -312,6 +315,7 @@ describe('Real run launch', () => {
       ['1'],
       expect.arrayContaining([expect.objectContaining({ id: '1', description: 'backend sim' })]),
       expect.objectContaining({ algorithm: 'TROEF Building Model' }),
+      expect.objectContaining({ kind: 'building', id: 7 }),
     )
   })
 
@@ -322,7 +326,7 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
@@ -342,7 +346,7 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
@@ -366,7 +370,7 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
@@ -390,7 +394,7 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
@@ -424,7 +428,7 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
@@ -444,7 +448,7 @@ describe('Real run launch', () => {
   it('shows the compact default simulation columns', () => {
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         initialRows={[MOCK_SIM_ROW]}
       />,
     )
@@ -462,7 +466,7 @@ describe('Real run launch', () => {
   it('renders expandable run history with compare checkboxes for completed runs only', async () => {
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         initialRows={[MOCK_SIM_ROW]}
         environmentRuns={[
           buildEnvironmentRun({ id: 11, selected_simulation_ids: ['1'] }),
@@ -630,5 +634,115 @@ describe('EnvironmentMetadata round-trip', () => {
     expect(parsed.troef_results?.bySimulationId['row-1']?.ss).toBe(0.7)
     expect(parsed.troef_results?.bySimulationId['row-1']?.algorithm).toBe('milp')
     expect(parsed.troef_results?.bySimulationId['row-1']?.completedAt).toBe('2026-04-14T12:00:00Z')
+  })
+})
+
+describe('Simulation target scope', () => {
+  const COMMUNITY_SCOPE: SimulationScope = { kind: 'community', id: 7, name: 'Solar Street', buildingIds: [7, 8] }
+  const rowOf = (id: string, description: string, extra: Record<string, unknown> = {}) => ({
+    ...MOCK_SIM_ROW,
+    id,
+    description,
+    ...extra,
+  })
+  const rows = [
+    rowOf('1', 'own building', { scopeKind: 'building', scopeId: 7 }),
+    rowOf('2', 'other building', { scopeKind: 'building', scopeId: 8 }),
+    rowOf('3', 'legacy other building', { buildingId: 8 }),
+    rowOf('4', 'legacy unassigned'),
+    rowOf('5', 'own community', { scopeKind: 'community', scopeId: 7 }),
+  ]
+
+  it('shows only rows targeting the building (and unassigned legacy rows)', () => {
+    render(<BuildingSimulationPanel scope={BUILDING_SCOPE} visualizationHref="/v" initialRows={rows} />)
+
+    expect(screen.getByText('own building')).toBeInTheDocument()
+    expect(screen.getByText('legacy unassigned')).toBeInTheDocument()
+    expect(screen.queryByText('other building')).not.toBeInTheDocument()
+    expect(screen.queryByText('legacy other building')).not.toBeInTheDocument()
+    // Same numeric id but a community target is a different scope.
+    expect(screen.queryByText('own community')).not.toBeInTheDocument()
+  })
+
+  it('shows only community rows for a community, never unassigned building rows', () => {
+    render(<BuildingSimulationPanel scope={COMMUNITY_SCOPE} visualizationHref="/v" initialRows={rows} />)
+
+    expect(screen.getByText('own community')).toBeInTheDocument()
+    expect(screen.queryByText('legacy unassigned')).not.toBeInTheDocument()
+    expect(screen.queryByText('own building')).not.toBeInTheDocument()
+  })
+
+  it('asks for a target instead of listing or creating rows when none is chosen', () => {
+    render(<BuildingSimulationPanel visualizationHref="/v" initialRows={rows} />)
+
+    expect(screen.getByText('Choose a target')).toBeInTheDocument()
+    expect(screen.queryByText('own building')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create new simulation' })).toBeDisabled()
+  })
+
+  it('stamps new rows with the target and keeps rows of other targets when saving', () => {
+    const onRowsChange = vi.fn()
+    render(
+      <BuildingSimulationPanel scope={BUILDING_SCOPE} visualizationHref="/v" initialRows={rows} onRowsChange={onRowsChange} />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create new simulation' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter the simulation description'), {
+      target: { value: 'fresh' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    const saved = onRowsChange.mock.calls.at(-1)?.[0] as Array<Record<string, unknown>>
+    expect(saved).toHaveLength(rows.length + 1)
+    expect(saved.find((row) => row.description === 'fresh')).toMatchObject({
+      id: '6',
+      scopeKind: 'building',
+      scopeId: 7,
+      scopeName: 'Block A',
+    })
+    expect(saved.find((row) => row.description === 'other building')).toMatchObject({ scopeId: 8 })
+  })
+
+  it('runs a community with the community algorithm and a building with a building algorithm', async () => {
+    const onRunSimulations = vi.fn().mockResolvedValue(undefined)
+    const runSelected = async (scope: SimulationScope, name: string) => {
+      const { unmount } = render(
+        <BuildingSimulationPanel
+          scope={scope}
+          visualizationHref="/v"
+          initialRows={rows}
+          initialRunConfig={{ algorithm: 'TROEF LEC Model', selectedKpis: ['SC'] }}
+          onRunSimulations={onRunSimulations}
+        />,
+      )
+      fireEvent.click(screen.getByRole('button', { name: `Select simulation ${name}` }))
+      fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+      await waitFor(() => expect(onRunSimulations).toHaveBeenCalled())
+      unmount()
+    }
+
+    await runSelected(COMMUNITY_SCOPE, 'own community')
+    expect(onRunSimulations).toHaveBeenLastCalledWith(
+      ['5'],
+      expect.any(Array),
+      expect.objectContaining({ algorithm: 'TROEF LEC Model' }),
+      COMMUNITY_SCOPE,
+    )
+
+    await runSelected(BUILDING_SCOPE, 'legacy unassigned')
+    const [ids, sentRows, config, scope] = onRunSimulations.mock.lastCall as [
+      string[],
+      Array<Record<string, unknown>>,
+      { algorithm: string },
+      SimulationScope,
+    ]
+    expect(ids).toEqual(['4'])
+    expect(config.algorithm).toBe('TROEF Building Model')
+    expect(scope).toBe(BUILDING_SCOPE)
+    // The unassigned row is adopted by the target it ran under; other targets' rows are untouched.
+    expect(sentRows.find((row) => row.id === '4')).toMatchObject({ scopeKind: 'building', scopeId: 7 })
+    expect(sentRows.find((row) => row.id === '2')).toMatchObject({ scopeId: 8 })
   })
 })

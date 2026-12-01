@@ -51,7 +51,7 @@ export const FLOW_COLORS = {
   electricity: 'var(--success-solid)',
   heat: 'var(--danger-solid)',
   canvas: 'var(--surface-canvas)',
-  grid: 'var(--border-subtle)',
+  grid: 'var(--border-strong)',
   controlsBackground: 'var(--surface-bg)',
 } as const
 

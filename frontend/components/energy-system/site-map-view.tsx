@@ -6,7 +6,7 @@ import maplibregl, { type Map as BaseMap } from 'maplibre-gl'
 import type { PickingInfo } from '@deck.gl/core'
 import { PolygonLayer } from '@deck.gl/layers'
 import { MapLibreOverlay } from '@deck.gl/maplibre'
-import { MapPin, MapPinOff, Maximize, Minus, Plus } from 'lucide-react'
+import { EllipsisVertical, MapPin, MapPinOff, Maximize, Minus, Plus } from 'lucide-react'
 import { Button, EmptyState } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { BASE_MAP_STYLES, fetchBuildingShapes, type Asset, type Building, type LEC } from '@/lib/api'
@@ -23,6 +23,8 @@ export interface SiteMapViewProps {
   onNodeSelect: (nodeId: string) => void
   /** Saves the point of the registered building the user picked for one of the site's buildings. */
   onPlaceBuilding: (buildingId: number, latitude: number, longitude: number) => void
+  /** A right-click on a building, or the keyboard alternative: the node id (`building-<id>`) and where to anchor its menu, in viewport (client) coordinates. */
+  onNodeContextMenu?: (nodeId: string, position: { x: number; y: number }) => void
   className?: string
 }
 
@@ -75,17 +77,18 @@ function readPalette(host: HTMLElement) {
     city: mix('var(--surface-bg)'),
     cityEdge: mix('var(--text-default)', 0.32),
     edge: mix('var(--text-default)', 0.85),
-    noCommunity: mix('var(--text-default)', 0.3),
-    selected: mix('var(--interactive-primary-bg)', 0.8),
+    noCommunity: mix('var(--text-default)', 0.16),
+    selected: mix('var(--interactive-primary-bg)', 0.4),
+    outline: mix('var(--interactive-primary-bg)'),
     pick: mix('var(--interactive-primary-bg)', 0.45),
-    communities: LEC_HIGHLIGHT_COLORS.map((colour) => mix(colour, 0.55)),
+    communities: LEC_HIGHLIGHT_COLORS.map((colour) => mix(colour, 0.32)),
   }
   probe.remove()
   return palette
 }
 
 /** The site where it stands: a tilted street map with the site's buildings raised and coloured by community. */
-export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, onNodeSelect, onPlaceBuilding, className }: SiteMapViewProps) {
+export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, onNodeSelect, onPlaceBuilding, onNodeContextMenu, className }: SiteMapViewProps) {
   const host = useRef<HTMLDivElement>(null)
   const fitted = useRef('')
   const dark = useSyncExternalStore(watchTheme, isDark, () => false)
@@ -150,6 +153,32 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
     return () => document.removeEventListener('keydown', onKey)
   }, [placingId])
 
+  // a right-click on a building asks the page for its menu; the browser's own menu never opens over the map
+  useEffect(() => {
+    const el = host.current
+    if (!view || !el) return
+    let pressed: { x: number; y: number } | null = null
+    const onDown = (e: PointerEvent) => {
+      if (e.button === 2) pressed = { x: e.clientX, y: e.clientY }
+    }
+    const onMenu = (e: MouseEvent) => {
+      e.preventDefault()
+      const start = pressed
+      pressed = null
+      // a right-drag turns the camera; it is not a request for the menu
+      if (!onNodeContextMenu || (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4)) return
+      const box = el.getBoundingClientRect()
+      const hit = view.overlay.pickObject({ x: e.clientX - box.left, y: e.clientY - box.top, radius: 2 })?.object as CityPart | SitePart | undefined
+      if (hit && 'placed' in hit) onNodeContextMenu(`building-${hit.placed.building.id}`, { x: e.clientX, y: e.clientY })
+    }
+    el.addEventListener('pointerdown', onDown, true)
+    el.addEventListener('contextmenu', onMenu)
+    return () => {
+      el.removeEventListener('pointerdown', onDown, true)
+      el.removeEventListener('contextmenu', onMenu)
+    }
+  }, [view, onNodeContextMenu])
+
   const placed = useMemo(() => placeBuildings(buildings, shapes), [buildings, shapes])
   const cityParts = useMemo(() => {
     const ours = new Set(placed.map((p) => p.shape))
@@ -206,10 +235,24 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
           extruded: true,
           wireframe: true,
           getFillColor: colourOf,
-          getLineColor: palette.edge,
+          getLineColor: (part) => (part.placed.building.id === selectedId ? palette.outline : palette.edge),
           material: MATT,
           pickable: !picking,
-          updateTriggers: { getFillColor: [selectedId, lecs, dark] },
+          updateTriggers: { getFillColor: [selectedId, lecs, dark], getLineColor: [selectedId, dark] },
+        }),
+        // the selected building's roof, drawn as a wide line since wireframe edges are always one pixel
+        new PolygonLayer<SitePart>({
+          id: 'selected-roof',
+          data: siteParts.filter((part) => part.placed.building.id === selectedId),
+          getPolygon: (part) => part.polygon.map((ring) => ring.map(([lng, lat]) => [lng, lat, part.height + 0.1])),
+          extruded: false,
+          filled: false,
+          stroked: true,
+          getLineColor: palette.outline,
+          getLineWidth: 3,
+          lineWidthUnits: 'pixels',
+          pickable: false,
+          updateTriggers: { getPolygon: [selectedId], getLineColor: [dark] },
         }),
       ],
     })
@@ -275,6 +318,10 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
             aria-pressed={on}
             aria-label={dots.length > 0 ? `${name}: ${dots.map((dot) => dot.name).join(', ')}` : name}
             onClick={() => onNodeSelect(`building-${id}`)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              onNodeContextMenu?.(`building-${id}`, { x: e.clientX, y: e.clientY })
+            }}
           >
             {name}
             {dots.map((dot) => (
@@ -288,29 +335,43 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
       <div className="pointer-events-none absolute inset-x-0 bottom-12 z-10 flex flex-col items-center gap-1.5 px-2.5 text-[11px] text-[var(--text-default)] lg:bottom-2.5 lg:px-14">
         {shapesFailed && <p className={cn(BAR, 'px-2.5 py-1')}>Building outlines could not be loaded. Buildings are drawn as boxes.</p>}
         {placing ? (
-          <div role="status" className={cn(BAR, 'pointer-events-auto flex items-center gap-2 py-0.5 pl-2.5 pr-0.5')}>
-            Click the building on the map that is {placing.name}.
+          <div role="status" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+            <span className="px-2">Click the building on the map that is {placing.name}.</span>
             <Button variant="ghost" size="sm" onClick={() => setPlacingId(null)}>
               Cancel
             </Button>
           </div>
         ) : selected ? (
-          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-2 py-0.5 pl-2.5 pr-0.5')}>
-            {!pointOf(selected) && <span>{selected.name} is not on the map yet.</span>}
+          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+            {!pointOf(selected) && <span className="pl-2">{selected.name} is not on the map yet.</span>}
             <Button variant="ghost" size="sm" disabled={!view} onClick={() => setPlacingId(selected.id)}>
               <MapPin aria-hidden="true" className="size-3.5" />
               {pointOf(selected) ? `Move ${selected.name} on the map` : 'Place on the map'}
             </Button>
+            {onNodeContextMenu && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={`${selected.name} actions`}
+                aria-haspopup="menu"
+                onClick={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect()
+                  onNodeContextMenu(`building-${selected.id}`, { x: box.left, y: box.top })
+                }}
+              >
+                <EllipsisVertical aria-hidden="true" className="size-4" />
+              </Button>
+            )}
           </div>
         ) : unplaced.length > 0 ? (
-          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 py-0.5 pl-2.5 pr-0.5')}>
-            Not on the map:
+          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+            <span className="pl-2">Not on the map:</span>
             {unplaced.slice(0, UNPLACED_SHOWN).map((b) => (
               <Button key={b.id} variant="ghost" size="sm" onClick={() => onNodeSelect(`building-${b.id}`)}>
                 {b.name}
               </Button>
             ))}
-            {unplaced.length > UNPLACED_SHOWN && <span className="pr-2 text-[var(--text-muted)]">and {unplaced.length - UNPLACED_SHOWN} more</span>}
+            {unplaced.length > UNPLACED_SHOWN && <span className="px-2 text-[var(--text-muted)]">and {unplaced.length - UNPLACED_SHOWN} more</span>}
           </div>
         ) : null}
       </div>

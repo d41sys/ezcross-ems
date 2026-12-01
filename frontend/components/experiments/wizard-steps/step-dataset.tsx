@@ -10,6 +10,7 @@ import {
   Collapse,
   EmptyState,
   FieldLabel,
+  Link,
   Select,
   SelectContent,
   SelectItem,
@@ -21,7 +22,7 @@ import {
   PANEL_GROUP_CLASS,
   PANEL_GROUP_INNER_CLASS,
 } from '@/lib/panel-disclosure'
-import { PanelLink } from '@/components/layout/side-panels'
+import { RESOURCE_HREF } from '@/components/layout/resource-tabs'
 import { COVARIATE_PRESETS } from '../covariate-presets'
 import { cn } from '@/lib/utils'
 import type { ServiceType } from '@/lib/api/experiments'
@@ -300,9 +301,10 @@ export const StepDataset = memo(function StepDataset({
               ))
             )}
           </div>
-          <PanelLink panel="data" size="sm" animation="arrow" className="mt-2 inline-flex">
+          {/* A browser tab, so the wizard's form stays as it is while datasets are managed. */}
+          <Link href={RESOURCE_HREF.datasets} external size="sm" animation="arrow" className="mt-2 inline-flex">
             Manage datasets
-          </PanelLink>
+          </Link>
         </CardSection>
       </Collapse>
 

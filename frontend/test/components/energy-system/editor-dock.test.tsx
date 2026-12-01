@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { EditorDock } from '@/components/energy-system/editor-dock'
+import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 
 function dock(props: { components?: boolean; installed?: React.ReactNode; closeSignal?: number }) {
   return (
@@ -67,5 +68,28 @@ describe('EditorDock', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Installed' }))
     await userEvent.click(screen.getByRole('button', { name: 'Installed' }))
     expect(screen.queryByText('Solar 200 kW')).not.toBeInTheDocument()
+  })
+
+  it('starts with every panel closed at any width, and opens Installed on request', async () => {
+    vi.mocked(window.matchMedia).mockImplementation((query) => ({ matches: true, media: query }) as MediaQueryList)
+    render(dock({ installed: 'Solar 200 kW' }))
+    expect(screen.queryByText('Solar 200 kW')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Installed' })).toHaveAttribute('aria-pressed', 'false')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Installed' }))
+    expect(screen.getByText('Solar 200 kW')).toBeInTheDocument()
+  })
+
+  it('marks the AI agent button selected the way it marks any other open tool', async () => {
+    render(dock({ components: true }))
+    await userEvent.click(screen.getByRole('button', { name: 'Components' }))
+    const components = screen.getByRole('button', { name: 'Components' })
+    const agent = screen.getByRole('button', { name: 'Open AI agent' })
+    expect(agent.className).not.toBe(components.className)
+
+    act(() => useEnvironmentTabsStore.setState({ agentOpen: true }))
+    expect(agent).toHaveAttribute('aria-pressed', 'true')
+    expect(agent.className).toBe(components.className)
+    act(() => useEnvironmentTabsStore.setState({ agentOpen: false }))
   })
 })

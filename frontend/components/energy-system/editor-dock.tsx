@@ -30,7 +30,7 @@ interface EditorDockProps {
   onOpen?: () => void
   /** Offer the draggable components: only the diagram view takes a drop. */
   components?: boolean
-  /** What is installed on the site: the first tool, open from 640px when the editor loads. Without it the tool is not offered. */
+  /** What is installed on the site: the first tool, closed until its button is pressed. Without it the tool is not offered. */
   installed?: ReactNode
 }
 
@@ -43,6 +43,7 @@ const TABS: Array<{ id: DockTab & string; icon: typeof Users; label: string }> =
 
 const TOOL = 'flex size-7 items-center justify-center rounded-[6px] transition-[background-color,color] duration-150 ease-out'
 const TOOL_IDLE = 'text-(--text-muted) hover:bg-transparent'
+const TOOL_ACTIVE = 'bg-(--interactive-selected-bg) text-(--interactive-primary-bg) hover:bg-(--interactive-selected-bg)'
 const PANEL_HEADING = 'flex shrink-0 items-center gap-2 px-3.5 pt-3 pb-2'
 
 /**
@@ -68,9 +69,7 @@ export function EditorDock({
   components = false,
   installed,
 }: EditorDockProps) {
-  const [activeTab, setActiveTab] = useState<DockTab>(() =>
-    installed && typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches ? 'installed' : null,
-  )
+  const [activeTab, setActiveTab] = useState<DockTab>(null)
   const agentOpen = useEnvironmentTabsStore((state) => state.agentOpen)
   const tabs = TABS.filter((tab) => (components || tab.id !== 'components') && (installed || tab.id !== 'installed'))
   // A panel the view no longer offers closes with it.
@@ -106,7 +105,7 @@ export function EditorDock({
               aria-label={label}
               aria-pressed={active}
               title={label}
-              className={cn(TOOL, active ? 'bg-(--interactive-selected-bg) text-(--interactive-primary-bg) hover:bg-(--interactive-selected-bg)' : TOOL_IDLE)}
+              className={cn(TOOL, active ? TOOL_ACTIVE : TOOL_IDLE)}
             >
               <Icon size={15} aria-hidden="true" />
             </Button>
@@ -120,7 +119,7 @@ export function EditorDock({
           aria-label="Open AI agent"
           aria-pressed={agentOpen}
           title="AI agent"
-          className={cn(TOOL, agentOpen ? 'bg-(--interactive-primary-bg) text-(--interactive-primary-text) hover:bg-(--interactive-primary-bg)' : TOOL_IDLE)}
+          className={cn(TOOL, agentOpen ? TOOL_ACTIVE : TOOL_IDLE)}
         >
           <Sparkles size={15} aria-hidden="true" />
         </Button>

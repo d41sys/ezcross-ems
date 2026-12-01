@@ -180,23 +180,26 @@ const experimentsFixture: Experiment[] = [
   }),
 ]
 
-/** A day at 15 minutes for two buildings: PV by day, an evening load peak, the battery charging at noon. */
-function dispatchDay(scale: number) {
+/** A day at 15 minutes for one building: PV by day, an evening load peak, the battery charging at noon. */
+function dispatchDay(scale: number, date: string) {
   return Array.from({ length: 96 }, (_, i) => {
     const hour = i / 4
     const pv = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI)) * 6 * scale
     const demand = (2 + 3 * Math.exp(-((hour - 19) ** 2) / 4)) * scale
     const charge = pv > demand ? (pv - demand) / 2 : 0
-    const t = `2025-07-01T${String(Math.floor(hour)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}:00`
+    const t = `${date}T${String(Math.floor(hour)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}:00`
     return { t, pv, demand, batteryCharge: charge, gridImport: Math.max(0, demand + charge - pv), gridExport: Math.max(0, pv - demand - charge) }
   })
 }
+
+/** Two days, the second a dull one, so Home's day stepper has somewhere to go. */
+const dispatchDays = (scale: number) => [...dispatchDay(scale, '2025-07-01'), ...dispatchDay(scale * 0.5, '2025-07-02')]
 
 /** Raw `/api/v1/experiments/322/results` (the result of the solved run above). */
 export const optimisationResultsApiFixture = {
   metrics: { aggregator_margin_eur: 13.69, self_sufficiency_pct: 41.2, peak_reduction_pct: 12.5, cost_saving: 13.69 },
   buildingNames: ['North Office', 'South Housing'],
-  buildingChartData: { 'North Office': dispatchDay(1), 'South Housing': dispatchDay(0.6) },
+  buildingChartData: { 'North Office': dispatchDays(1), 'South Housing': dispatchDays(0.6) },
 }
 
 /** Raw `/api/v1/experiments` rows (snake_case) for API-backed stories. */

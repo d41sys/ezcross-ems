@@ -103,7 +103,7 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
       <div
         style={{ borderColor, boxShadow: halo }}
         className={cn(
-          'flex w-16 flex-col items-center gap-1 rounded-xl border pt-2 transition-[border-color,background-color,box-shadow] duration-150 group-hover:ring-1 group-hover:ring-(--border-strong)',
+          'flex w-[76px] flex-col items-center gap-1 rounded-xl border pt-2 transition-[border-color,background-color,box-shadow] duration-150 group-hover:ring-1 group-hover:ring-(--border-strong)',
           selected ? 'bg-(--interactive-selected-bg)' : 'bg-(--surface-bg)',
           d.assetBadges && d.assetBadges.length > 0 ? 'pb-1.5' : 'pb-2',
         )}
@@ -114,12 +114,12 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
 
         {/* Asset chips — inside the block */}
         {d.assetBadges && d.assetBadges.length > 0 && (
-          <div className="flex w-full flex-col items-center gap-0.5 px-1.5">
+          <div className="flex w-full flex-col items-center gap-1 px-1.5">
             {d.assetBadges.map((badge) => (
               <Text
                 as="div"
                 key={badge}
-                className="flex h-4 w-full items-center justify-center rounded-xs text-xs font-medium leading-none"
+                className="flex h-6 w-full items-center justify-center rounded-md text-[13px] font-medium leading-none"
                 style={chipStyle(badge)}
               >
                 {badge}

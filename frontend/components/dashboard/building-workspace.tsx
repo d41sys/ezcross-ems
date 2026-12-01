@@ -1,12 +1,17 @@
 'use client'
 
 // digires-ds-escape: Simulation panel grid uses custom flex layout; table/form component extraction deferred.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { ChevronDown, ChevronRight, Pencil, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react'
 
 import { DashboardCreateScenarioModal, type SimulationDraft } from './dashboard-create-scenario-modal'
-import { DashboardRunSimulationModal, type RunSimulationConfig } from './dashboard-run-simulation-modal'
+import {
+  COMMUNITY_ALGORITHM,
+  DEFAULT_BUILDING_ALGORITHM,
+  DashboardRunSimulationModal,
+  type RunSimulationConfig,
+} from './dashboard-run-simulation-modal'
 import {
   Badge,
   Button,
@@ -16,6 +21,11 @@ import {
   Alert,
   FieldLabel,
   Progress,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Text,
   Stack,
 } from '@/components/ui'
@@ -34,21 +44,63 @@ export type { SimulationRow } from '@/types/environment-metadata'
 
 const emptySimulationRows: SimulationRow[] = []
 
+/** What a simulation run targets: one building, or a community (LEC) of buildings. */
+export interface SimulationScope {
+  kind: 'building' | 'community'
+  id: number
+  name: string
+  buildingIds: number[]
+}
+
+/** Target stored on a row (`scopeKind`/`scopeId`), or the legacy numeric `buildingId`; null = unassigned legacy row. */
+function rowTarget(row: SimulationRow): { kind: SimulationScope['kind']; id: number } | null {
+  const id = Number(row.scopeId)
+  if ((row.scopeKind === 'building' || row.scopeKind === 'community') && Number.isInteger(id)) {
+    return { kind: row.scopeKind, id }
+  }
+  const legacy = row.buildingId ?? row.building_id
+  return typeof legacy === 'number' && Number.isInteger(legacy) ? { kind: 'building', id: legacy } : null
+}
+
+/** Unassigned legacy rows were all single-building rows, so only building scopes show (and adopt) them. */
+function rowInScope(row: SimulationRow, scope: SimulationScope): boolean {
+  const target = rowTarget(row)
+  if (!target) return scope.kind === 'building'
+  return target.kind === scope.kind && target.id === scope.id
+}
+
+function stampScope(row: SimulationRow, scope: SimulationScope): SimulationRow {
+  return { ...row, scopeKind: scope.kind, scopeId: scope.id, scopeName: scope.name }
+}
+
 interface BuildingSimulationPanelProps {
   visualizationHref: string
+  /** Target of every shown, created and run simulation. Without it the panel only asks for a target. */
+  scope?: SimulationScope
+  /** Targets the user can pick from; the picker renders when both this and `onScopeChange` are given. */
+  scopeOptions?: SimulationScope[]
+  onScopeChange?: (scope: SimulationScope) => void
   initialRows?: SimulationRow[]
   initialDraft?: SimulationDraft
   initialRunConfig?: RunSimulationConfig
   environmentRuns?: EnvironmentRun[]
   onClose?: () => void
   onRowsChange?: (rows: SimulationRow[]) => void
-  onRunSimulations?: (selectedIds: string[], rows: SimulationRow[], runConfig: RunSimulationConfig) => Promise<void>
+  onRunSimulations?: (
+    selectedIds: string[],
+    rows: SimulationRow[],
+    runConfig: RunSimulationConfig,
+    scope: SimulationScope,
+  ) => Promise<void>
   onHeightChange?: (height: number) => void
   onSelectedRowChange?: (rowId: string | null) => void
 }
 
 export function BuildingSimulationPanel({
   visualizationHref,
+  scope,
+  scopeOptions = [],
+  onScopeChange,
   initialRows = emptySimulationRows,
   initialDraft,
   initialRunConfig,
@@ -76,14 +128,25 @@ export function BuildingSimulationPanel({
     initialRunConfig ?? { algorithm: 'TROEF Building Model', selectedKpis: ['SC', 'SS', 'BESS', 'FP', 'Cap', 'Cost'] },
   )
   const runIndex = buildSimulationRowRunIndex(environmentRuns)
+  const visibleRows = useMemo(
+    () => (scope ? rows.filter((row) => rowInScope(row, scope)) : []),
+    [rows, scope],
+  )
+  // A community dispatches only through the LEC solver; a building never does.
+  const effectiveRunConfig: RunSimulationConfig =
+    scope?.kind === 'community'
+      ? { ...runConfig, algorithm: COMMUNITY_ALGORITHM }
+      : runConfig.algorithm === COMMUNITY_ALGORITHM
+        ? { ...runConfig, algorithm: DEFAULT_BUILDING_ALGORITHM }
+        : runConfig
 
   useEffect(() => {
     setRows(initialRows)
   }, [initialRows])
 
   useEffect(() => {
-    setSelectedRowIds((current) => current.filter((id) => rows.some((row) => row.id === id)))
-  }, [rows])
+    setSelectedRowIds((current) => current.filter((id) => visibleRows.some((row) => row.id === id)))
+  }, [visibleRows])
 
   useEffect(() => {
     onSelectedRowChange?.(selectedRowIds[0] ?? null)
@@ -115,8 +178,9 @@ export function BuildingSimulationPanel({
     }
   }, [onHeightChange, rows.length, selectedRowIds.length, showCreateModal, showRunModal, isRunning])
 
-  function draftToRowFields(simulation: SimulationDraft, id: string): SimulationRow {
-    return {
+  function draftToRowFields(simulation: SimulationDraft, id: string, base?: SimulationRow): SimulationRow {
+    const row: SimulationRow = {
+      ...base,
       id,
       description: simulation.description.trim() || `simulation ${id}`,
       year: simulation.year,
@@ -137,6 +201,7 @@ export function BuildingSimulationPanel({
       dischargeEff: Number(simulation.dischargeEff || 0).toFixed(2),
       status: simulation.status.trim() || 'pending',
     }
+    return scope ? stampScope(row, scope) : row
   }
 
   function handleCreateSimulation(simulation: SimulationDraft) {
@@ -146,7 +211,7 @@ export function BuildingSimulationPanel({
       // Update existing row
       setRows((current) => {
         nextRows = current.map((row) =>
-          row.id === editingRowId ? draftToRowFields(simulation, row.id) : row
+          row.id === editingRowId ? draftToRowFields(simulation, row.id, row) : row
         )
         return nextRows!
       })
@@ -157,7 +222,7 @@ export function BuildingSimulationPanel({
 
     let nextSelectedIds: string[] = []
     setRows((current) => {
-      const nextId = String(current.length + 1)
+      const nextId = String(Math.max(0, ...current.map((row) => Number(row.id) || 0)) + 1)
       const nextRow = draftToRowFields(simulation, nextId)
       nextRows = [...current, nextRow]
       nextSelectedIds = [nextRow.id]
@@ -201,9 +266,10 @@ export function BuildingSimulationPanel({
   async function handleRunSelected() {
     if (selectedRowIds.length === 0 || isRunning) return
 
+    if (!scope) return
     const completedRows = rows.map((row) => (
       selectedRowIds.includes(row.id)
-        ? { ...row, status: 'completed' }
+        ? stampScope({ ...row, status: 'completed' }, scope)
         : row
     ))
     setRunningRowIds(selectedRowIds)
@@ -214,7 +280,7 @@ export function BuildingSimulationPanel({
 
     try {
       if (onRunSimulations) {
-        await onRunSimulations(selectedRowIds, completedRows, runConfig)
+        await onRunSimulations(selectedRowIds, completedRows, effectiveRunConfig, scope)
       } else {
         // Standalone fallback (no backend integration): navigate with selected IDs
         setRows(completedRows)
@@ -358,8 +424,45 @@ export function BuildingSimulationPanel({
           <Alert variant="danger" className="mb-4" description={`Run failed: ${runError}`} />
         ) : null}
         <Stack direction="row" justify="between" align="center" gap={4} className="border-b border-(--border-subtle) pb-4">
-          <Text as="h2" variant="heading">Simulation</Text>
+          <div className="min-w-0">
+            <Text as="h2" variant="heading">Simulation</Text>
+            {onScopeChange && scopeOptions.length > 0 ? null : (
+              <Text size="sm" tone="muted" className="mt-0.5">
+                {scope ? (
+                  <>
+                    {scope.kind === 'community' ? 'Community' : 'Building'}{' '}
+                    <Text as="span" size="sm" weight="semibold" tone="default">{scope.name}</Text>
+                  </>
+                ) : (
+                  'No target selected'
+                )}
+              </Text>
+            )}
+          </div>
           <Stack direction="row" wrap justify="end" align="center" gap={2}>
+            {onScopeChange && scopeOptions.length > 0 ? (
+              <Select
+                value={scope ? `${scope.kind}:${scope.id}` : ''}
+                onValueChange={(value) => {
+                  const next = scopeOptions.find((option) => `${option.kind}:${option.id}` === value)
+                  if (next) onScopeChange(next)
+                }}
+                disabled={isRunning}
+              >
+                <SelectTrigger aria-label="Simulation target" className="w-fit min-w-48">
+                  <SelectValue placeholder="Choose target" />
+                </SelectTrigger>
+                <SelectContent>
+                  {scopeOptions.map((option) => (
+                    <SelectItem key={`${option.kind}:${option.id}`} value={`${option.kind}:${option.id}`}>
+                      {option.kind === 'community'
+                        ? `Community · ${option.name} (${option.buildingIds.length})`
+                        : `Building · ${option.name}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
             {onClose && (
               <Button type="button" onClick={onClose} variant="ghost" size="sm">
                 <X size={14} />
@@ -372,7 +475,7 @@ export function BuildingSimulationPanel({
                 Delete
               </Button>
             ) : null}
-            <Button type="button" onClick={() => setShowCreateModal(true)} variant="outline" size="sm">
+            <Button type="button" onClick={() => setShowCreateModal(true)} variant="outline" size="sm" disabled={!scope}>
               <Plus size={14} />
               Create new simulation
             </Button>
@@ -408,8 +511,8 @@ export function BuildingSimulationPanel({
 
         <div className="mt-4 min-h-[220px] overflow-x-auto">
           {/* The nine-column grid and its headings exist only once there is a row; the empty state centres in the panel. */}
-          <div className={cn('flex flex-col', rows.length > 0 && 'min-w-[1210px]')}>
-            <div className={cn('grid grid-cols-[40px_minmax(220px,1fr)_132px_132px_96px_96px_132px_152px_40px] items-center gap-3 px-2 py-1 text-eyebrow text-(--text-muted)', rows.length === 0 && 'hidden')}>
+          <div className={cn('flex flex-col', visibleRows.length > 0 && 'min-w-[1210px]')}>
+            <div className={cn('grid grid-cols-[40px_minmax(220px,1fr)_132px_132px_96px_96px_132px_152px_40px] items-center gap-3 px-2 py-1 text-eyebrow text-(--text-muted)', visibleRows.length === 0 && 'hidden')}>
               <Text as="span" className="text-center">Select</Text>
               <Text as="span">Name</Text>
               <Text as="span" className="whitespace-nowrap text-right">Self consumption</Text>
@@ -421,18 +524,22 @@ export function BuildingSimulationPanel({
               <Text as="span" className="text-center">More</Text>
             </div>
             <div className="mt-3 flex-1 overflow-y-auto">
-            {rows.length === 0 ? (
+            {visibleRows.length === 0 ? (
               <EmptyState
                 size="compact"
                 icon={<Play />}
-                title="No simulations yet"
-                description="Create a simulation to see it here."
+                title={scope ? 'No simulations yet' : 'Choose a target'}
+                description={
+                  scope
+                    ? `Create a simulation for ${scope.name} to see it here.`
+                    : 'Select a building or community to see and run its simulations.'
+                }
                 className="min-h-40"
               />
             ) : (
               <div className="relative isolate space-y-1">
                 <SlidingHighlight items="[data-sim-row]" className="rounded-md bg-(--surface-hover)" />
-                {rows.map((row) => {
+                {visibleRows.map((row) => {
                   const isSelected = selectedRowIds.includes(row.id)
                   const isRowRunning = runningRowIds.includes(row.id)
                   const rowRunEntries = runIndex[row.id] ?? []
@@ -501,13 +608,14 @@ export function BuildingSimulationPanel({
                             <Text as="span" className="truncate">PV <Text as="span" className="text-numeric">{row.pvFactor}</Text></Text>
                             <Text as="span" className="truncate">BESS <Text as="span" className="text-numeric">{row.batteryCapacity} kWh</Text></Text>
                             <Text as="span" className="truncate">Contract <Text as="span" className="text-numeric">{row.powerContract} kW</Text></Text>
+                            {rowTarget(row) ? null : <Text as="span" className="truncate">Unassigned · assigned on run</Text>}
                           </div>
                         </div>
                         <Text as="span" className="justify-self-end text-right text-numeric text-sm font-semibold text-(--text-soft)">{renderMetric(latestEntry?.kpis?.SC != null ? latestEntry.kpis.SC * 100 : null)}</Text>
                         <Text as="span" className="justify-self-end text-right text-numeric text-sm font-semibold text-(--text-soft)">{renderMetric(latestEntry?.kpis?.SS != null ? latestEntry.kpis.SS * 100 : null)}</Text>
                         <Text as="span" className="justify-self-end text-right text-numeric text-sm font-semibold text-(--text-soft)">{renderMetric(latestEntry?.kpis?.Cost, 0)}</Text>
                         <div><Badge status={latestStatus} size="sm" /></div>
-                        <Text as="span" className="truncate text-sm font-medium text-(--text-soft)">{latestEntry?.algorithm ?? runConfig.algorithm}</Text>
+                        <Text as="span" className="truncate text-sm font-medium text-(--text-soft)">{latestEntry?.algorithm ?? effectiveRunConfig.algorithm}</Text>
                         <Text as="span" className="whitespace-nowrap text-numeric text-sm font-medium text-(--text-soft)">{formatRunTime(latestEntry?.completedAt ?? latestEntry?.createdAt ?? null)}</Text>
                         <Button
                           type="button"
@@ -600,7 +708,8 @@ export function BuildingSimulationPanel({
       <DashboardRunSimulationModal
         open={showRunModal}
         selectedCount={selectedRowIds.length}
-        config={runConfig}
+        config={effectiveRunConfig}
+        scope={scope}
         progress={runProgress}
         onChange={setRunConfig}
         onClose={() => setShowRunModal(false)}

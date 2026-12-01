@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowLeft, BarChart3, Download, MoreHorizontal, Pencil, Plus, Send, Trash2, Upload } from 'lucide-react'
+import { ArrowLeft, BarChart3, BookTemplate, Download, MoreHorizontal, Pencil, Plus, Send, Trash2, Upload } from 'lucide-react'
 import {
   Badge,
   type BadgeStatus,
@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils'
 
 /** 28 px controls with 8 px corners; on the canvas the bordered ones are filled with the ground. */
 const CONTROL = 'h-7 gap-1.5 rounded-md px-2.5 text-sm font-medium [&_svg]:size-3.5'
-const ON_CANVAS = 'bg-(--surface-bg) hover:bg-(--surface-hover)'
+const ON_CANVAS = 'bg-(--surface-bg) hover:bg-(--surface-subtle)'
 const ICON_CONTROL = cn('size-7 rounded-md text-(--text-default) [&_svg]:size-3.5', ON_CANVAS)
 
 interface EnvironmentEditorToolbarProps {
@@ -33,6 +33,8 @@ interface EnvironmentEditorToolbarProps {
   runPanelOpen: boolean
   updatingStatus: boolean
   disabledRenaming?: boolean
+  canCreateTemplate?: boolean
+  onCreateTemplate: () => void
   onRunPanelToggle: () => void
   onCompareRunsOpen: () => void
   onStatusToggle: () => void
@@ -50,6 +52,8 @@ export function EnvironmentEditorToolbar({
   runPanelOpen,
   updatingStatus,
   disabledRenaming = false,
+  canCreateTemplate = true,
+  onCreateTemplate,
   onRunPanelToggle,
   onCompareRunsOpen,
   onStatusToggle,
@@ -96,7 +100,11 @@ export function EnvironmentEditorToolbar({
               </TooltipTrigger>
               <TooltipContent>More actions</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="end" sideOffset={6} className="min-w-48">
+            <DropdownMenuContent align="end" sideOffset={6} className="min-w-48 [&_[role=menuitem]]:h-7 [&_[role=menuitem]]:min-h-7 [&_[role=menuitem]]:py-0">
+              <DropdownMenuItem onClick={onCreateTemplate} disabled={!canCreateTemplate}>
+                <BookTemplate aria-hidden="true" />
+                Create template
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={onCompareRunsOpen}>
                 <BarChart3 aria-hidden="true" />
                 Compare runs

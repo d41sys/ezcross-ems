@@ -37,7 +37,7 @@ describe('EnvironmentTabs', () => {
       { id: 13, name: 'Harbour site' },
     ])
     mockUser = { id: '1', accessToken: 'token' }
-    useEnvironmentTabsStore.setState({ owner: '1', tabs: [], active: null, homePath: '/dashboard' })
+    useEnvironmentTabsStore.setState({ owner: '1', tabs: [], resources: [], active: null, homePath: '/dashboard' })
   })
 
   it('opens a named tab for the environment in view', async () => {
@@ -156,5 +156,110 @@ describe('EnvironmentTabs', () => {
 
     expect(await screen.findByRole('link', { name: 'LEC Template' })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByRole('link', { name: 'Harbour site' })).not.toBeInTheDocument()
+  })
+
+  it('opens a tab for a resource page without disturbing Home or the environment tabs', async () => {
+    useEnvironmentTabsStore.setState({ tabs: [{ id: 12, name: 'LEC Template', path: '/environments/12' }], homePath: '/optimization' })
+    render(at('/dashboard/library/datasets'))
+
+    const tab = await screen.findByRole('link', { name: 'Datasets' })
+    expect(tab).toHaveAttribute('aria-current', 'page')
+    expect(tab).toHaveAttribute('href', '/dashboard/library/datasets')
+    expect(screen.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/optimization')
+    expect(screen.getByRole('link', { name: 'LEC Template' })).not.toHaveAttribute('aria-current')
+    expect(useEnvironmentTabsStore.getState().homePath).toBe('/optimization')
+  })
+
+  it('closing the resource tab in view goes to its neighbour, then Home; closing another one stays put', async () => {
+    useEnvironmentTabsStore.setState({ resources: ['datasets', 'documents'], homePath: '/forecasting' })
+    const view = render(at('/dashboard/library/datasets'))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close Datasets' }))
+    expect(push).toHaveBeenCalledWith('/dashboard/library/documents')
+    expect(screen.getByRole('link', { name: 'Documents' })).toHaveFocus()
+    expect(screen.queryByRole('link', { name: 'Datasets' })).not.toBeInTheDocument()
+
+    push.mockClear()
+    view.rerender(at('/dashboard/library/documents'))
+    act(() => useEnvironmentTabsStore.setState({ resources: ['datasets', 'documents'] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Close Datasets' }))
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('closing the last tab in view, a resource, goes to the last Home page', async () => {
+    useEnvironmentTabsStore.setState({ resources: ['documents'], homePath: '/forecasting' })
+    render(at('/dashboard/library/documents'))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close Documents' }))
+
+    expect(push).toHaveBeenCalledWith('/forecasting')
+    expect(screen.getByRole('link', { name: 'Home' })).toHaveFocus()
+  })
+
+  it('shows no resource tabs of another account', () => {
+    useEnvironmentTabsStore.setState({ owner: '7', resources: ['documents'] })
+    mockUser = undefined
+    render(at('/dashboard'))
+
+    expect(screen.queryByRole('link', { name: 'Documents' })).not.toBeInTheDocument()
+  })
+
+  describe('launcher', () => {
+    const entries = ['Environments', 'Datasets', 'Documents', 'Forecasting algorithms', 'Optimization algorithms']
+    const shown = () => entries.map((name) => screen.queryByRole('link', { name })).filter(Boolean)
+
+    it('opens on keyboard focus, leads to every resource, and Escape closes it and keeps focus on the plus', async () => {
+      const user = userEvent.setup()
+      render(at('/dashboard'))
+
+      await user.tab() // Home
+      await user.tab() // the plus
+      const plus = screen.getByRole('button', { name: 'Open a tab' })
+      expect(plus).toHaveFocus()
+      expect(plus).toHaveAttribute('aria-expanded', 'true')
+      expect(shown()).toHaveLength(entries.length)
+      expect(screen.getByRole('link', { name: 'Forecasting algorithms' })).toHaveAttribute('href', '/dashboard/library/forecasting-algorithms')
+      expect(screen.getByRole('link', { name: 'Optimization algorithms' })).toHaveAttribute('href', '/dashboard/library/optimization-algorithms')
+
+      await user.tab() // into the entries
+      expect(screen.getByRole('link', { name: 'Environments' })).toHaveFocus()
+      await user.keyboard('{Escape}')
+
+      expect(shown()).toHaveLength(0)
+      expect(plus).toHaveFocus()
+    })
+
+    it('opens on hover and closes when the pointer leaves, unless a click pinned it', async () => {
+      const user = userEvent.setup()
+      render(at('/dashboard'))
+      const plus = screen.getByRole('button', { name: 'Open a tab' })
+
+      await user.hover(plus)
+      expect(shown()).toHaveLength(entries.length)
+      await user.unhover(plus)
+      await waitFor(() => expect(shown()).toHaveLength(0))
+
+      await user.click(plus) // hover opens it, the click pins it
+      await user.unhover(plus)
+      const { promise: elapsed, resolve } = Promise.withResolvers<void>()
+      setTimeout(resolve, 250)
+      await elapsed
+      expect(shown()).toHaveLength(entries.length)
+
+      await user.click(document.body)
+      expect(shown()).toHaveLength(0)
+    })
+
+    it('is reachable by a tap alone: no hover, one tap opens it and the next closes it', () => {
+      render(at('/dashboard'))
+      const plus = screen.getByRole('button', { name: 'Open a tab' })
+
+      // A tap sends a click without a mouse pointer entering first.
+      act(() => plus.click())
+      expect(shown()).toHaveLength(entries.length)
+      act(() => plus.click())
+      expect(shown()).toHaveLength(0)
+    })
   })
 })

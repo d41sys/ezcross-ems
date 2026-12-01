@@ -118,7 +118,7 @@ components:
   left-panel:
     backgroundColor: "{colors.ground}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.panel}"
+    rounded: "{rounded.control}"
     width: "56px"
   left-panel-row:
     textColor: "{colors.ink-soft}"
@@ -166,7 +166,7 @@ This is the world pinned by the owner (ADR 0015, decisions 5 to 8): "keep previo
 **Key Characteristics:**
 - Quiet grey ground, one framed canvas, floating panels edged by a hairline. No shadows anywhere.
 - Green is for the selected thing and the primary action. Focus is drawn in ink, so green keeps that meaning.
-- 28px controls and 32px left-panel rows with 8px corners; 12px corners on panes, panels and cards; 16px on dialogs.
+- 28px controls and 32px left-panel rows with 8px corners; the side navigation has 8px corners, other panes and panels 12px, and dialogs 16px.
 - One family (Be Vietnam Pro). Labels and figures use the same sans; figures keep equal-width digits.
 - Depth is white on grey plus hairlines; there is no shadow. Motion is short and functional: the left panel's width eases over 200ms, the editor's tool panel fades in, the agent pane slides in; all of it stops under reduced motion.
 
@@ -196,7 +196,7 @@ A neutral ramp of whites and cool greys, near-black ink, and one green. Status c
 - Chart lines: PV #e0a912, load #e15759, grid #4e79a7, battery #59a14f, state of charge #b07aa1; extra lines follow the Tableau ten in `--series-cat-1` to `-10`. Asset nodes carry their own colours (`--node-*`).
 
 ### Dark theme
-The dark theme keeps the app's earlier graphite-green neutrals (`--graphite-*`) and a lighter green for text (#5FD08A). Shape and type of the workbench look apply there; its colours were not redone and are not part of this record.
+Dark mode uses the graphite scale to separate layers: the canvas is graphite-950, panels and cards are graphite-800, and secondary and hover surfaces use graphite-750/700. Translucent hairlines separate surfaces without doubling edges. Selected rows use the green wash with accent text; neutral surfaces do not use green as their base colour.
 
 ### Named Rules
 **The Selected Green Rule.** Green means selected, active or the one primary action on a screen. It does not decorate headings, backgrounds or charts.
@@ -226,19 +226,19 @@ The dark theme keeps the app's earlier graphite-green neutrals (`--graphite-*`) 
 
 The window is a column: a 36px header on the ground, then a row of two panes. Gutters are 10px: the header has 10px side padding, the row leaves 10px at the left, right and bottom of the window, and the two panes are 6px apart.
 
-The header has three parts. At the left, the account avatar (a 28px button, no name). Next to it, the tabs: a pinned Home tab, a divider, one tab per open environment, then a plus that leads to the list of environments. Tabs scroll sideways inside their own strip, with the cut-off ends fading out, so Home, the plus and the controls at the right stay in place. At the right, 28px icon-only controls: search (opens the command palette), datasets, docs, notifications and the AI agent button, which hides itself while the editor's tools strip is on the page (the strip then holds that button); datasets and docs hide below 768px. Page changes are announced to screen readers.
+The header has three parts. At the left, the account avatar (a 28px button, no name). Next to it, the tabs: pinned Home, open environments and open resources. The plus reveals a launcher on hover or keyboard focus; clicking or tapping pins it open. It links to Environments, Datasets, Documents, Forecasting algorithms and Optimization algorithms. Resources open as application tabs, not right-hand panels. Tabs scroll inside their strip. Search, notifications and the AI agent button stay at the right; the agent button hides while the editor's tools strip supplies it. Page changes are announced to screen readers.
 
 The environment pane is the framed canvas: Canvas Grey, a hairline, 12px corners. It sets `--side-w`, the room the left panel takes: 0px on Home, 4rem in an environment (the rail), 15.5rem from 1024px when the user opens the list. `--side-w` is a registered length that eases over 200ms, so the panel's width and every offset that reads it move together; the panel's labels stay rendered and are clipped by the row, so rail and list are one layout at two widths. Ordinary pages start after the panel and scroll inside the pane.
 
 The left panel exists only inside an environment's tab. It floats on the pane 4px from its edges: a 56px icon rail, or from 1024px a 240px list when the user opens it; it starts as the rail. At its top are the open or close toggle (from 1024px) and a green 32px tile with the environment's name and the word "Environment". Groups follow, split by hairlines, as 32px rows with 16px icons and 8px side padding, 2px apart: Energy system, Forecasting, Optimization; then Logs, Comparison; then Monitoring. At the foot is Docs.
 
-Home has no left panel. On its white page the AI bar (up to 42rem, Quiet Tint, 12px corners, no border) sits centred on top; typing in it opens the agent pane with the same text. Below, from 1024px, a 264px rail beside the result, both ending on one line. The rail is two Quiet Tint blocks with no border, 8px apart: Recent environments (vertical tabs, newest run first, at most 40% of the rail, "Show more" after five) and Configuration (the Run and Building pickers, then "Run settings": engine and algorithm as violet tags, scope with its icon, horizon, time step, finished and solve time, label at the left and value at the right, units in muted ink). The result is a hairline-framed area: the run's name and badge, a line saying what the chart shows, Open result and a More menu (Open environment, All runs, New run), the dispatch chart of one building in kW without a legend rule, then the run's figures in a row of four with their units muted. Its result is read only for the run on show. An environment with no run shows what it is and a New run action. The other Home pages (Forecasting, Optimization, Schedules and the rest) have no navigation list of their own.
+Home has no left panel. Its centred AI composer expands on focus or typing to show the current context, starter prompts and new-chat control; submission opens the agent pane with the prompt. Expansion respects reduced motion. Below, a borderless Recent environments list and Configuration rail sit beside the result. List items have no persistent border, but retain keyboard focus indication. The result shows the run name, status, result actions and dispatch chart. A day picker and previous/next controls navigate the stored dispatch days, with controls disabled at the bounds. Changing the run resets the day; changing the building keeps it where available. The chart shows one day; the figures below describe the whole run.
 
 The AI agent pane stands at the right of the environment pane from 1024px: a quarter of the window and at least 320px wide, two fifths when expanded, framed like the environment pane. Below 1024px it lies over the page with a hairline at its left edge and no shadow. Closed, it is gone and the environment pane takes the full width; whether it is open is remembered in the browser.
 
-A nested page has a breadcrumb with 32px side padding. The environment editor draws its own grid (72px, fine hairlines) that fills the whole pane and runs behind the left panel. Its floating controls start right of the panel: the action row 14px from the top (the status badge at the left; New run, More and Publish at the right, 28px high), the tools strip under it at 56px, the view switch at the bottom left, and the building inspector or node properties panel at the top right from 56px down, 400px wide. The editor's tools are one vertical strip at the top left of the canvas, beside the left panel: Installed, Components (diagram view only), Communities, Templates, a divider, then the AI agent button (filled green while the pane is open). The chosen tool's 256px panel stands 8px to the right of the strip, level with its top, and grows downward to at most 56px from the bottom of the canvas; its list scrolls inside. Installed, the summary of what is on the site, is open from 640px when the editor loads and closes only from its own button; the other panels also close on a click on the canvas. The strip is not drawn while the run panel is open, in the network view, or while the editor is still loading; the header's AI agent button is then the one to use.
+A nested page has a breadcrumb with 32px side padding. The environment editor starts with a dotted diagram background. Its floating action row is 14px from the top: status, New run, More and Publish, with 28px controls. More includes Create template, and its actions have the same height as Publish. The tools strip and building inspector start 56px from the top. All tools begin closed, including Installed. The inspector is a nonmodal, switchable building panel: information above asset configuration tabs, then scoped run results. Unsaved asset parameters require confirmation before leaving the building. The simulation panel requires an explicit building or community target; rows and dispatch belong to that target. The tools strip is absent while this panel is open or in network view.
 
-The editor's map view replaces the grid with a tilted street map. The site's buildings stand on it as outlined 3D shapes: the community colour for members, grey for a building in no community, Workbench Green for the selected one. The city around them is drawn in the surface colour with faint outlines. Each building has a name pill above its roof (22px high, 11px text, one small square per asset type after the name); past 10 buildings only the selected one is named. A bar at the bottom centre holds the one map action, placing or moving the selected building, and lists the buildings that are not on the map yet. The zoom stack keeps its bottom right corner, with the map credit to its left.
+The map uses light community and neutral tints for building shapes, with a stronger outline for the selected building rather than a saturated green extrusion. Name pills remain readable above the roofs. The selected-building bar offers placement/movement and an actions menu with even inset spacing. Right-clicking a building, pressing its context-menu key, or using the actions button opens configuration, scoped runs, community membership and template actions. Right-dragging remains a camera operation. Zoom controls and map attribution stay at the lower right.
 
 Spacing in use is 4, 8, 10, 16 and 32px; there is no larger scale.
 
@@ -271,13 +271,13 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - **Focus / press:** ring in ink, 2px; colour changes take 150ms; pressing scales to 0.96, switched off under reduced motion. Loading shows a spinner and disables the button.
 
 ### Header tabs and account
-- **Tabs:** 28px, 8px corners, 13px text. Home is a 28px square with a 14px house icon and no word; "Home" is its name for screen readers and its tooltip. On a Home page it leads to the dashboard, and from an environment it returns to the last Home page. Idle is soft ink on nothing; hover fills the Hover Wash; the tab in view is a chip filled with Pressed Grey, with ink text at medium weight and no border (`aria-current="page"`). Environment tabs are 80 to 112px wide (up to 176px from 640px), the name truncates, and a 20px close button shows always on the tab in view and on hover or focus on the others. A hairline divider separates Home from the environment tabs; a 28px plus at the end leads to the list of environments.
-- **Account:** the avatar button at the left opens a panel 8px below it, with a hairline: name and email, Settings, Theme (Light, Dark, System), Sign out, a divider, the workspace in use, a divider, then New environment, Switch workspace (a submenu) and Manage workspaces.
+- **Tabs:** 28px high with 8px corners and 13px text. Home is a pinned icon tab. Environment and resource tabs have truncated labels and individual Close buttons; the active tab and hovered or focused tabs expose Close. The strip scrolls within the header. Resource routes deep-link and survive reload; switching accounts resets the open tabs. The plus launches Environments and the four resource pages.
+- **Account:** the avatar keeps its fill on hover and gains a border. Its menu opens below it and contains the account, theme, sign-out and workspace actions.
 - **AI agent button:** the last icon of the header's right controls, filled Workbench Green with a white icon while the pane is open. It is always rendered and hides itself with CSS while the editor's tools strip is on the page; there is no check of the page address.
-- **Narrow windows:** the strip scrolls sideways; datasets and docs hide below 768px.
+- **Narrow windows:** the tab strip scrolls without wrapping; the plus remains available by click or tap.
 
 ### Left panel
-- **Shell:** only in an environment's tab. White, 12px corners, hairline edge, no shadow, 4px from the pane's edges; a 56px rail or, from 1024px when opened, a 240px list. Its width follows `--side-w` and eases with it.
+- **Shell:** only in an environment's tab. White, 8px corners, hairline edge, no shadow, 4px from the pane's edges; a 56px rail or, from 1024px when opened, a 240px list. Its width follows `--side-w` and eases with it.
 - **Top:** the toggle (32px, 8px corners), then a 32px Workbench Green tile with 8px corners and a white icon, the name in 13px semibold and "Environment" in 11px muted ink, then a hairline.
 - **Rows:** 32px, 8px corners, 16px icon, soft ink when idle with the Hover Wash on hover. The current row has the Selected Wash (Signal Green at 10%) with Workbench Green text at semibold (`aria-current="page"`). Groups are split by hairlines.
 - **Foot:** Docs, as a plain row.
@@ -287,15 +287,15 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - A list of choices in a column (Home's environments, the settings sections): rows with 8px corners and soft ink, the Hover Wash gliding between rows on hover, and the selected row in the Selected Wash with Workbench Green text at semibold, no border.
 
 ### Editor tools strip
-- **Strip:** a white vertical bar at the top left of the canvas, 8px corners, hairline edge, with 28px tool buttons (6px corners, 15px icons): Installed, Components (diagram view only), Communities, Templates, a hairline divider, then the AI agent button. The open tool has the Selected Wash and green icon; the AI agent button is filled Workbench Green while its pane is open. The strip is absent when the run panel is open or in the network view.
-- **Panel:** the chosen tool's panel (256px) stands 8px to the right of the strip, level with its top, and grows down only, to at most 56px from the bottom of the canvas, with its list scrolling inside. It fades and shifts in over 200ms, not under reduced motion. One panel shows at a time: Installed (the site's totals per kind, label left and value right, each kind's icon in a 20px square with 4px corners in the soft tint of its asset chip) is the one open when the editor loads.
+- **Strip:** a white vertical bar with 8px corners and 28px tool buttons: Installed, Components (diagram only), Communities, Templates and the AI agent. Every selected tool uses the same wash and accent icon, including the agent. The strip is absent while the run panel is open or in network view.
+- **Panel:** one tool panel opens at a time, beside the strip, with a scrolling list. All panels start closed, including Installed. Opening and closing respects reduced motion.
 
 ### Cards / Containers
 - **Corner style:** 12px. **Background:** white. **Border:** 1px hairline; no shadow by default. Interactive cards darken the border on hover; selectable cards turn the border green with a tint and a check. Hover does not change the fill.
 - **Padding:** set by the page, not by a shared token.
 
 ### Floating panels
-- White, 12px corners, hairline edge, no shadow: the left panel, the editor's tools panels (256px, the Installed and Components panels among them), the building inspector and the node properties panel (400px each), the canvas toolbar and the selection bar. In the editor they float 10px in from the pane edge, right of the left panel; the action row sits at 14px from the top, and the tools strip and the right-hand panels start 56px from the top, under it. The row (status badge, New run, More, Publish) is not a panel: its outline controls take a white fill so they read on the canvas. Below 640px the Installed panel starts closed, the canvas toolbar is hidden and New run shows its icon only.
+- Floating editor panels retain a single hairline and no drop shadow; the side navigation uses 8px corners while the framed canvas and inspector use 12px. The inspector is 400px wide and sits below the action row. On narrow windows the controls remain usable without covering the entire canvas. Installed starts closed at every width.
 
 ### Badges
 - Fully round, 11px medium text, 1px tinted border and a 12 to 14% tinted fill with a deepened text colour. Status words are fixed (draft, published, queued, running, completed, failed, paused, cancelled, warning, pending), each mapped to one tone: neutral, success, info, brand (running), danger or warning.

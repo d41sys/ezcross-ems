@@ -7,6 +7,8 @@ import {
   Link2,
   Pencil,
   Power,
+  Play,
+  Users,
   Trash2,
 } from "lucide-react";
 import {
@@ -14,6 +16,9 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   Text,
 } from "@/components/ui";
 import { FloatingMenu } from "./floating-menu";
@@ -39,6 +44,9 @@ interface NodeContextMenuProps {
   onConnectNearby?: () => void;
   onConnectTo?: (nodeId: string) => void;
   onSaveAsTemplate?: () => void;
+  onOpenRuns?: () => void;
+  communities?: Array<{ id: number; name: string }>;
+  onAddToCommunity?: (id: number) => void;
   onClose: () => void;
 }
 
@@ -57,6 +65,9 @@ export function NodeContextMenu({
   onConnectNearby,
   onConnectTo,
   onSaveAsTemplate,
+  onOpenRuns,
+  communities = [],
+  onAddToCommunity,
   onClose,
 }: NodeContextMenuProps) {
   return (
@@ -67,6 +78,12 @@ export function NodeContextMenu({
       onClose={onClose}
       ariaLabel={`${label} actions`}
     >
+      {onOpenRuns && (
+        <DropdownMenuItem onSelect={onOpenRuns}>
+          <Play size={13} className="opacity-60" />
+          <Text as="span" size="sm">Open runs</Text>
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onSelect={onEdit}>
         <Pencil size={13} className="opacity-60" />
         <Text as="span" size="sm">Edit properties</Text>
@@ -110,6 +127,24 @@ export function NodeContextMenu({
           )}
           <Text as="span" size="sm">{enabled ? "Disable node" : "Enable node"}</Text>
         </DropdownMenuItem>
+      )}
+
+      {onAddToCommunity && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>
+            <Users size={13} className="opacity-60" />
+            <Text as="span" size="sm">Add to community</Text>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            {communities.length === 0 ? (
+              <DropdownMenuItem disabled>No available communities</DropdownMenuItem>
+            ) : communities.map((community) => (
+              <DropdownMenuItem key={community.id} onSelect={() => onAddToCommunity(community.id)}>
+                {community.name}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
       )}
 
       {onSaveAsTemplate && (

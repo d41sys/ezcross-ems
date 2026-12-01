@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DashboardClient } from '@/components/dashboard/dashboard-client'
 import { getEnvironments, getExperimentResults, getExperiments, type Environment, type Experiment } from '@/lib/api'
 import type * as ApiModule from '@/lib/api'
+import type * as ChartModule from '@/components/charts/energy-time-series-chart'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -13,9 +14,7 @@ vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { name: 'Alex Doe', accessToken: 'token' } }, status: 'authenticated' }),
 }))
 
-vi.mock('@/components/agent/agent-provider', () => ({
-  useAgent: () => ({ draft: '', setDraft: vi.fn(), open: vi.fn(), isOpen: false, send: vi.fn(), pending: false, enqueue: vi.fn() }),
-}))
+vi.mock('@/components/agent/agent-provider', () => ({ useAgent: () => agent }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
@@ -65,7 +64,35 @@ const run: Experiment = {
   forecastHorizonDays: 1,
 }
 
+// The agent pane's state is the provider's; the bar only reads and calls it.
+const agent = vi.hoisted(() => ({
+  draft: '',
+  setDraft: vi.fn(),
+  open: vi.fn(),
+  isOpen: false,
+  send: vi.fn(),
+  pending: false,
+  enqueue: vi.fn(),
+  newConversation: vi.fn(),
+}))
+
+// echarts needs a canvas; the chart is only asked what it was given.
+vi.mock('@/components/charts/energy-time-series-chart', async (importOriginal) => ({
+  ...(await importOriginal<typeof ChartModule>()),
+  EnergyTimeSeriesChart: ({ labels, series }: { labels: string[]; series: { values: number[] }[] }) => (
+    <div data-testid="dispatch-chart">
+      {labels.length} samples, pv {series[0].values[0]} to {series[0].values[labels.length - 1]}
+    </div>
+  ),
+}))
+
 describe('DashboardClient', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    agent.draft = ''
+    agent.send.mockResolvedValue(true)
+  })
+
   beforeEach(() => {
     vi.mocked(getEnvironments).mockResolvedValue(environments)
     vi.mocked(getExperiments).mockResolvedValue([run, { ...run, id: 41, service: 'forecasting', environmentId: 7 }])
@@ -114,5 +141,59 @@ describe('DashboardClient', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'LEC dispatch' })).toBeInTheDocument())
+  })
+
+  it('opens the bar to examples on focus without opening the agent pane, and sends into the pane only on submit', async () => {
+    render(<DashboardClient />)
+    const input = await screen.findByRole('textbox', { name: 'Ask the AI agent' })
+    expect(screen.queryByRole('button', { name: 'Explain the dispatch of EXP-40' })).not.toBeInTheDocument()
+
+    fireEvent.focus(input)
+    expect(screen.getByRole('button', { name: 'Explain the dispatch of EXP-40' })).toBeInTheDocument()
+    expect(screen.getByText(/Rotterdam LEC · EXP-40 · North Office/)).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'hi' } })
+    expect(agent.setDraft).toHaveBeenCalledWith('hi')
+    expect(agent.open).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Explain the dispatch of EXP-40' }))
+    expect(agent.setDraft).toHaveBeenLastCalledWith('Explain the dispatch of EXP-40')
+
+    // The provider owns the text; the mock is stale until the bar renders again.
+    agent.draft = 'Explain EXP-40'
+    fireEvent.blur(input)
+    fireEvent.focus(input)
+    fireEvent.submit(input.closest('form')!)
+    await waitFor(() => expect(agent.send).toHaveBeenCalledWith('Explain EXP-40'))
+    expect(agent.open).toHaveBeenCalled()
+    expect(agent.newConversation).not.toHaveBeenCalled()
+  })
+
+  it('steps through the days of the dispatch by its own time steps and stops at the first and last day', async () => {
+    // 48 hourly steps: the clock wraps at 24, the time step does not.
+    vi.mocked(getExperimentResults).mockResolvedValue({
+      metrics: {},
+      chartData: Array.from({ length: 48 }, (_, step) => ({ t: `${String(step % 24).padStart(2, '0')}:00`, timeStep: step, pv: step })),
+    })
+    render(<DashboardClient />)
+
+    expect(await screen.findByTestId('dispatch-chart')).toHaveTextContent('24 samples, pv 0 to 23')
+    expect(screen.getByRole('button', { name: 'Previous day' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
+    expect(screen.getByTestId('dispatch-chart')).toHaveTextContent('24 samples, pv 24 to 47')
+    expect(screen.getByRole('button', { name: 'Next day' })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: 'Choose day' })).toHaveTextContent('Day 2')
+  })
+
+  it('keeps the day picker visible and disables both bounds for a single-day result', async () => {
+    vi.mocked(getExperimentResults).mockResolvedValue({
+      metrics: {},
+      chartData: Array.from({ length: 24 }, (_, step) => ({ t: `${String(step).padStart(2, '0')}:00`, timeStep: step, pv: step })),
+    })
+    render(<DashboardClient />)
+
+    expect(await screen.findByTestId('dispatch-chart')).toHaveTextContent('24 samples, pv 0 to 23')
+    expect(screen.getByRole('combobox', { name: 'Choose day' })).toHaveTextContent('Day 1')
+    expect(screen.getByRole('button', { name: 'Previous day' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next day' })).toBeDisabled()
   })
 })

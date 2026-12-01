@@ -142,9 +142,9 @@ const NOUN: Record<BuildingProfileKind, string> = { demand: 'demand', pv: 'PV' }
 
 /**
  * Simulations read the building's newest uploaded full-year (8,760 h) profile, so the sources are
- * the two ways to upload one: a workspace dataset or a CSV file.
+ * the ways to upload one: a workspace dataset, a CSV file or a completed forecast run.
  */
-type ProfileSourceMode = 'dataset' | 'file'
+type ProfileSourceMode = 'dataset' | 'file' | 'forecast'
 
 /** The upload made from this dialog: a workspace dataset or a CSV file. */
 export interface AppliedProfile {
@@ -169,12 +169,13 @@ export interface ProfileSourceFieldProps {
   /** Upload the dataset's values as the building's profile. */
   onApplyDataset: (dataset: Dataset) => void
   onUpload: (file: File) => void
+  /** Content of the Forecast source (its toggle shows only when given). */
+  forecast?: ReactNode
 }
 
 /**
- * An hourly profile for simulations: pick a workspace dataset (its values are
- * uploaded as the building's profile) or upload a CSV, and see which stored
- * year the simulations will read.
+ * An hourly profile for simulations: store workspace data, a CSV or forecast
+ * values per year. Scoped simulations read the profile matching their run year.
  */
 export function ProfileSourceField({
   title,
@@ -187,6 +188,7 @@ export function ProfileSourceField({
   accept,
   onApplyDataset,
   onUpload,
+  forecast,
 }: ProfileSourceFieldProps) {
   const id = useId()
   // Only CSV datasets can go through the profile upload.
@@ -212,6 +214,7 @@ export function ProfileSourceField({
         >
           <ToggleGroupItem value="dataset">Dataset</ToggleGroupItem>
           <ToggleGroupItem value="file">Upload file</ToggleGroupItem>
+          {forecast ? <ToggleGroupItem value="forecast">Forecast</ToggleGroupItem> : null}
         </ToggleGroup>
       </div>
 
@@ -252,6 +255,11 @@ export function ProfileSourceField({
             <UploadButton label={`Upload ${title.toLowerCase()}`} accept={accept} uploading={applying} hasFile={Boolean(inUse)} onUpload={onUpload} />
           </div>
         </Collapse>
+        {forecast ? (
+          <Collapse open={mode === 'forecast'} innerClassName="-m-1 p-1">
+            {forecast}
+          </Collapse>
+        ) : null}
       </div>
 
       <div role="status" className="flex min-w-0">
@@ -261,7 +269,7 @@ export function ProfileSourceField({
           </Text>
         ) : inUse ? (
           <Text size="xs" tone="muted" leading="relaxed" className="text-pretty">
-            Simulations use the{' '}
+            Stored{' '}
             <Text as="span" mono>
               {inUse.year}
             </Text>{' '}
@@ -288,7 +296,7 @@ export function ProfileSourceField({
       {shadowed ? (
         <Alert
           variant="warning"
-          description={`${applied.origin} was stored as ${applied.year}, but simulations use the newest year (${inUse.year}).`}
+          description={`${applied.origin} was stored as ${applied.year}. Set the simulation year to ${applied.year} to use it; the latest stored profile is ${inUse.year}.`}
         />
       ) : null}
       {error ? <Alert variant="danger" description={error} /> : null}

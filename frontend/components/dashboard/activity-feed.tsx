@@ -1,7 +1,7 @@
 import { Building2, CalendarClock, Cpu, Database, TrendingUp, Zap, type LucideIcon } from 'lucide-react'
 
 import { Badge, Link, Text, Timeline, type TimelineItem, type TimelineItemState } from '@/components/ui'
-import { PanelLink } from '@/components/layout/side-panels'
+import { RESOURCE_HREF } from '@/components/layout/resource-tabs'
 import type { ActivityCategory, ActivityItem } from '@/lib/api/activity'
 import { formatDateTime, formatRelativeTime, formatTime } from '@/lib/formatters'
 
@@ -50,7 +50,7 @@ export function activityHref(item: ActivityItem): string | null {
     case 'schedule':
       return '/schedules'
     case 'dataset':
-      return '?panel=data'
+      return RESOURCE_HREF.datasets
   }
 }
 
@@ -110,15 +110,9 @@ function toTimelineItem(item: ActivityItem, compact: boolean): TimelineItem {
     label: (
       <Text as="span" className="flex min-w-0 items-center gap-2">
         {href ? (
-          item.objectType === 'dataset' ? (
-            <PanelLink panel="data" animation="none" variant="subtle" className="min-w-0 truncate font-medium text-(--text-default) hover:text-(--accent-text)">
-              {item.objectName}
-            </PanelLink>
-          ) : (
-            <Link href={href} animation="none" variant="subtle" className="min-w-0 truncate font-medium text-(--text-default) hover:text-(--accent-text)">
-              {item.objectName}
-            </Link>
-          )
+          <Link href={href} animation="none" variant="subtle" className="min-w-0 truncate font-medium text-(--text-default) hover:text-(--accent-text)">
+            {item.objectName}
+          </Link>
         ) : (
           <Text as="span" variant="inherit" truncate>
             {item.objectName}

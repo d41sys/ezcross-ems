@@ -1,3 +1,4 @@
+import type { Asset } from '@/lib/api'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { Edge, Node } from '@xyflow/react'
 import { useState, type MouseEvent, type ReactNode } from 'react'
@@ -102,7 +103,7 @@ const SUPERMARKET = makeNodeData('buildingNode', {
   assetBadges: ['PV', 'BESS', 'EV'],
   assetRows: [
     { label: 'PV', value: '150 kW' },
-    { label: 'BESS', value: '215 kWh / 100 kW' },
+    { label: 'BESS', value: '215 kWh · 100 kW' },
     { label: 'EV', value: '44 kW' },
   ],
 })
@@ -181,12 +182,30 @@ const DIAGRAM_ASSETS: OneLineDiagramAsset[] = [
 ]
 
 const TREE_BUILDINGS = [
-  { id: 1, name: 'Residential block A', zone_index: 0, connected_to_network: true, lec_id: 1 },
-  { id: 2, name: 'Residential block B', zone_index: 0, connected_to_network: true, lec_id: 1 },
-  { id: 3, name: 'School De Regenboog', zone_index: 0, connected_to_network: true, lec_id: 1 },
-  { id: 4, name: 'Office Buiksloterham', zone_index: 1, connected_to_network: true, lec_id: 2 },
-  { id: 5, name: 'Supermarket', zone_index: 1, connected_to_network: true, lec_id: 2 },
-  { id: 6, name: 'Sports hall (not yet connected)', zone_index: 1, connected_to_network: false, lec_id: null },
+  { id: 1, name: 'Residential block A', zone_index: 0, building_type: 'RESIDENTIAL', floor_area_m2: 2400, electricity_demand_kwh_m2_yr: 30, connected_to_network: true, lec_id: 1 },
+  { id: 2, name: 'Residential block B', zone_index: 0, building_type: 'RESIDENTIAL', floor_area_m2: 1800, electricity_demand_kwh_m2_yr: 30, connected_to_network: true, lec_id: 1 },
+  { id: 3, name: 'School De Regenboog', zone_index: 0, building_type: 'SCHOOL', floor_area_m2: 3200, electricity_demand_kwh_m2_yr: 45, connected_to_network: true, lec_id: 1 },
+  { id: 4, name: 'Office Buiksloterham', zone_index: 1, building_type: 'OFFICE', floor_area_m2: 5200, electricity_demand_kwh_m2_yr: 70, connected_to_network: true, lec_id: 2 },
+  { id: 5, name: 'Supermarket', zone_index: 1, building_type: 'RETAIL', floor_area_m2: 2100, electricity_demand_kwh_m2_yr: 220, connected_to_network: true, lec_id: 2 },
+  { id: 6, name: 'Sports hall (not yet connected)', zone_index: 1, building_type: 'MIXED', connected_to_network: false, lec_id: null },
+]
+
+const treeAsset = (id: number, building_id: number, asset_type: string, capacity_kw: number, storage_kwh: number | null = null): Asset => ({
+  id, name: asset_type, asset_type, capacity_kw, storage_kwh, efficiency: null, environment_id: 42, building_id,
+})
+
+const TREE_ASSETS: Asset[] = [
+  treeAsset(1, 1, 'SOLAR_PV', 80),
+  treeAsset(2, 3, 'SOLAR_PV', 120),
+  treeAsset(3, 3, 'BATTERY', 50, 100),
+  treeAsset(4, 5, 'SOLAR_PV', 150),
+  treeAsset(5, 5, 'HEAT_PUMP', 40),
+  treeAsset(6, 5, 'BATTERY', 100, 215),
+]
+
+const TREE_CABLES = [
+  { id: 'cable-lv0-1', source: 'lvBus-0', sourceHandle: 'bottom-left', target: 'tap-1', targetHandle: 'top', distance_meters: 85, cable_type: 'underground' as const, max_capacity_kw: 250 },
+  { id: 'cable-mv-tx1', source: 'mvBus', sourceHandle: 'bottom-center', target: 'transformer-1', targetHandle: 'top', distance_meters: 1250, cable_type: 'submarine' as const },
 ]
 
 const TREE_LECS = [
@@ -397,7 +416,7 @@ export const Overview: Story = {
       >
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <State label="Transformer selected" className="h-[480px]">
-            <NetworkTreeView buildings={TREE_BUILDINGS} lecs={TREE_LECS} selectedNodeId="transformer-0" onNodeSelect={fn()} onNodeDoubleClick={fn()} />
+            <NetworkTreeView buildings={TREE_BUILDINGS} lecs={TREE_LECS} assets={TREE_ASSETS} customEdges={TREE_CABLES} selectedNodeId="transformer-0" onNodeSelect={fn()} onNodeDoubleClick={fn()} />
           </State>
           <State label="No buildings" className="h-[480px]">
             <NetworkTreeView buildings={[]} lecs={[]} onNodeSelect={fn()} onNodeDoubleClick={fn()} />
@@ -487,7 +506,7 @@ export const TopologyFitView: Story = {
   render: () => (
     <div className="p-8">
       <div className="h-[560px] overflow-hidden rounded-lg border border-(--border-default)">
-        <NetworkTreeView buildings={TREE_BUILDINGS} lecs={TREE_LECS} onNodeSelect={fn()} onNodeDoubleClick={fn()} />
+        <NetworkTreeView buildings={TREE_BUILDINGS} lecs={TREE_LECS} assets={TREE_ASSETS} customEdges={TREE_CABLES} onNodeSelect={fn()} onNodeDoubleClick={fn()} />
       </div>
     </div>
   ),

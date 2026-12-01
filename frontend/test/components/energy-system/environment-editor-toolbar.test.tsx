@@ -6,6 +6,7 @@ import { EnvironmentEditorToolbar } from '@/components/energy-system/environment
 function renderToolbar(overrides: Partial<Parameters<typeof EnvironmentEditorToolbar>[0]> = {}) {
   const handlers = {
     onRunPanelToggle: vi.fn(),
+    onCreateTemplate: vi.fn(),
     onStatusToggle: vi.fn(),
     onRename: vi.fn(),
   }
