@@ -6,7 +6,6 @@ import {
   DashboardLoadingShell,
   DashboardPageShell,
   DashboardShell,
-  MarketingShell,
   PageSection,
   RouteError,
 } from '@/components/layout'
@@ -46,17 +45,15 @@ describe('layout shell primitives', () => {
     expect(screen.getByTestId('environment-pane')).toContainElement(screen.getByRole('main'))
   })
 
-  it('renders page, marketing, and loading shells with stable dimensions', () => {
+  it('renders page and loading shells with stable dimensions', () => {
     render(
       <>
-        <MarketingShell>Marketing content</MarketingShell>
         <DashboardPageShell header={<h1>Projects</h1>}>Project content</DashboardPageShell>
         <DashboardLoadingShell label="Loading projects" />
         <PageSection>Section content</PageSection>
       </>,
     )
 
-    expect(screen.getByTestId('marketing-shell')).toHaveTextContent('Marketing content')
     // The loading shell is built on the same page shell, so there are two; the first is the page itself.
     expect(screen.getAllByTestId('dashboard-page-shell')[0]).toHaveTextContent('Project content')
     expect(screen.getByRole('status', { name: 'Loading projects' })).toBeInTheDocument()

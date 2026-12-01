@@ -2,16 +2,12 @@
 
 ## Purpose
 
-These four archetypes are the reusable layout and composition contract for future DigiRES page work.
+These three archetypes are the reusable layout and composition contract for future DigiRES page work.
 
 Each route family should map to exactly one archetype so layout grammar is chosen deliberately rather than ad hoc.
 
 ## Route Mapping
 
-- `marketing`
-  - `frontend/app/(marketing)/page.tsx`
-  - `frontend/app/(marketing)/about/page.tsx`
-  - `frontend/app/(marketing)/demos/page.tsx`
 - `dashboard`
   - `frontend/app/(dashboard)/dashboard/page.tsx`
   - `frontend/app/(dashboard)/dashboard/projects/**`
@@ -20,31 +16,8 @@ Each route family should map to exactly one archetype so layout grammar is chose
   - `frontend/app/(dashboard)/dashboard/environments/[id]/page.tsx`
   - `frontend/app/(dashboard)/dashboard/environments/[id]/**`
 - `docs / knowledge`
-  - `frontend/app/(marketing)/components/page.tsx`
+  - `frontend/app/(dashboard)/docs/page.tsx`
   - future help, docs, and structured guidance surfaces
-
-## Marketing
-
-Purpose: public-facing, narrative, trust-building pages with clear CTA flow.
-
-Required zones:
-
-- Hero band with headline, supporting copy, primary CTA, secondary CTA, and one focal visual module
-- Trust or proof strip using compact `Badge`, `LogoCloud`, or metric cards
-- Two to four narrative sections using `Card`, `Tabs`, `Accordion`, or `Timeline`
-- Closing CTA band with one primary action only
-
-Composition rules:
-
-- Use `Button`, `Card`, `Badge`, `LogoCloud`, `Tabs`, `Accordion`, `Separator`, and approved FX surfaces
-- Do not place dashboard-style dense tables above the fold
-- Keep copy hierarchy editorial, spacious, and action-light
-
-Responsive behavior:
-
-- Hero stacks to one column on mobile
-- Proof strip collapses into vertical cards or a carousel when needed
-- Core marketing pages do not use side navigation
 
 ## Dashboard
 

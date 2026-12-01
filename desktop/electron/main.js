@@ -21,14 +21,10 @@ const HEADER = 'header[role="banner"][data-testid]'
 
 // On macOS the window has no title bar of its own: the app header is the title bar.
 // Its empty space drags the window, and it makes room for the window buttons while they show.
-// The marketing header (no data-testid) has its logo where the window buttons are, so it moves down instead.
-const BUTTONS_CSS = `
-  ${HEADER} { padding-left: 82px; }
-  header[role="banner"]:not([data-testid]) { padding-top: 30px; }
-`
+const BUTTONS_CSS = `${HEADER} { padding-left: 82px; }`
 const WINDOW_CSS = `
-  header[role="banner"] { -webkit-app-region: drag; }
-  header[role="banner"] :is(button, a, input, [role="tab"], [role="button"]) { -webkit-app-region: no-drag; }
+  ${HEADER} { -webkit-app-region: drag; }
+  ${HEADER} :is(button, a, input, [role="tab"], [role="button"]) { -webkit-app-region: no-drag; }
   body:not(:has(header[role="banner"]))::before {
     content: ""; position: fixed; inset: 0 0 auto 0; height: 28px; z-index: 2147483647; -webkit-app-region: drag;
   }
@@ -226,7 +222,6 @@ else {
     })
     showStatus('Starting ezcross-ems…')
     await startServices()
-    // The root path is the marketing site; the app opens on the dashboard (or sign-in).
     if (!quitting) win.loadURL(`${WEB}/dashboard`)
   })
 }
