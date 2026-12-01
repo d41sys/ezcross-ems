@@ -133,3 +133,7 @@ harness/evals/runs/
 
 # Design-agent working files stay local.
 .impeccable/
+
+# Datasets that stay on this computer (not published).
+backend/innova-dataset-hour-with-covs.csv
+backend/data_with_avg_weather_openmeteo.csv
