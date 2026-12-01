@@ -62,10 +62,11 @@ function readPalette(host: HTMLElement) {
     return getComputedStyle(probe).color
   }
   const surface = resolved('var(--surface-bg)')
-  const mix = (colour: string, strength = 1): Rgb => {
+  const buildingSurface = resolved('var(--graphite-50)')
+  const mix = (colour: string, strength = 1, base = surface): Rgb => {
     if (!ctx) return [128, 128, 128]
     ctx.globalAlpha = 1
-    ctx.fillStyle = surface
+    ctx.fillStyle = base
     ctx.fillRect(0, 0, 1, 1)
     ctx.globalAlpha = strength
     ctx.fillStyle = resolved(colour)
@@ -77,11 +78,11 @@ function readPalette(host: HTMLElement) {
     city: mix('var(--surface-bg)'),
     cityEdge: mix('var(--text-default)', 0.32),
     edge: mix('var(--text-default)', 0.85),
-    noCommunity: mix('var(--text-default)', 0.16),
-    selected: mix('var(--interactive-primary-bg)', 0.4),
+    noCommunity: mix('var(--text-default)', 0.16, buildingSurface),
+    selected: mix('var(--interactive-primary-bg)', 0.4, buildingSurface),
     outline: mix('var(--interactive-primary-bg)'),
-    pick: mix('var(--interactive-primary-bg)', 0.45),
-    communities: LEC_HIGHLIGHT_COLORS.map((colour) => mix(colour, 0.32)),
+    pick: mix('var(--interactive-primary-bg)', 0.45, buildingSurface),
+    communities: LEC_HIGHLIGHT_COLORS.map((colour) => mix(colour, 0.32, buildingSurface)),
   }
   probe.remove()
   return palette

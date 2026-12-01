@@ -24,6 +24,7 @@ const ROW = cn(
 export function TabLauncher() {
   const activate = useEnvironmentTabsStore((state) => state.activate)
   const [open, setOpen] = useState(false)
+  const [offset, setOffset] = useState(0)
   const pinned = useRef(false)
   const pointerDown = useRef(false)
   const returningFocus = useRef(false)
@@ -32,10 +33,17 @@ export function TabLauncher() {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const listId = useId()
 
+  const position = useCallback(() => {
+    const left = rootRef.current?.getBoundingClientRect().left ?? 0
+    const width = Math.min(240, window.innerWidth - 16)
+    setOffset(Math.max(8, Math.min(left, window.innerWidth - width - 8)) - left)
+  }, [])
+
   const show = useCallback(() => {
     clearTimeout(closeTimer.current)
+    position()
     setOpen(true)
-  }, [])
+  }, [position])
   const hide = useCallback(() => {
     clearTimeout(closeTimer.current)
     pinned.current = false
@@ -51,12 +59,16 @@ export function TabLauncher() {
   // A tap or click elsewhere closes the launcher, pinned or not.
   useEffect(() => {
     if (!open) return
+    window.addEventListener('resize', position)
     const onPointerDown = (event: PointerEvent) => {
       if (!rootRef.current?.contains(event.target as Node)) hide()
     }
     document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [open, hide])
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('resize', position)
+    }
+  }, [open, hide, position])
 
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.key === 'Escape' && open) {
@@ -130,8 +142,8 @@ export function TabLauncher() {
 
       {open && (
         // The padding bridges the gap to the button, so the pointer can cross it without closing the launcher.
-        <div className="absolute top-full left-0 z-50 pt-1">
-          <div id={listId} role="group" aria-label="Open in a tab" className="flex w-60 flex-col gap-0.5 rounded-md border border-(--border-default) bg-(--surface-overlay) p-1">
+        <div className="absolute top-full z-50 pt-1" style={{ left: offset }}>
+          <div id={listId} role="group" aria-label="Open in a tab" className="flex w-60 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-md border border-(--border-default) bg-(--surface-overlay) p-1">
             <Link
               href="/environments"
               animation="none"

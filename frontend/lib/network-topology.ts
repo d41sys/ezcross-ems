@@ -221,7 +221,7 @@ export interface FlatTopologyNode {
   parentId: string | null
 }
 
-const NODE_WIDTH = 160
+const NODE_WIDTH = 220
 const NODE_HEIGHT = 60
 const LEVEL_GAP = 100
 const SIBLING_GAP = 48
@@ -271,7 +271,7 @@ export const DIAGRAM = {
   cardHeight: 64,
   barHeight: 24,
   /** How far a bar runs past the outermost feeder it carries, so its label has room. */
-  barReach: 92,
+  barReach: 120,
   levelGap: 48,
 } as const
 
