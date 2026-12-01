@@ -1,7 +1,0 @@
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: digires
-  labels:
-    app.kubernetes.io/name: digires
-    app.kubernetes.io/part-of: enecross
