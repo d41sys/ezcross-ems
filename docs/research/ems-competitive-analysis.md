@@ -12,7 +12,7 @@ ezcross-ems is TU/e's lab EMS: simulation, forecasting, optimisation and energy-
 - Features that make results **reproducible, comparable and explainable** are the differentiator; competitors are weak there (see §5).
 - A feature is only proposed when it helps research on forecasting, optimisation, flexibility or market mapping, or when it makes the lab tool credible against the DigiRES objectives (O3, O4 in `CONTEXT.md`).
 
-Note: there is no `docs/problem-statement.md` in the repository at this commit. The product framing above comes from `README.md`, `CONTEXT.md` and `ems-landscape.md`. `README.md` is partly stale (it still describes the Phase 1-5 feature list and 36 backend tests); the code was used as the source of truth in §4.
+Note: the lab's problem statement is not in the repository. The product framing above comes from `README.md`, `CONTEXT.md` and `ems-landscape.md`. `README.md` is partly stale (it still describes the Phase 1-5 feature list and 36 backend tests); the code was used as the source of truth in §4.
 
 ## 2. Method and evidence rules
 

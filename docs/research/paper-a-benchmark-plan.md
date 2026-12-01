@@ -7,8 +7,8 @@ Target venue: NeurIPS Datasets & Benchmarks track (ICORE2026 A* conference; D&B 
 Open benchmark for multi-asset, multi-market energy management across a day-ahead commitment and real-time recourse, on DigiRES demo-site data. Gap vs existing benchmarks: CityLearn has no market products, Grid2Op is TSO topology control, ProOPF (ICML 2026) covers only OPF modelling.
 
 ## Scope source
-- Authoritative: DigiRES per-site demo use cases (proposal WP5, lines 1491–1530; `docs/problem-statement.md:14,21`). The IoE reports KPI-vs-baseline on these.
-- MetaLearn `scripts/runs/use_cases.json` is self-described as "Editable placeholders, not validated against the dataset" (`docs/problem-statement.md:31`). Map its operating modes onto the WP5 use cases; never use it as the scope.
+- Authoritative: DigiRES per-site demo use cases (proposal WP5, lines 1491–1530; the lab's problem statement (not published)). The IoE reports KPI-vs-baseline on these.
+- MetaLearn `scripts/runs/use_cases.json` is self-described as "Editable placeholders, not validated against the dataset" (the lab's problem statement (not published)). Map its operating modes onto the WP5 use cases; never use it as the scope.
 - The 5 UI presets (`docs/superpowers/specs/2026-08-31-usecase-first-experiments-landing-design.md`) are a UI convenience, not benchmark scope.
 
 ## Oracle and references
@@ -19,7 +19,7 @@ Open benchmark for multi-asset, multi-market energy management across a day-ahea
 ## Reproducibility requirements
 - Open-solver path (HiGHS or OR-Tools) for oracle and baselines; Gurobi optional. Expert and the bilevel DA aggregator currently need `gurobipy`.
 - Fixed data splits, seeds, data hashes, pinned environment; statistical reporting (mean ± CI over seeds).
-- Release only data the partners clear (open question 1 in `docs/problem-statement.md:77`).
+- Release only data the partners clear (open question 1 in the lab's problem statement (not published)).
 
 ## Metrics
 % of J* captured, `ImbalanceVolume`, constraint violations, battery cycles/degradation, compute time vs number of assets.

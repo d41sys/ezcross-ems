@@ -1,6 +1,6 @@
 # Why build ezcross-ems: the energy case
 
-Date: 2026-11-25. Inputs: [`ems-app-comparison.md`](ems-app-comparison.md) (24 EMS apps), [`ems-landscape.md`](ems-landscape.md) §4 (DigiRES proposal gaps), [`agent-literature-review.md`](agent-literature-review.md), [`../problem-statement.md`](../problem-statement.md).
+Date: 2026-11-25. Inputs: [`ems-app-comparison.md`](ems-app-comparison.md) (24 EMS apps), [`ems-landscape.md`](ems-landscape.md) §4 (DigiRES proposal gaps), [`agent-literature-review.md`](agent-literature-review.md).
 
 **Claim.** Energy-flexibility research has no neutral test bed where flexibility methods can be compared fairly across multi-asset, multi-carrier, multi-market settings, under uncertainty, on real demo-site data. Existing EMS are built to operate assets or sell flexibility, not to produce comparable, reproducible evidence. ezcross-ems is that test bed; each feature exists because a specific energy question cannot be answered without it.
 
@@ -22,14 +22,14 @@ Five energy gaps. The first four are quoted from the DigiRES proposal (lines 174
 2. **One carrier at a time.** Forecasting and EMS cover "one energy carrier (electricity, mobility, or heat)" (lines 212–215). A heat-pump shift changes both grid congestion and thermal comfort; no surveyed tool co-optimises both.
 3. **No uncertainty.** Open-source schedulers use point forecasts. Deliverable flexibility depends on forecast error; ignoring it causes imbalance and failed activations. DigiRES KER4.2 requires a stochastic Flexibility Region; none of the 24 apps produces one.
 4. **One market product per asset.** "Centrica-DSR was designed for clustering BESS units for FCR" (lines 289–294). The open question is how to map pooled flexibility to DA, intraday and aFRR. Commercial platforms do it with closed methods; open-source tools do not do it.
-5. **Evidence does not accumulate.** Energy research lags in open code and data, so results cannot be reproduced (Pfenninger et al., 2017, *Energy Policy* 101). The lab shows the same: `.pkl` results, baselines in two versions, studies that cannot be rerun (`problem-statement.md` §2).
+5. **Evidence does not accumulate.** Energy research lags in open code and data, so results cannot be reproduced (Pfenninger et al., 2017, *Energy Policy* 101). The lab shows the same: `.pkl` results, baselines in two versions, studies that cannot be rerun (the lab's problem statement (not published) §2).
 
 ## 2. Why each feature, as an energy question
 
 | Feature | Energy question it answers | Why other EMS cannot answer it |
 |---|---|---|
 | Prebuilt environments from real demo sites (Innova, Befo, Chalmers, OpenThor) | Does a flexibility method generalise across site types, asset mixes and carriers? | Commercial EMS are tied to their own fleets; open-source tools ship no curated real-site datasets |
-| DA → RT simulation engine | How much day-ahead flexibility value survives real-time deviations; what is the imbalance volume? | Flexibility value exists only against a committed DA schedule. Lab example: PPO beat baselines on cost but lost on `ImbalanceVolume`; a zero end-of-day SoC penalty let the battery drift (`problem-statement.md` worked example) |
+| DA → RT simulation engine | How much day-ahead flexibility value survives real-time deviations; what is the imbalance volume? | Flexibility value exists only against a committed DA schedule. Lab example: PPO beat baselines on cost but lost on `ImbalanceVolume`; a zero end-of-day SoC penalty let the battery drift (the lab's problem statement (not published) worked example) |
 | Fixed baselines + perfect-foresight oracle (BAU, rule-based, Myopic, Expert ex-post) | What share of the theoretical value does a method capture? | Vendor claims use different baselines; "% of oracle captured" is the only measure comparable across sites and tariffs |
 | One algorithm interface (MILP, MPC, MARL, PPO, rule-based) | Which method class fits which flexibility problem, at what compute cost? | Commercial methods are closed; each open-source tool implements one method |
 | Probabilistic forecasting with a baseline check | Does a forecast beat the operator's DA nomination, and significantly? | Innova: 2025 model beat the nomination by ~490 kWh/h MAE (significant); the 2026 window was not significant (`ems-agent-harness-research.md` §4.3). Without baseline and CI you report a false win |

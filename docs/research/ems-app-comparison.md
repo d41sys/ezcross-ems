@@ -66,7 +66,7 @@ Method: four parallel desk-research passes over vendor pages, data sheets, help 
 |---|---|---|---|---|---|---|---|---|---|
 | ezcross-ems | ✓ Innova, Open-Meteo, CSV | ✓ MILP, MPC, QMIX, PPO | ✓ TiDE, LightGBM, P10–P90 | ◐ DA engine, RT env | ◐ catalogue, P2P, no bids | ◐ forecasting agent | ✓ SHAP (RL dispatch), counterfactuals, forecast perturbation | ✓ run + compare dashboards | ◐ open-source scope undecided |
 
-Code: `packages/ezcross-engine/ezcross_engine/algorithms/`, `packages/metalearn/` (PPO, real-time env), `ezcross_engine/forecasting/catalog.py`, `backend/app/services/shap_explainer.py`, `counterfactual_service.py`, `optimization/p2p_settlement.py`, `harness/packages/ezc-harness/`, `frontend/app/(dashboard)/optimization/compare`. Open-source scope: `docs/problem-statement.md` §4.
+Code: `packages/ezcross-engine/ezcross_engine/algorithms/`, `packages/metalearn/` (PPO, real-time env), `ezcross_engine/forecasting/catalog.py`, `backend/app/services/shap_explainer.py`, `counterfactual_service.py`, `optimization/p2p_settlement.py`, `harness/packages/ezc-harness/`, `frontend/app/(dashboard)/optimization/compare`. Open-source scope: the lab's problem statement (not published) §4.
 
 ## 3. The two AI criteria in detail
 
@@ -90,7 +90,7 @@ Code: `packages/ezcross-engine/ezcross_engine/algorithms/`, `packages/metalearn/
 |---|---|---|---|
 | Ahead | In-repo, inspectable, swappable algorithms (MILP, MPC, MARL, RL); probabilistic forecasting; per-decision attribution (SHAP on RL dispatch, counterfactuals, forecast perturbation); agent with code-checked numbers | — | Keep; this is the research niche |
 | Level | Dashboards and run comparison; weather and CSV data | No live device integrations (out of scope, ADR 0006) | None |
-| Behind | Day-ahead engine; RT environment only in MetaLearn | One DA → RT engine (Siemens DEMS, NEMOCS, Mosaic, Stem do DA + RT) | `docs/problem-statement.md` §2 item 1 |
+| Behind | Day-ahead engine; RT environment only in MetaLearn | One DA → RT engine (Siemens DEMS, NEMOCS, Mosaic, Stem do DA + RT) | the lab's problem statement (not published) §2 item 1 |
 | Behind | Market catalogue, P2P settlement | No bids, no balancing/FCR, no Flexibility Region (`ems-competitive-analysis.md` §5.3) | DigiRES KER4 work, to be decided |
 | Missing | Forecasting agent only | No agent over study archive; no reports from runs | Archive tools (problem statement §2 gap table) |
 

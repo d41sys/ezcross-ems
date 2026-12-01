@@ -2,7 +2,7 @@
 
 Single source of project rules for all coding agents (Claude, Codex, Copilot…). `CLAUDE.md` imports this file.
 
-ezcross-ems — TU/e lab EMS: simulation, research archive, knowledge base and AI agent for energy-flexibility research. Independent of DigiRES; it supports DigiRES only as an algorithm provider to the separate IoE platform (repo `ioe-digires`). See `docs/problem-statement.md` and `docs/adr/0006-separate-ioe-platform-from-ezcross-ems.md`.
+ezcross-ems — TU/e lab EMS: simulation, research archive, knowledge base and AI agent for energy-flexibility research. Independent of DigiRES; it supports DigiRES only as an algorithm provider to the separate IoE platform (repo `ioe-digires`). See `docs/adr/0006-separate-ioe-platform-from-ezcross-ems.md`.
 Stack: Next.js App Router + TypeScript | FastAPI + SQLAlchemy async + Pydantic v2 | PostgreSQL 16 + Redis + Celery (heavy 8,760-step calculations).
 Layers — backend: `api/v1/endpoints/` → `services/` → `repositories/` → `models/`; frontend: `app/` → `components/` → `lib/api.ts`.
 

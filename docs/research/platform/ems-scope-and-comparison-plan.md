@@ -14,7 +14,7 @@ Conventions used throughout:
 
 ## 0. Summary
 
-**A. Capability map.** ezcross-ems is a lab research EMS (ADR 0006, `docs/problem-statement.md` §3: "Not a commercial or operational EMS; no device control"). Against a full planning + operation EMS it is strong in the *research layer* (optimisation algorithm breadth, forecasting, explanation, audit) and thin in the *planning-economics layer* (co-optimised sizing, multi-year, tariffs/demand charges) and the *operations layer* (price feeds, alarms, protocols, flexibility products). Of the 66 capability rows in §1.3: 21 Y, 23 P, 22 N. 8 of the 22 N rows are deliberate non-goals under ADR 0006 (device protocols, setpoint output).
+**A. Capability map.** ezcross-ems is a lab research EMS (ADR 0006, the lab's problem statement (not published) §3: "Not a commercial or operational EMS; no device control"). Against a full planning + operation EMS it is strong in the *research layer* (optimisation algorithm breadth, forecasting, explanation, audit) and thin in the *planning-economics layer* (co-optimised sizing, multi-year, tariffs/demand charges) and the *operations layer* (price feeds, alarms, protocols, flexibility products). Of the 66 capability rows in §1.3: 21 Y, 23 P, 22 N. 8 of the 22 N rows are deliberate non-goals under ADR 0006 (device protocols, setpoint output).
 
 Biggest actionable gaps, not already in [ECA §6]:
 
@@ -41,7 +41,7 @@ No single standard defines an EMS end to end. I use four lenses; each row of the
 
 Derived layer model used in the table: **L1 Model & plan → L2 Simulate → L3 Optimise → L4 Forecast → L5 Schedule/dispatch → L6 Flex, markets, tariffs → L7 Monitor/ingest → L8 Alarm → L9 Report/visualise → L10 Data → L11 Agent → L12 Govern (users, audit, security)**. L1-L4 and L9-L12 are where a research EMS lives; L5-L8 are where an operational EMS lives.
 
-Scope caveat: ADR 0006 puts device connectivity, SCADA and field protocols outside ezcross-ems ("API-only ingestion"), and `docs/problem-statement.md` §3 says no device control. Rows marked **OOS** below are therefore N by decision, not by oversight. The desktop draft (ADR 0008: Rust `emsd` daemon) could change that; §1.5 prices that option.
+Scope caveat: ADR 0006 puts device connectivity, SCADA and field protocols outside ezcross-ems ("API-only ingestion"), and the lab's problem statement (not published) §3 says no device control. Rows marked **OOS** below are therefore N by decision, not by oversight. The desktop draft (ADR 0008: Rust `emsd` daemon) could change that; §1.5 prices that option.
 
 ### 1.2 Protocol and standard facts (verified this session)
 
@@ -80,8 +80,8 @@ Priority scale: **P0** = fix now (wrong or misleading today), **P1** = next, hig
 | # | Capability | Standard / benchmark | Status and evidence | Prio |
 |---|---|---|---|---|
 | 9 | 8,760 h hourly annual simulation | HOMER 1-60 min steps [P2] | **Y** `B/core/constants.py` `HOURS_PER_YEAR = 8760`; `B/api/v1/endpoints/building_profiles.py` enforces 8,760 values; `E/engine.py`; Celery runs. | — |
-| 10 | Sub-hourly (15 min) and DA→RT staged simulation | EU 15-min market time unit; EEBus PODF/POEN profiles [R9] | **P** `docs/problem-statement.md`: "DA only … no RT stage, no common interface" in the engine; RT env lives in `packages/metalearn`. | P1 |
-| 11 | Reproducible runs (config, data hash, code commit, lockfile) | ISO 50001 documented information; lab need "exact + statistical reproducibility" | **P** MLflow (`B/services/mlflow_service.py`), experiments, model registry (`docs/MODEL-REGISTRY.md`); `docs/problem-statement.md` lists "code/data versioning and two-level reproducibility missing". | P1 |
+| 10 | Sub-hourly (15 min) and DA→RT staged simulation | EU 15-min market time unit; EEBus PODF/POEN profiles [R9] | **P** the lab's problem statement (not published): "DA only … no RT stage, no common interface" in the engine; RT env lives in `packages/metalearn`. | P1 |
+| 11 | Reproducible runs (config, data hash, code commit, lockfile) | ISO 50001 documented information; lab need "exact + statistical reproducibility" | **P** MLflow (`B/services/mlflow_service.py`), experiments, model registry (`docs/MODEL-REGISTRY.md`); the lab's problem statement (not published) lists "code/data versioning and two-level reproducibility missing". | P1 |
 
 #### L3 Optimise
 
@@ -176,7 +176,7 @@ Priority scale: **P0** = fix now (wrong or misleading today), **P1** = next, hig
 |---|---|---|---|---|
 | 59 | Agent host and protocol | - | **Y** `harness/packages/ezc-server`, `ezc-wire`; ADR 0007; `B/services/agent/` (`orchestrator.py`, `gateway.py`, `tool_registry.py`, `ws_ticket.py`). | — |
 | 60 | Human approval / plan review | EU AI Act Art. 14 human oversight [R16] | **Y** `B/services/agent/plan_service.py`, `F/components/agent/plan-review-card.tsx`. | — |
-| 61 | Agent tool coverage (build env, analyse data, run/fork, explain) | lab need in `docs/problem-statement.md` §2 | **P** `B/services/agent/tools/` contains only `experiments.py`; problem statement lists "build env, analyse data, run/fork, propose actions" as missing. | P1 |
+| 61 | Agent tool coverage (build env, analyse data, run/fork, explain) | lab need in the lab's problem statement (not published) §2 | **P** `B/services/agent/tools/` contains only `experiments.py`; problem statement lists "build env, analyse data, run/fork, propose actions" as missing. | P1 |
 | 62 | AI regulation posture | EU AI Act Annex III point 2, Art. 50, Art. 12 [R16] | **P** `docs/eu-ai-act-compliance.md` asserts high-risk under Art. 6(2); `B/services/audit_service.py` implements Art. 12 style logging; see §1.4 for the timing/classification question. | P0 (doc fix) |
 
 #### L12 Users, audit, security

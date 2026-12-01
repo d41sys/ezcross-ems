@@ -137,3 +137,8 @@ harness/evals/runs/
 # Datasets that stay on this computer (not published).
 backend/innova-dataset-hour-with-covs.csv
 backend/data_with_avg_weather_openmeteo.csv
+
+# Agent working files and the owner's local notes.
+.hallmark/
+.gemini/
+frontend/AGENTS.md

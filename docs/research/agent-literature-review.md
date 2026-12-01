@@ -19,7 +19,7 @@ Verification levels used below: **checked** = read by hand (Grid-Orch, OptAgent,
 ### 2.1 The problem is knowledge loss, not missing algorithms
 
 - Energy research lags other fields in open data and code, which blocks reproduction and comparison of model results (Pfenninger et al., 2017) [R1].
-- The lab shows the same pattern locally (`docs/problem-statement.md` §2): results stored as `.pkl` files without git, the same baselines in two codebases with different versions, a penalty configured in two places, parallel research folders with no shared environment.
+- The lab shows the same pattern locally: results stored as `.pkl` files without git, the same baselines in two codebases with different versions, a penalty configured in two places, parallel research folders with no shared environment.
 - Consequence: the bottleneck is finding, rerunning and comparing past studies. An archive alone does not solve it, because a new PhD must still know what exists and how to rerun it. An agent is the interface that turns the archive into answers ("what has the lab done on RT battery dispatch?") and actions (rerun, fork, compare).
 
 ### 2.2 RL results need repeatable, multi-seed runs, which are tedious by hand
@@ -117,7 +117,7 @@ From `ems-competitive-analysis.md` §4: operational vendors (Siemens DEMS, GridB
 
 ### 4.5 Where ezcross is behind or unproven
 
-1. **Archive tools do not exist yet**: build environment, run/fork study, compare runs, query knowledge base are missing (`problem-statement.md` §2 gap table). The core justification in §2.1 is not yet implemented.
+1. **Archive tools do not exist yet**: build environment, run/fork study, compare runs, query knowledge base are missing. The core justification for the research archive is not yet implemented.
 2. **Tool coverage is forecasting-only** in `ezc-*`; dispatch lives in the standalone `ems-harness` (one site, one battery, no real-time recourse, synthetic tasks).
 3. **No published evaluation**: the 20-case forecasting set and the `ems-harness` demo tasks exercise the harness; they are not a benchmark. Grid-Orch, GridMind and OptAgent report results on IEEE test systems or larger task sets.
 4. **Two-stage routing (P7) not built**; fine at 10 tools, needed above about 20 (OptAgent).

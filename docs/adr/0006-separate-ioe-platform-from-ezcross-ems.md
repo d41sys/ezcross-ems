@@ -20,7 +20,7 @@ The initial architectural documents for DigiRES Work Package 4 created ambiguity
 This coupling creates severe friction:
 - The IoE platform cannot remain lean: it inherits the entire computational and modeling footprint of local district simulation.
 - Consortium partners (CTH, KUL, Centrica) seeking to execute algorithms (e.g. FlexCast, FlexiGrid-derived dispatch methods, MetaLearn) are forced to understand ezcross-ems's internal entity model rather than a clean algorithm I/O contract.
-- The two systems have different justifications. DigiRES requires only the IoE (WP4, Task 4.3: integrate partner services). The EMS exists because TU/e needs a lab platform, not because the proposal requires one; see `docs/problem-statement.md`.
+- The two systems have different justifications. DigiRES requires only the IoE (WP4, Task 4.3: integrate partner services). The EMS exists because TU/e needs a lab platform, not because the proposal requires one; see the lab's problem statement (not published).
 
 ## Decision
 

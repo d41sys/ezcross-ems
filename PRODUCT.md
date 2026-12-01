@@ -10,7 +10,7 @@ web
 
 The primary user is a district energy planner (confirmed by the owner, 2026-11-20). They model a district with its buildings and energy assets, run forecasting and optimisation studies on it, and decide which market services the flexibility should go to.
 
-`docs/problem-statement.md` names TU/e PhDs and researchers as primary users, with TU/e staff and students after them. The owner did not pick that reading in this round; it is recorded here as an open difference, not as a second confirmed audience.
+The lab's own problem statement names TU/e PhDs and researchers as primary users, with TU/e staff and students after them. The owner did not pick that reading in this round; it is recorded here as an open difference, not as a second confirmed audience.
 
 ## Product Purpose
 
@@ -33,7 +33,7 @@ A run in this app keeps what produced it: the site, the data, the algorithm and 
 ## Capabilities and Constraints
 
 - Terms are fixed in `CONTEXT.md`: Environment, Building, Asset, LEC, baseline, run, day-ahead, Flexibility Region. Asset types: Solar PV, BESS, EV charger, heat pump, thermal storage, CHP, P2X.
-- Planning and simulation only. The app does not control devices and is not an operational EMS (`docs/problem-statement.md`, section 3).
+- Planning and simulation only. The app does not control devices and is not an operational EMS.
 - All interface code uses the components in `frontend/components/ui`. Every dashboard page has a loading state. API calls go through `frontend/lib/api.ts`.
 - Demo credentials stay on the sign-in page: `demo@digires.eu` / `demo1234`.
 - Not binding for the redesign (owner, 2026-11-20): the look decisions of ADR 0015 (decisions 5 and 7), and the Data and Docs panels of decision 8. Environment tabs are kept, as described under Operating Context.
