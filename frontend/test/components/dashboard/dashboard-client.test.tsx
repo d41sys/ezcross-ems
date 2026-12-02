@@ -115,7 +115,7 @@ describe('DashboardClient', () => {
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { level: 2, name: 'LEC dispatch' })).toBeInTheDocument()
     expect(screen.getByText('Gurobi aggregator').closest('[title]')).toHaveAttribute('title', 'metalearn_gurobi_aggregator')
-    expect(screen.getByRole('link', { name: 'Open result' })).toHaveAttribute('href', '/optimization/run/40')
+    expect(await screen.findByRole('link', { name: 'Open result' })).toHaveAttribute('href', '/optimization/run/40')
     expect(await screen.findByText('Aggregator margin')).toBeInTheDocument()
     expect(screen.queryByText('Cost saving')).not.toBeInTheDocument()
     expect(getExperimentResults).toHaveBeenCalledTimes(1)
