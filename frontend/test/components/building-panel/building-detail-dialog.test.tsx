@@ -548,6 +548,14 @@ describe('BuildingDetailDialog embedded', () => {
     expect(name).toHaveFocus()
 
     fireEvent.change(name, { target: { value: 'Library West' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing building name' }))
+    expect(screen.getByRole('heading', { name: 'Library West' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit building name' }))
+    const reopened = screen.getByRole('textbox', { name: 'Building name' })
+    fireEvent.change(reopened, { target: { value: 'Discard this revision' } })
+    fireEvent.keyDown(reopened, { key: 'Escape' })
+    expect(screen.getByRole('heading', { name: 'Library West' })).toBeVisible()
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
     fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
 

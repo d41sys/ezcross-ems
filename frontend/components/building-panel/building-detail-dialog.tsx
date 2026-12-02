@@ -223,7 +223,7 @@ export function BuildingDetailDialog({
   const [addressBase, setAddressBase] = useState('')
   const [addressDraft, setAddressDraft] = useState('')
   const [addressReady, setAddressReady] = useState(false)
-  const [editingIdentity, setEditingIdentity] = useState<'name' | 'address' | null>(null)
+  const [editingIdentity, setEditingIdentity] = useState<{ field: 'name' | 'address'; before: string } | null>(null)
   const [creatingType, setCreatingType] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [initialLoading, setInitialLoading] = useState(true)
@@ -719,7 +719,7 @@ export function BuildingDetailDialog({
   function renderIdentityField(field: 'name' | 'address') {
     const isName = field === 'name'
     const label = isName ? 'Building name' : 'Address'
-    const editing = editingIdentity === field
+    const editing = editingIdentity?.field === field ? editingIdentity : null
     const draft = isName ? nameDraft : addressDraft
     const setDraft = isName ? setNameDraft : setAddressDraft
     const invalid = isName && nameInvalid
@@ -741,7 +741,7 @@ export function BuildingDetailDialog({
               if (event.nativeEvent.isComposing || (event.key === 'Enter' && invalid)) return
               event.preventDefault()
               event.stopPropagation()
-              if (event.key === 'Escape') setDraft(isName ? nameBase : addressBase)
+              if (event.key === 'Escape') setDraft(editing.before)
               event.currentTarget.parentElement?.querySelector('button')?.focus()
               setEditingIdentity(null)
             }}
@@ -767,7 +767,7 @@ export function BuildingDetailDialog({
           title={`${editing ? 'Done editing' : 'Edit'} ${label.toLowerCase()}`}
           disabled={saving || (!isName && !addressReady)}
           onClick={() => {
-            if (!editing) setEditingIdentity(field)
+            if (!editing) setEditingIdentity({ field, before: draft })
             else if (!invalid) setEditingIdentity(null)
           }}
         >
