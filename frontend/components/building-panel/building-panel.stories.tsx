@@ -232,7 +232,7 @@ const embeddedRuns: ComponentProps<typeof BuildingDetailDialog>['runs'] = [
   },
 ]
 
-/** The inline inspector in the environment's 400px side panel: information, one tab per asset, runs below. The canvas stays usable. */
+/** The inline inspector: identity, expandable asset rows, and runs below. */
 export const Embedded: Story = {
   parameters: { layout: 'padded' },
   args: {
@@ -248,10 +248,13 @@ export const Embedded: Story = {
   ),
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
-    // Identity on top: the name is a field, there is no building switcher.
-    await expect(await canvas.findByRole('textbox', { name: 'Building name' })).toHaveValue(residentialBlock.name)
+    await expect(canvas.getByRole('heading', { name: residentialBlock.name })).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Edit building name' }))
+    await expect(canvas.getByRole('textbox', { name: 'Building name' })).toHaveValue(residentialBlock.name)
+    await userEvent.keyboard('{Escape}')
     await expect(canvas.queryByRole('combobox', { name: 'Building' })).not.toBeInTheDocument()
-    await userEvent.click(await canvas.findByRole('tab', { name: 'Solar PV' }))
+    await userEvent.click(await canvas.findByRole('button', { name: /^Rooftop PV/ }))
+    await expect(canvas.getByRole('heading', { name: 'Equipment settings' })).toBeVisible()
     await expect(await canvas.findByRole('group', { name: 'PV generation profile' })).toBeVisible()
     await expect(canvas.getByRole('group', { name: 'Generation reference' })).toBeVisible()
     await userEvent.click(canvas.getByRole('button', { name: 'Open results of run R-12' }))

@@ -798,7 +798,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             onSaveTemplate={() => templates.requestSaveTemplate(selectedNodeIds)}
             onCreateLec={() => setShowCreateLecDialog(true)}
             closeSignal={panelCloseSignal}
-            onOpen={() => handleNodeSelect('')}
+            onOpen={() => { setMapSearchOpen(false); handleNodeSelect('') }}
             searchOpen={view === 'map' && mapSearchOpen}
             onSearch={view === 'map' ? () => setMapSearchOpen((open) => !open) : undefined}
             components={view === 'diagram'}

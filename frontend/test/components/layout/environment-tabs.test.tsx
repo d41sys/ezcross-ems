@@ -197,6 +197,34 @@ describe('EnvironmentTabs', () => {
     expect(screen.getByRole('link', { name: 'Home' })).toHaveFocus()
   })
 
+  it('Command+W in Electron closes the active environment or resource, but never Home', async () => {
+    const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 Electron/45.4.1')
+    try {
+      useEnvironmentTabsStore.setState({
+        tabs: [{ id: 12, name: 'LEC Template', path: '/environments/12' }],
+        resources: ['documents'],
+      })
+      const view = render(at('/environments/12'))
+      const user = userEvent.setup()
+      await user.keyboard('{Meta>}w{/Meta}')
+      expect(push).toHaveBeenLastCalledWith('/dashboard/library/documents')
+      expect(screen.queryByRole('link', { name: 'LEC Template' })).not.toBeInTheDocument()
+
+      view.rerender(at('/dashboard/library/documents'))
+      await user.keyboard('{Meta>}w{/Meta}')
+      expect(push).toHaveBeenLastCalledWith('/dashboard')
+      expect(screen.queryByRole('link', { name: 'Documents' })).not.toBeInTheDocument()
+
+      view.rerender(at('/dashboard'))
+      push.mockClear()
+      await user.keyboard('{Meta>}w{/Meta}')
+      expect(push).not.toHaveBeenCalled()
+      expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page')
+    } finally {
+      userAgent.mockRestore()
+    }
+  })
+
   it('shows no resource tabs of another account', () => {
     useEnvironmentTabsStore.setState({ owner: '7', resources: ['documents'] })
     mockUser = undefined

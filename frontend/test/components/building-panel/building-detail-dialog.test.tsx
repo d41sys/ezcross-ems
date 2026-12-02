@@ -393,7 +393,7 @@ describe('BuildingDetailDialog embedded', () => {
     expect(screen.getByTestId('building-summary')).toHaveTextContent('1,200 m²')
   })
 
-  it('gives each asset its own tab with its profile source next to its parameters', async () => {
+  it('expands one asset at a time, showing its settings and data sources', async () => {
     mockProfiles()
     vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([pvAsset, heatPumpAsset, batteryAsset])
     vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: {} })
@@ -401,7 +401,7 @@ describe('BuildingDetailDialog embedded', () => {
 
     render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
 
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Solar PV' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Solar PV/ }))
     const pv = await screen.findByRole('group', { name: 'PV generation profile' })
     fireEvent.click(within(pv).getByRole('radio', { name: 'Upload file' }))
     const file = new File(['timestamp,value\n'], 'pv-2024.csv', { type: 'text/csv' })
@@ -410,12 +410,12 @@ describe('BuildingDetailDialog embedded', () => {
     expect(screen.getByLabelText('Peak capacity')).toHaveValue(pvAsset.capacity_kw)
 
     // Heat has no simulation profile: it gets a reference source and never the demand or PV profile.
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Heat pump' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Heat pump/ }))
     expect(await screen.findByRole('group', { name: 'Heat demand reference' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Demand profile' })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'PV generation profile' })).not.toBeInTheDocument()
 
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Battery' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Battery/ }))
     expect(await screen.findByLabelText(/SoC Min/i)).toBeInTheDocument()
     expect(screen.getByRole('group', { name: 'Price signal reference' })).toBeInTheDocument()
   })
@@ -430,7 +430,7 @@ describe('BuildingDetailDialog embedded', () => {
 
     render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
 
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Heat pump' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Heat pump/ }))
     const source = await screen.findByRole('group', { name: 'Heat demand reference' })
     const select = within(source).getByRole('combobox', { name: /heat demand reference dataset/i })
     await waitFor(() => expect(select).toBeEnabled())
@@ -459,7 +459,7 @@ describe('BuildingDetailDialog embedded', () => {
 
     render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
 
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Battery' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Battery/ }))
     const source = await screen.findByRole('group', { name: 'Price signal reference' })
     fireEvent.click(within(source).getByRole('radio', { name: 'CSV' }))
     const file = new File(['timestamp,price\n'], 'prices.csv', { type: 'text/csv' })
@@ -490,7 +490,7 @@ describe('BuildingDetailDialog embedded', () => {
 
     render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
 
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Heat pump' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Heat pump/ }))
     const source = await screen.findByRole('group', { name: 'Heat demand reference' })
     fireEvent.click(within(source).getByRole('radio', { name: 'Forecast' }))
     expect(within(source).queryByRole('button', { name: /new forecast/i })).not.toBeInTheDocument()
@@ -523,7 +523,7 @@ describe('BuildingDetailDialog embedded', () => {
     )
   })
 
-  it('puts the building identity on top: an editable name saved with the footer, no building switcher', async () => {
+  it('shows the name as a heading until its pencil opens an editor', async () => {
     mockProfiles()
     vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([])
     const renamed = { ...building, name: 'Library West' }
@@ -535,13 +535,13 @@ describe('BuildingDetailDialog embedded', () => {
       <BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} onBuildingUpdated={onBuildingUpdated} onDirtyChange={onDirtyChange} />,
     )
 
-    const name = await screen.findByRole('textbox', { name: 'Building name' })
+    expect(screen.getByRole('heading', { name: 'Library' })).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Building name' })).not.toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'Building' })).not.toBeInTheDocument()
     expect(screen.getByText('PUBLIC')).toBeInTheDocument()
-    // The tabs hold configuration only; the identity fields are not repeated under them.
-    expect(screen.getAllByRole('textbox', { name: /building name/i })).toHaveLength(1)
-
-    name.focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit building name' }))
+    const name = screen.getByRole('textbox', { name: 'Building name' })
+    expect(name).toHaveFocus()
     fireEvent.change(name, { target: { value: '  ' } })
     expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled()
     expect(onDirtyChange).toHaveBeenLastCalledWith(true)
@@ -554,6 +554,8 @@ describe('BuildingDetailDialog embedded', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith('token', 3, { name: 'Library West' }))
     await waitFor(() => expect(onBuildingUpdated).toHaveBeenCalledWith(renamed))
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    expect(screen.getByRole('heading', { name: 'Library West' })).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Building name' })).not.toBeInTheDocument()
   })
 
   it('reports unsaved parameter edits and clears them on save and on unmount', async () => {
@@ -567,7 +569,7 @@ describe('BuildingDetailDialog embedded', () => {
       <BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} onDirtyChange={onDirtyChange} />,
     )
 
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Battery' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Battery/ }))
     fireEvent.change(await screen.findByLabelText(/SoC Min/i), { target: { value: '25' } })
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
 
@@ -622,7 +624,7 @@ describe('BuildingDetailDialog embedded', () => {
 
     render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
 
-    fireEvent.mouseDown(await screen.findByRole('tab', { name: 'Battery' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Battery/ }))
     fireEvent.change(await screen.findByLabelText(/SoC Min/i), { target: { value: '25' } })
     const source = screen.getByRole('group', { name: 'Price signal reference' })
     const select = within(source).getByRole('combobox', { name: /price signal reference dataset/i })
@@ -640,15 +642,22 @@ describe('BuildingDetailDialog embedded', () => {
     vi.mocked(envApi.getBuildingParameters).mockResolvedValue({ parameters: { 'identity.address': 'Old address' } })
     const save = vi.spyOn(envApi, 'setBuildingParameters').mockResolvedValue({ parameters: { 'identity.address': 'New address' } })
     const { unmount } = render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
-    const address = await screen.findByRole('textbox', { name: 'Address' })
-    await waitFor(() => expect(address).toHaveValue('Old address'))
-    fireEvent.change(address, { target: { value: 'New address' } })
+    expect(await screen.findByText('Old address')).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Address' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit address' }))
+    const address = screen.getByRole('textbox', { name: 'Address' })
+    expect(address).toHaveFocus()
+    fireEvent.change(address, { target: { value: 'Discard this address' } })
+    fireEvent.keyDown(address, { key: 'Escape' })
+    expect(screen.getByText('Old address')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit address' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Address' }), { target: { value: 'New address' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(save).toHaveBeenCalledWith('token', 3, { 'identity.address': 'New address' }))
     unmount()
     vi.mocked(envApi.getBuildingParameters).mockResolvedValue({ parameters: { 'identity.address': 'Other building address' } })
     render(<BuildingDetailDialog embedded building={{ ...building, id: 4 }} token="token" onClose={() => {}} />)
-    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Address' })).toHaveValue('Other building address'))
+    expect(await screen.findByText('Other building address')).toBeVisible()
   })
 
   describe('running a forecast as a building profile', () => {
@@ -675,6 +684,7 @@ describe('BuildingDetailDialog embedded', () => {
 
       render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
 
+      fireEvent.click(screen.getByRole('button', { name: 'Building settings' }))
       const demand = await screen.findByRole('group', { name: 'Demand profile' })
       fireEvent.click(within(demand).getByRole('radio', { name: 'Forecast' }))
       const dataset = within(demand).getByRole('combobox', { name: 'Forecast history dataset' })

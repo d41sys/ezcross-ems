@@ -134,7 +134,7 @@ The current product UI is a dense planning tool, not a marketing surface. Future
 - Main dashboard pages should fill the available height: root page container `flex h-full flex-col`, KPI rows `shrink-0`, primary content `min-h-0 flex-1`, inner lists `overflow-y-auto`.
 - Dashboard cards use `rounded-lg`, `border-(--border-subtle)`, `bg-(--surface-light-gray)`, and restrained `shadow-sm` or no elevation. Avoid large floating section cards inside other cards.
 - Shared `TableBody` uses `bg-(--surface-light-gray)` for dense data rows; action buttons stay on the ghost variant so the tokenized `--interactive-ghost-hover` state remains visible without changing layout.
-- Editor controls keep their existing placement: status, New experiment, More and Publish at `top-3.5`; a vertical `EditorDock` beside the environment rail at `top-14`; canvas controls respect `--side-w`. Installed, Communities and Templates open centered dialogs, and Components remains a draggable palette beside the strip. Dataset preview uses a centered dialog. Only the building inspector layout is redesigned: editable identity, asset configuration/data sources, then results, with no building-switch dropdown.
+- Editor controls keep their existing placement: status, New experiment, More and Publish at `top-3.5`; a vertical `EditorDock` beside the environment rail at `top-14`; canvas controls respect `--side-w`. The editor panels slide out beside the strip, while dataset preview stays centered. The building inspector shows pencil-triggered identity editing, expandable asset rows with separate settings and data sources, and results below, with no building-switch dropdown.
 
 ### Typography
 

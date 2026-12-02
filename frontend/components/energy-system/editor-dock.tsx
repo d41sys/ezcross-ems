@@ -1,18 +1,8 @@
 'use client'
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { BookTemplate, LayoutList, Pencil, Plus, Search, Sparkles, Trash2, Users, Zap } from 'lucide-react'
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  EmptyState,
-  Text,
-  Stack,
-} from '@/components/ui'
+import { Button, EmptyState, Stack, Text } from '@/components/ui'
 import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
@@ -35,7 +25,7 @@ interface EditorDockProps {
   selectedCount: number
   onSaveTemplate: () => void
   onCreateLec?: () => void
-  /** A click on the canvas: closes the components palette, the one tool that stays beside the canvas. */
+  /** Canvas selection dismisses the diagram palette. */
   closeSignal?: number
   /** A tool opened: the page closes whatever else sits in the same corner. */
   onOpen?: () => void
@@ -59,44 +49,37 @@ const TOOL = 'flex size-7 items-center justify-center rounded-[6px] transition-[
 const TOOL_IDLE = 'text-(--text-muted) hover:bg-transparent'
 const TOOL_ACTIVE = 'bg-(--interactive-selected-bg) text-(--interactive-primary-bg) hover:bg-(--interactive-selected-bg)'
 const PANEL_HEADING = 'flex shrink-0 items-center gap-2 px-3.5 pt-3 pb-2'
-// The page stays readable behind a tool's dialog: communities highlight their buildings on the map.
-const SCRIM = 'bg-black/30'
 
-/** A tool's view: a dialog in the middle of the work surface, never a drawer at its edge. */
-function ToolDialog({
+/** Nonmodal: the canvas stays usable while a tool is open. */
+function ToolPanel({
   icon: Icon,
   title,
-  description,
-  size = 'sm',
-  onClose,
+  id,
   children,
 }: {
   icon: typeof Users
   title: string
-  description: string
-  size?: 'sm' | 'md'
-  onClose: () => void
+  id: string
   children: ReactNode
 }) {
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent size={size} overlayClassName={SCRIM} className="gap-3 p-0">
-        <DialogHeader className="gap-0.5 px-5 pt-5">
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <Icon size={16} className="text-(--text-soft)" aria-hidden="true" />
-            {title}
-          </DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        {children}
-      </DialogContent>
-    </Dialog>
+    <section
+      id={id}
+      aria-label={title}
+      className="pointer-events-auto flex max-h-full w-64 min-w-0 flex-col overflow-hidden rounded-lg bg-(--surface-bg) shadow-float animate-in fade-in-0 slide-in-from-left-1.5 duration-200 ease-(--ease-out-soft) motion-reduce:animate-none"
+    >
+      <div className={PANEL_HEADING}>
+        <Icon size={14} className="text-(--text-soft)" aria-hidden="true" />
+        <Text as="h2" size="sm" weight="semibold">{title}</Text>
+      </div>
+      {children}
+    </section>
   )
 }
 
 /**
- * The editor's tools stay in their vertical strip beside the environment navigation. Installed,
- * Communities and Templates open centered dialogs; Components is a nonmodal draggable palette.
+ * The editor's tools stay in their vertical strip beside the environment navigation.
+ * The chosen tool slides out to its right.
  * The AI agent button is the strip's last item; while it is on the page the header hides its own
  * (it looks for `data-slot="editor-tools"`).
  */
@@ -121,6 +104,7 @@ export function EditorDock({
   onSearch,
 }: EditorDockProps) {
   const [activeTab, setActiveTab] = useState<DockTab>(null)
+  const panelId = useId()
   const agentOpen = useEnvironmentTabsStore((state) => state.agentOpen)
   const tabs = TABS.filter((tab) => (components || tab.id !== 'components') && (installed || tab.id !== 'installed'))
   // A tool the view no longer offers closes with it.
@@ -137,7 +121,15 @@ export function EditorDock({
   }
 
   return (
-    <div className="pointer-events-none absolute top-14 right-2.5 bottom-14 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-start gap-2">
+    <div
+      className="pointer-events-none absolute top-14 right-2.5 bottom-14 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-start gap-2"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented || !shownTab) return
+        event.stopPropagation()
+        document.getElementById(`${panelId}-${shownTab}`)?.focus()
+        close()
+      }}
+    >
       <div
         role="toolbar"
         data-slot="editor-tools"
@@ -153,7 +145,7 @@ export function EditorDock({
             aria-label="Search map"
             aria-pressed={searchOpen}
             title="Search map"
-            onClick={() => { setActiveTab(null); onSearch() }}
+            onClick={() => { close(); onSearch() }}
             className={cn(TOOL, searchOpen ? TOOL_ACTIVE : TOOL_IDLE)}
           >
             <Search size={15} aria-hidden="true" />
@@ -165,14 +157,18 @@ export function EditorDock({
             <Button
               key={id}
               variant="ghost"
+              id={`${panelId}-${id}`}
               size="icon"
               onClick={() => {
-                setActiveTab(active ? null : id)
-                if (!active) onOpen?.()
+                close()
+                if (!active) {
+                  setActiveTab(id)
+                  onOpen?.()
+                }
               }}
               aria-label={label}
               aria-pressed={active}
-              aria-haspopup={id === 'components' ? undefined : 'dialog'}
+              aria-controls={active ? panelId : undefined}
               title={label}
               className={cn(TOOL, active ? TOOL_ACTIVE : TOOL_IDLE)}
             >
@@ -194,28 +190,21 @@ export function EditorDock({
         </Button>
       </div>
 
-      {/* Not modal: the drag starts here and ends on the canvas. The palette sits beside the strip. */}
       {shownTab === 'components' && (
-        <div className="pointer-events-auto flex max-h-full w-64 min-w-0 flex-col overflow-hidden rounded-lg bg-(--surface-bg) shadow-float animate-in fade-in-0 duration-150 motion-reduce:animate-none">
-          <div className={PANEL_HEADING}>
-            <LayoutList size={14} className="text-(--text-soft)" aria-hidden="true" />
-            <Text as="span" size="sm" className="font-semibold">
-              Components
-            </Text>
-          </div>
+        <ToolPanel icon={LayoutList} title="Components" id={panelId}>
           <PaletteItems />
-        </div>
+        </ToolPanel>
       )}
 
       {shownTab === 'installed' && (
-        <ToolDialog icon={Zap} title="Installed" description="What is installed on this site." size="md" onClose={close}>
-          <div className="max-h-[calc(100dvh-16rem)] overflow-y-auto px-5 pb-5">{installed}</div>
-        </ToolDialog>
+        <ToolPanel icon={Zap} title="Installed" id={panelId}>
+          <div className="min-h-0 overflow-y-auto px-3.5 pb-3.5">{installed}</div>
+        </ToolPanel>
       )}
 
       {shownTab === 'communities' && (
-        <ToolDialog icon={Users} title="Communities" description="Show one community's buildings on the map." onClose={close}>
-          <div className="relative isolate flex max-h-[min(24rem,50vh)] min-h-0 flex-col overflow-y-auto p-1.5 pt-0">
+        <ToolPanel icon={Users} title="Communities" id={panelId}>
+          <div className="relative isolate flex min-h-0 flex-col overflow-y-auto p-1.5 pt-0">
             {/* The box follows the pointer, and the row whose buildings are hovered on the map
                 (`data-highlighted`), so map hover and list hover share one gliding surface. */}
             <SlidingHighlight
@@ -290,12 +279,12 @@ export function EditorDock({
               </Button>
             </div>
           )}
-        </ToolDialog>
+        </ToolPanel>
       )}
 
       {shownTab === 'templates' && (
-        <ToolDialog icon={BookTemplate} title="Templates" description="Reuse a saved arrangement of buildings." onClose={close}>
-          <div className="relative isolate flex max-h-[min(24rem,50vh)] min-h-0 flex-col overflow-y-auto p-1.5 pt-0">
+        <ToolPanel icon={BookTemplate} title="Templates" id={panelId}>
+          <div className="relative isolate flex min-h-0 flex-col overflow-y-auto p-1.5 pt-0">
             <SlidingHighlight items="[data-template-row]" className="rounded-md bg-(--surface-subtle)" />
             {templates.length === 0 ? (
               <EmptyState
@@ -377,7 +366,7 @@ export function EditorDock({
               </Button>
             </div>
           )}
-        </ToolDialog>
+        </ToolPanel>
       )}
     </div>
   )

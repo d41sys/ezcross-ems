@@ -133,8 +133,8 @@ export function AssetSourceField({
 
   return (
     <div role="group" aria-label={slot.title} className="flex flex-col gap-2">
-      <div className="flex min-h-9 items-center justify-between gap-4">
-        <Text size="sm" tone="soft" truncate>
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <Text size="sm" tone="soft">
           {slot.title}
         </Text>
         <ToggleGroup

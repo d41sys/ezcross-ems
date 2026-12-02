@@ -52,24 +52,24 @@ describe('EditorDock', () => {
     expect(toggled).toHaveBeenCalledTimes(1)
   })
 
-  it('opens Installed, Communities and Templates as a centred dialog, never beside the strip', async () => {
+  it('opens tools without blocking the canvas and returns focus on Escape', async () => {
     render(dock({ installed: 'Solar 200 kW' }))
 
     await userEvent.click(screen.getByRole('button', { name: 'Installed' }))
-    const dialog = screen.getByRole('dialog', { name: 'Installed' })
-    expect(dialog).toHaveTextContent('Solar 200 kW')
-    expect(screen.getByRole('toolbar', { name: 'Editor tools', hidden: true })).not.toContainElement(dialog)
-    expect(screen.getByRole('button', { name: 'Installed', hidden: true })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('region', { name: 'Installed' })).toHaveTextContent('Solar 200 kW')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const installed = screen.getByRole('button', { name: 'Installed' })
+    expect(installed).toHaveAttribute('aria-pressed', 'true')
 
     await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Installed' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('region', { name: 'Installed' })).not.toBeInTheDocument()
+    expect(installed).toHaveFocus()
 
     await userEvent.click(screen.getByRole('button', { name: 'Templates' }))
-    expect(screen.getByRole('dialog', { name: 'Templates' })).toHaveTextContent('No templates yet')
+    expect(screen.getByRole('region', { name: 'Templates' })).toHaveTextContent('No templates yet')
   })
 
-  it('applies a community from its dialog, closes it, and clears the map highlight', async () => {
+  it('applies a community from the tool panel, closes it, and clears the map highlight', async () => {
     const onSelectLec = vi.fn()
     const onHoverLec = vi.fn()
     render(
@@ -88,11 +88,11 @@ describe('EditorDock', () => {
     )
 
     await userEvent.click(screen.getByRole('button', { name: 'Communities' }))
-    await userEvent.click(within(screen.getByRole('dialog', { name: 'Communities' })).getByRole('button', { name: /North/ }))
+    await userEvent.click(within(screen.getByRole('region', { name: 'Communities' })).getByRole('button', { name: /North/ }))
 
     expect(onSelectLec).toHaveBeenCalledWith(7)
     expect(onHoverLec).toHaveBeenLastCalledWith(null)
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Communities' })).not.toBeInTheDocument()
   })
 
   it('closes the components palette on a canvas click', async () => {

@@ -230,13 +230,13 @@ The header has three parts. At the left, the account avatar (a 28px button, no n
 
 The environment pane is the framed canvas: Canvas Grey, one hairline, 12px corners. It sets `--side-w`: 0px on Home, 4rem for an environment's icon rail, or 15.5rem from 1024px when expanded. Navigation floats inside the pane; ordinary pages and canvas controls respect that width. Registered length transitions keep the rail and offsets synchronized.
 
-Editor tools retain their vertical strip beside the navigation rail. Installed, Communities and Templates open centered dialogs; Components is a nonmodal palette beside the strip so items can be dragged onto the diagram. Dataset preview opens a centered dialog. Content does not open in a left drawer.
+Editor tools retain their vertical strip beside the navigation rail. Installed, Communities, Templates and the draggable Components palette slide out beside the strip without blocking the canvas. Dataset preview opens a centered dialog.
 
 Home's prompt is a stable, in-flow input above the results. It grows only with typed text, up to a bounded height, rather than overlaying the result. Its footer holds current viewing context, Examples, New chat and Send. Examples populate the field without sending; Enter sends, Shift+Enter adds a line, and IME confirmation does not send. Failed sends retain the draft. The result chart has a stored-day picker and previous/next controls, disabled at the bounds.
 
 The AI agent pane stands at the right of the environment pane from 1024px: a quarter of the window and at least 320px wide, two fifths when expanded, framed like the environment pane. Below 1024px it lies over the page with a hairline at its left edge and no shadow. Closed, it is gone and the environment pane takes the full width; whether it is open is remembered in the browser.
 
-A nested page has a breadcrumb with 32px side padding. The environment editor starts on the map, including an empty environment. Its action row offers status, New experiment, More and Publish, with 28px controls. More includes Create template, with matching action heights. The building inspector has editable identity and an adjacent type badge first, then asset configuration and data sources, then optimization results. It has no building-switch dropdown; selecting another building on the canvas opens that building. Unsaved edits are guarded.
+A nested page has a breadcrumb with 32px side padding. The environment editor starts on the map, including an empty environment. Its action row offers status, New experiment, More and Publish, with 28px controls. More includes Create template, with matching action heights. The building inspector starts with the building name, its adjacent type badge and address. Pencil buttons open the identity fields for editing. Each installed asset has an expandable row with separate equipment settings and data sources; optimization results remain below. There is no building-switch dropdown; selecting another building on the canvas opens that building. Unsaved edits are guarded.
 
 Experiment rows identify their building or community target and display the actual run's status and KPIs. Persistent simulation identifiers remain an API detail. Forecast sources select an algorithm and input data, run in place and display the returned line chart. Annual simulation-profile imports still require valid full-year data; shorter forecasts are not silently extended.
 
@@ -273,7 +273,7 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - **Focus / press:** ring in ink, 2px; colour changes take 150ms; pressing scales to 0.96, switched off under reduced motion. Loading shows a spinner and disables the button.
 
 ### Header tabs and account
-- **Tabs:** 28px high with 8px corners and 13px text. Home is a pinned icon tab. Environment and resource tabs have truncated labels and individual Close buttons; the active tab and hovered or focused tabs expose Close. The strip scrolls within the header. Resource routes deep-link and survive reload; switching accounts resets the open tabs. The plus launches Environments and the four resource pages.
+- **Tabs:** 28px high with 8px corners and 13px text. Home is a pinned icon tab. Environment and resource tabs have truncated labels and individual Close buttons; the active tab and hovered or focused tabs expose Close. On macOS desktop, Command+W closes the active tab and keeps the window open. The strip scrolls within the header. Resource routes deep-link and survive reload; switching accounts resets the open tabs. The plus launches Environments and the four resource pages.
 - **Account:** the avatar keeps its fill on hover and gains a border. Its menu opens below it and contains the account, theme, sign-out and workspace actions.
 - **AI agent button:** the last icon of the header's right controls, filled Workbench Green with a white icon while the pane is open. It is always rendered and hides itself with CSS while the editor's tools strip is on the page; there is no check of the page address.
 - **Narrow windows:** the tab strip scrolls without wrapping; the plus remains available by click or tap.
@@ -288,7 +288,7 @@ Characters: small, flat, ink on white; green only where something is chosen.
 
 ### Editor tools
 - **Strip:** the existing vertical group of 28px controls beside the environment rail. Every selected tool uses the same accent treatment, including the agent.
-- **Content:** Installed, Communities and Templates use centered dialogs; Components remains a draggable palette. All tools begin closed.
+- **Content:** tools begin closed and slide out alongside the strip. Components remains draggable; the open panel does not block the rest of the canvas.
 - The strip is absent while the experiment panel is open or in network view.
 
 ### Cards / Containers
@@ -324,5 +324,5 @@ Characters: small, flat, ink on white; green only where something is chosen.
 - **Don't** change the fill of a card on hover.
 - **Don't** put a different corner size on a control than 8px, or on a panel than 12px, to suit one screen.
 - **Don't** let the header or its tab strip wrap or overflow the window: tabs scroll inside their strip, and datasets and docs hide at the stated width.
-- **Don't** redesign the environment shell while changing the building inspector. Keep content drawers centered without moving the navigation rail or tool strip.
+- **Don't** redesign the environment shell while changing the building inspector. Keep dataset previews centered without moving the navigation rail or tool strip.
 - **Don't** rely on colour alone for state; badges carry words and rows carry `aria-current`.

@@ -207,6 +207,12 @@ else {
     })
     win.once('ready-to-show', () => win.show())
     if (MAC) {
+      win.webContents.on('before-input-event', (_event, input) => {
+        // Let the renderer handle Command+W as a workbench tab action, not the native Close menu item.
+        win.webContents.setIgnoreMenuShortcuts(
+          input.meta && !input.control && !input.alt && !input.shift && input.key.toLowerCase() === 'w',
+        )
+      })
       win.webContents.on('dom-ready', () => {
         win.webContents.insertCSS(WINDOW_CSS)
         buttonsCss = undefined

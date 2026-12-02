@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { Home, X } from 'lucide-react'
@@ -68,6 +68,7 @@ export function EnvironmentTabs() {
   const hasTabs = hasEnvironments || resources.length > 0
   const checkedFor = useRef<string | undefined>(undefined)
   const activeTabRef = useRef<HTMLDivElement>(null)
+  const stripRef = useRef<HTMLElement>(null)
   useEffect(() => {
     activeTabRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   }, [activeId, resourceId, tabs.length, resources.length])
@@ -112,10 +113,26 @@ export function EnvironmentTabs() {
     router.push(neighbour?.path ?? homePath)
   }
 
+  const closeFromShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'w') return
+    event.preventDefault()
+    if (event.repeat) return
+    const activeTab = strip.find((tab) => tab.key === inView)
+    if (activeTab) closeTab(activeTab, stripRef.current)
+  })
+
+  useEffect(() => {
+    // The browser owns its window/tab shortcuts. Electron sends Command+W to the workbench.
+    if (!navigator.userAgent.includes('Electron/')) return
+    const onKeyDown = (event: KeyboardEvent) => closeFromShortcut(event)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
   const onHome = inView === null
 
   return (
-    <nav aria-label="Open tabs" data-testid="environment-tabs" className="flex min-w-0 flex-1 items-center gap-1">
+    <nav ref={stripRef} aria-label="Open tabs" data-testid="environment-tabs" className="flex min-w-0 flex-1 items-center gap-1">
       {/* On a Home page the tab leads to the dashboard, the way back from Forecasting or Schedules. */}
       <Link
         href={onHome ? '/dashboard' : homePath}
@@ -159,7 +176,7 @@ export function EnvironmentTabs() {
               <Button
                 variant="ghost"
                 size="bare"
-                onClick={(event) => closeTab(tab, event.currentTarget.closest('[data-testid=environment-tabs]'))}
+                onClick={() => closeTab(tab, stripRef.current)}
                 aria-label={`Close ${name}`}
                 className={cn(
                   'size-5 shrink-0 rounded text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3',
