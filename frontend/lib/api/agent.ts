@@ -1,3 +1,4 @@
+import { WIRE_PROTO, type ClientFrame } from '@/lib/agent/generated/ezc-wire.js'
 import { apiFetch } from '@/lib/api/core'
 import type {
   AgentConversation,
@@ -102,9 +103,6 @@ export async function cancelRun(conversationId: number, runId: number, token: st
   })
 }
 
-/** Wire protocol version expected by ezc-server (ezc-wire WIRE_PROTO). */
-export const EZC_WIRE_PROTO = 2
-
 export interface WsTicketResponse {
   ticket: string
   expires_in: number
@@ -152,9 +150,9 @@ export async function openAgentSocket(options: OpenAgentSocketOptions): Promise<
     ws.addEventListener('open', onOpen)
     ws.addEventListener('error', onError)
   })
-  const hello: { t: 'hello'; proto: number; ticket: string; name?: string } = {
+  const hello: Extract<ClientFrame, { t: 'hello' }> = {
     t: 'hello',
-    proto: EZC_WIRE_PROTO,
+    proto: WIRE_PROTO,
     ticket: ticketRes.ticket,
   }
   if (options.name) hello.name = options.name

@@ -24,12 +24,12 @@
  * `connect(conversationId)` never loads history.
  */
 
-import { EZC_WIRE_PROTO as WIRE_PROTO, openAgentSocket, type OpenAgentSocketOptions } from '@/lib/api/agent'
+import { WIRE_PROTO, type ClientFrame } from '@/lib/agent/generated/ezc-wire.js'
+import { openAgentSocket, type OpenAgentSocketOptions } from '@/lib/api/agent'
 import { ApiError } from '@/lib/api/core'
 import type { AgentEntry, AgentFrame, AssistantContent, AssistantMessage, WireMessage } from './frames'
 import {
   parseHostFrame,
-  type ClientFrame,
   type HostAgentEvent,
   type HostFrame,
   type HostMessage,

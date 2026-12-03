@@ -1,169 +1,37 @@
 // Adapted from oh-my-pi collab-web packages/wire/src/index.ts (MIT, © Mario Zechner / Stencil Labs)
-/**
- * Browser-side mirror of the `ezc-wire` frames the drawer speaks
- * (`harness/packages/ezc-wire/src/types.ts`, `WIRE_PROTO` 2).
- *
- * The frontend is a separate package from the Bun harness workspace and cannot
- * import it (`.ts` extension imports, no shared tsconfig), so the shapes are
- * mirrored here and kept honest by `test/lib/agent/ezc-wire-source.test.ts`,
- * which decodes the NDJSON fixture that `ezc-wire`'s own encoder produces
- * (`harness/packages/ezc-wire/test/fixtures/host-frames.ndjson` and `host-replay.ndjson`,
- * guarded on the harness side). Only the fields the drawer reads are modelled.
- *
- * Decoding is tolerant, unlike the harness codec: an unknown frame tag, bad
- * JSON or a malformed payload yields `null` and the caller skips it, so a newer
- * host never crashes an older drawer.
- */
+import type {
+  ActiveToolCall as HostActiveTool,
+  AgentEvent as WireAgentEvent,
+  AssistantContent as HostAssistantBlock,
+  AssistantMessage,
+  ConfirmIssue as HostConfirmIssue,
+  HostFrame as WireHostFrame,
+  ImageContent as HostImageBlock,
+  QuestionOption as HostQuestionOption,
+  SessionState as HostSessionState,
+  StopReason as HostStopReason,
+  TextContent as HostTextBlock,
+  WireMessage,
+} from './generated/ezc-wire.js'
 
-type HostStopReason = 'stop' | 'length' | 'toolUse' | 'error' | 'aborted'
-
-interface HostTextBlock {
-  type: 'text'
-  text: string
-}
-
-interface HostImageBlock {
-  type: 'image'
-  data: string
-  mimeType: string
-}
-
-interface HostThinkingBlock {
-  type: 'thinking'
-  thinking: string
-}
-
-interface HostToolCallBlock {
-  type: 'toolCall'
-  id: string
-  name: string
-  arguments: Record<string, unknown>
-  intent?: string
-}
-
-type HostAssistantBlock = HostTextBlock | HostThinkingBlock | HostToolCallBlock
-
+// The decoder keeps partial assistant messages readable and drops unknown tags.
+// Only the fields relaxed by that policy differ from the generated wire shapes.
 export type HostMessage =
-  | {
-      role: 'user'
-      content: string | (HostTextBlock | HostImageBlock)[]
-      synthetic?: boolean
-      timestamp: number
-      id?: string
-    }
-  | {
-      role: 'assistant'
-      content: HostAssistantBlock[]
-      model?: string
-      stopReason?: HostStopReason
-      errorMessage?: string
-      timestamp: number
-      id?: string
-    }
-  | {
-      role: 'toolResult'
-      toolCallId: string
-      toolName: string
-      content: (HostTextBlock | HostImageBlock)[]
-      details?: unknown
-      isError: boolean
-      timestamp: number
-      id?: string
-    }
+  | Exclude<WireMessage, AssistantMessage>
+  | (Omit<AssistantMessage, 'model' | 'stopReason'> & Partial<Pick<AssistantMessage, 'model' | 'stopReason'>>)
 
-type HostNoticeLevel = 'info' | 'warning' | 'error'
+type WithDecodedMessage<Event> = Event extends { message: WireMessage }
+  ? Omit<Event, 'message'> & { message: HostMessage }
+  : Event
 
-export type HostAgentEvent =
-  | { type: 'agent_start' }
-  | { type: 'agent_end' }
-  | { type: 'turn_start' }
-  | { type: 'turn_end' }
-  | { type: 'message_start' | 'message_update' | 'message_end'; message: HostMessage }
-  | { type: 'tool_execution_start'; toolCallId: string; toolName: string; args: unknown; intent?: string }
-  | { type: 'tool_execution_update'; toolCallId: string; toolName: string; args: unknown; partialResult: unknown }
-  | { type: 'tool_execution_end'; toolCallId: string; toolName: string; result: unknown; isError?: boolean }
-  | { type: 'notice'; level: HostNoticeLevel; message: string; source?: string }
-
-interface HostSessionState {
-  isStreaming: boolean
-  queuedMessageCount: number
-  sessionId?: string
-}
-
-interface HostActiveTool {
-  toolCallId: string
-  toolName: string
-  args: unknown
-  intent?: string
-}
-
-/** One choice of an `ask_user` question. */
-interface HostQuestionOption {
-  label: string
-  description?: string
-}
-
-/** A pre-flight `confirm` issue the user is asked to accept. */
-interface HostConfirmIssue {
-  id: string
-  message: string
-}
-
+export type HostAgentEvent = WithDecodedMessage<WireAgentEvent>
 export type HostFrame =
-  | { t: 'welcome'; proto: number; state?: HostSessionState; sessionId?: string }
-  | { t: 'event'; event: HostAgentEvent }
-  | { t: 'state'; state: HostSessionState }
-  | {
-      t: 'approval-request'
-      id: string
-      toolCallId: string
-      toolName: string
-      args: unknown
-      level?: string
-      intent?: string
-    }
-  | {
-      t: 'outcome'
-      outcome: string
-      id?: string
-      toolCallId?: string
-      toolName?: string
-      data?: unknown
-      hint?: string
-    }
-  | { t: 'error'; message: string; code?: string }
-  | { t: 'approval-end'; id: string; approved: boolean; reason?: string }
-  | {
-      t: 'question-request'
-      id: string
-      question: string
-      options: HostQuestionOption[]
-      /** Zero-based index of the option the model recommends. */
-      recommended?: number
-      confirmIssues?: HostConfirmIssue[]
-    }
-  | { t: 'question-end'; id: string }
-  | {
-      t: 'snapshot'
-      sessionId: string
-      isStreaming: boolean
+  | Exclude<WireHostFrame, { t: 'event' | 'snapshot' }>
+  | (Omit<Extract<WireHostFrame, { t: 'event' }>, 'event'> & { event: HostAgentEvent })
+  | (Omit<Extract<WireHostFrame, { t: 'snapshot' }>, 'messages' | 'stream'> & {
       messages: HostMessage[]
-      /** Partial assistant reply of the running turn. */
       stream?: HostMessage
-      activeTools: HostActiveTool[]
-    }
-  | { t: 'bye'; reason?: string }
-
-export type ClientFrame =
-  | { t: 'hello'; proto: number; name?: string; ticket?: string }
-  | { t: 'prompt'; text: string }
-  | { t: 'approve'; id: string }
-  | { t: 'deny'; id: string; reason?: string }
-  | { t: 'answer'; id: string; selected?: string; custom?: string }
-  | { t: 'abort' }
-  | { t: 'steer'; text: string }
-  | { t: 'followUp'; text: string }
-  | { t: 'new_session' }
+    })
 
 type Rec = Record<string, unknown>
 

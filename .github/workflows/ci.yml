@@ -76,6 +76,7 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: pnpm check:agent-wire
       - run: pnpm lint
       - run: pnpm typecheck
       - name: Audit (warn-only)
