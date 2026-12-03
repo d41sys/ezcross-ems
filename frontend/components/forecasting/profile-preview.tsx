@@ -34,8 +34,8 @@ import {
   formatDayTitle,
   type EnergyTimeSeriesHighlight,
   type EnergyTimeSeriesSeries,
-  type EnergyTimeSeriesView,
 } from '@/components/charts/energy-time-series-chart'
+import type { EnergyTimeSeriesView } from '@/components/charts/energy-time-series-link'
 import { forecastSeries } from '@/components/charts/forecast-series'
 import { getForecastSeries, type EDAProfile, type ForecastSeriesDay } from '@/lib/api/forecast-tasks'
 import { formatNumber, formatPercent } from '@/lib/formatters'
