@@ -34,7 +34,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
 		devRedeem,
 		nodeEnv,
 		sessionDir: env.EZC_SESSION_DIR ?? join(homedir(), ".ezcross-agent", "sessions"),
-		hostname: env.EZC_HOSTNAME ?? "0.0.0.0",
+		hostname: env.EZC_HOSTNAME ?? "127.0.0.1",
 	};
 }
 
