@@ -27,6 +27,8 @@ export interface DatasetsClientProps {
   /** Upload dialog state; the page header owns the Upload button. */
   uploadOpen: boolean
   onUploadOpenChange: (open: boolean) => void
+  selectedDatasetId?: string
+  onCloseSelectedDataset?: () => void
 }
 
 export function DatasetsClient({
@@ -37,6 +39,8 @@ export function DatasetsClient({
   onRequestDelete,
   uploadOpen,
   onUploadOpenChange,
+  selectedDatasetId,
+  onCloseSelectedDataset,
 }: DatasetsClientProps) {
   const { data: session } = useSession()
   const token = session?.user?.accessToken ?? ''
@@ -65,9 +69,9 @@ export function DatasetsClient({
     }
   }
 
-  const previewDataset = previewId
-    ? datasets.find((d) => d.id === previewId) ?? null
-    : null
+  const previewDataset = datasets.find((dataset) => (
+    previewId === null ? String(dataset.id) === selectedDatasetId : dataset.id === previewId
+  ))
   const hasDatasets = datasets.length > 0
 
   const totalSize = datasets.reduce((sum, d) => sum + d.file_size_bytes, 0)
@@ -76,6 +80,9 @@ export function DatasetsClient({
   return (
     <div className="flex flex-col gap-6">
       {error && <Alert variant="danger" description={error} />}
+      {!loading && !error && selectedDatasetId !== undefined && !previewDataset && (
+        <Alert variant="danger" description="This dataset is not available in your library." />
+      )}
 
       {/* ── Loading state ── */}
       {loading && (
@@ -154,7 +161,10 @@ export function DatasetsClient({
           dataset={previewDataset}
           token={token}
           readOnly
-          onClose={() => setPreviewId(null)}
+          onClose={() => {
+            setPreviewId(null)
+            if (selectedDatasetId !== undefined) onCloseSelectedDataset?.()
+          }}
         />
       )}
     </div>

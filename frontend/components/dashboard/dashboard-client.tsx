@@ -22,6 +22,7 @@ import {
 import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
 import { useAgent } from '@/components/agent/agent-provider'
 import { DashboardSkeleton, HOME_LAYOUT } from '@/components/dashboard/dashboard-skeleton'
+import { WorkspaceInventory } from '@/components/dashboard/workspace-inventory'
 import { clockOf, splitDispatchDays } from '@/components/dashboard/dispatch-days'
 import { dispatchPowerSeries, type BuildingDispatchPoint } from '@/components/experiments/results-chart'
 import { formatMinutes } from '@/components/forecasting/results/run-data'
@@ -765,6 +766,7 @@ export function DashboardClient() {
   const router = useRouter()
   const token = session?.user?.accessToken
   const { sites, failed, reload } = useSites(token)
+  const [inventoryOpen, setInventoryOpen] = useState(false)
   const [pickedSite, setPickedSite] = useState<string | null>(null)
   const [pickedRun, setPickedRun] = useState<string | null>(null)
   const [pickedBuilding, setPickedBuilding] = useState<string | null>(null)
@@ -784,13 +786,24 @@ export function DashboardClient() {
   return (
     <div className={HOME_LAYOUT.page} data-testid="dashboard-overview">
       <h1 className="sr-only">Home</h1>
-      <div className={HOME_LAYOUT.top}>
+      <div className={`${HOME_LAYOUT.top} relative flex-col items-center lg:flex-row`}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="self-end lg:absolute lg:right-4 lg:top-4"
+          aria-pressed={inventoryOpen}
+          onClick={() => setInventoryOpen((open) => !open)}
+        >
+          Workspace inventory
+        </Button>
         <Composer
           run={failed ? undefined : run}
           context={failed || !site ? null : [site.environment.name, run && `EXP-${run.id}`, building].filter(Boolean).join(' · ')}
         />
       </div>
-      {failed ? (
+      {inventoryOpen && token ? (
+        <WorkspaceInventory token={token} />
+      ) : failed ? (
         <div className="flex flex-1 items-center justify-center p-8">
           <Alert
             className="w-full max-w-2xl"

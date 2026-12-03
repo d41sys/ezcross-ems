@@ -2,7 +2,7 @@ import { apiFetch } from '@/lib/api/core'
 
 export type ActivityCategory = 'environment' | 'simulation' | 'forecast' | 'optimisation' | 'schedule' | 'dataset'
 export type ActivityAction = 'created' | 'updated' | 'ran' | 'uploaded'
-export type ActivityObjectType = 'environment' | 'environment_run' | 'experiment' | 'forecast_task' | 'schedule' | 'dataset'
+export type ActivityObjectType = 'environment' | 'environment_run' | 'simulation' | 'experiment' | 'forecast_task' | 'schedule' | 'dataset'
 
 /** One change in the user's portfolio (GET /activity), newest first. */
 export interface ActivityItem {
@@ -34,6 +34,7 @@ export interface ActivityQuery {
   categories?: ActivityCategory[]
   environmentIds?: number[]
   search?: string
+  inventory?: boolean
   skip?: number
   limit?: number
 }
@@ -61,16 +62,17 @@ interface ActivityApiPage {
   has_more: boolean
 }
 
-export async function getActivity(token: string, query: ActivityQuery = {}): Promise<ActivityPage> {
+export async function getActivity(token: string, query: ActivityQuery = {}, signal?: AbortSignal): Promise<ActivityPage> {
   const qs = new URLSearchParams()
   query.categories?.forEach((category) => qs.append('category', category))
   query.environmentIds?.forEach((id) => qs.append('environment_id', String(id)))
   if (query.search?.trim()) qs.set('q', query.search.trim())
+  if (query.inventory) qs.set('inventory', 'true')
   if (query.skip) qs.set('skip', String(query.skip))
   if (query.limit) qs.set('limit', String(query.limit))
   const suffix = qs.toString() ? `?${qs.toString()}` : ''
 
-  const page = await apiFetch<ActivityApiPage>(`/activity${suffix}`, { token, cache: 'no-store' })
+  const page = await apiFetch<ActivityApiPage>(`/activity${suffix}`, { token, cache: 'no-store', signal })
   return {
     total: page.total,
     hasMore: page.has_more,

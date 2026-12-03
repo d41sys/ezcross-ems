@@ -37,7 +37,7 @@ interface FlatSimulation extends Simulation {
   scenario_id: number
 }
 
-export function SimulationsClient({ envId }: { envId: number }) {
+export function SimulationsClient({ envId, simulationId }: { envId: number; simulationId?: string }) {
   const { data: session, status } = useSession()
   const router = useRouter()
   const token = session?.user?.accessToken ?? ''
@@ -106,7 +106,8 @@ export function SimulationsClient({ envId }: { envId: number }) {
   }, [loadData, status])
 
   const records: SimulationRecord[] = useMemo(() => {
-    return sims.map((s) => ({
+    const visible = simulationId === undefined ? sims : sims.filter((sim) => String(sim.id) === simulationId)
+    return visible.map((s) => ({
       id: s.id,
       name: s.scenario_name,
       status: s.status,
@@ -117,9 +118,9 @@ export function SimulationsClient({ envId }: { envId: number }) {
       selfSufficiency: s.kpis?.self_sufficiency_rate ?? null,
       createdAt: s.created_at,
       errorMessage: s.error_message,
-      viewHref: s.status === 'COMPLETED' ? `/environments/${envId}/visualization` : null,
+      viewHref: simulationId === undefined && s.status === 'COMPLETED' ? `/environments/${envId}/visualization` : null,
     }))
-  }, [sims, envId])
+  }, [sims, envId, simulationId])
 
   const statusBreakdown = useMemo(() => {
     return sims.reduce<Record<string, number>>((acc, sim) => {
@@ -137,6 +138,7 @@ export function SimulationsClient({ envId }: { envId: number }) {
         icon={<PlayCircle aria-hidden="true" />}
         title="Experiments"
         description="Evaluate PV and battery sizing across this environment's scenarios."
+        back={simulationId === undefined ? undefined : { href: `/environments/${envId}/simulations`, label: 'All experiments' }}
         actions={
           <Button onClick={() => setShowModal(true)}>
             <Plus data-icon="inline-start" aria-hidden="true" />
@@ -159,8 +161,9 @@ export function SimulationsClient({ envId }: { envId: number }) {
       <SimulationsTable
         simulations={records}
         loading={loading}
-        emptyDescription="Run your first experiment to see self-consumption and self-sufficiency KPIs."
-        onNewSimulation={records.length === 0 ? () => setShowModal(true) : undefined}
+        emptyTitle={simulationId === undefined ? undefined : 'Experiment not found'}
+        emptyDescription={simulationId === undefined ? 'Run your first experiment to see self-consumption and self-sufficiency KPIs.' : 'This experiment is not available in this environment.'}
+        onNewSimulation={simulationId === undefined && records.length === 0 ? () => setShowModal(true) : undefined}
       />
 
       {showModal && (
