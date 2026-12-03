@@ -2,8 +2,9 @@
 
 import { createContext, useContext, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import type { ChartZoomWindow } from '@/lib/visualization-utils'
-import type { EnergyTimeSeriesView } from './energy-time-series-chart'
 
+/** `day` shows a single day; `year` shows the full sample range with a zoom slider. */
+export type EnergyTimeSeriesView = 'day' | 'year'
 export type ChartCursor = { key: string; index: number; active: boolean }
 export type KeyedZoom = ChartZoomWindow & { key: string }
 

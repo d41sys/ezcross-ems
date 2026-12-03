@@ -7,7 +7,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button, DatePicker, Popover, PopoverContent, PopoverTrigger, ToggleGroup } from '@/components/ui'
 import { AnimatedNumber } from '@/components/motion'
 import { EChartsBase } from '@/components/charts/echarts-base'
-import { useEnergyTimeSeriesLink, type ChartCursor, type KeyedZoom } from './energy-time-series-link'
+import { useEnergyTimeSeriesLink, type ChartCursor, type EnergyTimeSeriesView, type KeyedZoom } from './energy-time-series-link'
 import { readDataZoomWindow } from '@/lib/visualization-utils'
 import { buildVisualizationChartOption } from '@/lib/visualization-chart-options'
 import { useChartTheme } from '@/hooks/use-chart-theme'
@@ -57,9 +57,6 @@ export interface EnergyTimeSeriesHighlight {
   /** Where the label sits; a narrow span at the right edge reads better right-aligned. */
   labelPosition?: 'insideTop' | 'insideTopLeft' | 'insideTopRight'
 }
-
-/** 'day' draws one day (24 hourly / 96 quarter-hour steps) with rounded steps; 'year' draws the whole range with a zoom slider. */
-export type EnergyTimeSeriesView = 'day' | 'year'
 
 interface EnergyTimeSeriesChartProps {
   labels: string[]
