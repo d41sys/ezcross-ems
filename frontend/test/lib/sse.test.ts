@@ -63,8 +63,8 @@ describe('apiStream', () => {
     const frames = await collect(await apiStream('/api/v1/experiments/5/stream', { token: 'secret-jwt' }))
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toMatch(/\/api\/v1\/experiments\/5\/stream$/)
-    expect(url).not.toContain('secret-jwt')
+    expect(url).toBe('/api/v1/experiments/5/stream')
+    expect(init.credentials).toBe('omit')
     expect(init.headers).toMatchObject({ Authorization: 'Bearer secret-jwt', Accept: 'text/event-stream' })
     expect(frames).toEqual([{ event: 'message', data: 'hi', id: null }])
   })

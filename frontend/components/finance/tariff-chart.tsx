@@ -7,9 +7,7 @@ import { EChartsBase } from '@/components/charts/echarts-base'
 import { EnergyTimeSeriesChart, type EnergyTimeSeriesSeries } from '@/components/charts/energy-time-series-chart'
 import { ChartCard, ToggleGroup, ToggleGroupItem, type LegendItem } from '@/components/ui'
 import { useChartTheme } from '@/hooks/use-chart-theme'
-import { buildApiUrl, getPublicApiBaseUrl } from '@/lib/api-url'
-
-const API_BASE = getPublicApiBaseUrl()
+import { apiFetch } from '@/lib/api'
 
 /** A `--series-*` token's value: ECharts paints on canvas and cannot read CSS variables. */
 function seriesTokenColor(token: string): string | undefined {
@@ -92,13 +90,9 @@ export function TariffChart({ country, defaultView = 'hourly', className }: Tari
         const session = (await sessionRes.json()) as { user?: { accessToken?: string } }
         const token = session?.user?.accessToken ?? ''
 
-        const res = await fetch(
-          buildApiUrl(`/tariffs/${encodeURIComponent(country)}/preview`, API_BASE),
-          { headers: token ? { Authorization: `Bearer ${token}` } : {} },
-        )
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-
-        const preview = (await res.json()) as DailyPreview
+        const preview = await apiFetch<DailyPreview>(`/tariffs/${encodeURIComponent(country)}/preview`, {
+          token,
+        })
         if (cancelled) return
 
         const peak = new Set(preview.peak_hours)

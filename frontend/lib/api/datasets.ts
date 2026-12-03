@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/api/core'
+import { apiFetch, apiFetchBlob } from '@/lib/api/core'
 
 export type DatasetCategory = 'DEMAND' | 'PV' | 'WEATHER' | 'TARIFF' | 'OTHER'
 export type FileType = 'CSV' | 'EXCEL' | 'JSON'
@@ -75,10 +75,5 @@ export async function deleteDataset(id: number, token: string): Promise<void> {
 }
 
 export async function downloadDataset(id: number, token: string): Promise<Blob> {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_API_URL ?? ''}/api/v1/datasets/${id}/download`,
-    { headers: { Authorization: `Bearer ${token}` } },
-  )
-  if (!res.ok) throw new Error(`Download failed: ${res.status}`)
-  return res.blob()
+  return apiFetchBlob(`/datasets/${id}/download`, { token })
 }

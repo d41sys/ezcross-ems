@@ -991,7 +991,7 @@ async def stream_experiment_progress(
         _sse_generator(db, experiment_id, current_user.id),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "X-Accel-Buffering": "no",
             "Connection": "keep-alive",
         },

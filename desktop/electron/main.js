@@ -157,14 +157,12 @@ async function startServices() {
   if (!(await isUp(`${API}/health`))) {
     const backend = path.join(ROOT, 'backend')
     // --no-sync: starting the app must not reinstall the developer's Python environment.
-    start('Backend', 'uv', ['run', '--no-sync', 'uvicorn', 'app.main:app', '--port', '8010', '--http', 'h11'], backend, {
-      CORS_ORIGINS: JSON.stringify([WEB]),
-    })
+    start('Backend', 'uv', ['run', '--no-sync', 'uvicorn', 'app.main:app', '--port', '8010', '--http', 'h11'], backend, {})
     start('Worker', 'uv', ['run', '--no-sync', 'celery', '-A', 'app.tasks.celery_app', 'worker', '--loglevel=info', '--concurrency=2'], backend, {})
   }
   if (!(await isUp(WEB))) {
     const frontend = path.join(ROOT, 'frontend')
-    const env = { AUTH_URL: WEB, NEXTAUTH_URL: WEB, NEXT_PUBLIC_API_URL: API, API_URL: API }
+    const env = { AUTH_URL: WEB, NEXTAUTH_URL: WEB, API_URL: API }
     if (DEV) start('Frontend', 'pnpm', ['exec', 'next', 'dev', '-p', '3210'], frontend, env)
     else {
       showStatus('Building the app…')

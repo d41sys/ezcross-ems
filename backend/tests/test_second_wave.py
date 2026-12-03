@@ -181,4 +181,5 @@ async def test_sse_stream_rejects_query_token_and_accepts_header(
     with_header = await auth_client.get(url, headers={"Authorization": bearer})
     assert with_header.status_code == 200
     assert with_header.headers["content-type"].startswith("text/event-stream")
+    assert "no-transform" in with_header.headers["cache-control"]
     assert with_header.text.startswith("data: ")
