@@ -6,8 +6,8 @@ import { useSession } from 'next-auth/react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Building2 } from 'lucide-react'
-import { getLecs, type Asset, type Environment } from '@/lib/api'
-import { EmptyState, useFilePicker, useToast } from '@/components/ui'
+import { addBuildingToLec, getLecs, type Asset, type Environment } from '@/lib/api'
+import { ConfirmDialog, EmptyState, useFilePicker, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import {
   extractGridCanvasState,
@@ -29,7 +29,7 @@ import {
 } from '@/components/energy-system/energy-system-flow'
 import { EnvironmentEditorToolbar } from '@/components/energy-system/environment-editor-toolbar'
 import { CanvasViewToggle, type CanvasView } from '@/components/energy-system/canvas-view-toggle'
-import { BuildingInspector, SiteSummary } from '@/components/energy-system/site-panels'
+import { SiteSummary } from '@/components/energy-system/site-panels'
 import { NetworkTreeView } from '@/components/energy-system/network-tree-view'
 import { CreateLecDialog } from '@/components/energy-system/create-lec-dialog'
 import { calculateDistance, formatDistance } from '@/lib/spatial-utils'
@@ -45,7 +45,7 @@ import { FloatingCanvasToolbar } from '@/components/energy-system/floating-canva
 import { NodeContextMenu, type NearbyNode } from '@/components/energy-system/node-context-menu'
 import { PropertiesPanel } from '@/components/energy-system/properties-panel'
 import type { EnergyNodeKind } from '@/components/energy-system/types'
-import { BuildingSimulationPanel } from '@/components/dashboard/building-workspace'
+import { BuildingSimulationPanel, type SimulationScope } from '@/components/dashboard/building-workspace'
 import { useHeaderState } from '@/components/layout/header-state'
 import { getLatestCompletedRunForRow } from '@/lib/simulation-runs'
 import { useEnvironmentData } from './hooks/use-environment-data'
@@ -106,7 +106,9 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([])
   const [activeLecId, setActiveLecId] = useState<number | null>(null)
   const [hoveredLecId, setHoveredLecId] = useState<number | null>(null)
-  const [selectedBuildingId, setSelectedBuildingId] = useState<number | null>(null)
+  const [buildingEditorDirty, setBuildingEditorDirty] = useState(false)
+  const [pendingEditorAction, setPendingEditorAction] = useState<(() => void) | null>(null)
+  const [runScopeKey, setRunScopeKey] = useState<string | null>(null)
   const [selectedSimulationRowId, setSelectedSimulationRowId] = useState<string | null>(null)
   const [showSimulationPanel, setShowSimulationPanel] = useState(false)
   const [chosenView, setView] = useState<CanvasView | null>(null)
@@ -114,10 +116,17 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null)
   const [simulationPanelHeight, setSimulationPanelHeight] = useState(0)
   const [panelCloseSignal, setPanelCloseSignal] = useState(0)
+  const [mapSearchOpen, setMapSearchOpen] = useState(false)
+
+  const requestEditorAction = useCallback((action: () => void) => {
+    if (buildingEditorDirty) setPendingEditorAction(() => action)
+    else action()
+  }, [buildingEditorDirty])
 
 
   const closeAllPanels = useCallback(() => {
     setPanelCloseSignal((p) => p + 1)
+    setMapSearchOpen(false)
     closeAll()
   }, [closeAll])
 
@@ -136,7 +145,6 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     onLoaded: (nextConfig) => {
       resetHistory(nextConfig)
       setSelectedNodeId(null)
-      setSelectedBuildingId(null)
     },
     onLoadError: () => router.push('/dashboard'),
     onUnauthenticated: () => router.push('/auth/login'),
@@ -153,9 +161,13 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     runConfig, setRunConfig,
     loading, minDone,
   } = data
-  // Decided once per load: an empty site opens on the diagram, where the first building is added,
-  // and stays there while buildings are dropped in.
-  if (chosenView === null && !loading) setView(buildings.length > 0 ? 'map' : 'diagram')
+  const scopeOptions = useMemo<SimulationScope[]>(() => [
+    ...buildings.map((building) => ({ kind: 'building' as const, id: building.id, name: building.name, buildingIds: [building.id] })),
+    ...lecs.map((lec) => ({ kind: 'community' as const, id: lec.id, name: lec.name, buildingIds: lec.building_ids ?? [] })),
+  ], [buildings, lecs])
+  const runScope = scopeOptions.find((scope) => `${scope.kind}-${scope.id}` === runScopeKey)
+  // Every environment can begin by placing its first building directly on the map.
+  if (chosenView === null && !loading) setView('map')
   const view: CanvasView = chosenView ?? 'diagram'
   const showNetworkView = view === 'network'
 
@@ -167,7 +179,6 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     const buildingId = Number(buildingIdParam)
     if (!Number.isFinite(buildingId) || !buildings.some((building) => building.id === buildingId)) return
     startTransition(() => {
-      setSelectedBuildingId(buildingId)
       setSelectedNodeId(`building-${buildingId}`)
     })
     const next = new URLSearchParams(searchParams.toString())
@@ -272,6 +283,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     config,
     gridCanvasState,
     buildingInfo,
+    lecs,
     setEnv,
     setSimulationRows,
     setRunConfig,
@@ -282,11 +294,10 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useEditorKeyboardShortcuts({
     selectedNodeId,
-    onEscape: () => {
+    onEscape: () => requestEditorAction(() => {
       setNodeMenu(null)
       setSelectedNodeId(null)
-      setSelectedBuildingId(null)
-    },
+    }),
     onDelete: (id) => void handleDeleteNode(id),
     onUndo: handleUndo,
     onRedo: handleRedo,
@@ -296,18 +307,20 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
   // ── Selection handlers ────────────────────────────────────────────────────
   const handleNodeSelect = useCallback((nodeId: string) => {
+    const next = nodeId || null
     setNodeMenu(null)
-    if (!nodeId) {
-      setSelectedNodeId(null)
-      return
-    }
-    if (nodeId.startsWith('lec-')) {
-      setSelectedLecId(Number(nodeId.replace('lec-', '')))
-      return
-    }
-    setPanelCloseSignal((p) => p + 1) // the dock panel and the inspector share one corner
-    setSelectedNodeId((prev) => (prev === nodeId ? null : nodeId))
-  }, [setSelectedLecId])
+    if (next === selectedNodeId) return
+    requestEditorAction(() => {
+      setBuildingEditorDirty(false)
+      if (next?.startsWith('lec-')) setActiveLecId(Number(next.slice(4)))
+      setPanelCloseSignal((p) => p + 1)
+      setSelectedNodeId(next)
+      if (showSimulationPanel && next) {
+        const target = scopeOptions.find((scope) => next === `${scope.kind === 'building' ? 'building' : 'lec'}-${scope.id}`)
+        setRunScopeKey(target ? `${target.kind}-${target.id}` : null)
+      }
+    })
+  }, [requestEditorAction, scopeOptions, selectedNodeId, showSimulationPanel])
 
   const handleNodeContextMenu = useCallback((nodeId: string, position: { x: number; y: number }) => {
     setNodeMenu({ nodeId, x: position.x + 8, y: position.y + 8 })
@@ -328,9 +341,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   }, [commitConfigUpdate])
 
   const handleOpenBuilding = useCallback((buildingId: number) => {
-    setSelectedBuildingId(buildingId)
-    setSelectedNodeId(`building-${buildingId}`)
-  }, [])
+    handleNodeSelect(`building-${buildingId}`)
+  }, [handleNodeSelect])
 
   const handleDialogAssetsUpdated = useCallback((buildingId: number, updatedAssets: Asset[]) => {
     setAssets((prev) => [...prev.filter((a) => a.building_id !== buildingId), ...updatedAssets])
@@ -345,18 +357,29 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
   // The run panel lives on the diagram and map views; the network tree replaces the canvas.
   const handleViewChange = useCallback((next: CanvasView) => {
-    setView(next)
-    if (next === 'network') {
+    if (next !== 'network') {
+      setView(next)
+      return
+    }
+    requestEditorAction(() => {
+      setBuildingEditorDirty(false)
+      setView(next)
       setShowSimulationPanel(false)
       setSelectedNodeId(null)
-    }
-  }, [])
+    })
+  }, [requestEditorAction])
 
-  const handleRunPanelToggle = useCallback(() => {
+  const handleRunPanelToggle = useCallback(() => requestEditorAction(() => {
+    setBuildingEditorDirty(false)
+    if (!showSimulationPanel) {
+      const target = scopeOptions.find((scope) => selectedNodeId === `${scope.kind === 'building' ? 'building' : 'lec'}-${scope.id}`)
+        ?? scopeOptions.find((scope) => scope.kind === 'community' && scope.id === activeLecId)
+        ?? (buildings.length === 1 ? scopeOptions.find((scope) => scope.kind === 'building') : undefined)
+      setRunScopeKey(target ? `${target.kind}-${target.id}` : null)
+    }
     setShowSimulationPanel((open) => !open)
     setView((current) => (current === 'network' ? 'diagram' : current))
-    setSelectedNodeId(null)
-  }, [])
+  }), [activeLecId, buildings.length, requestEditorAction, scopeOptions, selectedNodeId, showSimulationPanel])
 
   const handleLecCreated = useCallback(async () => {
     if (!token) return
@@ -431,10 +454,12 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     ? (config.nodeStates[selectedNodeId] ?? createDefaultNodeState())
     : null
   const selectedLec = lecs.find((l) => l.id === selectedLecId) ?? null
-  const selectedBuilding = buildings.find((building) => building.id === selectedBuildingId) ?? null
 
   const getNodeLabel = (nodeId: string) => {
     const customLabel = config.nodeStates[nodeId]?.label?.trim()
+    if (nodeId.startsWith('building-')) {
+      return buildings.find((building) => `building-${building.id}` === nodeId)?.name ?? nodeId
+    }
     if (nodeId.startsWith('lec-')) {
       const lec = lecs.find((item) => item.id === Number(nodeId.slice(4)))
       return lec?.name || customLabel || nodeId
@@ -510,7 +535,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-        {/* The canvas fills the environment pane: the action row and every floating panel are placed inside it, right of the left panel (`--side-w`). */}
+        {/* The canvas fills the environment pane; floating controls respect the navigation rail. */}
         <div className="relative min-h-0 flex-1 overflow-hidden">
           {metadataPicker.input}
         <EnvironmentEditorToolbar
@@ -519,6 +544,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           returnTo={returnTo ?? undefined}
           runPanelOpen={showSimulationPanel}
           updatingStatus={mutations.isUpdatingStatus}
+          canCreateTemplate={buildings.length > 0}
+          onCreateTemplate={() => templates.requestSaveTemplate(selectedNodeIds.length ? selectedNodeIds : buildings.map((building) => `building-${building.id}`))}
           onRunPanelToggle={handleRunPanelToggle}
           onCompareRunsOpen={() => router.push(`/environments/${env.id}/compare`)}
           onStatusToggle={() => void mutations.handleStatusToggle()}
@@ -532,6 +559,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           {showNetworkView ? (
             <NetworkTreeView
               buildings={buildings}
+              assets={assets}
               lecs={lecs}
               customEdges={gridCanvasState.customEdges}
               selectedNodeId={selectedNodeId}
@@ -577,17 +605,24 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   centre={env}
                   selectedNodeId={selectedNodeId}
                   onNodeSelect={handleNodeSelect}
+                  onNodeContextMenu={handleNodeContextMenu}
                   onPlaceBuilding={grid.handlePlaceBuilding}
+                  searchOpen={mapSearchOpen}
+                  onSearchClose={() => setMapSearchOpen(false)}
+                  onCreateBuilding={async (location) => {
+                    if (buildingEditorDirty) throw new Error('Save or discard the current building edits before adding another building.')
+                    await grid.handleCreateBuildingOnMap(location)
+                  }}
                 />
               )}
 
-              {buildings.length === 0 && (
+              {buildings.length === 0 && view === 'diagram' && (
                 <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
                   <EmptyState
                     size="compact"
                     icon={<Building2 aria-hidden="true" />}
                     title="No buildings yet"
-                    description="Drag a building from the palette on the left, or right-click the canvas to add one."
+                    description="Open Components to drag in a building, or right-click the diagram to add one. In Map view, right-click a mapped building and choose Add and configure."
                     className="pointer-events-auto rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-8 py-6"
                   />
                 </div>
@@ -627,10 +662,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                     const menuNodeId = nodeMenu.nodeId
                     if (menuNodeId.startsWith('building-')) {
                       const buildingId = Number(menuNodeId.slice('building-'.length))
-                      if (Number.isFinite(buildingId)) {
-                        setSelectedBuildingId(buildingId)
-                        setSelectedNodeId(menuNodeId)
-                      }
+                      if (Number.isFinite(buildingId)) handleOpenBuilding(buildingId)
                     } else {
                       setSelectedNodeId(menuNodeId)
                     }
@@ -644,6 +676,21 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   onConnectNearby={() => grid.handleConnectNearby(nodeMenu.nodeId)}
                   onConnectTo={(targetId) => grid.handleConnectToNode(nodeMenu.nodeId, targetId)}
                   onSaveAsTemplate={nodeMenu.nodeId.startsWith('building-') ? () => templates.requestSaveTemplate([nodeMenu.nodeId]) : undefined}
+                  onOpenRuns={nodeMenu.nodeId.startsWith('building-') ? () => requestEditorAction(() => {
+                    setBuildingEditorDirty(false)
+                    setRunScopeKey(`building-${nodeMenu.nodeId.slice(9)}`)
+                    setSelectedNodeId(nodeMenu.nodeId)
+                    setShowSimulationPanel(true)
+                    setNodeMenu(null)
+                  }) : undefined}
+                  communities={lecs.filter((lec) => !(lec.building_ids ?? []).includes(Number(nodeMenu.nodeId.slice(9))))}
+                  onAddToCommunity={nodeMenu.nodeId.startsWith('building-') ? (lecId) => {
+                    const buildingId = Number(nodeMenu.nodeId.slice(9))
+                    setNodeMenu(null)
+                    void addBuildingToLec(token, lecId, buildingId)
+                      .then((updated) => setLecs((current) => current.map((lec) => lec.id === updated.id ? updated : lec)))
+                      .catch((error: unknown) => onError(error instanceof Error ? error.message : 'Could not add building to community'))
+                  } : undefined}
                   onDelete={() => void handleDeleteNode(nodeMenu.nodeId)}
                 />
               )}
@@ -663,18 +710,27 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 </div>
               )}
 
-              {inspectedBuilding && !showSimulationPanel && !nodeMenu && (
+              {inspectedBuilding && !showSimulationPanel && (
                 <aside aria-label="Selection" className="absolute top-14 right-2.5 z-20 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
-                  <BuildingInspector
+                  <BuildingDetailDialog
+                    key={inspectedBuilding.id}
+                    embedded
                     building={inspectedBuilding}
-                    assets={assets.filter((asset) => asset.building_id === inspectedBuilding.id)}
-                    lec={lecs.find((lec) => (lec.building_ids ?? []).includes(inspectedBuilding.id)) ?? null}
-                    runs={latestRuns}
-                    onClose={() => setSelectedNodeId(null)}
-                    onOpenDetails={() => handleOpenBuilding(inspectedBuilding.id)}
-                    onRun={handleRunPanelToggle}
-                    onCompare={() => router.push(`/environments/${env.id}/compare`)}
-                    onExport={mutations.handleExportMetadata}
+                    token={token}
+                    onDirtyChange={setBuildingEditorDirty}
+                    onClose={() => handleNodeSelect('')}
+                    onAssetsUpdated={handleDialogAssetsUpdated}
+                    onBuildingUpdated={(building) => setBuildings((current) => current.map((item) => item.id === building.id ? building : item))}
+                    buildingInfo={buildingInfo}
+                    onBuildingInfoChange={setBuildingInfo}
+                    runs={latestRuns.filter((run) => {
+                      const snapshot = run.input_metadata_snapshot
+                      const scope = snapshot?.scope as SimulationScope | undefined
+                      if (scope) return scope.buildingIds?.includes(inspectedBuilding.id) ?? (scope.kind === 'building' && scope.id === inspectedBuilding.id)
+                      const info = snapshot?.building_info as { groupBuildingId?: string } | undefined
+                      return info?.groupBuildingId === String(inspectedBuilding.id) || buildings.length === 1
+                    })}
+                    onOpenRun={(run) => router.push(`/environments/${env.id}/visualization?run_id=${run.id}`)}
                   />
                 </aside>
               )}
@@ -691,6 +747,9 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   >
                     <div className="pointer-events-auto">
                       <BuildingSimulationPanel
+                        scope={runScope}
+                        scopeOptions={scopeOptions}
+                        onScopeChange={(scope) => setRunScopeKey(`${scope.kind}-${scope.id}`)}
                         initialRows={simulationRows}
                         environmentRuns={environmentRuns}
                         initialDraft={simulationDraftDefaults ?? undefined}
@@ -739,7 +798,9 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             onSaveTemplate={() => templates.requestSaveTemplate(selectedNodeIds)}
             onCreateLec={() => setShowCreateLecDialog(true)}
             closeSignal={panelCloseSignal}
-            onOpen={() => setSelectedNodeId(null)}
+            onOpen={() => { setMapSearchOpen(false); handleNodeSelect('') }}
+            searchOpen={view === 'map' && mapSearchOpen}
+            onSearch={view === 'map' ? () => setMapSearchOpen((open) => !open) : undefined}
             components={view === 'diagram'}
             installed={<SiteSummary buildings={buildings} assets={assets} lecs={lecs} />}
           />
@@ -755,16 +816,6 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           onLecUpdated={() => {
             getLecs(token, envId).then(setLecs).catch(() => undefined)
           }}
-          buildingInfo={buildingInfo}
-          onBuildingInfoChange={setBuildingInfo}
-        />
-      )}
-      {selectedBuilding && (
-        <BuildingDetailDialog
-          building={selectedBuilding}
-          token={token}
-          onClose={() => setSelectedBuildingId(null)}
-          onAssetsUpdated={handleDialogAssetsUpdated}
           buildingInfo={buildingInfo}
           onBuildingInfoChange={setBuildingInfo}
         />
@@ -789,6 +840,21 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
         template={templates.editingTemplate}
         onClose={() => templates.setEditingTemplate(null)}
         onSave={templates.confirmEditTemplate}
+      />
+
+      <ConfirmDialog
+        open={pendingEditorAction !== null}
+        onOpenChange={(open) => { if (!open) setPendingEditorAction(null) }}
+        title="Discard unsaved asset changes?"
+        description="Your saved configuration is unchanged. Discard these edits to continue."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          const action = pendingEditorAction
+          setPendingEditorAction(null)
+          setBuildingEditorDirty(false)
+          action?.()
+        }}
       />
 
       <RenameEnvironmentDialog

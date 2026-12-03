@@ -64,14 +64,16 @@ describe('TopBar', () => {
     expect(home).toHaveAttribute('href', '/dashboard')
   })
 
-  it('inside an environment, points the unmarked Home tab at the last Home page and offers the list of environments', () => {
+  it('inside an environment, points the unmarked Home tab at the last Home page and offers the list of environments from the launcher', async () => {
     useEnvironmentTabsStore.setState({ homePath: '/forecasting' })
     renderBar('/environments/12/visualization')
 
     const tabs = screen.getByRole('navigation', { name: 'Open tabs' })
     expect(within(tabs).getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current')
     expect(within(tabs).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/forecasting')
-    expect(within(tabs).getByRole('link', { name: 'Open an environment' })).toHaveAttribute('href', '/environments')
+
+    await userEvent.click(within(tabs).getByRole('button', { name: 'Open a tab' }))
+    expect(within(tabs).getByRole('link', { name: 'Environments' })).toHaveAttribute('href', '/environments')
   })
 
   it('asks for the AI agent pane and shows whether it is open', async () => {

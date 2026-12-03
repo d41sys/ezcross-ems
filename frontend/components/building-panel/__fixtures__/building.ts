@@ -149,6 +149,27 @@ export function createBuildingMockApi(
       }
       return assets
     },
+    // Forecast runs: the algorithm list the Forecast source offers (no forecast has been run yet).
+    '/model-catalog': {
+      engines: [],
+      auto: { candidates: ['seasonal_naive'] },
+      models: [
+        {
+          id: 'seasonal_naive',
+          engine_id: 'statistical',
+          name: 'Seasonal naive',
+          description: 'Repeats the same hour of the previous week.',
+          available: true,
+          unavailable_reason: null,
+          supports_quantiles: false,
+          lookback: null,
+          params: [],
+          required_covariates: [],
+          training_period: null,
+        },
+      ],
+    },
+    '/forecast-tasks': [],
     '/download': 'timestamp,value\n2025-01-01 00:00,41.2\n',
     '/datasets': profileDatasets,
     '/profiles': (url: string, init?: RequestInit) => {

@@ -1,10 +1,12 @@
 'use client'
 
-import { BaseEdge, getSmoothStepPath, getStraightPath, type EdgeProps } from '@xyflow/react'
+import { BaseEdge, getSmoothStepPath, useInternalNode, type EdgeProps, type InternalNode } from '@xyflow/react'
 import { memo } from 'react'
 import {
+  alignFeederToBus,
   getEnergyEdgeLabelPoint,
   getEnergyEdgeVisualPolicy,
+  type BusBarSpan,
   type EnergyCarrier,
 } from './connection-layer'
 import { Text } from '@/components/ui'
@@ -31,8 +33,16 @@ function buildWaypointPath(
   return points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')
 }
 
+function busBarSpan(node: InternalNode | undefined): BusBarSpan | null {
+  const width = node?.measured.width
+  if (node?.type !== 'busBarNode' || !width) return null
+  const left = node.internals.positionAbsolute.x
+  return { left, right: left + width }
+}
+
 export const EnergyEdge = memo(function EnergyEdge({
   id,
+  source, target,
   sourceX, sourceY, targetX, targetY,
   sourcePosition, targetPosition,
   data,
@@ -43,6 +53,8 @@ export const EnergyEdge = memo(function EnergyEdge({
   selected,
 }: EdgeProps) {
   const d = (data ?? { carrier: 'electricity' }) as EnergyEdgeData
+  const sourceNode = useInternalNode(source)
+  const targetNode = useInternalNode(target)
   const isConductor = d.carrier === 'conductor' || d.carrier === 'heat-conductor'
   const carrier = getEnergyEdgeVisualPolicy(d.carrier, Boolean(selected))
 
@@ -67,7 +79,16 @@ export const EnergyEdge = memo(function EnergyEdge({
     labelX = labelPoint.x
     labelY = labelPoint.y
   } else if (isConductor) {
-    ;[edgePath, labelX, labelY] = getStraightPath({ sourceX, sourceY, targetX, targetY })
+    const feeder = alignFeederToBus({
+      sourceX, targetX, sourcePosition, targetPosition,
+      sourceBar: busBarSpan(sourceNode),
+      targetBar: busBarSpan(targetNode),
+    })
+    ;[edgePath, labelX, labelY] = getSmoothStepPath({
+      sourceX: feeder.sourceX, sourceY, targetX: feeder.targetX, targetY,
+      sourcePosition, targetPosition,
+      borderRadius: 0,
+    })
   } else {
     ;[edgePath, labelX, labelY] = getSmoothStepPath({
       sourceX, sourceY, targetX, targetY,

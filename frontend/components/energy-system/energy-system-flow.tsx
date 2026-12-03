@@ -440,7 +440,7 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
         defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
       >
         <AlignmentGuides guides={alignmentGuides} />
-        <Background variant={BackgroundVariant.Lines} gap={72} lineWidth={1} color={FLOW_COLORS.grid} style={BACKGROUND_STYLE} />
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1.5} color={FLOW_COLORS.grid} style={BACKGROUND_STYLE} />
 
         <Controls
           position="bottom-right"

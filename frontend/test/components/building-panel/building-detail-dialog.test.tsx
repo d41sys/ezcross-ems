@@ -1,12 +1,22 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BuildingDetailDialog } from '@/components/building-panel/building-detail-dialog'
 import * as comparisonsApi from '@/lib/api/comparisons'
 import * as envApi from '@/lib/api/environments'
 import * as datasetsApi from '@/lib/api/datasets'
+import * as experimentsApi from '@/lib/api/experiments'
+import * as forecastApi from '@/lib/api/forecast-tasks'
 import type { Dataset } from '@/lib/api/datasets'
 import type { Asset, Building } from '@/lib/api/environments'
+
+vi.mock('@/components/charts/echarts-base', () => ({
+  EChartsBase: () => <div data-testid="echarts" />,
+}))
+
+beforeEach(() => {
+  vi.spyOn(envApi, 'getBuildingParameters').mockResolvedValue({ parameters: {} })
+})
 
 const building: Building = {
   id: 3,
@@ -93,9 +103,32 @@ const demandDataset: Dataset = {
   updated_at: '2026-01-01T00:00:00Z',
 }
 
+const meterDataset: Dataset = { ...demandDataset, metadata_: { columns: ['timestamp', 'demand_kW'] } }
+
+const forecastCatalog: forecastApi.ForecastModelCatalog = {
+  engines: [],
+  auto: { candidates: ['seasonal_naive'] },
+  models: [
+    {
+      id: 'seasonal_naive',
+      engine_id: 'statistical',
+      name: 'Seasonal naive',
+      description: '',
+      available: true,
+      unavailable_reason: null,
+      supports_quantiles: false,
+      lookback: null,
+      params: [],
+      required_covariates: [],
+      training_period: null,
+    },
+  ],
+}
+
 function mockProfiles({ stored = [], datasets = [] }: { stored?: comparisonsApi.BuildingProfileSummary[]; datasets?: Dataset[] } = {}) {
   vi.spyOn(comparisonsApi, 'getBuildingProfiles').mockResolvedValue(stored)
   vi.spyOn(datasetsApi, 'getDatasets').mockResolvedValue(datasets)
+  vi.spyOn(forecastApi, 'getForecastModelCatalog').mockResolvedValue(forecastCatalog)
   vi.spyOn(envApi, 'getEnvironment').mockResolvedValue({
     id: 7,
     name: 'Environment',
@@ -110,6 +143,19 @@ function mockProfiles({ stored = [], datasets = [] }: { stored?: comparisonsApi.
     metadata: {},
   })
 }
+
+interface ForecastRow {
+  timestamp: string
+  forecasted: number
+  actual: number
+}
+
+const hourlyRows = (count: number): ForecastRow[] =>
+  Array.from({ length: count }, (_, hour) => ({
+    timestamp: new Date(Date.UTC(2025, 0, 1, hour)).toISOString().slice(0, 19),
+    forecasted: 1 + (hour % 5),
+    actual: 1,
+  }))
 
 describe('BuildingDetailDialog', () => {
   afterEach(() => {
@@ -246,11 +292,11 @@ describe('BuildingDetailDialog', () => {
     expect(download).toHaveBeenCalledWith(21, 'token')
     expect((upload.mock.calls[0][2] as File).name).toBe('Library meter 2024.csv')
     await waitFor(() =>
-      expect(within(demand).getByRole('status')).toHaveTextContent('Simulations use the 2024 profile · 8,760 h from Library meter 2024'),
+      expect(within(demand).getByRole('status')).toHaveTextContent(/2024.*8,760.*Library meter 2024/),
     )
   })
 
-  it('warns when the uploaded year is older than the profile simulations read', async () => {
+  it('explains how to use an uploaded year older than the latest stored profile', async () => {
     mockProfiles({ stored: [{ kind: 'demand', year: 2025, row_count: 8760 }] })
     vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([])
     vi.spyOn(comparisonsApi, 'uploadDemandProfile').mockResolvedValue({ kind: 'demand', year: 2023, row_count: 8760, preview: [] })
@@ -263,8 +309,8 @@ describe('BuildingDetailDialog', () => {
     fireEvent.click(within(demand).getByRole('radio', { name: 'Upload file' }))
     fireEvent.change(within(demand).getByLabelText(/upload demand profile/i), { target: { files: [file] } })
 
-    expect(await within(demand).findByText(/meter-2023\.csv was stored as 2023, but simulations use the newest year \(2025\)/)).toBeInTheDocument()
-    expect(within(demand).getByRole('status')).toHaveTextContent('Simulations use the 2025 profile')
+    expect(await within(demand).findByText(/Set the experiment year to 2023 to use it; the latest stored profile is 2025/)).toBeInTheDocument()
+    expect(within(demand).getByRole('status')).toHaveTextContent('2025')
   })
 
   it('lists every site asset with its figures next to the preview', async () => {
@@ -310,5 +356,424 @@ describe('BuildingDetailDialog', () => {
     const preview = await screen.findByTestId('building-preview')
     await waitFor(() => expect(preview).toHaveAttribute('data-state', 'fallback'))
     expect(preview.querySelector('img')?.getAttribute('src')).toMatch(/^\/models\/buildings\/previews\/.+\.png$/)
+  })
+})
+
+describe('BuildingDetailDialog embedded', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const run: envApi.EnvironmentRun = {
+    id: 9,
+    environment_id: 7,
+    status: 'COMPLETED',
+    algorithm: 'MILP',
+    selected_simulation_ids: [],
+    input_metadata_snapshot: {},
+    result_summary: null,
+    error_message: null,
+    celery_task_id: null,
+    started_at: null,
+    completed_at: null,
+    created_at: '2026-01-02T10:00:00Z',
+    updated_at: '2026-01-02T10:00:00Z',
+  }
+
+  it('renders inline with no modal, so the rest of the page stays reachable', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([pvAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: {} })
+
+    render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+
+    expect(await screen.findByRole('region', { name: 'Library details' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close dialog' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('building-summary')).toHaveTextContent('1,200 m²')
+  })
+
+  it('expands one asset at a time, showing its settings and data sources', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([pvAsset, heatPumpAsset, batteryAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: {} })
+    const upload = vi.spyOn(comparisonsApi, 'uploadPvProfile').mockResolvedValue({ kind: 'pv', year: 2024, row_count: 8760, preview: [] })
+
+    render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Solar PV/ }))
+    const pv = await screen.findByRole('group', { name: 'PV generation profile' })
+    fireEvent.click(within(pv).getByRole('radio', { name: 'Upload file' }))
+    const file = new File(['timestamp,value\n'], 'pv-2024.csv', { type: 'text/csv' })
+    fireEvent.change(within(pv).getByLabelText(/upload pv generation profile/i), { target: { files: [file] } })
+    await waitFor(() => expect(upload).toHaveBeenCalledWith('token', 3, file))
+    expect(screen.getByLabelText('Peak capacity')).toHaveValue(pvAsset.capacity_kw)
+
+    // Heat has no simulation profile: it gets a reference source and never the demand or PV profile.
+    fireEvent.click(screen.getByRole('button', { name: /^Heat pump/ }))
+    expect(await screen.findByRole('group', { name: 'Heat demand reference' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Demand profile' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'PV generation profile' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^Battery/ }))
+    expect(await screen.findByLabelText(/SoC Min/i)).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Price signal reference' })).toBeInTheDocument()
+  })
+
+  it('attaches a dataset to an asset, reads it back from the stored parameters and detaches it', async () => {
+    mockProfiles({ datasets: [demandDataset] })
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([heatPumpAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(forecastApi, 'listForecastTasks').mockResolvedValue([])
+    const set = vi.spyOn(envApi, 'setAssetParameters').mockImplementation(async (_token, _id, parameters) => ({ parameters }))
+    const ref = { kind: 'dataset', id: 21, name: 'Library meter 2024' }
+
+    render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Heat pump/ }))
+    const source = await screen.findByRole('group', { name: 'Heat demand reference' })
+    const select = within(source).getByRole('combobox', { name: /heat demand reference dataset/i })
+    await waitFor(() => expect(select).toBeEnabled())
+    fireEvent.click(select)
+    fireEvent.click(await screen.findByRole('option', { name: /library meter 2024/i }))
+
+    await waitFor(() => expect(set).toHaveBeenCalledWith('token', 44, { 'source_refs.heat_demand': ref }))
+    await waitFor(() => expect(within(source).getByRole('status')).toHaveTextContent('Library meter 2024'))
+    expect(within(source).getByText(/experiments do not read it/i)).toBeInTheDocument()
+    // A reference is saved on its own, not as an unsaved edit.
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled()
+
+    fireEvent.click(within(source).getByRole('button', { name: 'Detach' }))
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith('token', 44, { 'source_refs.heat_demand': null }))
+    expect(await within(source).findByText('Nothing attached')).toBeInTheDocument()
+  })
+
+  it('uploads a CSV as a new dataset named after the building and asset, then attaches it', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([batteryAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(forecastApi, 'listForecastTasks').mockResolvedValue([])
+    const created = { ...demandDataset, id: 30, name: 'Library · Battery · price signal reference', category: 'TARIFF' as const }
+    const upload = vi.spyOn(datasetsApi, 'uploadDataset').mockResolvedValue(created)
+    const set = vi.spyOn(envApi, 'setAssetParameters').mockImplementation(async (_token, _id, parameters) => ({ parameters }))
+
+    render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Battery/ }))
+    const source = await screen.findByRole('group', { name: 'Price signal reference' })
+    fireEvent.click(within(source).getByRole('radio', { name: 'CSV' }))
+    const file = new File(['timestamp,price\n'], 'prices.csv', { type: 'text/csv' })
+    fireEvent.change(within(source).getByLabelText(/upload price signal reference csv/i), { target: { files: [file] } })
+
+    await waitFor(() =>
+      expect(upload).toHaveBeenCalledWith(file, { name: 'Library · Battery · price signal reference', category: 'TARIFF' }, 'token'),
+    )
+    await waitFor(() =>
+      expect(set).toHaveBeenCalledWith('token', 41, {
+        'source_refs.price_signal': { kind: 'dataset', id: 30, name: 'Library · Battery · price signal reference' },
+      }),
+    )
+  })
+
+  it('runs a forecast of the asset kind and attaches the finished run as the reference', async () => {
+    mockProfiles({ datasets: [{ ...meterDataset, metadata_: { columns: ['timestamp', 'heat_kW'] } }] })
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([heatPumpAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(forecastApi, 'listForecastTasks').mockResolvedValue([])
+    const create = vi
+      .spyOn(forecastApi, 'createForecastTask')
+      .mockResolvedValue({ id: 55, name: 'Library · Heat pump · heat demand reference', forecast_type: 'heat_demand' } as forecastApi.ForecastTask)
+    vi.spyOn(forecastApi, 'runForecastTask').mockResolvedValue({ experiment_id: 90, status: 'queued', name: 'Run', results: {} })
+    vi.spyOn(experimentsApi, 'getExperiment').mockResolvedValue({ id: 90, status: 'completed', progressPct: 100, errorMessage: null } as experimentsApi.Experiment)
+    vi.spyOn(experimentsApi, 'getExperimentResults').mockResolvedValue({ metrics: {}, forecastRows: hourlyRows(48).map((row) => ({ ...row })) })
+    const set = vi.spyOn(envApi, 'setAssetParameters').mockImplementation(async (_token, _id, parameters) => ({ parameters }))
+
+    render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Heat pump/ }))
+    const source = await screen.findByRole('group', { name: 'Heat demand reference' })
+    fireEvent.click(within(source).getByRole('radio', { name: 'Forecast' }))
+    expect(within(source).queryByRole('button', { name: /new forecast/i })).not.toBeInTheDocument()
+    const dataset = within(source).getByRole('combobox', { name: 'Forecast history dataset' })
+    await waitFor(() => expect(dataset).toBeEnabled())
+    fireEvent.click(dataset)
+    fireEvent.click(await screen.findByRole('option', { name: /library meter 2024/i }))
+    const runButton = within(source).getByRole('button', { name: 'Run forecast' })
+    await waitFor(() => expect(runButton).toBeEnabled())
+    fireEvent.click(runButton)
+
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Library · Heat pump · heat demand reference',
+          forecastType: 'heat_demand',
+          datasetId: 21,
+          targetColumn: 'heat_kW',
+          modelId: 'auto',
+          historicalSource: { kind: 'upload', datasetId: 21, binding: 'building:3:asset:44' },
+        }),
+        'token',
+      ),
+    )
+    fireEvent.click(await within(source).findByRole('button', { name: 'Use as reference' }))
+    await waitFor(() =>
+      expect(set).toHaveBeenCalledWith('token', 44, {
+        'source_refs.heat_demand': { kind: 'forecast', id: 55, name: 'Library · Heat pump · heat demand reference' },
+      }),
+    )
+  })
+
+  it('shows the name as a heading until its pencil opens an editor', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([])
+    const renamed = { ...building, name: 'Library West' }
+    const update = vi.spyOn(envApi, 'updateBuilding').mockResolvedValue(renamed)
+    const onBuildingUpdated = vi.fn()
+    const onDirtyChange = vi.fn()
+
+    render(
+      <BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} onBuildingUpdated={onBuildingUpdated} onDirtyChange={onDirtyChange} />,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Library' })).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Building name' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Building' })).not.toBeInTheDocument()
+    expect(screen.getByText('PUBLIC')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit building name' }))
+    const name = screen.getByRole('textbox', { name: 'Building name' })
+    expect(name).toHaveFocus()
+    fireEvent.change(name, { target: { value: '  ' } })
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled()
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    expect(name).toHaveFocus()
+
+    fireEvent.change(name, { target: { value: 'Library West' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done editing building name' }))
+    expect(screen.getByRole('heading', { name: 'Library West' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit building name' }))
+    const reopened = screen.getByRole('textbox', { name: 'Building name' })
+    fireEvent.change(reopened, { target: { value: 'Discard this revision' } })
+    fireEvent.keyDown(reopened, { key: 'Escape' })
+    expect(screen.getByRole('heading', { name: 'Library West' })).toBeVisible()
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith('token', 3, { name: 'Library West' }))
+    await waitFor(() => expect(onBuildingUpdated).toHaveBeenCalledWith(renamed))
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+    expect(screen.getByRole('heading', { name: 'Library West' })).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Building name' })).not.toBeInTheDocument()
+  })
+
+  it('reports unsaved parameter edits and clears them on save and on unmount', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([batteryAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: { 'assets.soc_min': 20 } })
+    vi.spyOn(envApi, 'setAssetParameters').mockResolvedValue({ parameters: { 'assets.soc_min': 25 } })
+    const onDirtyChange = vi.fn()
+
+    const { unmount } = render(
+      <BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} onDirtyChange={onDirtyChange} />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Battery/ }))
+    fireEvent.change(await screen.findByLabelText(/SoC Min/i), { target: { value: '25' } })
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false))
+
+    fireEvent.change(screen.getByLabelText(/SoC Min/i), { target: { value: '30' } })
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true))
+    unmount()
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it('lists the given runs and opens the chosen one; failed runs cannot open results', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([])
+    const onOpenRun = vi.fn()
+
+    render(
+      <BuildingDetailDialog
+        embedded
+        building={building}
+        token="token"
+        onClose={() => {}}
+        runs={[run, { ...run, id: 8, status: 'FAILED', algorithm: 'SAC' }]}
+        onOpenRun={onOpenRun}
+      />,
+    )
+
+    const list = await screen.findByRole('list', { name: 'Runs of this building' })
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Open results of run R-8' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open results of run R-9' }))
+    expect(onOpenRun).toHaveBeenCalledWith(run)
+  })
+
+  it('says so when no run includes the building', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([])
+
+    render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+
+    expect(await screen.findByText('No runs include this building yet.')).toBeInTheDocument()
+  })
+
+  it('keeps an unsaved parameter edit when a reference is attached to the same asset', async () => {
+    mockProfiles({ datasets: [demandDataset] })
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([batteryAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: { 'assets.soc_min': 20 } })
+    vi.spyOn(forecastApi, 'listForecastTasks').mockResolvedValue([])
+    // The server answers with every stored parameter, including the stale soc_min.
+    vi.spyOn(envApi, 'setAssetParameters').mockImplementation(async (_token, _id, parameters) => ({ parameters: { 'assets.soc_min': 20, ...parameters } }))
+
+    render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Battery/ }))
+    fireEvent.change(await screen.findByLabelText(/SoC Min/i), { target: { value: '25' } })
+    const source = screen.getByRole('group', { name: 'Price signal reference' })
+    const select = within(source).getByRole('combobox', { name: /price signal reference dataset/i })
+    await waitFor(() => expect(select).toBeEnabled())
+    fireEvent.click(select)
+    fireEvent.click(await screen.findByRole('option', { name: /library meter 2024/i }))
+
+    await waitFor(() => expect(within(source).getByRole('status')).toHaveTextContent('Library meter 2024'))
+    expect(screen.getByLabelText(/SoC Min/i)).toHaveValue(25)
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeEnabled()
+  })
+
+  it('saves an address only for the building being edited and reloads that scoped address', async () => {
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([])
+    vi.mocked(envApi.getBuildingParameters).mockResolvedValue({ parameters: { 'identity.address': 'Old address' } })
+    const save = vi.spyOn(envApi, 'setBuildingParameters').mockResolvedValue({ parameters: { 'identity.address': 'New address' } })
+    const { unmount } = render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+    expect(await screen.findByText('Old address')).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Address' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit address' }))
+    const address = screen.getByRole('textbox', { name: 'Address' })
+    expect(address).toHaveFocus()
+    fireEvent.change(address, { target: { value: 'Discard this address' } })
+    fireEvent.keyDown(address, { key: 'Escape' })
+    expect(screen.getByText('Old address')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit address' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Address' }), { target: { value: 'New address' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith('token', 3, { 'identity.address': 'New address' }))
+    unmount()
+    vi.mocked(envApi.getBuildingParameters).mockResolvedValue({ parameters: { 'identity.address': 'Other building address' } })
+    render(<BuildingDetailDialog embedded building={{ ...building, id: 4 }} token="token" onClose={() => {}} />)
+    expect(await screen.findByText('Other building address')).toBeVisible()
+  })
+
+  describe('running a forecast as a building profile', () => {
+    const existingTask = {
+      id: 7,
+      name: 'Library · demand profile',
+      forecast_type: 'electric_demand',
+      historical_source: { kind: 'upload', datasetId: 21, binding: 'building:3:demand' },
+    } as unknown as forecastApi.ForecastTask
+
+    const runStatus = (status: experimentsApi.Experiment['status'], errorMessage: string | null = null) =>
+      ({ id: 90, status, progressPct: status === 'completed' ? 100 : 40, errorMessage }) as experimentsApi.Experiment
+
+    async function runDemandForecast({ tasks = [], rows }: { tasks?: forecastApi.ForecastTask[]; rows: ForecastRow[] }) {
+      mockProfiles({ datasets: [meterDataset] })
+      vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([])
+      vi.spyOn(forecastApi, 'listForecastTasks').mockResolvedValue(tasks)
+      const create = vi
+        .spyOn(forecastApi, 'createForecastTask')
+        .mockResolvedValue({ id: 7, name: 'Library · demand profile', forecast_type: 'electric_demand' } as forecastApi.ForecastTask)
+      const update = vi.spyOn(forecastApi, 'updateForecastTask').mockResolvedValue(existingTask)
+      const run = vi.spyOn(forecastApi, 'runForecastTask').mockResolvedValue({ experiment_id: 90, status: 'queued', name: 'Run', results: {} })
+      vi.spyOn(experimentsApi, 'getExperimentResults').mockResolvedValue({ metrics: { mae: 1.5 }, forecastRows: rows.map((row) => ({ ...row })) })
+
+      render(<BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} />)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Building settings' }))
+      const demand = await screen.findByRole('group', { name: 'Demand profile' })
+      fireEvent.click(within(demand).getByRole('radio', { name: 'Forecast' }))
+      const dataset = within(demand).getByRole('combobox', { name: 'Forecast history dataset' })
+      await waitFor(() => expect(dataset).toBeEnabled())
+      fireEvent.click(dataset)
+      fireEvent.click(await screen.findByRole('option', { name: /library meter 2024/i }))
+      const algorithm = within(demand).getByRole('combobox', { name: 'Forecast algorithm' })
+      await waitFor(() => expect(algorithm).toBeEnabled())
+      fireEvent.click(algorithm)
+      fireEvent.click(await screen.findByRole('option', { name: 'Seasonal naive' }))
+      const runButton = within(demand).getByRole('button', { name: 'Run forecast' })
+      await waitFor(() => expect(runButton).toBeEnabled())
+      fireEvent.click(runButton)
+      return { demand, create, update, run }
+    }
+
+    it('runs the chosen algorithm on the chosen dataset and charts the run it started', async () => {
+      vi.spyOn(experimentsApi, 'getExperiment').mockResolvedValue(runStatus('completed'))
+      const { demand, create, run } = await runDemandForecast({ rows: hourlyRows(48) })
+
+      await waitFor(() =>
+        expect(create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            name: 'Library · demand profile',
+            forecastType: 'electric_demand',
+            datasetId: 21,
+            targetColumn: 'demand_kW',
+            timestampColumn: 'timestamp',
+            modelId: 'seasonal_naive',
+            historicalSource: { kind: 'upload', datasetId: 21, binding: 'building:3:demand' },
+          }),
+          'token',
+        ),
+      )
+      expect(run).toHaveBeenCalledWith(7, 'token')
+      expect(await within(demand).findByText(/Run 90 · Seasonal naive · Library meter 2024 · demand_kW/)).toBeInTheDocument()
+      expect(within(demand).getByText('MAE 1.50 kW')).toBeInTheDocument()
+      // A two-day window is charted, never presented as an annual profile.
+      expect(within(demand).getByText(/Not importable as the annual demand profile: The run covers 48 h/)).toBeInTheDocument()
+      expect(within(demand).getByRole('button', { name: 'Import' })).toBeDisabled()
+    })
+
+    it('updates only the task bound to this building source and never another task of the same name', async () => {
+      vi.spyOn(experimentsApi, 'getExperiment').mockResolvedValue(runStatus('completed'))
+      const sameNameElsewhere = { ...existingTask, id: 8, historical_source: { kind: 'upload', binding: 'building:4:demand' } } as unknown as forecastApi.ForecastTask
+      const { update, create, run } = await runDemandForecast({ tasks: [sameNameElsewhere, existingTask], rows: hourlyRows(48) })
+
+      await waitFor(() => expect(update).toHaveBeenCalledWith(7, expect.objectContaining({ datasetId: 21 }), 'token'))
+      expect(create).not.toHaveBeenCalled()
+      await waitFor(() => expect(run).toHaveBeenCalledWith(7, 'token'))
+    })
+
+    it('shows why a run failed instead of a chart', async () => {
+      vi.spyOn(experimentsApi, 'getExperiment').mockResolvedValue(runStatus('failed', 'Target column is constant'))
+      const { demand } = await runDemandForecast({ rows: [] })
+
+      expect(await within(demand).findByText('Target column is constant')).toBeInTheDocument()
+      expect(within(demand).queryByText(/Forecast vs actual/)).not.toBeInTheDocument()
+    })
+
+    it('imports a run that covers a whole hourly year as the demand profile', async () => {
+      vi.spyOn(experimentsApi, 'getExperiment').mockResolvedValue(runStatus('completed'))
+      const upload = vi.spyOn(comparisonsApi, 'uploadDemandProfile').mockResolvedValue({ kind: 'demand', year: 2025, row_count: 8760, preview: [] })
+      const { demand } = await runDemandForecast({ rows: hourlyRows(8760) })
+
+      await within(demand).findByText('8,760 hourly values for 2025, ready to import as the annual demand profile.')
+      fireEvent.click(within(demand).getByRole('button', { name: 'Import' }))
+
+      await waitFor(() => expect(upload).toHaveBeenCalledWith('token', 3, expect.any(File)))
+      const file = upload.mock.calls[0][2] as File
+      expect(file.name).toBe('Library · demand profile · run 90.csv')
+      const { promise: contents, resolve } = Promise.withResolvers<string>()
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.readAsText(file)
+      const text = await contents
+      const lines = text.trim().split('\n')
+      expect(lines[0]).toBe('timestamp,demand_kW')
+      expect(lines).toHaveLength(8761)
+      expect(lines[1]).toBe('2025-01-01 00:00:00,1.000000')
+      expect(lines[8760]).toBe('2025-12-31 23:00:00,' + (1 + (8759 % 5)).toFixed(6))
+    })
   })
 })

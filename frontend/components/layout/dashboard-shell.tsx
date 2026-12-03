@@ -8,7 +8,6 @@ import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { Breadcrumb } from './breadcrumb'
 import { useTabInView } from './environment-tabs'
 import { SideNav } from './side-nav'
-import { SidePanels } from './side-panels'
 import { TopBar } from './topbar'
 import { HeaderStateProvider } from './header-state'
 import { AgentProvider, useAgent } from '../agent/agent-provider'
@@ -46,10 +45,11 @@ function AgentPaneMemory() {
 export function DashboardShell({ children, userName, userEmail }: DashboardShellProps) {
   const pathname = usePathname() ?? ''
   const navCollapsed = useEnvironmentTabsStore((state) => state.navCollapsed)
-  const inEnvironment = useTabInView(pathname).environmentId !== null
+  const { environmentId, resourceId } = useTabInView(pathname)
+  const inEnvironment = environmentId !== null
   const ownCanvas = /^\/environments\/\d+$/.test(pathname)
-  // Inside an environment the left panel already names the page.
-  const nested = pathname.split('/').filter(Boolean).length > 1 && !pathname.startsWith('/environments/')
+  // Inside an environment the left panel already names the page, and a resource's tab names its own.
+  const nested = pathname.split('/').filter(Boolean).length > 1 && !pathname.startsWith('/environments/') && resourceId === null
 
   return (
     <AgentProvider>
@@ -95,7 +95,6 @@ export function DashboardShell({ children, userName, userEmail }: DashboardShell
             <AgentDrawer />
           </div>
         </div>
-        <SidePanels />
       </HeaderStateProvider>
     </AgentProvider>
   )

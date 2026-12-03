@@ -47,6 +47,26 @@
   --focus-ring: #18181a;
 }
 
+/* Dark theme: one step per layer, from the outside in, so no two layers share a colour.
+     frame (header and gutters)  --surface-100   graphite-850
+     canvas (the framed pane)    --page-bg       graphite-950   the darkest layer, the planning ground
+     panels, cards, menus        --surface-bg    graphite-800   one step above the canvas
+     fills inside a panel        --surface-200   graphite-750   hover, inputs, secondary buttons
+   Borders are translucent so one line reads on the canvas and on a panel; a selected row gets a
+   stronger green wash and its own edge. Only semantic tokens are set; the graphite scale is the app's own. */
+:root.dark:has([data-look='workbench']) {
+  --surface-bg: var(--graphite-800);
+  --neutral-background-strong: var(--graphite-750);
+  --neutral-border: color-mix(in srgb, var(--graphite-500) 55%, transparent);
+  --neutral-border-subtle: color-mix(in srgb, var(--graphite-500) 28%, transparent);
+  --surface-hover: color-mix(in oklab, var(--graphite-600) 40%, transparent);
+  --interactive-secondary-bg: var(--graphite-750);
+  --interactive-secondary-hover: var(--graphite-700);
+  --interactive-ghost-hover: var(--graphite-750);
+  --interactive-selected-bg: color-mix(in srgb, var(--accent-background-medium) 22%, transparent);
+  --interactive-selected-border: color-mix(in srgb, var(--accent-background-soft) 32%, transparent);
+}
+
 :root:not(.dark):has([data-look='workbench']) ::selection {
   background: color-mix(in srgb, var(--accent-background-strong) 22%, white);
   color: var(--text-default);

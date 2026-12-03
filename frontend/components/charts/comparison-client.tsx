@@ -308,15 +308,21 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-stretch gap-3">
               <Alert
                 variant={canRun ? 'success' : 'warning'}
                 size="compact"
-                className="min-w-0 flex-1"
+                className="min-w-0 flex-[1_1_16rem] items-center"
                 icon={canRun ? <CheckCircle2 aria-hidden="true" /> : <AlertTriangle aria-hidden="true" />}
                 description={canRun ? 'Demand + PV profiles ready' : 'Upload both demand and PV profiles first'}
               />
-              <Button type="button" onClick={() => void handleRun()} disabled={!canRun} loading={submitting}>
+              <Button
+                type="button"
+                className="h-auto min-h-9 max-sm:w-full"
+                onClick={() => void handleRun()}
+                disabled={!canRun}
+                loading={submitting}
+              >
                 Run comparison
               </Button>
             </div>

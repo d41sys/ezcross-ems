@@ -18,8 +18,8 @@ const cspReportOnly = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   // unsafe-eval required by Next.js dev mode; tighten in prod via nonce when ready
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-  // Map view: base map from OpenFreeMap, building outlines from 3DBAG
-  `connect-src 'self' ${apiUrl} https://api.open-meteo.com https://tiles.openfreemap.org https://data.3dbag.nl${ezcWireUrl}`,
+  // Map view: OpenFreeMap tiles, 3DBAG buildings and submit-only OpenStreetMap address search.
+  `connect-src 'self' ${apiUrl} https://api.open-meteo.com https://tiles.openfreemap.org https://data.3dbag.nl https://nominatim.openstreetmap.org${ezcWireUrl}`,
   // MapLibre draws its tiles in a worker it starts from a blob
   "worker-src 'self' blob:",
   // OpenStreetMap tiles for Leaflet
@@ -43,10 +43,10 @@ const nextConfig = {
   async redirects() {
     return [
       { source: '/dashboard/visualization', destination: '/dashboard', permanent: false },
-      // Datasets and Docs are side panels now; their old URLs open the panel over the dashboard.
-      { source: '/datasets', destination: '/dashboard?panel=data', permanent: false },
-      { source: '/docs', destination: '/dashboard?panel=docs', permanent: false },
-      { source: '/compliance', destination: '/dashboard?panel=docs&tab=compliance', permanent: false },
+      // Datasets and Docs are application tabs now; their old URLs open the tab.
+      { source: '/datasets', destination: '/dashboard/library/datasets', permanent: false },
+      { source: '/docs', destination: '/dashboard/library/documents', permanent: false },
+      { source: '/compliance', destination: '/dashboard/library/documents?tab=compliance', permanent: false },
       { source: '/workspaces/new', destination: '/workspaces?create=1', permanent: false },
       { source: '/demonstrations', destination: '/optimization', permanent: false },
       // Forecast run results moved from /runs/<id> to /result/<id>.

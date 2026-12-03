@@ -148,12 +148,12 @@ export const Dialog: Story = {
   play: async () => {
     const body = within(document.body)
     const demand = await body.findByRole('group', { name: 'Demand profile' })
-    // Simulations read uploaded full-year profiles: pick a workspace dataset or upload a CSV.
+    // Experiments read uploaded full-year profiles: pick a workspace dataset or upload a CSV.
     await userEvent.click(within(demand).getByRole('radio', { name: 'Upload file' }))
     await expect(within(demand).getByRole('radio', { name: 'Upload file' })).toHaveAttribute('aria-checked', 'true')
     await userEvent.click(within(demand).getByRole('radio', { name: 'Dataset' }))
     await expect(within(demand).getByRole('radio', { name: 'Dataset' })).toBeChecked()
-    await waitFor(() => expect(within(demand).getByRole('status')).toHaveTextContent('Simulations use the 2025 profile'))
+    await waitFor(() => expect(within(demand).getByRole('status')).toHaveTextContent('Stored 2025 profile · 8,760 h'))
 
     // Picking a dataset uploads its values as the building's demand profile.
     profileUpload.mockClear()
@@ -211,5 +211,53 @@ export const DialogAddAsset: Story = {
     await waitFor(() =>
       expect(within(body.getByRole('list', { name: 'Site energy assets' })).queryByRole('button', { name: /^battery/i })).not.toBeInTheDocument()
     )
+  },
+}
+
+const embeddedRuns: ComponentProps<typeof BuildingDetailDialog>['runs'] = [
+  {
+    id: 12,
+    environment_id: residentialBlock.environment_id,
+    status: 'COMPLETED',
+    algorithm: 'MILP',
+    selected_simulation_ids: [],
+    input_metadata_snapshot: {},
+    result_summary: null,
+    error_message: null,
+    celery_task_id: null,
+    started_at: null,
+    completed_at: null,
+    created_at: '2026-03-02T10:00:00Z',
+    updated_at: '2026-03-02T10:05:00Z',
+  },
+]
+
+/** The inline inspector: identity, expandable asset rows, and runs below. */
+export const Embedded: Story = {
+  parameters: { layout: 'padded' },
+  args: {
+    embedded: true,
+    runs: embeddedRuns,
+    onOpenRun: fn(),
+    onDirtyChange: fn(),
+  },
+  render: (args) => (
+    <div className="flex h-[760px] w-[400px]">
+      <ControlledDialog {...args} />
+    </div>
+  ),
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByRole('heading', { name: residentialBlock.name })).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Edit building name' }))
+    await expect(canvas.getByRole('textbox', { name: 'Building name' })).toHaveValue(residentialBlock.name)
+    await userEvent.keyboard('{Escape}')
+    await expect(canvas.queryByRole('combobox', { name: 'Building' })).not.toBeInTheDocument()
+    await userEvent.click(await canvas.findByRole('button', { name: /^Rooftop PV/ }))
+    await expect(canvas.getByRole('heading', { name: 'Equipment settings' })).toBeVisible()
+    await expect(await canvas.findByRole('group', { name: 'PV generation profile' })).toBeVisible()
+    await expect(canvas.getByRole('group', { name: 'Generation reference' })).toBeVisible()
+    await userEvent.click(canvas.getByRole('button', { name: 'Open results of run R-12' }))
+    await expect(args.onOpenRun).toHaveBeenCalled()
   },
 }

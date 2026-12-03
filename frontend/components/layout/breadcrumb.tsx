@@ -24,7 +24,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   schedules: 'Schedules',
   visualization: 'Visualization',
   comparison: 'Comparison',
-  simulations: 'Simulations',
+  simulations: 'Experiments',
   buildings: 'Building info',
   workspaces: 'Workspaces',
   files: 'Files & data',

@@ -21,7 +21,7 @@ import { Button, Link, Text } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { useTabInView } from './environment-tabs'
-import { openPanel } from './side-panels'
+import { RESOURCE_HREF } from './resource-tabs'
 
 export interface NavItem {
   href: string
@@ -89,7 +89,8 @@ export function SideNav() {
   return (
     <aside
       data-testid="side-nav"
-      className="absolute top-1 bottom-1 left-1 z-40 flex w-[calc(var(--side-w)-0.5rem)] flex-col overflow-x-hidden overflow-y-auto rounded-lg bg-(--surface-bg) px-3 py-2 shadow-float"
+      // 8 px: the pane's 12 px corner less the 4 px this panel is inset from it, so the two corners are concentric.
+      className="absolute top-1 bottom-1 left-1 z-40 flex w-[calc(var(--side-w)-0.5rem)] flex-col overflow-x-hidden overflow-y-auto rounded-md bg-(--surface-bg) px-3 py-2 shadow-float"
     >
       <div className="flex shrink-0">
         <Button
@@ -132,7 +133,7 @@ export function SideNav() {
                   animation="none"
                   title={item.label}
                   aria-current={current ? 'page' : undefined}
-                  className={cn(ROW, current ? 'bg-(--interactive-selected-bg) font-semibold text-(--interactive-primary-bg)' : IDLE)}
+                  className={cn(ROW, current ? 'bg-(--interactive-selected-bg) font-semibold text-(--accent-text)' : IDLE)}
                 >
                   <item.icon aria-hidden="true" />
                   <span>{item.label}</span>
@@ -144,10 +145,10 @@ export function SideNav() {
       </nav>
 
       <div className="mt-auto flex flex-col pt-2">
-        <Button variant="ghost" size="bare" onClick={() => openPanel('docs')} aria-label="Open docs" title="Docs" className={cn(ROW, 'justify-start', IDLE)}>
+        <Link href={RESOURCE_HREF.documents} animation="none" aria-label="Open docs" title="Docs" className={cn(ROW, IDLE)}>
           <CircleHelp aria-hidden="true" />
           <span>Docs</span>
-        </Button>
+        </Link>
       </div>
     </aside>
   )

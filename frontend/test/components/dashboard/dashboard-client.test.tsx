@@ -1,9 +1,12 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
 import { DashboardClient } from '@/components/dashboard/dashboard-client'
 import { getEnvironments, getExperimentResults, getExperiments, type Environment, type Experiment } from '@/lib/api'
 import type * as ApiModule from '@/lib/api'
+import type * as ChartModule from '@/components/charts/energy-time-series-chart'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -13,9 +16,7 @@ vi.mock('next-auth/react', () => ({
   useSession: () => ({ data: { user: { name: 'Alex Doe', accessToken: 'token' } }, status: 'authenticated' }),
 }))
 
-vi.mock('@/components/agent/agent-provider', () => ({
-  useAgent: () => ({ draft: '', setDraft: vi.fn(), open: vi.fn(), isOpen: false, send: vi.fn(), pending: false, enqueue: vi.fn() }),
-}))
+vi.mock('@/components/agent/agent-provider', () => ({ useAgent: () => agent }))
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
@@ -65,7 +66,36 @@ const run: Experiment = {
   forecastHorizonDays: 1,
 }
 
+// The agent pane's state is the provider's; the bar only reads and calls it.
+const agent = vi.hoisted(() => ({
+  draft: '',
+  setDraft: vi.fn(),
+  open: vi.fn(),
+  isOpen: false,
+  send: vi.fn(),
+  pending: false,
+  enqueue: vi.fn(),
+  newConversation: vi.fn(),
+}))
+
+// echarts needs a canvas; the chart is only asked what it was given.
+vi.mock('@/components/charts/energy-time-series-chart', async (importOriginal) => ({
+  ...(await importOriginal<typeof ChartModule>()),
+  EnergyTimeSeriesChart: ({ labels, series }: { labels: string[]; series: { values: number[] }[] }) => (
+    <div data-testid="dispatch-chart">
+      {labels.length} samples, pv {series[0].values[0]} to {series[0].values[labels.length - 1]}
+    </div>
+  ),
+}))
+
 describe('DashboardClient', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    agent.draft = ''
+    agent.pending = false
+    agent.send.mockResolvedValue(true)
+  })
+
   beforeEach(() => {
     vi.mocked(getEnvironments).mockResolvedValue(environments)
     vi.mocked(getExperiments).mockResolvedValue([run, { ...run, id: 41, service: 'forecasting', environmentId: 7 }])
@@ -85,7 +115,7 @@ describe('DashboardClient', () => {
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('heading', { level: 2, name: 'LEC dispatch' })).toBeInTheDocument()
     expect(screen.getByText('Gurobi aggregator').closest('[title]')).toHaveAttribute('title', 'metalearn_gurobi_aggregator')
-    expect(screen.getByRole('link', { name: 'Open result' })).toHaveAttribute('href', '/optimization/run/40')
+    expect(await screen.findByRole('link', { name: 'Open result' })).toHaveAttribute('href', '/optimization/run/40')
     expect(await screen.findByText('Aggregator margin')).toBeInTheDocument()
     expect(screen.queryByText('Cost saving')).not.toBeInTheDocument()
     expect(getExperimentResults).toHaveBeenCalledTimes(1)
@@ -114,5 +144,176 @@ describe('DashboardClient', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: 'LEC dispatch' })).toBeInTheDocument())
+  })
+
+  describe('AI prompt', () => {
+    const field = () => screen.findByRole('textbox', { name: 'Ask the AI agent' })
+
+    it('says which run it is next to, and typing or focusing does not open the agent pane', async () => {
+      render(<DashboardClient />)
+      const input = await field()
+
+      expect(input).toHaveAttribute('placeholder', 'Ask the agent about EXP-40')
+      expect(await screen.findByText('Rotterdam LEC · EXP-40 · North Office')).toBeInTheDocument()
+      fireEvent.focus(input)
+      fireEvent.change(input, { target: { value: 'hi' } })
+      expect(agent.setDraft).toHaveBeenCalledWith('hi')
+      expect(agent.open).not.toHaveBeenCalled()
+      expect(agent.send).not.toHaveBeenCalled()
+    })
+
+    it('offers examples that name the run, puts the chosen one in the field and keeps focus there', async () => {
+      const user = userEvent.setup()
+      render(<DashboardClient />)
+      const input = await field()
+
+      await user.click(screen.getByRole('button', { name: 'Example prompts' }))
+      await user.click(await screen.findByRole('menuitem', { name: 'What drove the result of EXP-40?' }))
+
+      expect(agent.setDraft).toHaveBeenLastCalledWith('What drove the result of EXP-40?')
+      expect(agent.send).not.toHaveBeenCalled()
+      await waitFor(() => expect(input).toHaveFocus())
+    })
+
+    it('sends the text into the agent pane on submit and clears the field', async () => {
+      agent.draft = 'Explain EXP-40'
+      render(<DashboardClient />)
+      await field()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Send to the AI agent' }))
+      await waitFor(() => expect(agent.send).toHaveBeenCalledWith('Explain EXP-40'))
+      expect(agent.open).toHaveBeenCalled()
+      expect(agent.setDraft).toHaveBeenCalledWith('')
+      expect(agent.newConversation).not.toHaveBeenCalled()
+    })
+
+    it('sends on Enter but not on Shift+Enter', async () => {
+      agent.draft = 'Explain EXP-40'
+      render(<DashboardClient />)
+      const input = await field()
+
+      fireEvent.keyDown(input, { key: 'Enter', shiftKey: true, keyCode: 13 })
+      expect(agent.send).not.toHaveBeenCalled()
+      fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+      await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(1))
+    })
+
+    it('lets Enter confirm an IME composition instead of sending', async () => {
+      agent.draft = 'Việt'
+      render(<DashboardClient />)
+      const input = await field()
+
+      fireEvent.compositionStart(input)
+      fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, isComposing: true })
+      fireEvent.compositionEnd(input)
+      // WebKit's confirming Enter arrives after compositionend.
+      fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+      expect(agent.send).not.toHaveBeenCalled()
+
+      const tick = Promise.withResolvers<void>()
+      setTimeout(tick.resolve, 1)
+      await act(() => tick.promise)
+      fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+      await waitFor(() => expect(agent.send).toHaveBeenCalledWith('Việt'))
+    })
+
+    it.each(['', '   \n '])('does not send a blank prompt (%j)', async (blank) => {
+      agent.draft = blank
+      render(<DashboardClient />)
+      const input = await field()
+
+      expect(screen.getByRole('button', { name: 'Send to the AI agent' })).toBeDisabled()
+      fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
+      fireEvent.submit(input.closest('form')!)
+      await act(() => Promise.resolve())
+      expect(agent.send).not.toHaveBeenCalled()
+      expect(agent.enqueue).not.toHaveBeenCalled()
+      expect(agent.open).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['is refused', () => agent.send.mockResolvedValue(false)],
+      ['throws', () => agent.send.mockRejectedValue(new Error('offline'))],
+    ])('gives the text back and says so when the send %s', async (_, fail) => {
+      fail()
+      agent.draft = 'Explain EXP-40'
+      render(<DashboardClient />)
+      await field()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Send to the AI agent' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Not sent. Your message is still here.')
+      expect(agent.setDraft).toHaveBeenLastCalledWith('Explain EXP-40')
+
+      // Editing the text clears the message.
+      fireEvent.change(await field(), { target: { value: 'Explain EXP-40 again' } })
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('queues the message while the agent is working instead of sending it', async () => {
+      agent.pending = true
+      agent.draft = 'And EXP-41?'
+      render(<DashboardClient />)
+      await field()
+
+      expect(screen.getByRole('button', { name: 'New chat' })).toBeDisabled()
+      fireEvent.click(screen.getByRole('button', { name: 'Queue for the AI agent' }))
+      await waitFor(() => expect(agent.enqueue).toHaveBeenCalledWith('And EXP-41?'))
+      expect(agent.send).not.toHaveBeenCalled()
+      expect(agent.newConversation).not.toHaveBeenCalled()
+    })
+
+    it('starts a new chat before sending when asked to', async () => {
+      agent.draft = 'Fresh start'
+      render(<DashboardClient />)
+      await field()
+
+      const toggle = screen.getByRole('button', { name: 'New chat' })
+      fireEvent.click(toggle)
+      expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      fireEvent.click(screen.getByRole('button', { name: 'Send to the AI agent' }))
+      await waitFor(() => expect(agent.send).toHaveBeenCalledWith('Fresh start'))
+      expect(agent.newConversation.mock.invocationCallOrder[0]).toBeLessThan(agent.send.mock.invocationCallOrder[0])
+    })
+
+    it('keeps the prompt, with the examples of the agent pane, when Home did not load', async () => {
+      vi.mocked(getEnvironments).mockRejectedValue(new Error('API error 502'))
+      const user = userEvent.setup()
+      render(<DashboardClient />)
+      const input = await field()
+
+      expect(input).toHaveAttribute('placeholder', 'Ask the agent')
+      expect(screen.getByText('No run in view')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Example prompts' }))
+      expect(await screen.findByRole('menuitem', { name: AGENT_PROMPT_SUGGESTIONS[0] })).toBeInTheDocument()
+    })
+  })
+
+  it('steps through the days of the dispatch by its own time steps and stops at the first and last day', async () => {
+    // 48 hourly steps: the clock wraps at 24, the time step does not.
+    vi.mocked(getExperimentResults).mockResolvedValue({
+      metrics: {},
+      chartData: Array.from({ length: 48 }, (_, step) => ({ t: `${String(step % 24).padStart(2, '0')}:00`, timeStep: step, pv: step })),
+    })
+    render(<DashboardClient />)
+
+    expect(await screen.findByTestId('dispatch-chart')).toHaveTextContent('24 samples, pv 0 to 23')
+    expect(screen.getByRole('button', { name: 'Previous day' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Next day' }))
+    expect(screen.getByTestId('dispatch-chart')).toHaveTextContent('24 samples, pv 24 to 47')
+    expect(screen.getByRole('button', { name: 'Next day' })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: 'Choose day' })).toHaveTextContent('Day 2')
+  })
+
+  it('keeps the day picker visible and disables both bounds for a single-day result', async () => {
+    vi.mocked(getExperimentResults).mockResolvedValue({
+      metrics: {},
+      chartData: Array.from({ length: 24 }, (_, step) => ({ t: `${String(step).padStart(2, '0')}:00`, timeStep: step, pv: step })),
+    })
+    render(<DashboardClient />)
+
+    expect(await screen.findByTestId('dispatch-chart')).toHaveTextContent('24 samples, pv 0 to 23')
+    expect(screen.getByRole('combobox', { name: 'Choose day' })).toHaveTextContent('Day 1')
+    expect(screen.getByRole('button', { name: 'Previous day' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next day' })).toBeDisabled()
   })
 })

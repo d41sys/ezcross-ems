@@ -26,6 +26,7 @@ describe('Auth.js session cookie configuration', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs()
+    vi.restoreAllMocks()
   })
 
   it('uses a DigiRES-specific cookie name outside production', async () => {
@@ -71,5 +72,40 @@ describe('Auth.js session cookie configuration', () => {
     const session = callbacks.session({ session: { user: {} }, token: { sub: '7', accessToken: 'jwt', role: 'user' } })
 
     expect(session.user.id).toBe('7')
+  })
+
+  it.each([
+    ['expired backend token', { exp: 1999 }],
+    ['backend token at its expiry', { exp: 2000 }],
+    ['backend token without an expiry', {}],
+    ['backend token with a non-numeric expiry', { exp: '3000' }],
+    ['malformed backend token', null],
+  ])('ends the session for an %s even when its cookie has not expired', async (_label, payload) => {
+    vi.spyOn(Date, 'now').mockReturnValue(2_000_000)
+    await import('@/lib/auth')
+    const { callbacks } = (nextAuthMock.mock.calls[0] as unknown[])[0] as {
+      callbacks: { jwt: (args: { token: Record<string, unknown> }) => Record<string, unknown> | null }
+    }
+    const accessToken = payload === null
+      ? 'not-a-jwt'
+      : `e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.signature`
+    const token = { sub: '7', accessToken, exp: 2000 + 30 * 24 * 60 * 60 }
+
+    expect(callbacks.jwt({ token })).toBeNull()
+  })
+
+  it('keeps a fresh backend token and role when the user signs in again', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(2_000_000)
+    await import('@/lib/auth')
+    const { callbacks } = (nextAuthMock.mock.calls[0] as unknown[])[0] as {
+      callbacks: { jwt: (args: { token: Record<string, unknown>; user: Record<string, unknown> }) => Record<string, unknown> | null }
+    }
+    const accessToken = `e30.${Buffer.from(JSON.stringify({ exp: 3000 })).toString('base64url')}.signature`
+
+    expect(callbacks.jwt({ token: { sub: '7' }, user: { accessToken, role: 'user' } })).toEqual({
+      sub: '7',
+      accessToken,
+      role: 'user',
+    })
   })
 })

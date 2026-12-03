@@ -58,7 +58,7 @@ export interface SimulationsTableProps {
   loading?: boolean
   emptyTitle?: string
   emptyDescription?: string
-  /** Shows the primary "New Simulation" action in the toolbar and empty state. */
+  /** Shows the primary "New experiment" action in the toolbar and empty state. */
   onNewSimulation?: () => void
   pageSize?: number
 }
@@ -101,8 +101,8 @@ function ViewLink({ sim }: { sim: SimulationRecord }) {
 export function SimulationsTable({
   simulations,
   loading = false,
-  emptyTitle = 'No simulations yet',
-  emptyDescription = 'Run a simulation to evaluate energy system performance.',
+  emptyTitle = 'No experiments yet',
+  emptyDescription = 'Run an experiment to evaluate energy system performance.',
   onNewSimulation,
   pageSize = 10,
 }: SimulationsTableProps) {
@@ -136,7 +136,7 @@ export function SimulationsTable({
   const newAction = onNewSimulation ? (
     <Button size="sm" onClick={onNewSimulation}>
       <Plus data-icon="inline-start" aria-hidden="true" />
-      New simulation
+      New experiment
     </Button>
   ) : undefined
 
@@ -153,11 +153,11 @@ export function SimulationsTable({
   }
 
   return (
-    <section aria-label="Simulation runs" className="flex w-full min-w-0 flex-col gap-3">
-      <Toolbar aria-label="Simulation filters">
+    <section aria-label="Experiment runs" className="flex w-full min-w-0 flex-col gap-3">
+      <Toolbar aria-label="Experiment filters">
         <ToolbarSearch
-          aria-label="Search simulations"
-          placeholder="Search simulations"
+          aria-label="Search experiments"
+          placeholder="Search experiments"
           value={search}
           onValueChange={(v) => {
             setSearch(v)
@@ -236,14 +236,14 @@ export function SimulationsTable({
           variant="dashed"
           size="compact"
           icon={<FlaskConical />}
-          title="No matching simulations"
+          title="No matching experiments"
           description="Adjust the search or filters."
         />
       ) : view === 'table' ? (
-        <Table framed aria-label="Simulations table">
+        <Table framed aria-label="Experiments table">
           <TableHeader>
             <TableRow>
-              <TableHead>Simulation</TableHead>
+              <TableHead>Experiment</TableHead>
               <TableHead>Status</TableHead>
               {hasAlgorithms && <TableHead>Algorithm</TableHead>}
               {hasParameters && (
@@ -300,7 +300,7 @@ export function SimulationsTable({
           </TableBody>
         </Table>
       ) : (
-        <div role="list" aria-label="Simulations cards" className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div role="list" aria-label="Experiments cards" className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {visible.map((sim) => (
             <Card key={sim.id} as="article" role="listitem">
               <CardHeader action={<Badge status={sim.status} size="sm" />}>
@@ -348,7 +348,7 @@ export function SimulationsTable({
           onPageChange={setPage}
           total={filtered.length}
           pageSize={pageSize}
-          itemLabel="simulation runs"
+          itemLabel="experiment runs"
         />
       )}
     </section>

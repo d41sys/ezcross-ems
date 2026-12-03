@@ -23,15 +23,13 @@ import {
 } from 'lucide-react'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandFooter } from '@/components/ui'
 import { useTheme } from 'next-themes'
-import { openPanel, type PanelId } from '@/components/layout/side-panels'
+import { RESOURCE_HREF, resourceEntry } from '@/components/layout/resource-tabs'
 
 interface RouteItem {
   id: string
   label: string
   description: string
   href: string
-  /** Opens this side panel over the current page instead of going to `href`. */
-  panel?: PanelId
   icon: LucideIcon
   category: 'navigation' | 'environment' | 'action'
 }
@@ -41,9 +39,11 @@ const NAVIGATION_ROUTES: RouteItem[] = [
   // Experiments is hidden from navigation for now (route stays reachable) — see frontend/TODO.md.
   { id: 'forecasting', label: 'Forecasting', description: 'Forecast tasks and runs', href: '/forecasting', icon: TrendingUp, category: 'navigation' },
   { id: 'optimization', label: 'Optimization', description: 'Optimization runs and comparisons', href: '/optimization', icon: Gauge, category: 'navigation' },
-  { id: 'datasets', label: 'Datasets', description: 'Upload and manage data files', href: '', panel: 'data', icon: Database, category: 'navigation' },
+  { id: 'datasets', label: 'Datasets', description: 'Upload and manage data files', href: RESOURCE_HREF.datasets, icon: Database, category: 'navigation' },
   { id: 'schedules', label: 'Schedules', description: 'Automation and cron schedules', href: '/schedules', icon: CalendarClock, category: 'navigation' },
-  { id: 'docs', label: 'Docs', description: 'Design-system guidance and EU AI Act compliance', href: '', panel: 'docs', icon: BookText, category: 'navigation' },
+  { id: 'docs', label: 'Docs', description: 'Design-system guidance and EU AI Act compliance', href: RESOURCE_HREF.documents, icon: BookText, category: 'navigation' },
+  { id: 'forecasting-algorithms', label: 'Forecasting algorithms', description: 'Algorithms available for forecast runs', href: RESOURCE_HREF['forecasting-algorithms'], icon: resourceEntry('forecasting-algorithms').icon, category: 'navigation' },
+  { id: 'optimization-algorithms', label: 'Optimization algorithms', description: 'Algorithms available for optimization runs', href: RESOURCE_HREF['optimization-algorithms'], icon: resourceEntry('optimization-algorithms').icon, category: 'navigation' },
   { id: 'settings', label: 'Settings', description: 'Workspace and account settings', href: '/dashboard/settings', icon: Settings, category: 'navigation' },
   { id: 'workspaces', label: 'Workspaces', description: 'Manage team access', href: '/workspaces', icon: LayoutDashboard, category: 'navigation' },
   { id: 'library', label: 'Library', description: 'Datasets, simulations, and references', href: '/dashboard/library', icon: BookOpen, category: 'navigation' },
@@ -52,7 +52,7 @@ const NAVIGATION_ROUTES: RouteItem[] = [
 const ENVIRONMENT_ROUTES: Omit<RouteItem, 'href'>[] = [
   { id: 'env-energy', label: 'Energy system', description: 'Canvas editor for energy nodes', icon: Zap, category: 'environment' },
   { id: 'env-buildings', label: 'Building info', description: 'Building details and parameters', icon: Building2, category: 'environment' },
-  { id: 'env-simulations', label: 'Simulations', description: 'Run and compare simulations', icon: Play, category: 'environment' },
+  { id: 'env-simulations', label: 'Experiments', description: 'Run and compare experiments', icon: Play, category: 'environment' },
   { id: 'env-visualization', label: 'Visualization', description: 'Charts and performance graphs', icon: BarChart2, category: 'environment' },
   { id: 'env-comparison', label: 'Comparison', description: 'Compare algorithms and runs', icon: GitCompare, category: 'environment' },
 ]
@@ -61,7 +61,7 @@ const ACTION_ROUTES: RouteItem[] = [
   { id: 'new-forecast', label: 'New forecast', description: 'Set up a new forecasting task', href: '/forecasting/new', icon: TrendingUp, category: 'action' },
   { id: 'new-optimization', label: 'New optimization run', description: 'Configure and run an optimization', href: '/optimization/new', icon: Gauge, category: 'action' },
   { id: 'new-schedule', label: 'New schedule', description: 'Create a recurring automation schedule', href: '/schedules', icon: CalendarClock, category: 'action' },
-  { id: 'upload-dataset', label: 'Upload dataset', description: 'Import a new data file', href: '', panel: 'data', icon: Database, category: 'action' },
+  { id: 'upload-dataset', label: 'Upload dataset', description: 'Import a new data file', href: RESOURCE_HREF.datasets, icon: Database, category: 'action' },
   { id: 'new-workspace', label: 'New workspace', description: 'Create a new planning workspace', href: '/workspaces', icon: Plus, category: 'action' },
 ]
 
@@ -113,7 +113,6 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const handleSelect = useCallback((item: RouteItem) => {
     onOpenChange(false)
     if (item.id === 'toggle-theme') setTheme(theme === 'dark' ? 'light' : 'dark')
-    else if (item.panel) openPanel(item.panel)
     else router.push(item.href)
   }, [onOpenChange, router, theme, setTheme])
 

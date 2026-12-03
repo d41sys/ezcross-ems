@@ -8,7 +8,7 @@ interface IVisualizationPageProps {
 export const metadata: Metadata = {
   title: 'Visualization | DigiRES',
   description:
-    'Visualise time-series simulation results and energy dispatch data for an environment.',
+    'Visualise optimization experiment results and energy dispatch data for an environment.',
 }
 
 export default async function VisualizationPage({ params }: IVisualizationPageProps) {

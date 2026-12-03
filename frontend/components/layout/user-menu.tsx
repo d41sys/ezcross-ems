@@ -49,7 +49,17 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="bare" className={cn('size-7 shrink-0 rounded-md active:scale-100', className)} aria-label="User menu">
+        <Button
+          type="button"
+          variant="ghost"
+          size="bare"
+          className={cn(
+            'size-7 shrink-0 rounded-full border border-transparent transition-colors duration-150 hover:border-(--text-muted) hover:bg-transparent active:scale-100 data-[state=open]:border-(--text-muted) data-[state=open]:bg-transparent',
+            className,
+          )}
+          aria-label="User menu"
+          data-round=""
+        >
           <Avatar name={name} size="xs" />
         </Button>
       </DropdownMenuTrigger>

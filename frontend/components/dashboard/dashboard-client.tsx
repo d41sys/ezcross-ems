@@ -1,14 +1,28 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { ArrowUp, Building2, Layers, MoreHorizontal, Network, Plus, Sparkles, UsersRound, type LucideIcon } from 'lucide-react'
+import {
+  ArrowUp,
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Lightbulb,
+  MessageSquarePlus,
+  MoreHorizontal,
+  Network,
+  Plus,
+  UsersRound,
+  type LucideIcon,
+} from 'lucide-react'
 
+import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
 import { useAgent } from '@/components/agent/agent-provider'
-import { inferSamplesPerDay } from '@/components/charts/energy-time-series-chart'
 import { DashboardSkeleton, HOME_LAYOUT } from '@/components/dashboard/dashboard-skeleton'
+import { clockOf, splitDispatchDays } from '@/components/dashboard/dispatch-days'
 import { dispatchPowerSeries, type BuildingDispatchPoint } from '@/components/experiments/results-chart'
 import { formatMinutes } from '@/components/forecasting/results/run-data'
 import {
@@ -21,10 +35,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   EmptyState,
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput,
   Link,
   Select,
   SelectContent,
@@ -37,6 +47,7 @@ import {
   TabsList,
   TabsTrigger,
   Text,
+  Textarea,
 } from '@/components/ui'
 import {
   getEnvironments,
@@ -46,6 +57,7 @@ import {
   type Experiment,
   type ExperimentResults,
 } from '@/lib/api'
+import { shouldSubmitOnEnter } from '@/lib/agent/composer'
 import { formatDate, formatDuration, formatNumber } from '@/lib/formatters'
 
 const chartFallback = () => <Skeleton className="min-h-48 flex-1 rounded-md" aria-label="Loading chart" />
@@ -248,50 +260,173 @@ function RunBadge({ experiment }: { experiment: Experiment }) {
 const buildingsOf = (results: ExperimentResults | null | undefined) =>
   results ? (results.buildingNames ?? Object.keys(results.buildingChartData ?? {})) : []
 
-// ── Top: the command bar ──────────────────────────────────────────────────────
+// ── Top: the AI prompt ────────────────────────────────────────────────────────
 
-/** Typing here opens the AI agent pane, which shares this text with its own composer; Enter sends it there. */
-function Composer({ run }: { run: Experiment | undefined }) {
-  const { draft, setDraft, open, isOpen, send, pending, enqueue } = useAgent()
+/**
+ * The prompt to the AI agent: one hairline box in the top rail, the same height whether or not it has focus,
+ * so nothing on the page moves or is covered when it is used. The field grows with the text up to about six
+ * lines, then scrolls. Under it one quiet row: the run Home is showing, example prompts (a menu, not chips),
+ * "New chat", and Send. That row says so when the agent is busy (the message will queue) or a send failed
+ * (the text stays in the field). Enter sends, Shift+Enter breaks the line, Enter confirming an IME composition
+ * does neither. The prompt stays here until it is sent: only then does the agent pane open, in the chat already
+ * running unless "New chat" is on. The pane's composer shares the same text.
+ */
+function Composer({ run, context }: { run: Experiment | undefined; context: string | null }) {
+  const { draft, setDraft, open, isOpen, send, pending, enqueue, newConversation } = useAgent()
+  const formRef = useRef<HTMLFormElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  // WebKit fires the confirming Enter keydown after `compositionend`; the reset waits a tick.
+  const composingRef = useRef(false)
+  const [newChat, setNewChat] = useState(false)
+  const [failed, setFailed] = useState(false)
   const empty = !draft.trim()
+  // Examples name the run on show; with none, they are the agent pane's own examples.
+  const prompts = run
+    ? [`Explain the dispatch of EXP-${run.id}`, `What drove the result of EXP-${run.id}?`, `Compare EXP-${run.id} with my other runs`]
+    : AGENT_PROMPT_SUGGESTIONS
+
+  // Grow with the text; the CSS max-height stops it and the field scrolls from there.
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [draft])
+
   // Same rule as the agent pane's composer: a message typed while one is in flight is queued, and a failed send gives the text back.
   const submit = async () => {
-    const text = draft
     if (empty) return
-    open()
-    setDraft('')
-    if (pending) return enqueue(text)
-    if (!(await send(text))) setDraft(text)
+    const text = draft
+    setFailed(false)
+    try {
+      // A new chat cannot start under a running turn; the text then joins the current chat's queue.
+      if (newChat && !pending) await newConversation()
+      setNewChat(false)
+      open()
+      setDraft('')
+      if (pending) return enqueue(text)
+      if (await send(text)) return
+    } catch {
+      // Falls through: the text goes back and the row says it was not sent.
+    }
+    setDraft(text)
+    setFailed(true)
   }
   return (
     <form
-      className="w-full max-w-2xl"
+      ref={formRef}
+      className="flex w-full max-w-2xl flex-col rounded-xl border border-(--border-default) bg-(--surface-default) p-2 transition-[border-color,box-shadow] duration-200 ease-(--ease-out-soft) focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 motion-reduce:transition-none"
       onSubmit={(event) => {
         event.preventDefault()
         void submit()
       }}
     >
-      {/* No shadow and no edge: the bar sits on the same tint as the rail blocks. */}
-      <InputGroup className="rounded-xl border-0 bg-(--surface-100) dark:bg-(--surface-subtle)">
-        <InputGroupAddon>
-          <Sparkles aria-hidden="true" />
-        </InputGroupAddon>
-        <InputGroupInput
-          aria-label="Ask the AI agent"
-          placeholder={run ? `Ask the agent about EXP-${run.id}` : 'Ask the agent'}
-          value={draft}
-          onChange={(event) => {
-            setDraft(event.target.value)
-            open()
-          }}
-        />
-        <InputGroupAddon align="inline-end" className="pr-1.5">
-          {/* The screen's one filled action, and only once there is something to send. While the agent pane is open its own send button is the filled one. */}
-          <InputGroupButton type="submit" size="icon" variant={empty || isOpen ? 'ghost' : 'default'} aria-label="Send to the AI agent" disabled={empty}>
-            <ArrowUp aria-hidden="true" />
-          </InputGroupButton>
-        </InputGroupAddon>
-      </InputGroup>
+      <Textarea
+        ref={inputRef}
+        rows={1}
+        aria-label="Ask the AI agent"
+        placeholder={run ? `Ask the agent about EXP-${run.id}` : 'Ask the agent'}
+        value={draft}
+        onChange={(event) => {
+          setFailed(false)
+          setDraft(event.target.value)
+        }}
+        onCompositionStart={() => {
+          composingRef.current = true
+        }}
+        onCompositionEnd={() => {
+          setTimeout(() => {
+            composingRef.current = false
+          }, 0)
+        }}
+        onKeyDown={(event) => {
+          const { key, shiftKey, nativeEvent } = event
+          if (shouldSubmitOnEnter({ key, shiftKey, isComposing: nativeEvent.isComposing, keyCode: nativeEvent.keyCode }, composingRef.current)) {
+            event.preventDefault()
+            formRef.current?.requestSubmit()
+          } else if (key === 'Escape' && draft.length === 0) {
+            event.currentTarget.blur()
+          }
+        }}
+        className="max-h-36 min-h-0 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-1.5 py-1 leading-6 shadow-none focus-visible:border-0 focus-visible:ring-0"
+      />
+      <div className="mt-1 flex items-center gap-1">
+        <div className="min-w-0 flex-1 px-1.5" aria-live="polite">
+          {failed ? (
+            <Text as="p" variant="caption" tone="danger" role="alert" truncate>
+              Not sent. Your message is still here.
+            </Text>
+          ) : pending ? (
+            <Text as="p" variant="caption" truncate>
+              The agent is working. Sent messages queue.
+            </Text>
+          ) : context ? (
+            <Text as="p" variant="caption" truncate title={context}>
+              Viewing <span className="text-(--text-soft)">{context}</span>
+            </Text>
+          ) : (
+            <Text as="p" variant="caption" truncate>
+              No run in view
+            </Text>
+          )}
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="sm" aria-label="Example prompts" className="h-8 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft)">
+              <Lightbulb aria-hidden="true" />
+              <span className="hidden sm:inline">Examples</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            className="max-w-80"
+            onCloseAutoFocus={(event) => {
+              // Back to the field, not the trigger: an example is a start for the prompt.
+              event.preventDefault()
+              inputRef.current?.focus()
+            }}
+          >
+            {prompts.map((prompt) => (
+              <DropdownMenuItem
+                key={prompt}
+                className="whitespace-normal py-1.5 leading-snug"
+                onSelect={() => {
+                  setFailed(false)
+                  setDraft(prompt)
+                }}
+              >
+                {prompt}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label="New chat"
+          aria-pressed={newChat}
+          disabled={pending}
+          onClick={() => setNewChat((on) => !on)}
+          className="h-8 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)"
+        >
+          <MessageSquarePlus aria-hidden="true" />
+          <span className="hidden sm:inline">New chat</span>
+        </Button>
+        {/* The screen's one filled action, and only once there is something to send. While the agent pane is open its own send button is the filled one. */}
+        <Button
+          type="submit"
+          size="icon-sm"
+          variant={empty || isOpen ? 'ghost' : 'default'}
+          className="shrink-0"
+          aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
+          aria-keyshortcuts="Enter"
+          title="Enter sends, Shift+Enter starts a new line"
+          disabled={empty}
+        >
+          <ArrowUp aria-hidden="true" />
+        </Button>
+      </div>
     </form>
   )
 }
@@ -322,7 +457,7 @@ function EnvironmentList({ sites }: { sites: Site[] }) {
               value={String(site.environment.id)}
               // Read out as one phrase; the visible parts alone would run together.
               aria-label={`${site.environment.name}, ${TYPE_LABELS[site.environment.environment_type]}, ${runCount(site)}${site.runs.length > 0 ? `, last run ${shortDate(lastActivity(site))}` : ''}`}
-              className="h-auto flex-col items-stretch gap-0.5 whitespace-normal px-2 py-1.5"
+              className="h-auto flex-col items-stretch gap-0.5 whitespace-normal border-0 px-2 py-1.5 shadow-none"
             >
               <span className="flex items-baseline justify-between gap-3">
                 <span
@@ -443,28 +578,60 @@ function Configuration({
 
 // ── Main: the result. Its chart, then its figures ─────────────────────────────
 
-/** One building's dispatch when the run has buildings, else the engine's own. A building with no stored series shows none, not the total. */
+/**
+ * One day of the dispatch at a time, with the days read from the rows' own stamps (see `splitDispatchDays`).
+ * One building's dispatch when the run has buildings, else the engine's own. A building with no stored series shows none, not the total.
+ * The day stays when the building changes, held inside the new series' bounds; a new run remounts this and opens on its first day.
+ */
 function Dispatch({ results, building }: { results: ExperimentResults; building: string }) {
-  const points = useMemo(
+  const rows = useMemo(
     () =>
       building
         ? (((results.buildingChartData ?? {}) as unknown as Record<string, BuildingDispatchPoint[]>)[building] ?? [])
         : ((results.chartData ?? []) as unknown as BuildingDispatchPoint[]),
     [results, building],
   )
-  const labels = useMemo(() => points.map((p, i) => p.t || `t${p.timeStep ?? i}`), [points])
+  const days = useMemo(() => splitDispatchDays(rows), [rows])
+  const [picked, setPicked] = useState(0)
+  const day = Math.min(picked, days.length - 1)
+  const from = days[day]?.from ?? 0
+  const to = days[day]?.to ?? 0
+  const points = useMemo(() => rows.slice(from, to), [rows, from, to])
+  const labels = useMemo(() => points.map((p, i) => clockOf(p.t || `t${p.timeStep ?? from + i}`)), [points, from])
   // One value axis: state of charge stays on the full result.
   const series = useMemo(() => dispatchPowerSeries(points), [points])
   if (points.length === 0) return <EmptyState size="compact" className="m-auto" title="This run stored no dispatch data" />
+  const dayName = (i: number) => days[i].title ?? `Day ${i + 1}`
   return (
-    <EnergyTimeSeriesChart
-      labels={labels}
-      series={series}
-      height="100%"
-      samplesPerDay={inferSamplesPerDay(labels)}
-      legendRule={false}
-      className="h-full min-h-48 flex-1 rounded-none border-0 bg-transparent p-0"
-    />
+    <>
+        <div role="group" aria-label="Dispatch day" className="flex shrink-0 items-center justify-end gap-0.5 pb-1">
+          <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Previous day" disabled={day <= 0} onClick={() => setPicked(day - 1)}>
+            <ChevronLeft aria-hidden="true" />
+          </Button>
+          <Select value={String(day)} onValueChange={(value) => setPicked(Number(value))}>
+            <SelectTrigger aria-label="Choose day" className="h-7 w-fit min-w-36 gap-1.5 border-0 bg-transparent px-2 shadow-none hover:bg-black/5 dark:hover:bg-white/10">
+              <SelectValue>{dayName(day)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end">
+              {days.map((_, i) => (
+                <SelectItem key={i} value={String(i)}>
+                  {dayName(i)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Next day" disabled={day >= days.length - 1} onClick={() => setPicked(day + 1)}>
+            <ChevronRight aria-hidden="true" />
+          </Button>
+        </div>
+      <EnergyTimeSeriesChart
+        labels={labels}
+        series={series}
+        height="100%"
+        legendRule={false}
+        className="h-full min-h-48 flex-1 rounded-none border-0 bg-transparent p-0"
+      />
+    </>
   )
 }
 
@@ -500,7 +667,7 @@ function Result({
           {results ? (
             <Text as="p" size="sm" tone="soft">
               {building ? `Dispatch of ${building}` : 'Dispatch'} in kW. Above zero is grid import and battery charging.
-              {building ? ' The figures below are for the whole run.' : ''}
+              {' The chart shows one day at a time; the figures below are for the whole run.'}
             </Text>
           ) : null}
         </div>
@@ -531,7 +698,7 @@ function Result({
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link href="/optimization/new" animation="none">
-                  New run
+                  New experiment
                 </Link>
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -542,7 +709,8 @@ function Result({
         chartFallback()
       ) : results ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <Dispatch results={results} building={building} />
+          {/* A new run is a new series: its day starts again at the first. */}
+          <Dispatch key={run?.id} results={results} building={building} />
         </div>
       ) : (
         <div className="flex flex-1 items-center justify-center p-8">
@@ -559,7 +727,7 @@ function Result({
                 <Button asChild variant="outline" size="sm">
                   <Link href="/optimization/new" animation="none" variant="subtle" className="text-(--text-default)">
                     <Plus aria-hidden="true" />
-                    New run
+                    New experiment
                   </Link>
                 </Button>
               )
@@ -617,7 +785,10 @@ export function DashboardClient() {
     <div className={HOME_LAYOUT.page} data-testid="dashboard-overview">
       <h1 className="sr-only">Home</h1>
       <div className={HOME_LAYOUT.top}>
-        <Composer run={failed ? undefined : run} />
+        <Composer
+          run={failed ? undefined : run}
+          context={failed || !site ? null : [site.environment.name, run && `EXP-${run.id}`, building].filter(Boolean).join(' · ')}
+        />
       </div>
       {failed ? (
         <div className="flex flex-1 items-center justify-center p-8">

@@ -141,10 +141,10 @@ const DATASET_CATEGORY: Record<BuildingProfileKind, Dataset['category']> = { dem
 const NOUN: Record<BuildingProfileKind, string> = { demand: 'demand', pv: 'PV' }
 
 /**
- * Simulations read the building's newest uploaded full-year (8,760 h) profile, so the sources are
- * the two ways to upload one: a workspace dataset or a CSV file.
+ * Experiments read the building's stored full-year (8,760 h) profile of their run year, so the sources
+ * are the ways to store one: a workspace dataset, a CSV file or a forecast run covering a whole year.
  */
-type ProfileSourceMode = 'dataset' | 'file'
+type ProfileSourceMode = 'dataset' | 'file' | 'forecast'
 
 /** The upload made from this dialog: a workspace dataset or a CSV file. */
 export interface AppliedProfile {
@@ -160,7 +160,7 @@ export interface ProfileSourceFieldProps {
   kind: BuildingProfileKind
   /** Workspace datasets (`null` while loading). */
   datasets: readonly Dataset[] | null
-  /** Profiles stored for the building (`null` while loading); simulations use the newest year. */
+  /** Profiles stored for the building, one per kind and year (`null` while loading); the newest is the one shown. */
   stored: readonly BuildingProfileSummary[] | null
   applied: AppliedProfile | null
   applying: boolean
@@ -169,12 +169,13 @@ export interface ProfileSourceFieldProps {
   /** Upload the dataset's values as the building's profile. */
   onApplyDataset: (dataset: Dataset) => void
   onUpload: (file: File) => void
+  /** Content of the Forecast source (its toggle shows only when given). */
+  forecast?: ReactNode
 }
 
 /**
- * An hourly profile for simulations: pick a workspace dataset (its values are
- * uploaded as the building's profile) or upload a CSV, and see which stored
- * year the simulations will read.
+ * An hourly profile for experiments: store workspace data, a CSV or forecast values per year.
+ * Each stored year is kept; an experiment reads the profile matching its run year.
  */
 export function ProfileSourceField({
   title,
@@ -187,6 +188,7 @@ export function ProfileSourceField({
   accept,
   onApplyDataset,
   onUpload,
+  forecast,
 }: ProfileSourceFieldProps) {
   const id = useId()
   // Only CSV datasets can go through the profile upload.
@@ -198,8 +200,8 @@ export function ProfileSourceField({
 
   return (
     <div role="group" aria-label={title} className="flex flex-col gap-2">
-      <div className="flex min-h-9 items-center justify-between gap-4">
-        <Text size="sm" tone="soft" truncate>
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <Text size="sm" tone="soft">
           {title}
         </Text>
         <ToggleGroup
@@ -212,6 +214,7 @@ export function ProfileSourceField({
         >
           <ToggleGroupItem value="dataset">Dataset</ToggleGroupItem>
           <ToggleGroupItem value="file">Upload file</ToggleGroupItem>
+          {forecast ? <ToggleGroupItem value="forecast">Forecast</ToggleGroupItem> : null}
         </ToggleGroup>
       </div>
 
@@ -252,6 +255,11 @@ export function ProfileSourceField({
             <UploadButton label={`Upload ${title.toLowerCase()}`} accept={accept} uploading={applying} hasFile={Boolean(inUse)} onUpload={onUpload} />
           </div>
         </Collapse>
+        {forecast ? (
+          <Collapse open={mode === 'forecast'} innerClassName="-m-1 p-1">
+            {forecast}
+          </Collapse>
+        ) : null}
       </div>
 
       <div role="status" className="flex min-w-0">
@@ -261,7 +269,7 @@ export function ProfileSourceField({
           </Text>
         ) : inUse ? (
           <Text size="xs" tone="muted" leading="relaxed" className="text-pretty">
-            Simulations use the{' '}
+            Stored{' '}
             <Text as="span" mono>
               {inUse.year}
             </Text>{' '}
@@ -288,7 +296,7 @@ export function ProfileSourceField({
       {shadowed ? (
         <Alert
           variant="warning"
-          description={`${applied.origin} was stored as ${applied.year}, but simulations use the newest year (${inUse.year}).`}
+          description={`${applied.origin} was stored as ${applied.year}. Set the experiment year to ${applied.year} to use it; the latest stored profile is ${inUse.year}.`}
         />
       ) : null}
       {error ? <Alert variant="danger" description={error} /> : null}

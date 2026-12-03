@@ -17,7 +17,6 @@ export interface PlacedBuilding {
   boxed: boolean
 }
 
-const MARGIN_M = 250
 const SNAP_M = 30
 const STOREY_M = 3
 const M_PER_DEG_LAT = 110540
@@ -41,6 +40,71 @@ const inside = ([x, y]: LonLat, ring: LonLat[]) => {
 const centreOf = (parts: BuildingShape['parts']): LonLat => {
   const points = parts.flatMap((part) => part.polygon[0])
   return [points.reduce((sum, p) => sum + p[0], 0) / points.length, points.reduce((sum, p) => sum + p[1], 0) / points.length]
+}
+
+/** Whether a saved point is in this footprint, excluding courtyards. */
+export const containsPoint = (shape: BuildingShape, at: LonLat) =>
+  shape.parts.some(({ polygon }) => polygon.every((ring, index) => index === 0 ? inside(at, ring) : !inside(at, ring)))
+
+/** A rendered OpenStreetMap footprint, also usable where there is no 3DBAG coverage. */
+export function osmShapeFrom(feature: {
+  id?: unknown
+  geometry?: { type?: unknown; coordinates?: unknown }
+  properties?: Record<string, unknown> | null
+}): BuildingShape | null {
+  const { geometry, properties } = feature
+  const polygons = geometry?.type === 'Polygon' ? [geometry.coordinates] : geometry?.type === 'MultiPolygon' ? geometry.coordinates : null
+  if (!Array.isArray(polygons) || polygons.length === 0) return null
+  const roof = properties?.render_height
+  const height = typeof roof === 'number' && Number.isFinite(roof) && roof >= 0 ? roof : 0
+  const parts: BuildingShape['parts'] = []
+  for (const polygon of polygons) {
+    if (!Array.isArray(polygon) || polygon.length === 0 || !polygon.every(isRing)) return null
+    if (polygon.some((ring) => ring.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y)))) return null
+    parts.push({ polygon, height })
+  }
+  return { id: `osm-${feature.id ?? parts[0].polygon[0][0].join(':')}`, parts, centre: centreOf(parts) }
+}
+
+/**
+ * Vector tiles may merge unrelated footprints into a MultiPolygon. Pick the single volume
+ * intersected nearest the camera, along the pointer's ground-to-roof ray, including wall hits.
+ */
+export function pickBuildingPart(shape: BuildingShape, ground: LonLat, roof: LonLat): BuildingShape | null {
+  if (shape.parts.length === 1) return shape
+  const dx = roof[0] - ground[0]
+  const dy = roof[1] - ground[1]
+  let chosen = -1
+  let nearest = -1
+  for (let index = 0; index < shape.parts.length; index++) {
+    const { polygon } = shape.parts[index]
+    let hit = polygon.every((ring, hole) => hole === 0 ? inside(roof, ring) : !inside(roof, ring)) ? 1 : -1
+    if (hit === 1) {
+      chosen = index
+      break
+    }
+    for (const ring of polygon) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [ax, ay] = ring[j]
+        const ex = ring[i][0] - ax
+        const ey = ring[i][1] - ay
+        const denominator = dx * ey - dy * ex
+        if (denominator === 0) continue
+        const rx = ax - ground[0]
+        const ry = ay - ground[1]
+        const t = (rx * ey - ry * ex) / denominator
+        const u = (rx * dy - ry * dx) / denominator
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) hit = Math.max(hit, t)
+      }
+    }
+    if (hit > nearest) {
+      nearest = hit
+      chosen = index
+    }
+  }
+  if (chosen < 0) return null
+  const parts = [shape.parts[chosen]]
+  return { id: `${shape.id}:${chosen}`, parts, centre: centreOf(parts) }
 }
 
 interface BagFeature {
@@ -68,13 +132,37 @@ export function shapesFrom(collection: unknown): BuildingShape[] {
   return [...parts].map(([id, list]) => ({ id, parts: list, centre: centreOf(list) }))
 }
 
-/** West, south, east, north of the area around `points`, with a margin so the site has its surroundings. */
-export function areaAround(points: LonLat[]): [number, number, number, number] {
-  const dLon = MARGIN_M / mPerDegLon(points[0][1])
-  const dLat = MARGIN_M / M_PER_DEG_LAT
-  const lons = points.map((p) => p[0])
-  const lats = points.map((p) => p[1])
-  return [Math.min(...lons) - dLon, Math.min(...lats) - dLat, Math.max(...lons) + dLon, Math.max(...lats) + dLat]
+/** West, south, east, north in degrees. */
+export type Area = [number, number, number, number]
+
+/** `area` cut down to at most `halfM` metres either side of `centre`: a tilted camera sees far further than a request should cover. */
+export function clampArea(area: Area, centre: LonLat, halfM: number): Area {
+  const dLon = halfM / mPerDegLon(centre[1])
+  const dLat = halfM / M_PER_DEG_LAT
+  return [Math.max(area[0], centre[0] - dLon), Math.max(area[1], centre[1] - dLat), Math.min(area[2], centre[0] + dLon), Math.min(area[3], centre[1] + dLat)]
+}
+
+export const covers = (outer: Area, inner: Area) => outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3]
+
+// a rough box around the Netherlands: where asking 3DBAG can find anything. Parts of Belgium and Germany lie inside it and simply answer empty.
+const NETHERLANDS: Area = [3.3, 50.7, 7.25, 53.6]
+export const overlapsNetherlands = (area: Area) => area[0] <= NETHERLANDS[2] && area[2] >= NETHERLANDS[0] && area[1] <= NETHERLANDS[3] && area[3] >= NETHERLANDS[1]
+
+/**
+ * Adds newly loaded shapes to `known` (shapes already known keep their identity) and drops the least recently seen
+ * past `limit`, so panning around does not grow the map without end. Returns everything now known.
+ */
+export function mergeShapes(known: Map<string, BuildingShape>, found: BuildingShape[], limit: number): BuildingShape[] {
+  for (const shape of found) {
+    const have = known.get(shape.id)
+    known.delete(shape.id)
+    known.set(shape.id, have ?? shape)
+  }
+  for (const id of known.keys()) {
+    if (known.size <= limit) break
+    known.delete(id)
+  }
+  return [...known.values()]
 }
 
 function boxOf(building: Building, at: LonLat): BuildingShape {

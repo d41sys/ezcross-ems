@@ -29,10 +29,16 @@ import type { RunSimulationConfig } from '@/types/environment-metadata'
 
 export type { RunSimulationConfig }
 
+/** Backend algorithm that dispatches a whole community (LEC); every other algorithm solves one building. */
+export const COMMUNITY_ALGORITHM = 'TROEF LEC Model'
+export const DEFAULT_BUILDING_ALGORITHM = 'TROEF Building Model'
+
 interface DashboardRunSimulationModalProps {
   open: boolean
   selectedCount: number
   config: RunSimulationConfig
+  /** Target of the run; a community run offers only the community algorithm. */
+  scope?: { kind: 'building' | 'community'; name: string }
   progress?: number
   onChange: (config: RunSimulationConfig) => void
   onClose: () => void
@@ -51,7 +57,7 @@ const KPI_OPTIONS = [
 ] as const
 
 const ALGORITHM_OPTIONS = [
-  'TROEF Building Model',
+  DEFAULT_BUILDING_ALGORITHM,
   'Cost Priority',
   'Self-Consumption Priority',
   'Rule-Based',
@@ -63,6 +69,7 @@ export function DashboardRunSimulationModal({
   open,
   selectedCount,
   config,
+  scope,
   progress = 0,
   onChange,
   onClose,
@@ -76,15 +83,16 @@ export function DashboardRunSimulationModal({
     <Dialog open={open} onOpenChange={(next) => { if (!next && !isRunning) onClose() }}>
       <DialogContent size="lg" showCloseButton={!isRunning}>
         <DialogHeader>
-          <Text variant="eyebrow">Run simulation</Text>
+          <Text variant="eyebrow">Run experiment</Text>
           <DialogTitle>
             Run{' '}
             <Text as="span" variant="inherit" mono>
               {selectedCount}
             </Text>{' '}
-            {selectedCount === 1 ? 'Simulation' : 'Simulations'}
+            {selectedCount === 1 ? 'Experiment' : 'Experiments'}
           </DialogTitle>
           <DialogDescription className="text-pretty">
+            {scope ? `Target: ${scope.kind === 'community' ? 'community' : 'building'} ${scope.name}. ` : ''}
             Choose the execution method and which TROEF KPIs appear in the results.
           </DialogDescription>
         </DialogHeader>
@@ -93,32 +101,32 @@ export function DashboardRunSimulationModal({
           {isRunning ? (
             <Alert
               variant="success"
-              title="AI runner is processing your simulations"
-              description="Preparing optimisation inputs and dispatching the selected runs. Visualization opens when results are ready."
+              title="AI runner is processing your experiments"
+              description="Preparing optimisation inputs and dispatching the selected experiments. Visualization opens when results are ready."
             >
               <Progress value={Math.round(progress)} variant="success" size="md" label="Progress" showValue className="mt-3" />
             </Alert>
           ) : null}
 
           <Field>
-            <FieldLabel htmlFor="run-simulation-algorithm">Method</FieldLabel>
+            <FieldLabel htmlFor="run-experiment-algorithm">Method</FieldLabel>
             <Select
               value={config.algorithm}
               onValueChange={(algorithm) => onChange({ ...config, algorithm })}
-              disabled={isRunning}
+              disabled={isRunning || scope?.kind === 'community'}
             >
-              <SelectTrigger id="run-simulation-algorithm" aria-label="Algorithm method">
+              <SelectTrigger id="run-experiment-algorithm" aria-label="Algorithm method">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {ALGORITHM_OPTIONS.map((option) => (
+                {(scope?.kind === 'community' ? [COMMUNITY_ALGORITHM] : ALGORITHM_OPTIONS).map((option) => (
                   <SelectItem key={option} value={option}>
                     {option}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <FieldDescription>Dispatch strategy used for every selected simulation.</FieldDescription>
+            <FieldDescription>Dispatch strategy used for every selected experiment.</FieldDescription>
           </Field>
 
           <FieldSet>

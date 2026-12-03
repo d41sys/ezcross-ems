@@ -27,9 +27,9 @@ interface TabMeta {
 const TABS: TabMeta[] = [
   {
     id: 'simulations',
-    label: 'Simulations',
+    label: 'Experiments',
     icon: FlaskConical,
-    description: 'Completed simulation runs associated with this workspace.',
+    description: 'Completed experiment runs associated with this workspace.',
   },
   {
     id: 'datasets',
@@ -51,7 +51,7 @@ function NoWorkspaceBanner() {
       variant="dashed"
       icon={<BookOpen className="size-6" strokeWidth={1.5} />}
       title="No workspace selected"
-      description="Select a workspace in the top bar to access simulations, datasets, and references."
+      description="Select a workspace in the top bar to access experiments, datasets, and references."
     />
   )
 }

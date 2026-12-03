@@ -90,10 +90,10 @@ export const Overview: Story = {
     <div className="min-h-screen bg-(--surface-canvas) p-6 md:p-10 space-y-12 max-w-7xl mx-auto">
       <div>
         <Text variant="eyebrow" tone="brand">
-          Features / Simulations
+          Features / Experiments
         </Text>
         <Text as="h1" variant="display" className="mt-2">
-          Simulation Runs & Optimization Engine
+          Experiment Runs & Optimization Engine
         </Text>
         <Text tone="soft" className="mt-2 max-w-[70ch]">
           Scenario-driven simulation manager evaluating energy system KPIs (self-consumption,
@@ -140,7 +140,7 @@ export const Overview: Story = {
         </div>
         <Card className="p-6 max-w-xl">
           <CardHeader>
-            <CardTitle className="text-base">New Simulation Parameter Structure</CardTitle>
+            <CardTitle className="text-base">New Experiment Parameter Structure</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4 text-sm text-(--text-soft)">
             <Text size="sm">
@@ -164,8 +164,8 @@ export const Overview: Story = {
             <SimulationsTable
               simulations={[]}
               onNewSimulation={fn()}
-              emptyTitle="No simulations yet"
-              emptyDescription="Run a simulation to evaluate self-consumption and battery performance."
+              emptyTitle="No experiments yet"
+              emptyDescription="Run an experiment to evaluate self-consumption and battery performance."
             />
           </Card>
           <Card className="p-6">
@@ -181,7 +181,7 @@ export const Overview: Story = {
 }
 
 export const CreateSimulationDialog: Story = {
-  name: 'New Simulation Modal',
+  name: 'New Experiment Modal',
   render: () => (
     <SimulationsFormDialog
       envId={ENV_ID}
@@ -195,11 +195,11 @@ export const CreateSimulationDialog: Story = {
 
 const submitDialog: NonNullable<Story['play']> = async ({ canvasElement }) => {
   const body = within(canvasElement.ownerDocument.body)
-  await userEvent.click(await body.findByRole('button', { name: /run simulation/i }))
+  await userEvent.click(await body.findByRole('button', { name: /run experiment/i }))
 }
 
 export const CreateSimulationQueuing: Story = {
-  name: 'New Simulation: Queuing',
+  name: 'New Experiment: Queuing',
   parameters: { apiPending: true },
   render: CreateSimulationDialog.render,
   play: async (context) => {
@@ -211,7 +211,7 @@ export const CreateSimulationQueuing: Story = {
 
 /** No scenarios yet: the dialog auto-creates a default scenario, then the strategy call fails. */
 export const CreateSimulationServerError: Story = {
-  name: 'New Simulation: Server Error',
+  name: 'New Experiment: Server Error',
   parameters: {
     mockApi: {
       '/strategies': { status: 500, body: { detail: 'Strategy service unavailable' } },

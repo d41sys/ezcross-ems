@@ -253,6 +253,22 @@ export function useGridCanvas({
     [buildings.length, commitGridCanvasUpdate, env, setBuildings, setSelectedNodeId, token],
   )
 
+  /** Map coordinates are persisted on the building, independently of diagram positions. */
+  const handleCreateBuildingOnMap = useCallback(
+    async (location: { latitude: number; longitude: number }) => {
+      if (!env || !token) throw new Error('The environment is not ready. Please try again.')
+      const building = await createBuilding(token, env.id, {
+        name: `Building ${buildings.length + 1}`,
+        building_type: 'RESIDENTIAL',
+        floor_area_m2: 100,
+        ...location,
+      })
+      setBuildings((current) => [...current, building])
+      setSelectedNodeId(`building-${building.id}`)
+    },
+    [buildings.length, env, setBuildings, setSelectedNodeId, token],
+  )
+
   /** The map view's "place on the map": the building takes the point of the registered building the user picked. */
   const handlePlaceBuilding = useCallback(
     (buildingId: number, latitude: number, longitude: number) => {
@@ -276,6 +292,7 @@ export function useGridCanvas({
     handleOrganizeGrid,
     handleAddBuildingAtPosition,
     handleDropNode,
+    handleCreateBuildingOnMap,
     handlePlaceBuilding,
   }
 }

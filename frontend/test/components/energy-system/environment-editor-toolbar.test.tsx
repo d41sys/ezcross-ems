@@ -6,6 +6,7 @@ import { EnvironmentEditorToolbar } from '@/components/energy-system/environment
 function renderToolbar(overrides: Partial<Parameters<typeof EnvironmentEditorToolbar>[0]> = {}) {
   const handlers = {
     onRunPanelToggle: vi.fn(),
+    onCreateTemplate: vi.fn(),
     onStatusToggle: vi.fn(),
     onRename: vi.fn(),
   }
@@ -37,7 +38,7 @@ describe('EnvironmentEditorToolbar', () => {
   it('toggles the run panel and publishes', () => {
     const handlers = renderToolbar()
 
-    const run = screen.getByRole('button', { name: /new run/i })
+    const run = screen.getByRole('button', { name: /new experiment/i })
     expect(run).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(run)
     expect(handlers.onRunPanelToggle).toHaveBeenCalledTimes(1)

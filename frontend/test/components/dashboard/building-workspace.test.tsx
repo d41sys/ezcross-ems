@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi, afterEach } from 'vitest'
 
-import { BuildingSimulationPanel } from '@/components/dashboard/building-workspace'
+import { BuildingSimulationPanel, type SimulationScope } from '@/components/dashboard/building-workspace'
 import type { EnvironmentRun } from '@/lib/api'
 import { extractStoredSimulationRows, serializeSimulationRows } from '@/lib/environment-metadata'
 import type { EnvironmentMetadata } from '@/components/energy-system/types'
@@ -12,39 +12,41 @@ vi.mock('next/navigation', () => ({
   }),
 }))
 
+const BUILDING_SCOPE: SimulationScope = { kind: 'building', id: 7, name: 'Block A', buildingIds: [7] }
+
 describe('BuildingSimulationPanel', () => {
   it('renders the empty simulation panel', () => {
-    render(<BuildingSimulationPanel visualizationHref="/dashboard/visualization" />)
+    render(<BuildingSimulationPanel scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization" />)
 
-    expect(screen.getByRole('heading', { level: 2, name: 'Simulation' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Create new simulation' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Experiments' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New experiment' })).toBeInTheDocument()
     expect(screen.queryByText('f 2021 p1 bat 15.')).not.toBeInTheDocument()
   })
 
   it('opens the create scenario modal from the simulation panel and adds a row', () => {
-    render(<BuildingSimulationPanel visualizationHref="/dashboard/visualization" />)
+    render(<BuildingSimulationPanel scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization" />)
 
     expect(screen.queryByText('new local simulation')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create new simulation' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New experiment' }))
 
     const dialog = screen.getByRole('dialog')
 
-    expect(within(dialog).getByRole('heading', { level: 2, name: 'Create new simulation' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'New experiment' })).toBeInTheDocument()
 
-    fireEvent.change(within(dialog).getByPlaceholderText('Enter the simulation description'), {
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter the experiment description'), {
       target: { value: 'new local simulation' },
     })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
 
     expect(screen.getByText('new local simulation')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { level: 2, name: 'Create new simulation' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 2, name: 'New experiment' })).not.toBeInTheDocument()
   })
 
   it('renders simulations provided by persisted state', () => {
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         initialRows={[
           {
             id: '1',
@@ -77,7 +79,7 @@ describe('BuildingSimulationPanel', () => {
   it('shows delete only after selecting a simulation row and removes it', () => {
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         initialRows={[
           {
             id: '1',
@@ -104,16 +106,16 @@ describe('BuildingSimulationPanel', () => {
       />,
     )
 
-    expect(screen.queryByRole('button', { name: 'Delete simulation' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete experiment' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation saved simulation' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment saved simulation' }))
 
-    expect(screen.getByRole('button', { name: 'Delete simulation' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete experiment' })).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete simulation' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete experiment' }))
 
     expect(screen.queryByText('saved simulation')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Delete simulation' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete experiment' })).not.toBeInTheDocument()
   })
 
   it('opens the run modal when clicking the run button and calls onRunSimulations on confirm', async () => {
@@ -122,7 +124,7 @@ describe('BuildingSimulationPanel', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[
           {
@@ -151,13 +153,13 @@ describe('BuildingSimulationPanel', () => {
     )
 
     // Select the simulation row
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation test sim' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment test sim' }))
 
     // Run button becomes enabled and opens modal
-    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
 
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByRole('heading', { level: 2, name: 'Run 1 Simulation' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { level: 2, name: 'Run 1 Experiment' })).toBeInTheDocument()
 
     // Click Run inside the modal then advance past the fake 10s run delay
     fireEvent.click(within(dialog).getByRole('button', { name: 'Run' }))
@@ -173,6 +175,7 @@ describe('BuildingSimulationPanel', () => {
       ['1'],
       expect.arrayContaining([expect.objectContaining({ id: '1', description: 'test sim' })]),
       expect.objectContaining({ algorithm: 'TROEF Building Model' }),
+      expect.objectContaining({ kind: 'building', id: 7 }),
     )
   })
 
@@ -182,7 +185,7 @@ describe('BuildingSimulationPanel', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[
           {
@@ -210,12 +213,12 @@ describe('BuildingSimulationPanel', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation running sim' }))
-    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment running sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
 
     // Running state indicator is visible immediately after click (no fake 10s delay)
-    expect(screen.getByText(/running 1 simulation/i)).toBeInTheDocument()
+    expect(screen.getByText(/running 1 experiment/i)).toBeInTheDocument()
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(12000)
@@ -296,14 +299,14 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
-    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
 
     // onRunSimulations must already have been called — no timer advance needed
@@ -312,6 +315,7 @@ describe('Real run launch', () => {
       ['1'],
       expect.arrayContaining([expect.objectContaining({ id: '1', description: 'backend sim' })]),
       expect.objectContaining({ algorithm: 'TROEF Building Model' }),
+      expect.objectContaining({ kind: 'building', id: 7 }),
     )
   })
 
@@ -322,17 +326,17 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
-    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
 
-    expect(screen.getByText(/running 1 simulation/i)).toBeInTheDocument()
+    expect(screen.getByText(/running 1 experiment/i)).toBeInTheDocument()
     // Run button changes to "Stop following" while running
     expect(screen.getByRole('button', { name: /stop following/i })).toBeInTheDocument()
   })
@@ -342,22 +346,22 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
-    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
 
     // Running indicator visible immediately
-    expect(screen.getByText(/running 1 simulation/i)).toBeInTheDocument()
+    expect(screen.getByText(/running 1 experiment/i)).toBeInTheDocument()
 
     // Wait for the promise resolution to propagate through React
     await waitFor(() => {
-      expect(screen.queryByText(/running 1 simulation/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/running 1 experiment/i)).not.toBeInTheDocument()
     })
   })
 
@@ -366,14 +370,14 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
-    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
 
     await waitFor(() => {
@@ -390,23 +394,23 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
-    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
 
-    expect(screen.getByText(/running 1 simulation/i)).toBeInTheDocument()
+    expect(screen.getByText(/running 1 experiment/i)).toBeInTheDocument()
 
     // Click stop-following
     fireEvent.click(screen.getByRole('button', { name: /stop following/i }))
 
     // Running indicator should disappear immediately (UI only, backend job continues)
-    expect(screen.queryByText(/running 1 simulation/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/running 1 experiment/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /stop following/i })).not.toBeInTheDocument()
   })
 
@@ -424,14 +428,14 @@ describe('Real run launch', () => {
 
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         onRunSimulations={onRunSimulations}
         initialRows={[MOCK_SIM_ROW]}
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Select simulation backend sim' }))
-    fireEvent.click(screen.getByRole('button', { name: /run 1 simulation/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Select experiment backend sim' }))
+    fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
 
     await waitFor(() => {
@@ -444,25 +448,26 @@ describe('Real run launch', () => {
   it('shows the compact default simulation columns', () => {
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         initialRows={[MOCK_SIM_ROW]}
       />,
     )
 
-    expect(screen.getByText('Name')).toBeInTheDocument()
+    expect(screen.getByText('Experiment')).toBeInTheDocument()
+    expect(screen.getByText('Target')).toBeInTheDocument()
     expect(screen.getByText('Status')).toBeInTheDocument()
     expect(screen.getByText('Algorithm')).toBeInTheDocument()
-    expect(screen.getByText('Last run')).toBeInTheDocument()
+    expect(screen.getByText('Run')).toBeInTheDocument()
     expect(screen.getByText('Self consumption')).toBeInTheDocument()
     expect(screen.getByText('Self sufficiency')).toBeInTheDocument()
     expect(screen.getByText('Energy cost')).toBeInTheDocument()
     expect(screen.queryByText('Retrofit Params')).not.toBeInTheDocument()
   })
 
-  it('renders expandable run history with compare checkboxes for completed runs only', async () => {
+  it('lists every saved run as its own row with status and KPIs, comparable for completed runs only', () => {
     render(
       <BuildingSimulationPanel
-        visualizationHref="/dashboard/visualization"
+        scope={BUILDING_SCOPE} visualizationHref="/dashboard/visualization"
         initialRows={[MOCK_SIM_ROW]}
         environmentRuns={[
           buildEnvironmentRun({ id: 11, selected_simulation_ids: ['1'] }),
@@ -479,13 +484,17 @@ describe('Real run launch', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: /toggle run history for backend sim/i }))
-
-    expect(screen.getByText('Run history')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Select experiment backend sim (run 11)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Select experiment backend sim (run 12)' })).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /compare run 11/i })).toBeInTheDocument()
     expect(screen.queryByRole('checkbox', { name: /compare run 12/i })).not.toBeInTheDocument()
-    // The row's latest-status badge plus the failed run's entry in the history.
-    expect(screen.getAllByText('Failed')).toHaveLength(2)
+    expect(screen.getAllByText('Failed')).toHaveLength(1)
+    expect(screen.getByText('81.0%')).toBeInTheDocument()
+    expect(screen.getByText('67.0%')).toBeInTheDocument()
+    expect(screen.getByText('210')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /toggle details for backend sim \(run 12\)/i }))
+    expect(screen.getByText(/solver error/i)).toBeInTheDocument()
   })
 })
 
@@ -630,5 +639,148 @@ describe('EnvironmentMetadata round-trip', () => {
     expect(parsed.troef_results?.bySimulationId['row-1']?.ss).toBe(0.7)
     expect(parsed.troef_results?.bySimulationId['row-1']?.algorithm).toBe('milp')
     expect(parsed.troef_results?.bySimulationId['row-1']?.completedAt).toBe('2026-04-14T12:00:00Z')
+  })
+})
+
+describe('Experiment targets', () => {
+  const OTHER_BUILDING_SCOPE: SimulationScope = { kind: 'building', id: 8, name: 'Block B', buildingIds: [8] }
+  const COMMUNITY_SCOPE: SimulationScope = { kind: 'community', id: 7, name: 'Solar Street', buildingIds: [7, 8] }
+  const OPTIONS = [BUILDING_SCOPE, OTHER_BUILDING_SCOPE, COMMUNITY_SCOPE]
+  const rowOf = (id: string, description: string, extra: Record<string, unknown> = {}) => ({
+    ...MOCK_SIM_ROW,
+    id,
+    description,
+    ...extra,
+  })
+  const rows = [
+    rowOf('1', 'own building', { scopeKind: 'building', scopeId: 7 }),
+    rowOf('2', 'other building', { scopeKind: 'building', scopeId: 8 }),
+    rowOf('3', 'legacy other building', { buildingId: 8 }),
+    rowOf('4', 'legacy unassigned'),
+    rowOf('5', 'own community', { scopeKind: 'community', scopeId: 7 }),
+  ]
+  const renderPanel = (props: Partial<React.ComponentProps<typeof BuildingSimulationPanel>> = {}) =>
+    render(<BuildingSimulationPanel scopeOptions={OPTIONS} visualizationHref="/v" initialRows={rows} {...props} />)
+  const rowButton = (name: string) => screen.getByRole('button', { name: `Select experiment ${name}` })
+
+  it('lists every row with its own target, whatever the default target', () => {
+    renderPanel({ scope: BUILDING_SCOPE })
+
+    expect(within(rowButton('own building')).getByText('Block A')).toBeInTheDocument()
+    expect(within(rowButton('other building')).getByText('Block B')).toBeInTheDocument()
+    expect(within(rowButton('legacy other building')).getByText('Block B')).toBeInTheDocument()
+    // Same numeric id as the first building, but a community is a different target.
+    expect(within(rowButton('own community')).getByText('Solar Street')).toBeInTheDocument()
+    expect(within(rowButton('own community')).getByText('Community · 2 buildings')).toBeInTheDocument()
+    expect(within(rowButton('legacy unassigned')).getByText('Unassigned')).toBeInTheDocument()
+  })
+
+  it('does not dispatch a selection that spans several targets', () => {
+    const onRunSimulations = vi.fn().mockResolvedValue(undefined)
+    renderPanel({ onRunSimulations })
+
+    fireEvent.click(rowButton('own building'))
+    fireEvent.click(rowButton('own community'))
+
+    expect(screen.getByText(/target different places/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /run 2 experiments/i })).toBeDisabled()
+    expect(onRunSimulations).not.toHaveBeenCalled()
+  })
+
+  it('does not run an experiment without a target of this site', () => {
+    renderPanel()
+
+    fireEvent.click(rowButton('legacy unassigned'))
+
+    expect(screen.getByText(/choose a building or community for “legacy unassigned”/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /run 1 experiment/i })).toBeDisabled()
+  })
+
+  it('asks for a building instead of creating experiments when the site has no target', () => {
+    render(<BuildingSimulationPanel visualizationHref="/v" initialRows={rows} />)
+
+    expect(screen.getByText('No building or community yet')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New experiment' })).toBeDisabled()
+  })
+
+  it('stamps new rows with the default target and keeps the rows of other targets when saving', () => {
+    const onRowsChange = vi.fn()
+    const onScopeChange = vi.fn()
+    renderPanel({ scope: OTHER_BUILDING_SCOPE, onRowsChange, onScopeChange })
+
+    fireEvent.click(screen.getByRole('button', { name: 'New experiment' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter the experiment description'), {
+      target: { value: 'fresh' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    const saved = onRowsChange.mock.calls.at(-1)?.[0] as Array<Record<string, unknown>>
+    expect(saved).toHaveLength(rows.length + 1)
+    expect(saved.find((row) => row.description === 'fresh')).toMatchObject({
+      id: '6',
+      scopeKind: 'building',
+      scopeId: 8,
+      scopeName: 'Block B',
+    })
+    expect(saved.find((row) => row.description === 'own building')).toMatchObject({ scopeId: 7 })
+    expect(onScopeChange).toHaveBeenCalledWith(OTHER_BUILDING_SCOPE)
+  })
+
+  it('shows each run with the target it executed on, independent of the experiment', () => {
+    renderPanel({
+      initialRows: [rowOf('1', 'own building', { scopeKind: 'building', scopeId: 7 })],
+      environmentRuns: [
+        buildEnvironmentRun({ id: 21, selected_simulation_ids: ['1'], input_metadata_snapshot: { scope: BUILDING_SCOPE } }),
+        buildEnvironmentRun({
+          id: 22,
+          created_at: '2026-04-18T09:00:00Z',
+          selected_simulation_ids: ['1'],
+          input_metadata_snapshot: { scope: OTHER_BUILDING_SCOPE },
+        }),
+      ],
+    })
+
+    expect(within(rowButton('own building (run 21)')).getByText('Block A')).toBeInTheDocument()
+    expect(within(rowButton('own building (run 22)')).getByText('Block B')).toBeInTheDocument()
+    expect(screen.getByText('2 runs', { exact: false })).toBeInTheDocument()
+  })
+
+  it('runs a community with the community algorithm and a building with a building algorithm', async () => {
+    const onRunSimulations = vi.fn().mockResolvedValue(undefined)
+    const runSelected = async (name: string, scopeOptions: SimulationScope[]) => {
+      const { unmount } = renderPanel({
+        scopeOptions,
+        initialRunConfig: { algorithm: 'TROEF LEC Model', selectedKpis: ['SC'] },
+        onRunSimulations,
+      })
+      fireEvent.click(rowButton(name))
+      fireEvent.click(screen.getByRole('button', { name: /run 1 experiment/i }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' }))
+      await waitFor(() => expect(onRunSimulations).toHaveBeenCalled())
+      unmount()
+    }
+
+    await runSelected('own community', OPTIONS)
+    expect(onRunSimulations).toHaveBeenLastCalledWith(
+      ['5'],
+      expect.any(Array),
+      expect.objectContaining({ algorithm: 'TROEF LEC Model' }),
+      COMMUNITY_SCOPE,
+    )
+
+    // A site with one building adopts its unassigned legacy rows when they run.
+    await runSelected('legacy unassigned', [BUILDING_SCOPE, COMMUNITY_SCOPE])
+    const [ids, sentRows, config, scope] = onRunSimulations.mock.lastCall as [
+      string[],
+      Array<Record<string, unknown>>,
+      { algorithm: string },
+      SimulationScope,
+    ]
+    expect(ids).toEqual(['4'])
+    expect(config.algorithm).toBe('TROEF Building Model')
+    expect(scope).toBe(BUILDING_SCOPE)
+    expect(sentRows.find((row) => row.id === '4')).toMatchObject({ scopeKind: 'building', scopeId: 7 })
+    expect(sentRows.find((row) => row.id === '2')).toMatchObject({ scopeId: 8 })
   })
 })

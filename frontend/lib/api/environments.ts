@@ -440,6 +440,6 @@ export function setAssetParameters(token: string, assetId: number, parameters: R
   return apiFetch<ScopedParameters>(`/assets/${assetId}/parameters`, { method: 'PUT', token, body: JSON.stringify({ parameters }) })
 }
 
-export function createBuilding(token: string, envId: number, data: { name: string; building_type: string; floor_area_m2: number; connected_to_network?: boolean }): Promise<Building> {
+export function createBuilding(token: string, envId: number, data: { name: string; building_type: string; floor_area_m2: number; connected_to_network?: boolean; latitude?: number; longitude?: number }): Promise<Building> {
   return apiFetch<Building>(`/environments/${envId}/buildings`, { method: 'POST', token, body: JSON.stringify(data) })
 }

@@ -34,12 +34,12 @@ describe('DashboardShell', () => {
     const main = screen.getByRole('main', { name: 'Dashboard content' })
     expect(main).toContainElement(screen.getByRole('heading', { name: 'Page content' }))
     expect(main).not.toContainElement(screen.getByTestId('mock-topbar'))
-    // The left panel is inside the environment pane, beside the page and not in it.
+    // The navigation floats inside the environment pane, beside the page and not in it.
     expect(screen.getByTestId('environment-pane')).toContainElement(screen.getByTestId('side-nav'))
     expect(main).not.toContainElement(screen.getByTestId('side-nav'))
   })
 
-  it('gives Home the pane without a left panel', () => {
+  it('gives Home the pane without environment navigation', () => {
     renderShell('/dashboard')
 
     expect(screen.getByRole('main', { name: 'Dashboard content' })).toBeInTheDocument()

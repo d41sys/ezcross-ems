@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowLeft, BarChart3, Download, MoreHorizontal, Pencil, Plus, Send, Trash2, Upload } from 'lucide-react'
+import { ArrowLeft, BarChart3, BookTemplate, Download, MoreHorizontal, Pencil, Plus, Send, Trash2, Upload } from 'lucide-react'
 import {
   Badge,
   type BadgeStatus,
@@ -22,7 +22,7 @@ import { cn } from '@/lib/utils'
 
 /** 28 px controls with 8 px corners; on the canvas the bordered ones are filled with the ground. */
 const CONTROL = 'h-7 gap-1.5 rounded-md px-2.5 text-sm font-medium [&_svg]:size-3.5'
-const ON_CANVAS = 'bg-(--surface-bg) hover:bg-(--surface-hover)'
+const ON_CANVAS = 'bg-(--surface-bg) hover:bg-(--surface-subtle)'
 const ICON_CONTROL = cn('size-7 rounded-md text-(--text-default) [&_svg]:size-3.5', ON_CANVAS)
 
 interface EnvironmentEditorToolbarProps {
@@ -33,6 +33,8 @@ interface EnvironmentEditorToolbarProps {
   runPanelOpen: boolean
   updatingStatus: boolean
   disabledRenaming?: boolean
+  canCreateTemplate?: boolean
+  onCreateTemplate: () => void
   onRunPanelToggle: () => void
   onCompareRunsOpen: () => void
   onStatusToggle: () => void
@@ -50,6 +52,8 @@ export function EnvironmentEditorToolbar({
   runPanelOpen,
   updatingStatus,
   disabledRenaming = false,
+  canCreateTemplate = true,
+  onCreateTemplate,
   onRunPanelToggle,
   onCompareRunsOpen,
   onStatusToggle,
@@ -64,7 +68,7 @@ export function EnvironmentEditorToolbar({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <header className="pointer-events-none absolute top-3.5 right-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex h-7 items-center gap-3 *:pointer-events-auto">
+      <header className="pointer-events-none absolute top-3.5 right-2.5 left-2.5 z-30 flex h-7 items-center gap-3 *:pointer-events-auto">
         <div className="flex min-w-0 items-center gap-2">
           {backHref && (
             <Link href={backHref} animation="none" className={cn(CONTROL, ON_CANVAS, 'flex shrink-0 items-center border border-(--border-default) text-(--text-default)')}>
@@ -72,7 +76,7 @@ export function EnvironmentEditorToolbar({
               Back
             </Link>
           )}
-          {/* The side navigation shows the name; here it is the page heading for screen readers. */}
+          {/* The header tab shows the name; here it is the page heading for screen readers. */}
           <Text as="h1" className="sr-only">
             {title}
           </Text>
@@ -82,7 +86,7 @@ export function EnvironmentEditorToolbar({
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Button variant="outline" size="bare" className={cn(CONTROL, ON_CANVAS)} aria-pressed={runPanelOpen} onClick={onRunPanelToggle}>
             <Plus aria-hidden="true" />
-            <span className="max-sm:sr-only">New run</span>
+            <span className="max-sm:sr-only">New experiment</span>
           </Button>
 
           <DropdownMenu>
@@ -96,7 +100,11 @@ export function EnvironmentEditorToolbar({
               </TooltipTrigger>
               <TooltipContent>More actions</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="end" sideOffset={6} className="min-w-48">
+            <DropdownMenuContent align="end" sideOffset={6} className="min-w-48 [&_[role=menuitem]]:h-7 [&_[role=menuitem]]:min-h-7 [&_[role=menuitem]]:py-0">
+              <DropdownMenuItem onClick={onCreateTemplate} disabled={!canCreateTemplate}>
+                <BookTemplate aria-hidden="true" />
+                Create template
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={onCompareRunsOpen}>
                 <BarChart3 aria-hidden="true" />
                 Compare runs

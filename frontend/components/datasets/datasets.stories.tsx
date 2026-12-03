@@ -179,7 +179,7 @@ export const CardView: Story = {
   },
 }
 
-/* ── Grid editor (right sheet) ── */
+/* ── Grid editor (centred dialog) ── */
 
 const editor = () => (
   <DatasetGridEditor dataset={datasets[0]} token="storybook-token" onClose={fn()} onSaved={fn()} />
