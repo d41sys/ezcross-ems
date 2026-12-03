@@ -163,7 +163,7 @@ async function startServices() {
   if (!(await isUp(WEB))) {
     const frontend = path.join(ROOT, 'frontend')
     const env = { AUTH_URL: WEB, NEXTAUTH_URL: WEB, API_URL: API }
-    if (DEV) start('Frontend', 'pnpm', ['exec', 'next', 'dev', '-p', '3210'], frontend, env)
+    if (DEV) start('Frontend', 'pnpm', ['exec', 'next', 'dev', '--hostname', '127.0.0.1', '-p', '3210'], frontend, env)
     else {
       showStatus('Building the app…')
       if (!(await build(frontend, env))) return

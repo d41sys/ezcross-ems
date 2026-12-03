@@ -138,10 +138,11 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 	});
 
 	let socketSeq = 0;
+	const hostname = config.hostname ?? "127.0.0.1";
 
 	const server = Bun.serve<SocketData>({
 		port: config.port,
-		hostname: config.hostname ?? "0.0.0.0",
+		hostname,
 		fetch(req, srv) {
 			const upgraded = srv.upgrade(req, {
 				data: { id: `sock-${++socketSeq}`, phase: "hello" },
@@ -198,7 +199,6 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 		},
 	});
 
-	const hostname = config.hostname ?? "0.0.0.0";
 	const port = server.port ?? config.port;
 	return {
 		port,
