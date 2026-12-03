@@ -53,6 +53,7 @@ import type {
   BuildingDispatchPoint,
   OptimizationDispatchPoint,
 } from '@/components/experiments/results-chart'
+import { EnergyTimeSeriesLink } from '@/components/charts/energy-time-series-link'
 import { ExplanationLab } from '@/components/explanation-lab/explanation-lab'
 import { ExecutionLog } from '@/components/forecasting/results/execution-log'
 import { DetailColumn, DetailField, RunDetailsCard } from '@/components/forecasting/results/run-details'
@@ -356,21 +357,23 @@ function OverviewTab({
     <div className="flex flex-col gap-6">
       {hasPerAlgorithm && <OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={experiment.kpiIds} />}
 
-      {aggRows.length > 0 && <AggregatorSubstationChart data={aggRows} />}
+      <EnergyTimeSeriesLink key={experiment.id}>
+        {aggRows.length > 0 && <AggregatorSubstationChart data={aggRows} />}
 
-      {buildingNames.length > 0 && (
-        <BuildingDispatchChart
-          buildingData={buildings as unknown as Record<string, BuildingDispatchPoint[]>}
-          buildingNames={buildingNames}
-        />
-      )}
+        {buildingNames.length > 0 && (
+          <BuildingDispatchChart
+            buildingData={buildings as unknown as Record<string, BuildingDispatchPoint[]>}
+            buildingNames={buildingNames}
+          />
+        )}
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <EnergyFlowCard results={results} />
-        <DemandIntensityCard results={results} />
-      </div>
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+          <EnergyFlowCard results={results} />
+          <DemandIntensityCard results={results} />
+        </div>
 
-      {dispatchData.length > 0 && <OptimizationDispatchChart data={dispatchData} />}
+        {dispatchData.length > 0 && <OptimizationDispatchChart data={dispatchData} />}
+      </EnergyTimeSeriesLink>
     </div>
   )
 }
