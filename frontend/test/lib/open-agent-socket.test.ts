@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { EZC_WIRE_PROTO, openAgentSocket } from '@/lib/api/agent'
+import { WIRE_PROTO } from '@/lib/agent/generated/ezc-wire.js'
+import { openAgentSocket } from '@/lib/api/agent'
 
 class FakeWebSocket {
   static OPEN = 1
@@ -63,7 +64,7 @@ describe('openAgentSocket', () => {
     }
     expect(hello).toEqual({
       t: 'hello',
-      proto: EZC_WIRE_PROTO,
+      proto: WIRE_PROTO,
       ticket: 'tkt_test_1',
       name: 'drawer',
     })
