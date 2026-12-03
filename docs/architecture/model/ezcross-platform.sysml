@@ -62,7 +62,7 @@ package EzcrossPlatform {
             out item result : RunResult;
         }
         port def AlgorithmPort {
-            doc /* One contract for every algorithm provider, local or partner. */
+            doc /* One execution contract for local algorithm providers. */
             in item request : RunRequest;
             in item dataset : Dataset;
             out item result : RunResult;
@@ -180,9 +180,6 @@ package EzcrossPlatform {
         part def OptimisationEngine :> LocalEngine;
         part def ForecastingEngine :> LocalEngine;
         part def ExplanationEngine :> LocalEngine;
-        part def PartnerAlgorithmProvider :> AlgorithmProvider {
-            doc /* Algorithms that run on the IoE platform. */
-        }
 
         // ---- Stores ---------------------------------------------------
 
@@ -271,9 +268,11 @@ package EzcrossPlatform {
             doc /* A researcher can add, version, inspect and remove datasets. */
             subject stores : Stores;
         }
-        requirement def <C6> PartnerAlgorithms {
-            doc /* The platform can run algorithms offered by the IoE platform. */
-            subject provider : PartnerAlgorithmProvider;
+        requirement def <C6> IoeAlgorithmPublication {
+            doc /* Validated TU/e algorithms may be published under the IoE
+                   partner contract for execution on the IoE platform. The
+                   local job runner does not invoke IoE algorithms. */
+            subject provider : LocalEngine;
         }
 
         // Proposed design rules. Not agreed.

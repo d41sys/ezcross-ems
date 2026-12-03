@@ -3,23 +3,6 @@
  * Kept in a separate module so they can be unit-tested without rendering React.
  */
 
-/** 8760 hourly labels for a non-leap year (matches fixture data year 2021). */
-export const HOURLY_LABELS: string[] = (() => {
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-  const days =   [31,    28,   31,    30,   31,   30,   31,   31,   30,   31,    30,   31]
-  const labels: string[] = []
-  for (let m = 0; m < 12; m++) {
-    for (let d = 1; d <= days[m]; d++) {
-      for (let h = 0; h < 24; h++) {
-        labels.push(
-          `${months[m]} ${String(d).padStart(2, '0')} ${String(h).padStart(2, '0')}:00`,
-        )
-      }
-    }
-  }
-  return labels
-})()
-
 export const VIZ_MONTHS = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',

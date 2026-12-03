@@ -27,7 +27,8 @@ import {
   Text,
   ToggleGroup,
 } from '@/components/ui'
-import { DayNavigator, EnergyTimeSeriesChart, type EnergyTimeSeriesView } from '@/components/charts/energy-time-series-chart'
+import { DayNavigator, EnergyTimeSeriesChart } from '@/components/charts/energy-time-series-chart'
+import type { EnergyTimeSeriesView } from '@/components/charts/energy-time-series-link'
 import { forecastSeries } from '@/components/charts/forecast-series'
 import { getExperimentResults, type ExperimentResults, type ForecastWindow } from '@/lib/api/experiments'
 import type { ForecastMetric, ForecastTaskRun } from '@/lib/api/forecast-tasks'

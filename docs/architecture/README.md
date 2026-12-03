@@ -20,7 +20,7 @@ How to read them (click a diagram to open it at full size):
 
 [![System overview: clients, platform services, LLM provider and IoE platform](diagrams/architecture-overview.svg)](diagrams/architecture-overview.svg)
 
-Left out of this view: access control, scheduler, site model rules, local supervisor and sign-in gateway. The link to the IoE platform has no port in the model yet; `PARTNER` is a label, not a model name.
+Left out of this view: access control, scheduler, site model rules, local supervisor and sign-in gateway. The dashed `PUBLISH` link shows the direction agreed in [ADR 0016](../adr/0016-ioe-algorithm-direction.md), not a runtime connection.
 
 ## Context and clients
 
@@ -44,9 +44,9 @@ Access control has no connection in the model, so it is drawn without one.
 
 ## Algorithm providers and stores
 
-[![Algorithm providers and stores: local engines, the partner provider and the three stores](diagrams/architecture-providers-and-stores.svg)](diagrams/architecture-providers-and-stores.svg)
+[![Algorithm providers and stores: the local engines and three stores](diagrams/architecture-providers-and-stores.svg)](diagrams/architecture-providers-and-stores.svg)
 
-Local engines and the partner (IoE) provider are kinds of one `AlgorithmProvider`, so the job runner treats them alike.
+The local engines are kinds of `AlgorithmProvider`, so the job runner uses the same contract for each. IoE is not a provider to that runner.
 
 ## What else the model holds
 

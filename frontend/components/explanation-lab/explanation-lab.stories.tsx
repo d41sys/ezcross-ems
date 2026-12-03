@@ -109,6 +109,8 @@ export default meta
 type Story = StoryObj<typeof ExplanationLab>
 
 export const Overview: Story = {
+  // The full gallery is for visual review. The focused stories below exercise its interactions.
+  tags: ['!test'],
   render: () => (
     <div className="flex flex-col gap-10 p-8">
       <div>
