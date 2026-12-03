@@ -43,10 +43,10 @@ flowchart TB
   JOBS --> ENG
   API --> DATA
   ENG --> DATA
-  API <--> IOE
+  ENG -. "publish validated algorithms" .-> IOE
 ```
 
-This sketch is older than the SysML model and differs from it in two places: it links the IoE platform to the Application API (the model reaches it through a partner algorithm provider), and it links the Workbench UI to sign-in (the model gives sign-in no connection). The model wins; the diagrams drawn from it are in [README.md](README.md). Which IoE direction is right is still open.
+This sketch predates the SysML model. Where they differ, the model wins; see the diagrams in [README.md](README.md). The dashed IoE link shows algorithm publication, not a job-runner connection ([ADR 0016](../adr/0016-ioe-algorithm-direction.md)).
 
 ## 2. Responsibilities
 
@@ -89,13 +89,13 @@ Sources: the surveys in this folder, plus the service lists in the Docker Compos
 
 - **Engines as a separate box:** in most surveyed apps the worker *is* the engine. Only REopt API runs its solver as its own service (`julia`), and Open WebUI keeps the model server (`ollama`) separate. Keeping the box is still useful as a boundary, but it need not be a separate process.
 - **Site model shared as the same code by UI and services:** found only in KittyCAD's modeling app and Graphite ([shared-site-model-ownership.md](../research/platform/shared-site-model-ownership.md)). Common in design tools, not seen in energy tools.
-- **Two-way link to a partner platform (IoE):** no surveyed app is evidence for it. ADR 0006 covers one direction only.
+- **Two-way link to a partner platform (IoE):** no surveyed app is evidence for it. The EMS publishes algorithms to IoE; the EMS job runner does not call IoE ([ADR 0016](../adr/0016-ioe-algorithm-direction.md)).
 - **Energy peers** (OpenEMS, evcc, Home Assistant, FlexMeasures) ship a browser UI against a local or on-site server and no desktop app, so the desktop half rests on agent and notebook apps.
 
 ## 4. Open decisions, in order
 
 1. ~~**Local and server data**~~: decided 2026-11-12, separate ([ADR 0010](../adr/0010-keep-local-and-server-data-separate.md)).
-2. **IoE direction:** consume its algorithms, provide algorithms to it, or both.
+2. ~~**IoE direction**~~: decided, provide algorithms to IoE only ([ADR 0016](../adr/0016-ioe-algorithm-direction.md)).
 3. **Agreement on this diagram.**
 4. **Technology per box**, using the research in this folder as input.
 
@@ -111,7 +111,7 @@ One recommendation per choice. Evidence is in the linked reports; "unproven" mar
 | Same services in both places | Yes: the lab server and a researcher's computer run the same services | One code path to test; the engine is also usable without the UI |
 | User interface | One web-technology UI for desktop and browser | Every surveyed tool with a web twin shares its UI; native toolkits cost 69-160 person-weeks against 7-9 |
 | Layout | Three fixed panes (list, canvas, inspector), everything built as panels | 7 of 33 apps use resizable panes; none uses free docking |
-| IoE platform | Treat it as one more algorithm provider behind the same "run" interface as local engines | Runs, progress and results then look the same wherever the algorithm lives; needs a short ADR next to 0006 |
+| IoE platform | **Decided** ([ADR 0016](../adr/0016-ioe-algorithm-direction.md)): publish validated TU/e algorithms for IoE to run | Local runs do not depend on IoE |
 
 ### 5.2 Core rules
 

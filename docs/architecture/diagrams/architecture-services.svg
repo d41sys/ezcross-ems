@@ -109,7 +109,7 @@
         <rect x="380" y="392" width="200" height="80" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-opacity="1" stroke-width="1"/>
         <text x="480" y="424" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Algorithm providers</text>
         <text x="480" y="442" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">1 or more:</text>
-        <text x="480" y="454" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">local engines, partner</text>
+        <text x="480" y="454" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">local engines</text>
 
         <!-- Node: Access control -->
         <rect x="660" y="392" width="200" height="80" rx="6" fill="#ffffff"/>

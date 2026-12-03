@@ -45,7 +45,7 @@ status=0
   "$OUT/bdd-workbench.svg" Tree TB,COMPTREE \
     "$S::WorkbenchUI,$S::PlanningCanvas,$S::AssetInspector,$S::RunsPanel,$S::DatasetsPanel,$S::AgentPanel,$S::SiteModelRules" \
   "$OUT/bdd-providers-and-stores.svg" Tree TB,COMPTREE \
-    "$S::AlgorithmProvider,$S::LocalEngine,$S::SimulationEngine,$S::OptimisationEngine,$S::ForecastingEngine,$S::ExplanationEngine,$S::PartnerAlgorithmProvider,$S::Stores,$S::Database,$S::DatasetFileStore,$S::ExperimentRecordStore" \
+    "$S::AlgorithmProvider,$S::LocalEngine,$S::SimulationEngine,$S::OptimisationEngine,$S::ForecastingEngine,$S::ExplanationEngine,$S::Stores,$S::Database,$S::DatasetFileStore,$S::ExperimentRecordStore" \
   > "$CACHE/last.log" 2>&1 || status=$?
 grep -vE '^log4j|^Reading ' "$CACHE/last.log" || true
 exit "$status"

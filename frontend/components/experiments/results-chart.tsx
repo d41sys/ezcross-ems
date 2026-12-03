@@ -23,7 +23,6 @@ import {
 } from '@/components/charts/energy-time-series-chart'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { useChartTheme, type ChartTheme } from '@/hooks/use-chart-theme'
-import { HOURLY_LABELS } from '@/lib/visualization-utils'
 import { forecastSeries } from '@/components/charts/forecast-series'
 import { formatNumber } from '@/lib/formatters'
 
@@ -321,13 +320,7 @@ export const OptimizationDispatchChart = memo(function OptimizationDispatchChart
   // 8 760 = full year at hourly resolution
   const visibleData = useMemo(() => data.slice(0, Math.min(data.length, 8760)), [data])
 
-  const labels = useMemo(
-    () => visibleData.map((p, i) => {
-      const idx = typeof p.hour === 'number' ? p.hour : i
-      return HOURLY_LABELS[idx] ?? p.t
-    }),
-    [visibleData],
-  )
+  const labels = useMemo(() => visibleData.map((point) => point.t), [visibleData])
 
   const series = useMemo<EnergyTimeSeriesSeries[]>(() => {
     return [

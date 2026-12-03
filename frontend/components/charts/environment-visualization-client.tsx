@@ -8,7 +8,6 @@ import {
   EnergyTimeSeriesChart,
   type EnergyTimeSeriesReferenceLine,
   type EnergyTimeSeriesSeries,
-  type EnergyTimeSeriesView,
 } from '@/components/charts/energy-time-series-chart'
 import { BarChart3, ChevronDown, Download, Gauge, Play } from "lucide-react";
 
@@ -68,6 +67,7 @@ import {
 } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { getLatestCompletedRunForRow } from "@/lib/simulation-runs";
+import { EnergyTimeSeriesLink } from './energy-time-series-link'
 
 const TOOLBAR_SELECT_CLASS = 'h-9 w-auto min-w-32 gap-2'
 
@@ -417,10 +417,6 @@ function VisualizationChartCard({
   realKpis,
   selectedKpis,
   label,
-  day,
-  onDayChange,
-  view,
-  onViewChange,
 }: {
   /** Monthly preview, drawn only while the simulation has no hourly run. */
   data: ChartDatum[];
@@ -429,11 +425,6 @@ function VisualizationChartCard({
   realKpis: EnvironmentRunKpis | null;
   selectedKpis: string[];
   label: string;
-  /** Shared by both simulation charts so they always show the same day and view. */
-  day: number;
-  onDayChange: (day: number) => void;
-  view: EnergyTimeSeriesView;
-  onViewChange: (view: EnergyTimeSeriesView) => void;
 }) {
   const stats = buildRunKpiStats(selectedKpis, kpis, realKpis)
   const year = hourly?.config.year
@@ -494,10 +485,6 @@ function VisualizationChartCard({
         height="100%"
         samplesPerDay={hourly ? 24 : undefined}
         startDate={startDate}
-        day={day}
-        onDayChange={onDayChange}
-        view={view}
-        onViewChange={onViewChange}
         className="h-full min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
       />
     </ChartCard>
@@ -528,8 +515,6 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
   /** Error message from a FAILED run. */
   const [runError, setRunError] = useState<string | null>(null);
   const [isPlotting, setIsPlotting] = useState(false);
-  const [chartDay, setChartDay] = useState(0);
-  const [chartView, setChartView] = useState<EnergyTimeSeriesView>("day");
   const [comparisonMode, setComparisonMode] = useState(true);
   const [selectedPrimaryId, setSelectedPrimaryId] = useState<string>("");
   const [selectedSecondaryId, setSelectedSecondaryId] = useState<string>("");
@@ -896,32 +881,26 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
 
         {primaryOption ? (
           <div className={cn('grid flex-1 gap-4', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
-            <VisualizationChartCard
-              data={primaryData}
-              hourly={primaryHourly}
-              kpis={primaryOption.kpis}
-              realKpis={runKpis?.[selectedPrimaryId] ?? null}
-              selectedKpis={storedRunConfig.selectedKpis}
-              label={primaryOption.label}
-              day={chartDay}
-              onDayChange={setChartDay}
-              view={chartView}
-              onViewChange={setChartView}
-            />
-            {comparing && (
+            <EnergyTimeSeriesLink key={envId}>
               <VisualizationChartCard
-                data={secondaryData}
-                hourly={secondaryHourly}
-                kpis={secondaryOption.kpis}
-                realKpis={runKpis?.[selectedSecondaryId] ?? null}
+                data={primaryData}
+                hourly={primaryHourly}
+                kpis={primaryOption.kpis}
+                realKpis={runKpis?.[selectedPrimaryId] ?? null}
                 selectedKpis={storedRunConfig.selectedKpis}
-                label={secondaryOption.label}
-                day={chartDay}
-                onDayChange={setChartDay}
-                view={chartView}
-                onViewChange={setChartView}
+                label={primaryOption.label}
               />
-            )}
+              {comparing && (
+                <VisualizationChartCard
+                  data={secondaryData}
+                  hourly={secondaryHourly}
+                  kpis={secondaryOption.kpis}
+                  realKpis={runKpis?.[selectedSecondaryId] ?? null}
+                  selectedKpis={storedRunConfig.selectedKpis}
+                  label={secondaryOption.label}
+                />
+              )}
+            </EnergyTimeSeriesLink>
           </div>
         ) : (
           <EmptyState

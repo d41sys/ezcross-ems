@@ -64,7 +64,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 960 564" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-overview-title architecture-overview-desc">
         <title id="architecture-overview-title">System overview</title>
-        <desc id="architecture-overview-desc">Architecture diagram: a desktop app and a web browser call the Application API inside the platform services, which also hold an AI agent, a job runner, algorithm providers and stores, with an LLM provider and an optional IoE platform outside.</desc>
+        <desc id="architecture-overview-desc">A shared workbench calls the Application API. The job runner uses local engines; validated algorithms may be published for the separate IoE platform to run.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#59636e"/></marker>
         </defs>
@@ -110,7 +110,7 @@
         <rect x="618" y="132" width="36" height="12" rx="2" fill="#ffffff"/>
         <text x="636" y="141" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">LLM</text>
         <rect x="756" y="388" width="48" height="12" rx="2" fill="#ffffff"/>
-        <text x="780" y="397" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">PARTNER</text>
+        <text x="780" y="397" fill="#59636e" font-size="8" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle" letter-spacing="0.06em">PUBLISH</text>
 
         <!-- Node: Desktop app -->
         <rect x="48" y="188" width="120" height="80" rx="6" fill="#ffffff"/>
@@ -152,7 +152,7 @@
         <rect x="528" y="368" width="200" height="80" rx="6" fill="#ffffff" fill-opacity="1" stroke="#1f2328" stroke-opacity="1" stroke-width="1"/>
         <text x="628" y="399" fill="#1f2328" font-size="12" font-weight="600" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" text-anchor="middle">Algorithm providers</text>
         <text x="628" y="416" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">simulation, optimisation,</text>
-        <text x="628" y="428" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">forecasting, explanation, partner</text>
+        <text x="628" y="428" fill="#59636e" font-size="9" font-family="ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace" text-anchor="middle">forecasting and explanation</text>
         <!-- Node: LLM provider -->
         <rect x="808" y="120" width="112" height="64" rx="6" fill="#ffffff"/>
         <rect x="808" y="120" width="112" height="64" rx="6" fill="#1f2328" fill-opacity="0.03" stroke="#1f2328" stroke-opacity="0.45" stroke-width="1"/>

@@ -7,8 +7,8 @@ import {
   formatDayTitle,
   type EnergyTimeSeriesReferenceLine,
   type EnergyTimeSeriesSeries,
-  type EnergyTimeSeriesView,
 } from '@/components/charts/energy-time-series-chart'
+import type { EnergyTimeSeriesView } from '@/components/charts/energy-time-series-link'
 import type { ComparisonDispatch } from '@/lib/api'
 
 interface HourlyDispatchChartProps {
