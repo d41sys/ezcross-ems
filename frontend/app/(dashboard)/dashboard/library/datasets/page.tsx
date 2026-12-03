@@ -7,10 +7,15 @@ export const metadata: Metadata = {
   description: 'Upload, preview and manage the workspace data files.',
 }
 
-export default function DatasetsPage() {
+export default async function DatasetsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ datasetId?: string }>
+}) {
+  const { datasetId } = await searchParams
   return (
     <DashboardPageShell>
-      <DatasetsPanel />
+      <DatasetsPanel datasetId={datasetId} />
     </DashboardPageShell>
   )
 }

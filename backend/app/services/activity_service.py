@@ -36,6 +36,9 @@ from app.models.environment_run import EnvironmentRun
 from app.models.experiment import Experiment
 from app.models.experiment_schedule import ExperimentSchedule
 from app.models.forecast_task import ForecastTask
+from app.models.scenario import Scenario
+from app.models.simulation import Simulation
+from app.models.strategy import Strategy
 from app.models.user import User
 from app.schemas.activity import ActivityCategory, ActivityItem
 
@@ -146,6 +149,29 @@ def _activity_union(user_id: int) -> Subquery:
         .where(env.user_id == user_id)
     )
 
+    simulations = (
+        _entry(
+            category="simulation",
+            action="ran",
+            object_type="simulation",
+            object_id=Simulation.id,
+            object_name=Strategy.name,
+            status=_lower(Simulation.status),
+            detail=Scenario.name,
+            environment_id=env.id,
+            environment_name=env.name,
+            forecast_task_id=None,
+            schedule_id=None,
+            actor_id=env.user_id,
+            occurred_at=Simulation.created_at,
+        )
+        .select_from(Simulation)
+        .join(Strategy, Strategy.id == Simulation.strategy_id)
+        .join(Scenario, Scenario.id == Strategy.scenario_id)
+        .join(env, env.id == Scenario.environment_id)
+        .where(env.user_id == user_id)
+    )
+
     exp = Experiment
     experiments = (
         _entry(
@@ -158,14 +184,14 @@ def _activity_union(user_id: int) -> Subquery:
             object_name=exp.name,
             status=_lower(exp.status),
             detail=exp.engine_id,
-            environment_id=exp.environment_id,
+            environment_id=env.id,
             environment_name=env.name,
             forecast_task_id=exp.forecast_task_id,
             schedule_id=exp.source_schedule_id,
             actor_id=exp.created_by,
             occurred_at=exp.created_at,
         )
-        .outerjoin(env, env.id == exp.environment_id)
+        .outerjoin(env, (env.id == exp.environment_id) & (env.user_id == user_id))
         .where(exp.created_by == user_id)
     )
 
@@ -245,6 +271,7 @@ def _activity_union(user_id: int) -> Subquery:
         env_created,
         env_updated,
         env_runs,
+        simulations,
         experiments,
         tasks_created,
         tasks_updated,
@@ -260,13 +287,21 @@ async def list_activity(
     categories: Sequence[ActivityCategory] | None = None,
     environment_ids: Sequence[int] | None = None,
     search: str | None = None,
+    inventory: bool = False,
     skip: int = 0,
     limit: int = 30,
 ) -> tuple[list[ActivityItem], int]:
-    """Return one page of the user's activity (newest first) and the filtered total."""
+    """Return one page of changes, or one row per current inventory item."""
     log = _activity_union(user_id)
 
     filters: list[ColumnElement[bool]] = []
+    if inventory:
+        filters.extend(
+            (
+                log.c.action != "updated",
+                log.c.object_type.not_in(("forecast_task", "schedule")),
+            )
+        )
     if categories:
         filters.append(log.c.category.in_(list(categories)))
     if environment_ids:

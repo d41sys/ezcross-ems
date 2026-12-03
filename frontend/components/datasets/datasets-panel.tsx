@@ -1,9 +1,11 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { UploadCloud } from 'lucide-react'
 import { DatasetsClient } from '@/components/datasets/datasets-client'
+import { RESOURCE_HREF } from '@/components/layout/resource-tabs'
 import { Button, ConfirmDialog, PageHeader } from '@/components/ui'
 import {
   getDatasets,
@@ -12,7 +14,8 @@ import {
 } from '@/lib/api/datasets'
 
 /** The workspace's data files: list, upload, preview and delete. Shown in the Datasets tab. */
-export function DatasetsPanel() {
+export function DatasetsPanel({ datasetId }: { datasetId?: string }) {
+  const router = useRouter()
   const { data: session } = useSession()
   const token = session?.user?.accessToken ?? ''
 
@@ -79,6 +82,8 @@ export function DatasetsPanel() {
         onRequestDelete={handleDelete}
         uploadOpen={uploadOpen}
         onUploadOpenChange={setUploadOpen}
+        selectedDatasetId={datasetId}
+        onCloseSelectedDataset={() => router.replace(RESOURCE_HREF.datasets, { scroll: false })}
       />
 
       <ConfirmDialog

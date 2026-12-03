@@ -10,6 +10,7 @@ ActivityAction = Literal["created", "updated", "ran", "uploaded"]
 ActivityObjectType = Literal[
     "environment",
     "environment_run",
+    "simulation",
     "experiment",
     "forecast_task",
     "schedule",

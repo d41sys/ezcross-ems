@@ -41,6 +41,7 @@ import type { SimulationRow } from "@/types/environment-metadata";
 import { useHeaderState } from "@/components/layout/header-state";
 import {
   Alert,
+  Badge,
   Button,
   Card,
   CardStat,
@@ -49,6 +50,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   EmptyState,
+  Link,
   Select,
   SelectContent,
   SelectItem,
@@ -418,23 +420,23 @@ function VisualizationChartCard({
   selectedKpis,
   label,
 }: {
-  /** Monthly preview, drawn only while the simulation has no hourly run. */
-  data: ChartDatum[];
+  /** Monthly estimates are only available in the unpinned preview. */
+  data: ChartDatum[] | null;
   hourly: HourlyRun | null;
   kpis: SimKpis | null;
   realKpis: EnvironmentRunKpis | null;
   selectedKpis: string[];
   label: string;
 }) {
-  const stats = buildRunKpiStats(selectedKpis, kpis, realKpis)
+  const stats = realKpis || data ? buildRunKpiStats(selectedKpis, kpis, realKpis) : []
   const year = hourly?.config.year
   const sampleCount = hourly?.series.demand.length ?? 0
   const labels = useMemo(
-    () => (year != null ? hourlyLabels(year, sampleCount) : buildFallbackQuarterHourlyLabels(data)),
+    () => (year != null ? hourlyLabels(year, sampleCount) : data ? buildFallbackQuarterHourlyLabels(data) : []),
     [year, sampleCount, data],
   )
   const startDate = useMemo(() => (year != null ? new Date(year, 0, 1) : undefined), [year])
-  const series = useMemo(() => (hourly ? buildHourlySeries(hourly) : buildFallbackSeries(data)), [hourly, data])
+  const series = useMemo(() => (hourly ? buildHourlySeries(hourly) : data ? buildFallbackSeries(data) : []), [hourly, data])
   const referenceLines = useMemo(() => (hourly ? buildSocReferenceLines(hourly) : undefined), [hourly])
 
   return (
@@ -443,7 +445,7 @@ function VisualizationChartCard({
       description={
         hourly
           ? `Hourly dispatch · ${year} · ${formatNumber(hourly.config.batteryCapacityKwh, 0)} kWh battery`
-          : 'Monthly preview — run Plot for hourly results'
+          : data ? 'Monthly preview — run Plot for hourly results' : 'No hourly dispatch was stored'
       }
       height="fill"
       actions={
@@ -459,7 +461,7 @@ function VisualizationChartCard({
               <SheetHeader>
                 <SheetTitle>Run KPIs</SheetTitle>
                 <SheetDescription>
-                  {label} · {realKpis ? 'latest completed run' : 'estimate until the first run completes'}
+                  {label} · {realKpis ? 'stored run results' : 'estimate until the first run completes'}
                 </SheetDescription>
               </SheetHeader>
               <Card className="overflow-hidden">
@@ -476,17 +478,18 @@ function VisualizationChartCard({
         ) : null
       }
     >
-      <EnergyTimeSeriesChart
-        // Real runs are a year of hourly samples from 1 January of the simulated year: one day at a
-        // time, or the whole year to zoom. The monthly preview has no days, so it stays one window.
-        labels={labels}
-        series={series}
-        referenceLines={referenceLines}
-        height="100%"
-        samplesPerDay={hourly ? 24 : undefined}
-        startDate={startDate}
-        className="h-full min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
-      />
+      {(hourly || data) && (
+        <EnergyTimeSeriesChart
+          // Stored runs use hourly samples; monthly previews stay in one window.
+          labels={labels}
+          series={series}
+          referenceLines={referenceLines}
+          height="100%"
+          samplesPerDay={hourly ? 24 : undefined}
+          startDate={startDate}
+          className="h-full min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
+        />
+      )}
     </ChartCard>
   );
 }
@@ -495,7 +498,123 @@ interface IEnvironmentVisualizationClientProps {
   id: string;
 }
 
+async function downloadEnvironmentRun(envId: number, runId: number, token: string) {
+  const blob = await apiFetchBlob(`/environments/${envId}/runs/${runId}/export?format=xlsx`, { token })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = `run_${runId}_export.xlsx`
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
+/** An explicit run link never falls back to another run or to estimates. */
+function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number }) {
+  const { data: session, status } = useSession()
+  const token = session?.user?.accessToken
+  const router = useRouter()
+  const [run, setRun] = useState<EnvironmentRun | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (status === 'unauthenticated') {
+      router.push('/auth/login')
+      return
+    }
+    if (!token || !Number.isSafeInteger(runId) || runId < 1) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    async function refresh(accessToken: string) {
+      try {
+        const result = await getEnvironmentRun(accessToken, envId, runId)
+        if (!active) return
+        setRun(result)
+        setError(null)
+        if (result.status !== 'COMPLETED' && result.status !== 'FAILED') {
+          timer = setTimeout(() => void refresh(accessToken), 2_000)
+        }
+      } catch {
+        if (active) setError('This experiment run could not be loaded.')
+      }
+    }
+    void refresh(token)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [attempt, envId, router, runId, status, token])
+
+  const invalid = !Number.isSafeInteger(runId) || runId < 1
+  if (!invalid && !run && !error) return <VisualizationLoadingSkeleton />
+  const snapshot = { metadata: run?.input_metadata_snapshot ?? {} }
+  const rows = extractStoredSimulationRows(snapshot)
+  const selectedKpis = extractStoredRunConfig(snapshot).selectedKpis
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto px-8 pb-5 pt-3">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Link href={`/environments/${envId}/visualization`} variant="subtle">All experiments</Link>
+          {run && <Text as="h2" weight="semibold">Run {run.id} · {run.algorithm}</Text>}
+          {run && <Badge status={run.status.toLowerCase()} size="sm" />}
+        </div>
+        {run?.status === 'COMPLETED' && token && (
+          <Button size="sm" variant="outline" onClick={() => {
+            void downloadEnvironmentRun(envId, run.id, token).catch(() => setError('Failed to export this run.'))
+          }}>
+            <Download aria-hidden="true" />
+            Download Excel
+          </Button>
+        )}
+      </header>
+      {invalid ? (
+        <Alert variant="danger" title="Invalid experiment run ID" />
+      ) : error && (
+        <Alert variant="danger" description={error} action={!run || run.status === 'PENDING' || run.status === 'RUNNING' ? (
+          <Button size="sm" variant="outline" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
+        ) : undefined} />
+      )}
+      {run?.status === 'FAILED' && <Alert variant="danger" title="Experiment failed" description={run.error_message ?? undefined} />}
+      {run && run.status !== 'COMPLETED' && run.status !== 'FAILED' && (
+        <Alert variant="info" role="status" description="Results will appear automatically when the run finishes." />
+      )}
+      {run?.status === 'COMPLETED' && (
+        <EnergyTimeSeriesLink key={run.id}>
+          {run.selected_simulation_ids.map((rowId) => {
+            const row = rows.find((entry) => entry.id === rowId)
+            const hourly = extractHourlyRun(run, rowId)
+            const kpis = getLatestCompletedRunForRow([run], rowId)?.kpis ?? null
+            return (
+              <div key={rowId} className={cn('shrink-0', hourly && 'h-[min(34rem,65vh)]')}>
+                <VisualizationChartCard
+                  label={row?.description || `Experiment ${rowId}`}
+                  hourly={hourly}
+                  data={null}
+                  kpis={null}
+                  realKpis={kpis}
+                  selectedKpis={selectedKpis}
+                />
+              </div>
+            )
+          })}
+          {run.selected_simulation_ids.length === 0 && <EmptyState title="No experiment results stored" />}
+        </EnergyTimeSeriesLink>
+      )}
+    </div>
+  )
+}
+
 export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualizationClientProps) {
+  const searchParams = useSearchParams()
+  const runId = searchParams.get('runId') ?? searchParams.get('run_id')
+  if (runId !== null) return <SavedEnvironmentRun key={`${id}:${runId}`} envId={Number(id)} runId={Number(runId)} />
+  return <EnvironmentVisualizationOverview id={id} />
+}
+
+function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClientProps) {
   const envId = Number(id);
   const { data: session, status } = useSession();
   const router = useRouter();
@@ -561,10 +680,6 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
     if (status !== "authenticated" || !token) return;
 
     async function loadData() {
-      // Support both ?runId= (T7) and legacy ?run_id=
-      const runIdRaw = searchParams.get("runId") ?? searchParams.get("run_id");
-      const runId = runIdRaw != null ? Number(runIdRaw) : null;
-
       const [nextEnv, scenarios, nextRuns] = await Promise.all([
         getEnvironment(token, envId),
         getScenarios(token, envId),
@@ -601,21 +716,6 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
       }
 
       setEnvironmentRuns(nextRuns);
-
-      if (runId != null && !Number.isNaN(runId)) {
-        setActiveRunId(runId);
-        try {
-          const run = await getEnvironmentRun(token, envId, runId);
-          if (run.status === 'FAILED') {
-            setRunError(run.error_message ?? 'Experiment failed.');
-          } else if (run.status === 'RUNNING') {
-            // Actively running — poll for completion
-            setPollingRunId(runId);
-          }
-        } catch {
-          // Fall back to synthetic data when run fetch fails
-        }
-      }
 
       setEnv(nextEnv);
       setSims(flat);
@@ -769,18 +869,7 @@ export function EnvironmentVisualizationClient({ id }: IEnvironmentVisualization
     if (!activeRunId || !token) return
 
     try {
-      const blob = await apiFetchBlob(
-        `/environments/${envId}/runs/${activeRunId}/export?format=xlsx`,
-        { token },
-      )
-      const blobUrl = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = blobUrl
-      a.setAttribute('download', `run_${activeRunId}_export.xlsx`)
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(blobUrl)
+      await downloadEnvironmentRun(envId, activeRunId, token)
     } catch (error) {
       setRunError(error instanceof Error ? error.message : 'Failed to export run.')
     }

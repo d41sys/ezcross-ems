@@ -326,6 +326,7 @@ export const PREVIEW_ENV_ID = 8
 export const overviewMockApi: MockApi = {
   [`/environments/${ENV_ID}/buildings`]: buildings,
   [`/environments/${ENV_ID}/scenarios`]: scenarios,
+  [`/environments/${ENV_ID}/runs/102`]: environmentRuns[1],
   [`/environments/${ENV_ID}/runs`]: environmentRuns,
   [`/environments/${PREVIEW_ENV_ID}/scenarios`]: [],
   [`/environments/${PREVIEW_ENV_ID}/runs`]: [],

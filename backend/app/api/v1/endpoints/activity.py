@@ -20,6 +20,7 @@ async def list_activity_endpoint(
     category: list[ActivityCategory] | None = Query(default=None),
     environment_id: list[int] | None = Query(default=None),
     q: str | None = Query(default=None, max_length=200),
+    inventory: bool = Query(default=False),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=30, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
@@ -31,6 +32,7 @@ async def list_activity_endpoint(
         categories=category,
         environment_ids=environment_id,
         search=q,
+        inventory=inventory,
         skip=skip,
         limit=limit,
     )

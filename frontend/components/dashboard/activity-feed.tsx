@@ -24,6 +24,7 @@ const CATEGORY_ICON = Object.fromEntries(ACTIVITY_CATEGORIES.map((c) => [c.value
 const REF_PREFIX: Record<ActivityItem['objectType'], string> = {
   environment: 'ENV',
   environment_run: 'SIM',
+  simulation: 'SIM',
   experiment: 'EXP',
   forecast_task: 'FC',
   schedule: 'SCH',
@@ -42,15 +43,18 @@ export function activityHref(item: ActivityItem): string | null {
     case 'environment':
       return `/environments/${item.objectId}`
     case 'environment_run':
-      return item.environmentId ? `/environments/${item.environmentId}/simulations` : null
+      return item.environmentId ? `/environments/${item.environmentId}/visualization?runId=${item.objectId}` : null
+    case 'simulation':
+      return item.environmentId ? `/environments/${item.environmentId}/simulations?simulationId=${item.objectId}` : null
     case 'experiment':
       return runHref(item.objectId, item.category === 'optimisation' ? 'optimisation' : 'forecast', item.forecastTaskId)
+        ?? `/experiments/${item.objectId}/results`
     case 'forecast_task':
       return `/forecasting/${item.objectId}`
     case 'schedule':
       return '/schedules'
     case 'dataset':
-      return RESOURCE_HREF.datasets
+      return `${RESOURCE_HREF.datasets}?datasetId=${item.objectId}`
   }
 }
 
@@ -60,6 +64,7 @@ export function activityVerb(item: ActivityItem): string {
     case 'environment':
       return `${item.action} environment`
     case 'environment_run':
+    case 'simulation':
       return 'ran experiment'
     case 'experiment':
       return item.category === 'optimisation' ? 'ran optimisation' : 'ran forecast'
