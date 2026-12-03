@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button, DatePicker, Popover, PopoverContent, PopoverTrigger, ToggleGroup } from '@/components/ui'
 import { AnimatedNumber } from '@/components/motion'
 import { EChartsBase } from '@/components/charts/echarts-base'
+import { useEnergyTimeSeriesLink, type ChartCursor, type KeyedZoom } from './energy-time-series-link'
 import { readDataZoomWindow } from '@/lib/visualization-utils'
 import { buildVisualizationChartOption } from '@/lib/visualization-chart-options'
 import { useChartTheme } from '@/hooks/use-chart-theme'
@@ -600,7 +601,10 @@ export function EnergyTimeSeriesChart({
   legendRule = true,
 }: EnergyTimeSeriesChartProps) {
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set())
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
+  const link = useEnergyTimeSeriesLink()
+  const linkedTime = link?.[0]
+  const setLinkedTime = link?.[1]
+  const [innerCursor, setInnerCursor] = useState<ChartCursor | null>(null)
   const [chartScale, setChartScale] = useState<ChartScale | null>(null)
   const [axisLabelChars, setAxisLabelChars] = useState<AxisLabelChars | null>(null)
   const chartRef = useRef<ECharts | null>(null)
@@ -613,32 +617,72 @@ export function EnergyTimeSeriesChart({
   const multiDay = dayCount > 1
   const [innerDay, setInnerDay] = useState(0)
   const [innerView, setInnerView] = useState<EnergyTimeSeriesView>('day')
-  const day = Math.min(Math.max(0, dayProp ?? innerDay), Math.max(0, dayCount - 1))
-  const view: EnergyTimeSeriesView = multiDay ? (viewProp ?? innerView) : 'day'
+  const day = Math.min(Math.max(0, dayProp ?? linkedTime?.day ?? innerDay), Math.max(0, dayCount - 1))
+  const view: EnergyTimeSeriesView = multiDay ? (viewProp ?? linkedTime?.view ?? innerView) : 'day'
   const isYear = view === 'year'
   const setDay = (next: number) => {
     const clamped = Math.min(Math.max(0, next), Math.max(0, dayCount - 1))
-    setHoverIndex(null)
-    if (dayProp === undefined) setInnerDay(clamped)
+    if (setLinkedTime) {
+      setLinkedTime((time) => ({ ...time, day: clamped, cursor: null, zoom: null }))
+    } else {
+      setInnerCursor(null)
+      setInnerZoom(null)
+      if (dayProp === undefined) setInnerDay(clamped)
+    }
     onDayChange?.(clamped)
   }
   const setView = (next: EnergyTimeSeriesView) => {
-    setHoverIndex(null)
-    if (viewProp === undefined) setInnerView(next)
+    if (setLinkedTime) {
+      setLinkedTime((time) => ({ ...time, view: next, cursor: null, zoom: null }))
+    } else {
+      setInnerCursor(null)
+      setInnerZoom(null)
+      if (viewProp === undefined) setInnerView(next)
+    }
     onViewChange?.(next)
   }
   const windowFrom = isYear ? 0 : day * perDay
   const windowTo = isYear ? allLabels.length : Math.min(allLabels.length, windowFrom + perDay)
-  const windowKey = `${windowFrom}:${windowTo}`
+  // The group contains charts on one run's sampling grid. Different cadences or
+  // partial windows must not read each other's cursor or percentage zoom.
+  const windowKey = `${perDay}:${windowFrom}:${windowTo}`
   const labels = useMemo(() => allLabels.slice(windowFrom, windowTo), [allLabels, windowFrom, windowTo])
   // Only Year view zooms; a new window always opens fully zoomed out.
   const showRangeControl = isYear
-  const [zoomState, setZoomState] = useState({ key: windowKey, ...FULL_ZOOM })
-  const zoomWindow = zoomState.key === windowKey ? zoomState : FULL_ZOOM
-  const setZoomWindow = (next: { start: number; end: number }) => setZoomState({ key: windowKey, ...next })
-  /** Last hovered sample, kept after the pointer leaves so values roll from it on re-entry instead of from 0. */
-  const [lastHover, setLastHover] = useState<{ key: string; index: number } | null>(null)
-  const lastHoverIndex = lastHover?.key === windowKey ? lastHover.index : null
+  const [innerZoom, setInnerZoom] = useState<KeyedZoom | null>(null)
+  const zoom = linkedTime ? linkedTime.zoom : innerZoom
+  const zoomWindow = zoom?.key === windowKey ? zoom : FULL_ZOOM
+  const cursor = linkedTime ? linkedTime.cursor : innerCursor
+  const lastHoverIndex = cursor?.key === windowKey ? cursor.index : null
+  const hoverIndex = cursor?.active ? lastHoverIndex : null
+
+  function setZoomWindow(next: { start: number; end: number }) {
+    const update = (previous: KeyedZoom | null) =>
+      previous?.key === windowKey && previous.start === next.start && previous.end === next.end
+        ? previous : { key: windowKey, ...next }
+    if (setLinkedTime) {
+      setLinkedTime((time) => {
+        const zoom = update(time.zoom)
+        return zoom === time.zoom ? time : { ...time, zoom }
+      })
+    } else setInnerZoom(update)
+  }
+
+  function moveCursor(index: number | null) {
+    const update = (previous: ChartCursor | null): ChartCursor | null => {
+      if (index == null) {
+        return previous?.key === windowKey && previous.active ? { ...previous, active: false } : previous
+      }
+      if (previous?.key === windowKey && previous.index === index && previous.active) return previous
+      return { key: windowKey, index, active: true }
+    }
+    if (setLinkedTime) {
+      setLinkedTime((time) => {
+        const cursor = update(time.cursor)
+        return cursor === time.cursor ? time : { ...time, cursor }
+      })
+    } else setInnerCursor(update)
+  }
 
   const resolvedSeries = useMemo(
     () => series
@@ -676,7 +720,7 @@ export function EnergyTimeSeriesChart({
     axisColor,
     labels,
     layout: { gridBottom: 48 } as HoverLayout,
-    windowKey,
+    moveCursor,
     /** In Year view a click opens that sample's day. */
     openDayAt: null as ((index: number) => void) | null,
   })
@@ -1020,7 +1064,7 @@ export function EnergyTimeSeriesChart({
       axisColor,
       labels,
       layout: hoverLayout,
-      windowKey,
+      moveCursor,
       openDayAt: isYear ? (index: number) => {
         setDay(Math.floor(index / perDay))
         setView('day')
@@ -1030,7 +1074,7 @@ export function EnergyTimeSeriesChart({
   useEffect(() => {
     if (!chartRef.current) return
     updateHoverGraphic(chartRef.current, hoverIndex, resolvedSeries, hiddenSeries, axisColor, labels, hoverLayout)
-  }, [axisColor, hiddenSeries, hoverIndex, hoverLayout, labels, resolvedSeries])
+  }, [axisColor, chartOption, hiddenSeries, hoverIndex, hoverLayout, labels, resolvedSeries])
   useEffect(() => {
     if (chartOption !== null) return
     hoverResizeObserverRef.current?.disconnect()
@@ -1081,22 +1125,16 @@ export function EnergyTimeSeriesChart({
             height={height}
             onChartReady={(chart) => {
               chartRef.current = chart
-              const applyHover = (index: number | null) => {
-                const state = hoverStateRef.current
-                setHoverIndex(index)
-                if (index != null) setLastHover({ key: state.windowKey, index })
-                updateHoverGraphic(chart, index, state.resolvedSeries, state.hiddenSeries, state.axisColor, state.labels, state.layout)
-              }
               // zrender events fire anywhere on the canvas, unlike series-level events.
               const zr = chart.getZr()
               zr.on('mousemove', (event) => {
                 if (chartRef.current !== chart) return
                 const inGrid = chart.containPixel('grid', [event.offsetX, event.offsetY])
                 const maxIndex = hoverStateRef.current.labels.length - 1
-                applyHover(inGrid ? readPointerIndex(chart, event, maxIndex) : null)
+                hoverStateRef.current.moveCursor(inGrid ? readPointerIndex(chart, event, maxIndex) : null)
               })
               zr.on('globalout', () => {
-                if (chartRef.current === chart) applyHover(null)
+                if (chartRef.current === chart) hoverStateRef.current.moveCursor(null)
               })
               // Year view: clicking a sample drills into that day.
               zr.on('click', (event) => {

@@ -1,6 +1,8 @@
 import React from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { EnergyTimeSeriesLink } from '@/components/charts/energy-time-series-link'
 
 type ZrHandler = (event: { offsetX: number; offsetY: number }) => void
 
@@ -18,15 +20,19 @@ let zrHandlers: Record<string, ZrHandler> = {}
 let pointerInGrid = true
 let latestChart: MockChart | null = null
 let latestOption: unknown = null
+let zoomLastChart: ((event: unknown) => void) | undefined
 vi.mock('@/components/charts/echarts-base', () => ({
   EChartsBase: ({
     option,
     onChartReady,
+    onEvents,
   }: {
     option: { series?: unknown; dataZoom?: unknown; legend?: { show?: boolean; bottom?: number } }
     onChartReady?: (chart: unknown) => void
+    onEvents?: { datazoom?: (event: unknown) => void }
   }) => {
     latestOption = option
+    zoomLastChart = onEvents?.datazoom
     if (!latestChart) {
       latestChart = {
         setOption: vi.fn(),
@@ -391,6 +397,45 @@ describe('EnergyTimeSeriesChart', () => {
       })
       expect(readOption().xAxis.max).toBe(23)
       expect(Math.min(...ys())).toBe(24)
+    })
+
+    it('links date, cursor and zoom without changing charts outside the result', async () => {
+      const solar = [{ ...SERIES[0], values: twoDays }]
+      const chart = (title: string, values = solar) => (
+        <EnergyTimeSeriesChart title={title} labels={hourLabels} series={values} samplesPerDay={24} />
+      )
+      render(
+        <>
+          {chart('Another result')}
+          <EnergyTimeSeriesLink>
+            {chart('Substation')}
+            {chart('Building', [{ ...solar[0], values: twoDays.map((value) => value * 2) }])}
+          </EnergyTimeSeriesLink>
+        </>,
+      )
+      const first = within(screen.getByRole('region', { name: 'Substation' }))
+      const second = within(screen.getByRole('region', { name: 'Building' }))
+      const other = within(screen.getByRole('region', { name: 'Another result' }))
+      const seriesToggle = (scope: typeof first) => scope.getByRole('button', { name: 'Toggle Solar visibility' })
+      const option = (scope: typeof first) => JSON.parse(scope.getByTestId('echarts').getAttribute('data-option') ?? '{}')
+
+      fireEvent.click(first.getByRole('button', { name: 'Next day' }))
+      expect(second.getByText('Jan 02')).toBeVisible()
+      expect(other.getByText('Jan 01')).toBeVisible()
+      await pointerAt(100)
+      expect(seriesToggle(first)).toHaveTextContent('25.0 kW')
+      expect(seriesToggle(second)).toHaveTextContent('50.0 kW')
+      expect(seriesToggle(other)).toHaveTextContent('—')
+      await pointerLeave()
+      expect(seriesToggle(first)).toHaveTextContent('—')
+      expect(seriesToggle(second)).toHaveTextContent('—')
+
+      fireEvent.click(first.getByRole('radio', { name: 'All days' }))
+      expect(second.getByRole('radio', { name: 'All days' })).toHaveAttribute('aria-checked', 'true')
+      await act(async () => zoomLastChart?.({ start: 20, end: 65 }))
+      expect(option(first).dataZoom[0]).toMatchObject({ start: 20, end: 65 })
+      expect(option(second).dataZoom[0]).toMatchObject({ start: 20, end: 65 })
+      expect(option(other).dataZoom).toBeUndefined()
     })
   })
 
