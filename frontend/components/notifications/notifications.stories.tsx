@@ -43,16 +43,30 @@ type Story = StoryObj<typeof NotificationBell>
  * (Today / Yesterday / Earlier), type icon, relative time and unread dots.
  * Hover a row for the per-item "Mark as read" and "Open" actions.
  */
+const overviewTime = new Date(2026, 11, 2, 0, 1).getTime()
+
 export const Overview: Story = {
+  parameters: { mockApi: notificationsApi(notificationsFixture(new Date(overviewTime))) },
+  beforeEach: () => {
+    // Pin the fixture and relative date labels to the first minutes after midnight.
+    const RealDate = globalThis.Date
+    globalThis.Date = new Proxy(RealDate, {
+      construct: (target, args) => Reflect.construct(target, args.length ? args : [overviewTime]),
+      get: (target, key) => key === 'now' ? () => overviewTime : Reflect.get(target, key),
+    })
+    return () => { globalThis.Date = RealDate }
+  },
   render: () => (
     <BellStage caption="Topbar bell with unread counter. The popover groups run updates by day; hover a row for per-item actions." />
   ),
   play: async ({ canvasElement }) => {
     await openCentre(canvasElement, /notifications, 3 unread/i)
-    await screen.findByText(/simulation finished/i)
-    // Fixture ages run from 4 min to 3 days: the newest is Today, the oldest Earlier.
-    await expect(screen.getByRole('region', { name: 'Today' })).toBeInTheDocument()
-    await expect(screen.getByRole('region', { name: 'Earlier' })).toBeInTheDocument()
+    const today = within(await screen.findByRole('region', { name: 'Today' }))
+    const yesterday = within(screen.getByRole('region', { name: 'Yesterday' }))
+    const earlier = within(screen.getByRole('region', { name: 'Earlier' }))
+    await expect(today.getByText(/simulation finished/i)).toBeInTheDocument()
+    await expect(yesterday.getByText(/lotte peeters joined/i)).toBeInTheDocument()
+    await expect(earlier.getByText(/dataset imported/i)).toBeInTheDocument()
   },
 }
 

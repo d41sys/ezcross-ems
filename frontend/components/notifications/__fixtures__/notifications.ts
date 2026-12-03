@@ -1,8 +1,9 @@
 import type { Notification } from '@/lib/api'
 
-const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
-
-export function notificationsFixture(): Notification[] {
+export function notificationsFixture(now = new Date()): Notification[] {
+  const minutesAgo = (minutes: number) => new Date(+now - minutes * 60_000).toISOString()
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12)
   return [
     {
       id: 501,
@@ -13,7 +14,7 @@ export function notificationsFixture(): Notification[] {
       body: '8,760 h dispatch solved in 42 s. Self-consumption 71.4 %, peak grid import 1,120 kW.',
       metadata: { environment_id: 42, href: '/environments/42/simulations' },
       read: false,
-      created_at: minutesAgo(4),
+      created_at: new Date(Math.max(+today, +now - 4 * 60_000)).toISOString(),
     },
     {
       id: 502,
@@ -46,7 +47,7 @@ export function notificationsFixture(): Notification[] {
       body: null,
       metadata: {},
       read: true,
-      created_at: minutesAgo(60 * 26),
+      created_at: yesterday.toISOString(),
     },
     {
       id: 505,

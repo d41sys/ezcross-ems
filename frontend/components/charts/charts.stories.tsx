@@ -158,6 +158,19 @@ function Frame({ label, height, children }: { label: string; height?: number; ch
   )
 }
 
+function DispatchWeek() {
+  return (
+    <EnergyTimeSeriesChart
+      title="Community dispatch"
+      labels={hourLabels(WEEK)}
+      series={DISPATCH_SERIES}
+      samplesPerDay={24}
+      startDate={MIDSUMMER_DATE}
+      height={320}
+    />
+  )
+}
+
 const meta: Meta = {
   title: 'Features/Charts & Visualization',
   parameters: { layout: 'fullscreen' },
@@ -175,6 +188,8 @@ type Story = StoryObj
 
 /** Every chart surface: the one time-series chart, ChartCard states, the canvas base, and the visualization pages. */
 export const Overview: Story = {
+  // The full gallery is for browsing. Interaction stories below mount only the surface under test.
+  tags: ['!test'],
   parameters: { mockApi: overviewMockApi },
   render: () => (
     <div className="flex flex-col gap-10 p-8">
@@ -184,14 +199,7 @@ export const Overview: Story = {
       >
         <div className="grid gap-6 xl:grid-cols-2">
           <Frame label="Dispatch week · net grid and battery">
-            <EnergyTimeSeriesChart
-              title="Community dispatch"
-              labels={hourLabels(WEEK)}
-              series={DISPATCH_SERIES}
-              samplesPerDay={24}
-              startDate={MIDSUMMER_DATE}
-              height={320}
-            />
+            <DispatchWeek />
           </Frame>
           <Frame label="State axis with reference lines">
             <EnergyTimeSeriesChart
@@ -326,50 +334,59 @@ export const Overview: Story = {
       </Section>
     </div>
   ),
-  play: async ({ canvasElement, step }) => {
-    const canvas = within(canvasElement)
+}
 
-    await step('Time-series legend toggles a series and pages days', async () => {
-      const dispatch = within(canvas.getByRole('group', { name: 'Dispatch week · net grid and battery' }))
-      const pvToggle = dispatch.getByRole('button', { name: 'Toggle PV visibility' })
-      await userEvent.click(pvToggle)
-      await expect(pvToggle).toHaveAttribute('aria-pressed', 'false')
-      await userEvent.click(pvToggle)
-      await expect(pvToggle).toHaveAttribute('aria-pressed', 'true')
-      await userEvent.click(dispatch.getByRole('button', { name: 'Next day' }))
-      await expect(dispatch.getByRole('button', { name: 'Previous day' })).toBeEnabled()
-    })
+export const DispatchLegendAndDays: Story = {
+  render: () => <DispatchWeek />,
+  play: async ({ canvasElement }) => {
+    const dispatch = within(canvasElement)
+    const pvToggle = dispatch.getByRole('button', { name: 'Toggle PV visibility' })
+    await userEvent.click(pvToggle)
+    await expect(pvToggle).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(pvToggle)
+    await expect(pvToggle).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(dispatch.getByRole('button', { name: 'Next day' }))
+    await expect(dispatch.getByRole('button', { name: 'Previous day' })).toBeEnabled()
+  },
+}
 
-    await step('Compare runs: pick three runs; the KPI table appears', async () => {
-      const compare = within(canvas.getByRole('group', { name: 'Three runs selected' }))
-      await userEvent.click(await compare.findByTestId('run-toggle-103'))
-      await userEvent.click(compare.getByTestId('run-toggle-102'))
-      await userEvent.click(compare.getByTestId('run-toggle-101'))
-      await expect(await compare.findByTestId('kpi-table')).toBeInTheDocument()
-    })
+export const CompareRuns: Story = {
+  parameters: { mockApi: overviewMockApi },
+  render: () => <EnvironmentCompareClient envId={ENV_ID} />,
+  play: async ({ canvasElement }) => {
+    const compare = within(canvasElement)
+    await userEvent.click(await compare.findByTestId('run-toggle-103'))
+    await userEvent.click(compare.getByTestId('run-toggle-102'))
+    await userEvent.click(compare.getByTestId('run-toggle-101'))
+    await expect(await compare.findByTestId('kpi-table')).toBeInTheDocument()
+  },
+}
 
-    await step('Visualization: hourly runs open on 1 January of the simulated year and page day by day', async () => {
-      const hourly = within(canvas.getByRole('group', { name: 'Two simulations · hourly runs' }))
-      await expect((await hourly.findAllByRole('button', { name: /Choose day, Wed, 01 Jan 2025/ })).length).toBe(2)
-      await expect(hourly.getAllByText(/Hourly dispatch · 2025 · 200 kWh battery/)).toHaveLength(1)
-      await userEvent.click(hourly.getAllByRole('button', { name: 'Next day' })[0])
-      // One shared day: both charts move together.
-      await expect(hourly.getAllByRole('button', { name: /Choose day, Thu, 02 Jan 2025/ })).toHaveLength(2)
-    })
+export const VisualizationDayAndYear: Story = {
+  parameters: { mockApi: overviewMockApi },
+  render: () => <EnvironmentVisualizationClient id={String(ENV_ID)} />,
+  play: async ({ canvasElement }) => {
+    const hourly = within(canvasElement)
+    await expect((await hourly.findAllByRole('button', { name: /Choose day, Wed, 01 Jan 2025/ })).length).toBe(2)
+    await expect(hourly.getAllByText(/Hourly dispatch · 2025 · 200 kWh battery/)).toHaveLength(1)
+    await userEvent.click(hourly.getAllByRole('button', { name: 'Next day' })[0])
+    await expect(hourly.getAllByRole('button', { name: /Choose day, Thu, 02 Jan 2025/ })).toHaveLength(2)
 
-    await step('Visualization: turn comparison off and switch to the year view', async () => {
-      const single = within(canvas.getByRole('group', { name: 'Single simulation · year view' }))
-      await userEvent.click(await single.findByRole('button', { name: 'Compare' }))
-      await expect(single.getByRole('button', { name: 'Compare' })).toHaveAttribute('aria-pressed', 'false')
-      await userEvent.click(single.getByRole('radio', { name: 'Year' }))
-      await expect(single.queryByRole('button', { name: 'Next day' })).not.toBeInTheDocument()
-    })
+    const compare = hourly.getByRole('button', { name: 'Compare' })
+    await userEvent.click(compare)
+    await expect(compare).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(hourly.getByRole('radio', { name: 'Year' }))
+    await expect(hourly.queryByRole('button', { name: 'Next day' })).not.toBeInTheDocument()
+  },
+}
 
-    await step('Visualization: without a run the page shows the monthly preview (no day navigator)', async () => {
-      const preview = within(canvas.getByRole('group', { name: 'Before the first run · monthly preview' }))
-      await expect((await preview.findAllByText('Monthly preview — run Plot for hourly results')).length).toBe(2)
-      await expect(preview.queryByRole('button', { name: 'Next day' })).not.toBeInTheDocument()
-    })
+export const MonthlyPreview: Story = {
+  parameters: { mockApi: overviewMockApi },
+  render: () => <EnvironmentVisualizationClient id={String(PREVIEW_ENV_ID)} />,
+  play: async ({ canvasElement }) => {
+    const preview = within(canvasElement)
+    await expect((await preview.findAllByText('Monthly preview — run Plot for hourly results')).length).toBe(2)
+    await expect(preview.queryByRole('button', { name: 'Next day' })).not.toBeInTheDocument()
   },
 }
 
