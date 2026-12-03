@@ -380,6 +380,42 @@ export const VisualizationDayAndYear: Story = {
   },
 }
 
+const exportSavedRun = fn(() => ({ workbook: true }))
+
+/** A saved link shows and exports its older result even though newer runs exist for the same rows. */
+export const SavedRun: Story = {
+  parameters: {
+    mockApi: {
+      [`/environments/${ENV_ID}/runs/102/export`]: exportSavedRun,
+      ...overviewMockApi,
+    },
+    nextjs: {
+      appDirectory: true,
+      navigation: {
+        pathname: `/environments/${ENV_ID}/visualization`,
+        query: { runId: '102' },
+      },
+    },
+  },
+  beforeEach: () => { exportSavedRun.mockClear() },
+  render: () => <EnvironmentVisualizationClient id={String(ENV_ID)} />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(await canvas.findByRole('heading', { name: 'Run 102 · troef_mpc' })).toBeVisible()
+    const first = await canvas.findByRole('button', { name: 'Run KPIs for PV 120 kWp + BESS 200 kWh' })
+    await userEvent.click(first)
+    const sheet = within(await within(document.body).findByRole('dialog', { name: 'Run KPIs' }))
+    await expect(sheet.getByText('66.8')).toBeVisible()
+    await expect(sheet.queryByText('74.2')).not.toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(await canvas.findByRole('button', { name: 'Download Excel' }))
+    await expect(exportSavedRun).toHaveBeenCalledWith(
+      expect.stringContaining(`/environments/${ENV_ID}/runs/102/export?format=xlsx`),
+      expect.anything(),
+    )
+  },
+}
+
 export const MonthlyPreview: Story = {
   parameters: { mockApi: overviewMockApi },
   render: () => <EnvironmentVisualizationClient id={String(PREVIEW_ENV_ID)} />,
