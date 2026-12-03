@@ -328,7 +328,7 @@ export function demonstrationsMockApi(rows: ExperimentRow[] = experimentRows) {
     '/api/v1/experiments': experimentsApi(rows),
     '/buildings': buildings,
     '/assets?building_id=': (url: string) =>
-      assetsByBuilding[Number(new URL(url).searchParams.get('building_id'))] ?? [],
+      assetsByBuilding[Number(new URL(url, window.location.origin).searchParams.get('building_id'))] ?? [],
     '/api/v1/environments': environments,
     '/api/v1/engines': engines,
   }
