@@ -60,6 +60,7 @@ export async function apiStream(
 ): Promise<AsyncGenerator<SseFrame>> {
   const { token, signal } = options
   const res = await fetch(buildApiUrl(path), {
+    credentials: 'omit',
     signal,
     headers: {
       Accept: 'text/event-stream',

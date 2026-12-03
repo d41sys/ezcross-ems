@@ -25,6 +25,7 @@ export async function apiFetch<T>(
   const { token, workspaceId, ...fetchOptions } = options
   const isFormData = typeof FormData !== 'undefined' && fetchOptions.body instanceof FormData
   const res = await fetch(buildApiUrl(path), {
+    credentials: 'omit',
     ...fetchOptions,
     headers: {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -51,6 +52,7 @@ export async function apiFetchBlob(
 ): Promise<Blob> {
   const { token, workspaceId, ...fetchOptions } = options
   const res = await fetch(buildApiUrl(path), {
+    credentials: 'omit',
     ...fetchOptions,
     headers: {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),

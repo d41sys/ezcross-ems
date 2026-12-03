@@ -3,7 +3,8 @@ const withBundleAnalyzer = withBundleAnalyzerSetup({ enabled: process.env.ANALYZ
 
 /** @type {import('next').NextConfig} */
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+const apiUrl = (process.env.API_URL ?? 'http://localhost:8000')
+  .trim().replace(/\/+$/, '').replace(/(?:\/api\/v1)+$/, '')
 
 // ezc-server WebSocket (agent wire source); only allowed when the drawer is built to use it.
 const ezcWireUrl =
@@ -19,7 +20,7 @@ const cspReportOnly = [
   // unsafe-eval required by Next.js dev mode; tighten in prod via nonce when ready
   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
   // Map view: OpenFreeMap tiles, 3DBAG buildings and submit-only OpenStreetMap address search.
-  `connect-src 'self' ${apiUrl} https://api.open-meteo.com https://tiles.openfreemap.org https://data.3dbag.nl https://nominatim.openstreetmap.org${ezcWireUrl}`,
+  `connect-src 'self' https://api.open-meteo.com https://tiles.openfreemap.org https://data.3dbag.nl https://nominatim.openstreetmap.org${ezcWireUrl}`,
   // MapLibre draws its tiles in a worker it starts from a blob
   "worker-src 'self' blob:",
   // OpenStreetMap tiles for Leaflet
@@ -60,6 +61,10 @@ const nextConfig = {
     ]
   },
 
+  async rewrites() {
+    return [{ source: '/api/v1/:path*', destination: `${apiUrl}/api/v1/:path*` }]
+  },
+
   images: {
     formats: ['image/avif', 'image/webp'],
   },
@@ -86,6 +91,9 @@ const nextConfig = {
   },
 
   experimental: {
+    // FastAPI accepts 50 MiB files, plus the multipart envelope. SSE sends a heartbeat every 30 s.
+    proxyClientMaxBodySize: '51mb',
+    proxyTimeout: 120_000,
     optimizePackageImports: [
       'lucide-react',
       'framer-motion',

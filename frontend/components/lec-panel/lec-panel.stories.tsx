@@ -37,7 +37,7 @@ const mockApi = {
   '/assets/': assetParameters,
   '/buildings/': (url: string) => (url.includes('/profiles') ? buildingProfiles : []),
   [`/environments/${ENV_ID}/buildings`]: buildings,
-  '/assets?building_id=': (url: string) => assetsByBuilding[Number(new URL(url).searchParams.get('building_id'))] ?? [],
+  '/assets?building_id=': (url: string) => assetsByBuilding[Number(new URL(url, window.location.origin).searchParams.get('building_id'))] ?? [],
 }
 
 const meta: Meta<typeof LecDetailDialog> = {

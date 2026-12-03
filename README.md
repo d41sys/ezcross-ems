@@ -42,6 +42,8 @@ pnpm dev
 
 Demo login: `demo@digires.eu` / `demo1234`
 
+The browser uses `/api/v1` on the frontend's origin. If FastAPI is not on port 8000, set `API_URL` in the frontend environment before starting `pnpm dev` or running `pnpm build`. Direct API clients can keep calling FastAPI.
+
 ## Data
 
 No measured datasets are included. Forecasting and MetaLearn runs need your own data: upload a CSV in the app, or copy MetaLearn datasets into `packages/metalearn/data/`. Tests that need those files are skipped when they are absent.

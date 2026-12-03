@@ -45,9 +45,9 @@ describe('TariffChart', () => {
   })
 
   it('shows the failure reason when the tariff lookup fails', async () => {
-    mockFetch(() => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) }))
+    mockFetch(() => Promise.resolve(Response.json({ detail: 'No tariff for this country.' }, { status: 404 })))
     render(<TariffChart country="SE" />)
-    expect(await screen.findByRole('alert')).toHaveTextContent(/HTTP 404/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent('No tariff for this country.')
   })
 
   it('switches from the hourly curve to mean price per time-of-use band', async () => {

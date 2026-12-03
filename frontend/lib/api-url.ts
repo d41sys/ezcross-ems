@@ -17,17 +17,13 @@ function normalizeApiPath(path: string): string {
     : normalizedPath
 }
 
-export function getPublicApiBaseUrl(): string {
-  return process.env.NEXT_PUBLIC_API_URL ?? DEFAULT_API_BASE_URL
-}
-
 export function getServerApiBaseUrl(): string {
-  return process.env.API_URL ?? getPublicApiBaseUrl()
+  return process.env.API_URL ?? DEFAULT_API_BASE_URL
 }
 
 export function buildApiUrl(
   path: string,
-  baseUrl: string = getPublicApiBaseUrl(),
+  baseUrl = '',
 ): string {
   return `${normalizeBaseUrl(baseUrl)}${API_VERSION_PATH}${normalizeApiPath(path)}`
 }
