@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { ArrowLeft, ArrowUpRight, History, Maximize2, MessageSquare, PanelRight, Plus, Sparkles, SquarePen, X } from 'lucide-react'
 import { Button, Collapse, Spinner, Text, SlidingHighlight } from '@/components/ui'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
@@ -87,22 +88,28 @@ function useInputFieldOptions(cards: readonly InputCard[], token: string | null)
   return options
 }
 
+const PANEL_EASE = [0.22, 1, 0.36, 1] as const
+
 /**
  * Docked, non-modal agent panel (OpenAI Codex app desktop / web style).
- * The transcript reads like a work log: user bubbles, prose turns, a plain
- * 'Thought' row, then structured cells for inputs, diffs, plan and run.
+ * Animates smoothly on open, close, and transitions between Side panel and Full view.
  */
 export function AgentDrawer() {
-  const { isOpen } = useAgent()
-  // The panel only mounts while open.
-  return isOpen ? <AgentPanel /> : null
+  const { isOpen, fullView } = useAgent()
+  const reduceMotion = useReducedMotion()
+
+  return (
+    <AnimatePresence initial={false}>
+      {isOpen ? <AgentPanel key="agent-panel" fullView={fullView} reduceMotion={Boolean(reduceMotion)} /> : null}
+    </AnimatePresence>
+  )
 }
 
-function AgentPanel() {
+function AgentPanel({ fullView, reduceMotion }: { fullView: boolean; reduceMotion: boolean }) {
   const {
+    isOpen,
     token,
     close,
-    fullView,
     exitFullView,
     toggleFullView,
     pendingPrompt,
@@ -221,15 +228,32 @@ function AgentPanel() {
   ) : null
 
   return (
-    <div
-      role="dialog"
-      aria-label="AI Agent"
+    <motion.div
+      role={isOpen ? 'dialog' : undefined}
+      aria-label={isOpen ? 'AI Agent' : undefined}
+      aria-hidden={!isOpen || undefined}
+      inert={!isOpen}
       data-full-view={fullView ? 'true' : undefined}
+      initial={
+        reduceMotion
+          ? false
+          : fullView
+            ? { opacity: 0, scale: 0.985, y: 10 }
+            : { opacity: 0, x: 28 }
+      }
+      animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
+      exit={
+        reduceMotion
+          ? { opacity: 0 }
+          : fullView
+            ? { opacity: 0, scale: 0.985, y: 8 }
+            : { opacity: 0, x: 28 }
+      }
+      transition={{ duration: 0.24, ease: PANEL_EASE }}
       className={cn(
         // Below `lg` it lies over the page, parted by a hairline (no shadow anywhere); from `lg` up it is the right pane of
         // the shell, or expands smoothly into full-view chat focus when launched from Home.
-        'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-(--border-default) bg-(--surface-bg) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200',
-        fullView ? 'motion-safe:zoom-in-99' : 'motion-safe:slide-in-from-right-6',
+        'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-(--border-default) bg-(--surface-bg) will-change-[transform,opacity]',
         'lg:static lg:z-auto lg:overflow-hidden lg:rounded-xl lg:border',
         'transition-[max-width,width,flex] duration-250 ease-(--ease-out-soft)',
         AGENT_MOTION,
@@ -452,6 +476,6 @@ function AgentPanel() {
       <div className={cn(fullView && 'mx-auto w-full max-w-3xl')}>
         <AgentComposer />
       </div>
-    </div>
+    </motion.div>
   )
 }

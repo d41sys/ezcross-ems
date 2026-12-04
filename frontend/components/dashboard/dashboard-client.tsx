@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import {
@@ -270,11 +271,20 @@ const BLOCK = 'rounded-xl border border-(--border-default) bg-(--surface-bg) p-2
 const shortDate = (time: number) => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 const runCount = (site: Site) => (site.runs.length === 0 ? 'no runs yet' : `${site.runs.length} run${site.runs.length === 1 ? '' : 's'}`)
 
+const HOME_EASE = [0.22, 1, 0.36, 1] as const
+
 function EnvironmentList({ sites }: { sites: Site[] }) {
   const [all, setAll] = useState(false)
+  const reduceMotion = useReducedMotion()
   const shown = all ? sites : sites.slice(0, LIST_ROWS)
   return (
-    <section aria-labelledby="environments-heading" className={`flex max-h-[40%] min-h-0 shrink-0 flex-col ${BLOCK}`}>
+    <motion.section
+      aria-labelledby="environments-heading"
+      initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.24, delay: reduceMotion ? 0 : 0.04, ease: HOME_EASE }}
+      className={`flex max-h-[40%] min-h-0 shrink-0 flex-col ${BLOCK}`}
+    >
       <div className={RAIL_LABEL}>
         <Text as="h2" id="environments-heading" variant="caption" weight="medium">
           Recent environments
@@ -319,7 +329,7 @@ function EnvironmentList({ sites }: { sites: Site[] }) {
           </Button>
         ) : null}
       </div>
-    </section>
+    </motion.section>
   )
 }
 
@@ -346,11 +356,26 @@ function Configuration({
   onBuilding: (name: string) => void
 }) {
   const fields = run ? runFields(run) : environmentFields(site)
+  const reduceMotion = useReducedMotion()
+  const configKey = run ? `run-${run.id}` : `env-${site.environment.id}`
   return (
-    <section aria-labelledby="configuration-heading" className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${BLOCK}`}>
+    <motion.section
+      aria-labelledby="configuration-heading"
+      initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.26, delay: reduceMotion ? 0 : 0.08, ease: HOME_EASE }}
+      className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${BLOCK}`}
+    >
       <Text as="h2" id="configuration-heading" variant="caption" weight="medium" className={RAIL_LABEL}>
         Configuration
       </Text>
+      <motion.div
+        key={configKey}
+        initial={reduceMotion ? false : { opacity: 0.35, y: 3 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.18, ease: HOME_EASE }}
+        className="flex flex-col"
+      >
       {run ? (
         <div className={`${FIELDS} items-center gap-y-1 px-2`}>
           <Text size="sm" tone="muted" id="home-run-label">
@@ -407,7 +432,8 @@ function Configuration({
           </Text>,
         ])}
       </dl>
-    </section>
+      </motion.div>
+    </motion.section>
   )
 }
 
@@ -618,10 +644,18 @@ function Result({
   results: ExperimentResults | null | undefined
   building: string
 }) {
+  const reduceMotion = useReducedMotion()
+  const headerKey = run ? `run-${run.id}-${building}` : `env-${site.environment.id}`
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-start justify-between gap-4 border-b border-(--border-subtle) px-4 py-3">
-        <div className="flex min-w-0 flex-col gap-1">
+        <motion.div
+          key={headerKey}
+          initial={reduceMotion ? false : { opacity: 0.4, x: -4 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.18, ease: HOME_EASE }}
+          className="flex min-w-0 flex-col gap-1"
+        >
           <div className="flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1">
             <Text as="h2" variant="heading">
               {run ? run.name : site.environment.name}
@@ -635,7 +669,7 @@ function Result({
               {' The chart shows one day at a time; the figures below are for the whole run.'}
             </Text>
           ) : null}
-        </div>
+        </motion.div>
         <div className="flex shrink-0 items-center gap-2">
           {run ? (
             <Button asChild variant="default" size="sm" className="h-7 px-3">
@@ -710,8 +744,9 @@ function Result({
   )
 }
 
-/** The figures close the result: four flat recessed hairline tiles under the chart. */
-function Figures({ results }: { results: ExperimentResults | null | undefined }) {
+/** The figures close the result: four flat recessed hairline tiles under the chart with subtle stagger. */
+function Figures({ results, runId }: { results: ExperimentResults | null | undefined; runId?: number }) {
+  const reduceMotion = useReducedMotion()
   const items = KPIS.flatMap(({ key, format, ...item }) => {
     const value = results?.metrics?.[key]
     return typeof value === 'number' && Number.isFinite(value) ? [{ ...item, value: format(value) }] : []
@@ -719,10 +754,16 @@ function Figures({ results }: { results: ExperimentResults | null | undefined })
   if (items.length === 0) return null
   return (
     <div className={`grid shrink-0 grid-cols-2 gap-2.5 border-t border-(--border-subtle) p-3.5 ${items.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
-      {items.map((item) => (
-        <div key={item.label} className="rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5">
+      {items.map((item, idx) => (
+        <motion.div
+          key={`${runId ?? 'none'}-${item.label}`}
+          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: reduceMotion ? 0 : idx * 0.035, ease: HOME_EASE }}
+          className="rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5"
+        >
           <CardStat label={item.label} sublabel={item.sub} value={item.value} />
-        </div>
+        </motion.div>
       ))}
     </div>
   )
@@ -734,6 +775,7 @@ function Figures({ results }: { results: ExperimentResults | null | undefined })
 export function DashboardClient() {
   const { data: session, status } = useSession()
   const router = useRouter()
+  const reduceMotion = useReducedMotion()
   const token = session?.user?.accessToken
   const { sites, failed, reload } = useSites(token)
   const [inventoryOpen, setInventoryOpen] = useState(false)
@@ -766,7 +808,12 @@ export function DashboardClient() {
           composerActive ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}
       />
-      <div className={`${HOME_LAYOUT.top} relative flex-col items-stretch gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,42rem)_minmax(0,1fr)] lg:items-start`}>
+      <motion.div
+        initial={reduceMotion ? false : { opacity: 0, y: -6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: HOME_EASE }}
+        className={`${HOME_LAYOUT.top} relative flex-col items-stretch gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,42rem)_minmax(0,1fr)] lg:items-start`}
+      >
         <div className="hidden lg:block" aria-hidden="true" />
         <div className="flex min-w-0 justify-center">
           <HomeComposer
@@ -789,69 +836,103 @@ export function DashboardClient() {
             Workspace inventory
           </Button>
         </div>
-      </div>
-      {inventoryOpen && token ? (
-        <WorkspaceInventory token={token} />
-      ) : failed ? (
-        <div className="flex flex-1 items-center justify-center p-8">
-          <Alert
-            className="w-full max-w-2xl"
-            variant="danger"
-            title="Home did not load"
-            description="The environments and their runs could not be read from the server."
-            action={
-              <Button variant="outline" size="sm" onClick={reload}>
-                Retry
-              </Button>
-            }
-          />
-        </div>
-      ) : !site ? (
-        <div className="flex flex-1 items-center justify-center p-8">
-          <EmptyState
-            title="No environments yet"
-            description="Create an environment and run an optimisation on it. Its dispatch chart and figures then appear here."
-            action={
-              <Button asChild variant="outline" size="sm">
-                <Link href="/environments" animation="none" variant="subtle" className="text-(--text-default)">
-                  <Plus aria-hidden="true" />
-                  New environment
-                </Link>
-              </Button>
-            }
-          />
-        </div>
-      ) : (
-        <Tabs
-          orientation="vertical"
-          value={String(site.environment.id)}
-          onValueChange={(id) => {
-            setPickedSite(id)
-            setPickedRun(null)
-            setPickedBuilding(null)
-          }}
-          className={HOME_LAYOUT.frame}
-        >
-          <div className={HOME_LAYOUT.rail}>
-            <EnvironmentList sites={sites!} />
-            <Configuration
-              site={site}
-              run={run}
-              buildings={buildings}
-              building={building}
-              onRun={(id) => {
-                setPickedRun(id)
+      </motion.div>
+      <AnimatePresence mode="wait" initial={false}>
+        {inventoryOpen && token ? (
+          <motion.div
+            key="workspace-inventory"
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: HOME_EASE }}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <WorkspaceInventory token={token} />
+          </motion.div>
+        ) : failed ? (
+          <motion.div
+            key="home-failed"
+            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: HOME_EASE }}
+            className="flex flex-1 items-center justify-center p-8"
+          >
+            <Alert
+              className="w-full max-w-2xl"
+              variant="danger"
+              title="Home did not load"
+              description="The environments and their runs could not be read from the server."
+              action={
+                <Button variant="outline" size="sm" onClick={reload}>
+                  Retry
+                </Button>
+              }
+            />
+          </motion.div>
+        ) : !site ? (
+          <motion.div
+            key="home-empty"
+            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: HOME_EASE }}
+            className="flex flex-1 items-center justify-center p-8"
+          >
+            <EmptyState
+              title="No environments yet"
+              description="Create an environment and run an optimisation on it. Its dispatch chart and figures then appear here."
+              action={
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/environments" animation="none" variant="subtle" className="text-(--text-default)">
+                    <Plus aria-hidden="true" />
+                    New environment
+                  </Link>
+                </Button>
+              }
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="home-workspace"
+            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: HOME_EASE }}
+            className="flex min-h-0 flex-1 flex-col"
+          >
+            <Tabs
+              orientation="vertical"
+              value={String(site.environment.id)}
+              onValueChange={(id) => {
+                setPickedSite(id)
+                setPickedRun(null)
                 setPickedBuilding(null)
               }}
-              onBuilding={setPickedBuilding}
-            />
-          </div>
-          <TabsContent value={String(site.environment.id)} className={`mt-0 ${HOME_LAYOUT.main}`}>
-            <Result site={site} run={run} results={results} building={building} />
-            <Figures results={results} />
-          </TabsContent>
-        </Tabs>
-      )}
+              className={HOME_LAYOUT.frame}
+            >
+              <div className={HOME_LAYOUT.rail}>
+                <EnvironmentList sites={sites!} />
+                <Configuration
+                  site={site}
+                  run={run}
+                  buildings={buildings}
+                  building={building}
+                  onRun={(id) => {
+                    setPickedRun(id)
+                    setPickedBuilding(null)
+                  }}
+                  onBuilding={setPickedBuilding}
+                />
+              </div>
+              <TabsContent value={String(site.environment.id)} className={`mt-0 ${HOME_LAYOUT.main}`}>
+                <Result site={site} run={run} results={results} building={building} />
+                <Figures results={results} runId={run?.id} />
+              </TabsContent>
+            </Tabs>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

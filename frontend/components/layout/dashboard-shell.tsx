@@ -63,8 +63,8 @@ function WorkspaceFrames({
         aria-hidden={hideWorkspace || undefined}
         inert={hideWorkspace}
         className={cn(
-          'relative isolate min-w-0 overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-canvas) transition-[flex,width,opacity,--side-w] duration-250 ease-(--ease-out-soft) motion-reduce:transition-none',
-          hideWorkspace ? 'pointer-events-none w-0 flex-none border-0 opacity-0' : 'flex-1 opacity-100',
+          'relative isolate min-w-0 origin-left overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-canvas) transition-[flex,width,opacity,transform,--side-w] duration-250 ease-(--ease-out-soft) will-change-[opacity,transform] motion-reduce:transition-none',
+          hideWorkspace ? 'pointer-events-none w-0 flex-none scale-[0.985] border-0 opacity-0' : 'flex-1 scale-100 opacity-100',
           inEnvironment ? '[--side-w:4rem]' : '[--side-w:0px]',
           inEnvironment && !navCollapsed && 'lg:[--side-w:15.5rem]',
         )}
