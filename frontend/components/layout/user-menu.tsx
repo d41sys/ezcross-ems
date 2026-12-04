@@ -54,7 +54,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
           variant="ghost"
           size="bare"
           className={cn(
-            'size-7 shrink-0 rounded-full border border-transparent transition-colors duration-150 hover:border-(--text-muted) hover:bg-transparent active:scale-100 data-[state=open]:border-(--text-muted) data-[state=open]:bg-transparent',
+            'size-7 shrink-0 rounded-full border border-(--border-default) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-strong) hover:bg-(--surface-bg) active:scale-100 data-[state=open]:border-(--accent-background-strong)',
             className,
           )}
           aria-label="User menu"
@@ -63,7 +63,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
           <Avatar name={name} size="xs" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" sideOffset={8} className="min-w-64 p-1.5">
+      <DropdownMenuContent align="end" sideOffset={8} className="min-w-64 p-1.5 shadow-none">
         <div className="flex items-center gap-3 px-2 pt-1.5 pb-2.5">
           <Avatar name={name} size="md" />
           <div className="flex min-w-0 flex-col">

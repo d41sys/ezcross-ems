@@ -135,7 +135,10 @@ export function TabLauncher() {
           pinned.current = true
           show()
         }}
-        className={cn('size-7 rounded-md text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3.5', open && 'bg-(--surface-hover) text-(--text-default)')}
+        className={cn(
+          'size-7 rounded-sm border border-transparent text-(--text-soft) transition-colors duration-150 hover:border-(--border-default) hover:bg-(--surface-bg) hover:text-(--text-default) [&_svg]:size-3.5',
+          open && 'border-(--border-default) bg-(--surface-bg) text-(--text-default)',
+        )}
       >
         <Plus aria-hidden="true" />
       </Button>
@@ -143,7 +146,7 @@ export function TabLauncher() {
       {open && (
         // The padding bridges the gap to the button, so the pointer can cross it without closing the launcher.
         <div className="absolute top-full z-50 pt-1" style={{ left: offset }}>
-          <div id={listId} role="group" aria-label="Open in a tab" className="flex w-60 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-md border border-(--border-default) bg-(--surface-overlay) p-1">
+          <div id={listId} role="group" aria-label="Open in a tab" className="flex w-60 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-lg border border-(--border-default) bg-(--surface-bg) p-1 shadow-none">
             <Link
               href="/environments"
               animation="none"

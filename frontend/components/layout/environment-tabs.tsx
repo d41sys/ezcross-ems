@@ -12,10 +12,10 @@ import { resourceEntry } from './resource-tabs'
 import { TabLauncher } from './tab-launcher'
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)'
-/** A tab of the header: 28 px tall; the one in view is a filled chip with no border. */
-const TAB = 'flex h-7 shrink-0 items-center rounded-md text-sm transition-colors duration-150'
-const TAB_CURRENT = 'bg-(--surface-200) font-medium text-(--text-default)'
-const TAB_IDLE = 'text-(--text-soft) hover:bg-(--surface-hover) hover:text-(--text-default)'
+/** A tab of the header: 28 px tall; the active tab lifts cleanly onto --surface-bg with a 1 px hairline. */
+const TAB = 'flex h-7 shrink-0 items-center rounded-sm border text-xs transition-colors duration-150'
+const TAB_CURRENT = 'border-(--border-default) bg-(--surface-bg) font-medium text-(--text-default)'
+const TAB_IDLE = 'border-transparent text-(--text-soft) hover:bg-(--surface-hover) hover:text-(--text-default)'
 
 /** The open tabs of the signed-in account, and the tab that holds this page: an environment, a resource, or Home (both null). */
 export function useTabInView(pathname: string) {
@@ -142,9 +142,10 @@ export function EnvironmentTabs() {
         aria-current={onHome ? 'page' : undefined}
         aria-label="Home"
         title="Home"
-        className={cn(TAB, FOCUS, 'w-7 justify-center [&_svg]:size-3.5', onHome ? TAB_CURRENT : TAB_IDLE)}
+        className={cn(TAB, FOCUS, 'gap-1.5 px-2.5 [&_svg]:size-3.5', onHome ? TAB_CURRENT : TAB_IDLE)}
       >
-        <Home aria-hidden="true" />
+        <Home aria-hidden="true" className={cn(onHome && 'text-(--accent-text)')} />
+        <span>Home</span>
       </Link>
       {hasTabs && <span aria-hidden="true" className="h-4 shrink-0 border-l border-(--border-default)" />}
 

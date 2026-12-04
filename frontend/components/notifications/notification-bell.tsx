@@ -283,10 +283,10 @@ export function NotificationBell() {
         <Button
           variant="ghost"
           size="icon-sm"
-          className="relative rounded-md text-(--text-soft) hover:text-(--text-default) active:scale-100"
+          className="relative size-7 rounded-sm border border-transparent text-(--text-soft) hover:border-(--border-default) hover:bg-(--surface-bg) hover:text-(--text-default) active:scale-100"
           aria-label={triggerLabel}
         >
-          <Bell size={16} aria-hidden="true" />
+          <Bell size={14} aria-hidden="true" />
           {unreadCount > 0 && (
             <Badge
               variant="danger"
@@ -303,7 +303,7 @@ export function NotificationBell() {
       <PopoverContent
         align="end"
         aria-label="Notifications"
-        className="flex w-[min(26rem,calc(100dvw-1rem))] flex-col rounded-lg p-0"
+        className="flex w-[min(26rem,calc(100dvw-1rem))] flex-col rounded-lg p-0 shadow-none"
       >
         <div className="flex items-center justify-between gap-3 px-4 pt-3.5 pb-3">
           <div className="flex min-w-0 items-center gap-2">

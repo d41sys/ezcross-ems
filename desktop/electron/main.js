@@ -219,8 +219,8 @@ else {
         sandbox: true,
         webSecurity: true,
       },
-      // Window buttons sit inside the 36px app header, centred on its height.
-      ...(MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 11 } } : {}),
+      // Window buttons sit inside the 40px app header, centred on its height.
+      ...(MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } } : {}),
     })
     win.once('ready-to-show', () => win.show())
     // Block unexpected top-level navigations away from the local app origin.
