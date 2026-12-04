@@ -7,8 +7,8 @@ import { PageHeader, Skeleton, Text } from '@/components/ui'
  * ending on one line.
  */
 export const HOME_LAYOUT = {
-  // Delicate dotted neutral canvas holding flat hairline cards; from 1024px exactly as tall as the pane.
-  page: 'look-grid flex min-h-full flex-col lg:h-full lg:min-h-[40rem]',
+  // Delicate dotted neutral canvas holding flat hairline cards; relative so the focused AI composer can blur the workspace behind it.
+  page: 'relative look-grid flex min-h-full flex-col lg:h-full lg:min-h-[40rem]',
   top: 'flex shrink-0 justify-center px-3 pt-3 pb-1.5',
   // The rail keeps 264px at every width: at 240px a building name and the finish date did not fit.
   frame: 'grid min-h-0 flex-1 lg:grid-cols-[264px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]',

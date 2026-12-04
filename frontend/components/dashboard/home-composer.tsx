@@ -1,0 +1,1017 @@
+'use client'
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  ArrowUp,
+  Brain,
+  Building2,
+  Check,
+  ChevronDown,
+  FileText,
+  Gauge,
+  Globe,
+  Lightbulb,
+  MessageSquarePlus,
+  Mic,
+  MicOff,
+  Network,
+  Paperclip,
+  Plus,
+  Sparkles,
+  UsersRound,
+  X,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react'
+
+import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
+import { useAgent } from '@/components/agent/agent-provider'
+import {
+  Badge,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Spinner,
+  Switch,
+  Text,
+  Textarea,
+} from '@/components/ui'
+import type { Experiment } from '@/lib/api'
+import { shouldSubmitOnEnter } from '@/lib/agent/composer'
+
+export type ComposerMode = 'viewing' | 'ask' | 'create'
+export type ThinkingMode = 'off' | 'standard' | 'deep'
+
+interface AgentModelOption {
+  id: string
+  label: string
+  shortLabel: string
+  note: string
+  contextWindow: number
+}
+
+const AGENT_MODELS: readonly AgentModelOption[] = [
+  { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', shortLabel: 'Sonnet 4.5', note: 'Fast · Balanced', contextWindow: 200_000 },
+  { id: 'claude-opus-4-5', label: 'Claude Opus 4.5', shortLabel: 'Opus 4.5', note: 'Deep engineering', contextWindow: 200_000 },
+  { id: 'gpt-5', label: 'GPT-5', shortLabel: 'GPT-5', note: 'Multi-step planning', contextWindow: 256_000 },
+  { id: 'local-ollama', label: 'Local Ollama', shortLabel: 'Ollama', note: 'Private lab model', contextWindow: 64_000 },
+]
+
+const THINKING_MODES: readonly { id: ThinkingMode; label: string; hint: string }[] = [
+  { id: 'off', label: 'Off', hint: 'Fastest direct answer' },
+  { id: 'standard', label: 'Standard', hint: 'Balanced reasoning' },
+  { id: 'deep', label: 'Deep', hint: 'Extended multi-step analysis' },
+]
+
+interface PromptCard {
+  id: string
+  title: string
+  subtitle: string
+  tags?: string
+  icon: LucideIcon
+  prompt: string
+}
+
+const CREATE_ENV_PRESETS: readonly PromptCard[] = [
+  {
+    id: 'lec',
+    title: 'Residential energy community',
+    subtitle: '4 homes, rooftop PV, EV & 100 kWh BESS',
+    tags: 'LEC · PV · BESS · EV',
+    icon: UsersRound,
+    prompt: 'Create a new LEC environment in Eindhoven with 4 residential buildings, rooftop PV, EV chargers, and a shared 100 kWh battery',
+  },
+  {
+    id: 'office',
+    title: 'Commercial office building',
+    subtitle: '50 kWp solar PV, 120 kWh BESS & heat pump',
+    tags: 'Building · PV · HP',
+    icon: Building2,
+    prompt: 'Create a new building environment in NL for an office with 50 kWp solar PV, a 120 kWh battery, and a heat pump',
+  },
+  {
+    id: 'microgrid',
+    title: 'Industrial microgrid',
+    subtitle: '200 kWp PV & 500 kWh peak-shaving battery',
+    tags: 'Grid · Peak shaving',
+    icon: Network,
+    prompt: 'Create a new grid network environment in NL with industrial load, 200 kWp PV, and a 500 kWh peak-shaving battery',
+  },
+  {
+    id: 'custom',
+    title: 'Custom environment from prompt',
+    subtitle: 'Describe your own country, assets & tariffs',
+    tags: 'Custom prompt',
+    icon: Plus,
+    prompt: 'Create a new environment named ',
+  },
+]
+
+interface SpeechRecognitionLike {
+  lang: string
+  interimResults: boolean
+  continuous: boolean
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
+function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
+  if (typeof window === 'undefined') return null
+  const w = window as unknown as {
+    SpeechRecognition?: new () => SpeechRecognitionLike
+    webkitSpeechRecognition?: new () => SpeechRecognitionLike
+  }
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export interface HomeComposerProps {
+  run: Experiment | undefined
+  siteName?: string
+  context: string | null
+  active: boolean
+  onActiveChange: (active: boolean) => void
+}
+
+type LaunchPhase = null | 'creating' | 'running' | 'queued'
+
+/**
+ * Home AI prompt composer:
+ * - Selecting/focusing elevates the composer over a smooth frosted backdrop blur on Home.
+ * - The bottom-left scope selector turns "Viewing <Site> · EXP-N · <Building>" into a clean dropdown
+ *   to switch between active run context, general Ask anything, or Create new environment prompting.
+ * - Compact right-side controls provide Model + Thinking mode, Context aware, Usage check, Attach, Mic,
+ *   Examples, New chat, and Send — with an inline conversation-launch animation on submit.
+ */
+export function HomeComposer({ run, siteName, context, active, onActiveChange }: HomeComposerProps) {
+  const { draft, setDraft, open, isOpen, send, pending, enqueue, newConversation } = useAgent()
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const launchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // WebKit fires the confirming Enter keydown after `compositionend`; the reset waits a tick.
+  const composingRef = useRef(false)
+
+  const [mode, setMode] = useState<ComposerMode>('viewing')
+  const [contextAware, setContextAware] = useState(true)
+  const [modelId, setModelId] = useState<string>(AGENT_MODELS[0].id)
+  const [thinking, setThinking] = useState<ThinkingMode>('standard')
+  const [attachments, setAttachments] = useState<File[]>([])
+  const [listening, setListening] = useState(false)
+  const [voiceNote, setVoiceNote] = useState<string | null>(null)
+  const [newChat, setNewChat] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [launchPhase, setLaunchPhase] = useState<LaunchPhase>(null)
+  const [sentCount, setSentCount] = useState(0)
+
+  const empty = !draft.trim() && attachments.length === 0
+  const selectedModel = AGENT_MODELS.find((m) => m.id === modelId) ?? AGENT_MODELS[0]
+  const effectiveMode: ComposerMode = mode === 'viewing' && !context ? 'viewing' : mode
+
+  // Run-specific example prompts (kept compatible with existing test & agent contracts).
+  const prompts = useMemo(
+    () =>
+      run
+        ? [
+            `Explain the dispatch of EXP-${run.id}`,
+            `What drove the result of EXP-${run.id}?`,
+            `Compare EXP-${run.id} with my other runs`,
+            `Find peak shaving and battery savings opportunities in EXP-${run.id}`,
+          ]
+        : AGENT_PROMPT_SUGGESTIONS,
+    [run],
+  )
+
+  const analyzeCards = useMemo<readonly PromptCard[]>(() => {
+    if (!run) {
+      return AGENT_PROMPT_SUGGESTIONS.map((text, idx) => ({
+        id: `general-${idx}`,
+        title: text,
+        subtitle: 'General EMS research & dispatch guidance',
+        icon: Zap,
+        prompt: text,
+      }))
+    }
+    return [
+      {
+        id: 'explain',
+        title: 'Explain dispatch',
+        subtitle: `Walk through EXP-${run.id} battery & grid schedule`,
+        icon: Zap,
+        prompt: `Explain the dispatch of EXP-${run.id}`,
+      },
+      {
+        id: 'drivers',
+        title: 'Cost & margin drivers',
+        subtitle: `What drove the result of EXP-${run.id}?`,
+        icon: Sparkles,
+        prompt: `What drove the result of EXP-${run.id}?`,
+      },
+      {
+        id: 'compare',
+        title: 'Compare runs',
+        subtitle: `Benchmark EXP-${run.id} against your other runs`,
+        icon: Globe,
+        prompt: `Compare EXP-${run.id} with my other runs`,
+      },
+      {
+        id: 'peaks',
+        title: 'Peak & battery savings',
+        subtitle: siteName ? `Find further savings for ${siteName}` : `Find peak shaving opportunities in EXP-${run.id}`,
+        icon: Brain,
+        prompt: `Find peak shaving and battery savings opportunities in EXP-${run.id}`,
+      },
+    ]
+  }, [run, siteName])
+
+  // Dismiss when clicking outside the composer (ignoring Radix portaled menus/popovers).
+  useEffect(() => {
+    if (!active) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target) return
+      if (wrapperRef.current?.contains(target)) return
+      if (target.closest('[data-radix-popper-content-wrapper], [role="menu"], [role="dialog"]')) return
+      onActiveChange(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [active, onActiveChange])
+
+  // Cleanup timers and active speech recognition on unmount.
+  useEffect(() => {
+    return () => {
+      if (launchTimerRef.current) clearTimeout(launchTimerRef.current)
+      recognitionRef.current?.stop()
+    }
+  }, [])
+
+  // Grow with the text; the CSS max-height stops it and the field scrolls from there.
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [draft])
+
+  const pickPrompt = (text: string) => {
+    setFailed(false)
+    setVoiceNote(null)
+    setDraft(text)
+    onActiveChange(false)
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(text.length, text.length)
+    })
+  }
+
+  const selectMode = (next: ComposerMode) => {
+    setMode(next)
+    if (next === 'viewing') setContextAware(true)
+    if (next === 'ask') setContextAware(false)
+    if (next === 'create') {
+      setContextAware(true)
+      onActiveChange(true)
+      requestAnimationFrame(() => inputRef.current?.focus())
+    }
+  }
+
+  const toggleContextAware = (checked: boolean) => {
+    setContextAware(checked)
+    if (!checked && mode === 'viewing') setMode('ask')
+    if (checked && mode === 'ask' && context) setMode('viewing')
+  }
+
+  const toggleMic = () => {
+    setVoiceNote(null)
+    if (listening) {
+      recognitionRef.current?.stop()
+      setListening(false)
+      return
+    }
+    const Ctor = getSpeechRecognitionCtor()
+    if (!Ctor) {
+      setVoiceNote('Voice input is unavailable in this browser runtime.')
+      return
+    }
+    try {
+      const recognition = new Ctor()
+      recognition.lang = 'en-US'
+      recognition.interimResults = false
+      recognition.continuous = false
+      recognition.onresult = (event) => {
+        const parts: string[] = []
+        for (let i = 0; i < event.results.length; i++) {
+          const transcript = event.results[i]?.[0]?.transcript?.trim()
+          if (transcript) parts.push(transcript)
+        }
+        if (parts.length > 0) {
+          const joined = parts.join(' ')
+          setDraft(draft ? `${draft.trimEnd()} ${joined}` : joined)
+          inputRef.current?.focus()
+        }
+      }
+      recognition.onerror = () => {
+        setListening(false)
+        setVoiceNote('Could not capture audio. Check microphone permission.')
+      }
+      recognition.onend = () => setListening(false)
+      recognitionRef.current = recognition
+      setListening(true)
+      recognition.start()
+    } catch {
+      setListening(false)
+      setVoiceNote('Voice input could not start.')
+    }
+  }
+
+  const handleFilesSelected = (files: FileList | null) => {
+    if (!files || files.length === 0) return
+    const next = Array.from(files)
+    setAttachments((prev) => {
+      const seen = new Set(prev.map((f) => `${f.name}:${f.size}`))
+      return [...prev, ...next.filter((f) => !seen.has(`${f.name}:${f.size}`))]
+    })
+  }
+
+  // Same rule as the agent pane's composer: a message typed while one is in flight is queued, and a failed send gives the text back.
+  const submit = async () => {
+    if (empty) return
+    const rawText = draft
+    const attachedNames = attachments.map((f) => f.name)
+    const payload =
+      attachedNames.length > 0
+        ? `${rawText.trim()}${rawText.trim() ? '\n\n' : ''}[Attached files: ${attachedNames.join(', ')}]`
+        : rawText
+
+    setFailed(false)
+    setVoiceNote(null)
+    onActiveChange(false)
+    if (launchTimerRef.current) clearTimeout(launchTimerRef.current)
+    setLaunchPhase(pending ? 'queued' : newChat ? 'creating' : 'running')
+
+    try {
+      // A new chat cannot start under a running turn; the text then joins the current chat's queue.
+      if (newChat && !pending) await newConversation()
+      setNewChat(false)
+      open()
+      setDraft('')
+      setAttachments([])
+      if (pending) {
+        enqueue(payload)
+        setSentCount((c) => c + 1)
+        launchTimerRef.current = setTimeout(() => setLaunchPhase(null), 900)
+        return
+      }
+      if (await send(payload)) {
+        setSentCount((c) => c + 1)
+        launchTimerRef.current = setTimeout(() => setLaunchPhase(null), 900)
+        return
+      }
+    } catch {
+      // Falls through: the text goes back and the row says it was not sent.
+    }
+    setLaunchPhase(null)
+    setDraft(rawText)
+    setFailed(true)
+  }
+
+  // Lightweight live token & context window estimate for the Usage check popover.
+  const draftTokens = Math.max(0, Math.ceil((draft.trim().length + attachments.reduce((s, f) => s + f.name.length * 4, 0)) / 4))
+  const contextOverhead = contextAware && context ? 1_450 : 320
+  const thinkingOverhead = thinking === 'deep' ? 4_000 : thinking === 'standard' ? 1_200 : 0
+  const estimatedTotalTokens = draftTokens + contextOverhead + thinkingOverhead + sentCount * 850
+  const usagePct = Math.min(100, Math.max(1, Math.round((estimatedTotalTokens / selectedModel.contextWindow) * 100)))
+
+  const placeholder =
+    effectiveMode === 'create'
+      ? 'Describe the new environment to create (location, buildings, PV, BESS)…'
+      : effectiveMode === 'ask'
+        ? 'Ask anything about energy dispatch, forecasting, or flexibility…'
+        : run
+          ? `Ask the agent about EXP-${run.id}`
+          : 'Ask the agent'
+
+  return (
+    <div ref={wrapperRef} className="relative z-30 w-full max-w-2xl">
+      <form
+        ref={formRef}
+        className={`relative flex w-full flex-col overflow-hidden rounded-xl border bg-(--surface-bg) p-2 shadow-none transition-colors duration-150 ${
+          active || launchPhase ? 'border-(--accent-background-strong)' : 'border-(--border-default)'
+        }`}
+        onSubmit={(event) => {
+          event.preventDefault()
+          void submit()
+        }}
+      >
+        {/* Inline GPU launch sweep bar along the top edge when creating & starting a conversation. */}
+        {launchPhase ? (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-(--interactive-selected-bg)">
+            <div className="animate-composer-sweep h-full w-2/5 rounded-full bg-(--interactive-primary-bg)" />
+          </div>
+        ) : null}
+
+        {/* Attached files chips */}
+        {attachments.length > 0 ? (
+          <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
+            {attachments.map((file) => (
+              <span
+                key={`${file.name}:${file.size}`}
+                className="inline-flex items-center gap-1.5 rounded-md border border-(--border-default) bg-(--surface-subtle) px-2 py-0.5 text-xs text-(--text-default)"
+              >
+                <FileText className="size-3 text-(--accent-text)" aria-hidden="true" />
+                <span className="max-w-36 truncate font-medium">{file.name}</span>
+                <span className="text-[11px] tabular-nums text-(--text-muted)">{formatBytes(file.size)}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove attachment ${file.name}`}
+                  onClick={() => setAttachments((prev) => prev.filter((f) => !(f.name === file.name && f.size === file.size)))}
+                  className="ml-0.5 rounded-xs text-(--text-muted) transition-colors hover:text-(--text-default)"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="flex items-start gap-2 px-1">
+          <Sparkles aria-hidden="true" className="mt-2 size-3.5 shrink-0 text-(--accent-text)" />
+          <Textarea
+            ref={inputRef}
+            rows={1}
+            aria-label="Ask the AI agent"
+            placeholder={placeholder}
+            value={draft}
+            onFocus={() => onActiveChange(true)}
+            onClick={() => onActiveChange(true)}
+            onChange={(event) => {
+              setFailed(false)
+              setVoiceNote(null)
+              setDraft(event.target.value)
+            }}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={() => {
+              setTimeout(() => {
+                composingRef.current = false
+              }, 0)
+            }}
+            onKeyDown={(event) => {
+              const { key, shiftKey, nativeEvent } = event
+              if (shouldSubmitOnEnter({ key, shiftKey, isComposing: nativeEvent.isComposing, keyCode: nativeEvent.keyCode }, composingRef.current)) {
+                event.preventDefault()
+                formRef.current?.requestSubmit()
+              } else if (key === 'Escape') {
+                if (active) onActiveChange(false)
+                else if (draft.length === 0) event.currentTarget.blur()
+              }
+            }}
+            className="max-h-36 min-h-0 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-0.5 py-1 leading-6 shadow-none focus-visible:border-0 focus-visible:ring-0"
+          />
+        </div>
+
+        {/* Inline conversation creation & launch transition status right inside the chat box */}
+        {launchPhase || listening || voiceNote ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mx-1 mt-1 flex items-center gap-2 rounded-lg border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-2.5 py-1.5 text-xs text-(--accent-text) transition-[opacity,transform] duration-150"
+          >
+            {launchPhase ? (
+              <>
+                <Spinner size="sm" className="size-3.5 shrink-0" />
+                <span className="font-medium">
+                  {launchPhase === 'creating'
+                    ? 'Creating new conversation and starting run…'
+                    : launchPhase === 'queued'
+                      ? 'Queued prompt for active conversation…'
+                      : 'Starting conversation and running agent…'}
+                </span>
+              </>
+            ) : listening ? (
+              <>
+                <span className="size-2 shrink-0 animate-pulse rounded-full bg-(--interactive-primary-bg)" aria-hidden="true" />
+                <span className="font-medium">Listening… speak your prompt</span>
+              </>
+            ) : (
+              <span className="text-(--text-soft)">{voiceNote}</span>
+            )}
+          </div>
+        ) : null}
+
+        {/* Hidden file input for Attach */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept=".csv,.json,.txt,.md,.pdf,.xlsx,.png,.jpg,.jpeg"
+          className="sr-only"
+          aria-hidden="true"
+          tabIndex={-1}
+          onChange={(event) => {
+            handleFilesSelected(event.target.files)
+            event.target.value = ''
+          }}
+        />
+
+        {/* Single calm footer row: unified Context/Mode dropdown on left, compact AI controls + Send on right */}
+        <div className="mt-1.5 flex items-center justify-between gap-1.5 border-t border-(--border-subtle) pt-1.5">
+          <div className="min-w-0 flex-1" aria-live="polite">
+            {failed ? (
+              <Text as="p" variant="caption" tone="danger" role="alert" truncate className="px-1.5">
+                Not sent. Your message is still here.
+              </Text>
+            ) : pending ? (
+              <Text as="p" variant="caption" truncate className="px-1.5">
+                The agent is working. Sent messages queue.
+              </Text>
+            ) : (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-label="Prompt scope and mode"
+                    className="h-7 max-w-full justify-start gap-1.5 rounded-md px-2 text-xs font-normal text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${
+                        effectiveMode === 'create' || (contextAware && context)
+                          ? 'bg-(--interactive-primary-bg)'
+                          : 'bg-(--text-muted)'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {effectiveMode === 'create' ? (
+                        <span className="font-medium text-(--accent-text)">Create new environment</span>
+                      ) : effectiveMode === 'ask' ? (
+                        <span className="text-(--text-soft)">Ask anything</span>
+                      ) : context ? (
+                        <>
+                          Viewing <span className="text-(--text-soft)">{context}</span>
+                        </>
+                      ) : (
+                        'No run in view'
+                      )}
+                    </span>
+                    <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-(--text-muted)" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" sideOffset={6} className="w-72 shadow-none">
+                  <DropdownMenuLabel>Prompt scope</DropdownMenuLabel>
+                  {context ? (
+                    <DropdownMenuItem onSelect={() => selectMode('viewing')} className="justify-between gap-2">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Sparkles className="size-3.5 text-(--accent-text)" aria-hidden="true" />
+                        <span className="truncate">Viewing {context}</span>
+                      </span>
+                      {effectiveMode === 'viewing' ? <Check className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuItem onSelect={() => selectMode('ask')} className="justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <Globe className="size-3.5" aria-hidden="true" />
+                      <span>Ask anything</span>
+                    </span>
+                    {effectiveMode === 'ask' ? <Check className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => selectMode('create')} className="justify-between gap-2">
+                    <span className="flex items-center gap-2">
+                      <Plus className="size-3.5 text-(--accent-text)" aria-hidden="true" />
+                      <span className="font-medium text-(--accent-text)">Create new environment</span>
+                    </span>
+                    {effectiveMode === 'create' ? <Check className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onSelect={(event) => {
+                      event.preventDefault()
+                      toggleContextAware(!contextAware)
+                    }}
+                    className="justify-between gap-2"
+                  >
+                    <span className="flex flex-col">
+                      <span className="text-xs font-medium text-(--text-default)">Context aware</span>
+                      <span className="text-[11px] text-(--text-muted)">Share current site & run metrics</span>
+                    </span>
+                    <Switch checked={contextAware} onCheckedChange={toggleContextAware} aria-label="Context aware" />
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            {/* Model, Thinking mode & Context-aware settings popover */}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Model and thinking settings"
+                  title={`${selectedModel.label} · Thinking: ${thinking}`}
+                  className="h-7 gap-1.5 rounded-md border border-(--border-subtle) bg-(--surface-subtle) px-2 text-xs font-medium text-(--text-soft) hover:border-(--border-default) hover:text-(--text-default)"
+                >
+                  <Brain
+                    aria-hidden="true"
+                    className={`size-3.5 ${thinking !== 'off' ? 'text-(--accent-text)' : 'text-(--text-muted)'}`}
+                  />
+                  <span className="hidden sm:inline">{selectedModel.shortLabel}</span>
+                  <ChevronDown aria-hidden="true" className="size-3 text-(--text-muted)" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" sideOffset={6} className="w-72 p-3 shadow-none">
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <Text as="p" variant="caption" weight="medium">
+                      Model
+                    </Text>
+                    <div className="flex flex-col gap-1">
+                      {AGENT_MODELS.map((model) => {
+                        const selected = model.id === modelId
+                        return (
+                          <Button
+                            key={model.id}
+                            type="button"
+                            variant="bare"
+                            size="bare"
+                            onClick={() => setModelId(model.id)}
+                            className={`flex h-auto w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left transition-colors duration-150 ${
+                              selected
+                                ? 'border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
+                                : 'border-transparent text-(--text-default) hover:bg-(--surface-subtle)'
+                            }`}
+                          >
+                            <span className="flex flex-col">
+                              <span className="text-xs font-medium">{model.label}</span>
+                              <span className="text-[11px] text-(--text-muted)">{model.note}</span>
+                            </span>
+                            {selected ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+                          </Button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 border-t border-(--border-subtle) pt-2.5">
+                    <div className="flex items-center justify-between">
+                      <Text as="p" variant="caption" weight="medium">
+                        Thinking mode
+                      </Text>
+                      <span className="text-[11px] text-(--text-muted)">
+                        {THINKING_MODES.find((t) => t.id === thinking)?.hint}
+                      </span>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Thinking mode"
+                      className="grid grid-cols-3 gap-1 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) p-0.5"
+                    >
+                      {THINKING_MODES.map((item) => (
+                        <Button
+                          key={item.id}
+                          type="button"
+                          variant="bare"
+                          size="bare"
+                          aria-pressed={thinking === item.id}
+                          onClick={() => setThinking(item.id)}
+                          className={`h-6 rounded-md text-xs font-medium transition-colors duration-150 ${
+                            thinking === item.id
+                              ? 'border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)'
+                              : 'border border-transparent text-(--text-muted) hover:text-(--text-default)'
+                          }`}
+                        >
+                          {item.label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 border-t border-(--border-subtle) pt-2.5">
+                    <div className="flex flex-col">
+                      <Text as="span" size="xs" weight="medium">
+                        Context aware
+                      </Text>
+                      <Text as="span" variant="caption">
+                        Attach active site & run data
+                      </Text>
+                    </div>
+                    <Switch checked={contextAware} onCheckedChange={toggleContextAware} aria-label="Toggle context awareness" />
+                  </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            {/* Usage check popover */}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Usage check"
+                  title="Check context & token usage"
+                  className="size-7 text-(--text-soft) hover:text-(--text-default)"
+                >
+                  <Gauge aria-hidden="true" className="size-3.5" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" sideOffset={6} className="w-64 p-3 shadow-none">
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between">
+                    <Text as="p" size="xs" weight="semibold">
+                      Usage check
+                    </Text>
+                    <Badge variant="brand" size="xs">
+                      {usagePct}% window
+                    </Badge>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-(--surface-subtle)">
+                    <div
+                      className="h-full rounded-full bg-(--interactive-primary-bg) transition-[width] duration-200"
+                      style={{ width: `${usagePct}%` }}
+                    />
+                  </div>
+                  <dl className="grid grid-cols-[1fr_auto] gap-y-1.5 border-t border-(--border-subtle) pt-2 text-xs">
+                    <dt className="text-(--text-muted)">Model</dt>
+                    <dd className="font-medium text-(--text-default)">{selectedModel.shortLabel}</dd>
+                    <dt className="text-(--text-muted)">Thinking</dt>
+                    <dd className="font-medium capitalize text-(--text-default)">{thinking}</dd>
+                    <dt className="text-(--text-muted)">Context aware</dt>
+                    <dd className="font-medium text-(--accent-text)">{contextAware ? 'On' : 'Off'}</dd>
+                    <dt className="text-(--text-muted)">Draft estimate</dt>
+                    <dd className="font-medium tabular-nums text-(--text-default)">~{draftTokens} tok</dd>
+                    <dt className="text-(--text-muted)">Session total</dt>
+                    <dd className="font-medium tabular-nums text-(--text-default)">
+                      {(estimatedTotalTokens / 1000).toFixed(1)}k / {Math.round(selectedModel.contextWindow / 1000)}k
+                    </dd>
+                  </dl>
+                </div>
+              </PopoverContent>
+            </Popover>
+
+            {/* Attach file */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Attach file"
+              title="Attach CSV, JSON, PDF, or image"
+              onClick={() => fileInputRef.current?.click()}
+              className="size-7 text-(--text-soft) hover:text-(--text-default)"
+            >
+              <Paperclip aria-hidden="true" className="size-3.5" />
+            </Button>
+
+            {/* Voice / Mic input */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Voice input"
+              aria-pressed={listening}
+              title={listening ? 'Stop listening' : 'Speak prompt'}
+              onClick={toggleMic}
+              className={`size-7 ${
+                listening
+                  ? 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
+                  : 'text-(--text-soft) hover:text-(--text-default)'
+              }`}
+            >
+              {listening ? <MicOff aria-hidden="true" className="size-3.5" /> : <Mic aria-hidden="true" className="size-3.5" />}
+            </Button>
+
+            {/* Example prompts menu (compact icon trigger) */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Example prompts"
+                  title="Example prompts"
+                  className="size-7 text-(--text-soft) hover:text-(--text-default)"
+                >
+                  <Lightbulb aria-hidden="true" className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="max-w-80 shadow-none"
+                onCloseAutoFocus={(event) => {
+                  // Back to the field, not the trigger: an example is a start for the prompt.
+                  event.preventDefault()
+                  inputRef.current?.focus()
+                }}
+              >
+                <DropdownMenuLabel>{run ? `EXP-${run.id} analysis` : 'Suggested prompts'}</DropdownMenuLabel>
+                {prompts.map((prompt) => (
+                  <DropdownMenuItem
+                    key={prompt}
+                    className="whitespace-normal py-1.5 leading-snug"
+                    onSelect={() => {
+                      setFailed(false)
+                      setDraft(prompt)
+                      onActiveChange(false)
+                    }}
+                  >
+                    {prompt}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Create new environment</DropdownMenuLabel>
+                {CREATE_ENV_PRESETS.map((preset) => (
+                  <DropdownMenuItem
+                    key={preset.id}
+                    className="whitespace-normal py-1.5 leading-snug"
+                    onSelect={() => {
+                      setFailed(false)
+                      setMode('create')
+                      setDraft(preset.prompt)
+                      onActiveChange(false)
+                    }}
+                  >
+                    {preset.title}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* New chat toggle */}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="New chat"
+              aria-pressed={newChat}
+              title={newChat ? 'Will start a new conversation' : 'Start a new conversation'}
+              disabled={pending}
+              onClick={() => setNewChat((on) => !on)}
+              className="size-7 text-(--text-soft) hover:text-(--text-default) aria-pressed:border aria-pressed:border-(--interactive-selected-border) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)"
+            >
+              <MessageSquarePlus aria-hidden="true" className="size-3.5" />
+            </Button>
+
+            {/* The screen's filled send action, lit once there is something to send. */}
+            <Button
+              type="submit"
+              size="icon-sm"
+              variant={empty || isOpen ? 'ghost' : 'default'}
+              className="ml-0.5 size-7 shrink-0"
+              aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
+              aria-keyshortcuts="Enter"
+              title="Enter sends, Shift+Enter starts a new line"
+              disabled={empty}
+            >
+              <ArrowUp aria-hidden="true" className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+      </form>
+
+      {/* Improved context-adaptive suggestion panel floating cleanly over the blurred backdrop */}
+      <div
+        role="region"
+        aria-label="AI prompt options"
+        aria-hidden={!active}
+        inert={!active}
+        className={`absolute inset-x-0 top-full z-30 mt-2 rounded-xl border border-(--border-default) bg-(--surface-bg) p-3 shadow-none transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] will-change-[opacity,transform] motion-reduce:transition-none ${
+          active ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-1.5 opacity-0'
+        }`}
+      >
+        <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
+          <div className="flex items-center gap-2">
+            <Text as="p" size="xs" weight="semibold">
+              {effectiveMode === 'create'
+                ? 'Create new environment with prompt'
+                : effectiveMode === 'ask'
+                  ? 'Ask anything'
+                  : run
+                    ? `Suggestions for EXP-${run.id}`
+                    : 'Suggested prompts'}
+            </Text>
+            {effectiveMode === 'create' ? (
+              <Badge variant="brand" size="xs">
+                Prompt builder
+              </Badge>
+            ) : null}
+          </div>
+          {effectiveMode === 'create' ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => selectMode(context ? 'viewing' : 'ask')}
+              className="h-6 px-2 text-xs text-(--text-muted) hover:text-(--text-default)"
+            >
+              Back to {run ? `EXP-${run.id}` : 'general'}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => selectMode('create')}
+              className="h-6 gap-1 px-2 text-xs font-medium text-(--accent-text) hover:bg-(--interactive-selected-bg)"
+            >
+              <Plus className="size-3" aria-hidden="true" />
+              Create new environment
+              <ArrowRight className="size-3" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+
+        {effectiveMode === 'create' ? (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {CREATE_ENV_PRESETS.map((preset) => {
+              const Icon = preset.icon
+              return (
+                <Button
+                  key={preset.id}
+                  type="button"
+                  variant="bare"
+                  size="bare"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => pickPrompt(preset.prompt)}
+                  className="group flex h-auto items-start justify-start gap-2.5 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) p-2.5 text-left transition-colors duration-150 hover:border-(--interactive-selected-border) hover:bg-(--interactive-selected-bg)"
+                >
+                  <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)">
+                    <Icon className="size-3.5" aria-hidden="true" />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate text-xs font-medium text-(--text-default)">{preset.title}</span>
+                    <span className="truncate text-[11px] text-(--text-muted)">{preset.subtitle}</span>
+                    {preset.tags ? (
+                      <span className="mt-1 inline-flex text-[10px] font-medium text-(--accent-text)">{preset.tags}</span>
+                    ) : null}
+                  </span>
+                </Button>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2.5">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {analyzeCards.map((card) => {
+                const Icon = card.icon
+                return (
+                  <Button
+                    key={card.id}
+                    type="button"
+                    variant="bare"
+                    size="bare"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pickPrompt(card.prompt)}
+                    className="group flex h-auto items-start justify-start gap-2.5 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) p-2.5 text-left transition-colors duration-150 hover:border-(--border-default) hover:bg-(--surface-bg)"
+                  >
+                    <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-(--border-default) bg-(--surface-bg) text-(--text-soft) transition-colors group-hover:border-(--interactive-selected-border) group-hover:text-(--accent-text)">
+                      <Icon className="size-3.5" aria-hidden="true" />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate text-xs font-medium text-(--text-default)">{card.title}</span>
+                      <span className="truncate text-[11px] text-(--text-muted)">{card.subtitle}</span>
+                    </span>
+                  </Button>
+                )
+              })}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-2 text-[11px] text-(--text-muted)">
+              <span>
+                {selectedModel.shortLabel} · Thinking: <strong className="font-medium capitalize text-(--text-soft)">{thinking}</strong> ·{' '}
+                {contextAware ? 'Context aware' : 'No context'}
+              </span>
+              <span>Enter to launch conversation · Esc to close</span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

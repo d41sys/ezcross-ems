@@ -287,13 +287,17 @@ describe('DashboardClient', () => {
       expect(await screen.findByRole('menuitem', { name: AGENT_PROMPT_SUGGESTIONS[0] })).toBeInTheDocument()
     })
 
-    it('reveals prompt and create-environment options when focused and fills the prompt on selection', async () => {
+    it('blurs the workspace on focus and lets the scope dropdown switch to create-environment prompting', async () => {
       const user = userEvent.setup()
       render(<DashboardClient />)
       const input = await field()
 
       await user.click(input)
+      expect(screen.getByTestId('composer-blur-backdrop')).toHaveClass('opacity-100')
       expect(screen.getByRole('region', { name: 'AI prompt options' })).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Prompt scope and mode' }))
+      await user.click(await screen.findByRole('menuitem', { name: /Create new environment/i }))
       await user.click(screen.getByRole('button', { name: /Residential energy community/i }))
 
       expect(agent.setDraft).toHaveBeenLastCalledWith(
@@ -301,6 +305,21 @@ describe('DashboardClient', () => {
       )
       expect(agent.open).not.toHaveBeenCalled()
       expect(agent.send).not.toHaveBeenCalled()
+    })
+
+    it('exposes model/thinking settings, usage check, attach, and mic controls inside the composer', async () => {
+      const user = userEvent.setup()
+      render(<DashboardClient />)
+      await field()
+
+      await user.click(screen.getByRole('button', { name: 'Model and thinking settings' }))
+      expect(await screen.findByText('Thinking mode')).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Deep' }))
+
+      await user.click(screen.getByRole('button', { name: 'Usage check' }))
+      expect(await screen.findByText('Usage check')).toBeInTheDocument()
+      expect(screen.getByLabelText('Attach file')).toBeInTheDocument()
+      expect(screen.getByLabelText('Voice input')).toBeInTheDocument()
     })
   })
 

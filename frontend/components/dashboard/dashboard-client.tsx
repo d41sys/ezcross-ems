@@ -1,11 +1,10 @@
 'use client'
 
 import dynamic from 'next/dynamic'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import {
-  ArrowUp,
   Building2,
   CalendarDays,
   ChevronDown,
@@ -13,20 +12,15 @@ import {
   ChevronRight,
   FolderKanban,
   Layers,
-  Lightbulb,
-  MessageSquarePlus,
   MoreHorizontal,
   Network,
   Plus,
-  Sparkles,
   UsersRound,
-  Zap,
   type LucideIcon,
 } from 'lucide-react'
 
-import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
-import { useAgent } from '@/components/agent/agent-provider'
 import { DashboardSkeleton, HOME_LAYOUT } from '@/components/dashboard/dashboard-skeleton'
+import { HomeComposer } from '@/components/dashboard/home-composer'
 import { WorkspaceInventory } from '@/components/dashboard/workspace-inventory'
 import { clockOf, sameCalendarDay, splitDispatchDays } from '@/components/dashboard/dispatch-days'
 import { dispatchPowerSeries, type BuildingDispatchPoint } from '@/components/experiments/results-chart'
@@ -40,8 +34,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
   Link,
@@ -59,7 +51,6 @@ import {
   TabsList,
   TabsTrigger,
   Text,
-  Textarea,
 } from '@/components/ui'
 import {
   getEnvironments,
@@ -69,7 +60,6 @@ import {
   type Experiment,
   type ExperimentResults,
 } from '@/lib/api'
-import { shouldSubmitOnEnter } from '@/lib/agent/composer'
 import { formatDate, formatDuration, formatNumber } from '@/lib/formatters'
 
 const chartFallback = () => <Skeleton className="min-h-48 flex-1 rounded-md" aria-label="Loading chart" />
@@ -271,421 +261,6 @@ function RunBadge({ experiment }: { experiment: Experiment }) {
 
 const buildingsOf = (results: ExperimentResults | null | undefined) =>
   results ? (results.buildingNames ?? Object.keys(results.buildingChartData ?? {})) : []
-
-// ── Top: the AI prompt ────────────────────────────────────────────────────────
-
-interface EnvironmentPromptPreset {
-  id: string
-  title: string
-  subtitle: string
-  icon: LucideIcon
-  prompt: string
-}
-
-const CREATE_ENV_PROMPTS: readonly EnvironmentPromptPreset[] = [
-  {
-    id: 'lec',
-    title: 'Residential energy community',
-    subtitle: '4 buildings, PV, EV chargers & shared BESS',
-    icon: UsersRound,
-    prompt: 'Create a new LEC environment in Eindhoven with 4 residential buildings, rooftop PV, EV chargers, and a shared 100 kWh battery',
-  },
-  {
-    id: 'office',
-    title: 'Commercial office building',
-    subtitle: '50 kWp PV, 120 kWh BESS & heat pump',
-    icon: Building2,
-    prompt: 'Create a new building environment in NL for an office with 50 kWp solar PV, a 120 kWh battery, and a heat pump',
-  },
-  {
-    id: 'microgrid',
-    title: 'Industrial microgrid',
-    subtitle: '200 kWp PV & 500 kWh peak-shaving battery',
-    icon: Network,
-    prompt: 'Create a new grid network environment in NL with industrial load, 200 kWp PV, and a 500 kWh peak-shaving battery',
-  },
-  {
-    id: 'custom',
-    title: 'Custom environment from prompt',
-    subtitle: 'Describe your own location, assets & tariffs',
-    icon: Plus,
-    prompt: 'Create a new environment named ',
-  },
-]
-
-type ComposerTrayTab = 'all' | 'analyze' | 'create'
-
-/**
- * The prompt to the AI agent: one flat hairline box in the top rail, with a zero-shift floating
- * option palette revealed when selected (offering run analysis prompts and create-environment
- * prompt presets). Focusing or selecting an option never opens the agent pane until submitted.
- */
-function Composer({
-  run,
-  siteName,
-  context,
-}: {
-  run: Experiment | undefined
-  siteName?: string
-  context: string | null
-}) {
-  const { draft, setDraft, open, isOpen, send, pending, enqueue, newConversation } = useAgent()
-  const wrapperRef = useRef<HTMLDivElement>(null)
-  const formRef = useRef<HTMLFormElement>(null)
-  const inputRef = useRef<HTMLTextAreaElement>(null)
-  // WebKit fires the confirming Enter keydown after `compositionend`; the reset waits a tick.
-  const composingRef = useRef(false)
-  const [newChat, setNewChat] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const [trayOpen, setTrayOpen] = useState(false)
-  const [trayTab, setTrayTab] = useState<ComposerTrayTab>('all')
-  const empty = !draft.trim()
-
-  // Examples name the run on show; with none, they are the agent pane's own examples.
-  const prompts = useMemo(
-    () =>
-      run
-        ? [
-            `Explain the dispatch of EXP-${run.id}`,
-            `What drove the result of EXP-${run.id}?`,
-            `Compare EXP-${run.id} with my other runs`,
-            `Find peak shaving and battery savings opportunities in EXP-${run.id}`,
-            ...(siteName ? [`Forecast next 7 days PV and load for ${siteName}`] : []),
-          ]
-        : AGENT_PROMPT_SUGGESTIONS,
-    [run, siteName],
-  )
-
-  // Close the focus option palette on outside pointer-down without blocking internal clicks.
-  useEffect(() => {
-    if (!trayOpen) return
-    const onPointerDown = (event: PointerEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
-        setTrayOpen(false)
-      }
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [trayOpen])
-
-  // Grow with the text; the CSS max-height stops it and the field scrolls from there.
-  useLayoutEffect(() => {
-    const el = inputRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${el.scrollHeight}px`
-  }, [draft])
-
-  const pickPrompt = (text: string) => {
-    setFailed(false)
-    setDraft(text)
-    setTrayOpen(false)
-    requestAnimationFrame(() => {
-      const el = inputRef.current
-      if (!el) return
-      el.focus()
-      el.setSelectionRange(text.length, text.length)
-    })
-  }
-
-  // Same rule as the agent pane's composer: a message typed while one is in flight is queued, and a failed send gives the text back.
-  const submit = async () => {
-    if (empty) return
-    const text = draft
-    setFailed(false)
-    setTrayOpen(false)
-    try {
-      // A new chat cannot start under a running turn; the text then joins the current chat's queue.
-      if (newChat && !pending) await newConversation()
-      setNewChat(false)
-      open()
-      setDraft('')
-      if (pending) return enqueue(text)
-      if (await send(text)) return
-    } catch {
-      // Falls through: the text goes back and the row says it was not sent.
-    }
-    setDraft(text)
-    setFailed(true)
-  }
-
-  const showAnalyze = trayTab === 'all' || trayTab === 'analyze'
-  const showCreate = trayTab === 'all' || trayTab === 'create'
-
-  return (
-    <div ref={wrapperRef} className="relative w-full max-w-2xl">
-      <form
-        ref={formRef}
-        className="flex w-full flex-col rounded-xl border border-(--border-default) bg-(--surface-bg) p-2 shadow-none transition-colors duration-150 focus-within:border-(--accent-background-strong)"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void submit()
-        }}
-      >
-        <div className="flex items-start gap-2 px-1">
-          <Sparkles aria-hidden="true" className="mt-2 size-3.5 shrink-0 text-(--accent-text)" />
-          <Textarea
-            ref={inputRef}
-            rows={1}
-            aria-label="Ask the AI agent"
-            placeholder={run ? `Ask the agent about EXP-${run.id}` : 'Ask the agent'}
-            value={draft}
-            onFocus={() => setTrayOpen(true)}
-            onClick={() => setTrayOpen(true)}
-            onChange={(event) => {
-              setFailed(false)
-              setDraft(event.target.value)
-            }}
-            onCompositionStart={() => {
-              composingRef.current = true
-            }}
-            onCompositionEnd={() => {
-              setTimeout(() => {
-                composingRef.current = false
-              }, 0)
-            }}
-            onKeyDown={(event) => {
-              const { key, shiftKey, nativeEvent } = event
-              if (shouldSubmitOnEnter({ key, shiftKey, isComposing: nativeEvent.isComposing, keyCode: nativeEvent.keyCode }, composingRef.current)) {
-                event.preventDefault()
-                formRef.current?.requestSubmit()
-              } else if (key === 'Escape') {
-                if (trayOpen) setTrayOpen(false)
-                else if (draft.length === 0) event.currentTarget.blur()
-              }
-            }}
-            className="max-h-36 min-h-0 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-0.5 py-1 leading-6 shadow-none focus-visible:border-0 focus-visible:ring-0"
-          />
-        </div>
-        <div className="mt-1 flex items-center gap-1 border-t border-(--border-subtle) pt-1.5">
-          <div className="min-w-0 flex-1 px-1.5" aria-live="polite">
-            {failed ? (
-              <Text as="p" variant="caption" tone="danger" role="alert" truncate>
-                Not sent. Your message is still here.
-              </Text>
-            ) : pending ? (
-              <Text as="p" variant="caption" truncate>
-                The agent is working. Sent messages queue.
-              </Text>
-            ) : context ? (
-              <Text as="p" variant="caption" truncate title={context}>
-                Viewing <span className="text-(--text-soft)">{context}</span>
-              </Text>
-            ) : (
-              <Text as="p" variant="caption" truncate>
-                No run in view
-              </Text>
-            )}
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="Create new environment with prompt"
-            aria-expanded={trayOpen && trayTab === 'create'}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              if (trayOpen && trayTab === 'create') {
-                setTrayOpen(false)
-              } else {
-                setTrayTab('create')
-                setTrayOpen(true)
-                inputRef.current?.focus()
-              }
-            }}
-            className={`h-7 shrink-0 gap-1 px-2 font-medium ${
-              trayOpen && trayTab === 'create'
-                ? 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
-                : 'text-(--accent-text) hover:bg-(--interactive-selected-bg)'
-            }`}
-          >
-            <Plus aria-hidden="true" className="size-3.5" />
-            <span className="hidden sm:inline">Create env</span>
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="sm" aria-label="Example prompts" className="h-7 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft)">
-                <Lightbulb aria-hidden="true" />
-                <span className="hidden sm:inline">Examples</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="max-w-80 shadow-none"
-              onCloseAutoFocus={(event) => {
-                // Back to the field, not the trigger: an example is a start for the prompt.
-                event.preventDefault()
-                inputRef.current?.focus()
-              }}
-            >
-              <DropdownMenuLabel>{run ? `EXP-${run.id} analysis` : 'Suggested prompts'}</DropdownMenuLabel>
-              {prompts.map((prompt) => (
-                <DropdownMenuItem
-                  key={prompt}
-                  className="whitespace-normal py-1.5 leading-snug"
-                  onSelect={() => {
-                    setFailed(false)
-                    setDraft(prompt)
-                    setTrayOpen(false)
-                  }}
-                >
-                  {prompt}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuLabel>Create new environment</DropdownMenuLabel>
-              {CREATE_ENV_PROMPTS.map((preset) => (
-                <DropdownMenuItem
-                  key={preset.id}
-                  className="whitespace-normal py-1.5 leading-snug"
-                  onSelect={() => {
-                    setFailed(false)
-                    setDraft(preset.prompt)
-                    setTrayOpen(false)
-                  }}
-                >
-                  {preset.title}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="New chat"
-            aria-pressed={newChat}
-            disabled={pending}
-            onClick={() => setNewChat((on) => !on)}
-            className="h-7 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)"
-          >
-            <MessageSquarePlus aria-hidden="true" />
-            <span className="hidden sm:inline">New chat</span>
-          </Button>
-          {/* The screen's one filled action, and only once there is something to send. While the agent pane is open its own send button is the filled one. */}
-          <Button
-            type="submit"
-            size="icon-sm"
-            variant={empty || isOpen ? 'ghost' : 'default'}
-            className="shrink-0"
-            aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
-            aria-keyshortcuts="Enter"
-            title="Enter sends, Shift+Enter starts a new line"
-            disabled={empty}
-          >
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        </div>
-      </form>
-
-      {/* Focus-revealed prompt & environment-creation palette: zero layout shift, zero shadow, GPU-composited transition. */}
-      <div
-        role="region"
-        aria-label="AI prompt options"
-        aria-hidden={!trayOpen}
-        inert={!trayOpen}
-        className={`absolute inset-x-0 top-full z-30 mt-1.5 rounded-xl border border-(--border-default) bg-(--surface-bg) p-2.5 shadow-none transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] will-change-[opacity,transform] motion-reduce:transition-none ${
-          trayOpen ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-1 opacity-0'
-        }`}
-      >
-        <div className="mb-2 flex items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
-          <div className="flex items-center gap-1" role="group" aria-label="Prompt option categories">
-            {(
-              [
-                { id: 'all', label: 'All options' },
-                { id: 'analyze', label: run ? `Analyze EXP-${run.id}` : 'Analyze' },
-                { id: 'create', label: 'Create environment' },
-              ] as const
-            ).map((tab) => (
-              <Button
-                key={tab.id}
-                type="button"
-                variant="bare"
-                size="bare"
-                aria-pressed={trayTab === tab.id}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setTrayTab(tab.id)}
-                className={`h-6 rounded-md px-2 text-xs font-medium transition-colors duration-150 ${
-                  trayTab === tab.id
-                    ? 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
-                    : 'border border-transparent text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)'
-                }`}
-              >
-                {tab.label}
-              </Button>
-            ))}
-          </div>
-          <Text variant="caption" className="hidden sm:inline">
-            Click to fill · Enter to send
-          </Text>
-        </div>
-
-        <div className="flex max-h-72 flex-col gap-2.5 overflow-y-auto">
-          {showCreate ? (
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between px-0.5">
-                <Text as="p" variant="caption" weight="medium" className="text-(--text-soft)">
-                  Create new environment with prompt
-                </Text>
-                <Badge variant="brand" size="xs">
-                  Prompt builder
-                </Badge>
-              </div>
-              <div className="grid gap-1.5 sm:grid-cols-2">
-                {CREATE_ENV_PROMPTS.map((preset) => {
-                  const Icon = preset.icon
-                  return (
-                    <Button
-                      key={preset.id}
-                      type="button"
-                      variant="bare"
-                      size="bare"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => pickPrompt(preset.prompt)}
-                      className="flex h-auto items-start justify-start gap-2.5 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-2.5 py-2 text-left transition-colors duration-150 hover:border-(--interactive-selected-border) hover:bg-(--interactive-selected-bg)"
-                    >
-                      <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)">
-                        <Icon className="size-3.5" aria-hidden="true" />
-                      </span>
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="truncate text-xs font-medium text-(--text-default)">{preset.title}</span>
-                        <span className="truncate text-[11px] text-(--text-muted)">{preset.subtitle}</span>
-                      </span>
-                    </Button>
-                  )
-                })}
-              </div>
-            </div>
-          ) : null}
-
-          {showAnalyze ? (
-            <div className="flex flex-col gap-1">
-              <Text as="p" variant="caption" weight="medium" className="px-0.5 text-(--text-soft)">
-                {run ? `Quick prompts for EXP-${run.id}` : 'Quick prompts'}
-              </Text>
-              <div className="flex flex-col gap-1">
-                {prompts.map((prompt) => (
-                  <Button
-                    key={prompt}
-                    type="button"
-                    variant="bare"
-                    size="bare"
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => pickPrompt(prompt)}
-                    className="flex h-auto w-full items-center justify-start gap-2 rounded-md px-2 py-1.5 text-left text-xs text-(--text-default) transition-colors duration-150 hover:bg-(--surface-subtle)"
-                  >
-                    <Zap className="size-3 shrink-0 text-(--text-muted)" aria-hidden="true" />
-                    <span className="truncate">{prompt}</span>
-                  </Button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </div>
-  )
-}
 
 // ── Rail: which environment, and how its run was set up ───────────────────────
 
@@ -1162,6 +737,7 @@ export function DashboardClient() {
   const token = session?.user?.accessToken
   const { sites, failed, reload } = useSites(token)
   const [inventoryOpen, setInventoryOpen] = useState(false)
+  const [composerActive, setComposerActive] = useState(false)
   const [pickedSite, setPickedSite] = useState<string | null>(null)
   const [pickedRun, setPickedRun] = useState<string | null>(null)
   const [pickedBuilding, setPickedBuilding] = useState<string | null>(null)
@@ -1181,6 +757,15 @@ export function DashboardClient() {
   return (
     <div className={HOME_LAYOUT.page} data-testid="dashboard-overview">
       <h1 className="sr-only">Home</h1>
+      {/* Smooth ambient backdrop blur behind the AI composer when selected; clicking dismisses focus cleanly. */}
+      <div
+        aria-hidden="true"
+        data-testid="composer-blur-backdrop"
+        onClick={() => setComposerActive(false)}
+        className={`absolute inset-0 z-20 bg-(--surface-canvas)/55 backdrop-blur-[5px] transition-opacity duration-200 ease-[cubic-bezier(0.2,0,0,1)] will-change-[opacity] motion-reduce:transition-none ${
+          composerActive ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      />
       <div className={`${HOME_LAYOUT.top} relative flex-col items-center gap-2 lg:flex-row`}>
         <Button
           variant="outline"
@@ -1192,10 +777,12 @@ export function DashboardClient() {
           <FolderKanban className="size-3.5" aria-hidden="true" />
           Workspace inventory
         </Button>
-        <Composer
+        <HomeComposer
           run={failed ? undefined : run}
           siteName={failed ? undefined : site?.environment.name}
           context={failed || !site ? null : [site.environment.name, run && `EXP-${run.id}`, building].filter(Boolean).join(' · ')}
+          active={composerActive}
+          onActiveChange={setComposerActive}
         />
       </div>
       {inventoryOpen && token ? (
