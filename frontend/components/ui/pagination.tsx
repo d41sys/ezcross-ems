@@ -2,7 +2,7 @@ import * as React from "react"
 import { ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react"
 
 import { cn } from "@/lib/utils"
-import { type ButtonProps, Button, buttonVariants } from "@/components/ui/button"
+import { type ButtonProps, Button } from "@/components/ui/button"
 import { Link } from "@/components/ui/link"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Text } from "@/components/ui/text"

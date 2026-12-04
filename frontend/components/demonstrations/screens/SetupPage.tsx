@@ -58,8 +58,8 @@ import {
   ToggleGroup,
   ToggleGroupItem,
   type CardStatTone,
+  SlidingHighlight,
 } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
 import { DashboardPageShell } from '@/components/layout'
 import { cn } from '@/lib/utils'
 import {
@@ -324,12 +324,17 @@ export function SetupPage({ token }: { token: string }) {
   const allAssets = Object.values(assetsByBuilding).flat()
   const assetTotal = allAssets.length
 
-  useEffect(() => {
+  const [prevEnvId, setPrevEnvId] = useState<number | null>(env?.id ?? null)
+  if (prevEnvId !== (env?.id ?? null)) {
+    setPrevEnvId(env?.id ?? null)
     if (env == null) {
       setBuildings([])
       setAssetsByBuilding({})
-      return
     }
+  }
+
+  useEffect(() => {
+    if (env == null) return
     let alive = true
     getBuildings(token, env.id)
       .then(async (rows) => {

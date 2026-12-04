@@ -85,12 +85,19 @@ const LetterFx = forwardRef<HTMLSpanElement, LetterFxProps>(
       )();
     }, [inProgress, speed, charset, trigger]);
 
+    const [prevChildren, setPrevChildren] = useState(children);
+    if (typeof children === "string" && prevChildren !== children) {
+      setPrevChildren(children);
+      setText(children);
+    }
+
     useEffect(() => {
       if (typeof children === "string") {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setText(children);
         originalText.current = children;
-        if (trigger === "instant" && !hasAnimated) eventHandler();
+        if (trigger === "instant" && !hasAnimated) {
+          const timer = window.setTimeout(eventHandler, 0);
+          return () => window.clearTimeout(timer);
+        }
       }
     }, [children, trigger, eventHandler, hasAnimated]);
 

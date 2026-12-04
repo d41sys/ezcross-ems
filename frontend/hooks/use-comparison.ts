@@ -16,6 +16,7 @@ export function useComparisons(buildingId: number | null, token: string) {
   const [comparisons, setComparisons] = useState<ComparisonSummary[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const isEnabled = Boolean(buildingId && token)
 
   const refetch = useCallback(async () => {
     if (!buildingId || !token) {
@@ -34,10 +35,27 @@ export function useComparisons(buildingId: number | null, token: string) {
   }, [buildingId, token])
 
   useEffect(() => {
-    void refetch()
-  }, [refetch])
+    if (!buildingId || !token) return
+    let cancelled = false
+    const load = async () => {
+      setLoading(true)
+      setError(null)
+      try {
+        const data = await getComparisons(token, buildingId)
+        if (!cancelled) setComparisons(data)
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load comparisons')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [buildingId, token])
 
-  return { comparisons, loading, error, refetch }
+  return { comparisons: isEnabled ? comparisons : [], loading: isEnabled ? loading : false, error, refetch }
 }
 
 export function useComparisonStatus(comparisonId: number | null, token: string) {
@@ -82,10 +100,10 @@ export function useComparisonDispatch(comparisonId: number | null, token: string
   const [dispatch, setDispatch] = useState<ComparisonDispatch | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const isEnabled = Boolean(comparisonId && token && enabled)
 
   useEffect(() => {
     if (!comparisonId || !token || !enabled) {
-      setDispatch(null)
       return
     }
 
@@ -115,5 +133,5 @@ export function useComparisonDispatch(comparisonId: number | null, token: string
     }
   }, [comparisonId, token, enabled])
 
-  return { dispatch, loading, error }
+  return { dispatch: isEnabled ? dispatch : null, loading: isEnabled ? loading : false, error }
 }

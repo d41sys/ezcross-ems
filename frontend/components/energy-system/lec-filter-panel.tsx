@@ -1,8 +1,7 @@
 'use client'
 
 import { ChevronLeft, ChevronRight, Users } from 'lucide-react'
-import { Button, Text, Separator, Stack } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Button, Text, Separator, Stack, SlidingHighlight } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
 export interface LECItem {

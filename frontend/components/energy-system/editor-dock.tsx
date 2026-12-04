@@ -2,8 +2,7 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { BookTemplate, LayoutList, Pencil, Plus, Search, Sparkles, Trash2, Users, Zap } from 'lucide-react'
-import { Button, EmptyState, Stack, Text } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Button, EmptyState, Stack, Text, SlidingHighlight } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { PaletteItems } from './drag-palette'

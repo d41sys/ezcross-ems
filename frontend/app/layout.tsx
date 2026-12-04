@@ -3,7 +3,6 @@ import { ThemeProvider } from 'next-themes'
 import { Toaster } from 'sonner'
 import './globals.css'
 import './workbench-look.css'
-import '../styles/management-system.css'
 import { Providers } from '../components/providers'
 import { CommandPaletteProvider } from '../components/command-palette'
 

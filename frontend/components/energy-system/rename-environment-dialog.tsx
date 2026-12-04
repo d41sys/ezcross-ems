@@ -38,7 +38,7 @@ export function RenameEnvironmentDialog({
     setWasOpen(false)
   }
 
-  const canSave = name.trim() && name.trim() !== currentName && !isSaving
+  const canSave = Boolean(name.trim() && name.trim() !== currentName && !isSaving)
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
@@ -70,8 +70,9 @@ export function RenameEnvironmentDialog({
           <Button
             type="button"
             size="sm"
+            disabled={!canSave}
             loading={isSaving}
-            onClick={() => void onSave(name)}
+            onClick={() => void onSave(name.trim())}
           >
             {isSaving ? 'Saving...' : 'Save'}
           </Button>

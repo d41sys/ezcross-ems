@@ -18,7 +18,6 @@ const wizardSteps = [
 ]
 
 export const LinearHorizontal: Story = {
-  name: 'Linear Horizontal',
   render: () => (
     <div className="max-w-3xl p-6">
       <Stepper
@@ -53,7 +52,6 @@ export const PhaseGrouped: Story = {
 }
 
 export const CompletedSteps: Story = {
-  name: 'Completed Steps',
   render: () => (
     <div className="max-w-3xl p-6">
       <Stepper

@@ -44,15 +44,19 @@ class AssetSpec(BaseModel):
 
 
 class TariffSchedule(BaseModel):
-    """Hourly electricity tariff schedule."""
+    """Electricity tariff schedule (hourly or 15-minute EU SDAC MTU)."""
 
     model_config = {"frozen": True}
 
     import_prices: list[float] = Field(
-        description="Hourly import prices in EUR/kWh (24h or 8760h)"
+        description="Import prices in EUR/kWh (hourly: 24/8760, or 15-min MTU: 96/35040)"
     )
     export_prices: list[float] = Field(
-        description="Hourly export prices in EUR/kWh (24h or 8760h)"
+        description="Export prices in EUR/kWh (hourly: 24/8760, or 15-min MTU: 96/35040)"
+    )
+    step_minutes: Literal[15, 60] = Field(
+        default=60,
+        description="Market Time Unit resolution in minutes (15 for EU SDAC MTU or 60 hourly)",
     )
 
 
@@ -63,15 +67,24 @@ class ProblemInputs(BaseModel):
 
     environment_id: int
     horizon_hours: int = Field(default=24, ge=1, le=8760)
+    step_minutes: Literal[15, 60] = Field(
+        default=60,
+        description="Dispatch timestep cadence in minutes (15 for EU SDAC MTU or 60 hourly)",
+    )
     pv_forecast_p50: list[float] = Field(
-        description="Hourly PV generation forecast P50 in kWh"
+        description="PV generation forecast P50 in kWh per timestep"
     )
     demand_forecast: list[float] = Field(
-        description="Hourly total demand forecast in kWh"
+        description="Total demand forecast in kWh per timestep"
     )
     assets: list[AssetSpec]
     tariffs: TariffSchedule
     grid_limit_kw: float = Field(default=100.0, gt=0.0)
+
+    @property
+    def horizon_steps(self) -> int:
+        """Number of discrete dispatch steps across ``horizon_hours``."""
+        return self.horizon_hours * (60 // self.step_minutes)
 
 
 class HourlyDispatch(BaseModel):

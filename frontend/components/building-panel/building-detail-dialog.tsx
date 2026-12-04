@@ -247,11 +247,18 @@ export function BuildingDetailDialog({
   const nameChanged = nameDraft.trim() !== nameBase
   const addressChanged = addressDraft.trim() !== addressBase
   const dirty = dirtyIds.size > 0 || nameChanged || addressChanged
-  // The stored name moved on (another save, an edit elsewhere): the field follows it.
-  useEffect(() => {
+  const [prevBuildingKey, setPrevBuildingKey] = useState(`${building.id}:${building.name}`)
+  const buildingKey = `${building.id}:${building.name}`
+  if (prevBuildingKey !== buildingKey) {
+    setPrevBuildingKey(buildingKey)
     setNameBase(building.name)
     setNameDraft(building.name)
-  }, [building.id, building.name])
+  }
+  const [prevBuildingId, setPrevBuildingId] = useState(building.id)
+  if (prevBuildingId !== building.id) {
+    setPrevBuildingId(building.id)
+    setAddressReady(false)
+  }
   const onDirtyChangeRef = useRef(onDirtyChange)
   useEffect(() => {
     onDirtyChangeRef.current = onDirtyChange
@@ -264,7 +271,6 @@ export function BuildingDetailDialog({
   // Identity belongs to this building, not to the environment-wide weather/configuration form.
   useEffect(() => {
     let live = true
-    setAddressReady(false)
     getBuildingParameters(token, building.id)
       .then(({ parameters }) => {
         if (!live) return

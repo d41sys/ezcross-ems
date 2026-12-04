@@ -222,3 +222,4 @@ export { Timeline, type TimelineItem, type TimelineItemState, type TimelineProps
 // ── Motion & transition primitives ───────────────────────────────────────────
 export { FadeIn, type FadeInProps, StaggerList, type StaggerListProps, StaggerItem, staggerItem, PageScrollArea } from './fade-in'
 export { CountFx, type CountFxProps } from './count-fx'
+export { SlidingHighlight, type SlidingHighlightProps } from './internal/sliding-highlight'

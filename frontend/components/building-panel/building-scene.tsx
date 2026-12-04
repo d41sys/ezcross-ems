@@ -245,11 +245,11 @@ function AssetObject({ asset, position, rotationY, scale, active, color, onHover
           scale={hitBox.size}
           onPointerOver={(event: ThreeEvent<PointerEvent>) => {
             event.stopPropagation()
-            gl.domElement.style.cursor = 'pointer'
+            setCanvasCursor(gl.domElement, 'pointer')
             onHover(asset.id, true)
           }}
           onPointerOut={() => {
-            gl.domElement.style.cursor = ''
+            setCanvasCursor(gl.domElement, '')
             onHover(asset.id, false)
           }}
           onClick={(event) => {
@@ -265,11 +265,15 @@ function AssetObject({ asset, position, rotationY, scale, active, color, onHover
   )
 }
 
+function setCanvasCursor(domElement: HTMLElement, cursor: string) {
+  domElement.style.cursor = cursor
+}
+
 /** Reports the active asset's screen anchor whenever it moves (hover, orbit, resize). */
-function AnchorTracker({ activeId, anchors, onAnchor }: { activeId: string | null; anchors: Map<string, Vector3>; onAnchor: (anchor: AssetAnchor | null) => void }) {
+function AnchorTracker({ activeId, anchorsRef, onAnchor }: { activeId: string | null; anchorsRef: React.RefObject<Map<string, Vector3>>; onAnchor: (anchor: AssetAnchor | null) => void }) {
   const last = useRef('')
   useFrame(({ camera, size }) => {
-    const point = activeId ? anchors.get(activeId) : undefined
+    const point = activeId ? anchorsRef.current.get(activeId) : undefined
     let next: AssetAnchor | null = null
     if (point) {
       const ndc = point.clone().project(camera)
@@ -399,8 +403,10 @@ function Site({ building, assets, activeId, onHover, onSelect, onAnchor, onReady
   const { object, size } = useModel(building)
   const theme = useSceneTheme()
   const wire = WIRE[theme.dark ? 'dark' : 'light']
-  const anchors = useMemo(() => new Map<string, Vector3>(), [])
-  const registerAnchor = useCallback((id: string, point: Vector3) => void anchors.set(id, point), [anchors])
+  const anchorsRef = useRef(new Map<string, Vector3>())
+  const registerAnchor = useCallback((id: string, point: Vector3) => {
+    anchorsRef.current.set(id, point)
+  }, [])
   const layout = useMemo(() => planSite(object, size, new Set(assets.map((a) => a.kind))), [object, size, assets])
   const gridActive = activeId === 'grid'
 
@@ -454,7 +460,7 @@ function Site({ building, assets, activeId, onHover, onSelect, onAnchor, onReady
           </AssetObject>
         )
       })}
-      <AnchorTracker activeId={activeId} anchors={anchors} onAnchor={onAnchor} />
+      <AnchorTracker activeId={activeId} anchorsRef={anchorsRef} onAnchor={onAnchor} />
     </group>
   )
 }

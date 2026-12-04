@@ -16,8 +16,8 @@ import {
   SelectTrigger,
   SelectValue,
   Text,
+  SlidingHighlight,
 } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
 import { cn } from '@/lib/utils'
 import { AgentBlock, AgentStatusGlyph, type AgentStatusTone } from './agent-primitives'
 

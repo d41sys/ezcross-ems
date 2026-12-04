@@ -32,10 +32,16 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
   const [groups, setGroups] = useState<EngineAlgorithms[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const catalogKey = `${token ?? ''}|${service}`
+  const [prevCatalogKey, setPrevCatalogKey] = useState(catalogKey)
+  if (prevCatalogKey !== catalogKey) {
+    setPrevCatalogKey(catalogKey)
+    setError(null)
+  }
+
   useEffect(() => {
     if (!token) return
     let ignore = false
-    setError(null)
     getEngines(token)
       .then((engines) =>
         Promise.all(
@@ -46,7 +52,12 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
         ),
       )
       .then(
-        (loaded) => !ignore && setGroups(loaded),
+        (loaded) => {
+          if (!ignore) {
+            setError(null)
+            setGroups(loaded)
+          }
+        },
         () => !ignore && setError('Failed to load algorithms.'),
       )
     return () => {

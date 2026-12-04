@@ -39,24 +39,31 @@ const SCOPES: { id: OptimizationScope; label: string; description: string; icon:
 export function StepScope({ value, onChange, lecId, onLecChange, environmentId, token }: StepScopeProps) {
   const [lecOptions, setLecOptions] = useState<LEC[]>([])
   const [isLecLoading, setIsLecLoading] = useState(false)
-
-  useEffect(() => {
-    let active = true
-    if (environmentId && token) {
+  const requestKey = environmentId && token ? `${environmentId}:${token}` : ''
+  const [prevRequestKey, setPrevRequestKey] = useState('')
+  if (prevRequestKey !== requestKey) {
+    setPrevRequestKey(requestKey)
+    if (requestKey) {
       setIsLecLoading(true)
-      getLecs(token, environmentId)
-        .then((lecs) => {
-          if (active) setLecOptions(lecs)
-        })
-        .catch(() => {
-          if (active) setLecOptions([])
-        })
-        .finally(() => {
-          if (active) setIsLecLoading(false)
-        })
     } else {
       setLecOptions([])
+      setIsLecLoading(false)
     }
+  }
+
+  useEffect(() => {
+    if (!environmentId || !token) return
+    let active = true
+    getLecs(token, environmentId)
+      .then((lecs) => {
+        if (active) setLecOptions(lecs)
+      })
+      .catch(() => {
+        if (active) setLecOptions([])
+      })
+      .finally(() => {
+        if (active) setIsLecLoading(false)
+      })
     return () => {
       active = false
     }

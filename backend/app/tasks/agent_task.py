@@ -44,22 +44,25 @@ def run_lead_agent(
     async def _execute() -> dict[str, Any]:
         from sqlalchemy.ext.asyncio import async_sessionmaker
 
-        from app.services.agent.providers.fake import FakeAgentModelAdapter
+        from app.services.agent.providers import create_configured_adapter
 
         async_engine = create_async_engine(settings.DATABASE_URL)
         AsyncSessionLocal = async_sessionmaker(async_engine, expire_on_commit=False)
 
-        async with AsyncSessionLocal() as db:
-            adapter = FakeAgentModelAdapter()  # TODO: use configured provider
-            return await execute_lead_run(
-                db,
-                AgentModelGateway(adapter=adapter),
-                run_id,
-                conversation_id,
-                plan_payload,
-                user_id,
-                workspace_id,
-            )
+        try:
+            async with AsyncSessionLocal() as db:
+                adapter = create_configured_adapter()
+                return await execute_lead_run(
+                    db,
+                    AgentModelGateway(adapter=adapter),
+                    run_id,
+                    conversation_id,
+                    plan_payload,
+                    user_id,
+                    workspace_id,
+                )
+        finally:
+            await async_engine.dispose()
 
     return asyncio.run(_execute())
 

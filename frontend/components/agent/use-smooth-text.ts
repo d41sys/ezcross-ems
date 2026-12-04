@@ -28,6 +28,10 @@ function initialShown(text: string, live: boolean, handoff: RevealHandoff | null
   return resumed > 0 ? resumed : text.length
 }
 
+function writeHandoff(handoff: RevealHandoff, value: RevealHandoff['current']) {
+  handoff.current = value
+}
+
 /**
  * Text to render for an assistant message, revealed at a steady pace.
  * `live` marks the stream ghost; a finished message only animates when it continues a hand-off.
@@ -51,8 +55,8 @@ export function useSmoothText(text: string, live: boolean): { visible: string; r
   useEffect(() => {
     if (!revealing) return
     if (prefersReducedMotion()) {
-      setReveal({ text, shown: target })
-      return
+      const frame = requestAnimationFrame(() => setReveal({ text, shown: target }))
+      return () => cancelAnimationFrame(frame)
     }
     carryRef.current = { shown: current.shown, carry: carryRef.current.carry }
     let frame = 0
@@ -73,10 +77,10 @@ export function useSmoothText(text: string, live: boolean): { visible: string; r
   // The ghost publishes progress; the final row consumes it once on mount.
   useEffect(() => {
     if (!handoff) return
-    if (live) handoff.current = { text, shown: current.shown }
+    if (live) writeHandoff(handoff, { text, shown: current.shown })
   }, [live, handoff, text, current.shown])
   useEffect(() => {
-    if (!live && handoff) handoff.current = null
+    if (!live && handoff) writeHandoff(handoff, null)
   }, [live, handoff])
 
   return { visible: text.slice(0, current.shown), revealing }

@@ -2,6 +2,8 @@
 
 import { useState } from 'react'
 import {
+  Alert,
+  AlertDescription,
   Badge,
   Button,
   Card,
@@ -17,13 +19,10 @@ import {
   Text,
 } from '@/components/ui'
 import { Lightbulb, ChevronDown, ChevronUp, Zap } from 'lucide-react'
-
-interface AlgorithmRecommendation {
-  algorithm: string
-  confidence: number
-  rationale: string
-  simulation_id?: number
-}
+import {
+  getAlgorithmRecommendation,
+  type AlgorithmRecommendation,
+} from '@/lib/api/algorithm-comparison'
 
 interface SmartAlgorithmSelectorProps {
   simulationId: number
@@ -50,19 +49,17 @@ export function SmartAlgorithmSelector({
     useState<AlgorithmRecommendation | null>(null)
   const [showDetails, setShowDetails] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const fetchRecommendation = async () => {
     setLoading(true)
+    setError(null)
     try {
-      const response = await fetch(
-        `/api/v1/simulations/${simulationId}/recommendation?optimization_goal=balanced`
-      )
-      if (response.ok) {
-        const data = await response.json()
-        setRecommendation(data)
-      }
-    } catch (error) {
-      console.error('Failed to fetch recommendation:', error)
+      const data = await getAlgorithmRecommendation(simulationId, 'balanced')
+      setRecommendation(data)
+    } catch (err) {
+      console.error('Failed to fetch recommendation:', err)
+      setError(err instanceof Error ? err.message : 'Unable to load recommendation.')
     } finally {
       setLoading(false)
     }
@@ -153,6 +150,12 @@ export function SmartAlgorithmSelector({
               </Select>
             </div>
           </div>
+        )}
+
+        {error && (
+          <Alert variant="danger" size="compact" role="alert" className="mt-3">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
         )}
 
         {!recommendation && (

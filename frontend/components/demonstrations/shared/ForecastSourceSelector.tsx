@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { AlertTriangle, CheckCircle2, Clock, Plus, TrendingUp } from 'lucide-react'
 import {
@@ -71,46 +71,59 @@ export function ForecastSourceSelector({
   // Reference time for staleness checks; read once so render stays pure.
   const [now] = useState(() => Date.now())
 
-  const loadCandidates = useCallback(async () => {
+  const candidatesKey = `${token}:${role}`
+  const [prevCandidatesKey, setPrevCandidatesKey] = useState(candidatesKey)
+  if (prevCandidatesKey !== candidatesKey) {
+    setPrevCandidatesKey(candidatesKey)
+    if (token) {
+      setLoading(true)
+      setError(null)
+    }
+  }
+
+  useEffect(() => {
     if (!token) return
-    setLoading(true)
-    setError(null)
-    try {
-      const all = await getExperiments(token)
-      // Filter completed forecasting experiments
-      const filtered = all.filter((e) => {
-        if (e.service !== 'forecasting') return false
-        if (e.status !== 'completed') return false
-        // Match role if set, or accept general forecasting experiments
-        const expRole = e.forecastType || e.targetRole
-        if (expRole) return expRole === role
-        // Fallback name matching
-        const n = e.name.toLowerCase()
-        if (role === 'electric_demand') return n.includes('demand') || n.includes('load') || n.includes('power')
-        if (role === 'pv_generation') return n.includes('pv') || n.includes('solar')
-        if (role === 'market_price') return n.includes('price') || n.includes('tariff')
-        if (role === 'heat_demand') return n.includes('heat') || n.includes('thermal')
-        return true
-      })
-      setExperiments(filtered)
-    } catch {
-      setError('Failed to load completed forecast sources.')
-    } finally {
-      setLoading(false)
+    let cancelled = false
+    ;(async () => {
+      try {
+        const all = await getExperiments(token)
+        if (cancelled) return
+        // Filter completed forecasting experiments
+        const filtered = all.filter((e) => {
+          if (e.service !== 'forecasting') return false
+          if (e.status !== 'completed') return false
+          // Match role if set, or accept general forecasting experiments
+          const expRole = e.forecastType || e.targetRole
+          if (expRole) return expRole === role
+          // Fallback name matching
+          const n = e.name.toLowerCase()
+          if (role === 'electric_demand') return n.includes('demand') || n.includes('load') || n.includes('power')
+          if (role === 'pv_generation') return n.includes('pv') || n.includes('solar')
+          if (role === 'market_price') return n.includes('price') || n.includes('tariff')
+          if (role === 'heat_demand') return n.includes('heat') || n.includes('thermal')
+          return true
+        })
+        setExperiments(filtered)
+      } catch {
+        if (!cancelled) setError('Failed to load completed forecast sources.')
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
     }
   }, [token, role])
 
-  useEffect(() => {
-    void loadCandidates()
-  }, [loadCandidates])
-
   const [selectedDetail, setSelectedDetail] = useState<Experiment | null>(null)
+  const [prevSelectedId, setPrevSelectedId] = useState(selectedId)
+  if (prevSelectedId !== selectedId) {
+    setPrevSelectedId(selectedId)
+    if (!selectedId) setSelectedDetail(null)
+  }
 
   useEffect(() => {
-    if (!token || !selectedId) {
-      setSelectedDetail(null)
-      return
-    }
+    if (!token || !selectedId) return
     let alive = true
     getExperiment(selectedId, token)
       .then((exp) => {

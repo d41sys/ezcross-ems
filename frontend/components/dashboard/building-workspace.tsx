@@ -27,8 +27,8 @@ import {
   SelectValue,
   Text,
   Stack,
+  SlidingHighlight,
 } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
 import { formatDateTime } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type { EnvironmentRun } from '@/lib/api'
@@ -189,6 +189,8 @@ interface BuildingSimulationPanelProps {
   onSelectedRowChange?: (rowId: string | null) => void
 }
 
+const emptyEnvironmentRuns: EnvironmentRun[] = []
+
 export function BuildingSimulationPanel({
   visualizationHref,
   scope,
@@ -197,7 +199,7 @@ export function BuildingSimulationPanel({
   initialRows = emptySimulationRows,
   initialDraft,
   initialRunConfig,
-  environmentRuns = [],
+  environmentRuns = emptyEnvironmentRuns,
   onClose,
   onRowsChange,
   onRunSimulations,
@@ -212,8 +214,8 @@ export function BuildingSimulationPanel({
   const [editingRowId, setEditingRowId] = useState<string | null>(null)
   const [createTargetKey, setCreateTargetKey] = useState('')
   const [filterKey, setFilterKey] = useState(ALL_TARGETS)
-  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([])
-  const [runningRowIds, setRunningRowIds] = useState<string[]>([])
+  const [rawSelectedRowIds, setSelectedRowIds] = useState<string[]>([])
+  const [rawRunningRowIds, setRunningRowIds] = useState<string[]>([])
   const [isRunning, setIsRunning] = useState(false)
   const [runProgress, setRunProgress] = useState(0)
   const [runError, setRunError] = useState<string | null>(null)
@@ -261,6 +263,14 @@ export function BuildingSimulationPanel({
     [entries, activeFilterKey],
   )
   const visibleRowIds = useMemo(() => new Set(visibleEntries.map((entry) => entry.rowId)), [visibleEntries])
+  const selectedRowIds = useMemo(
+    () => rawSelectedRowIds.filter((id) => visibleRowIds.has(id)),
+    [rawSelectedRowIds, visibleRowIds],
+  )
+  const runningRowIds = useMemo(() => {
+    const rowIdSet = new Set(rows.map((row) => row.id))
+    return rawRunningRowIds.filter((id) => rowIdSet.has(id))
+  }, [rawRunningRowIds, rows])
   const runCount = entries.filter((entry) => entry.run).length
   const comparableCount = entries.filter((entry) => entry.run?.comparable).length
   const selection = useMemo(
@@ -276,29 +286,23 @@ export function BuildingSimulationPanel({
         : runConfig
   const editingLocked = editingRowId !== null && (runIndex[editingRowId]?.length ?? 0) > 0
 
-  useEffect(() => {
+  const [prevInitialRows, setPrevInitialRows] = useState(initialRows)
+  if (prevInitialRows !== initialRows) {
+    setPrevInitialRows(initialRows)
     setRows(initialRows)
-  }, [initialRows])
-
-  useEffect(() => {
-    setSelectedRowIds((current) => {
-      const kept = current.filter((id) => visibleRowIds.has(id))
-      return kept.length === current.length ? current : kept
-    })
-  }, [visibleRowIds])
+  }
 
   useEffect(() => {
     onSelectedRowChange?.(selectedRowIds[0] ?? null)
   }, [onSelectedRowChange, selectedRowIds])
 
-  useEffect(() => {
-    setRunningRowIds((current) => current.filter((id) => rows.some((row) => row.id === id)))
-  }, [rows])
-
-  useEffect(() => {
-    if (!initialRunConfig) return
-    setRunConfig(initialRunConfig)
-  }, [initialRunConfig])
+  const [prevInitialRunConfig, setPrevInitialRunConfig] = useState(initialRunConfig)
+  if (prevInitialRunConfig !== initialRunConfig) {
+    setPrevInitialRunConfig(initialRunConfig)
+    if (initialRunConfig) {
+      setRunConfig(initialRunConfig)
+    }
+  }
 
   useEffect(() => {
     const element = panelRef.current

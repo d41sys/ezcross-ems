@@ -24,8 +24,8 @@ import {
   ToolbarActiveFilters,
   ToolbarFilters,
   ToolbarSearch,
+  SlidingHighlight,
 } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
 import type { Experiment, ServiceType } from '@/lib/api/experiments'
 
 type FilterValue = 'all' | ServiceType | 'running' | 'failed'

@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { CalendarClock, Plus } from 'lucide-react'
 import { DashboardPageShell } from '@/components/layout'
@@ -36,21 +36,23 @@ export default function SchedulesPage() {
       ? null
       : schedules.find((s) => s.id === deletingScheduleId) ?? null
 
-  const load = useCallback(async () => {
+  useEffect(() => {
     if (!token) return
-    try {
-      const loadedSchedules = await getSchedules(token)
-      setSchedules(loadedSchedules)
-    } catch {
-      setError('Failed to load schedules.')
-    } finally {
-      setLoading(false)
+    let cancelled = false
+    getSchedules(token)
+      .then((loadedSchedules) => {
+        if (!cancelled) setSchedules(loadedSchedules)
+      })
+      .catch(() => {
+        if (!cancelled) setError('Failed to load schedules.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
   }, [token])
-
-  useEffect(() => {
-    void load()
-  }, [load])
 
   async function handleToggle(s: Schedule) {
     try {

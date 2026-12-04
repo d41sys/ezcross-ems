@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { DashboardPageShell } from '@/components/layout'
 import { ForecastingOverview } from '@/components/forecasting/forecasting-overview'
@@ -16,22 +16,26 @@ export default function ForecastingPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetchTasks = useCallback(async () => {
+  useEffect(() => {
     if (!token) return
-    try {
-      setLoading(true)
-      const data = await listForecastTasks(undefined, token)
-      setTasks(data)
-    } catch {
-      setError('Failed to load forecast tasks.')
-    } finally {
-      setLoading(false)
+    let cancelled = false
+    listForecastTasks(undefined, token)
+      .then((data) => {
+        if (!cancelled) {
+          setTasks(data)
+          setError(null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError('Failed to load forecast tasks.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
   }, [token])
-
-  useEffect(() => {
-    void fetchTasks()
-  }, [fetchTasks])
 
   if (loading && tasks.length === 0) return <Loading />
 

@@ -18,22 +18,11 @@ import {
   ToggleGroupItem,
 } from '@/components/ui'
 import { MessageSquare, Lightbulb, BarChart3 } from 'lucide-react'
+import {
+  getSimulationHourExplanation,
+  type HourlyExplanationData,
+} from '@/lib/api/explanations'
 import { cn } from '@/lib/utils'
-
-interface ExplanationData {
-  hour: number
-  explanation: string
-  template_used: string
-  confidence: number
-  level: string
-  state_snapshot: {
-    price: number
-    soc: number | null
-    action: string
-    grid_import: number
-    grid_export: number
-  }
-}
 
 interface DispatchDataPoint {
   hour: number
@@ -58,22 +47,20 @@ export function ExplanationPanel({
   dispatchData: _dispatchData,
   className,
 }: ExplanationPanelProps) {
-  const [explanation, setExplanation] = useState<ExplanationData | null>(null)
+  const [explanation, setExplanation] = useState<HourlyExplanationData | null>(null)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const [level, setLevel] = useState<'simple' | 'detailed'>('simple')
 
   const fetchExplanation = async (hour: number) => {
     setLoading(true)
+    setError(null)
     try {
-      const response = await fetch(
-        `/api/v1/simulations/${simulationId}/explain/${hour}?level=${level}`
-      )
-      if (response.ok) {
-        const data = await response.json()
-        setExplanation(data)
-      }
-    } catch (error) {
-      console.error('Failed to fetch explanation:', error)
+      const data = await getSimulationHourExplanation(simulationId, hour, level)
+      setExplanation(data)
+    } catch (err) {
+      console.error('Failed to fetch explanation:', err)
+      setError(err instanceof Error ? err.message : 'Unable to load explanation.')
     } finally {
       setLoading(false)
     }
@@ -109,13 +96,21 @@ export function ExplanationPanel({
               type="single"
               size="sm"
               value={level}
-              onValueChange={(v) => setLevel(v as typeof level)}
+              onValueChange={(v) => {
+                if (v === 'simple' || v === 'detailed') setLevel(v)
+              }}
               aria-label="Explanation detail level"
             >
               <ToggleGroupItem value="simple">Simple</ToggleGroupItem>
               <ToggleGroupItem value="detailed">Detailed</ToggleGroupItem>
             </ToggleGroup>
           </div>
+
+          {error && (
+            <Alert variant="danger" size="compact" role="alert">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
 
           {explanation && (
             <div className="space-y-3" role="region" aria-live="polite" aria-label={`Explanation for hour ${explanation.hour}`}>

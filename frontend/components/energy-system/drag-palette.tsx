@@ -1,8 +1,7 @@
 'use client'
 
 import { Building2, CircuitBoard } from 'lucide-react'
-import { Text } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Text, SlidingHighlight } from '@/components/ui'
 
 type DragNodeType = 'building' | 'transformer'
 
