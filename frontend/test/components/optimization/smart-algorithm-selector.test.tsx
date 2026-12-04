@@ -51,7 +51,8 @@ describe('SmartAlgorithmSelector', () => {
 
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith(
-        '/api/v1/simulations/1/recommendation?optimization_goal=balanced'
+        '/api/v1/simulations/1/recommendation?optimization_goal=balanced',
+        expect.objectContaining({ credentials: 'omit' }),
       )
     })
   })
@@ -172,6 +173,7 @@ describe('SmartAlgorithmSelector', () => {
 
     await waitFor(() => {
       expect(consoleError).toHaveBeenCalledWith('Failed to fetch recommendation:', expect.any(Error))
+      expect(screen.getByRole('alert')).toHaveTextContent('Network error')
     })
 
     consoleError.mockRestore()
@@ -189,6 +191,7 @@ describe('SmartAlgorithmSelector', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /get smart recommendation/i })).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toBeInTheDocument()
     })
   })
 })

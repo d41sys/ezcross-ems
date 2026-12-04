@@ -624,34 +624,31 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
   const [sims, setSims] = useState<FlatSim[]>([]);
   const [environmentRuns, setEnvironmentRuns] = useState<EnvironmentRun[]>([]);
   const [loading, setLoading] = useState(true);
-  const [runKpis, setRunKpis] = useState<Record<string, EnvironmentRunKpis> | null>(null);
-  /** Hourly series + the run's hour/battery config, keyed by simulation ID (latest completed run). */
-  const [hourlyRuns, setHourlyRuns] = useState<Record<string, HourlyRun> | null>(null);
   /** Non-null while waiting for a RUNNING/QUEUED run to finish. */
   const [pollingRunId, setPollingRunId] = useState<number | null>(null);
-  /** ID of the most recently loaded run (for export). */
-  const [activeRunId, setActiveRunId] = useState<number | null>(null);
+  /** ID of the most recently dispatched run (overrides derived primaryRunId while in flight). */
+  const [dispatchedRunId, setDispatchedRunId] = useState<number | null>(null);
   /** Error message from a FAILED run. */
   const [runError, setRunError] = useState<string | null>(null);
   const [isPlotting, setIsPlotting] = useState(false);
   const [comparisonMode, setComparisonMode] = useState(true);
   const [selectedPrimaryId, setSelectedPrimaryId] = useState<string>("");
   const [selectedSecondaryId, setSelectedSecondaryId] = useState<string>("");
-  const [selectedBuilding, setSelectedBuilding] = useState("F");
   const { setHeaderState, clearHeaderState } = useHeaderState();
 
   const token = session?.user?.accessToken ?? "";
-  const buildingName = env
-    ? extractStoredBuildingInfo(env, "", env.name).name
-    : null;
-  const buildingDisplayName =
-    typeof buildingName === "string" && buildingName.trim().length > 0
-      ? buildingName
-      : env?.name || selectedBuilding;
   const storedRunConfig = extractStoredRunConfig(env ?? null);
 
   // ── Polling hook — only active while pollingRunId is non-null ──────────────
   const runState = useEnvironmentRun(token || null, envId, pollingRunId);
+  const [prevRunStatus, setPrevRunStatus] = useState(runState.status);
+  if (prevRunStatus !== runState.status) {
+    setPrevRunStatus(runState.status);
+    if (runState.status === 'FAILED') {
+      setRunError(runState.error ?? 'Experiment failed.');
+      setPollingRunId(null);
+    }
+  }
 
   // When polling reports COMPLETED, do a final fetch to grab the series data.
   useEffect(() => {
@@ -663,10 +660,6 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
           return [run, ...remaining]
         });
       });
-    }
-    if (runState.status === 'FAILED') {
-      setRunError(runState.error ?? 'Experiment failed.');
-      setPollingRunId(null);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runState.status]);
@@ -760,7 +753,16 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
     simulationOptions[1] ??
     primaryOption;
 
-  useEffect(() => {
+  const selectedBuilding = primaryOption ? primaryOption.label.slice(0, 1).toUpperCase() : "F";
+  const buildingName = env
+    ? extractStoredBuildingInfo(env, "", env.name).name
+    : null;
+  const buildingDisplayName =
+    typeof buildingName === "string" && buildingName.trim().length > 0
+      ? buildingName
+      : env?.name || selectedBuilding;
+
+  const derivedRunData = useMemo(() => {
     const nextKpis: Record<string, EnvironmentRunKpis> = {}
     const nextHourly: Record<string, HourlyRun> = {}
     const selectedIds = [selectedPrimaryId, comparisonMode ? selectedSecondaryId : ''].filter(Boolean)
@@ -779,14 +781,20 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
       }
     }
 
-    setRunKpis(Object.keys(nextKpis).length > 0 ? nextKpis : null)
-    setHourlyRuns(Object.keys(nextHourly).length > 0 ? nextHourly : null)
-
     const primaryRun = selectedPrimaryId
       ? getLatestCompletedRunForRow(environmentRuns, selectedPrimaryId)
       : null
-    setActiveRunId(primaryRun?.runId ?? null)
+
+    return {
+      runKpis: Object.keys(nextKpis).length > 0 ? nextKpis : null,
+      hourlyRuns: Object.keys(nextHourly).length > 0 ? nextHourly : null,
+      primaryRunId: primaryRun?.runId ?? null,
+    }
   }, [comparisonMode, env, environmentRuns, selectedPrimaryId, selectedSecondaryId])
+
+  const runKpis = isPlotting || pollingRunId != null ? null : derivedRunData.runKpis
+  const hourlyRuns = isPlotting || pollingRunId != null ? null : derivedRunData.hourlyRuns
+  const activeRunId = derivedRunData.primaryRunId ?? dispatchedRunId
 
   // The monthly preview only draws while a simulation has no hourly run.
   const primaryData = useMemo(
@@ -810,13 +818,6 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
     return () => clearHeaderState();
   }, [clearHeaderState, env, setHeaderState]);
 
-  useEffect(() => {
-    if (!primaryOption) return;
-    setSelectedBuilding(primaryOption.label.slice(0, 1).toUpperCase());
-  }, [primaryOption]);
-
-
-
   async function handlePlot() {
     if (!env || !token || isPlotting) return;
 
@@ -828,8 +829,6 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
 
     setIsPlotting(true);
     setRunError(null);
-    setRunKpis(null);
-    setHourlyRuns(null);
 
     try {
       const run = await createEnvironmentRun(token, envId, {
@@ -838,7 +837,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
         input_metadata_snapshot: (env.metadata as Record<string, unknown>) ?? {},
         status: 'PENDING',
       });
-      setActiveRunId(run.id);
+      setDispatchedRunId(run.id);
 
       // If backend ran synchronously (no Celery), results are already in the response
       if (run.result_summary != null) {

@@ -54,7 +54,6 @@ export const Horizontal: Story = {
 }
 
 export const WithErrorState: Story = {
-  name: 'With Error State',
   render: () => (
     <div className="max-w-md p-4">
       <Timeline

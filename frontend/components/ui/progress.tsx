@@ -111,7 +111,7 @@ const Progress = forwardRef<HTMLDivElement, ProgressProps>(
                   className="relative h-full flex-1 overflow-hidden rounded-full bg-(--surface-subtle) border border-(--border-subtle)"
                 >
                   <div
-                    className={cn('h-full transition-all duration-300 ease-out', fillColor)}
+                    className={cn('h-full transition-[width,background-color] duration-300 ease-out', fillColor)}
                     style={{ width: partialWidth }}
                   />
                 </div>
@@ -134,7 +134,7 @@ const Progress = forwardRef<HTMLDivElement, ProgressProps>(
             {isIndeterminate ? (
               <div
                 className={cn(
-                  'h-full w-1/3 rounded-full animate-pulse transition-all duration-500 ease-in-out',
+                  'h-full w-1/3 rounded-full motion-safe:animate-pulse transition-[transform,opacity] duration-500 ease-in-out',
                   fillColor,
                 )}
                 style={{
@@ -144,7 +144,7 @@ const Progress = forwardRef<HTMLDivElement, ProgressProps>(
             ) : (
               <div
                 className={cn(
-                  'h-full rounded-full transition-all duration-300 ease-out',
+                  'h-full rounded-full transition-[width,background-color] duration-300 ease-out',
                   fillColor,
                 )}
                 style={{ width: `${percent}%` }}

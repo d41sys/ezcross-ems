@@ -492,12 +492,22 @@ interface HoverLayout {
   gridBottom: number
 }
 
+/** Theme tokens for the hover crosshair, time badge, and series markers (pre-resolved, zero per-frame DOM reads). */
+interface HoverTheme {
+  axisColor: string
+  borderColor: string
+  surface: string
+  tooltipBg: string
+  tooltipText: string
+  tooltipBorder: string
+}
+
 function updateHoverGraphic(
   chart: ECharts,
   index: number | null,
   series: EnergyTimeSeriesSeries[],
   hiddenSeries: Set<string>,
-  axisColor: string,
+  hoverTheme: HoverTheme,
   labels: string[],
   layout: HoverLayout,
 ) {
@@ -519,7 +529,7 @@ function updateHoverGraphic(
     id: 'energy-hover-line',
     type: 'line',
     shape: { x1: x, y1: 14, x2: x, y2: lineBottom },
-    style: { stroke: 'rgba(148, 163, 184, 0.7)', lineWidth: 1, lineDash: [] },
+    style: { stroke: hoverTheme.axisColor, opacity: 0.7, lineWidth: 1, lineDash: [] },
     silent: true,
     z: 100,
   }]
@@ -534,13 +544,13 @@ function updateHoverGraphic(
         y: labelY,
         textAlign: 'center',
         textVerticalAlign: 'middle',
-        fill: '#f1f5f9',
+        fill: hoverTheme.tooltipText,
         fontSize: 11,
         fontWeight: 'bold',
-        backgroundColor: '#06161a',
+        backgroundColor: hoverTheme.tooltipBg,
         padding: [3, 6],
         borderRadius: 4,
-        borderColor: 'rgba(255, 255, 255, 0.25)',
+        borderColor: hoverTheme.tooltipBorder,
         borderWidth: 1,
       },
       silent: true,
@@ -548,8 +558,7 @@ function updateHoverGraphic(
     })
   }
 
-  const surfaceToken = resolveTokenColor('var(--surface-default)')
-  const surface = surfaceToken.startsWith('var(') ? '#ffffff' : surfaceToken
+  const { surface } = hoverTheme
   for (const item of series) {
     if (hiddenSeries.has(item.id)) continue
     // A band marks both of its bounds.
@@ -606,7 +615,11 @@ export function EnergyTimeSeriesChart({
   const [axisLabelChars, setAxisLabelChars] = useState<AxisLabelChars | null>(null)
   const chartRef = useRef<ECharts | null>(null)
   const hoverResizeObserverRef = useRef<ResizeObserver | null>(null)
-  const { axisColor, gridColor, isDark } = useChartTheme()
+  const { axisColor, borderColor, gridColor, isDark, surface, tooltipBg, tooltipBorder, tooltipText } = useChartTheme()
+  const hoverTheme = useMemo<HoverTheme>(
+    () => ({ axisColor, borderColor, surface, tooltipBg, tooltipBorder, tooltipText }),
+    [axisColor, borderColor, surface, tooltipBg, tooltipBorder, tooltipText],
+  )
 
   // ── Day / Year window ───────────────────────────────────────────────────────
   const perDay = samplesPerDay != null && samplesPerDay > 0 && samplesPerDay < allLabels.length ? samplesPerDay : allLabels.length
@@ -708,13 +721,13 @@ export function EnergyTimeSeriesChart({
           valueChars: Math.max(format(lo).length, format(hi).length, 3),
         }
       }),
-    [axisColor, gridColor, isDark, series, windowFrom, windowTo],
+    [isDark, series, windowFrom, windowTo],
   )
   const hoverStateRef = useRef({
     hoverIndex,
     resolvedSeries,
     hiddenSeries,
-    axisColor,
+    hoverTheme,
     labels,
     layout: { gridBottom: 48 } as HoverLayout,
     moveCursor,
@@ -1058,7 +1071,7 @@ export function EnergyTimeSeriesChart({
       hoverIndex,
       resolvedSeries,
       hiddenSeries,
-      axisColor,
+      hoverTheme,
       labels,
       layout: hoverLayout,
       moveCursor,
@@ -1070,8 +1083,8 @@ export function EnergyTimeSeriesChart({
   })
   useEffect(() => {
     if (!chartRef.current) return
-    updateHoverGraphic(chartRef.current, hoverIndex, resolvedSeries, hiddenSeries, axisColor, labels, hoverLayout)
-  }, [axisColor, chartOption, hiddenSeries, hoverIndex, hoverLayout, labels, resolvedSeries])
+    updateHoverGraphic(chartRef.current, hoverIndex, resolvedSeries, hiddenSeries, hoverTheme, labels, hoverLayout)
+  }, [chartOption, hiddenSeries, hoverIndex, hoverLayout, hoverTheme, labels, resolvedSeries])
   useEffect(() => {
     if (chartOption !== null) return
     hoverResizeObserverRef.current?.disconnect()
@@ -1151,7 +1164,7 @@ export function EnergyTimeSeriesChart({
                     state.hoverIndex,
                     state.resolvedSeries,
                     state.hiddenSeries,
-                    state.axisColor,
+                    state.hoverTheme,
                     state.labels,
                     state.layout,
                   )

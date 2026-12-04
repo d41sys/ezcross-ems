@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
-import { Badge, statusToBadgeVariant, BadgeGroup } from '@/components/ui/badge'
+import { Badge, statusToBadgeVariant } from '@/components/ui/badge'
 
 describe('Badge', () => {
   it('renders children', () => {

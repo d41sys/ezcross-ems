@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { BookTemplate } from 'lucide-react'
 import {
   Dialog,
@@ -34,18 +34,18 @@ const CATEGORIES = [
 ] as const
 
 export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDialogProps) {
-  const [name, setName] = useState('')
-  const [category, setCategory] = useState<'building' | 'layout'>('building')
+  const [name, setName] = useState(template?.name ?? '')
+  const [category, setCategory] = useState<'building' | 'layout'>(template?.category ?? 'building')
+  const [prevTemplate, setPrevTemplate] = useState(template)
   const [isPending, setIsPending] = useState(false)
 
-  useEffect(() => {
-     
+  if (prevTemplate !== template) {
+    setPrevTemplate(template)
     if (template) {
       setName(template.name)
       setCategory(template.category)
     }
-     
-  }, [template])
+  }
 
   if (!template) return null
 

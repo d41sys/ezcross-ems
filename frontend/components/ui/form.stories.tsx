@@ -9,7 +9,6 @@ import {
   FormActions,
   FieldSet,
   FieldLegend,
-  FieldGroup,
 } from './form'
 import { Text } from './text'
 import { Input } from './input'

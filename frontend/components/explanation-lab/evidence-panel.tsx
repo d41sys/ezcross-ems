@@ -2,8 +2,7 @@
 
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
-import { Button, Collapse, Text } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Button, Collapse, Text, SlidingHighlight } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import type { ExplanationArtifact, ExplanationBlock, ExplanationSelection } from '@/types/explanation-artifact'
 import { EvidenceAgentThread } from './evidence-agent-thread'

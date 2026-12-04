@@ -2,9 +2,6 @@
 
 import { useState, useEffect, useCallback, startTransition } from 'react'
 import {
-  Check,
-  X,
-  AlertTriangle,
   Download,
   ShieldCheck,
   FileText,

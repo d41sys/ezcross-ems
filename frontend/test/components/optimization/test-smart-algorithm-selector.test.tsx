@@ -131,7 +131,8 @@ describe('SmartAlgorithmSelector', () => {
 
     await waitFor(() => {
       expect(mockFetch).toHaveBeenCalledWith(
-        '/api/v1/simulations/99/recommendation?optimization_goal=balanced'
+        '/api/v1/simulations/99/recommendation?optimization_goal=balanced',
+        expect.objectContaining({ credentials: 'omit' }),
       )
     })
   })

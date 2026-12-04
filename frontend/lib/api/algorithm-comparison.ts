@@ -99,3 +99,21 @@ export async function getAlgorithmComparison(
     }
   )
 }
+
+export interface AlgorithmRecommendation {
+  algorithm: string
+  confidence: number
+  rationale: string
+  simulation_id?: number
+}
+
+export async function getAlgorithmRecommendation(
+  simulationId: number,
+  optimizationGoal = 'balanced',
+  token?: string,
+): Promise<AlgorithmRecommendation> {
+  return apiFetch<AlgorithmRecommendation>(
+    `/simulations/${simulationId}/recommendation?optimization_goal=${encodeURIComponent(optimizationGoal)}`,
+    { token },
+  )
+}

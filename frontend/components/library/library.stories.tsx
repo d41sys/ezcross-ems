@@ -241,7 +241,6 @@ export const AddReference: Story = {
 }
 
 export const EmptyWorkspace: Story = {
-  name: 'Empty Workspace',
   render: shell,
   parameters: { mockApi: emptyLibraryMockApi },
   play: async ({ canvasElement }) => {

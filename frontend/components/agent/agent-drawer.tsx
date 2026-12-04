@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowUpRight, History, Maximize2, MessageSquare, Minimize2, Plus, Sparkles, SquarePen, X } from 'lucide-react'
-import { Button, Collapse, Spinner, Text } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Button, Collapse, Spinner, Text, SlidingHighlight } from '@/components/ui'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
 import { listConversations } from '@/lib/api/agent'
 import { getEnvironments } from '@/lib/api/environments'

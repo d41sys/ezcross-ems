@@ -58,7 +58,6 @@ export const Segmented: Story = {
 }
 
 export const StatusVariants: Story = {
-  name: 'Status Variants',
   render: () => (
     <div className="flex max-w-md flex-col gap-5 p-4">
       <Progress value={85} variant="brand" label="Rooftop PV capacity factor" />

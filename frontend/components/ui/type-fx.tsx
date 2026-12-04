@@ -36,14 +36,16 @@ function TypeFx({ words, speed = 55, delay = 0, hold = 1800, loop = true, classN
       return promise
     }
 
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setText(list[list.length - 1] ?? '')
-      setDone(true)
-      return
-    }
-
-    setDone(false)
     ;(async () => {
+      await Promise.resolve()
+      if (cancelled) return
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setText(list[list.length - 1] ?? '')
+        setDone(true)
+        return
+      }
+
+      setDone(false)
       await wait(delay)
       for (let index = 0; !cancelled; index = (index + 1) % list.length) {
         const word = list[index]

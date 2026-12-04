@@ -241,7 +241,6 @@
 
     --text-primary:   #111827;
     --text-secondary: #6b7280;
-    --text-muted:     #9ca3af;
 
     /* One elevation for the whole app and it is not a shadow: a floating
        surface is edged by a 1px hairline ring. sm/md/lg are aliases so every
@@ -282,6 +281,7 @@
 
     --neutral-background-strong:    var(--surface-100);
     --neutral-background-medium:    var(--surface-50);
+    --neutral-background-weak:      var(--surface-0);
     --neutral-on-background-strong: #0f172a;
     --neutral-on-background-medium: #374151;
     --neutral-on-background-weak:   #6b7280;
@@ -330,8 +330,6 @@
     --success-border: color-mix(in srgb, #10b981 26%, transparent);
     /* 62%, not 82%: 4.63:1 on the success surface (was 3.12:1). */
     --success-foreground: color-mix(in srgb, #10b981 62%, var(--text-default));
-    --success-text: var(--success-foreground);
-    --error-text: var(--danger-foreground);
     --status-blue: #3b82f6;
     --status-indigo: #6366f1;
     --status-violet: #8b5cf6;
@@ -404,11 +402,6 @@
     --shadow-md: var(--app-shadow-warm-md);
     --shadow-lg: var(--app-shadow-warm-lg);
 
-    /* ── Design system short-form aliases ── */
-    --accent-medium: var(--accent-background-medium);
-    --accent-strong: var(--accent-background-strong);
-    --accent-soft:   var(--accent-background-soft);
-    --accent-weak:   var(--accent-background-weak);
     --motion-sm: var(--motion-duration-sm);
     --motion-md: var(--motion-duration-md);
     --motion-lg: var(--motion-duration-lg);
@@ -445,7 +438,6 @@
 
     --text-primary:   var(--graphite-50);
     --text-secondary: var(--graphite-300);
-    --text-muted:     var(--graphite-400);
 
     --app-shadow-float: 0 0 0 1px var(--border-default);
     --app-shadow-warm-sm: var(--app-shadow-float);
@@ -502,7 +494,6 @@
     --interactive-ghost-hover: var(--graphite-800);
     --interactive-selected-bg: color-mix(in srgb, var(--accent-background-medium) 16%, transparent);
     --interactive-selected-border: color-mix(in srgb, var(--accent-background-soft) 24%, transparent);
-    --interactive-selected-text: var(--text-default);
     --interactive-halo: color-mix(in srgb, var(--accent-background-soft) 14%, transparent);
     --focus-ring: color-mix(in srgb, var(--accent-background-soft) 55%, transparent);
     --focus-ring-soft: color-mix(in srgb, var(--accent-background-soft) 18%, transparent);
@@ -567,7 +558,7 @@
     /* ── Entity type colours (dark) ── */
     --entity-lec:      #fbbf24;
     --entity-lec-surface: color-mix(in srgb, #fbbf24 14%, transparent);
-    --entity-building: var(--accent-background-strong);
+    --entity-building: var(--accent-text);
     --entity-building-surface: color-mix(in srgb, var(--accent-background-medium) 14%, transparent);
 
     /* ── Market badge colours (dark) ── */
@@ -595,6 +586,16 @@
      surface (as in shadcn), never the brand colour. */
   :root,
   .dark {
+    /* Shared semantic aliases that reference mode-overridden tokens — declared on both
+       selectors so CSS custom-property inheritance re-resolves inside `.dark`. */
+    --success-text: var(--success-foreground);
+    --error-text: var(--danger-foreground);
+    --interactive-selected-text: var(--text-default);
+    --accent-medium: var(--accent-background-medium);
+    --accent-strong: var(--accent-background-strong);
+    --accent-soft:   var(--accent-background-soft);
+    --accent-weak:   var(--accent-background-weak);
+
     --background: var(--surface-bg);
     --foreground: var(--text-default);
     --card: var(--surface-bg);

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { Alert, AlertDescription, AlertTitle } from './alert'
+import { Alert } from './alert'
 import { Button } from './button'
 
 const meta: Meta<typeof Alert> = {
