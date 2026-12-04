@@ -71,7 +71,11 @@ function CompactNumberField({
   onCommit: (v: number) => void
 }) {
   const [draft, setDraft] = useState(String(value))
-  useEffect(() => { setDraft(String(value)) }, [value])
+  const [prevValue, setPrevValue] = useState(value)
+  if (prevValue !== value) {
+    setPrevValue(value)
+    setDraft(String(value))
+  }
 
   function commit() {
     const parsed = Number(draft)

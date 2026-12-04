@@ -603,13 +603,18 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
     [],
   )
 
+  const [prevMetalearnDataset, setPrevMetalearnDataset] = useState(state.metalearn.datasetName)
+  if (prevMetalearnDataset !== state.metalearn.datasetName) {
+    setPrevMetalearnDataset(state.metalearn.datasetName)
+    if (state.metalearn.datasetName === null) {
+      setMetalearnProfiles([])
+    }
+  }
+
   // Canned profile names (Building_1..N) for the chosen dataset — powers the
   // explicit per-building mapping dropdown in Step 4.
   useEffect(() => {
-    if (state.metalearn.datasetName === null) {
-      setMetalearnProfiles([])
-      return
-    }
+    if (state.metalearn.datasetName === null) return
     let active = true
     void getMetaLearnBuildings(state.metalearn.datasetName, token)
       .then(names => { if (active) setMetalearnProfiles(names) })

@@ -47,63 +47,72 @@ export function SimulationsClient({ envId, simulationId }: { envId: number; simu
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
 
-  const loadData = useCallback(async () => {
+  const [reloadKey, setReloadKey] = useState(0)
+  const loadData = useCallback(() => {
+    setReloadKey((k) => k + 1)
+  }, [])
+
+  useEffect(() => {
+    if (status === 'loading') return
     if (status === 'unauthenticated') {
       router.push('/auth/login')
       return
     }
     if (!token) return
 
-    try {
-      const scenariosResponse = await apiFetch<Scenario[]>(
-        `/environments/${envId}/scenarios`,
-        { token },
-      )
+    let cancelled = false
+    ;(async () => {
+      try {
+        const scenariosResponse = await apiFetch<Scenario[]>(
+          `/environments/${envId}/scenarios`,
+          { token },
+        )
 
-      const flat: FlatSimulation[] = []
-      for (const scenario of scenariosResponse) {
-        try {
-          const strategies = await apiFetch<Strategy[]>(
-            `/scenarios/${scenario.id}/strategies`,
-            { token },
-          )
-          for (const strat of strategies) {
-            const stratSims = await apiFetch<Simulation[]>(
-              `/strategies/${strat.id}/simulations`,
+        const flat: FlatSimulation[] = []
+        for (const scenario of scenariosResponse) {
+          try {
+            const strategies = await apiFetch<Strategy[]>(
+              `/scenarios/${scenario.id}/strategies`,
               { token },
             )
-            for (const sim of stratSims) {
-              flat.push({
-                ...sim,
-                scenario_name: scenario.name,
-                scenario_id: scenario.id,
-              })
+            for (const strat of strategies) {
+              const stratSims = await apiFetch<Simulation[]>(
+                `/strategies/${strat.id}/simulations`,
+                { token },
+              )
+              for (const sim of stratSims) {
+                flat.push({
+                  ...sim,
+                  scenario_name: scenario.name,
+                  scenario_id: scenario.id,
+                })
+              }
             }
+          } catch {
+            // skip scenarios with no strategies
           }
-        } catch {
-          // skip scenarios with no strategies
         }
+
+        if (cancelled) return
+        setScenarios(scenariosResponse)
+        setSims(
+          flat.sort(
+            (a, b) =>
+              new Date(b.created_at).getTime() -
+              new Date(a.created_at).getTime(),
+          ),
+        )
+      } catch {
+        // Non-critical loading failure
+      } finally {
+        if (!cancelled) setLoading(false)
       }
+    })()
 
-      setScenarios(scenariosResponse)
-      setSims(
-        flat.sort(
-          (a, b) =>
-            new Date(b.created_at).getTime() -
-            new Date(a.created_at).getTime(),
-        ),
-      )
-    } catch {
-      // Non-critical loading failure
-    } finally {
-      setLoading(false)
+    return () => {
+      cancelled = true
     }
-  }, [envId, router, status, token])
-
-  useEffect(() => {
-    if (status === 'loading') return
-    void loadData()
-  }, [loadData, status])
+  }, [envId, router, status, token, reloadKey])
 
   const records: SimulationRecord[] = useMemo(() => {
     const visible = simulationId === undefined ? sims : sims.filter((sim) => String(sim.id) === simulationId)

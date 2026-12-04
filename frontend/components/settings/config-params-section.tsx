@@ -307,25 +307,39 @@ export function ConfigParamsSection({ token, workspaceId, id, className }: Props
   const [selectedNamespace, setSelectedNamespace] = useState<string>('all')
   const { toast } = useToast()
 
-  const load = useCallback(async () => {
+  const [reloadKey, setReloadKey] = useState(0)
+  const load = useCallback(() => {
     if (workspaceId === null) return
     setLoading(true)
     setFetchError(null)
-    try {
-      const data = await getConfigParams(token, 'workspace', workspaceId)
-      setParams(data)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load configuration'
-      setFetchError(msg)
-      toast('error', msg)
-    } finally {
-      setLoading(false)
-    }
-  }, [token, workspaceId, toast])
+    setReloadKey((k) => k + 1)
+  }, [workspaceId])
 
   useEffect(() => {
-    void load()
-  }, [load])
+    if (workspaceId === null) return
+    let cancelled = false
+    ;(async () => {
+      await Promise.resolve()
+      if (cancelled) return
+      setLoading(true)
+      setFetchError(null)
+      try {
+        const data = await getConfigParams(token, 'workspace', workspaceId)
+        if (!cancelled) setParams(data)
+      } catch (err) {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Failed to load configuration'
+          setFetchError(msg)
+          toast('error', msg)
+        }
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [token, workspaceId, toast, reloadKey])
 
   const handleUpdated = useCallback((updated: ConfigParameterRead) => {
     setParams((prev) =>

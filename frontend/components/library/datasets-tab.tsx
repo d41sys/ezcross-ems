@@ -53,22 +53,35 @@ export function DatasetsTab({ token, workspaceId }: DatasetsTabProps) {
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
 
-  const fetchDatasets = useCallback(async () => {
+  const [reloadKey, setReloadKey] = useState(0)
+  const fetchDatasets = useCallback(() => {
     setLoading(true)
     setError(null)
-    try {
-      setRawDatasets(await getLibraryDatasets(token, workspaceId))
-    } catch {
-      setError('Failed to load datasets.')
-      setRawDatasets([])
-    } finally {
-      setLoading(false)
-    }
-  }, [token, workspaceId])
+    setReloadKey((k) => k + 1)
+  }, [])
 
   useEffect(() => {
-    void fetchDatasets()
-  }, [fetchDatasets])
+    let cancelled = false
+    getLibraryDatasets(token, workspaceId)
+      .then((rows) => {
+        if (!cancelled) {
+          setRawDatasets(rows)
+          setError(null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setError('Failed to load datasets.')
+          setRawDatasets([])
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [token, workspaceId, reloadKey])
 
   const datasets = useMemo(() => rawDatasets.map(toDataset), [rawDatasets])
   const previewDataset = datasets.find((d) => d.id === previewId) ?? null

@@ -196,6 +196,7 @@ export const BuildingPreview = memo(function BuildingPreview({
   }, [pinnedId])
 
   useEffect(() => {
+    let cancelled = false
     let webGl = false
     try {
       const probe = document.createElement('canvas')
@@ -203,7 +204,12 @@ export const BuildingPreview = memo(function BuildingPreview({
     } catch {
       // Treated as no WebGL.
     }
-    setState(webGl ? 'loading' : 'fallback')
+    queueMicrotask(() => {
+      if (!cancelled) setState(webGl ? 'loading' : 'fallback')
+    })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const assetNames = siteAssets.map((a) => SITE_ASSET_META[a.kind].label.toLowerCase())

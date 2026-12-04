@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   BarChart3,
   BookOpen,
@@ -318,21 +318,22 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
   const [deletingRef, setDeletingRef] = useState<ReferenceRead | null>(null)
   const [deleteLoading, setDeleteLoading] = useState(false)
 
-  const fetchReferences = useCallback(async () => {
-    setLoading(true)
-    try {
-      const result = await getLibraryReferences(token, workspaceId)
-      setReferences(result)
-    } catch {
-      setReferences([])
-    } finally {
-      setLoading(false)
+  useEffect(() => {
+    let cancelled = false
+    getLibraryReferences(token, workspaceId)
+      .then((result) => {
+        if (!cancelled) setReferences(result)
+      })
+      .catch(() => {
+        if (!cancelled) setReferences([])
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
   }, [token, workspaceId])
-
-  useEffect(() => {
-    void fetchReferences()
-  }, [fetchReferences])
 
   const filtered = useMemo(() => {
     return references.filter((ref) => {

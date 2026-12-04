@@ -110,6 +110,16 @@ export function ActivityClient() {
     }
   }, [token])
 
+  const queryKey = `${token}|${status}|${filterKey}|${reloadKey}`
+  const [prevQueryKey, setPrevQueryKey] = useState(queryKey)
+  if (prevQueryKey !== queryKey) {
+    setPrevQueryKey(queryKey)
+    if (status === 'authenticated' && token) {
+      setResult(null)
+      setError(null)
+    }
+  }
+
   useEffect(() => {
     if (status === 'loading') return
     if (status === 'unauthenticated') {
@@ -118,8 +128,6 @@ export function ActivityClient() {
     }
     if (!token) return
     let ignore = false
-    setResult(null)
-    setError(null)
     getActivity(token, {
       categories,
       environmentIds,
