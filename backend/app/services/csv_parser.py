@@ -15,8 +15,14 @@ from pydantic import BaseModel, Field
 class CSVParseResult(BaseModel):
     """Result of CSV parsing."""
 
-    values: list[float] = Field(description="Hourly kW values (up to 8760)")
-    resolution_minutes: int = Field(description="Detected resolution: 15 or 60")
+    values: list[float] = Field(
+        description="Parsed kW values (hourly up to 8760, or native 15-min up to 35040)"
+    )
+    resolution_minutes: int = Field(description="Detected input resolution: 15 or 60")
+    output_resolution_minutes: int = Field(
+        default=60,
+        description="Resolution of returned values: 15 when preserved, 60 otherwise",
+    )
     row_count: int = Field(description="Number of raw rows parsed")
     preview: list[dict[str, object]] = Field(description="First 24 rows for UI preview")
     warnings: list[str] = Field(default_factory=list)
@@ -260,11 +266,16 @@ def _build_preview(
 # ---------------------------------------------------------------------------
 
 
-def parse_demand_csv(file_content: bytes, expected_hours: int = 8760) -> CSVParseResult:
+def parse_demand_csv(
+    file_content: bytes,
+    expected_hours: int = 8760,
+    preserve_resolution: bool = False,
+) -> CSVParseResult:
     """Parse a demand profile CSV (TROEF format).
 
     TROEF format: CSV with columns like 'timestamp,demand_kW' or just hourly values.
-    Supports 15-min resolution (resample to 1h by averaging) or 1h resolution.
+    Supports 15-min MTU resolution (preserved when ``preserve_resolution=True``,
+    otherwise resampled to 1h by averaging) or 1h resolution.
     Validates: no NaN, no negative values, correct row count.
     """
     headers, data_rows, _delim = _read_csv(file_content, _DEMAND_NAMES)
@@ -294,30 +305,36 @@ def parse_demand_csv(file_content: bytes, expected_hours: int = 8760) -> CSVPars
 
     raw_row_count = len(values)
 
-    # Detect resolution and resample if needed
+    # Detect resolution and optionally preserve native 15-min MTU cadence
     resolution = (
         _detect_resolution(timestamps)
         if timestamps
         else _guess_resolution(len(values), expected_hours)
     )
 
-    if resolution == 15:
+    if resolution == 15 and not preserve_resolution:
         warnings.append(
             f"Detected 15-min resolution ({raw_row_count} rows). "
             "Resampling to hourly by averaging groups of 4."
         )
         values = _resample_15min_to_hourly(values)
+        output_resolution = 60
+    else:
+        output_resolution = resolution
+
+    expected_steps = expected_hours * 4 if output_resolution == 15 else expected_hours
+    unit_label = "15-min" if output_resolution == 15 else "hourly"
 
     # Validate row count
-    if len(values) > expected_hours:
+    if len(values) > expected_steps:
         warnings.append(
-            f"Data has {len(values)} hourly values, expected {expected_hours}. "
+            f"Data has {len(values)} {unit_label} values, expected {expected_steps}. "
             "Truncating to expected length."
         )
-        values = values[:expected_hours]
-    elif len(values) < expected_hours:
+        values = values[:expected_steps]
+    elif len(values) < expected_steps:
         warnings.append(
-            f"Data has {len(values)} hourly values, expected {expected_hours}. "
+            f"Data has {len(values)} {unit_label} values, expected {expected_steps}. "
             "Consider providing a full year of data."
         )
 
@@ -326,6 +343,7 @@ def parse_demand_csv(file_content: bytes, expected_hours: int = 8760) -> CSVPars
     return CSVParseResult(
         values=values,
         resolution_minutes=resolution,
+        output_resolution_minutes=output_resolution,
         row_count=raw_row_count,
         preview=preview,
         warnings=warnings,
@@ -333,7 +351,9 @@ def parse_demand_csv(file_content: bytes, expected_hours: int = 8760) -> CSVPars
 
 
 def parse_pv_generation_csv(
-    file_content: bytes, expected_hours: int = 8760
+    file_content: bytes,
+    expected_hours: int = 8760,
+    preserve_resolution: bool = False,
 ) -> CSVParseResult:
     """Parse PV generation CSV. Similar to demand but allows zero values."""
     headers, data_rows, _delim = _read_csv(file_content, _PV_NAMES)
@@ -363,30 +383,36 @@ def parse_pv_generation_csv(
 
     raw_row_count = len(values)
 
-    # Detect resolution and resample if needed
+    # Detect resolution and optionally preserve native 15-min MTU cadence
     resolution = (
         _detect_resolution(timestamps)
         if timestamps
         else _guess_resolution(len(values), expected_hours)
     )
 
-    if resolution == 15:
+    if resolution == 15 and not preserve_resolution:
         warnings.append(
             f"Detected 15-min resolution ({raw_row_count} rows). "
             "Resampling to hourly by averaging groups of 4."
         )
         values = _resample_15min_to_hourly(values)
+        output_resolution = 60
+    else:
+        output_resolution = resolution
+
+    expected_steps = expected_hours * 4 if output_resolution == 15 else expected_hours
+    unit_label = "15-min" if output_resolution == 15 else "hourly"
 
     # Validate row count
-    if len(values) > expected_hours:
+    if len(values) > expected_steps:
         warnings.append(
-            f"Data has {len(values)} hourly values, expected {expected_hours}. "
+            f"Data has {len(values)} {unit_label} values, expected {expected_steps}. "
             "Truncating to expected length."
         )
-        values = values[:expected_hours]
-    elif len(values) < expected_hours:
+        values = values[:expected_steps]
+    elif len(values) < expected_steps:
         warnings.append(
-            f"Data has {len(values)} hourly values, expected {expected_hours}. "
+            f"Data has {len(values)} {unit_label} values, expected {expected_steps}. "
             "Consider providing a full year of data."
         )
 
@@ -395,6 +421,7 @@ def parse_pv_generation_csv(
     return CSVParseResult(
         values=values,
         resolution_minutes=resolution,
+        output_resolution_minutes=output_resolution,
         row_count=raw_row_count,
         preview=preview,
         warnings=warnings,

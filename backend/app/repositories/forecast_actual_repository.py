@@ -89,6 +89,17 @@ class ForecastActualRepository:
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_experiment_ids_since(self, since: datetime) -> list[int]:
+        """Return distinct experiment IDs with actuals recorded on or after ``since``."""
+        stmt = (
+            select(ForecastActual.experiment_id)
+            .where(ForecastActual.valid_time >= since)
+            .distinct()
+            .order_by(ForecastActual.experiment_id)
+        )
+        result = await self.db.execute(stmt)
+        return [int(exp_id) for exp_id in result.scalars().all()]
+
     async def count_by_experiment(self, experiment_id: int) -> int:
         """Count total actuals for an experiment."""
         from sqlalchemy import func

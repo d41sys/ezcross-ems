@@ -51,6 +51,7 @@ class AlgorithmRecommendation:
     estimated_optimality_pct: float | None = None
     estimated_runtime_s: float | None = None
     scope_compatibility: str = "BUILDING"
+    metrics_source: str = "heuristic_prior"
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize recommendation to a JSON-compatible dictionary."""
@@ -63,6 +64,7 @@ class AlgorithmRecommendation:
             "estimated_optimality_pct": self.estimated_optimality_pct,
             "estimated_runtime_s": self.estimated_runtime_s,
             "scope_compatibility": self.scope_compatibility,
+            "metrics_source": self.metrics_source,
         }
 
 

@@ -3,12 +3,12 @@
 Runs daily at 01:00 UTC to process yesterday's forecasts and calculate accuracy metrics.
 """
 
-from datetime import datetime, timedelta
 from typing import Any
 
 from celery import shared_task  # type: ignore[import-untyped]
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.database import AsyncSessionLocal
+from app.core.config import settings
 from app.services.forecast_accuracy_service import ForecastAccuracyService
 
 
@@ -18,7 +18,7 @@ def update_forecast_accuracy() -> dict[str, Any]:
     Daily task to update forecast accuracy metrics.
 
     Processes forecasts from the last 24 hours, matching them with actual values
-    and calculating errors. Runs incrementally to avoid full-table scans.
+    and calculating rolling accuracy and degradation alerts.
 
     Returns:
         Dictionary with:
@@ -30,22 +30,13 @@ def update_forecast_accuracy() -> dict[str, Any]:
 
     async def _async_update() -> dict[str, Any]:
         """Async implementation of accuracy update."""
-        async with AsyncSessionLocal() as db:
-            ForecastAccuracyService(db)
+        async_engine = create_async_engine(settings.DATABASE_URL)
+        session_factory = async_sessionmaker(async_engine, expire_on_commit=False)
+        try:
+            async with session_factory() as db:
+                service = ForecastAccuracyService(db)
+                return await service.run_daily_accuracy_update(lookback_hours=24)
+        finally:
+            await async_engine.dispose()
 
-            # Calculate cutoff time (process last 24 hours only)
-            datetime.utcnow() - timedelta(days=1)
-
-            # TODO: Get list of experiments with forecasts in last 24h
-            # For now, this is a placeholder - will be implemented when we have
-            # a method to query experiments by forecast time
-
-            # Placeholder response
-            return {
-                "processed_count": 0,
-                "experiments_updated": [],
-                "degradation_alerts": [],
-            }
-
-    # Run async function in event loop
     return asyncio.run(_async_update())

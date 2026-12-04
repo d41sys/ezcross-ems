@@ -13,9 +13,10 @@ const WEB = 'http://localhost:3210'
 const API = 'http://localhost:8010'
 const START_TIMEOUT_MS = 180_000
 const DEV = process.env.EZCROSS_DESKTOP_DEV === '1'
+const REBUILD = process.env.EZCROSS_DESKTOP_REBUILD === '1'
 const MAC = process.platform === 'darwin'
 // The page background of the web interface, so the window never flashes white.
-const BACKGROUND = '#f0f2f1'
+const BACKGROUND = '#f4f4f6'
 // Selector of the app's own header (frontend/components/layout/topbar.tsx).
 const HEADER = 'header[role="banner"][data-testid]'
 
@@ -31,8 +32,8 @@ const WINDOW_CSS = `
 `
 
 const STATUS_PAGE = (text) => `<!doctype html><meta charset="utf-8"><style>
-  :root { color-scheme: light dark; --bg: ${BACKGROUND}; --text: #111827; --muted: #6b7280; --accent: #0b6e3b; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #111413; --text: #f3f4f6; --muted: #9ca3af; --accent: #4fa46d; } }
+  :root { color-scheme: light dark; --bg: ${BACKGROUND}; --text: #141417; --muted: #6e6e77; --accent: #0f8444; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0c0c0e; --text: #f4f4f6; --muted: #8a8a96; --accent: #3dd68c; } }
   body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; gap: 10px;
     background: var(--bg); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; user-select: none; }
   h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
@@ -144,6 +145,7 @@ function build(cwd, env) {
 // The standalone server does not read .env.local, so the auth secret is passed in from it.
 // shortcut: plain KEY=value lines only (no multi-line values or escapes), enough for this file.
 function envFile(file) {
+  if (!fs.existsSync(file)) return {}
   const env = {}
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     const match = line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/)
@@ -152,12 +154,19 @@ function envFile(file) {
   return env
 }
 
+function hasStandaloneBuild(frontend) {
+  return (
+    fs.existsSync(path.join(frontend, '.next', 'BUILD_ID')) &&
+    fs.existsSync(path.join(frontend, '.next', 'standalone', 'server.js'))
+  )
+}
+
 async function startServices() {
   // A service left running by an earlier crash is reused instead of started twice.
   if (!(await isUp(`${API}/health`))) {
     const backend = path.join(ROOT, 'backend')
     // --no-sync: starting the app must not reinstall the developer's Python environment.
-    start('Backend', 'uv', ['run', '--no-sync', 'uvicorn', 'app.main:app', '--port', '8010', '--http', 'h11'], backend, {})
+    start('Backend', 'uv', ['run', '--no-sync', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8010', '--http', 'h11'], backend, {})
     start('Worker', 'uv', ['run', '--no-sync', 'celery', '-A', 'app.tasks.celery_app', 'worker', '--loglevel=info', '--concurrency=2'], backend, {})
   }
   if (!(await isUp(WEB))) {
@@ -165,13 +174,15 @@ async function startServices() {
     const env = { AUTH_URL: WEB, NEXTAUTH_URL: WEB, API_URL: API }
     if (DEV) start('Frontend', 'pnpm', ['exec', 'next', 'dev', '--hostname', '127.0.0.1', '-p', '3210'], frontend, env)
     else {
-      showStatus('Building the app…')
-      if (!(await build(frontend, env))) return
       const standalone = path.join(frontend, '.next', 'standalone')
-      // The standalone server does not ship its own static files; every build needs them copied in.
-      for (const dir of [['.next', 'static'], ['public']]) {
-        fs.rmSync(path.join(standalone, ...dir), { recursive: true, force: true })
-        fs.cpSync(path.join(frontend, ...dir), path.join(standalone, ...dir), { recursive: true })
+      if (REBUILD || !hasStandaloneBuild(frontend)) {
+        showStatus('Building the app…')
+        if (!(await build(frontend, env))) return
+        // The standalone server does not ship its own static files; every build needs them copied in.
+        for (const dir of [['.next', 'static'], ['public']]) {
+          fs.rmSync(path.join(standalone, ...dir), { recursive: true, force: true })
+          fs.cpSync(path.join(frontend, ...dir), path.join(standalone, ...dir), { recursive: true })
+        }
       }
       showStatus('Starting ezcross-ems…')
       start('Frontend', 'node', ['server.js'], standalone, {
@@ -179,7 +190,7 @@ async function startServices() {
         ...env,
         AUTH_TRUST_HOST: 'true',
         PORT: '3210',
-        HOSTNAME: 'localhost',
+        HOSTNAME: '127.0.0.1',
       })
     }
   }
@@ -200,10 +211,22 @@ else {
       title: 'ezcross-ems',
       backgroundColor: BACKGROUND,
       show: false,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        webSecurity: true,
+      },
       // Window buttons sit inside the 36px app header, centred on its height.
       ...(MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 11 } } : {}),
     })
     win.once('ready-to-show', () => win.show())
+    // Block unexpected top-level navigations away from the local app origin.
+    win.webContents.on('will-navigate', (event, url) => {
+      if (url.startsWith(WEB) || url.startsWith('data:text/html')) return
+      event.preventDefault()
+      if (/^https?:\/\//.test(url)) shell.openExternal(url)
+    })
     if (MAC) {
       win.webContents.on('before-input-event', (_event, input) => {
         // Let the renderer handle Command+W as a workbench tab action, not the native Close menu item.

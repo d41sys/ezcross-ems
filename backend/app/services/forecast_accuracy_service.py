@@ -6,13 +6,18 @@ Performance optimizations:
 - Efficient time-window queries using composite indexes
 """
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.forecast_actual_repository import ForecastActualRepository
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalize naive or aware datetimes to UTC so range comparisons never fail."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 class ForecastAccuracyService:
@@ -48,7 +53,7 @@ class ForecastAccuracyService:
             - count: Number of data points
         """
         # Calculate time window
-        end_time = datetime.utcnow()
+        end_time = datetime.now(UTC)
         start_time = end_time - timedelta(days=window_days)
 
         # Batch process actuals
@@ -72,7 +77,7 @@ class ForecastAccuracyService:
             filtered = [
                 row
                 for row in batch
-                if start_time <= row.valid_time <= end_time
+                if start_time <= _as_utc(row.valid_time) <= end_time
                 and (model_id is None or row.model_id == model_id)
             ]
 
@@ -209,7 +214,7 @@ class ForecastAccuracyService:
             - mae: MAE for that day
             - count: Number of predictions on that day
         """
-        end_date = datetime.utcnow().date()
+        end_date = datetime.now(UTC).date()
         start_date = end_date - timedelta(days=max(0, days - 1))
 
         time_series = []
@@ -217,8 +222,8 @@ class ForecastAccuracyService:
         # Calculate metrics for each day
         current_date = start_date
         while current_date <= end_date:
-            day_start = datetime.combine(current_date, datetime.min.time())
-            day_end = datetime.combine(current_date, datetime.max.time())
+            day_start = datetime.combine(current_date, datetime.min.time(), tzinfo=UTC)
+            day_end = datetime.combine(current_date, datetime.max.time(), tzinfo=UTC)
 
             # Get actuals for this day
             actuals = await self.repo.get_by_time_range(
@@ -271,3 +276,49 @@ class ForecastAccuracyService:
             current_date += timedelta(days=1)
 
         return time_series
+
+    async def run_daily_accuracy_update(
+        self,
+        lookback_hours: int = 24,
+        degradation_threshold_pct: float = 20.0,
+    ) -> dict[str, Any]:
+        """Compute rolling accuracy and degradation alerts for recently updated experiments."""
+        now = datetime.now(UTC)
+        cutoff = now - timedelta(hours=lookback_hours)
+        experiment_ids = await self.repo.list_experiment_ids_since(cutoff)
+
+        processed_count = 0
+        experiments_updated: list[int] = []
+        degradation_alerts: list[dict[str, Any]] = []
+
+        for experiment_id in experiment_ids:
+            recent_actuals = await self.repo.get_by_time_range(
+                experiment_id=experiment_id,
+                start_time=cutoff,
+                end_time=now,
+            )
+            if not recent_actuals:
+                continue
+
+            processed_count += len(recent_actuals)
+            experiments_updated.append(experiment_id)
+
+            # Compare 7-day rolling accuracy against 30-day baseline
+            baseline = await self.calculate_rolling_accuracy(
+                experiment_id=experiment_id,
+                window_days=30,
+            )
+            if baseline["count"] > 0 and baseline["smape"] > 0:
+                alert = await self.check_degradation_alert(
+                    experiment_id=experiment_id,
+                    baseline_smape=baseline["smape"],
+                    threshold_pct=degradation_threshold_pct,
+                )
+                if alert["degraded"]:
+                    degradation_alerts.append({"experiment_id": experiment_id, **alert})
+
+        return {
+            "processed_count": processed_count,
+            "experiments_updated": experiments_updated,
+            "degradation_alerts": degradation_alerts,
+        }
