@@ -113,11 +113,17 @@ export function ForecastRunner({ forecastType, token, taskName, binding, dataset
   const columns = storedColumns ?? (previewColumns?.id === datasetId ? previewColumns.columns : null)
   const columnsKey = columns?.join('\u0000') ?? null
 
+  const catalogKey = `${forecastType}:${token}`
+  const [prevCatalogKey, setPrevCatalogKey] = useState(catalogKey)
+  if (prevCatalogKey !== catalogKey) {
+    setPrevCatalogKey(catalogKey)
+    setCatalog(null)
+    setCatalogError(null)
+  }
+
   // The model catalog of this forecast type.
   useEffect(() => {
     let live = true
-    setCatalog(null)
-    setCatalogError(null)
     getForecastModelCatalog(forecastType, token)
       .then((next) => live && setCatalog(next))
       .catch((err: unknown) => live && setCatalogError(errorText(err, 'The algorithm list is unavailable.')))
@@ -139,12 +145,13 @@ export function ForecastRunner({ forecastType, token, taskName, binding, dataset
   }, [dataset, storedColumns, token])
 
   // Columns the dataset offers: guess the timestamp and the target; the target stays empty when ambiguous.
-  useEffect(() => {
-    if (!columns) return
+  const columnGuessKey = columns ? `${columnsKey ?? ''}|${forecastType}` : null
+  const [prevColumnGuessKey, setPrevColumnGuessKey] = useState<string | null>(null)
+  if (columns && prevColumnGuessKey !== columnGuessKey) {
+    setPrevColumnGuessKey(columnGuessKey)
     setTimestamp(guessTimestampColumn(columns) ?? '')
     setTarget(guessTargetColumn(columns, forecastType) ?? '')
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- columnsKey is the columns' identity
-  }, [columnsKey, forecastType])
+  }
 
   const model = catalog?.models.find((m) => m.id === modelId) ?? null
   const requiredInputs = model?.required_covariates ?? []

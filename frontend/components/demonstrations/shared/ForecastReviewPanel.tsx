@@ -53,47 +53,63 @@ function chartPointsFromForecastRows(
 }
 
 export function ForecastReviewPanel({ token, band }: { token: string; band: boolean }) {
-  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle')
-  const [points, setPoints] = useState<ChartPoint[]>([])
+  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('loading')
+  const [rawPoints, setRawPoints] = useState<ChartPoint[]>([])
   const [runId, setRunId] = useState<number | null>(null)
   const [modelName, setModelName] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
 
-  const loadPreview = useCallback(async () => {
+  const loadPreview = useCallback(() => {
     setState('loading')
     setErrorMsg(null)
-    try {
-      const experiments = await getExperiments(token)
-      const fcRun = experiments
-        .filter((e) => e.service === 'forecasting' && e.status === 'completed')
-        .sort((a, b) => Number(new Date(b.createdAt)) - Number(new Date(a.createdAt)))[0]
-      if (!fcRun) {
-        setState('empty')
-        return
-      }
-      const results = await getExperimentResults(fcRun.id, token)
-      const rows = results.forecastRows ?? []
-      const pts = chartPointsFromForecastRows(rows)
-      if (pts.length === 0) {
-        setState('empty')
-        return
-      }
-      // Uncertainty toggle hides the P10-P90 band by stripping quantiles.
-      setPoints(band ? pts : pts.map(({ p10: _p10, p90: _p90, ...rest }) => rest))
-      setRunId(fcRun.id)
-      setModelName(
-        (fcRun.modelSelection && Object.values(fcRun.modelSelection)[0]) || fcRun.engineName,
-      )
-      setState('ready')
-    } catch {
-      setErrorMsg('Could not load the forecast preview. Is the API reachable?')
-      setState('error')
-    }
-  }, [token, band])
+    setReloadKey((k) => k + 1)
+  }, [])
 
   useEffect(() => {
-    loadPreview()
-  }, [loadPreview])
+    let cancelled = false
+    ;(async () => {
+      try {
+        const experiments = await getExperiments(token)
+        const fcRun = experiments
+          .filter((e) => e.service === 'forecasting' && e.status === 'completed')
+          .sort((a, b) => Number(new Date(b.createdAt)) - Number(new Date(a.createdAt)))[0]
+        if (cancelled) return
+        if (!fcRun) {
+          setState('empty')
+          return
+        }
+        const results = await getExperimentResults(fcRun.id, token)
+        if (cancelled) return
+        const rows = results.forecastRows ?? []
+        const pts = chartPointsFromForecastRows(rows)
+        if (pts.length === 0) {
+          setState('empty')
+          return
+        }
+        setRawPoints(pts)
+        setRunId(fcRun.id)
+        setModelName(
+          (fcRun.modelSelection && Object.values(fcRun.modelSelection)[0]) || fcRun.engineName,
+        )
+        setState('ready')
+      } catch {
+        if (!cancelled) {
+          setErrorMsg('Could not load the forecast preview. Is the API reachable?')
+          setState('error')
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [token, reloadKey])
+
+  // Uncertainty toggle hides the P10-P90 band locally without refetching.
+  const points = useMemo(
+    () => (band ? rawPoints : rawPoints.map(({ p10: _p10, p90: _p90, ...rest }) => rest)),
+    [band, rawPoints],
+  )
   const lastDay = useMemo(() => {
     if (points.length === 0) return 1
     return Math.max(...points.map((p) => p.day ?? 1))

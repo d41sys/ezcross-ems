@@ -104,11 +104,16 @@ function DatasetProfileSelect({
 function DemandProfileSelect({ token, buildingId }: { token: string; buildingId: number }) {
   const [profiles, setProfiles] = useState<BuildingProfileSummary[] | null>(null)
   const [error, setError] = useState(false)
+  const requestKey = `${token}:${buildingId}`
+  const [prevRequestKey, setPrevRequestKey] = useState(requestKey)
+  if (prevRequestKey !== requestKey) {
+    setPrevRequestKey(requestKey)
+    setProfiles(null)
+    setError(false)
+  }
 
   useEffect(() => {
     let active = true
-    setProfiles(null)
-    setError(false)
     getBuildingProfiles(token, buildingId)
       .then((rows) => {
         if (active) setProfiles(rows.filter((p) => p.kind === 'demand'))

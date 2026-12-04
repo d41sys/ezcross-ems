@@ -366,7 +366,14 @@ export function useForecastWorkbench(
   const hasSavedTimezone = Boolean(initialSchedule?.timezone)
   // New schedules default to the browser's zone; read after mount so server and client markup match.
   useEffect(() => {
-    if (!hasSavedTimezone) setTimezone(browserTimeZone())
+    if (hasSavedTimezone) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) setTimezone(browserTimeZone())
+    })
+    return () => {
+      cancelled = true
+    }
   }, [hasSavedTimezone])
   const [repeatEnabled, setRepeatEnabled] = useState(Boolean(initialSchedule?.repeatEveryDays))
   const [repeatEveryDays, setRepeatEveryDays] = useState(initialSchedule?.repeatEveryDays || 1)
@@ -393,11 +400,17 @@ export function useForecastWorkbench(
       .catch(() => {})
   }, [token])
 
+  const catalogRequestKey = `${forecastType}:${token}`
+  const [prevCatalogRequestKey, setPrevCatalogRequestKey] = useState(catalogRequestKey)
+  if (prevCatalogRequestKey !== catalogRequestKey) {
+    setPrevCatalogRequestKey(catalogRequestKey)
+    setCatalogError(null)
+  }
+
   // The model catalog depends on the forecast type (pretrained models are per target role).
   useEffect(() => {
     if (!token) return
     let live = true
-    setCatalogError(null)
     getForecastModelCatalog(forecastType, token)
       .then((next) => {
         if (!live) return
@@ -434,8 +447,19 @@ export function useForecastWorkbench(
     }
   }, [taskId, token])
   useEffect(() => {
-    void refreshRuns()
-  }, [refreshRuns])
+    if (!token || taskId == null) return
+    let cancelled = false
+    listForecastTaskRuns(taskId, token)
+      .then((next) => {
+        if (!cancelled) setRuns(Array.isArray(next) ? next : [])
+      })
+      .catch(() => {
+        // The comparison table keeps its last rows; the run page has the authoritative state.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [taskId, token])
   const hasActiveRun = runs.some((run) => ACTIVE_RUN.has(run.status))
   useEffect(() => {
     if (!hasActiveRun) return

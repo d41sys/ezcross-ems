@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowUpRight, History, Maximize2, MessageSquare, Minimize2, Plus, Sparkles, SquarePen, X } from 'lucide-react'
 import { Button, Collapse, Spinner, Text, SlidingHighlight } from '@/components/ui'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
@@ -135,21 +135,26 @@ function AgentPanel() {
   const hasTurns =
     entries.some(e => e.type === 'message' && e.message.role !== 'toolResult') || stream !== null
 
-  const fetchConversations = useCallback(async () => {
-    if (!token) return
-    setLoadingThreads(true)
-    try {
-      setConversations(await listConversations(token))
-    } catch (err) {
-      console.error('Failed to list conversations', err)
-    } finally {
-      setLoadingThreads(false)
-    }
-  }, [token])
-
   useEffect(() => {
-    if (showThreads) void fetchConversations()
-  }, [showThreads, fetchConversations])
+    if (!showThreads || !token) return
+    let cancelled = false
+    ;(async () => {
+      await Promise.resolve()
+      if (cancelled) return
+      setLoadingThreads(true)
+      try {
+        const list = await listConversations(token)
+        if (!cancelled) setConversations(list)
+      } catch (err) {
+        if (!cancelled) console.error('Failed to list conversations', err)
+      } finally {
+        if (!cancelled) setLoadingThreads(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [showThreads, token])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

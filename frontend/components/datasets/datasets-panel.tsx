@@ -27,18 +27,28 @@ export function DatasetsPanel({ datasetId }: { datasetId?: string }) {
   const [deletePending, setDeletePending] = useState(false)
   const [uploadOpen, setUploadOpen] = useState(false)
 
-  const fetchDatasets = useCallback(async () => {
-    if (!token) return
-    try {
-      setDatasets(await getDatasets(token))
-    } catch {
-      setError('Failed to load datasets.')
-    } finally {
-      setLoading(false)
-    }
-  }, [token])
+  const [reloadKey, setReloadKey] = useState(0)
+  const fetchDatasets = useCallback(() => {
+    setReloadKey((k) => k + 1)
+  }, [])
 
-  useEffect(() => { void fetchDatasets() }, [fetchDatasets])
+  useEffect(() => {
+    if (!token) return
+    let cancelled = false
+    getDatasets(token)
+      .then((rows) => {
+        if (!cancelled) setDatasets(rows)
+      })
+      .catch(() => {
+        if (!cancelled) setError('Failed to load datasets.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [token, reloadKey])
 
   const deletingDataset = deletingId != null
     ? datasets.find((d) => d.id === deletingId) ?? null

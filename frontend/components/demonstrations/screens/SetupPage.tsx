@@ -324,12 +324,17 @@ export function SetupPage({ token }: { token: string }) {
   const allAssets = Object.values(assetsByBuilding).flat()
   const assetTotal = allAssets.length
 
-  useEffect(() => {
+  const [prevEnvId, setPrevEnvId] = useState<number | null>(env?.id ?? null)
+  if (prevEnvId !== (env?.id ?? null)) {
+    setPrevEnvId(env?.id ?? null)
     if (env == null) {
       setBuildings([])
       setAssetsByBuilding({})
-      return
     }
+  }
+
+  useEffect(() => {
+    if (env == null) return
     let alive = true
     getBuildings(token, env.id)
       .then(async (rows) => {

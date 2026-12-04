@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { DashboardPageShell } from '@/components/layout'
@@ -19,22 +19,26 @@ export default function EditForecastPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetchTask = useCallback(async () => {
+  useEffect(() => {
     if (!token || !taskId) return
-    try {
-      setLoading(true)
-      const data = await getForecastTask(taskId, token)
-      setTask(data)
-    } catch {
-      setError(`Failed to load forecast task #${taskId}.`)
-    } finally {
-      setLoading(false)
+    let cancelled = false
+    getForecastTask(taskId, token)
+      .then((data) => {
+        if (!cancelled) {
+          setTask(data)
+          setError(null)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError(`Failed to load forecast task #${taskId}.`)
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
     }
   }, [taskId, token])
-
-  useEffect(() => {
-    void fetchTask()
-  }, [fetchTask])
 
   if (loading) return <Loading />
 

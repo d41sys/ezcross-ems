@@ -169,12 +169,6 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
     comparison?.status === 'COMPLETED',
   )
 
-  useEffect(() => {
-    if (comparisons[0]?.id && selectedComparisonId === null) {
-      setSelectedComparisonId(comparisons[0].id)
-    }
-  }, [comparisons, selectedComparisonId])
-
   const canRun = useMemo(
     () => profiles.some((profile) => profile.kind === 'demand') && profiles.some((profile) => profile.kind === 'pv'),
     [profiles],

@@ -77,12 +77,19 @@ export function TariffChart({ country, defaultView = 'hourly', className }: Tari
   const [view, setView] = useState<TariffView>(defaultView)
   const ct = useChartTheme()
 
+  const [prevCountry, setPrevCountry] = useState(country)
+  if (prevCountry !== country) {
+    setPrevCountry(country)
+    if (country) {
+      setLoading(true)
+      setError(null)
+    }
+  }
+
   useEffect(() => {
     if (!country) return
 
     let cancelled = false
-    setLoading(true)
-    setError(null)
 
     const fetchPreview = async () => {
       try {
