@@ -232,15 +232,15 @@
 @layer base {
   :root {
     color-scheme: light;
-    /* Foundation tokens — crisp cool-neutral paper ramp (matches the reference workbench style) */
+    /* Foundation tokens — crisp cool-neutral paper ramp (matches the reference light workbench) */
     --surface-0:   #ffffff;
-    --surface-50:  #f7f7f9;
-    --surface-100: #f3f3f6;
-    --surface-200: #eaeaef;
-    --surface-300: #d1d1da;
+    --surface-50:  #f4f5f7;
+    --surface-100: #eceef2;
+    --surface-200: #e2e5eb;
+    --surface-300: #cdd2dc;
 
-    --text-primary:   #141417;
-    --text-secondary: #52525b;
+    --text-primary:   #14151a;
+    --text-secondary: #525560;
 
     /* One elevation for the whole app and it is not a shadow: a floating
        surface is edged by a 1px hairline ring. sm/md/lg are aliases so every
@@ -261,41 +261,41 @@
     --motion-duration-aurora: 10s;
 
     /* ── DS token bridge — light mode ── */
-    --page-bg:                      #fbfbfc;
+    --page-bg:                      #f4f5f7;
     --surface-bg:                   #ffffff;
-    --surface-border:               rgba(20, 20, 23, 0.08);
+    --surface-border:               rgba(20, 21, 26, 0.08);
 
-    /* Vivid emerald green accent (replaces orange CTA energy while keeping WCAG AA >= 4.5:1) */
-    --accent-background-strong:     #0F8444;
-    --accent-background-medium:     #16A34A;
-    --accent-background-soft:       #86EFAC;
-    --accent-background-weak:       rgba(16, 163, 74, 0.10);
+    /* Vivid emerald green accent (matches the bright energetic punch of the reference CTA) */
+    --accent-background-strong:     #12b356;
+    --accent-background-medium:     #18c460;
+    --accent-background-soft:       #86efac;
+    --accent-background-weak:       #e7faee;
     --accent-on-background-strong:  #ffffff;
     --accent-on-background-medium:  #ffffff;
-    --accent-on-background-soft:    #052E16;
-    --accent-on-background-weak:    #0D7A41;
+    --accent-on-background-soft:    #052e16;
+    --accent-on-background-weak:    #0e9648;
     /* Brand green used as TEXT/ICON colour (links, active tabs, highlights, [ On ] toggles). */
-    --accent-text:                  #0D7A41;
-    --accent-border:                rgba(16, 163, 74, 0.28);
-    --accent-solar:                 #F2C94C;
-    --accent-solar-on:              #3A2E00;
+    --accent-text:                  #0e9648;
+    --accent-border:                rgba(18, 179, 86, 0.30);
+    --accent-solar:                 #f2c94c;
+    --accent-solar-on:              #3a2e00;
 
-    --neutral-background-strong:    var(--surface-100);
-    --neutral-background-medium:    var(--surface-50);
+    --neutral-background-strong:    #f1f2f5;
+    --neutral-background-medium:    var(--surface-0);
     --neutral-background-weak:      var(--surface-0);
-    --neutral-on-background-strong: #141417;
-    --neutral-on-background-medium: #52525b;
-    --neutral-on-background-weak:   #6e6e77;
-    --neutral-border:               #e4e4e9;
-    --neutral-border-subtle:        #ededf1;
+    --neutral-on-background-strong: #14151a;
+    --neutral-on-background-medium: #525560;
+    --neutral-on-background-weak:   #6f7380;
+    --neutral-border:               #e3e5eb;
+    --neutral-border-subtle:        #edeff3;
 
     /* Semantic tokens */
     --surface-canvas: var(--page-bg);
-    --surface-default: var(--neutral-background-medium);
-    --surface-light-gray: #fafafa;
-    --surface-subtle: var(--neutral-background-strong);
+    --surface-default: var(--surface-bg);
+    --surface-light-gray: #f8f9fb;
+    --surface-subtle: #f1f2f5;
     /* Crisp neutral hover wash; translucent so it reads cleanly on white panels and canvas. */
-    --surface-hover: rgba(20, 20, 23, 0.045);
+    --surface-hover: rgba(20, 21, 26, 0.045);
     --surface-overlay: var(--surface-bg);
     --text-default: var(--neutral-on-background-strong);
     --text-soft: var(--neutral-on-background-medium);
@@ -303,33 +303,32 @@
     --border-default: var(--neutral-border);
     --border-subtle: var(--neutral-border-subtle);
     --interactive-primary-bg: var(--accent-background-strong);
-    --interactive-primary-hover: #0C6F39;
+    --interactive-primary-hover: #0e9b49;
     --interactive-primary-text: var(--accent-on-background-strong);
-    --interactive-secondary-bg: var(--neutral-background-strong);
-    --interactive-secondary-hover: var(--surface-200);
+    --interactive-secondary-bg: #f1f2f5;
+    --interactive-secondary-hover: #e5e7ed;
     --interactive-secondary-text: var(--neutral-on-background-strong);
-    --interactive-ghost-hover: var(--surface-100);
+    --interactive-ghost-hover: #eff0f4;
     --interactive-selected-bg: var(--accent-background-weak);
     --interactive-selected-border: var(--accent-border);
-    --interactive-halo: rgba(16, 163, 74, 0.14);
-    /* Full-strength accent-strong passes WCAG 1.4.11 (4.77:1 against paper). */
+    --interactive-halo: rgba(18, 179, 86, 0.16);
     --focus-ring: var(--accent-background-strong);
-    --focus-ring-soft: rgba(16, 163, 74, 0.18);
+    --focus-ring-soft: rgba(18, 179, 86, 0.20);
     /* ── Aliases for tokens referenced by components ── */
     --accent-solid: var(--accent-background-strong);
     --accent-surface: var(--accent-background-weak);
 
-    --border-strong: #d1d1da;
+    --border-strong: #cdd2dc;
     --success-solid: #16a34a;
-    --success-surface: rgba(22, 163, 74, 0.10);
-    --success-border: rgba(22, 163, 74, 0.22);
-    --success-foreground: #0D7A41;
+    --success-surface: #e7faee;
+    --success-border: rgba(22, 163, 74, 0.24);
+    --success-foreground: #118a44;
     --status-blue: #2563eb;
     --status-indigo: #4f46e5;
     --status-violet: #7c3aed;
     --status-magenta: #c026d3;
     --status-pink: #db2777;
-    --status-red: #dc2626;
+    --status-red: #e11d48;
     --status-orange: #ea580c;
     --status-yellow: #d97706;
     --status-moss: #65a30d;
@@ -339,9 +338,9 @@
     --status-cyan: #0891b2;
     --status-gray: #71717a;
     --warning-solid: #d97706;
-    --warning-surface: rgba(217, 119, 6, 0.10);
-    --warning-border: rgba(217, 119, 6, 0.24);
-    --warning-foreground: #92400e;
+    --warning-surface: #fef4e2;
+    --warning-border: rgba(217, 119, 6, 0.26);
+    --warning-foreground: #b45309;
     --info-solid: #2563eb;
 
     /* ── Node icon colours — single source of truth for canvas, panel, palette ── */
@@ -383,13 +382,13 @@
     --market-nl:       #f97316;
     --market-se:       #3b82f6;
     --market-be:       #8b5cf6;
-    --info-surface: rgba(37, 99, 235, 0.09);
-    --info-border: rgba(37, 99, 235, 0.22);
-    --info-foreground: #1d4ed8;
-    --danger-solid: #dc2626;
-    --danger-border: rgba(220, 38, 38, 0.24);
-    --danger-surface: rgba(220, 38, 38, 0.09);
-    --danger-foreground: #b91c1c;
+    --info-surface: #eaf2ff;
+    --info-border: rgba(37, 99, 235, 0.24);
+    --info-foreground: #2563eb;
+    --danger-solid: #ef4444;
+    --danger-border: rgba(225, 29, 72, 0.24);
+    --danger-surface: #feecef;
+    --danger-foreground: #dc2626;
     --shadow-sm: var(--app-shadow-warm-sm);
     --shadow-md: var(--app-shadow-warm-md);
     --shadow-lg: var(--app-shadow-warm-lg);
@@ -403,21 +402,22 @@
     --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
     --motion-duration-fast: 150ms;
     /* ── Obsidian neutral dark ramp ──
-       Clean neutral carbon scale so vivid emerald accents and category pastels
-       (blue, violet, amber, red) stay crisp without muddy tinting. */
-    --graphite-950: #0c0c0e;
-    --graphite-925: #111114;
-    --graphite-900: #16161a;
-    --graphite-850: #1c1c21;
-    --graphite-800: #232329;
-    --graphite-750: #2c2c34;
-    --graphite-700: #35353f;
-    --graphite-600: #484854;
-    --graphite-500: #686876;
-    --graphite-400: #8a8a96;
-    --graphite-300: #a1a1aa;
-    --graphite-100: #e4e4e7;
-    --graphite-50:  #f4f4f6;
+       Distinct matte charcoal steps matching the dark reference workbench:
+       outer frame (#0a0a0c) -> dotted canvas (#101012) -> lifted panels/cards (#19191d)
+       -> elevated card (#1e1e23) -> recessed inputs/wells (#25252b) -> hover (#2f2f37). */
+    --graphite-950: #0a0a0c;
+    --graphite-925: #101012;
+    --graphite-900: #19191d;
+    --graphite-850: #1e1e23;
+    --graphite-800: #25252b;
+    --graphite-750: #2f2f37;
+    --graphite-700: #3a3a44;
+    --graphite-600: #4e4e5a;
+    --graphite-500: #6c6c7a;
+    --graphite-400: #8e8e9b;
+    --graphite-300: #b0b0bc;
+    --graphite-100: #e6e6eb;
+    --graphite-50:  #f5f5f7;
 
   }
 
@@ -446,19 +446,19 @@
     --surface-bg:                   var(--graphite-900);
     --surface-border:               rgba(255, 255, 255, 0.10);
 
-    /* Luminous emerald accent on obsidian (4.59:1 AA with white CTA text; 9.63:1 for text accent) */
-    --accent-background-strong:     #0F8746;
-    --accent-background-medium:     #22C55E;
-    --accent-background-soft:       #4ADE80;
-    --accent-background-weak:       rgba(34, 197, 94, 0.13);
+    /* Luminous emerald accent on obsidian (matches the glowing vibrant punch of the dark reference CTA) */
+    --accent-background-strong:     #18c160;
+    --accent-background-medium:     #22d46e;
+    --accent-background-soft:       #4ade80;
+    --accent-background-weak:       rgba(24, 193, 96, 0.16);
     --accent-on-background-strong:  #ffffff;
-    --accent-on-background-medium:  #4ADE80;
-    --accent-on-background-soft:    #052E16;
-    --accent-on-background-weak:    #86EFAC;
-    --accent-text:                  #3DD68C;
-    --accent-border:                rgba(61, 214, 140, 0.28);
-    --accent-solar:                 #F2C94C;
-    --accent-solar-on:              #3A2E00;
+    --accent-on-background-medium:  #4ade80;
+    --accent-on-background-soft:    #052e16;
+    --accent-on-background-weak:    #4ade80;
+    --accent-text:                  #34e27a;
+    --accent-border:                rgba(52, 226, 122, 0.32);
+    --accent-solar:                 #f2c94c;
+    --accent-solar-on:              #3a2e00;
 
     --neutral-background-strong:    var(--graphite-800);
     --neutral-background-medium:    var(--graphite-850);
@@ -466,15 +466,15 @@
     --neutral-on-background-strong: var(--graphite-50);
     --neutral-on-background-medium: var(--graphite-300);
     --neutral-on-background-weak:   var(--graphite-400);
-    --neutral-border:               rgba(255, 255, 255, 0.11);
-    --neutral-border-subtle:        rgba(255, 255, 255, 0.07);
+    --neutral-border:               rgba(255, 255, 255, 0.10);
+    --neutral-border-subtle:        rgba(255, 255, 255, 0.065);
 
     --surface-canvas: var(--page-bg);
-    --surface-default: var(--neutral-background-medium);
+    --surface-default: var(--graphite-850);
     --surface-light-gray: var(--graphite-900);
-    --surface-subtle: var(--neutral-background-strong);
+    --surface-subtle: var(--graphite-800);
     /* Crisp translucent hover lift; works cleanly on obsidian panels and cards. */
-    --surface-hover: rgba(255, 255, 255, 0.055);
+    --surface-hover: rgba(255, 255, 255, 0.06);
     --surface-overlay: var(--surface-bg);
     --text-default: var(--neutral-on-background-strong);
     --text-soft: var(--neutral-on-background-medium);
@@ -482,24 +482,24 @@
     --border-default: var(--neutral-border);
     --border-subtle: var(--neutral-border-subtle);
     --interactive-primary-bg: var(--accent-background-strong);
-    --interactive-primary-hover: #129A50;
+    --interactive-primary-hover: #22d46e;
     --interactive-primary-text: var(--accent-on-background-strong);
     --interactive-secondary-bg: var(--graphite-800);
     --interactive-secondary-hover: var(--graphite-750);
     --interactive-secondary-text: var(--neutral-on-background-strong);
     --interactive-ghost-hover: var(--graphite-800);
-    --interactive-selected-bg: rgba(34, 197, 94, 0.13);
-    --interactive-selected-border: rgba(61, 214, 140, 0.28);
-    --interactive-halo: rgba(61, 214, 140, 0.14);
-    --focus-ring: rgba(61, 214, 140, 0.65);
-    --focus-ring-soft: rgba(61, 214, 140, 0.20);
+    --interactive-selected-bg: rgba(24, 193, 96, 0.16);
+    --interactive-selected-border: rgba(52, 226, 122, 0.32);
+    --interactive-halo: rgba(52, 226, 122, 0.16);
+    --focus-ring: rgba(52, 226, 122, 0.72);
+    --focus-ring-soft: rgba(24, 193, 96, 0.22);
     --accent-solid: var(--accent-background-strong);
     --accent-surface: var(--accent-background-weak);
 
     --border-strong: rgba(255, 255, 255, 0.18);
-    --success-solid: #34d399;
-    --success-surface: rgba(34, 197, 94, 0.14);
-    --success-border: rgba(52, 211, 153, 0.26);
+    --success-solid: #22c55e;
+    --success-surface: rgba(34, 197, 94, 0.16);
+    --success-border: rgba(74, 222, 128, 0.28);
     --success-foreground: #4ade80;
     --status-blue: #60a5fa;
     --status-indigo: #818cf8;

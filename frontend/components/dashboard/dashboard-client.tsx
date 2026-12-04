@@ -316,7 +316,7 @@ function Composer({ run, context }: { run: Experiment | undefined; context: stri
   return (
     <form
       ref={formRef}
-      className="flex w-full max-w-2xl flex-col rounded-xl border border-(--border-default) bg-(--surface-default) p-2 transition-[border-color,box-shadow] duration-200 ease-(--ease-out-soft) focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 motion-reduce:transition-none"
+      className="flex w-full max-w-2xl flex-col rounded-xl border border-(--border-default) bg-(--surface-bg) p-2 transition-[border-color,box-shadow] duration-200 ease-(--ease-out-soft) focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 motion-reduce:transition-none"
       onSubmit={(event) => {
         event.preventDefault()
         void submit()
@@ -435,9 +435,8 @@ function Composer({ run, context }: { run: Experiment | undefined; context: stri
 // ── Rail: which environment, and how its run was set up ───────────────────────
 
 const RAIL_LABEL = 'flex h-7 shrink-0 items-center px-2'
-// The environments and the configuration are two areas: each its own tinted block with no edge.
-// In dark, --surface-100 is the page colour itself, so the blocks take the next step up.
-const BLOCK = 'rounded-xl bg-(--surface-100) p-2 dark:bg-(--surface-subtle)'
+// Elevated side panels on the canvas with crisp hairline borders (matching the reference workbench panels).
+const BLOCK = 'rounded-xl border border-(--border-default) bg-(--surface-bg) p-2'
 const shortDate = (time: number) => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 const runCount = (site: Site) => (site.runs.length === 0 ? 'no runs yet' : `${site.runs.length} run${site.runs.length === 1 ? '' : 's'}`)
 
@@ -674,8 +673,13 @@ function Result({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {run ? (
-            <Button asChild variant="secondary" size="sm" className="h-7 px-2.5">
-              <Link href={`/optimization/run/${run.id}`} animation="none" variant="subtle" className="text-(--text-default)">
+            <Button asChild variant="default" size="sm" className="h-7 px-3">
+              <Link
+                href={`/optimization/run/${run.id}`}
+                animation="none"
+                variant="subtle"
+                className="text-(--interactive-primary-text) hover:text-(--interactive-primary-text)"
+              >
                 {results ? 'Open result' : 'Open run'}
               </Link>
             </Button>

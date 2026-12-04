@@ -141,7 +141,7 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
             className={
               vertical
                 ? // Vertical rail: the active surface itself glides between rows, in the Selected Wash (DESIGN.md: rows).
-                  'pointer-events-none absolute inset-0 -z-10 rounded-md bg-(--interactive-selected-bg)'
+                  'pointer-events-none absolute inset-0 -z-10 rounded-md border border-(--interactive-selected-border) bg-(--interactive-selected-bg)'
                 : 'pointer-events-none absolute inset-x-2.5 bottom-0 h-0.5 rounded-full bg-(--interactive-primary-bg)'
             }
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}

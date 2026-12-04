@@ -133,7 +133,12 @@ export function SideNav() {
                   animation="none"
                   title={item.label}
                   aria-current={current ? 'page' : undefined}
-                  className={cn(ROW, current ? 'bg-(--interactive-selected-bg) font-semibold text-(--accent-text)' : IDLE)}
+                  className={cn(
+                    ROW,
+                    current
+                      ? 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) font-semibold text-(--accent-text)'
+                      : IDLE,
+                  )}
                 >
                   <item.icon aria-hidden="true" />
                   <span>{item.label}</span>
