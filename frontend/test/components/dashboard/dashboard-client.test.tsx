@@ -175,16 +175,18 @@ describe('DashboardClient', () => {
       await waitFor(() => expect(input).toHaveFocus())
     })
 
-    it('sends the text into the agent pane on submit and clears the field', async () => {
+    it('creates a new conversation, sends the text into the agent pane on submit, and clears the field', async () => {
       agent.draft = 'Explain EXP-40'
       render(<DashboardClient />)
       await field()
 
+      expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Send to the AI agent' }))
       await waitFor(() => expect(agent.send).toHaveBeenCalledWith('Explain EXP-40'))
+      expect(agent.newConversation).toHaveBeenCalledTimes(1)
+      expect(agent.newConversation.mock.invocationCallOrder[0]).toBeLessThan(agent.send.mock.invocationCallOrder[0])
       expect(agent.open).toHaveBeenCalled()
       expect(agent.setDraft).toHaveBeenCalledWith('')
-      expect(agent.newConversation).not.toHaveBeenCalled()
     })
 
     it('sends on Enter but not on Shift+Enter', async () => {
@@ -249,30 +251,16 @@ describe('DashboardClient', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
 
-    it('queues the message while the agent is working instead of sending it', async () => {
+    it('queues the message while the agent is working instead of starting a new conversation', async () => {
       agent.pending = true
       agent.draft = 'And EXP-41?'
       render(<DashboardClient />)
       await field()
 
-      expect(screen.getByRole('button', { name: 'New chat' })).toBeDisabled()
       fireEvent.click(screen.getByRole('button', { name: 'Queue for the AI agent' }))
       await waitFor(() => expect(agent.enqueue).toHaveBeenCalledWith('And EXP-41?'))
       expect(agent.send).not.toHaveBeenCalled()
       expect(agent.newConversation).not.toHaveBeenCalled()
-    })
-
-    it('starts a new chat before sending when asked to', async () => {
-      agent.draft = 'Fresh start'
-      render(<DashboardClient />)
-      await field()
-
-      const toggle = screen.getByRole('button', { name: 'New chat' })
-      fireEvent.click(toggle)
-      expect(toggle).toHaveAttribute('aria-pressed', 'true')
-      fireEvent.click(screen.getByRole('button', { name: 'Send to the AI agent' }))
-      await waitFor(() => expect(agent.send).toHaveBeenCalledWith('Fresh start'))
-      expect(agent.newConversation.mock.invocationCallOrder[0]).toBeLessThan(agent.send.mock.invocationCallOrder[0])
     })
 
     it('keeps the prompt, with the examples of the agent pane, when Home did not load', async () => {

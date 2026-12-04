@@ -13,7 +13,6 @@ import {
   Gauge,
   Globe,
   Lightbulb,
-  MessageSquarePlus,
   Mic,
   MicOff,
   Network,
@@ -180,7 +179,6 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
   const [draggingFile, setDraggingFile] = useState(false)
   const [listening, setListening] = useState(false)
   const [voiceNote, setVoiceNote] = useState<string | null>(null)
-  const [newChat, setNewChat] = useState(false)
   const [failed, setFailed] = useState(false)
   const [launchPhase, setLaunchPhase] = useState<LaunchPhase>(null)
   const [sentCount, setSentCount] = useState(0)
@@ -389,11 +387,11 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
     setVoiceNote(null)
     onActiveChange(false)
     if (launchTimerRef.current) clearTimeout(launchTimerRef.current)
-    setLaunchPhase(pending ? 'queued' : newChat ? 'creating' : 'running')
+    setLaunchPhase(pending ? 'queued' : 'creating')
 
     try {
-      if (newChat && !pending) await newConversation()
-      setNewChat(false)
+      // The Home composer always starts a fresh conversation when idle; while a turn is running it queues.
+      if (!pending) await newConversation()
       open()
       setDraft('')
       setAttachments([])
@@ -849,25 +847,6 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
-
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label="New chat"
-              aria-pressed={newChat}
-              title={newChat ? 'Will start a new conversation' : 'Start a new conversation'}
-              disabled={pending}
-              onClick={() => setNewChat((on) => !on)}
-              className={`h-7 gap-1.5 rounded-lg px-2 text-xs font-normal ${
-                newChat
-                  ? 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) font-medium text-(--accent-text)'
-                  : 'text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)'
-              }`}
-            >
-              <MessageSquarePlus aria-hidden="true" className="size-3.5" />
-              <span className="hidden sm:inline">New chat</span>
-            </Button>
           </div>
 
           {/* Right: live Usage meter + primary Send anchor */}
