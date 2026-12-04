@@ -2,7 +2,7 @@
 // shortcut: builds and starts the frontend, `uvicorn` and the Celery worker from this checkout and
 // expects PostgreSQL and Redis to be running; replace with the packaged supervisor once #229 is decided.
 // EZCROSS_DESKTOP_DEV=1 runs `next dev` instead of a production build.
-const { app, BrowserWindow, dialog, shell } = require('electron')
+const { app, BrowserWindow, dialog, nativeTheme, shell } = require('electron')
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
@@ -15,8 +15,10 @@ const START_TIMEOUT_MS = 180_000
 const DEV = process.env.EZCROSS_DESKTOP_DEV === '1'
 const REBUILD = process.env.EZCROSS_DESKTOP_REBUILD === '1'
 const MAC = process.platform === 'darwin'
-// The page background of the web interface, so the window never flashes white.
-const BACKGROUND = '#f4f4f6'
+// The outer frame background of the web interface, so the window never flashes on startup.
+const BACKGROUND_LIGHT = '#f2f2f4'
+const BACKGROUND_DARK = '#0c0c0c'
+const getWindowBackground = () => (nativeTheme.shouldUseDarkColors ? BACKGROUND_DARK : BACKGROUND_LIGHT)
 // Selector of the app's own header (frontend/components/layout/topbar.tsx).
 const HEADER = 'header[role="banner"][data-testid]'
 
@@ -32,8 +34,8 @@ const WINDOW_CSS = `
 `
 
 const STATUS_PAGE = (text) => `<!doctype html><meta charset="utf-8"><style>
-  :root { color-scheme: light dark; --bg: ${BACKGROUND}; --text: #141417; --muted: #6e6e77; --accent: #0f8444; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #0c0c0e; --text: #f4f4f6; --muted: #8a8a96; --accent: #3dd68c; } }
+  :root { color-scheme: light dark; --bg: ${BACKGROUND_LIGHT}; --text: #141416; --muted: #73737c; --accent: #0d7a42; }
+  @media (prefers-color-scheme: dark) { :root { --bg: ${BACKGROUND_DARK}; --text: #f5f5f7; --muted: #8e8e93; --accent: #30bf74; } }
   body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; gap: 10px;
     background: var(--bg); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; user-select: none; }
   h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
@@ -209,7 +211,7 @@ else {
       minWidth: 1024,
       minHeight: 640,
       title: 'ezcross-ems',
-      backgroundColor: BACKGROUND,
+      backgroundColor: getWindowBackground(),
       show: false,
       webPreferences: {
         contextIsolation: true,
