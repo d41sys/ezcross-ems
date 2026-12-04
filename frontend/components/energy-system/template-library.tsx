@@ -2,8 +2,7 @@
 
 import { useState } from 'react'
 import { BookTemplate, Building2, LayoutGrid, Plus, Trash2, X } from 'lucide-react'
-import { Button, EmptyState, Text, Separator, Tabs, TabsList, TabsTrigger, TabsContent, Stack } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Button, EmptyState, Text, Separator, Tabs, TabsList, TabsTrigger, TabsContent, Stack, SlidingHighlight } from '@/components/ui'
 import type { SpatialTemplate } from '@/types/environment-metadata'
 
 interface TemplateLibraryProps {

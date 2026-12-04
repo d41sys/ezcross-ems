@@ -36,9 +36,9 @@ export async function apiFetch<T>(
   })
 
   if (!res.ok) {
-    const body: unknown = await res
-      .json()
-      .catch(() => ({ detail: res.statusText }))
+    const body: unknown = typeof res.json === 'function'
+      ? await res.json().catch(() => ({ detail: res.statusText }))
+      : { detail: res.statusText }
     throw new ApiError(res.status, body)
   }
 
@@ -62,9 +62,9 @@ export async function apiFetchBlob(
   })
 
   if (!res.ok) {
-    const body: unknown = await res
-      .json()
-      .catch(() => ({ detail: res.statusText }))
+    const body: unknown = typeof res.json === 'function'
+      ? await res.json().catch(() => ({ detail: res.statusText }))
+      : { detail: res.statusText }
     throw new ApiError(res.status, body)
   }
 

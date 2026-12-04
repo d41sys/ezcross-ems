@@ -67,7 +67,6 @@ export function useEnvironmentMutations(args: EnvironmentMutationsArgs) {
     setConfig,
     setBuildings,
     setLecs,
-    setBuildingInfo,
     setSelectedLecId,
     commitConfigUpdate,
     commitGridCanvasUpdate,

@@ -58,8 +58,8 @@ import {
   ToggleGroup,
   ToggleGroupItem,
   type CardStatTone,
+  SlidingHighlight,
 } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
 import { DashboardPageShell } from '@/components/layout'
 import { cn } from '@/lib/utils'
 import {

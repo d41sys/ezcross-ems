@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { Sun, BatteryCharging, Zap, Thermometer, ArrowUpRight } from 'lucide-react'
+import { Sun, BatteryCharging, Zap, Thermometer } from 'lucide-react'
 import { Badge } from './badge'
 import { Button } from './button'
 import {
@@ -9,7 +9,6 @@ import {
   CardTitle,
   CardDescription,
   CardEyebrow,
-  CardAction,
   CardContent,
   CardFooter,
   CardStat,

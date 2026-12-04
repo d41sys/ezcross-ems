@@ -341,8 +341,8 @@ describe('EnergyTimeSeriesChart', () => {
             id: 'energy-hover-point-solar',
             type: 'circle',
             shape: expect.objectContaining({ r: 2.5 }),
-            // Hollow: centre filled with the surface colour (white when the token is unresolved).
-            style: expect.objectContaining({ fill: '#ffffff', lineWidth: 1.25 }),
+            // Hollow: centre filled with the resolved theme surface colour.
+            style: expect.objectContaining({ fill: 'rgb(255, 255, 255)', lineWidth: 1.25 }),
           }),
         ]),
       }),

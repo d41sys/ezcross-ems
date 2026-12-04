@@ -26,7 +26,6 @@ export const Default: Story = {
 }
 
 export const AllSizes: Story = {
-  name: 'All Sizes',
   render: () => (
     <div className="flex items-center gap-6 p-4">
       <div className="flex flex-col items-center gap-2">

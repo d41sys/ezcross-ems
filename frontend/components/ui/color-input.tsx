@@ -16,16 +16,16 @@ import {
 /* ── Energy Node & Brand Palette ─────────────────────────────────────────── */
 
 export const ENERGY_COLOR_SWATCHES = [
-  { hex: '#22c55e', label: 'Solar PV' },
+  { hex: '#f59e0b', label: 'Solar PV' },
   { hex: '#3b82f6', label: 'Battery BESS' },
-  { hex: '#f59e0b', label: 'Grid Feeder' },
+  { hex: '#8b5cf6', label: 'EV Charging Fleet' },
   { hex: '#ef4444', label: 'Heat Pump / Thermal' },
+  { hex: '#f97316', label: 'CHP / Boiler' },
+  { hex: '#6b7280', label: 'Grid Feeder' },
+  { hex: '#22c55e', label: 'Electric Demand' },
   { hex: '#06b6d4', label: 'Wind Generation' },
-  { hex: '#8b5cf6', label: 'Biomass & Biogas' },
-  { hex: '#ec4899', label: 'EV Charging Fleet' },
   { hex: '#14b8a6', label: 'Hydrogen Electrolyzer' },
   { hex: '#0B6E3B', label: 'DigiRES Brand Primary' },
-  { hex: '#0284c7', label: 'Hydro Storage' },
 ]
 
 const DEFAULT_SWATCHES = ENERGY_COLOR_SWATCHES.map((s) => s.hex)
@@ -112,10 +112,12 @@ export function ColorInput({
   disabled = false,
 }: ColorInputProps) {
   const [hexInput, setHexInput] = React.useState(value)
-  const [recentColors, setRecentColors] = React.useState<string[]>([])
-  React.useEffect(() => {
+  const [prevValue, setPrevValue] = React.useState(value)
+  if (prevValue !== value) {
+    setPrevValue(value)
     setHexInput(value)
-  }, [value])
+  }
+  const [recentColors, setRecentColors] = React.useState<string[]>([])
 
   /** Apply a colour live (typing, dragging the native picker, clicking a swatch). */
   const applyColor = (hex: string) => {
@@ -246,6 +248,7 @@ export function ColorInput({
             variant="bare"
             size="bare"
             disabled={disabled}
+            aria-label={label}
             data-slot="color-input-trigger"
             className={cn(
               'flex h-10 items-center gap-2.5 rounded-md border border-(--border-default) bg-(--surface-bg) px-3 py-2 text-sm font-normal text-(--text-default) transition-[border-color,box-shadow] active:scale-100',

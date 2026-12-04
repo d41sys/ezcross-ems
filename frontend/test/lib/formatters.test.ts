@@ -4,7 +4,6 @@ import {
   formatDateTime,
   formatRelativeTime,
   formatDuration,
-  formatNumber,
   formatPower,
   formatEnergy,
   formatPercent,

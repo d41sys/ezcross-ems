@@ -171,13 +171,14 @@ export function ConfirmDialog({
   className,
 }: ConfirmDialogProps) {
   const [typedWord, setTypedWord] = React.useState('')
+  const [prevOpen, setPrevOpen] = React.useState(open)
+  if (prevOpen !== open) {
+    setPrevOpen(open)
+    if (!open) setTypedWord('')
+  }
   const isDestructive = variant === 'destructive'
   const resolvedConfirmLabel = confirmLabel ?? (isDestructive ? 'Delete' : 'Confirm')
   const isConfirmDisabled = confirmLoading || (confirmWord ? typedWord.trim() !== confirmWord : false)
-
-  React.useEffect(() => {
-    if (!open) setTypedWord('')
-  }, [open])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {

@@ -2,8 +2,7 @@
 
 import { usePathname } from 'next/navigation'
 import { ChevronRight } from 'lucide-react'
-import { Badge, Link, Text } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Badge, Link, Text, SlidingHighlight } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useHeaderState } from './header-state'
 

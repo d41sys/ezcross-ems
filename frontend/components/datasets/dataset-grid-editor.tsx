@@ -107,10 +107,16 @@ export function DatasetGridEditor({
 
   const focusTrapRef = useFocusTrap(true)
 
-  useEffect(() => {
-    let cancelled = false
+  const requestKey = `${dataset.id}:${rowLimit}`
+  const [prevRequestKey, setPrevRequestKey] = useState(requestKey)
+  if (prevRequestKey !== requestKey) {
+    setPrevRequestKey(requestKey)
     setLoading(true)
     setError(null)
+  }
+
+  useEffect(() => {
+    let cancelled = false
 
     async function load() {
       try {

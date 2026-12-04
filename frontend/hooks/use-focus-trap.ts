@@ -56,39 +56,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
     return () => cancelAnimationFrame(raf)
   }, [open, getInitialFocus])
 
-  // Trap Tab / Shift+Tab and handle Escape
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      // Guard: skip typing targets so keyboard shortcuts don't interfere
-      const target = e.target as HTMLElement
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable) return
-      if (e.key === 'Escape') {
-        // Let Radix onOpenChange handle Escape (it calls onOpenChange(false))
-        return
-      }
-      if (e.key !== 'Tab') return
-      const container = containerRef.current
-      if (!container) return
-      const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE))
-      if (focusable.length === 0) return
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      const active = document.activeElement as HTMLElement | null
-      if (e.shiftKey) {
-        if (active === first || !container.contains(active)) {
-          e.preventDefault()
-          last.focus()
-        }
-      } else {
-        if (active === last || !container.contains(active)) {
-          e.preventDefault()
-          first.focus()
-        }
-      }
-    },
-    [],
-  )
-
+  // Trap Tab / Shift+Tab inside the dialog container
   useEffect(() => {
     if (!open) return
     function handleFocusTrapKeydown(e: KeyboardEvent) {

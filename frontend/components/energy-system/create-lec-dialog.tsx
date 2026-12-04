@@ -20,8 +20,8 @@ import {
   FieldLegend,
   FieldSet,
   Text,
+  SlidingHighlight,
 } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
 import { cn } from '@/lib/utils'
 import { createLec, addBuildingToLec, type Building } from '@/lib/api/environments'
 

@@ -1,21 +1,12 @@
 'use client'
 
-import { useEffect, useState, useMemo, useRef, useCallback, forwardRef, useImperativeHandle } from 'react'
+import { useState, useMemo, useRef, useCallback, forwardRef, useImperativeHandle } from 'react'
 import type { EChartsOption, ECharts } from 'echarts'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { ChartCard } from '@/components/charts/chart-card'
-import { Button } from '@/components/ui'
+import { Badge, Button } from '@/components/ui'
+import { useChartTheme } from '@/hooks/use-chart-theme'
 import { Eye, EyeOff, ImageDown } from 'lucide-react'
-import { Badge } from '@/components/ui'
-
-// Pre-defined colors for up to 5 algorithms
-const ALGORITHM_COLORS = [
-  '#3b82f6', // blue
-  '#ef4444', // red
-  '#10b981', // green
-  '#f59e0b', // amber
-  '#8b5cf6', // violet
-]
 
 export interface AlgorithmData {
   name: string
@@ -53,6 +44,9 @@ function updateHoverGraphic(
   index: number | null,
   algorithms: AlgorithmData[],
   visibleAlgorithms: Set<string>,
+  palette: readonly string[],
+  axisColor: string,
+  surface: string,
 ) {
   if (chart.isDisposed()) return
   if (index == null) {
@@ -65,7 +59,7 @@ function updateHoverGraphic(
     id: 'algorithm-hover-line',
     type: 'line',
     shape: { x1: x, y1: 0, x2: x, y2: chart.getHeight() },
-    style: { stroke: '#94a3b8', lineWidth: 2, lineDash: [] },
+    style: { stroke: axisColor, lineWidth: 2, lineDash: [] },
     silent: true,
     z: 100,
   }]
@@ -75,12 +69,12 @@ function updateHoverGraphic(
     if (!Number.isFinite(value)) return
     const y = chart.convertToPixel({ yAxisIndex: 0 }, value)
     if (typeof y !== 'number' || !Number.isFinite(y)) return
-    const color = algorithm.color || ALGORITHM_COLORS[indexInSeries % ALGORITHM_COLORS.length]
+    const color = algorithm.color || palette[indexInSeries % palette.length]
     graphics.push({
       id: `algorithm-hover-point-${algorithm.name}`,
       type: 'circle',
       shape: { cx: x, cy: y, r: 4 },
-      style: { fill: color, stroke: '#ffffff', lineWidth: 2 },
+      style: { fill: color, stroke: surface, lineWidth: 2 },
       silent: true,
       z: 101,
     })
@@ -100,24 +94,17 @@ export const OverlaidTimeSeriesChart = forwardRef<OverlaidTimeSeriesChartHandle,
   height = 400,
   showConfidenceIntervals = false,
 }, ref) {
-  const [visibleAlgorithms, setVisibleAlgorithms] = useState<Set<string>>(
-    new Set(algorithms.map((a) => a.name)),
+  const theme = useChartTheme()
+  const algorithmPalette = useMemo(
+    () => [theme.status.blue, theme.status.red, theme.status.green, theme.status.yellow, theme.status.violet],
+    [theme.status.blue, theme.status.green, theme.status.red, theme.status.violet, theme.status.yellow],
   )
-  const previousAlgorithmNamesRef = useRef(new Set(algorithms.map((algorithm) => algorithm.name)))
-  const algorithmNamesKey = algorithms.map((algorithm) => algorithm.name).join('\u0000')
-
-  useEffect(() => {
-    const nextNames = new Set(algorithms.map((algorithm) => algorithm.name))
-    const previousNames = previousAlgorithmNamesRef.current
-    setVisibleAlgorithms((current) => {
-      const next = new Set([...current].filter((name) => nextNames.has(name)))
-      algorithms.forEach((algorithm) => {
-        if (!previousNames.has(algorithm.name)) next.add(algorithm.name)
-      })
-      return next
-    })
-    previousAlgorithmNamesRef.current = nextNames
-  }, [algorithmNamesKey])
+  // Track explicitly hidden algorithms so newly arriving algorithms are visible by default without an effect cascade.
+  const [hiddenAlgorithms, setHiddenAlgorithms] = useState<Set<string>>(() => new Set())
+  const visibleAlgorithms = useMemo(
+    () => new Set(algorithms.map((a) => a.name).filter((name) => !hiddenAlgorithms.has(name))),
+    [algorithms, hiddenAlgorithms],
+  )
   const chartInstanceRef = useRef<ECharts | null>(null)
 
   const handleChartReady = useCallback((chart: ECharts) => {
@@ -131,35 +118,37 @@ export const OverlaidTimeSeriesChart = forwardRef<OverlaidTimeSeriesChartHandle,
     const dataUrl = chart.getDataURL({
       type: 'png',
       pixelRatio: 2,
-      backgroundColor: '#ffffff',
+      backgroundColor: theme.surface,
     })
 
     const link = document.createElement('a')
     link.href = dataUrl
     link.download = `${title.replace(/\s+/g, '-').toLowerCase()}.png`
     link.click()
-  }, [title])
+  }, [theme.surface, title])
 
   useImperativeHandle(ref, () => ({
     exportToPNG,
   }), [exportToPNG])
 
-  const toggleAlgorithm = (name: string) => {
-    const next = new Set(visibleAlgorithms)
-    if (next.has(name)) {
-      next.delete(name)
-    } else {
-      next.add(name)
-    }
-    setVisibleAlgorithms(next)
-  }
+  const toggleAlgorithm = useCallback((name: string) => {
+    setHiddenAlgorithms((current) => {
+      const next = new Set(current)
+      if (next.has(name)) {
+        next.delete(name)
+      } else {
+        next.add(name)
+      }
+      return next
+    })
+  }, [])
 
   const option: EChartsOption = useMemo(() => {
     const series: EChartsOption['series'] = []
 
     algorithms.forEach((algo, idx) => {
       const isVisible = visibleAlgorithms.has(algo.name)
-      const color = algo.color || ALGORITHM_COLORS[idx % ALGORITHM_COLORS.length]
+      const color = algo.color || algorithmPalette[idx % algorithmPalette.length]
 
       // Confidence interval band (area between ci_lower and ci_upper)
       if (
@@ -225,7 +214,7 @@ export const OverlaidTimeSeriesChart = forwardRef<OverlaidTimeSeriesChartHandle,
         showContent: false,
         axisPointer: {
           type: 'line',
-          lineStyle: { color: '#94a3b8', width: 2, type: 'solid' },
+          lineStyle: { color: theme.axisColor, width: 2, type: 'solid' },
         },
       },
       legend: {
@@ -266,14 +255,14 @@ export const OverlaidTimeSeriesChart = forwardRef<OverlaidTimeSeriesChartHandle,
       },
       series,
     }
-  }, [algorithms, hours, visibleAlgorithms, showConfidenceIntervals, xAxisLabel, yAxisLabel])
+  }, [algorithmPalette, algorithms, hours, showConfidenceIntervals, theme.axisColor, visibleAlgorithms, xAxisLabel, yAxisLabel])
 
   const toolbar = (
     <div className="flex items-center gap-2 flex-wrap">
       {algorithms.map((algo, idx) => {
         const isVisible = visibleAlgorithms.has(algo.name)
         const color =
-          algo.color || ALGORITHM_COLORS[idx % ALGORITHM_COLORS.length]
+          algo.color || algorithmPalette[idx % algorithmPalette.length]
 
         return (
           <Button
@@ -340,20 +329,24 @@ export const OverlaidTimeSeriesChart = forwardRef<OverlaidTimeSeriesChartHandle,
                 const chart = chartInstanceRef.current
                 if (!chart) return
                 const index = readHoverIndex(chart, event, hours.length - 1)
-                if (index != null) updateHoverGraphic(chart, index, algorithms, visibleAlgorithms)
+                if (index != null) {
+                  updateHoverGraphic(chart, index, algorithms, visibleAlgorithms, algorithmPalette, theme.axisColor, theme.surface)
+                }
               },
               globalout: () => {
                 const chart = chartInstanceRef.current
-                if (chart) updateHoverGraphic(chart, null, algorithms, visibleAlgorithms)
+                if (chart) {
+                  updateHoverGraphic(chart, null, algorithms, visibleAlgorithms, algorithmPalette, theme.axisColor, theme.surface)
+                }
               },
               legendselectchanged: (event) => {
                 if (!event || typeof event !== 'object' || !('selected' in event)) return
                 const selected = event.selected as Record<string, boolean>
                 if (!selected) return
-                setVisibleAlgorithms(new Set(
+                setHiddenAlgorithms(new Set(
                   algorithms
                     .map((algorithm) => algorithm.name)
-                    .filter((name) => selected[name] !== false),
+                    .filter((name) => selected[name] === false),
                 ))
               },
             }}

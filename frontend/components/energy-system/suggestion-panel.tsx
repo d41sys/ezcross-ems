@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Cable, Lightbulb, Unplug, X } from 'lucide-react'
-import { Button, Text, Stack } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Button, Text, Stack, SlidingHighlight } from '@/components/ui'
 import type { Suggestion } from '@/lib/spatial-suggestions'
 
 interface SuggestionPanelProps {

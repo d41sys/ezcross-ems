@@ -30,8 +30,8 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  SlidingHighlight,
 } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
 import { formatRelativeTime } from '@/lib/formatters'
 import { useNotifications, type Notification } from '@/hooks/use-notifications'
 

@@ -1,7 +1,36 @@
 /**
  * API client for SHAP explanations and XAI features.
- * Phase 1: SHAP + counterfactuals.
+ * Phase 1: SHAP + counterfactuals + hourly natural-language explanations.
  */
+
+import { apiFetch } from '@/lib/api/core'
+
+export interface HourlyExplanationData {
+  hour: number
+  explanation: string
+  template_used: string
+  confidence: number
+  level: string
+  state_snapshot: {
+    price: number
+    soc: number | null
+    action: string
+    grid_import: number
+    grid_export: number
+  }
+}
+
+export async function getSimulationHourExplanation(
+  simulationId: number,
+  hour: number,
+  level: 'simple' | 'detailed' = 'simple',
+  token?: string,
+): Promise<HourlyExplanationData> {
+  return apiFetch<HourlyExplanationData>(
+    `/simulations/${simulationId}/explain/${hour}?level=${encodeURIComponent(level)}`,
+    { token },
+  )
+}
 
 export interface ShapExplanation {
   id: number
@@ -51,20 +80,11 @@ export async function getShapExplanation(
     params.set('hours', options.hours.join(','))
   }
 
-  const url = `/api/v1/simulations/${simulationId}/explanations${params.toString() ? `?${params}` : ''}`
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-  })
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(text || `Failed to fetch SHAP explanation (${res.status})`)
-  }
-
-  return res.json()
+  const query = params.toString()
+  return apiFetch<ShapExplanation>(
+    `/simulations/${simulationId}/explanations${query ? `?${query}` : ''}`,
+    { token },
+  )
 }
 
 /**
@@ -74,20 +94,10 @@ export async function getShapSummary(
   simulationId: number,
   token: string
 ): Promise<ShapSummaryResponse> {
-  const url = `/api/v1/simulations/${simulationId}/explanations/summary`
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-  })
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(text || `Failed to fetch SHAP summary (${res.status})`)
-  }
-
-  return res.json()
+  return apiFetch<ShapSummaryResponse>(
+    `/simulations/${simulationId}/explanations/summary`,
+    { token },
+  )
 }
 
 /**
@@ -124,22 +134,14 @@ export async function generateCounterfactual(
   request: CounterfactualRequest,
   token: string
 ): Promise<CounterfactualResponse> {
-  const url = `/api/v1/simulations/${simulationId}/counterfactuals`
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
+  return apiFetch<CounterfactualResponse>(
+    `/simulations/${simulationId}/counterfactuals`,
+    {
+      method: 'POST',
+      token,
+      body: JSON.stringify(request),
     },
-    body: JSON.stringify(request),
-  })
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(text || `Failed to generate counterfactual (${res.status})`)
-  }
-
-  return res.json()
+  )
 }
 
 /**
@@ -149,18 +151,8 @@ export async function listCounterfactuals(
   simulationId: number,
   token: string
 ): Promise<CounterfactualResponse[]> {
-  const url = `/api/v1/simulations/${simulationId}/counterfactuals`
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-  })
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(text || `Failed to list counterfactuals (${res.status})`)
-  }
-
-  return res.json()
+  return apiFetch<CounterfactualResponse[]>(
+    `/simulations/${simulationId}/counterfactuals`,
+    { token },
+  )
 }

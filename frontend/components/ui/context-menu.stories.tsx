@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import {
   ContextMenu,
-  ContextMenuCheckboxItem,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuLabel,
@@ -14,7 +13,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from './context-menu'
-import { Zap, Play, Pause, Trash2, Download, Sliders } from 'lucide-react'
+import { Play, Pause, Trash2, Sliders } from 'lucide-react'
 import { Text } from './text'
 
 const meta: Meta<typeof ContextMenu> = {

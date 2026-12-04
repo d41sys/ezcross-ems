@@ -3,8 +3,7 @@
 
 import { useId, useState, type ReactNode } from 'react'
 import { z } from 'zod'
-import { Badge, Button, Collapse, Text } from '@/components/ui'
-import { SlidingHighlight } from '@/components/ui/internal/sliding-highlight'
+import { Badge, Button, Collapse, Text, SlidingHighlight } from '@/components/ui'
 import { formatDuration } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { AgentChevron, AgentStatusGlyph } from '../agent-primitives'

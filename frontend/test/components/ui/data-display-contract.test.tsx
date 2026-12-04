@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { Accordion, Pagination, PaginationContent, PaginationItem, PaginationLink, StatusIndicator, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui'
+import { Accordion, Pagination, PaginationContent, PaginationItem, PaginationLink, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui'
 
 describe('Accordion', () => {
   it('toggles open state when clicked', () => {

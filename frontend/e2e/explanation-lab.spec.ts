@@ -1,7 +1,6 @@
 import { test, expect } from '@playwright/test'
 
 const BASE = 'http://localhost:3000'
-const API = 'http://localhost:8000'
 
 test.describe('Explanation Lab E2E flow', () => {
   test('dashboard shows scheduled runs and experiments', async ({ page }) => {
