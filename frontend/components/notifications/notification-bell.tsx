@@ -16,6 +16,7 @@ import {
 import {
   Alert,
   Badge,
+  BellWorkbenchIcon,
   Button,
   EmptyState,
   Link,
@@ -286,7 +287,7 @@ export function NotificationBell() {
           className="relative size-7 rounded-sm border border-transparent text-(--text-soft) hover:border-(--border-default) hover:bg-(--surface-bg) hover:text-(--text-default) active:scale-100"
           aria-label={triggerLabel}
         >
-          <Bell size={14} aria-hidden="true" />
+          <BellWorkbenchIcon className="size-3.5" aria-hidden="true" />
           {unreadCount > 0 && (
             <Badge
               variant="danger"

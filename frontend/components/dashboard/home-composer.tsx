@@ -2,32 +2,21 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import {
-  ArrowRight,
-  ArrowUp,
-  Check,
-  ChevronDown,
-  CornerDownLeft,
-  FileText,
-  Gauge,
-  Lightbulb,
-  Maximize2,
-  Mic,
-  MicOff,
-  Paperclip,
-  Plus,
-  X,
-  type LucideIcon,
-} from 'lucide-react'
 
 import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
 import { useAgent } from '@/components/agent/agent-provider'
 import {
   AgentWorkbenchIcon,
+  ArrowRightWorkbenchIcon,
+  ArrowUpWorkbenchIcon,
   AskScopeIcon,
+  AttachFileIcon,
   Badge,
   BuildingEnvIcon,
   Button,
+  CheckWorkbenchIcon,
+  ChevronDownIcon,
+  CloseWorkbenchIcon,
   CommunityEnvIcon,
   CompareRunsIcon,
   CustomPromptEnvIcon,
@@ -39,9 +28,15 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  ExamplesIdeaIcon,
+  FileChipIcon,
   Kbd,
+  MaximizeWorkbenchIcon,
+  MicOffIcon,
+  MicOnIcon,
   MicrogridEnvIcon,
   PeakBatteryIcon,
+  PlusWorkbenchIcon,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -49,7 +44,9 @@ import {
   Switch,
   Text,
   Textarea,
+  UsageMeterIcon,
   type ModelProvider,
+  type WorkbenchIcon,
 } from '@/components/ui'
 import type { Experiment } from '@/lib/api'
 import { shouldSubmitOnEnter } from '@/lib/agent/composer'
@@ -84,7 +81,7 @@ interface PromptCard {
   title: string
   subtitle: string
   tags?: string
-  icon: LucideIcon
+  icon: WorkbenchIcon
   prompt: string
 }
 
@@ -450,7 +447,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 onClick={openFullView}
                 className="h-6 gap-1.5 rounded-md px-2 text-xs font-medium text-(--accent-text) hover:bg-(--interactive-selected-bg)"
               >
-                <Maximize2 className="size-3" aria-hidden="true" />
+                <MaximizeWorkbenchIcon className="size-3.5" aria-hidden="true" />
                 <span>Full view</span>
               </Button>
             ) : null}
@@ -522,7 +519,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                         'No run in view'
                       )}
                     </span>
-                    <ChevronDown aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+                    <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" sideOffset={6} className="w-72 shadow-none">
@@ -533,7 +530,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                         <AgentWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" />
                         <span className="truncate">Viewing {context}</span>
                       </span>
-                      {effectiveMode === 'viewing' ? <Check className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
+                      {effectiveMode === 'viewing' ? <CheckWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuItem onSelect={() => selectMode('ask')} className="justify-between gap-2">
@@ -541,14 +538,14 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                       <AskScopeIcon className="size-3.5" aria-hidden="true" />
                       <span>Ask anything</span>
                     </span>
-                    {effectiveMode === 'ask' ? <Check className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
+                    {effectiveMode === 'ask' ? <CheckWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => selectMode('create')} className="justify-between gap-2">
                     <span className="flex items-center gap-2">
-                      <Plus className="size-3.5 text-(--accent-text)" aria-hidden="true" />
+                      <PlusWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" />
                       <span className="font-medium text-(--accent-text)">Create new environment</span>
                     </span>
-                    {effectiveMode === 'create' ? <Check className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
+                    {effectiveMode === 'create' ? <CheckWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -579,7 +576,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   transition={{ duration: 0.16, ease: COMPOSER_EASE }}
                   className="inline-flex h-6 items-center gap-1 rounded-full border border-(--border-default) bg-(--surface-bg) px-2 text-xs text-(--text-default)"
                 >
-                  <FileText className="size-3 text-(--accent-text)" aria-hidden="true" />
+                  <FileChipIcon className="size-3 text-(--accent-text)" aria-hidden="true" />
                   <span className="max-w-28 truncate font-medium">{file.name}</span>
                   <span className="text-[10px] tabular-nums text-(--text-muted)">{formatBytes(file.size)}</span>
                   <button
@@ -588,7 +585,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                     onClick={() => setAttachments((prev) => prev.filter((f) => !(f.name === file.name && f.size === file.size)))}
                     className="ml-0.5 rounded-full text-(--text-muted) transition-colors hover:text-(--text-default)"
                   >
-                    <X className="size-3" aria-hidden="true" />
+                    <CloseWorkbenchIcon className="size-3" aria-hidden="true" />
                   </button>
                 </motion.span>
               ))}
@@ -616,7 +613,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                     · {thinking}
                   </span>
                 ) : null}
-                <ChevronDown aria-hidden="true" className="size-3 text-(--text-muted)" />
+                <ChevronDownIcon aria-hidden="true" className="size-3 text-(--text-muted)" />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" sideOffset={6} className="w-72 p-3 shadow-none">
@@ -656,7 +653,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                               <span className="text-[11px] text-(--text-muted)">{model.note}</span>
                             </span>
                           </span>
-                          {selected ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+                          {selected ? <CheckWorkbenchIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
                         </Button>
                       )
                     })}
@@ -798,7 +795,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               onClick={() => fileInputRef.current?.click()}
               className="size-7 rounded-lg text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
             >
-              <Paperclip aria-hidden="true" className="size-3.5" />
+              <AttachFileIcon aria-hidden="true" className="size-4" />
             </Button>
 
             <Button
@@ -815,7 +812,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   : 'text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)'
               }`}
             >
-              {listening ? <MicOff aria-hidden="true" className="size-3.5" /> : <Mic aria-hidden="true" className="size-3.5" />}
+              {listening ? <MicOffIcon aria-hidden="true" className="size-4" /> : <MicOnIcon aria-hidden="true" className="size-4" />}
             </Button>
 
             <DropdownMenu>
@@ -828,7 +825,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   title="Example prompts"
                   className="size-7 rounded-lg text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                 >
-                  <Lightbulb aria-hidden="true" className="size-3.5" />
+                  <ExamplesIdeaIcon aria-hidden="true" className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
@@ -886,7 +883,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   title="Check context & token usage"
                   className="h-7 gap-1 rounded-lg px-2 text-[11px] font-medium tabular-nums text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                 >
-                  <Gauge aria-hidden="true" className="size-3.5" />
+                  <UsageMeterIcon aria-hidden="true" className="size-3.5" />
                   <span>{usagePct}%</span>
                 </Button>
               </PopoverTrigger>
@@ -934,7 +931,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               title="Enter sends, Shift+Enter starts a new line"
               disabled={empty}
             >
-              <ArrowUp aria-hidden="true" className="size-3.5" />
+              <ArrowUpWorkbenchIcon aria-hidden="true" className="size-3.5" />
             </Button>
           </div>
         </div>
@@ -991,9 +988,9 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   onClick={() => selectMode('create')}
                   className="h-6 gap-1 px-2 text-xs font-medium text-(--accent-text) hover:bg-(--interactive-selected-bg)"
                 >
-                  <Plus className="size-3" aria-hidden="true" />
+                  <PlusWorkbenchIcon className="size-3" aria-hidden="true" />
                   Create new environment
-                  <ArrowRight className="size-3" aria-hidden="true" />
+                  <ArrowRightWorkbenchIcon className="size-3" aria-hidden="true" />
                 </Button>
               )}
             </div>
@@ -1022,7 +1019,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                           <span className="mt-0.5 inline-flex text-[10px] font-medium text-(--accent-text)">{preset.tags}</span>
                         ) : null}
                       </span>
-                      <ArrowRight
+                      <ArrowRightWorkbenchIcon
                         aria-hidden="true"
                         className="mt-1 size-3.5 shrink-0 text-(--accent-text) opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0.5 group-hover:opacity-100"
                       />
@@ -1051,7 +1048,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                         <span className="truncate text-xs font-medium text-(--text-default)">{card.title}</span>
                         <span className="truncate text-[11px] text-(--text-muted)">{card.subtitle}</span>
                       </span>
-                      <ArrowRight
+                      <ArrowRightWorkbenchIcon
                         aria-hidden="true"
                         className="mt-1 size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0.5 group-hover:opacity-100"
                       />
@@ -1069,9 +1066,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               </span>
               <span className="hidden items-center gap-2 sm:inline-flex">
                 <span className="inline-flex items-center gap-1">
-                  <Kbd>
-                    <CornerDownLeft className="size-2.5" aria-hidden="true" />
-                  </Kbd>
+                  <Kbd>↵</Kbd>
                   <span>Send</span>
                 </span>
                 <span className="inline-flex items-center gap-1">

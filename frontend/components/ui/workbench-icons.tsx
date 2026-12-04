@@ -1,148 +1,122 @@
 'use client'
 
-import { createLucideIcon, type LucideIcon } from 'lucide-react'
+import type { Icon as SolarIcon } from '@solar-icons/react/lib/types'
+import { StarsMinimalisticIcon } from '@solar-icons/react/bold-duotone/stars-minimalistic'
+import { AddSquareIcon } from '@solar-icons/react/line-duotone/add-square'
+import { BatteryChargeIcon } from '@solar-icons/react/line-duotone/battery-charge'
+import { BellIcon } from '@solar-icons/react/line-duotone/bell'
+import { Book2Icon } from '@solar-icons/react/line-duotone/book-2'
+import { BoxIcon } from '@solar-icons/react/line-duotone/box'
+import { Buildings2Icon } from '@solar-icons/react/line-duotone/buildings-2'
+import { CalendarMarkIcon } from '@solar-icons/react/line-duotone/calendar-mark'
+import { Chart2Icon } from '@solar-icons/react/line-duotone/chart-2'
+import { ChatRoundDotsIcon } from '@solar-icons/react/line-duotone/chat-round-dots'
+import { DatabaseIcon } from '@solar-icons/react/line-duotone/database'
+import { DocumentTextIcon } from '@solar-icons/react/line-duotone/document-text'
+import { FolderWithFilesIcon } from '@solar-icons/react/line-duotone/folder-with-files'
+import { GraphNewUpIcon } from '@solar-icons/react/line-duotone/graph-new-up'
+import { GraphUpIcon } from '@solar-icons/react/line-duotone/graph-up'
+import { HistoryIcon } from '@solar-icons/react/line-duotone/history'
+import { Home2Icon } from '@solar-icons/react/line-duotone/home-2'
+import { LayersIcon } from '@solar-icons/react/line-duotone/layers'
+import { LightbulbBoltIcon } from '@solar-icons/react/line-duotone/lightbulb-bolt'
+import { Logout2Icon } from '@solar-icons/react/line-duotone/logout-2'
+import { MaximizeSquareMinimalisticIcon } from '@solar-icons/react/line-duotone/maximize-square-minimalistic'
+import { Microphone2Icon } from '@solar-icons/react/line-duotone/microphone-2'
+import { Microphone2OffIcon } from '@solar-icons/react/line-duotone/microphone-2-off'
+import { MinimalisticMagnifierIcon } from '@solar-icons/react/line-duotone/minimalistic-magnifier'
+import { MonitorIcon } from '@solar-icons/react/line-duotone/monitor'
+import { MoonIcon } from '@solar-icons/react/line-duotone/moon'
+import { PaperclipIcon } from '@solar-icons/react/line-duotone/paperclip'
+import { PenNewSquareIcon } from '@solar-icons/react/line-duotone/pen-new-square'
+import { SettingsIcon } from '@solar-icons/react/line-duotone/settings'
+import { SidebarMinimalisticIcon } from '@solar-icons/react/line-duotone/sidebar-minimalistic'
+import { SpeedometerMiddleIcon } from '@solar-icons/react/line-duotone/speedometer-middle'
+import { Sun2Icon } from '@solar-icons/react/line-duotone/sun-2'
+import { TransferHorizontalIcon } from '@solar-icons/react/line-duotone/transfer-horizontal'
+import { Tuning2Icon } from '@solar-icons/react/line-duotone/tuning-2'
+import { UsersGroupRoundedIcon } from '@solar-icons/react/line-duotone/users-group-rounded'
+import { Widget4Icon } from '@solar-icons/react/line-duotone/widget-4'
+import { AddIcon } from '@solar-icons/react/linear/add'
+import { AltArrowDownIcon } from '@solar-icons/react/linear/alt-arrow-down'
+import { AltArrowLeftIcon } from '@solar-icons/react/linear/alt-arrow-left'
+import { AltArrowRightIcon } from '@solar-icons/react/linear/alt-arrow-right'
+import { ArrowLeftIcon } from '@solar-icons/react/linear/arrow-left'
+import { ArrowRightIcon } from '@solar-icons/react/linear/arrow-right'
+import { ArrowRightUpIcon } from '@solar-icons/react/linear/arrow-right-up'
+import { ArrowUpIcon } from '@solar-icons/react/linear/arrow-up'
+import { CheckIcon } from '@solar-icons/react/linear/check'
+import { CloseIcon } from '@solar-icons/react/linear/close'
+import { MenuDotsIcon } from '@solar-icons/react/linear/menu-dots'
+
 import { cn } from '@/lib/utils'
 
 /**
- * Workbench icon family modeled directly on `d41sys/ours` (`ShelfIcons.ts` & `ComposerIcons.ts`):
- *  - Drawn on one 24px grid with consistent rounded joins and optical weight.
- *  - Navigation / toggle marks carry an `.ez-shelf-fill` body that fills at 16% of `currentColor`
- *    when their parent link/button is active (`aria-current="page"`, `aria-pressed="true"`, `data-state="open"`).
- *  - Composer / domain marks are two-tone: `.ez-duo` gives a 16% wash to the body and `.ez-duo-solid`
- *    accents the focal point, so 14–16px marks read as crisp shapes rather than thin wire scribbles.
+ * Solar Icons (`@solar-icons/react`, https://solar-icons.dev/) workbench icon barrel.
+ * Granular per-icon imports keep Turbopack HMR fast and production bundles minimal.
+ * Primary marks use Solar `LineDuotone` (and `BoldDuotone` for AI Agent accents);
+ * micro directional arrows, close, check, and add controls use Solar `Linear`.
  */
-const shelfFill = 'ez-shelf-fill'
-const duo = 'ez-duo'
-const solid = 'ez-duo-solid'
+export type WorkbenchIcon = SolarIcon
 
-// ── Topbar & Chrome Marks (active-tinted via .ez-shelf-fill) ──────────────────
+// ── Topbar, Tabs & Shell Chrome ───────────────────────────────────────────────
+export const HomeWorkbenchIcon = Home2Icon
+export const SearchWorkbenchIcon = MinimalisticMagnifierIcon
+export const AgentWorkbenchIcon = StarsMinimalisticIcon
+export const BellWorkbenchIcon = BellIcon
+export const InventoryWorkbenchIcon = FolderWithFilesIcon
+export const CalendarWorkbenchIcon = CalendarMarkIcon
 
-/** Home tab mark (ported from d41sys/ours HomeShelfIcon). */
-export const HomeWorkbenchIcon: LucideIcon = createLucideIcon('home-workbench', [
-  [
-    'path',
-    {
-      d: 'M4 10.4a2 2 0 0 1 .74-1.55l6-4.9a2 2 0 0 1 2.52 0l6 4.9A2 2 0 0 1 20 10.4V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z',
-      className: shelfFill,
-      key: 'house',
-    },
-  ],
-  ['path', { d: 'M9.75 20v-4.25a2.25 2.25 0 0 1 4.5 0V20', key: 'door' }],
-])
+// ── Resource & Workspace Marks ────────────────────────────────────────────────
+export const EnvironmentsIcon = BoxIcon
+export const DatasetsIcon = DatabaseIcon
+export const DocumentsIcon = Book2Icon
+export const ForecastingAlgorithmsIcon = GraphNewUpIcon
+export const OptimizationAlgorithmsIcon = Tuning2Icon
+export const SettingsWorkbenchIcon = SettingsIcon
+export const SunWorkbenchIcon = Sun2Icon
+export const MoonWorkbenchIcon = MoonIcon
+export const SystemThemeIcon = MonitorIcon
+export const LogoutWorkbenchIcon = Logout2Icon
+export const SwitchWorkspaceIcon = TransferHorizontalIcon
 
-/** Workspace inventory / resources mark (ported from d41sys/ours ResourcesShelfIcon). */
-export const InventoryWorkbenchIcon: LucideIcon = createLucideIcon('inventory-workbench', [
-  [
-    'path',
-    {
-      d: 'M3.75 7.25a2 2 0 0 1 2-2h3.2a2 2 0 0 1 1.52.7l1.06 1.25a2 2 0 0 0 1.52.7h5.2a2 2 0 0 1 2 2v7.85a2 2 0 0 1-2 2H5.75a2 2 0 0 1-2-2z',
-      className: shelfFill,
-      key: 'folder',
-    },
-  ],
-  ['path', { d: 'M3.75 10.4h16.5', key: 'lip' }],
-])
+// ── Home Composer, Dispatch & Domain Marks ────────────────────────────────────
+export const AskScopeIcon = ChatRoundDotsIcon
+export const DispatchWaveIcon = GraphUpIcon
+export const DriversChartIcon = Chart2Icon
+export const CompareRunsIcon = LayersIcon
+export const PeakBatteryIcon = BatteryChargeIcon
+export const CommunityEnvIcon = UsersGroupRoundedIcon
+export const BuildingEnvIcon = Buildings2Icon
+export const MicrogridEnvIcon = Widget4Icon
+export const CustomPromptEnvIcon = AddSquareIcon
+export const LayersScopeIcon = LayersIcon
+export const AttachFileIcon = PaperclipIcon
+export const MicOnIcon = Microphone2Icon
+export const MicOffIcon = Microphone2OffIcon
+export const ExamplesIdeaIcon = LightbulbBoltIcon
+export const UsageMeterIcon = SpeedometerMiddleIcon
+export const FileChipIcon = DocumentTextIcon
+export const HistoryWorkbenchIcon = HistoryIcon
+export const NewChatWorkbenchIcon = PenNewSquareIcon
+export const MaximizeWorkbenchIcon = MaximizeSquareMinimalisticIcon
+export const SidePanelWorkbenchIcon = SidebarMinimalisticIcon
+export const ThreadMessageIcon = ChatRoundDotsIcon
 
-/** Command search lens (ported from d41sys/ours ResearchLensIcon). */
-export const SearchWorkbenchIcon: LucideIcon = createLucideIcon('search-workbench', [
-  ['circle', { cx: '10.5', cy: '10.5', r: '6.75', className: shelfFill, key: 'lens' }],
-  ['path', { d: 'm15.6 15.6 4.65 4.65', key: 'handle' }],
-])
+// ── Crisp Directional & Micro Actions (Solar Linear) ──────────────────────────
+export const ChevronLeftIcon = AltArrowLeftIcon
+export const ChevronRightIcon = AltArrowRightIcon
+export const ChevronDownIcon = AltArrowDownIcon
+export const ArrowLeftWorkbenchIcon = ArrowLeftIcon
+export const ArrowRightWorkbenchIcon = ArrowRightIcon
+export const ArrowUpWorkbenchIcon = ArrowUpIcon
+export const ArrowUpRightWorkbenchIcon = ArrowRightUpIcon
+export const PlusWorkbenchIcon = AddIcon
+export const CloseWorkbenchIcon = CloseIcon
+export const CheckWorkbenchIcon = CheckIcon
+export const MoreDotsIcon = MenuDotsIcon
 
-/** AI Agent mark: two-tone four-point spark + satellite dot. */
-export const AgentWorkbenchIcon: LucideIcon = createLucideIcon('agent-workbench', [
-  [
-    'path',
-    {
-      d: 'M11.2 3.5c.85 4.1 2.9 6.15 7 7-4.1.85-6.15 2.9-7 7-.85-4.1-2.9-6.15-7-7 4.1-.85 6.15-2.9 7-7z',
-      className: duo,
-      key: 'star',
-    },
-  ],
-  ['circle', { cx: '18.75', cy: '5.5', r: '1.35', className: solid, stroke: 'none', key: 'orb' }],
-])
-
-/** Dispatch calendar mark: body tints softly when the calendar popover is open. */
-export const CalendarWorkbenchIcon: LucideIcon = createLucideIcon('calendar-workbench', [
-  ['rect', { x: '3.5', y: '5.25', width: '17', height: '15.25', rx: '2.5', className: shelfFill, key: 'body' }],
-  ['path', { d: 'M3.5 9.75h17', key: 'rule' }],
-  ['path', { d: 'M8 3.25v3.25M16 3.25v3.25', key: 'pins' }],
-  ['rect', { x: '7.5', y: '13', width: '3', height: '3', rx: '0.75', className: solid, stroke: 'none', key: 'active' }],
-])
-
-// ── Home Composer & Domain Two-Tone Marks (d41sys/ours ComposerIcons style) ───
-
-/** Ask anything scope mark (ported from d41sys/ours PlainVoiceIcon). */
-export const AskScopeIcon: LucideIcon = createLucideIcon('ask-scope', [
-  [
-    'path',
-    {
-      d: 'M12 4c4.42 0 8 2.95 8 6.6s-3.58 6.6-8 6.6c-.93 0-1.82-.13-2.65-.37L5.1 18.75l1.05-3.35C4.8 14.2 4 12.5 4 10.6 4 6.95 7.58 4 12 4z',
-      className: duo,
-      key: 'bubble',
-    },
-  ],
-  ['path', { d: 'M8.75 9.35h6.5M8.75 12.35h3.75', key: 'lines' }],
-])
-
-/** Explain dispatch: energy curve inside a washed chart frame. */
-export const DispatchWaveIcon: LucideIcon = createLucideIcon('dispatch-wave', [
-  ['rect', { x: '3', y: '4.5', width: '18', height: '15', rx: '2.75', className: duo, key: 'frame' }],
-  ['path', { d: 'M6 13.5c1.5-4 3-4 4.5 0s3 4 4.5 0c.8-2 1.8-2 3-2', key: 'wave' }],
-  ['circle', { cx: '18', cy: '11.5', r: '1.1', className: solid, stroke: 'none', key: 'tip' }],
-])
-
-/** Cost & margin drivers (ported from d41sys/ours VisualizeRingIcon). */
-export const DriversChartIcon: LucideIcon = createLucideIcon('drivers-chart', [
-  ['path', { d: 'M11 5a8 8 0 1 0 8 8h-8z', className: duo, key: 'rest' }],
-  ['path', { d: 'M13 3v8h8a8 8 0 0 0-8-8z', className: solid, key: 'share' }],
-])
-
-/** Compare runs: stacked experiment cards with lit front card (d41sys/ours SkillDeckIcon family). */
-export const CompareRunsIcon: LucideIcon = createLucideIcon('compare-runs', [
-  ['path', { d: 'M8.75 6.5V5.25a2 2 0 0 1 2-2h7.5a2 2 0 0 1 2 2V15.5a2 2 0 0 1-2 2h-1.5', key: 'back' }],
-  ['rect', { x: '3.75', y: '6.5', width: '12.75', height: '14.25', rx: '2.25', className: duo, key: 'front' }],
-  ['path', { d: 'M7 16v-3.5M10.1 16v-5.5M13.2 16v-2', key: 'bars' }],
-])
-
-/** Peak shaving & battery savings: washed battery body + solid lightning charge. */
-export const PeakBatteryIcon: LucideIcon = createLucideIcon('peak-battery', [
-  ['rect', { x: '3', y: '6.5', width: '16', height: '11', rx: '2.25', className: duo, key: 'cell' }],
-  ['path', { d: 'M21 10v4', key: 'cap' }],
-  ['path', { d: 'M11.6 9.2 9.4 12.4h2.1l-.9 2.6 2.9-3.6h-2.1z', className: solid, stroke: 'none', key: 'bolt' }],
-])
-
-/** Energy community (LEC) environment mark: hub + connected homes (d41sys/ours ConnectorHubIcon family). */
-export const CommunityEnvIcon: LucideIcon = createLucideIcon('community-env', [
-  ['circle', { cx: '12', cy: '12.6', r: '2.1', className: solid, key: 'hub' }],
-  ['circle', { cx: '12', cy: '4.4', r: '2.2', className: duo, key: 'a' }],
-  ['circle', { cx: '4.8', cy: '16.8', r: '2.2', className: duo, key: 'b' }],
-  ['circle', { cx: '19.2', cy: '16.8', r: '2.2', className: duo, key: 'c' }],
-  ['path', { d: 'M12 10.2V7.1M9.9 13.85l-3 1.75M14.1 13.85l3 1.75', key: 'spokes' }],
-])
-
-/** Commercial office building mark: two-tone facade with lit windows. */
-export const BuildingEnvIcon: LucideIcon = createLucideIcon('building-env', [
-  ['rect', { x: '4.5', y: '3.5', width: '15', height: '17', rx: '2.25', className: duo, key: 'tower' }],
-  ['path', { d: 'M9 8h2M13 8h2M9 12h2M13 12h2', key: 'windows' }],
-  ['path', { d: 'M10 20.5v-4.25a1.5 1.5 0 0 1 1.5-1.5h1a1.5 1.5 0 0 1 1.5 1.5v4.25', key: 'door' }],
-])
-
-/** Industrial microgrid mark: washed grid frame + solid power node. */
-export const MicrogridEnvIcon: LucideIcon = createLucideIcon('microgrid-env', [
-  ['rect', { x: '3.5', y: '3.5', width: '7', height: '7', rx: '1.75', className: duo, key: 'tl' }],
-  ['rect', { x: '13.5', y: '3.5', width: '7', height: '7', rx: '1.75', className: duo, key: 'tr' }],
-  ['rect', { x: '3.5', y: '13.5', width: '7', height: '7', rx: '1.75', className: duo, key: 'bl' }],
-  ['rect', { x: '13.5', y: '13.5', width: '7', height: '7', rx: '1.75', className: solid, key: 'br' }],
-])
-
-/** Custom prompt builder mark: washed card with plus accent. */
-export const CustomPromptEnvIcon: LucideIcon = createLucideIcon('custom-prompt-env', [
-  ['rect', { x: '3.75', y: '3.75', width: '16.5', height: '16.5', rx: '3.25', className: duo, key: 'card' }],
-  ['path', { d: 'M12 8.25v7.5M8.25 12h7.5', key: 'plus' }],
-])
-
-// ── Bundled Monochrome Provider Marks (inline CC0/LobeHub paths from d41sys/ours) ──
+// ── Bundled Monochrome LLM Provider Marks ─────────────────────────────────────
 
 export type ModelProvider = 'anthropic' | 'openai' | 'ollama'
 

@@ -1,8 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Boxes, Plus } from 'lucide-react'
-import { Button, Link } from '@/components/ui'
+import { Button, EnvironmentsIcon, Link, PlusWorkbenchIcon } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { RESOURCES } from './resource-tabs'
@@ -140,7 +139,7 @@ export function TabLauncher() {
           open && 'border-(--border-default) bg-(--surface-bg) text-(--text-default)',
         )}
       >
-        <Plus aria-hidden="true" />
+        <PlusWorkbenchIcon aria-hidden="true" />
       </Button>
 
       {open && (
@@ -158,7 +157,7 @@ export function TabLauncher() {
               }}
               className={ROW}
             >
-              <Boxes aria-hidden="true" />
+              <EnvironmentsIcon aria-hidden="true" />
               Environments
             </Link>
             <div aria-hidden="true" className="my-1 border-t border-(--border-default)" />

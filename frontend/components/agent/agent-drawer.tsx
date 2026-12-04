@@ -1,8 +1,23 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, History, Maximize2, MessageSquare, PanelRight, Plus, SquarePen, X } from 'lucide-react'
-import { AgentWorkbenchIcon, Button, Collapse, Spinner, Text, SlidingHighlight } from '@/components/ui'
+import {
+  AgentWorkbenchIcon,
+  ArrowLeftWorkbenchIcon,
+  ArrowUpRightWorkbenchIcon,
+  Button,
+  CloseWorkbenchIcon,
+  Collapse,
+  HistoryWorkbenchIcon,
+  MaximizeWorkbenchIcon,
+  NewChatWorkbenchIcon,
+  PlusWorkbenchIcon,
+  SidePanelWorkbenchIcon,
+  SlidingHighlight,
+  Spinner,
+  Text,
+  ThreadMessageIcon,
+} from '@/components/ui'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
 import { listConversations } from '@/lib/api/agent'
 import { getEnvironments } from '@/lib/api/environments'
@@ -262,7 +277,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
             aria-label="Back to Home"
             className="h-7 gap-1.5 rounded-md px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
           >
-            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            <ArrowLeftWorkbenchIcon className="size-3.5" aria-hidden="true" />
             <span>Home</span>
           </Button>
         ) : null}
@@ -296,7 +311,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
               title="Dock as right side panel"
               className="h-7 gap-1.5 rounded-md px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
             >
-              <PanelRight className="size-3.5" aria-hidden="true" />
+              <SidePanelWorkbenchIcon className="size-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Side panel</span>
             </Button>
           ) : (
@@ -307,7 +322,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
               aria-label="Open full view"
               title="Open full view"
             >
-              <Maximize2 aria-hidden="true" />
+              <MaximizeWorkbenchIcon aria-hidden="true" />
             </Button>
           )}
           <Button
@@ -319,7 +334,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
             title="Conversation history"
             className={cn(showThreads && 'bg-(--surface-hover) text-(--text-default)')}
           >
-            <History aria-hidden="true" />
+            <HistoryWorkbenchIcon aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
@@ -329,10 +344,10 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
             aria-label="New conversation"
             title="New conversation"
           >
-            <SquarePen aria-hidden="true" />
+            <NewChatWorkbenchIcon aria-hidden="true" />
           </Button>
           <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Close agent" title="Close agent">
-            <X aria-hidden="true" />
+            <CloseWorkbenchIcon aria-hidden="true" />
           </Button>
         </div>
       </header>
@@ -347,7 +362,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
               Past conversations
             </Text>
             <Button type="button" variant="ghost" size="sm" onClick={startNewChat} className="h-7 gap-1 px-2.5 [&_svg]:size-3.5">
-              <Plus aria-hidden="true" />
+              <PlusWorkbenchIcon aria-hidden="true" />
               New chat
             </Button>
           </div>
@@ -383,7 +398,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-2">
-                          <MessageSquare className="size-3.5 shrink-0 text-(--text-muted)" aria-hidden="true" />
+                          <ThreadMessageIcon className="size-3.5 shrink-0 text-(--text-muted)" aria-hidden="true" />
                           <Text as="span" className="text-xs" truncate>
                             {conv.title}
                           </Text>
@@ -437,7 +452,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                     <Text as="span" truncate>
                       {suggestion}
                     </Text>
-                    <ArrowUpRight
+                    <ArrowUpRightWorkbenchIcon
                       aria-hidden="true"
                       className="size-3.5 shrink-0 text-(--text-muted) transition-transform duration-150 group-hover:-translate-y-px group-hover:translate-x-px motion-reduce:transition-none"
                     />

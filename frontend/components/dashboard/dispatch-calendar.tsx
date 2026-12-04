@@ -1,11 +1,19 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
-
 import { sameCalendarDay, type DispatchDay } from '@/components/dashboard/dispatch-days'
 import type { BuildingDispatchPoint } from '@/components/experiments/results-chart'
-import { Button, CalendarWorkbenchIcon, Popover, PopoverContent, PopoverTrigger, Text } from '@/components/ui'
+import {
+  Button,
+  CalendarWorkbenchIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Text,
+} from '@/components/ui'
 import { formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 
@@ -253,7 +261,7 @@ export function DispatchCalendar({
         disabled={selectedIndex <= 0}
         onClick={() => onSelectIndex(selectedIndex - 1)}
       >
-        <ChevronLeft aria-hidden="true" className="size-3.5" />
+        <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
       </Button>
 
       <Popover open={open} onOpenChange={handleOpenChange}>
@@ -289,7 +297,7 @@ export function DispatchCalendar({
                 {selectedIndex + 1}/{days.length}
               </span>
             ) : null}
-            <ChevronDown aria-hidden="true" className="size-3 text-(--text-muted)" />
+            <ChevronDownIcon aria-hidden="true" className="size-3 text-(--text-muted)" />
           </Button>
         </PopoverTrigger>
 
@@ -356,7 +364,7 @@ export function DispatchCalendar({
                         onClick={() => stepWeek(-7)}
                         className="size-6 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                       >
-                        <ChevronLeft aria-hidden="true" className="size-3.5" />
+                        <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
                       </Button>
                       <Button
                         type="button"
@@ -367,7 +375,7 @@ export function DispatchCalendar({
                         onClick={() => stepWeek(7)}
                         className="size-6 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                       >
-                        <ChevronRight aria-hidden="true" className="size-3.5" />
+                        <ChevronRightIcon aria-hidden="true" className="size-3.5" />
                       </Button>
                     </div>
                   </div>
@@ -451,7 +459,7 @@ export function DispatchCalendar({
                       onClick={() => stepMonth(-1)}
                       className="size-6 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                     >
-                      <ChevronLeft aria-hidden="true" className="size-3.5" />
+                      <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
                     </Button>
                     <Button
                       type="button"
@@ -462,7 +470,7 @@ export function DispatchCalendar({
                       onClick={() => stepMonth(1)}
                       className="size-6 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                     >
-                      <ChevronRight aria-hidden="true" className="size-3.5" />
+                      <ChevronRightIcon aria-hidden="true" className="size-3.5" />
                     </Button>
                   </div>
                 </div>
@@ -594,7 +602,7 @@ export function DispatchCalendar({
         disabled={selectedIndex >= days.length - 1}
         onClick={() => onSelectIndex(selectedIndex + 1)}
       >
-        <ChevronRight aria-hidden="true" className="size-3.5" />
+        <ChevronRightIcon aria-hidden="true" className="size-3.5" />
       </Button>
     </div>
   )

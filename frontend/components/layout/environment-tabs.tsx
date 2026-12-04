@@ -3,8 +3,7 @@
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { X } from 'lucide-react'
-import { Button, HomeWorkbenchIcon, Link } from '@/components/ui'
+import { Button, CloseWorkbenchIcon, HomeWorkbenchIcon, Link } from '@/components/ui'
 import { getEnvironments } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { RESOURCE_PATHS, resourceOf, tabOf, useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
@@ -184,7 +183,7 @@ export function EnvironmentTabs() {
                   !current && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
                 )}
               >
-                <X aria-hidden="true" />
+                <CloseWorkbenchIcon aria-hidden="true" />
               </Button>
             </div>
           )

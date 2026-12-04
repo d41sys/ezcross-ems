@@ -4,12 +4,6 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import {
-  Layers,
-  MoreHorizontal,
-  Plus,
-  type LucideIcon,
-} from 'lucide-react'
 
 import { DashboardSkeleton, HOME_LAYOUT } from '@/components/dashboard/dashboard-skeleton'
 import { DispatchCalendar } from '@/components/dashboard/dispatch-calendar'
@@ -31,8 +25,11 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   InventoryWorkbenchIcon,
+  LayersScopeIcon,
   Link,
   MicrogridEnvIcon,
+  MoreDotsIcon,
+  PlusWorkbenchIcon,
   Select,
   SelectContent,
   SelectItem,
@@ -44,6 +41,7 @@ import {
   TabsList,
   TabsTrigger,
   Text,
+  type WorkbenchIcon,
 } from '@/components/ui'
 import {
   getEnvironments,
@@ -137,10 +135,10 @@ const TYPE_LABELS: Record<Environment['environment_type'], string> = {
 // Beside its icon a scope needs one word; the environment rows keep the long TYPE_LABELS.
 const SCOPE_LABELS: Record<string, string> = { building: 'Building', lec: 'Community', all: 'All buildings' }
 const TYPE_SCOPES: Record<Environment['environment_type'], string> = { BUILDING: 'Building', LEC: 'Community', GRID_NETWORK: 'Grid network' }
-const SCOPE_ICONS: Record<string, LucideIcon> = {
+const SCOPE_ICONS: Record<string, WorkbenchIcon> = {
   Building: BuildingEnvIcon,
   Community: CommunityEnvIcon,
-  'All buildings': Layers,
+  'All buildings': LayersScopeIcon,
   'Grid network': MicrogridEnvIcon,
 }
 
@@ -547,7 +545,7 @@ function Result({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="outline" size="icon-sm" className="size-7 border-(--border-default) bg-(--surface-bg)" aria-label="More actions">
-                <MoreHorizontal aria-hidden="true" />
+                <MoreDotsIcon aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="shadow-none">
@@ -591,7 +589,7 @@ function Result({
                 run ? undefined : (
                   <Button asChild variant="outline" size="sm">
                     <Link href="/optimization/new" animation="none" variant="subtle" className="text-(--text-default)">
-                      <Plus aria-hidden="true" />
+                      <PlusWorkbenchIcon aria-hidden="true" />
                       New experiment
                     </Link>
                   </Button>
@@ -722,7 +720,7 @@ export function DashboardClient() {
                 action={
                   <Button asChild variant="outline" size="sm">
                     <Link href="/environments" animation="none" variant="subtle" className="text-(--text-default)">
-                      <Plus aria-hidden="true" />
+                      <PlusWorkbenchIcon aria-hidden="true" />
                       New environment
                     </Link>
                   </Button>

@@ -1387,20 +1387,3 @@
 @media (prefers-reduced-motion: reduce) {
   [data-fx] , [data-fx] * { animation: none !important; transition: none !important; }
 }
-
-/* Two-tone workbench icon utilities (matching d41sys/ours ShelfIcons & ComposerIcons):
-   selected/open nav marks softly tint their body; composer & domain marks use a 16% body wash. */
-.ez-shelf-fill {
-  fill: transparent;
-  transition: fill 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-:is([aria-current='page'], [aria-pressed='true'], [aria-expanded='true'], [data-state='active'], [data-state='open']) .ez-shelf-fill {
-  fill: color-mix(in srgb, currentColor 16%, transparent);
-}
-.ez-duo {
-  fill: currentColor;
-  fill-opacity: 0.16;
-}
-.ez-duo-solid {
-  fill: currentColor;
-}
