@@ -13,6 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.repositories.environment import get_environment
 from app.repositories.experiment_repository import get_experiment
+from app.repositories.explanation_artifact_repository import (
+    get_artifact_for_experiment,
+)
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,7 @@ async def resolve_context(
     """
     resolved_env: dict[str, Any] | None = None
     resolved_exp: dict[str, Any] | None = None
+    resolved_artifact: dict[str, Any] | None = None
 
     if environment_id is not None:
         env = await get_environment(db, environment_id)
@@ -65,10 +69,23 @@ async def resolve_context(
                 if hasattr(exp.status, "value")
                 else str(exp.status),
             }
+            artifact = await get_artifact_for_experiment(db, exp.id)
+            if artifact is not None and artifact.owner_id == user_id:
+                resolved_artifact = {
+                    "id": artifact.id,
+                    "version": artifact.version,
+                    "workload": artifact.workload,
+                    "target": artifact.target,
+                    "provider": artifact.provider,
+                    "method_version": artifact.method_version,
+                    "status": str(artifact.status.value)
+                    if hasattr(artifact.status, "value")
+                    else str(artifact.status),
+                }
 
     return ResolvedContext(
         workspace_id=workspace_id,
         environment=resolved_env,
         experiment=resolved_exp,
-        explanation_artifact=None,  # TODO: resolve when explanation models land
+        explanation_artifact=resolved_artifact,
     )
