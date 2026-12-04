@@ -62,7 +62,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
           variant="ghost"
           size="bare"
           className={cn(
-            'size-7 shrink-0 rounded-full border border-(--border-default) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-strong) hover:bg-(--surface-bg) active:scale-100 data-[state=open]:border-(--accent-background-strong)',
+            'size-7 shrink-0 rounded-full border border-(--border-default) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-strong) hover:bg-(--surface-bg) data-[state=open]:border-(--accent-background-strong)',
             className,
           )}
           aria-label="User menu"
@@ -92,7 +92,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
         </DropdownMenuItem>
         {/* Arrow keys move between theme options instead of menu items. */}
         <div
-          className="flex items-center justify-between gap-4 px-2 py-1.5"
+          className="flex items-center justify-between gap-3 px-2 py-1.5"
           onKeyDown={(e) => {
             if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation()
           }}
@@ -100,7 +100,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
           <Text as="span" size="sm" tone="soft">
             Theme
           </Text>
-          <ToggleGroup size="sm" aria-label="Theme" value={theme} onChange={(next) => setTheme(next)} options={THEME_OPTIONS} />
+          <ToggleGroup size="sm" equalWidth aria-label="Theme" value={theme} onChange={(next) => setTheme(next)} options={THEME_OPTIONS} />
         </div>
         <DropdownMenuItem danger onSelect={() => signOut({ redirectTo: '/auth/login' })}>
           <LogoutWorkbenchIcon aria-hidden="true" />

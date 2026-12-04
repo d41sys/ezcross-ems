@@ -225,6 +225,7 @@ export { CountFx, type CountFxProps } from './count-fx'
 export { SlidingHighlight, type SlidingHighlightProps } from './internal/sliding-highlight'
 export {
   AgentWorkbenchIcon,
+  ArchiveWorkbenchIcon,
   ArrowLeftWorkbenchIcon,
   ArrowRightWorkbenchIcon,
   ArrowUpRightWorkbenchIcon,
@@ -273,6 +274,8 @@ export {
   SwitchWorkspaceIcon,
   SystemThemeIcon,
   ThreadMessageIcon,
+  TrashWorkbenchIcon,
+  UnarchiveWorkbenchIcon,
   UsageMeterIcon,
   type ModelProvider,
   type WorkbenchIcon,

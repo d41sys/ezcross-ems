@@ -13,6 +13,7 @@ import {
   PopoverContent,
   PopoverTrigger,
   Text,
+  ToggleGroup,
 } from '@/components/ui'
 import { formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
@@ -256,7 +257,8 @@ export function DispatchCalendar({
         type="button"
         variant="bare"
         size="bare"
-        className="flex w-7 items-center justify-center rounded-none text-(--text-soft) transition-colors duration-150 hover:bg-(--surface-subtle) hover:text-(--text-default) active:scale-100 disabled:text-(--text-muted)/55 disabled:opacity-100 disabled:hover:bg-transparent"
+        shape="square"
+        className="flex w-7 items-center justify-center rounded-none text-(--text-soft) transition-colors duration-150 hover:bg-(--surface-subtle) hover:text-(--text-default) disabled:text-(--text-muted)/55 disabled:opacity-100 disabled:hover:bg-transparent"
         aria-label="Previous day"
         disabled={selectedIndex <= 0}
         onClick={() => onSelectIndex(selectedIndex - 1)}
@@ -270,12 +272,13 @@ export function DispatchCalendar({
             type="button"
             variant="bare"
             size="bare"
+            shape="square"
             role="combobox"
             aria-label="Choose day"
             aria-expanded={open}
             aria-haspopup="dialog"
             className={cn(
-              'inline-flex h-full items-center gap-1.5 rounded-none px-2.5 text-xs font-medium tabular-nums text-(--text-default) transition-colors duration-150 hover:bg-(--surface-subtle) active:scale-100',
+              'inline-flex h-full items-center gap-1.5 rounded-none px-2.5 text-xs font-medium tabular-nums text-(--text-default) transition-colors duration-150 hover:bg-(--surface-subtle)',
               open && 'bg-(--surface-subtle)',
             )}
           >
@@ -322,30 +325,17 @@ export function DispatchCalendar({
                 {formatSpanSubtitle(firstDate, lastDate, days.length, stepLabel)}
               </p>
             </div>
-            <div
-              role="group"
+            <ToggleGroup
+              size="sm"
+              equalWidth
               aria-label="Calendar view"
-              className="inline-grid shrink-0 grid-cols-2 gap-0.5 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) p-0.5"
-            >
-              {(['week', 'month'] as const).map((mode) => (
-                <Button
-                  key={mode}
-                  type="button"
-                  variant="bare"
-                  size="bare"
-                  aria-pressed={view === mode}
-                  onClick={() => setViewOverride(mode)}
-                  className={cn(
-                    'flex h-6 min-w-[52px] items-center justify-center rounded-[6px] px-2 text-[11px] font-medium capitalize transition-colors duration-150',
-                    view === mode
-                      ? 'border border-(--border-default) bg-(--surface-bg) text-(--text-default)'
-                      : 'border border-transparent text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-default)',
-                  )}
-                >
-                  {mode}
-                </Button>
-              ))}
-            </div>
+              value={view}
+              onChange={(next) => setViewOverride(next)}
+              options={[
+                { value: 'week', label: 'Week' },
+                { value: 'month', label: 'Month' },
+              ]}
+            />
           </div>
 
           {/* Calendar Body */}
@@ -603,7 +593,8 @@ export function DispatchCalendar({
         type="button"
         variant="bare"
         size="bare"
-        className="flex w-7 items-center justify-center rounded-none text-(--text-soft) transition-colors duration-150 hover:bg-(--surface-subtle) hover:text-(--text-default) active:scale-100 disabled:text-(--text-muted)/55 disabled:opacity-100 disabled:hover:bg-transparent"
+        shape="square"
+        className="flex w-7 items-center justify-center rounded-none text-(--text-soft) transition-colors duration-150 hover:bg-(--surface-subtle) hover:text-(--text-default) disabled:text-(--text-muted)/55 disabled:opacity-100 disabled:hover:bg-transparent"
         aria-label="Next day"
         disabled={selectedIndex >= days.length - 1}
         onClick={() => onSelectIndex(selectedIndex + 1)}

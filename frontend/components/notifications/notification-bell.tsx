@@ -284,7 +284,7 @@ export function NotificationBell() {
         <Button
           variant="ghost"
           size="icon-sm"
-          className="relative size-7 rounded-sm border border-transparent text-(--text-soft) hover:border-(--border-default) hover:bg-(--surface-bg) hover:text-(--text-default) active:scale-100"
+          className="relative size-7 rounded-sm border border-transparent text-(--text-soft) hover:border-(--border-default) hover:bg-(--surface-bg) hover:text-(--text-default)"
           aria-label={triggerLabel}
         >
           <BellWorkbenchIcon className="size-3.5" aria-hidden="true" />
@@ -332,6 +332,7 @@ export function NotificationBell() {
           <ToggleGroup
             type="single"
             size="sm"
+            equalWidth
             value={filter}
             onValueChange={(value) => value && setFilter(value as NotificationFilter)}
             aria-label="Filter notifications"

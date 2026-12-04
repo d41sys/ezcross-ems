@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 
 import { DashboardSkeleton, HOME_LAYOUT } from '@/components/dashboard/dashboard-skeleton'
 import { DispatchCalendar } from '@/components/dashboard/dispatch-calendar'
@@ -279,14 +280,14 @@ function EnvironmentList({ sites }: { sites: Site[] }) {
       </div>
       {/* A fixed share of the rail at most; more rows scroll in here. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <TabsList aria-label="Recent environments">
+        <TabsList aria-label="Recent environments" className="gap-px">
           {shown.map((site) => (
             <TabsTrigger
               key={site.environment.id}
               value={String(site.environment.id)}
               // Read out as one phrase; the visible parts alone would run together.
               aria-label={`${site.environment.name}, ${TYPE_LABELS[site.environment.environment_type]}, ${runCount(site)}${site.runs.length > 0 ? `, last run ${shortDate(lastActivity(site))}` : ''}`}
-              className="h-auto flex-col items-stretch gap-0.5 whitespace-normal border-0 px-2 py-1.5 shadow-none"
+              className="h-auto flex-col items-stretch gap-px whitespace-normal border-0 px-2 py-[5px] shadow-none"
             >
               <span className="flex items-baseline justify-between gap-3">
                 <span
@@ -630,6 +631,7 @@ function Figures({ results }: { results: ExperimentResults | null | undefined })
 export function DashboardClient() {
   const { data: session, status } = useSession()
   const router = useRouter()
+  const reduceMotion = useReducedMotion()
   const token = session?.user?.accessToken
   const { sites, failed, reload } = useSites(token)
   const [inventoryOpen, setInventoryOpen] = useState(false)
@@ -694,8 +696,8 @@ export function DashboardClient() {
         <div
           aria-hidden={showInventory || undefined}
           inert={showInventory}
-          className={`flex min-h-0 flex-1 flex-col transition-opacity duration-150 motion-reduce:transition-none ${
-            showInventory ? 'pointer-events-none opacity-0' : 'opacity-100'
+          className={`flex min-h-0 flex-1 flex-col transition-[opacity,transform] duration-[200ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+            showInventory ? 'pointer-events-none -translate-y-1.5 scale-[0.992] opacity-0' : 'translate-y-0 scale-100 opacity-100'
           }`}
         >
           {failed ? (
@@ -760,11 +762,20 @@ export function DashboardClient() {
           )}
         </div>
 
-        {showInventory && token ? (
-          <div className="absolute inset-0 z-10 flex min-h-0 flex-col bg-(--surface-canvas)">
-            <WorkspaceInventory token={token} />
-          </div>
-        ) : null}
+        <AnimatePresence initial={false}>
+          {showInventory && token ? (
+            <motion.div
+              key="workspace-inventory-overlay"
+              initial={reduceMotion ? false : { opacity: 0, y: 10, scale: 0.994 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.994 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="absolute inset-0 z-10 flex min-h-0 flex-col bg-(--surface-canvas) will-change-[opacity,transform]"
+            >
+              <WorkspaceInventory token={token} onClose={() => setInventoryOpen(false)} />
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
     </div>
   )

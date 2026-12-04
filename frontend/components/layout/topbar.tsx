@@ -54,7 +54,7 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
 
       {/* Authentic DigiRES brand mark anchoring the workbench titlebar */}
       <div className="flex shrink-0 items-center gap-2" aria-hidden="true">
-        <DigiresLogo variant="mark" size={22} label={null} />
+        <DigiresLogo variant="mark" size={18} label={null} />
         <span className="h-3.5 w-px bg-(--border-default)" />
       </div>
 
@@ -65,7 +65,7 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
           variant="bare"
           size="bare"
           onClick={openCommandPalette}
-          className="inline-flex h-7 items-center gap-2 rounded-sm border border-(--border-default) bg-(--surface-bg) px-2 text-xs font-normal text-(--text-muted) transition-colors duration-150 hover:border-(--border-strong) hover:text-(--text-default) active:scale-100"
+          className="inline-flex h-7 items-center gap-2 rounded-sm border border-(--border-default) bg-(--surface-bg) px-2 text-xs font-normal text-(--text-muted) transition-colors duration-150 hover:border-(--border-strong) hover:text-(--text-default)"
           aria-label="Search routes and actions"
           title="Search (⌘K)"
         >
@@ -81,7 +81,7 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
           size="bare"
           onClick={() => window.dispatchEvent(new Event('agent:toggle'))}
           className={cn(
-            'inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-colors duration-150 active:scale-100',
+            'inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-colors duration-150',
             '[body:has([data-slot=editor-tools])_&]:hidden',
             agentOpen
               ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg) text-(--interactive-primary-text)'

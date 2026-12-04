@@ -41,9 +41,10 @@ import {
   PopoverContent,
   PopoverTrigger,
   ProviderMark,
-  Switch,
+  SlidingHighlight,
   Text,
   Textarea,
+  ToggleGroup,
   UsageMeterIcon,
   type ModelProvider,
   type WorkbenchIcon,
@@ -177,7 +178,6 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
   const composingRef = useRef(false)
 
   const [mode, setMode] = useState<ComposerMode>('viewing')
-  const [contextAware, setContextAware] = useState(true)
   const [modelId, setModelId] = useState<string>(AGENT_MODELS[0].id)
   const [thinking, setThinking] = useState<ThinkingMode>('standard')
   const [attachments, setAttachments] = useState<File[]>([])
@@ -190,6 +190,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
   const empty = !draft.trim() && attachments.length === 0
   const selectedModel = AGENT_MODELS.find((m) => m.id === modelId) ?? AGENT_MODELS[0]
   const effectiveMode: ComposerMode = mode === 'viewing' && !context ? 'viewing' : mode
+  const contextAware = effectiveMode !== 'ask' && Boolean(context)
 
   // Run-specific example prompts (kept compatible with existing test & agent contracts).
   const prompts = useMemo(
@@ -290,19 +291,10 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
 
   const selectMode = (next: ComposerMode) => {
     setMode(next)
-    if (next === 'viewing') setContextAware(true)
-    if (next === 'ask') setContextAware(false)
     if (next === 'create') {
-      setContextAware(true)
       onActiveChange(true)
       requestAnimationFrame(() => inputRef.current?.focus())
     }
-  }
-
-  const toggleContextAware = (checked: boolean) => {
-    setContextAware(checked)
-    if (!checked && mode === 'viewing') setMode('ask')
-    if (checked && mode === 'ask' && context) setMode('viewing')
   }
 
   const toggleMic = () => {
@@ -528,41 +520,37 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 <DropdownMenuContent align="start" sideOffset={6} className="w-72 shadow-none">
                   <DropdownMenuLabel>Prompt scope</DropdownMenuLabel>
                   {context ? (
-                    <DropdownMenuItem onSelect={() => selectMode('viewing')} className="justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <AgentWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" />
-                        <span className="truncate">Viewing {context}</span>
+                    <DropdownMenuItem onSelect={() => selectMode('viewing')} className="justify-between gap-2.5 py-1.5">
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <AgentWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" />
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate text-xs font-medium text-(--text-default)">Viewing {context}</span>
+                          <span className="truncate text-[11px] text-(--text-muted)">Include active site &amp; run telemetry</span>
+                        </span>
                       </span>
-                      {effectiveMode === 'viewing' ? <CheckWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
+                      {effectiveMode === 'viewing' ? <CheckWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" /> : null}
                     </DropdownMenuItem>
                   ) : null}
-                  <DropdownMenuItem onSelect={() => selectMode('ask')} className="justify-between gap-2">
-                    <span className="flex items-center gap-2">
-                      <AskScopeIcon className="size-3.5" aria-hidden="true" />
-                      <span>Ask anything</span>
+                  <DropdownMenuItem onSelect={() => selectMode('ask')} className="justify-between gap-2.5 py-1.5">
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <AskScopeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="text-xs font-medium text-(--text-default)">Ask anything</span>
+                        <span className="truncate text-[11px] text-(--text-muted)">General EMS question, no run context</span>
+                      </span>
                     </span>
-                    {effectiveMode === 'ask' ? <CheckWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => selectMode('create')} className="justify-between gap-2">
-                    <span className="flex items-center gap-2">
-                      <PlusWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" />
-                      <span className="font-medium text-(--accent-text)">Create new environment</span>
-                    </span>
-                    {effectiveMode === 'create' ? <CheckWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
+                    {effectiveMode === 'ask' ? <CheckWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" /> : null}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={(event) => {
-                      event.preventDefault()
-                      toggleContextAware(!contextAware)
-                    }}
-                    className="justify-between gap-2"
-                  >
-                    <span className="flex flex-col">
-                      <span className="text-xs font-medium text-(--text-default)">Context aware</span>
-                      <span className="text-[11px] text-(--text-muted)">Share current site & run metrics</span>
+                  <DropdownMenuItem onSelect={() => selectMode('create')} className="justify-between gap-2.5 py-1.5">
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <PlusWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" />
+                      <span className="flex min-w-0 flex-col">
+                        <span className="text-xs font-medium text-(--accent-text)">Create new environment</span>
+                        <span className="truncate text-[11px] text-(--text-muted)">Guided setup for a new site or LEC</span>
+                      </span>
                     </span>
-                    <Switch checked={contextAware} onCheckedChange={toggleContextAware} aria-label="Context aware" />
+                    {effectiveMode === 'create' ? <CheckWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" /> : null}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -622,13 +610,17 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 />
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" sideOffset={6} className="w-72 p-3 shadow-none">
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <Text as="p" variant="caption" weight="medium">
+            <PopoverContent align="end" sideOffset={6} className="w-72 p-2.5 shadow-none">
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-1">
+                  <Text as="p" variant="caption" weight="medium" className="px-1.5">
                     Model
                   </Text>
-                  <div className="flex flex-col gap-1">
+                  <div className="relative isolate flex flex-col gap-px">
+                    <SlidingHighlight
+                      items="[data-slot=model-option]"
+                      className="rounded-[6px] bg-(--surface-subtle)"
+                    />
                     {AGENT_MODELS.map((model) => {
                       const selected = model.id === modelId
                       return (
@@ -637,16 +629,17 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                           type="button"
                           variant="bare"
                           size="bare"
+                          data-slot="model-option"
                           onClick={() => setModelId(model.id)}
-                          className={`flex h-auto w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left transition-colors duration-150 ${
+                          className={`flex h-auto w-full items-center justify-between rounded-[6px] border px-2 py-1.5 text-left transition-colors duration-150 ${
                             selected
                               ? 'border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
-                              : 'border-transparent text-(--text-default) hover:bg-(--surface-subtle)'
+                              : 'border-transparent text-(--text-default)'
                           }`}
                         >
                           <span className="flex items-center gap-2.5">
                             <span
-                              className={`flex size-6 shrink-0 items-center justify-center rounded-sm border ${
+                              className={`flex size-6 shrink-0 items-center justify-center rounded-[5px] border ${
                                 selected
                                   ? 'border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)'
                                   : 'border-(--border-subtle) bg-(--surface-subtle) text-(--text-muted)'
@@ -667,7 +660,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 </div>
 
                 <div className="flex flex-col gap-1.5 border-t border-(--border-subtle) pt-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between px-0.5">
                     <Text as="p" variant="caption" weight="medium">
                       Thinking mode
                     </Text>
@@ -675,41 +668,15 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                       {THINKING_MODES.find((t) => t.id === thinking)?.hint}
                     </span>
                   </div>
-                  <div
-                    role="group"
+                  <ToggleGroup
+                    size="sm"
+                    equalWidth
+                    className="w-full"
                     aria-label="Thinking mode"
-                    className="grid grid-cols-3 gap-1 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) p-0.5"
-                  >
-                    {THINKING_MODES.map((item) => (
-                      <Button
-                        key={item.id}
-                        type="button"
-                        variant="bare"
-                        size="bare"
-                        aria-pressed={thinking === item.id}
-                        onClick={() => setThinking(item.id)}
-                        className={`h-6 rounded-md text-xs font-medium transition-colors duration-150 ${
-                          thinking === item.id
-                            ? 'border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)'
-                            : 'border border-transparent text-(--text-muted) hover:text-(--text-default)'
-                        }`}
-                      >
-                        {item.label}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 border-t border-(--border-subtle) pt-2.5">
-                  <div className="flex flex-col">
-                    <Text as="span" size="xs" weight="medium">
-                      Context aware
-                    </Text>
-                    <Text as="span" variant="caption">
-                      Attach active site & run data
-                    </Text>
-                  </div>
-                  <Switch checked={contextAware} onCheckedChange={toggleContextAware} aria-label="Toggle context awareness" />
+                    value={thinking}
+                    onChange={(next) => setThinking(next)}
+                    options={THINKING_MODES.map((item) => ({ value: item.id, label: item.label }))}
+                  />
                 </div>
               </div>
             </PopoverContent>

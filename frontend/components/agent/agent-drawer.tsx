@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import {
   AgentWorkbenchIcon,
+  ArchiveWorkbenchIcon,
   ArrowLeftWorkbenchIcon,
   ArrowUpRightWorkbenchIcon,
   Button,
@@ -17,9 +18,12 @@ import {
   Spinner,
   Text,
   ThreadMessageIcon,
+  ToggleGroup,
+  TrashWorkbenchIcon,
+  UnarchiveWorkbenchIcon,
 } from '@/components/ui'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
-import { listConversations } from '@/lib/api/agent'
+import { deleteConversation, listConversations, updateConversation } from '@/lib/api/agent'
 import { getEnvironments } from '@/lib/api/environments'
 import { getAlgorithms, getEngines, getKpis, type ServiceType } from '@/lib/api/experiments'
 import { formatRelativeTime } from '@/lib/formatters'
@@ -41,6 +45,7 @@ const STATE_META: Record<ConversationState, { label: string; tone: AgentStatusTo
   completed: { label: 'Completed', tone: 'done' },
   failed: { label: 'Failed', tone: 'failed' },
   cancelled: { label: 'Cancelled', tone: 'idle' },
+  archived: { label: 'Archived', tone: 'idle' },
 }
 
 const ENVIRONMENT_FIELDS = ['environment_id', 'environment']
@@ -178,8 +183,10 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
   const working = useAgentStore(s => s.working)
   const fieldOptions = useInputFieldOptions(cards, token)
   const [showThreads, setShowThreads] = useState(false)
+  const [threadFilter, setThreadFilter] = useState<'active' | 'archived'>('active')
   const [conversations, setConversations] = useState<AgentConversation[]>([])
   const [loadingThreads, setLoadingThreads] = useState(false)
+  const [mutatingThreadId, setMutatingThreadId] = useState<number | null>(null)
 
   const hasTurns =
     entries.some(e => e.type === 'message' && e.message.role !== 'toolResult') || stream !== null
@@ -192,7 +199,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       if (cancelled) return
       setLoadingThreads(true)
       try {
-        const list = await listConversations(token)
+        const list = await listConversations(token, { includeArchived: true })
         if (!cancelled) setConversations(list)
       } catch (err) {
         if (!cancelled) console.error('Failed to list conversations', err)
@@ -204,6 +211,43 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       cancelled = true
     }
   }, [showThreads, token])
+
+  const activeConversations = conversations.filter(c => c.state !== 'archived')
+  const archivedConversations = conversations.filter(c => c.state === 'archived')
+  const visibleConversations = threadFilter === 'archived' ? archivedConversations : activeConversations
+
+  const handleArchiveToggle = async (conv: AgentConversation) => {
+    if (!token || mutatingThreadId !== null) return
+    const nextArchived = conv.state !== 'archived'
+    setMutatingThreadId(conv.id)
+    try {
+      const updated = await updateConversation(conv.id, { archived: nextArchived }, token)
+      setConversations(prev => prev.map(item => (item.id === conv.id ? updated : item)))
+      if (nextArchived && conversation?.id === conv.id) {
+        await newConversation()
+      }
+    } catch (err) {
+      console.error('Failed to update conversation archive state', err)
+    } finally {
+      setMutatingThreadId(null)
+    }
+  }
+
+  const handleDeleteConversation = async (conv: AgentConversation) => {
+    if (!token || mutatingThreadId !== null) return
+    setMutatingThreadId(conv.id)
+    try {
+      await deleteConversation(conv.id, token)
+      setConversations(prev => prev.filter(item => item.id !== conv.id))
+      if (conversation?.id === conv.id) {
+        await newConversation()
+      }
+    } catch (err) {
+      console.error('Failed to delete conversation', err)
+    } finally {
+      setMutatingThreadId(null)
+    }
+  }
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -268,14 +312,14 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
 
   return (
     <div className="flex h-full min-h-0 min-w-[300px] flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-(--border-subtle) px-3">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-(--border-subtle) px-4">
         {fullView ? (
           <Button
             variant="ghost"
             size="sm"
             onClick={close}
             aria-label="Back to Home"
-            className="h-7 gap-1.5 rounded-md px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+            className="-ml-2 h-7 gap-1.5 rounded-[6px] px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
           >
             <ArrowLeftWorkbenchIcon className="size-3.5" aria-hidden="true" />
             <span>Home</span>
@@ -301,7 +345,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
           </div>
         )}
 
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        <div className="-mr-1.5 ml-auto flex shrink-0 items-center gap-0.5">
           {fullView ? (
             <Button
               variant="ghost"
@@ -355,34 +399,68 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       <Collapse open={showThreads} lazy className="shrink-0">
         <section
           aria-label="Conversation history"
-          className="flex max-h-[300px] flex-col gap-2 border-b border-(--border-subtle) px-4 py-3"
+          className="flex max-h-[320px] flex-col gap-2.5 border-b border-(--border-subtle) px-4 py-3"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <Text as="h3" variant="eyebrow">
               Past conversations
             </Text>
-            <Button type="button" variant="ghost" size="sm" onClick={startNewChat} className="h-7 gap-1 px-2.5 [&_svg]:size-3.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={startNewChat}
+              className="-mr-2 h-7 gap-1 rounded-[6px] px-2 text-xs text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3.5"
+            >
               <PlusWorkbenchIcon aria-hidden="true" />
               New chat
             </Button>
           </div>
 
+          <ToggleGroup
+            size="sm"
+            equalWidth
+            className="w-full"
+            aria-label="Filter conversations"
+            value={threadFilter}
+            onChange={(next) => setThreadFilter(next as 'active' | 'archived')}
+            options={[
+              {
+                value: 'active',
+                label: activeConversations.length > 0 ? `Active (${activeConversations.length})` : 'Active',
+              },
+              {
+                value: 'archived',
+                label: archivedConversations.length > 0 ? `Archived (${archivedConversations.length})` : 'Archived',
+              },
+            ]}
+          />
+
           <div className="relative isolate -mx-2 min-h-0 flex-1 overflow-y-auto">
-            <SlidingHighlight items="[data-slot=button]" className="rounded-md bg-(--surface-hover)" />
+            <SlidingHighlight items="[data-slot=conversation-row]" className="rounded-[6px] bg-(--surface-hover)" />
             {loadingThreads ? (
               <div className="flex justify-center py-4">
                 <Spinner size="sm" ariaLabel="Loading conversations" />
               </div>
-            ) : conversations.length === 0 ? (
+            ) : visibleConversations.length === 0 ? (
               <Text as="p" variant="caption" align="center" className="py-3">
-                No past conversations found.
+                {threadFilter === 'archived' ? 'No archived conversations.' : 'No past conversations found.'}
               </Text>
             ) : (
-              <ul className="flex flex-col">
-                {conversations.map(conv => {
+              <ul className="flex flex-col gap-0.5">
+                {visibleConversations.map(conv => {
                   const isActive = conversation?.id === conv.id
+                  const isArchived = conv.state === 'archived'
+                  const busy = mutatingThreadId === conv.id
                   return (
-                    <li key={conv.id}>
+                    <li
+                      key={conv.id}
+                      data-slot="conversation-row"
+                      className={cn(
+                        'group/row relative flex h-8 items-center rounded-[6px]',
+                        isActive && 'bg-(--surface-hover)',
+                      )}
+                    >
                       <Button
                         type="button"
                         variant="bare"
@@ -393,8 +471,8 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                           setShowThreads(false)
                         }}
                         className={cn(
-                          'flex h-8 w-full justify-between gap-3 rounded-md px-2 font-normal text-(--text-soft) hover:text-(--text-default)',
-                          isActive && 'bg-(--surface-hover) text-(--text-default)',
+                          'flex h-full min-w-0 flex-1 items-center justify-between gap-3 rounded-[6px] px-2 font-normal text-(--text-soft) hover:text-(--text-default)',
+                          isActive && 'text-(--text-default)',
                         )}
                       >
                         <span className="flex min-w-0 items-center gap-2">
@@ -403,10 +481,53 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                             {conv.title}
                           </Text>
                         </span>
-                        <Text as="span" size="2xs" mono tone="muted" className="shrink-0">
+                        <Text
+                          as="span"
+                          size="2xs"
+                          mono
+                          tone="muted"
+                          className="shrink-0 transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0"
+                        >
                           {formatRelativeTime(conv.created_at)}
                         </Text>
                       </Button>
+
+                      <div className="pointer-events-none absolute right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={busy}
+                          aria-label={isArchived ? `Restore ${conv.title}` : `Archive ${conv.title}`}
+                          title={isArchived ? 'Restore conversation' : 'Archive conversation'}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void handleArchiveToggle(conv)
+                          }}
+                          className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--surface-bg) hover:text-(--text-default) [&_svg]:size-3.5"
+                        >
+                          {isArchived ? (
+                            <UnarchiveWorkbenchIcon aria-hidden="true" />
+                          ) : (
+                            <ArchiveWorkbenchIcon aria-hidden="true" />
+                          )}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={busy}
+                          aria-label={`Delete ${conv.title}`}
+                          title="Delete conversation"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void handleDeleteConversation(conv)
+                          }}
+                          className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
+                        >
+                          <TrashWorkbenchIcon aria-hidden="true" />
+                        </Button>
+                      </div>
                     </li>
                   )
                 })}

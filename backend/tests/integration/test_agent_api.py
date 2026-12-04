@@ -362,3 +362,44 @@ async def test_conversation_history_returns_stored_turns(
 
     missing = await auth_client.get("/api/v1/agent/conversations/999999/messages")
     assert missing.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_archive_restore_and_delete_conversation(
+    auth_client: AsyncClient,
+) -> None:
+    """PATCH archives/restores a conversation and DELETE removes it."""
+    create_resp = await auth_client.post(
+        "/api/v1/agent/conversations", json={"title": "Peak shaving review"}
+    )
+    assert create_resp.status_code == 201
+    conv_id = create_resp.json()["id"]
+
+    # Archive hides from default list but keeps visible with include_archived=true.
+    archive_resp = await auth_client.patch(
+        f"/api/v1/agent/conversations/{conv_id}", json={"archived": True}
+    )
+    assert archive_resp.status_code == 200
+    assert archive_resp.json()["state"] == "archived"
+
+    active_list = await auth_client.get("/api/v1/agent/conversations")
+    assert all(c["id"] != conv_id for c in active_list.json())
+
+    all_list = await auth_client.get("/api/v1/agent/conversations?include_archived=true")
+    assert any(
+        c["id"] == conv_id and c["state"] == "archived" for c in all_list.json()
+    )
+
+    # Restore moves back into the active list.
+    restore_resp = await auth_client.patch(
+        f"/api/v1/agent/conversations/{conv_id}", json={"archived": False}
+    )
+    assert restore_resp.status_code == 200
+    assert restore_resp.json()["state"] == "collecting"
+
+    # Delete removes the conversation permanently.
+    delete_resp = await auth_client.delete(f"/api/v1/agent/conversations/{conv_id}")
+    assert delete_resp.status_code == 204
+
+    after = await auth_client.get(f"/api/v1/agent/conversations/{conv_id}")
+    assert after.status_code == 404

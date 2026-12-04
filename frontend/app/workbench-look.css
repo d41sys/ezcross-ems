@@ -105,11 +105,8 @@
   color: var(--text-default);
 }
 
-/* shortcut: Button is pill-shaped by class (`rounded-full` in button.tsx), which no token reaches, so the
-   shape is overridden here; replace with a Button shape option once control sizes are decided (ADR 0015). */
-:root:has([data-look='workbench']) [data-slot='button']:not([data-round]) {
-  border-radius: var(--radius-md);
-}
+/* Button radii come from button.tsx variants (`rounded-md` = 8 px by default), so
+   `rounded-none`, `rounded-[6px]`, and `shape="square"`/`"pill"` overrides are never clobbered. */
 
 /* One type family: labels and figures are set in the sans, not in the mono the older screens used.
    Figures keep equal-width digits so columns still line up. */

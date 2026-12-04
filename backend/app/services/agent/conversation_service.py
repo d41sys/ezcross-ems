@@ -36,10 +36,17 @@ from app.repositories.agent_repository import (
 from app.repositories.agent_repository import (
     approve_plan as repo_approve_plan,
 )
+from app.repositories.agent_repository import (
+    delete_conversation as repo_delete_conversation,
+)
+from app.repositories.agent_repository import (
+    update_conversation as repo_update_conversation,
+)
 from app.schemas.agent import (
     ConversationCreate,
     ConversationHistoryResponse,
     ConversationResponse,
+    ConversationUpdate,
     InputCard,
     InputStatus,
     MessageResponse,
@@ -117,9 +124,53 @@ class ConversationService:
         user_id: int,
         workspace_id: int,
         limit: int = 50,
+        include_archived: bool = False,
     ) -> list[ConversationResponse]:
-        convs = await list_conversations(self.db, user_id, workspace_id, limit=limit)
+        convs = await list_conversations(
+            self.db,
+            user_id,
+            workspace_id,
+            limit=limit,
+            include_archived=include_archived,
+        )
         return [ConversationResponse.model_validate(c) for c in convs]
+
+    async def update_conversation(
+        self,
+        conversation_id: int,
+        user_id: int,
+        workspace_id: int,
+        payload: ConversationUpdate,
+    ) -> ConversationResponse | None:
+        conv = await get_conversation(self.db, conversation_id, user_id, workspace_id)
+        if conv is None or conv.owner_id != user_id:
+            return None
+        next_state: str | None = None
+        if payload.archived is True:
+            next_state = AgentConversationState.ARCHIVED
+        elif (
+            payload.archived is False and conv.state == AgentConversationState.ARCHIVED
+        ):
+            next_state = AgentConversationState.COLLECTING
+        updated = await repo_update_conversation(
+            self.db,
+            conv,
+            title=payload.title,
+            state=next_state,
+        )
+        return ConversationResponse.model_validate(updated)
+
+    async def delete_conversation(
+        self,
+        conversation_id: int,
+        user_id: int,
+        workspace_id: int,
+    ) -> bool:
+        conv = await get_conversation(self.db, conversation_id, user_id, workspace_id)
+        if conv is None or conv.owner_id != user_id:
+            return False
+        await repo_delete_conversation(self.db, conv)
+        return True
 
     async def get_history(
         self,

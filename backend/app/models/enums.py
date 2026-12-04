@@ -160,6 +160,7 @@ class AgentConversationState(enum.StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    ARCHIVED = "archived"
 
 
 class AgentPlanState(enum.StrEnum):

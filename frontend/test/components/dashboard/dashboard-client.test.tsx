@@ -302,7 +302,7 @@ describe('DashboardClient', () => {
 
       await user.click(screen.getByRole('button', { name: 'Model and thinking settings' }))
       expect(await screen.findByText('Thinking mode')).toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: 'Deep' }))
+      await user.click(screen.getByRole('radio', { name: 'Deep' }))
 
       await user.click(screen.getByRole('button', { name: 'Usage check' }))
       expect(await screen.findByText('Usage check')).toBeInTheDocument()
@@ -328,7 +328,7 @@ describe('DashboardClient', () => {
     // Short runs default to Week view with live day telemetry, and can switch to bounded Month view.
     expect(screen.getByRole('grid', { name: 'Dispatch week' })).toBeInTheDocument()
     expect(screen.getByText(/8\.4 kW/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'month' }))
+    await user.click(screen.getByRole('radio', { name: 'Month' }))
     expect(screen.getByRole('grid', { name: 'Dispatch month' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Previous month' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Next month' })).toBeDisabled()

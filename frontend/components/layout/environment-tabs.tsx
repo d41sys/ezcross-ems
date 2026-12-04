@@ -168,7 +168,7 @@ export function EnvironmentTabs() {
                 onClick={() => tab.environmentId !== undefined && activate(tab.environmentId)}
                 aria-current={current ? 'page' : undefined}
                 title={name}
-                className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1 pl-2.5 text-inherit', FOCUS)}
+                className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] py-1 pr-1 pl-2 text-xs text-inherit', FOCUS)}
               >
                 {resource && <resource.icon aria-hidden="true" className="size-3.5 shrink-0" />}
                 <span className="min-w-0 truncate">{name}</span>

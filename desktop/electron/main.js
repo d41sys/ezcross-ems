@@ -24,7 +24,8 @@ const HEADER = 'header[role="banner"][data-testid]'
 
 // On macOS the window has no title bar of its own: the app header is the title bar.
 // Its empty space drags the window, and it makes room for the window buttons while they show.
-const BUTTONS_CSS = `${HEADER} { padding-left: 82px; }`
+// Traffic lights sit at x=14..74 (60px span); 88px left padding gives a symmetric 14px breathing gap.
+const BUTTONS_CSS = `${HEADER} { padding-left: 88px; }`
 const WINDOW_CSS = `
   ${HEADER} { -webkit-app-region: drag; }
   ${HEADER} :is(button, a, input, [role="tab"], [role="button"]) { -webkit-app-region: no-drag; }
@@ -275,8 +276,8 @@ else {
         sandbox: true,
         webSecurity: true,
       },
-      // Window buttons sit inside the 40px app header, centred on its height.
-      ...(MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } } : {}),
+      // Window buttons sit inside the 40px app header, pixel-centred on the 28px tab row.
+      ...(MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 15 } } : {}),
     })
     win.once('ready-to-show', () => win.show())
     // Block unexpected top-level navigations away from the local app origin.

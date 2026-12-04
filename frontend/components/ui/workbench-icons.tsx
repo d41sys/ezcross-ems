@@ -6,6 +6,8 @@ import { AddSquareIcon } from '@solar-icons/react/linear/add-square'
 import { AltArrowDownIcon } from '@solar-icons/react/linear/alt-arrow-down'
 import { AltArrowLeftIcon } from '@solar-icons/react/linear/alt-arrow-left'
 import { AltArrowRightIcon } from '@solar-icons/react/linear/alt-arrow-right'
+import { ArchiveDownMinimalisticIcon } from '@solar-icons/react/linear/archive-down-minimalistic'
+import { ArchiveUpMinimalisticIcon } from '@solar-icons/react/linear/archive-up-minimalistic'
 import { ArrowLeftIcon } from '@solar-icons/react/linear/arrow-left'
 import { ArrowRightIcon } from '@solar-icons/react/linear/arrow-right'
 import { ArrowRightUpIcon } from '@solar-icons/react/linear/arrow-right-up'
@@ -45,6 +47,7 @@ import { SpeedometerMiddleIcon } from '@solar-icons/react/linear/speedometer-mid
 import { StarsMinimalisticIcon } from '@solar-icons/react/linear/stars-minimalistic'
 import { Sun2Icon } from '@solar-icons/react/linear/sun-2'
 import { TransferHorizontalIcon } from '@solar-icons/react/linear/transfer-horizontal'
+import { TrashBinMinimalisticIcon } from '@solar-icons/react/linear/trash-bin-minimalistic'
 import { Tuning2Icon } from '@solar-icons/react/linear/tuning-2'
 import { UsersGroupRoundedIcon } from '@solar-icons/react/linear/users-group-rounded'
 import { Widget4Icon } from '@solar-icons/react/linear/widget-4'
@@ -114,6 +117,9 @@ export const PlusWorkbenchIcon = AddIcon
 export const CloseWorkbenchIcon = CloseIcon
 export const CheckWorkbenchIcon = CheckIcon
 export const MoreDotsIcon = MenuDotsIcon
+export const ArchiveWorkbenchIcon = ArchiveDownMinimalisticIcon
+export const UnarchiveWorkbenchIcon = ArchiveUpMinimalisticIcon
+export const TrashWorkbenchIcon = TrashBinMinimalisticIcon
 
 // ── Bundled Monochrome LLM Provider Marks ─────────────────────────────────────
 
