@@ -8,7 +8,7 @@ import '@/lib/echarts-theme'
 
 export function Providers({ children }: { children: ReactNode }) {
   return (
-    <SolarProvider strokeWidth={1.6} secondaryOpacity={0.38}>
+    <SolarProvider strokeWidth={1.8}>
       <DesignSystemProvider>
         <TooltipProvider>
           {children}
