@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
   ArrowRight,
   ArrowUp,
@@ -14,6 +13,7 @@ import {
   Gauge,
   Globe,
   Lightbulb,
+  Maximize2,
   Mic,
   MicOff,
   Network,
@@ -41,7 +41,6 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Spinner,
   Switch,
   Text,
   Textarea,
@@ -151,28 +150,22 @@ export interface HomeComposerProps {
   onActiveChange: (active: boolean) => void
 }
 
-type LaunchPhase = null | 'creating' | 'handoff' | 'queued'
-
-const EASE_EXPO = [0.22, 1, 0.36, 1] as const
-
 /**
- * Home AI composer — 3-zone Spotlight architecture (Cursor / Claude / Raycast pattern):
+ * Home AI composer — 3-zone Spotlight architecture:
  *  1. Top Context & Engine strip: unified scope pill ("Viewing …" / "Ask anything" / "Create new environment")
  *     + removable attachment chips on the left, compact Model & Thinking pill on the right.
- *  2. Breathable auto-expanding prompt canvas with drag-and-drop file support and inline launch animation.
- *  3. Perimeter action rail: Attach, Mic, Examples, New chat on the left; Usage % meter + Send anchor on the right.
- *  When focused, merges seamlessly with the attached suggestion drawer as one rounded-2xl spotlight surface.
+ *  2. Breathable auto-expanding prompt canvas with drag-and-drop file support.
+ *  3. Perimeter action rail: Attach, Mic, Examples on the left; Usage % meter + Send anchor on the right.
+ *  Submitting shifts layout attention directly into the Full-View AI Agent chat panel with live Model Reasoning.
+ *  When docked in Split side-panel mode, collapses into a quiet 1-line strip so attention stays on the right panel.
  */
 export function HomeComposer({ run, siteName, context, active, onActiveChange }: HomeComposerProps) {
-  const { draft, setDraft, open, isOpen, send, pending, enqueue, newConversation } = useAgent()
-  const reduceMotion = useReducedMotion()
+  const { draft, setDraft, open, openFullView, isOpen, fullView, send, pending, enqueue, newConversation } = useAgent()
   const wrapperRef = useRef<HTMLDivElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
-  const launchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const handoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // WebKit fires the confirming Enter keydown after `compositionend`; the reset waits a tick.
   const composingRef = useRef(false)
 
@@ -185,8 +178,6 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
   const [listening, setListening] = useState(false)
   const [voiceNote, setVoiceNote] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
-  const [launchPhase, setLaunchPhase] = useState<LaunchPhase>(null)
-  const [launchedPrompt, setLaunchedPrompt] = useState<string>('')
   const [sentCount, setSentCount] = useState(0)
 
   const empty = !draft.trim() && attachments.length === 0
@@ -265,8 +256,6 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
 
   useEffect(() => {
     return () => {
-      if (launchTimerRef.current) clearTimeout(launchTimerRef.current)
-      if (handoffTimerRef.current) clearTimeout(handoffTimerRef.current)
       recognitionRef.current?.stop()
     }
   }, [])
@@ -393,34 +382,26 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
     setFailed(false)
     setVoiceNote(null)
     onActiveChange(false)
-    if (launchTimerRef.current) clearTimeout(launchTimerRef.current)
-    if (handoffTimerRef.current) clearTimeout(handoffTimerRef.current)
-    setLaunchedPrompt(rawText.trim() || attachedNames.join(', '))
-    setLaunchPhase(pending ? 'queued' : 'creating')
 
     try {
-      // The Home composer always starts a fresh conversation when idle; while a turn is running it queues.
+      // Shift attention straight into the Full-View AI Agent chat panel on submit.
       if (!pending) await newConversation()
-      open()
+      if (openFullView) openFullView()
+      else open()
       setDraft('')
       setAttachments([])
       if (pending) {
         enqueue(payload)
         setSentCount((c) => c + 1)
-        launchTimerRef.current = setTimeout(() => setLaunchPhase(null), 1150)
         return
       }
       if (await send(payload)) {
         setSentCount((c) => c + 1)
-        handoffTimerRef.current = setTimeout(() => setLaunchPhase('handoff'), 380)
-        launchTimerRef.current = setTimeout(() => setLaunchPhase(null), 1550)
         return
       }
     } catch {
       // Falls through: the text goes back and the row says it was not sent.
     }
-    setLaunchPhase(null)
-    setLaunchedPrompt('')
     setDraft(rawText)
     setFailed(true)
   }
@@ -440,6 +421,32 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
           ? `Ask the agent about EXP-${run.id}`
           : 'Ask the agent'
 
+  // When the Agent panel is docked on the right side beside Home, yield visual attention cleanly to the right panel.
+  if (isOpen && !fullView) {
+    return (
+      <div className="relative z-30 flex w-full max-w-2xl items-center justify-between gap-3 rounded-xl border border-(--border-default) bg-(--surface-bg) px-3 py-2 transition-all duration-200">
+        <div className="flex min-w-0 items-center gap-2 text-xs text-(--text-soft)">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-(--interactive-primary-bg)" />
+          <span className="truncate">Conversation active in the Agent panel on the right</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {openFullView ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={openFullView}
+              className="h-6 gap-1.5 rounded-md px-2 text-xs font-medium text-(--accent-text) hover:bg-(--interactive-selected-bg)"
+            >
+              <Maximize2 className="size-3" aria-hidden="true" />
+              <span>Full view</span>
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div ref={wrapperRef} className="relative z-30 w-full max-w-2xl">
       <form
@@ -452,7 +459,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
         } ${
           draggingFile
             ? 'border-dashed border-(--accent-background-strong) bg-(--interactive-selected-bg)'
-            : active || launchPhase
+            : active
               ? 'border-(--accent-background-strong)'
               : 'border-(--border-default)'
         }`}
@@ -461,31 +468,6 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
           void submit()
         }}
       >
-        {/* Top GPU hairline sweep animation when launching a new conversation & run */}
-        <AnimatePresence>
-          {launchPhase ? (
-            <motion.div
-              key="launch-sweep"
-              aria-hidden="true"
-              initial={reduceMotion ? false : { opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: EASE_EXPO }}
-              className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-(--interactive-selected-bg)"
-            >
-              {launchPhase === 'handoff' ? (
-                <motion.div
-                  initial={reduceMotion ? false : { scaleX: 0.4, originX: 0 }}
-                  animate={{ scaleX: 1 }}
-                  transition={{ duration: 0.26, ease: EASE_EXPO }}
-                  className="h-full w-full bg-(--interactive-primary-bg)"
-                />
-              ) : (
-                <div className="animate-composer-sweep h-full w-2/5 rounded-full bg-(--interactive-primary-bg)" />
-              )}
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
 
         {/* ── ZONE 1: Top Context & Engine Strip ─────────────────────────────────── */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pt-2 pb-1">
@@ -743,96 +725,25 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             className="max-h-36 min-h-8 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-0.5 py-1 text-sm leading-6 shadow-none focus-visible:border-0 focus-visible:ring-0"
           />
 
-          {/* Choreographed inline create-conversation & handoff animation strip */}
-          <AnimatePresence initial={false}>
-            {launchPhase ? (
-              <motion.div
-                key="launch-card"
-                role="status"
-                aria-live="polite"
-                initial={reduceMotion ? false : { opacity: 0, height: 0, y: 6 }}
-                animate={{ opacity: 1, height: 'auto', y: 0 }}
-                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0, x: 14 }}
-                transition={{ duration: 0.24, ease: EASE_EXPO }}
-                className="overflow-hidden"
-              >
-                <div className="mt-1.5 mb-0.5 flex flex-col gap-1.5 rounded-xl border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-3 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <motion.span
-                        key={launchPhase}
-                        initial={reduceMotion ? false : { scale: 0.7, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ duration: 0.2, ease: EASE_EXPO }}
-                        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-(--interactive-primary-bg) text-(--interactive-primary-text)"
-                      >
-                        {launchPhase === 'handoff' ? (
-                          <Check className="size-3 stroke-[2.5]" aria-hidden="true" />
-                        ) : (
-                          <Spinner size="sm" className="size-3 text-(--interactive-primary-text)" />
-                        )}
-                      </motion.span>
-                      <span className="truncate text-xs font-medium text-(--accent-text)">
-                        {launchPhase === 'creating'
-                          ? 'Creating new conversation…'
-                          : launchPhase === 'queued'
-                            ? 'Queued for active conversation'
-                            : 'Conversation created — running in Agent'}
-                      </span>
-                    </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-(--accent-text)">
-                      <span>{launchPhase === 'handoff' ? 'Opened' : selectedModel.shortLabel}</span>
-                      <ArrowRight
-                        aria-hidden="true"
-                        className={`size-3 ${launchPhase === 'handoff' ? 'animate-composer-handoff' : ''}`}
-                      />
-                    </span>
-                  </div>
-
-                  {launchedPrompt ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-(--interactive-selected-border) bg-(--surface-bg)/85 px-2.5 py-1 text-[11px] text-(--text-soft)">
-                      <span className="truncate">“{launchedPrompt}”</span>
-                      <div className="flex shrink-0 items-center gap-1.5 text-[10px] font-medium">
-                        <span className="inline-flex items-center gap-1 text-(--accent-text)">
-                          <Check className="size-2.5" aria-hidden="true" />
-                          Thread
-                        </span>
-                        <span aria-hidden="true" className="text-(--text-muted)">·</span>
-                        <span className={launchPhase === 'handoff' ? 'inline-flex items-center gap-1 text-(--accent-text)' : 'text-(--text-muted)'}>
-                          {launchPhase === 'handoff' ? <Check className="size-2.5" aria-hidden="true" /> : null}
-                          Run
-                        </span>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              </motion.div>
-            ) : listening || voiceNote || draggingFile ? (
-              <motion.div
-                key="status-note"
-                role="status"
-                aria-live="polite"
-                initial={reduceMotion ? false : { opacity: 0, height: 0, y: 4 }}
-                animate={{ opacity: 1, height: 'auto', y: 0 }}
-                exit={reduceMotion ? { opacity: 0 } : { opacity: 0, height: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: EASE_EXPO }}
-                className="overflow-hidden"
-              >
-                <div className="mt-1 mb-0.5 flex items-center gap-2 rounded-lg border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-2.5 py-1.5 text-xs text-(--accent-text)">
-                  {draggingFile ? (
-                    <span className="font-medium">Drop files to attach to this prompt</span>
-                  ) : listening ? (
-                    <>
-                      <span className="size-2 shrink-0 animate-pulse rounded-full bg-(--interactive-primary-bg)" aria-hidden="true" />
-                      <span className="font-medium">Listening… speak your prompt</span>
-                    </>
-                  ) : (
-                    <span className="text-(--text-soft)">{voiceNote}</span>
-                  )}
-                </div>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
+          {/* Inline status strip for drag-drop or voice listening */}
+          {listening || voiceNote || draggingFile ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-1 mb-0.5 flex items-center gap-2 rounded-lg border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-2.5 py-1.5 text-xs text-(--accent-text)"
+            >
+              {draggingFile ? (
+                <span className="font-medium">Drop files to attach to this prompt</span>
+              ) : listening ? (
+                <>
+                  <span className="size-2 shrink-0 animate-pulse rounded-full bg-(--interactive-primary-bg)" aria-hidden="true" />
+                  <span className="font-medium">Listening… speak your prompt</span>
+                </>
+              ) : (
+                <span className="text-(--text-soft)">{voiceNote}</span>
+              )}
+            </div>
+          ) : null}
         </div>
 
         {/* Hidden file input for Attach */}
@@ -992,49 +903,14 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             <Button
               type="submit"
               size="icon-sm"
-              variant={launchPhase ? 'default' : empty || isOpen ? 'secondary' : 'default'}
-              className="size-7 shrink-0 overflow-hidden rounded-lg"
+              variant={empty || isOpen ? 'secondary' : 'default'}
+              className="size-7 shrink-0 rounded-lg"
               aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
               aria-keyshortcuts="Enter"
               title="Enter sends, Shift+Enter starts a new line"
-              disabled={empty && !launchPhase}
+              disabled={empty}
             >
-              <AnimatePresence mode="wait" initial={false}>
-                {launchPhase === 'creating' ? (
-                  <motion.span
-                    key="btn-spin"
-                    initial={reduceMotion ? false : { scale: 0.6, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.6, opacity: 0 }}
-                    transition={{ duration: 0.14, ease: EASE_EXPO }}
-                    className="flex items-center justify-center"
-                  >
-                    <Spinner size="sm" className="size-3.5 text-(--interactive-primary-text)" />
-                  </motion.span>
-                ) : launchPhase === 'handoff' || launchPhase === 'queued' ? (
-                  <motion.span
-                    key="btn-check"
-                    initial={reduceMotion ? false : { scale: 0.6, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.6, opacity: 0 }}
-                    transition={{ duration: 0.16, ease: EASE_EXPO }}
-                    className="flex items-center justify-center"
-                  >
-                    <Check aria-hidden="true" className="size-3.5 stroke-[2.5]" />
-                  </motion.span>
-                ) : (
-                  <motion.span
-                    key="btn-send"
-                    initial={reduceMotion ? false : { scale: 0.8, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.8, opacity: 0 }}
-                    transition={{ duration: 0.14, ease: EASE_EXPO }}
-                    className="flex items-center justify-center"
-                  >
-                    <ArrowUp aria-hidden="true" className="size-3.5" />
-                  </motion.span>
-                )}
-              </AnimatePresence>
+              <ArrowUp aria-hidden="true" className="size-3.5" />
             </Button>
           </div>
         </div>

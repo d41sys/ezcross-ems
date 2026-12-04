@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, History, Maximize2, MessageSquare, Minimize2, Plus, Sparkles, SquarePen, X } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, History, Maximize2, MessageSquare, PanelRight, Plus, Sparkles, SquarePen, X } from 'lucide-react'
 import { Button, Collapse, Spinner, Text, SlidingHighlight } from '@/components/ui'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
 import { listConversations } from '@/lib/api/agent'
@@ -102,6 +102,10 @@ function AgentPanel() {
   const {
     token,
     close,
+    fullView,
+    exitFullView,
+    toggleFullView,
+    pendingPrompt,
     pending,
     setDraft,
     newConversation,
@@ -111,7 +115,6 @@ function AgentPanel() {
     cancelRun,
     updateInput,
     expanded,
-    toggleExpanded,
   } = useAgent()
 
   const conversation = useAgentStore(s => s.conversation)
@@ -167,7 +170,7 @@ function AgentPanel() {
   const state = conversation ? STATE_META[conversation.state] : null
   // A loaded conversation can hold inputs, a plan or a run before any message (seeded, or created by API).
   const hasState = cards.length > 0 || plan !== null || run !== null || (questions?.length ?? 0) > 0 || specialists.length > 0
-  const isEmpty = !hasTurns && !hasState && !pending && !working
+  const isEmpty = !hasTurns && !hasState && !pending && !working && !pendingPrompt
 
   const startNewChat = () => {
     void newConversation()
@@ -221,18 +224,36 @@ function AgentPanel() {
     <div
       role="dialog"
       aria-label="AI Agent"
+      data-full-view={fullView ? 'true' : undefined}
       className={cn(
         // Below `lg` it lies over the page, parted by a hairline (no shadow anywhere); from `lg` up it is the right pane of
-        // the shell, a quarter of the window.
-        'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-(--border-default) bg-(--surface-bg) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-6 motion-safe:duration-200',
-        'lg:static lg:z-auto lg:min-w-80 lg:max-w-none lg:shrink-0 lg:overflow-hidden lg:rounded-xl lg:border',
-        'transition-[max-width,width]',
+        // the shell, or expands smoothly into full-view chat focus when launched from Home.
+        'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-(--border-default) bg-(--surface-bg) motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-200',
+        fullView ? 'motion-safe:zoom-in-99' : 'motion-safe:slide-in-from-right-6',
+        'lg:static lg:z-auto lg:overflow-hidden lg:rounded-xl lg:border',
+        'transition-[max-width,width,flex] duration-250 ease-(--ease-out-soft)',
         AGENT_MOTION,
-        expanded ? 'max-w-[720px] lg:w-2/5' : 'max-w-[440px] lg:w-1/4',
+        fullView
+          ? 'max-w-none flex-1'
+          : expanded
+            ? 'max-w-[720px] lg:min-w-80 lg:shrink-0 lg:w-2/5'
+            : 'max-w-[440px] lg:min-w-80 lg:shrink-0 lg:w-1/4',
       )}
     >
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-(--border-subtle) pl-4 pr-2">
-        <Sparkles className="size-4 shrink-0 text-(--text-soft)" aria-hidden="true" />
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-(--border-subtle) px-3">
+        {fullView ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={close}
+            aria-label="Back to Home"
+            className="h-7 gap-1.5 rounded-md px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+          >
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            <span>Home</span>
+          </Button>
+        ) : null}
+        <Sparkles className="size-4 shrink-0 text-(--accent-text)" aria-hidden="true" />
         <Text as="h2" variant="body" weight="medium" className="shrink-0">
           Agent
         </Text>
@@ -244,25 +265,38 @@ function AgentPanel() {
         )}
 
         {state && (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             <AgentStatusGlyph tone={state.tone} />
-            <Text as="span" className="whitespace-nowrap text-eyebrow-sm text-(--text-muted)">
+            <Text as="span" truncate className="text-eyebrow-sm text-(--text-muted)">
               {state.label}
             </Text>
           </div>
         )}
 
-        <div className="ml-auto flex shrink-0 items-center">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={toggleExpanded}
-            aria-label={expanded ? 'Collapse drawer' : 'Expand drawer'}
-            aria-pressed={expanded}
-            title={expanded ? 'Collapse drawer' : 'Expand drawer'}
-          >
-            {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
-          </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {fullView ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={exitFullView}
+              aria-label="Dock as side panel"
+              title="Dock as right side panel"
+              className="h-7 gap-1.5 rounded-md px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+            >
+              <PanelRight className="size-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Side panel</span>
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={toggleFullView}
+              aria-label="Open full view"
+              title="Open full view"
+            >
+              <Maximize2 aria-hidden="true" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -355,7 +389,14 @@ function AgentPanel() {
       </Collapse>
 
       {isEmpty ? (
-        <div className="flex flex-1 flex-col justify-end gap-4 overflow-y-auto px-4 pb-2" role="log" aria-label="Agent conversation">
+        <div
+          className={cn(
+            'flex flex-1 flex-col justify-end gap-4 overflow-y-auto px-4 pb-2',
+            fullView && 'mx-auto w-full max-w-3xl justify-center',
+          )}
+          role="log"
+          aria-label="Agent conversation"
+        >
           <div className="flex flex-col gap-1.5">
             <Text as="div" variant="eyebrow">
               DigiRES agent
@@ -400,13 +441,17 @@ function AgentPanel() {
           streamDone={streamDone}
           activeTools={activeTools}
           working={working || pending}
+          pendingPrompt={pendingPrompt}
           reasoningSummaries={reasoningSummaries}
+          contentClassName={fullView ? 'mx-auto w-full max-w-3xl px-6 py-6' : undefined}
           after={after}
           aria-busy={pending || working}
         />
       )}
 
-      <AgentComposer />
+      <div className={cn(fullView && 'mx-auto w-full max-w-3xl')}>
+        <AgentComposer />
+      </div>
     </div>
   )
 }

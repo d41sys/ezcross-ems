@@ -766,24 +766,29 @@ export function DashboardClient() {
           composerActive ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}
       />
-      <div className={`${HOME_LAYOUT.top} relative flex-col items-center gap-2 lg:flex-row`}>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1.5 self-end border-(--border-default) bg-(--surface-bg) px-2.5 text-xs font-medium text-(--text-soft) shadow-none hover:bg-(--surface-subtle) hover:text-(--text-default) aria-pressed:border-(--interactive-selected-border) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text) lg:absolute lg:top-3 lg:right-3"
-          aria-pressed={inventoryOpen}
-          onClick={() => setInventoryOpen((open) => !open)}
-        >
-          <FolderKanban className="size-3.5" aria-hidden="true" />
-          Workspace inventory
-        </Button>
-        <HomeComposer
-          run={failed ? undefined : run}
-          siteName={failed ? undefined : site?.environment.name}
-          context={failed || !site ? null : [site.environment.name, run && `EXP-${run.id}`, building].filter(Boolean).join(' · ')}
-          active={composerActive}
-          onActiveChange={setComposerActive}
-        />
+      <div className={`${HOME_LAYOUT.top} relative flex-col items-stretch gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,42rem)_minmax(0,1fr)] lg:items-start`}>
+        <div className="hidden lg:block" aria-hidden="true" />
+        <div className="flex min-w-0 justify-center">
+          <HomeComposer
+            run={failed ? undefined : run}
+            siteName={failed ? undefined : site?.environment.name}
+            context={failed || !site ? null : [site.environment.name, run && `EXP-${run.id}`, building].filter(Boolean).join(' · ')}
+            active={composerActive}
+            onActiveChange={setComposerActive}
+          />
+        </div>
+        <div className="flex shrink-0 justify-end">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 shrink-0 gap-1.5 whitespace-nowrap border-(--border-default) bg-(--surface-bg) px-2.5 text-xs font-medium text-(--text-soft) shadow-none hover:bg-(--surface-subtle) hover:text-(--text-default) aria-pressed:border-(--interactive-selected-border) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)"
+            aria-pressed={inventoryOpen}
+            onClick={() => setInventoryOpen((open) => !open)}
+          >
+            <FolderKanban className="size-3.5" aria-hidden="true" />
+            Workspace inventory
+          </Button>
+        </div>
       </div>
       {inventoryOpen && token ? (
         <WorkspaceInventory token={token} />

@@ -24,6 +24,13 @@ interface AgentContextValue {
   open: () => void
   close: () => void
   toggle: () => void
+  /** Full-workspace chat focus mode (hides the left pane so the Agent panel fills the window). */
+  fullView: boolean
+  openFullView: () => void
+  exitFullView: () => void
+  toggleFullView: () => void
+  /** Optimistic prompt text shown while a newly submitted turn is creating/starting. */
+  pendingPrompt: string | null
   /** Session-only drawer width expand (~440px → ~720px). */
   expanded: boolean
   toggleExpanded: () => void
@@ -140,8 +147,10 @@ export function AgentProvider({
   const source = sourceProp ?? ownedTransport.source
 
   const [isOpen, setIsOpen] = useState(initialOpen)
+  const [fullView, setFullView] = useState(false)
   const [expanded, setExpanded] = useState(initialExpanded)
   const [draft, setDraft] = useState(initialDraft)
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [lockPending, setLockPending] = useState(false)
   const [working, setWorking] = useState(() => store.getSnapshot().working)
   const [queue, setQueue] = useState<QueuedMessage[]>([])
@@ -152,8 +161,22 @@ export function AgentProvider({
   const disconnectRef = useRef<(() => void) | null>(null)
 
   const open = useCallback(() => setIsOpen(true), [])
-  const close = useCallback(() => setIsOpen(false), [])
-  const toggle = useCallback(() => setIsOpen(prev => !prev), [])
+  const close = useCallback(() => {
+    setIsOpen(false)
+    setFullView(false)
+  }, [])
+  const toggle = useCallback(() => {
+    setIsOpen(prev => {
+      if (prev) setFullView(false)
+      return !prev
+    })
+  }, [])
+  const openFullView = useCallback(() => {
+    setIsOpen(true)
+    setFullView(true)
+  }, [])
+  const exitFullView = useCallback(() => setFullView(false), [])
+  const toggleFullView = useCallback(() => setFullView(prev => !prev), [])
   const toggleExpanded = useCallback(() => setExpanded(prev => !prev), [])
 
   useEffect(() => {
@@ -195,11 +218,16 @@ export function AgentProvider({
     async (text: string) => {
       const content = text.trim()
       if (!content || !token) return false
-      const result = await withLock(async () => {
-        await source.prompt(content)
-        return true
-      })
-      return result === true
+      setPendingPrompt(content)
+      try {
+        const result = await withLock(async () => {
+          await source.prompt(content)
+          return true
+        })
+        return result === true
+      } finally {
+        setPendingPrompt(null)
+      }
     },
     [source, token, withLock],
   )
@@ -336,6 +364,11 @@ export function AgentProvider({
       open,
       close,
       toggle,
+      fullView,
+      openFullView,
+      exitFullView,
+      toggleFullView,
+      pendingPrompt,
       expanded,
       toggleExpanded,
       token,
@@ -363,6 +396,11 @@ export function AgentProvider({
       open,
       close,
       toggle,
+      fullView,
+      openFullView,
+      exitFullView,
+      toggleFullView,
+      pendingPrompt,
       expanded,
       toggleExpanded,
       token,

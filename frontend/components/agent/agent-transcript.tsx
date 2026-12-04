@@ -300,22 +300,73 @@ export function AgentTurn({
   )
 }
 
+const REASONING_STAGES = [
+  'Reading active environment & run context',
+  'Inspecting dispatch signals and constraints',
+  'Synthesizing engineering analysis',
+] as const
+
 /**
- * Working line at the end of the thread (Codex / Claude "Thinking…" status):
- * a softly breathing turn dot and the label with a light sweeping across it.
- * Reduced motion shows the same line, still.
+ * Working / Model Reasoning block at the end of the thread (Claude / DeepSeek / OpenAI reasoning style):
+ * shows a pulsing emerald indicator, shimmering "Reasoning…" header with live elapsed seconds,
+ * and a calm vertical reasoning rail cycling through progressive analysis stages until tokens arrive.
  */
-export function AgentThinking({ label = 'Thinking' }: { label?: string }) {
+export function AgentThinking({ label = 'Reasoning' }: { label?: string }) {
+  const [elapsedMs, setElapsedMs] = useState(0)
+
+  useEffect(() => {
+    const start = performance.now()
+    const timer = window.setInterval(() => {
+      setElapsedMs(performance.now() - start)
+    }, 250)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const stageIndex = Math.min(REASONING_STAGES.length - 1, Math.floor(elapsedMs / 1800))
+  const seconds = (elapsedMs / 1000).toFixed(1)
+
   return (
-    <div role="status" aria-label={`${label}…`} className="flex items-center gap-3" data-slot="agent-thinking">
-      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--accent-text) motion-safe:animate-pulse" />
-      <Text
-        as="span"
-        variant="body"
-        className="bg-[linear-gradient(90deg,var(--text-muted)_0%,var(--text-muted)_35%,var(--text-default)_50%,var(--text-muted)_65%,var(--text-muted)_100%)] bg-size-[200%_100%] bg-clip-text text-transparent motion-safe:animate-[shimmer_3s_linear_infinite] motion-reduce:bg-none motion-reduce:text-(--text-muted)"
-      >
-        {label}…
-      </Text>
+    <div
+      role="status"
+      aria-label={`${label}…`}
+      data-slot="agent-thinking"
+      className="flex flex-col gap-2 py-1"
+    >
+      <div className="flex items-center gap-2.5">
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-(--accent-text) motion-safe:animate-pulse" />
+        <Text
+          as="span"
+          variant="body"
+          weight="medium"
+          className="bg-[linear-gradient(90deg,var(--text-muted)_0%,var(--text-muted)_35%,var(--text-default)_50%,var(--text-muted)_65%,var(--text-muted)_100%)] bg-size-[200%_100%] bg-clip-text text-transparent motion-safe:animate-[shimmer_2.4s_linear_infinite] motion-reduce:bg-none motion-reduce:text-(--text-muted)"
+        >
+          {label}…
+        </Text>
+        <span className="text-[11px] tabular-nums text-(--text-muted)">{seconds}s</span>
+      </div>
+      <div className="ml-1 flex flex-col gap-1.5 border-l-2 border-(--interactive-selected-border) pl-3">
+        {REASONING_STAGES.slice(0, stageIndex + 1).map((step, idx) => {
+          const isCurrent = idx === stageIndex
+          return (
+            <div
+              key={step}
+              className={cn(
+                'flex items-center gap-2 text-xs transition-opacity duration-300',
+                isCurrent ? 'text-(--text-soft)' : 'text-(--text-muted)',
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-1 shrink-0 rounded-full',
+                  isCurrent ? 'bg-(--accent-text) motion-safe:animate-pulse' : 'bg-(--border-strong)',
+                )}
+              />
+              <span>{step}</span>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -383,10 +434,13 @@ export interface AgentTranscriptProps {
   streamDone: boolean
   activeTools: ReadonlyMap<string, ActiveTool>
   working: boolean
+  /** Optimistic user prompt shown while a newly launched conversation is being created. */
+  pendingPrompt?: string | null
   reasoningSummaries: ReadonlyMap<string, ReasoningSummary>
   /** EMS pins (questions, cards, plan, run) rendered after the tail. */
   after?: ReactNode
   className?: string
+  contentClassName?: string
   'aria-label'?: string
   'aria-busy'?: boolean
 }
@@ -400,9 +454,11 @@ export function AgentTranscript({
   streamDone,
   activeTools,
   working,
+  pendingPrompt,
   reasoningSummaries,
   after,
   className,
+  contentClassName,
   'aria-label': ariaLabel = 'Agent conversation',
   'aria-busy': ariaBusy,
 }: AgentTranscriptProps) {
@@ -497,7 +553,17 @@ export function AgentTranscript({
     }
   }, [entries.length, pinnedStart, start, stream])
 
-  const empty = entries.length === 0 && stream === null && !working && !after
+  let lastUserText: string | null = null
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]
+    if (entry.type === 'message' && entry.message.role === 'user') {
+      lastUserText = textFromContent(entry.message.content).trim()
+      break
+    }
+  }
+  const showPendingPrompt = Boolean(pendingPrompt && pendingPrompt.trim() && pendingPrompt.trim() !== lastUserText)
+
+  const empty = entries.length === 0 && stream === null && !working && !after && !showPendingPrompt
 
   return (
     <RevealHandoffContext.Provider value={handoff}>
@@ -512,7 +578,7 @@ export function AgentTranscript({
         data-slot="agent-transcript"
       >
         {empty ? null : (
-          <div className="flex flex-col gap-4 p-4">
+          <div className={cn('flex flex-col gap-4 p-4', contentClassName)}>
             {start > 0 && (
               <div className="flex justify-center">
                 <Button type="button" variant="ghost" size="sm" onClick={showEarlier} data-slot="show-earlier">
@@ -569,7 +635,14 @@ export function AgentTranscript({
                 })}
               </ToolCallList>
             )}
-            {working && stream === null && activeTools.size === 0 && <AgentThinking />}
+            {showPendingPrompt && (
+              <div data-slot="agent-entry" data-kind="user" className="flex justify-end">
+                <div className="max-w-[85%] rounded-2xl border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2 text-sm text-(--text-default)">
+                  {pendingPrompt}
+                </div>
+              </div>
+            )}
+            {(working || showPendingPrompt) && stream === null && activeTools.size === 0 && <AgentThinking />}
             {after}
           </div>
         )}

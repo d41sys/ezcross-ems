@@ -36,11 +36,64 @@ function AgentPaneMemory() {
   return null
 }
 
+function WorkspaceFrames({
+  children,
+  inEnvironment,
+  navCollapsed,
+  ownCanvas,
+  nested,
+  pathname,
+}: {
+  children: React.ReactNode
+  inEnvironment: boolean
+  navCollapsed: boolean
+  ownCanvas: boolean
+  nested: boolean
+  pathname: string
+}) {
+  const { isOpen, fullView } = useAgent()
+  const hideWorkspace = isOpen && fullView
+
+  return (
+    <div className={cn('flex min-h-0 flex-1 px-2.5 pb-2.5 transition-[gap] duration-200 ease-(--ease-out-soft)', hideWorkspace ? 'gap-0' : 'gap-1.5')}>
+      {/* `--side-w` is the room the left panel takes: pages start after it, the editor's grid runs behind it.
+          When the AI Agent enters full view, the workspace pane smoothly yields focus to the Agent canvas. */}
+      <div
+        data-testid="environment-pane"
+        aria-hidden={hideWorkspace || undefined}
+        inert={hideWorkspace}
+        className={cn(
+          'relative isolate min-w-0 overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-canvas) transition-[flex,width,opacity,--side-w] duration-250 ease-(--ease-out-soft) motion-reduce:transition-none',
+          hideWorkspace ? 'pointer-events-none w-0 flex-none border-0 opacity-0' : 'flex-1 opacity-100',
+          inEnvironment ? '[--side-w:4rem]' : '[--side-w:0px]',
+          inEnvironment && !navCollapsed && 'lg:[--side-w:15.5rem]',
+        )}
+      >
+        <SideNav />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          aria-label="Dashboard content"
+          data-testid="dashboard-content-frame"
+          className={cn('flex size-full min-h-0 flex-col overflow-hidden focus:outline-none', !ownCanvas && 'pl-(--side-w)')}
+        >
+          {/* A page with its own back link already names its parent; the trail would say it twice. */}
+          {!ownCanvas && nested && (
+            <Breadcrumb variant="topbar" className="shrink-0 px-8 pt-4 [main:has([data-slot=page-header][data-back])_&]:hidden" />
+          )}
+          <PageScrollArea key={pathname}>{children}</PageScrollArea>
+        </main>
+      </div>
+      <AgentDrawer />
+    </div>
+  )
+}
+
 /**
  * The frame of every signed-in page: the header with the tabs, then two panes side by side. The
  * first pane holds the page; in an environment's tab the left panel floats on it, and Home has
- * none. The AI agent pane sits to its right and is gone when closed. In the environment editor the
- * grid fills the whole pane.
+ * none. The AI agent pane sits to its right and is gone when closed, or expands to full view when
+ * launched from Home. In the environment editor the grid fills the whole pane.
  */
 export function DashboardShell({ children, userName, userEmail }: DashboardShellProps) {
   const pathname = usePathname() ?? ''
@@ -66,34 +119,15 @@ export function DashboardShell({ children, userName, userEmail }: DashboardShell
 
           <TopBar userName={userName} userEmail={userEmail} />
 
-          <div className="flex min-h-0 flex-1 gap-1.5 px-2.5 pb-2.5">
-            {/* `--side-w` is the room the left panel takes: pages start after it, the editor's grid runs behind it.
-                It is a registered length (globals.css), so the panel and everything beside it ease as one. */}
-            <div
-              data-testid="environment-pane"
-              className={cn(
-                'relative isolate min-w-0 flex-1 overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-canvas) transition-[--side-w] duration-200 ease-(--ease-out-soft) motion-reduce:transition-none',
-                inEnvironment ? '[--side-w:4rem]' : '[--side-w:0px]',
-                inEnvironment && !navCollapsed && 'lg:[--side-w:15.5rem]',
-              )}
-            >
-              <SideNav />
-              <main
-                id="main-content"
-                tabIndex={-1}
-                aria-label="Dashboard content"
-                data-testid="dashboard-content-frame"
-                className={cn('flex size-full min-h-0 flex-col overflow-hidden focus:outline-none', !ownCanvas && 'pl-(--side-w)')}
-              >
-                {/* A page with its own back link already names its parent; the trail would say it twice. */}
-                {!ownCanvas && nested && (
-                  <Breadcrumb variant="topbar" className="shrink-0 px-8 pt-4 [main:has([data-slot=page-header][data-back])_&]:hidden" />
-                )}
-                <PageScrollArea key={pathname}>{children}</PageScrollArea>
-              </main>
-            </div>
-            <AgentDrawer />
-          </div>
+          <WorkspaceFrames
+            inEnvironment={inEnvironment}
+            navCollapsed={navCollapsed}
+            ownCanvas={ownCanvas}
+            nested={nested}
+            pathname={pathname}
+          >
+            {children}
+          </WorkspaceFrames>
         </div>
       </HeaderStateProvider>
     </AgentProvider>
