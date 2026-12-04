@@ -297,17 +297,23 @@ export function DispatchCalendar({
                 {selectedIndex + 1}/{days.length}
               </span>
             ) : null}
-            <ChevronDownIcon aria-hidden="true" className="size-3 text-(--text-muted)" />
+            <ChevronDownIcon
+              aria-hidden="true"
+              className={cn(
+                'size-3 text-(--text-muted) transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                open && 'rotate-180',
+              )}
+            />
           </Button>
         </PopoverTrigger>
 
         <PopoverContent
           align="end"
           sideOffset={6}
-          className="w-[300px] overflow-hidden rounded-lg border border-(--border-default) bg-(--surface-bg) p-0 shadow-none"
+          className="w-[308px] overflow-hidden rounded-[12px] border border-(--border-default) bg-(--surface-bg) p-0 shadow-none"
         >
-          {/* Header: title + run range subtitle + Week/Month switcher */}
-          <div className="flex items-start justify-between gap-2 border-b border-(--border-subtle) px-3 py-2.5">
+          {/* Header: vertically centered title/subtitle beside concentric Week/Month segmented tabs */}
+          <div className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-3.5 py-2.5">
             <div className="min-w-0">
               <Text as="p" size="xs" weight="semibold" className="leading-4">
                 Dispatch calendar
@@ -319,7 +325,7 @@ export function DispatchCalendar({
             <div
               role="group"
               aria-label="Calendar view"
-              className="inline-flex shrink-0 items-center rounded-[7px] border border-(--border-subtle) bg-(--surface-subtle) p-0.5"
+              className="inline-grid shrink-0 grid-cols-2 gap-0.5 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) p-0.5"
             >
               {(['week', 'month'] as const).map((mode) => (
                 <Button
@@ -330,10 +336,10 @@ export function DispatchCalendar({
                   aria-pressed={view === mode}
                   onClick={() => setViewOverride(mode)}
                   className={cn(
-                    'h-5 rounded-[5px] px-2 text-[11px] font-medium capitalize transition-colors duration-150',
+                    'flex h-6 min-w-[52px] items-center justify-center rounded-[6px] px-2 text-[11px] font-medium capitalize transition-colors duration-150',
                     view === mode
                       ? 'border border-(--border-default) bg-(--surface-bg) text-(--text-default)'
-                      : 'border border-transparent text-(--text-muted) hover:text-(--text-default)',
+                      : 'border border-transparent text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-default)',
                   )}
                 >
                   {mode}
@@ -344,11 +350,11 @@ export function DispatchCalendar({
 
           {/* Calendar Body */}
           <div
-            className="p-3"
+            className="px-3.5 py-3"
             onMouseLeave={() => setHoveredIndex(null)}
           >
             {view === 'week' ? (
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-2.5">
                 {multiWeek ? (
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium tabular-nums text-(--text-default)">
@@ -362,7 +368,7 @@ export function DispatchCalendar({
                         aria-label="Previous week"
                         disabled={!canPrevWeek}
                         onClick={() => stepWeek(-7)}
-                        className="size-6 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+                        className="size-6 rounded-[6px] text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                       >
                         <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
                       </Button>
@@ -373,7 +379,7 @@ export function DispatchCalendar({
                         aria-label="Next week"
                         disabled={!canNextWeek}
                         onClick={() => stepWeek(7)}
-                        className="size-6 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+                        className="size-6 rounded-[6px] text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                       >
                         <ChevronRightIcon aria-hidden="true" className="size-3.5" />
                       </Button>
@@ -388,7 +394,7 @@ export function DispatchCalendar({
                   </div>
                 )}
 
-                <div className="grid grid-cols-7 gap-1" role="grid" aria-label="Dispatch week">
+                <div className="grid grid-cols-7 gap-1.5" role="grid" aria-label="Dispatch week">
                   {weekCells.map((cellDate, colIdx) => {
                     const idx = dateToIndex.get(dayKey(cellDate))
                     const available = idx !== undefined
@@ -412,18 +418,18 @@ export function DispatchCalendar({
                           if (available) selectDay(idx)
                         }}
                         className={cn(
-                          'flex h-auto flex-col items-center justify-center gap-1 rounded-lg border py-2 text-center transition-colors duration-150 active:scale-100 disabled:opacity-100',
+                          'flex h-auto flex-col items-center justify-center gap-1.5 rounded-[8px] border py-2 text-center transition-colors duration-150 disabled:opacity-100',
                           selected
                             ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg) text-(--interactive-primary-text)'
                             : available
                               ? 'border-(--border-subtle) bg-(--surface-subtle) text-(--text-default) hover:border-(--interactive-selected-border) hover:bg-(--interactive-selected-bg) hover:text-(--accent-text)'
-                              : 'cursor-default border-transparent bg-transparent text-(--text-muted)/65',
+                              : 'cursor-default border-transparent bg-transparent text-(--text-muted)/60',
                         )}
                       >
                         <span
                           className={cn(
                             'text-[10px] font-medium leading-none',
-                            selected ? 'text-(--interactive-primary-text)/80' : available ? 'text-(--text-muted)' : 'text-(--text-muted)/65',
+                            selected ? 'text-(--interactive-primary-text)/80' : available ? 'text-(--text-muted)' : 'text-(--text-muted)/60',
                           )}
                         >
                           {WEEKDAYS_MON_FIRST[colIdx]}
@@ -457,7 +463,7 @@ export function DispatchCalendar({
                       aria-label="Previous month"
                       disabled={!canPrevMonth}
                       onClick={() => stepMonth(-1)}
-                      className="size-6 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+                      className="size-6 rounded-[6px] text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                     >
                       <ChevronLeftIcon aria-hidden="true" className="size-3.5" />
                     </Button>
@@ -468,7 +474,7 @@ export function DispatchCalendar({
                       aria-label="Next month"
                       disabled={!canNextMonth}
                       onClick={() => stepMonth(1)}
-                      className="size-6 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+                      className="size-6 rounded-[6px] text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                     >
                       <ChevronRightIcon aria-hidden="true" className="size-3.5" />
                     </Button>
@@ -476,7 +482,7 @@ export function DispatchCalendar({
                 </div>
 
                 {/* Weekday header */}
-                <div className="grid grid-cols-7 gap-0.5 text-center">
+                <div className="grid grid-cols-7 gap-1 text-center">
                   {WEEKDAYS_MON_FIRST.map((wd) => (
                     <span key={wd} className="py-1 text-[10px] font-medium text-(--text-muted)">
                       {wd}
@@ -485,7 +491,7 @@ export function DispatchCalendar({
                 </div>
 
                 {/* Month day cells */}
-                <div className="grid grid-cols-7 gap-0.5" role="grid" aria-label="Dispatch month">
+                <div className="grid grid-cols-7 gap-1" role="grid" aria-label="Dispatch month">
                   {monthCells.map((cellDate) => {
                     const inMonth = cellDate.getMonth() === activeMonth.month
                     const idx = dateToIndex.get(dayKey(cellDate))
@@ -510,14 +516,14 @@ export function DispatchCalendar({
                           if (available) selectDay(idx)
                         }}
                         className={cn(
-                          'relative flex h-8 w-full flex-col items-center justify-center rounded-md text-xs tabular-nums transition-colors duration-150 active:scale-100 disabled:opacity-100',
+                          'relative flex h-8 w-full flex-col items-center justify-center rounded-[7px] border text-xs tabular-nums transition-colors duration-150 disabled:opacity-100',
                           selected
-                            ? 'bg-(--interactive-primary-bg) font-semibold text-(--interactive-primary-text)'
+                            ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg) font-semibold text-(--interactive-primary-text)'
                             : available
-                              ? 'bg-(--surface-subtle) font-medium text-(--text-default) hover:bg-(--interactive-selected-bg) hover:text-(--accent-text)'
+                              ? 'border-(--border-subtle) bg-(--surface-subtle) font-medium text-(--text-default) hover:border-(--interactive-selected-border) hover:bg-(--interactive-selected-bg) hover:text-(--accent-text)'
                               : inMonth
-                                ? 'cursor-default font-normal text-(--text-muted)/65'
-                                : 'cursor-default font-normal text-(--text-muted)/30',
+                                ? 'cursor-default border-transparent font-normal text-(--text-muted)/60'
+                                : 'cursor-default border-transparent font-normal text-(--text-muted)/30',
                         )}
                       >
                         <span className="leading-none">{cellDate.getDate()}</span>
@@ -537,7 +543,7 @@ export function DispatchCalendar({
 
           {/* Live day telemetry strip */}
           {inspectedSummary && inspectedDate ? (
-            <div className="mx-3 mb-3 flex flex-col gap-1.5 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-2.5 py-2">
+            <div className="mx-3.5 mb-3 flex flex-col gap-1.5 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) px-3 py-2">
               <div className="flex items-center justify-between gap-2 text-[11px]">
                 <span className="truncate font-medium text-(--text-default)">
                   {formatFullDay(inspectedDate)}
@@ -564,12 +570,12 @@ export function DispatchCalendar({
 
           {/* Quick-jump footer for multi-day runs */}
           {days.length > 1 ? (
-            <div className="flex items-center justify-between gap-2 border-t border-(--border-subtle) px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 border-t border-(--border-subtle) px-3.5 py-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-6 px-2 text-xs text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+                className="h-6 rounded-[6px] px-2 text-xs text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                 disabled={selectedIndex === 0}
                 onClick={() => selectDay(0)}
               >
@@ -582,7 +588,7 @@ export function DispatchCalendar({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-6 px-2 text-xs text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+                className="h-6 rounded-[6px] px-2 text-xs text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                 disabled={selectedIndex === days.length - 1}
                 onClick={() => selectDay(days.length - 1)}
               >

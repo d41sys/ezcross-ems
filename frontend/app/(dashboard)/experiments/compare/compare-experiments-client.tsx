@@ -219,7 +219,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
               <Link
                 key={exp.id}
                 href={`/experiments/${exp.id}/results`}
-                className="rounded-md no-underline transition-transform duration-150 active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="rounded-md no-underline transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <Badge variant="info" size="sm">
                   <Text as="span" mono>#{exp.id}</Text> · {exp.name || exp.algorithmIds.join(',')}

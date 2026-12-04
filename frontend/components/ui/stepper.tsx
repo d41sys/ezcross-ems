@@ -95,7 +95,7 @@ export function Stepper({
                           onClick={() => isClickable && onStepClick?.(position)}
                           disabled={!isClickable}
                           className={cn(
-                            'flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-numeric text-xs font-semibold transition-[transform,background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.96] p-0 gap-0 disabled:opacity-100 [&_svg]:size-2.5',
+                            'flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-numeric text-xs font-semibold transition-[background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring p-0 gap-0 disabled:opacity-100 [&_svg]:size-2.5',
                             isDone &&
                               'bg-(--interactive-primary-bg) text-(--interactive-primary-text)',
                             isActive &&
@@ -185,7 +185,7 @@ export function Stepper({
                 onClick={() => isClickable && onStepClick?.(stepNumber)}
                 disabled={!isClickable}
                 className={cn(
-                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-numeric text-sm font-semibold transition-[transform,background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:scale-[0.96] p-0 gap-0 disabled:opacity-100',
+                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-numeric text-sm font-semibold transition-[background-color,border-color,color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 p-0 gap-0 disabled:opacity-100',
                   isDone && 'bg-(--interactive-primary-bg) text-(--interactive-primary-text)',
                   isActive &&
                     'bg-(--interactive-primary-bg) text-(--interactive-primary-text) ring-2 ring-offset-2 ring-ring',

@@ -492,7 +492,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                     variant="bare"
                     size="bare"
                     aria-label="Prompt scope and mode"
-                    className={`inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors duration-150 ${
+                    className={`group inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors duration-150 ${
                       effectiveMode === 'create'
                         ? 'border-(--interactive-selected-border) bg-(--interactive-selected-bg) font-medium text-(--accent-text)'
                         : 'border-(--border-subtle) bg-(--surface-subtle) text-(--text-muted) hover:border-(--border-default) hover:text-(--text-default)'
@@ -519,7 +519,10 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                         'No run in view'
                       )}
                     </span>
-                    <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-70" />
+                    <ChevronDownIcon
+                      aria-hidden="true"
+                      className="size-3 shrink-0 opacity-70 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-data-[state=open]:rotate-180"
+                    />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" sideOffset={6} className="w-72 shadow-none">
@@ -601,7 +604,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 size="bare"
                 aria-label="Model and thinking settings"
                 title={`${selectedModel.label} · Thinking: ${thinking}`}
-                className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-(--border-subtle) bg-(--surface-subtle) px-2.5 text-xs font-medium text-(--text-soft) transition-colors duration-150 hover:border-(--border-default) hover:text-(--text-default)"
+                className="group inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-(--border-subtle) bg-(--surface-subtle) px-2.5 text-xs font-medium text-(--text-soft) transition-colors duration-150 hover:border-(--border-default) hover:text-(--text-default)"
               >
                 <ProviderMark
                   provider={selectedModel.provider}
@@ -613,7 +616,10 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                     · {thinking}
                   </span>
                 ) : null}
-                <ChevronDownIcon aria-hidden="true" className="size-3 text-(--text-muted)" />
+                <ChevronDownIcon
+                  aria-hidden="true"
+                  className="size-3 text-(--text-muted) transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-data-[state=open]:rotate-180"
+                />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" sideOffset={6} className="w-72 p-3 shadow-none">
