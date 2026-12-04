@@ -5,33 +5,34 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
   ArrowRight,
   ArrowUp,
-  Brain,
-  Building2,
   Check,
   ChevronDown,
   CornerDownLeft,
   FileText,
   Gauge,
-  Globe,
   Lightbulb,
   Maximize2,
   Mic,
   MicOff,
-  Network,
   Paperclip,
   Plus,
-  Sparkles,
-  UsersRound,
   X,
-  Zap,
   type LucideIcon,
 } from 'lucide-react'
 
 import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
 import { useAgent } from '@/components/agent/agent-provider'
 import {
+  AgentWorkbenchIcon,
+  AskScopeIcon,
   Badge,
+  BuildingEnvIcon,
   Button,
+  CommunityEnvIcon,
+  CompareRunsIcon,
+  CustomPromptEnvIcon,
+  DispatchWaveIcon,
+  DriversChartIcon,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -39,12 +40,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Kbd,
+  MicrogridEnvIcon,
+  PeakBatteryIcon,
   Popover,
   PopoverContent,
   PopoverTrigger,
+  ProviderMark,
   Switch,
   Text,
   Textarea,
+  type ModelProvider,
 } from '@/components/ui'
 import type { Experiment } from '@/lib/api'
 import { shouldSubmitOnEnter } from '@/lib/agent/composer'
@@ -54,6 +59,7 @@ export type ThinkingMode = 'off' | 'standard' | 'deep'
 
 interface AgentModelOption {
   id: string
+  provider: ModelProvider
   label: string
   shortLabel: string
   note: string
@@ -61,10 +67,10 @@ interface AgentModelOption {
 }
 
 const AGENT_MODELS: readonly AgentModelOption[] = [
-  { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', shortLabel: 'Sonnet 4.5', note: 'Fast · Balanced', contextWindow: 200_000 },
-  { id: 'claude-opus-4-5', label: 'Claude Opus 4.5', shortLabel: 'Opus 4.5', note: 'Deep engineering', contextWindow: 200_000 },
-  { id: 'gpt-5', label: 'GPT-5', shortLabel: 'GPT-5', note: 'Multi-step planning', contextWindow: 256_000 },
-  { id: 'local-ollama', label: 'Local Ollama', shortLabel: 'Ollama', note: 'Private lab model', contextWindow: 64_000 },
+  { id: 'claude-sonnet-4-5', provider: 'anthropic', label: 'Claude Sonnet 4.5', shortLabel: 'Sonnet 4.5', note: 'Fast · Balanced', contextWindow: 200_000 },
+  { id: 'claude-opus-4-5', provider: 'anthropic', label: 'Claude Opus 4.5', shortLabel: 'Opus 4.5', note: 'Deep engineering', contextWindow: 200_000 },
+  { id: 'gpt-5', provider: 'openai', label: 'GPT-5', shortLabel: 'GPT-5', note: 'Multi-step planning', contextWindow: 256_000 },
+  { id: 'local-ollama', provider: 'ollama', label: 'Local Ollama', shortLabel: 'Ollama', note: 'Private lab model', contextWindow: 64_000 },
 ]
 
 const THINKING_MODES: readonly { id: ThinkingMode; label: string; hint: string }[] = [
@@ -88,7 +94,7 @@ const CREATE_ENV_PRESETS: readonly PromptCard[] = [
     title: 'Residential energy community',
     subtitle: '4 homes, rooftop PV, EV & 100 kWh BESS',
     tags: 'LEC · PV · BESS · EV',
-    icon: UsersRound,
+    icon: CommunityEnvIcon,
     prompt: 'Create a new LEC environment in Eindhoven with 4 residential buildings, rooftop PV, EV chargers, and a shared 100 kWh battery',
   },
   {
@@ -96,7 +102,7 @@ const CREATE_ENV_PRESETS: readonly PromptCard[] = [
     title: 'Commercial office building',
     subtitle: '50 kWp PV, 120 kWh BESS & heat pump',
     tags: 'Building · PV · HP',
-    icon: Building2,
+    icon: BuildingEnvIcon,
     prompt: 'Create a new building environment in NL for an office with 50 kWp solar PV, a 120 kWh battery, and a heat pump',
   },
   {
@@ -104,7 +110,7 @@ const CREATE_ENV_PRESETS: readonly PromptCard[] = [
     title: 'Industrial microgrid',
     subtitle: '200 kWp PV & 500 kWh peak shaving',
     tags: 'Grid · Peak shaving',
-    icon: Network,
+    icon: MicrogridEnvIcon,
     prompt: 'Create a new grid network environment in NL with industrial load, 200 kWp PV, and a 500 kWh peak-shaving battery',
   },
   {
@@ -112,7 +118,7 @@ const CREATE_ENV_PRESETS: readonly PromptCard[] = [
     title: 'Custom environment from prompt',
     subtitle: 'Custom site, assets & tariffs',
     tags: 'Custom prompt',
-    icon: Plus,
+    icon: CustomPromptEnvIcon,
     prompt: 'Create a new environment named ',
   },
 ]
@@ -208,7 +214,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
         id: `general-${idx}`,
         title: text,
         subtitle: 'General EMS research & dispatch guidance',
-        icon: Zap,
+        icon: DispatchWaveIcon,
         prompt: text,
       }))
     }
@@ -217,28 +223,28 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
         id: 'explain',
         title: 'Explain dispatch',
         subtitle: `Hourly battery & grid schedule of EXP-${run.id}`,
-        icon: Zap,
+        icon: DispatchWaveIcon,
         prompt: `Explain the dispatch of EXP-${run.id}`,
       },
       {
         id: 'drivers',
         title: 'Cost & margin drivers',
         subtitle: `What drove the result of EXP-${run.id}?`,
-        icon: Sparkles,
+        icon: DriversChartIcon,
         prompt: `What drove the result of EXP-${run.id}?`,
       },
       {
         id: 'compare',
         title: 'Compare runs',
         subtitle: `Benchmark EXP-${run.id} against other runs`,
-        icon: Globe,
+        icon: CompareRunsIcon,
         prompt: `Compare EXP-${run.id} with my other runs`,
       },
       {
         id: 'peaks',
         title: 'Peak & battery savings',
         subtitle: siteName ? `Find further savings for ${siteName}` : `Find peak shaving opportunities in EXP-${run.id}`,
-        icon: Brain,
+        icon: PeakBatteryIcon,
         prompt: `Find peak shaving and battery savings opportunities in EXP-${run.id}`,
       },
     ]
@@ -524,7 +530,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   {context ? (
                     <DropdownMenuItem onSelect={() => selectMode('viewing')} className="justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-2">
-                        <Sparkles className="size-3.5 text-(--accent-text)" aria-hidden="true" />
+                        <AgentWorkbenchIcon className="size-3.5 text-(--accent-text)" aria-hidden="true" />
                         <span className="truncate">Viewing {context}</span>
                       </span>
                       {effectiveMode === 'viewing' ? <Check className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
@@ -532,7 +538,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   ) : null}
                   <DropdownMenuItem onSelect={() => selectMode('ask')} className="justify-between gap-2">
                     <span className="flex items-center gap-2">
-                      <Globe className="size-3.5" aria-hidden="true" />
+                      <AskScopeIcon className="size-3.5" aria-hidden="true" />
                       <span>Ask anything</span>
                     </span>
                     {effectiveMode === 'ask' ? <Check className="size-3.5 text-(--accent-text)" aria-hidden="true" /> : null}
@@ -600,8 +606,8 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 title={`${selectedModel.label} · Thinking: ${thinking}`}
                 className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-(--border-subtle) bg-(--surface-subtle) px-2.5 text-xs font-medium text-(--text-soft) transition-colors duration-150 hover:border-(--border-default) hover:text-(--text-default)"
               >
-                <Brain
-                  aria-hidden="true"
+                <ProviderMark
+                  provider={selectedModel.provider}
                   className={`size-3 ${thinking !== 'off' ? 'text-(--accent-text)' : 'text-(--text-muted)'}`}
                 />
                 <span>{selectedModel.shortLabel}</span>
@@ -635,9 +641,20 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                               : 'border-transparent text-(--text-default) hover:bg-(--surface-subtle)'
                           }`}
                         >
-                          <span className="flex flex-col">
-                            <span className="text-xs font-medium">{model.label}</span>
-                            <span className="text-[11px] text-(--text-muted)">{model.note}</span>
+                          <span className="flex items-center gap-2.5">
+                            <span
+                              className={`flex size-6 shrink-0 items-center justify-center rounded-sm border ${
+                                selected
+                                  ? 'border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)'
+                                  : 'border-(--border-subtle) bg-(--surface-subtle) text-(--text-muted)'
+                              }`}
+                            >
+                              <ProviderMark provider={model.provider} className="size-3.5" />
+                            </span>
+                            <span className="flex flex-col">
+                              <span className="text-xs font-medium">{model.label}</span>
+                              <span className="text-[11px] text-(--text-muted)">{model.note}</span>
+                            </span>
                           </span>
                           {selected ? <Check className="size-3.5 shrink-0" aria-hidden="true" /> : null}
                         </Button>

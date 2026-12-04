@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { Link, PageScrollArea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
+import { AppOpeningIntro } from './app-opening-intro'
 import { Breadcrumb } from './breadcrumb'
 import { useTabInView } from './environment-tabs'
 import { SideNav } from './side-nav'
@@ -118,13 +119,16 @@ export function DashboardShell({ children, userName, userEmail }: DashboardShell
   const ownCanvas = /^\/environments\/\d+$/.test(pathname)
   // Inside an environment the left panel already names the page, and a resource's tab names its own.
   const nested = pathname.split('/').filter(Boolean).length > 1 && !pathname.startsWith('/environments/') && resourceId === null
+  const [introActive, setIntroActive] = useState(false)
+  const handleIntroActive = useCallback((active: boolean) => setIntroActive(active), [])
 
   return (
     <AgentProvider>
       <AgentPaneMemory />
       <HeaderStateProvider>
         {/* The header and the gutters around the panes take the rail grey (owner, #274); the panes keep their hairline. */}
-        <div data-testid="dashboard-product-shell" className="flex h-screen flex-col overflow-hidden bg-(--surface-100)">
+        <div data-testid="dashboard-product-shell" className="relative flex h-screen flex-col overflow-hidden bg-(--surface-100)">
+          <AppOpeningIntro onActiveChange={handleIntroActive} />
           <Link
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-(--interactive-primary-bg) focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-(--interactive-primary-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
@@ -132,17 +136,24 @@ export function DashboardShell({ children, userName, userEmail }: DashboardShell
             Skip to main content
           </Link>
 
-          <TopBar userName={userName} userEmail={userEmail} />
-
-          <WorkspaceFrames
-            inEnvironment={inEnvironment}
-            navCollapsed={navCollapsed}
-            ownCanvas={ownCanvas}
-            nested={nested}
-            pathname={pathname}
+          <div
+            className={cn(
+              'flex min-h-0 flex-1 flex-col transition-[transform,opacity] duration-[360ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+              introActive ? 'scale-[0.992] opacity-80' : 'scale-100 opacity-100',
+            )}
           >
-            {children}
-          </WorkspaceFrames>
+            <TopBar userName={userName} userEmail={userEmail} />
+
+            <WorkspaceFrames
+              inEnvironment={inEnvironment}
+              navCollapsed={navCollapsed}
+              ownCanvas={ownCanvas}
+              nested={nested}
+              pathname={pathname}
+            >
+              {children}
+            </WorkspaceFrames>
+          </div>
         </div>
       </HeaderStateProvider>
     </AgentProvider>

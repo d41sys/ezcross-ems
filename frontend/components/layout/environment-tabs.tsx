@@ -3,8 +3,8 @@
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { Home, X } from 'lucide-react'
-import { Button, Link } from '@/components/ui'
+import { X } from 'lucide-react'
+import { Button, HomeWorkbenchIcon, Link } from '@/components/ui'
 import { getEnvironments } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { RESOURCE_PATHS, resourceOf, tabOf, useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
@@ -144,7 +144,7 @@ export function EnvironmentTabs() {
         title="Home"
         className={cn(TAB, FOCUS, 'gap-1.5 px-2.5 [&_svg]:size-3.5', onHome ? TAB_CURRENT : TAB_IDLE)}
       >
-        <Home aria-hidden="true" className={cn(onHome && 'text-(--accent-text)')} />
+        <HomeWorkbenchIcon aria-hidden="true" className={cn(onHome && 'text-(--accent-text)')} />
         <span>Home</span>
       </Link>
       {hasTabs && <span aria-hidden="true" className="h-4 shrink-0 border-l border-(--border-default)" />}

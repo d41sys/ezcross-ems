@@ -34,22 +34,78 @@ const WINDOW_CSS = `
 `
 
 const STATUS_PAGE = (text) => `<!doctype html><meta charset="utf-8"><style>
-  :root { color-scheme: light dark; --bg: ${BACKGROUND_LIGHT}; --text: #141416; --muted: #73737c; --accent: #0d7a42; }
-  @media (prefers-color-scheme: dark) { :root { --bg: ${BACKGROUND_DARK}; --text: #f5f5f7; --muted: #8e8e93; --accent: #30bf74; } }
-  body { margin: 0; height: 100vh; display: grid; place-content: center; justify-items: center; gap: 10px;
-    background: var(--bg); font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; user-select: none; }
-  h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
-  p { margin: 0; color: var(--muted); }
-  /* The app's default Spinner (frontend/components/ui/spinner.tsx, "matrix"): 3×3 dots, diagonal wave. */
-  div { display: grid; grid-template-columns: repeat(3, 1fr); place-items: center; width: 32px; height: 32px; margin-bottom: 8px; color: var(--accent); }
-  i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: dot-wave 0.85s ease-in-out infinite; }
-  i:is(:nth-child(2), :nth-child(4)) { animation-delay: 80ms; }
-  i:is(:nth-child(3), :nth-child(5), :nth-child(7)) { animation-delay: 160ms; }
-  i:is(:nth-child(6), :nth-child(8)) { animation-delay: 240ms; }
-  i:nth-child(9) { animation-delay: 320ms; }
-  @keyframes dot-wave { 0%, 100% { opacity: 0.25; transform: scale(0.65); } 50% { opacity: 1; transform: scale(1); } }
-  @media (prefers-reduced-motion: reduce) { i { animation: none; opacity: 0.8; } }
-</style><div role="status" aria-label="${text}">${'<i></i>'.repeat(9)}</div><h1>ezcross-ems</h1><p>${text}</p>`
+  :root {
+    color-scheme: light dark;
+    --bg: #f7f7f8; --dot: #e4e4e7; --surface: #ffffff; --border: #e4e4e7;
+    --text: #141416; --muted: #73737c; --accent: #0d7a42; --accent-fg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111111; --dot: #222222; --surface: #171717; --border: #2a2a2e;
+      --text: #f5f5f7; --muted: #8e8e93; --accent: #118348; --accent-fg: #ffffff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: grid; place-items: center;
+    background-color: var(--bg);
+    background-image: radial-gradient(circle, var(--dot) 1px, transparent 1px);
+    background-size: 20px 20px;
+    font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    color: var(--text); user-select: none; -webkit-app-region: drag;
+  }
+  .stack { display: flex; flex-direction: column; align-items: center; gap: 16px; animation: enter 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .mark {
+    width: 40px; height: 40px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .wordmark { display: flex; align-items: baseline; gap: 8px; }
+  .wordmark h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); }
+  .tag {
+    padding: 2px 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface);
+    font: 500 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; color: var(--muted);
+  }
+  .trace { width: 228px; height: 34px; overflow: visible; }
+  .trace-curve {
+    stroke-dasharray: 290; stroke-dashoffset: 290;
+    animation: draw 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .status { margin: -4px 0 0; font-size: 12px; color: var(--muted); letter-spacing: 0.01em; }
+  @keyframes enter { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+  @keyframes draw {
+    0% { stroke-dashoffset: 290; opacity: 0.35; }
+    55% { stroke-dashoffset: 0; opacity: 1; }
+    85% { stroke-dashoffset: 0; opacity: 1; }
+    100% { stroke-dashoffset: -290; opacity: 0.2; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stack { animation: none; }
+    .trace-curve { animation: none; stroke-dashoffset: 0; }
+  }
+</style>
+<main class="stack" role="status" aria-label="${text}">
+  <div class="brand">
+    <span class="mark" aria-hidden="true">
+      <svg width="40" height="40" viewBox="0 0 224.96 225.96">
+        <path fill="#8bcc96" d="M164.9,111.19s9.43,5.3,15.05,18.38c5.72,13.31-5.23,46.18-33.23,80.67,3.54-7.02,6.92-15.17,9.59-24.41,9.3-32.17,5.08-60.69.92-77.64,1.88.46,4.66,1.31,7.67,3.01Z"/>
+        <path fill="#4ba574" d="M140.87,211.44c2.53-7.59,4.93-16.76,6.9-24.58,3.66-14.54,7.47-31.24.36-45.23-.98-.61-.82.21-1.14.88-1.96,4.09-3.27,7.55-5.75,11.54-16.39,26.29-45.49,40.54-72.9,52.27,8.82,3.75,20.72,2.28,30.61,4.33,14.67-8.62,29.36-21.29,40.82-35.49.25.88-1.93,3.39-2.73,4.58-8.7,12.94-19.61,24.57-30.83,33.4.25.13.5.26.74.4,2.13,1.24,3.71,3.71,5.56,5.28,13.41,11.36,22.8,9.37,28.38-7.38Z"/>
+        <path fill="#4ba574" d="M85.59,14.52c-2.53,7.59-4.93,16.76-6.9,24.58-3.66,14.54-7.47,31.24-.36,45.23.98.61.82-.21,1.14-.88,1.96-4.09,3.27-7.55,5.75-11.54,16.39-26.29,45.49-40.54,72.9-52.27-8.82-3.75-20.72-2.28-30.61-4.33-14.67,8.62-29.36,21.29-40.82,35.49-.25-.88,1.93-3.39,2.73-4.58,8.7-12.94,19.61-24.57,30.83-33.4-.25-.13-.5-.26-.74-.4-2.13-1.24-3.71-3.71-5.56-5.28-13.41-11.36-22.8-9.37-28.38,7.38Z"/>
+        <path fill="#4ba574" d="M210.44,84.04c-7.59-2.53-16.76-4.93-24.58-6.9-14.54-3.66-31.24-7.47-45.23-.36-.61.98.21.82.88,1.14,4.09,1.96,7.55,3.27,11.54,5.75,26.29,16.39,40.54,45.49,52.27,72.9,3.75-8.82,2.28-20.72,4.33-30.61-8.62-14.67-21.29-29.36-35.49-40.82.88-.25,3.39,1.93,4.58,2.73,12.94,8.7,24.57,19.61,33.4,30.83.13-.25.26-.5.4-.74,1.24-2.13,3.71-3.71,5.28-5.56,11.36-13.41,9.37-22.8-7.38-28.38Z"/>
+        <path fill="#4ba574" d="M14.52,141.78c7.59,2.53,16.76,4.93,24.58,6.9,14.54,3.66,31.24,7.47,45.23.36.61-.98-.21-.82-.88-1.14-4.09-1.96-7.55-3.27-11.54-5.75-26.29-16.39-40.54-45.49-52.27-72.9-3.75,8.82-2.28,20.72-4.33,30.61,8.62,14.67,21.29,29.36,35.49,40.82-.88.25-3.39-1.93-4.58-2.73-12.94-8.7-24.57-19.61-33.4-30.83-.13.25-.26.5-.4.74-1.24,2.13-3.71,3.71-5.28,5.56-11.36,13.41-9.37,22.8,7.38,28.38Z"/>
+        <path fill="#8bcc96" d="M111.05,60.26s5.3-9.43,18.38-15.05c13.31-5.72,46.18,5.23,80.67,33.23-7.02-3.54-15.17-6.92-24.41-9.59-32.17-9.3-60.69-5.08-77.64-.92.46-1.88,1.31-4.66,3.01-7.67Z"/>
+        <path fill="#8bcc96" d="M59.42,114.99s-9.43-5.3-15.05-18.38c-5.72-13.31,5.23-46.18,33.23-80.67-3.54,7.02-6.92,15.17-9.59,24.41-9.3,32.17-5.08,60.69-.92,77.64-1.88-.46-4.66-1.31-7.67-3.01Z"/>
+        <path fill="#8bcc96" d="M114.64,165.76s-5.3,9.43-18.38,15.05c-13.31,5.72-46.18-5.23-80.67-33.23,7.02,3.54,15.17,6.92,24.41,9.59,32.17,9.3,60.69,5.08,77.64.92-.46,1.88-1.31,4.66-3.01,7.67Z"/>
+      </svg>
+    </span>
+    <div class="wordmark"><h1>ezcross</h1><span class="tag">EMS</span></div>
+  </div>
+  <svg class="trace" viewBox="0 0 228 34" fill="none" aria-hidden="true">
+    <line x1="0" y1="22" x2="228" y2="22" stroke="var(--border)" stroke-width="1"/>
+    <path class="trace-curve" d="M 2 22 C 14 22, 22 6, 36 6 C 48 6, 54 15, 68 15 C 82 15, 92 21, 108 21 C 122 21, 130 9, 144 9 C 156 9, 162 29, 176 29 C 188 29, 194 14, 206 14 C 214 14, 218 22, 226 22" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <p class="status">${text}</p>
+</main>`
 
 const children = []
 let quitting = false

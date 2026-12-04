@@ -2,12 +2,12 @@
 
 import { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
-import { Search, Sparkles, Zap } from 'lucide-react'
-import { Button, Kbd } from '@/components/ui'
+import { AgentWorkbenchIcon, Button, Kbd, SearchWorkbenchIcon } from '@/components/ui'
 import { NotificationBell } from '@/components/notifications/notification-bell'
 import { useCommandPalette } from '@/components/command-palette'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
+import { DigiresLogo } from './digires-logo'
 import { EnvironmentTabs, useTabInView } from './environment-tabs'
 import { environmentNav, HOME_NAV, isCurrent } from './side-nav'
 import { resourceEntry } from './resource-tabs'
@@ -52,11 +52,9 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
     >
       <div ref={announcerRef} role="status" aria-live="polite" aria-atomic="true" className="sr-only" />
 
-      {/* Compact brand mark anchoring the workbench titlebar */}
+      {/* Authentic DigiRES brand mark anchoring the workbench titlebar */}
       <div className="flex shrink-0 items-center gap-2" aria-hidden="true">
-        <span className="flex size-6 items-center justify-center rounded-[6px] bg-(--interactive-primary-bg) text-(--interactive-primary-text)">
-          <Zap className="size-3.5 fill-current" />
-        </span>
+        <DigiresLogo variant="mark" size={22} label={null} />
         <span className="h-3.5 w-px bg-(--border-default)" />
       </div>
 
@@ -71,7 +69,7 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
           aria-label="Search routes and actions"
           title="Search (⌘K)"
         >
-          <Search className="size-3.5 shrink-0" aria-hidden="true" />
+          <SearchWorkbenchIcon className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden md:inline">Search…</span>
           <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
         </Button>
@@ -93,7 +91,7 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
           aria-pressed={agentOpen}
           title="AI agent"
         >
-          <Sparkles className={cn('size-3.5 shrink-0', !agentOpen && 'text-(--accent-text)')} aria-hidden="true" />
+          <AgentWorkbenchIcon className={cn('size-3.5 shrink-0', !agentOpen && 'text-(--accent-text)')} aria-hidden="true" />
           <span className="hidden sm:inline">Agent</span>
         </Button>
 

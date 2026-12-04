@@ -5,13 +5,9 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import {
-  Building2,
-  FolderKanban,
   Layers,
   MoreHorizontal,
-  Network,
   Plus,
-  UsersRound,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -25,14 +21,18 @@ import { formatMinutes } from '@/components/forecasting/results/run-data'
 import {
   Alert,
   Badge,
+  BuildingEnvIcon,
   Button,
   CardStat,
+  CommunityEnvIcon,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   EmptyState,
+  InventoryWorkbenchIcon,
   Link,
+  MicrogridEnvIcon,
   Select,
   SelectContent,
   SelectItem,
@@ -138,10 +138,10 @@ const TYPE_LABELS: Record<Environment['environment_type'], string> = {
 const SCOPE_LABELS: Record<string, string> = { building: 'Building', lec: 'Community', all: 'All buildings' }
 const TYPE_SCOPES: Record<Environment['environment_type'], string> = { BUILDING: 'Building', LEC: 'Community', GRID_NETWORK: 'Grid network' }
 const SCOPE_ICONS: Record<string, LucideIcon> = {
-  Building: Building2,
-  Community: UsersRound,
+  Building: BuildingEnvIcon,
+  Community: CommunityEnvIcon,
   'All buildings': Layers,
-  'Grid network': Network,
+  'Grid network': MicrogridEnvIcon,
 }
 
 type Field = { label: string; value: ReactNode }
@@ -685,7 +685,7 @@ export function DashboardClient() {
             aria-pressed={inventoryOpen}
             onClick={() => setInventoryOpen((open) => !open)}
           >
-            <FolderKanban className="size-3.5" aria-hidden="true" />
+            <InventoryWorkbenchIcon className="size-3.5" aria-hidden="true" />
             Workspace inventory
           </Button>
         </div>

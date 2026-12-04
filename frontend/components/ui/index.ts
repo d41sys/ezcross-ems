@@ -223,3 +223,21 @@ export { Timeline, type TimelineItem, type TimelineItemState, type TimelineProps
 export { FadeIn, type FadeInProps, StaggerList, type StaggerListProps, StaggerItem, staggerItem, PageScrollArea } from './fade-in'
 export { CountFx, type CountFxProps } from './count-fx'
 export { SlidingHighlight, type SlidingHighlightProps } from './internal/sliding-highlight'
+export {
+  AgentWorkbenchIcon,
+  AskScopeIcon,
+  BuildingEnvIcon,
+  CalendarWorkbenchIcon,
+  CommunityEnvIcon,
+  CompareRunsIcon,
+  CustomPromptEnvIcon,
+  DispatchWaveIcon,
+  DriversChartIcon,
+  HomeWorkbenchIcon,
+  InventoryWorkbenchIcon,
+  MicrogridEnvIcon,
+  PeakBatteryIcon,
+  ProviderMark,
+  SearchWorkbenchIcon,
+  type ModelProvider,
+} from './workbench-icons'

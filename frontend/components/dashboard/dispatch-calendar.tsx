@@ -1,11 +1,11 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 
 import { sameCalendarDay, type DispatchDay } from '@/components/dashboard/dispatch-days'
 import type { BuildingDispatchPoint } from '@/components/experiments/results-chart'
-import { Button, Popover, PopoverContent, PopoverTrigger, Text } from '@/components/ui'
+import { Button, CalendarWorkbenchIcon, Popover, PopoverContent, PopoverTrigger, Text } from '@/components/ui'
 import { formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 
@@ -271,7 +271,7 @@ export function DispatchCalendar({
               open && 'bg-(--surface-subtle)',
             )}
           >
-            <CalendarDays
+            <CalendarWorkbenchIcon
               aria-hidden="true"
               className={cn(
                 'size-3.5 shrink-0 transition-colors duration-150',

@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, History, Maximize2, MessageSquare, PanelRight, Plus, Sparkles, SquarePen, X } from 'lucide-react'
-import { Button, Collapse, Spinner, Text, SlidingHighlight } from '@/components/ui'
+import { ArrowLeft, ArrowUpRight, History, Maximize2, MessageSquare, PanelRight, Plus, SquarePen, X } from 'lucide-react'
+import { AgentWorkbenchIcon, Button, Collapse, Spinner, Text, SlidingHighlight } from '@/components/ui'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
 import { listConversations } from '@/lib/api/agent'
 import { getEnvironments } from '@/lib/api/environments'
@@ -266,7 +266,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
             <span>Home</span>
           </Button>
         ) : null}
-        <Sparkles className="size-4 shrink-0 text-(--accent-text)" aria-hidden="true" />
+        <AgentWorkbenchIcon className="size-4 shrink-0 text-(--accent-text)" aria-hidden="true" />
         <Text as="h2" variant="body" weight="medium" className="shrink-0">
           Agent
         </Text>
