@@ -12,7 +12,7 @@ import {
   Link,
   Text,
 } from '@/components/ui'
-import { ChevronsUpDown, Plus, Check, Settings } from 'lucide-react'
+import { ChevronsUpDown, Plus, Check, Settings } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { WorkspaceAvatar } from './workspace-avatar'

@@ -2,7 +2,7 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { BatteryCharging } from 'lucide-react'
+import { BatteryCharging } from '@/components/ui/solar-icons'
 import { Progress, Text } from '@/components/ui'
 import { NodeShell } from './node-shell'
 import type { EnergyNodeData } from '../types'

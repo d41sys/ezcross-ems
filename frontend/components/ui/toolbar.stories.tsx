@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { LayoutGrid, List, Upload } from 'lucide-react'
+import { LayoutGrid, List, Upload } from '@/components/ui/solar-icons'
 import { Button } from './button'
 import { Text } from './text'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from './select'

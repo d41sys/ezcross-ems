@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Check, ChevronDown, TriangleAlert } from 'lucide-react'
+import { Check, ChevronDown, TriangleAlert } from '@/components/ui/solar-icons'
 import { Button, Collapse, Spinner, Stack, Text } from '@/components/ui'
 import type { ForecastDataCrawl, WeatherModel } from '@/lib/api/forecast-tasks'
 import { cn } from '@/lib/utils'

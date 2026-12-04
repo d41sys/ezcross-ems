@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { AlertTriangle, BarChart3, CheckCircle2, Layers } from 'lucide-react'
+import { AlertTriangle, BarChart3, CheckCircle2, Layers } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
 
 import {

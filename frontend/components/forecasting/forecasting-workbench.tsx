@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { BarChart2, Calendar, Check, ChevronDown, Database, ListPlus, Pencil, Play, RefreshCw, X } from 'lucide-react'
+import { BarChart2, Calendar, Check, ChevronDown, Database, ListPlus, Pencil, Play, RefreshCw, X } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

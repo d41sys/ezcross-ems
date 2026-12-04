@@ -10,7 +10,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { AlertCircle, CheckCircle2, Edit2, Eye, Loader, MapPin, Plus, RefreshCw, Trash2, X, Zap } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Edit2, Eye, Loader, MapPin, Plus, RefreshCw, Trash2, X, Zap } from '@/components/ui/solar-icons'
 
 import {
   Alert,

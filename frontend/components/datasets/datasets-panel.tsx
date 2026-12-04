@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { UploadCloud } from 'lucide-react'
+import { UploadCloud } from '@/components/ui/solar-icons'
 import { DatasetsClient } from '@/components/datasets/datasets-client'
 import { RESOURCE_HREF } from '@/components/layout/resource-tabs'
 import { Button, ConfirmDialog, PageHeader } from '@/components/ui'

@@ -1,6 +1,6 @@
 'use client'
 
-import { Plus } from 'lucide-react'
+import { Plus } from '@/components/ui/solar-icons'
 import { Button, Text } from '@/components/ui'
 
 interface CreateLecButtonProps {

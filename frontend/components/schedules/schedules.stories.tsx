@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
-import { Plus } from 'lucide-react'
+import { Plus } from '@/components/ui/solar-icons'
 import { Button, Card, CardContent, Text } from '@/components/ui'
 import { SchedulesClient } from './schedules-client'
 import { ScheduleResultCard } from './schedule-result-card'

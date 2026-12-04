@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useId, useState, type ReactNode } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import {
   AgentWorkbenchIcon,
   BoltWorkbenchIcon,
@@ -59,12 +60,14 @@ const TABS: Array<{ id: DockTab & string; icon: WorkbenchIcon; label: string }> 
   { id: 'templates', icon: TemplatesWorkbenchIcon, label: 'Templates' },
 ]
 
-const TOOL = 'flex size-7 items-center justify-center rounded-[6px] transition-[background-color,color] duration-150 ease-out [&_svg]:size-3.5'
-const TOOL_IDLE = 'text-(--text-muted) hover:bg-transparent hover:text-(--text-default)'
-const TOOL_ACTIVE = 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text) hover:bg-(--interactive-selected-bg)'
+const TOOL =
+  'flex size-7 items-center justify-center rounded-[6px] border transition-[background-color,border-color,color] duration-150 ease-out focus:outline-none focus-visible:ring-1 focus-visible:ring-(--focus-ring) focus-visible:ring-offset-0 [&_svg]:size-3.5'
+const TOOL_IDLE = 'border-transparent text-(--text-muted) hover:bg-transparent hover:text-(--text-default)'
+const TOOL_ACTIVE = 'border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text) hover:bg-(--interactive-selected-bg)'
 const PANEL_HEADING = 'flex shrink-0 items-center gap-2 border-b border-(--border-subtle) px-3.5 py-2.5'
+const PANEL_EASE = [0.16, 1, 0.3, 1] as const
 
-/** Nonmodal: the canvas stays usable while a tool is open. */
+/** Nonmodal: the canvas stays usable while a tool is open. Zooms out smoothly from the tool strip. */
 function ToolPanel({
   icon: Icon,
   title,
@@ -76,18 +79,24 @@ function ToolPanel({
   id: string
   children: ReactNode
 }) {
+  const reduceMotion = useReducedMotion()
   return (
-    <section
+    <motion.section
       id={id}
       aria-label={title}
-      className="pointer-events-auto flex max-h-full w-64 min-w-0 flex-col overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none animate-in fade-in-0 slide-in-from-left-1.5 duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
+      initial={reduceMotion ? false : { opacity: 0, scale: 0.92, x: -6 }}
+      animate={{ opacity: 1, scale: 1, x: 0 }}
+      exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, x: -6 }}
+      transition={{ duration: 0.18, ease: PANEL_EASE }}
+      style={{ transformOrigin: '0 0' }}
+      className="pointer-events-auto flex max-h-full w-64 min-w-0 flex-col overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none will-change-[transform,opacity]"
     >
       <div className={PANEL_HEADING}>
         <Icon className="size-3.5 text-(--accent-text)" aria-hidden="true" />
         <Text as="h2" size="xs" weight="semibold">{title}</Text>
       </div>
       {children}
-    </section>
+    </motion.section>
   )
 }
 
@@ -204,184 +213,180 @@ export function EditorDock({
         </Button>
       </div>
 
-      {shownTab === 'components' && (
-        <ToolPanel icon={ComponentsPaletteIcon} title="Components" id={panelId}>
-          <PaletteItems />
-        </ToolPanel>
-      )}
-
-      {shownTab === 'installed' && (
-        <ToolPanel icon={BoltWorkbenchIcon} title="Installed" id={panelId}>
-          <div className="min-h-0 overflow-y-auto px-3.5 py-3">{installed}</div>
-        </ToolPanel>
-      )}
-
-      {shownTab === 'communities' && (
-        <ToolPanel icon={CommunityEnvIcon} title="Communities" id={panelId}>
-          <div className="relative isolate flex min-h-0 flex-col gap-0.5 overflow-y-auto p-2">
-            {/* The box follows the pointer, and the row whose buildings are hovered on the map
-                (`data-highlighted`), so map hover and list hover share one gliding surface. */}
-            <SlidingHighlight
-              active="[data-lec-row][data-highlighted]"
-              items="[data-lec-row]"
-              className="rounded-[6px] bg-(--surface-subtle)"
-            />
-            <Button
-              variant="ghost"
-              data-lec-row=""
-              onClick={() => {
-                onSelectLec(null)
-                close()
-              }}
-              onMouseEnter={() => onHoverLec(null)}
-              onMouseLeave={() => onHoverLec(null)}
-              className="flex h-auto w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
-              style={{
-                background: activeLecId === null ? 'var(--interactive-selected-bg)' : undefined,
-              }}
-            >
-              <Text as="span" size="xs" className="font-medium">All</Text>
-              <Text as="span" size="xs" className="text-numeric" tone="soft">
-                {lecs.reduce((s, l) => s + l.building_ids.length, 0)}
-              </Text>
-            </Button>
-            {lecs.map((lec) => {
-              const active = activeLecId === lec.id
-              return (
-                <Button
-                  key={lec.id}
-                  variant="ghost"
-                  data-lec-row=""
-                  data-highlighted={hoveredLecId === lec.id && !active ? '' : undefined}
-                  onClick={() => {
-                    onSelectLec(active ? null : lec.id)
-                    close()
-                  }}
-                  onMouseEnter={() => onHoverLec(lec.id)}
-                  onMouseLeave={() => onHoverLec(null)}
-                  className="group flex h-auto w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
-                  style={{
-                    background: active ? 'var(--interactive-selected-bg)' : undefined,
-                  }}
-                >
-                  <span
-                    className="h-2 w-2 shrink-0 rounded-full transition-opacity duration-150"
-                    style={{ backgroundColor: lec.color, opacity: active ? 1 : 0.5 }}
-                  />
-                  <Text as="span" size="xs" className="truncate group-hover:text-(--text-default)" tone="soft">
-                    {lec.name}
-                  </Text>
-                  <Text as="span" size="xs" className="text-numeric ml-auto shrink-0" tone="soft">
-                    {lec.building_ids.length}
-                  </Text>
-                </Button>
-              )
-            })}
-          </div>
-          {onCreateLec && (
-            <div className="shrink-0 border-t border-(--border-subtle) p-2">
+      <AnimatePresence mode="wait">
+        {shownTab === 'components' ? (
+          <ToolPanel key="components" icon={ComponentsPaletteIcon} title="Components" id={panelId}>
+            <PaletteItems />
+          </ToolPanel>
+        ) : shownTab === 'installed' ? (
+          <ToolPanel key="installed" icon={BoltWorkbenchIcon} title="Installed" id={panelId}>
+            <div className="min-h-0 overflow-y-auto px-3.5 py-3">{installed}</div>
+          </ToolPanel>
+        ) : shownTab === 'communities' ? (
+          <ToolPanel key="communities" icon={CommunityEnvIcon} title="Communities" id={panelId}>
+            <div className="relative isolate flex min-h-0 flex-col gap-0.5 overflow-y-auto p-2">
+              {/* The box follows the pointer, and the row whose buildings are hovered on the map
+                  (`data-highlighted`), so map hover and list hover share one gliding surface. */}
+              <SlidingHighlight
+                active="[data-lec-row][data-highlighted]"
+                items="[data-lec-row]"
+                className="rounded-[6px] bg-(--surface-subtle)"
+              />
               <Button
                 variant="ghost"
+                data-lec-row=""
                 onClick={() => {
+                  onSelectLec(null)
                   close()
-                  onCreateLec()
                 }}
-                className="flex h-7 w-full items-center justify-center gap-1.5 rounded-[6px] px-2.5 transition-[background-color] duration-150 ease-out hover:bg-(--surface-subtle) [&_svg]:size-3.5"
+                onMouseEnter={() => onHoverLec(null)}
+                onMouseLeave={() => onHoverLec(null)}
+                className="flex h-auto w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
+                style={{
+                  background: activeLecId === null ? 'var(--interactive-selected-bg)' : undefined,
+                }}
               >
-                <PlusWorkbenchIcon aria-hidden="true" />
-                <Text as="span" size="xs" className="font-medium">Create community</Text>
+                <Text as="span" size="xs" className="font-medium">All</Text>
+                <Text as="span" size="xs" className="text-numeric" tone="soft">
+                  {lecs.reduce((s, l) => s + l.building_ids.length, 0)}
+                </Text>
               </Button>
+              {lecs.map((lec) => {
+                const active = activeLecId === lec.id
+                return (
+                  <Button
+                    key={lec.id}
+                    variant="ghost"
+                    data-lec-row=""
+                    data-highlighted={hoveredLecId === lec.id && !active ? '' : undefined}
+                    onClick={() => {
+                      onSelectLec(active ? null : lec.id)
+                      close()
+                    }}
+                    onMouseEnter={() => onHoverLec(lec.id)}
+                    onMouseLeave={() => onHoverLec(null)}
+                    className="group flex h-auto w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
+                    style={{
+                      background: active ? 'var(--interactive-selected-bg)' : undefined,
+                    }}
+                  >
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full transition-opacity duration-150"
+                      style={{ backgroundColor: lec.color, opacity: active ? 1 : 0.5 }}
+                    />
+                    <Text as="span" size="xs" className="truncate group-hover:text-(--text-default)" tone="soft">
+                      {lec.name}
+                    </Text>
+                    <Text as="span" size="xs" className="text-numeric ml-auto shrink-0" tone="soft">
+                      {lec.building_ids.length}
+                    </Text>
+                  </Button>
+                )
+              })}
             </div>
-          )}
-        </ToolPanel>
-      )}
-
-      {shownTab === 'templates' && (
-        <ToolPanel icon={TemplatesWorkbenchIcon} title="Templates" id={panelId}>
-          <div className="relative isolate flex min-h-0 flex-col gap-0.5 overflow-y-auto p-2">
-            <SlidingHighlight items="[data-template-row]" className="rounded-[6px] bg-(--surface-subtle)" />
-            {templates.length === 0 ? (
-              <EmptyState
-                size="compact"
-                icon={<TemplatesWorkbenchIcon className="size-4" aria-hidden="true" />}
-                title="No templates yet"
-                description="Select buildings and save as template."
-              />
-            ) : (
-              templates.map((t) => (
-                <Stack direction="row" gap={3}
-                  key={t.id}
-                  data-template-row=""
-                  align="center"
-                  className="group justify-between rounded-[6px] px-2.5 py-1.5"
+            {onCreateLec && (
+              <div className="shrink-0 border-t border-(--border-subtle) p-2">
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    close()
+                    onCreateLec()
+                  }}
+                  className="flex h-7 w-full items-center justify-center gap-1.5 rounded-[6px] px-2.5 transition-[background-color] duration-150 ease-out hover:bg-(--surface-subtle) [&_svg]:size-3.5"
                 >
-                  <div className="flex min-w-0 flex-1 flex-col gap-0">
-                    <Text as="span" size="xs" className="truncate font-medium">
-                      {t.name}
-                    </Text>
-                    <Text as="span" variant="caption" className="text-numeric" tone="muted">
-                      {t.buildings.length} building{t.buildings.length !== 1 ? 's' : ''}
-                    </Text>
-                  </div>
-                  <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        close()
-                        onApplyTemplate(t)
-                      }}
-                      className="size-6 rounded-[5px] text-(--text-soft) [&_svg]:size-3.5"
-                      title="Use template"
-                      aria-label={`Use template ${t.name}`}
-                    >
-                      <PlusWorkbenchIcon aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        close()
-                        onEditTemplate?.(t)
-                      }}
-                      className="size-6 rounded-[5px] text-(--text-soft) [&_svg]:size-3"
-                      title="Edit name or group"
-                      aria-label={`Edit template ${t.name}`}
-                    >
-                      <EditWorkbenchIcon aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => onDeleteTemplate(t.id)}
-                      className="size-6 rounded-[5px] text-(--text-soft) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
-                      title="Delete"
-                      aria-label={`Delete template ${t.name}`}
-                    >
-                      <TrashWorkbenchIcon aria-hidden="true" />
-                    </Button>
-                  </div>
-                </Stack>
-              ))
+                  <PlusWorkbenchIcon aria-hidden="true" />
+                  <Text as="span" size="xs" className="font-medium">Create community</Text>
+                </Button>
+              </div>
             )}
-          </div>
-          {selectedCount >= 1 && (
-            <div className="shrink-0 border-t border-(--border-subtle) p-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  close()
-                  onSaveTemplate()
-                }}
-                className="w-full justify-center rounded-[6px]"
-              >
-                <Text as="span" size="xs">Save selection ({selectedCount})</Text>
-              </Button>
+          </ToolPanel>
+        ) : shownTab === 'templates' ? (
+          <ToolPanel key="templates" icon={TemplatesWorkbenchIcon} title="Templates" id={panelId}>
+            <div className="relative isolate flex min-h-0 flex-col gap-0.5 overflow-y-auto p-2">
+              <SlidingHighlight items="[data-template-row]" className="rounded-[6px] bg-(--surface-subtle)" />
+              {templates.length === 0 ? (
+                <EmptyState
+                  size="compact"
+                  icon={<TemplatesWorkbenchIcon className="size-4" aria-hidden="true" />}
+                  title="No templates yet"
+                  description="Select buildings and save as template."
+                />
+              ) : (
+                templates.map((t) => (
+                  <Stack direction="row" gap={3}
+                    key={t.id}
+                    data-template-row=""
+                    align="center"
+                    className="group justify-between rounded-[6px] px-2.5 py-1.5"
+                  >
+                    <div className="flex min-w-0 flex-1 flex-col gap-0">
+                      <Text as="span" size="xs" className="truncate font-medium">
+                        {t.name}
+                      </Text>
+                      <Text as="span" variant="caption" className="text-numeric" tone="muted">
+                        {t.buildings.length} building{t.buildings.length !== 1 ? 's' : ''}
+                      </Text>
+                    </div>
+                    <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => {
+                          close()
+                          onApplyTemplate(t)
+                        }}
+                        className="size-6 rounded-[5px] text-(--text-soft) [&_svg]:size-3.5"
+                        title="Use template"
+                        aria-label={`Use template ${t.name}`}
+                      >
+                        <PlusWorkbenchIcon aria-hidden="true" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => {
+                          close()
+                          onEditTemplate?.(t)
+                        }}
+                        className="size-6 rounded-[5px] text-(--text-soft) [&_svg]:size-3"
+                        title="Edit name or group"
+                        aria-label={`Edit template ${t.name}`}
+                      >
+                        <EditWorkbenchIcon aria-hidden="true" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => onDeleteTemplate(t.id)}
+                        className="size-6 rounded-[5px] text-(--text-soft) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
+                        title="Delete"
+                        aria-label={`Delete template ${t.name}`}
+                      >
+                        <TrashWorkbenchIcon aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </Stack>
+                ))
+              )}
             </div>
-          )}
-        </ToolPanel>
-      )}
+            {selectedCount >= 1 && (
+              <div className="shrink-0 border-t border-(--border-subtle) p-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    close()
+                    onSaveTemplate()
+                  }}
+                  className="w-full justify-center rounded-[6px]"
+                >
+                  <Text as="span" size="xs">Save selection ({selectedCount})</Text>
+                </Button>
+              </div>
+            )}
+          </ToolPanel>
+        ) : null}
+      </AnimatePresence>
     </div>
   )
 }

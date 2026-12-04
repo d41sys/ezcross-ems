@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
-import { X, type LucideIcon } from 'lucide-react'
+import { X, type LucideIcon } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
 import { Button } from './button'

@@ -1,6 +1,6 @@
 'use client'
 
-import { Activity } from 'lucide-react'
+import { Activity } from '@/components/ui/solar-icons'
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, EmptyState, Text } from '@/components/ui'
 import { EnergyTimeSeriesChart } from '@/components/charts/energy-time-series-chart'
 import type { DriftReport } from '@/lib/api/experiments'

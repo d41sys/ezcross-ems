@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import type { LucideIcon } from 'lucide-react'
+import type { LucideIcon } from '@/components/ui/solar-icons'
 import { Card, CardContent, CardStat, type CardStatTone } from '@/components/ui'
 
 export interface ResultsKpiCardProps {

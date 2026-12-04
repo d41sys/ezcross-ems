@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { BookTemplate, Building2, LayoutGrid, Plus, Trash2, X } from 'lucide-react'
+import { BookTemplate, Building2, LayoutGrid, Plus, Trash2, X } from '@/components/ui/solar-icons'
 import { Button, EmptyState, Text, Separator, Tabs, TabsList, TabsTrigger, TabsContent, Stack, SlidingHighlight } from '@/components/ui'
 import type { SpatialTemplate } from '@/types/environment-metadata'
 

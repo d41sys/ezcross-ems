@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { ArrowUpRight, FlaskConical, LayoutGrid, List, Plus } from 'lucide-react'
+import { ArrowUpRight, FlaskConical, LayoutGrid, List, Plus } from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

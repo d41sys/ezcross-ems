@@ -1,7 +1,7 @@
 import { forwardRef } from 'react'
 import NextLink, { type LinkProps as NextLinkProps } from 'next/link'
 import { cva, type VariantProps } from 'class-variance-authority'
-import { ArrowRight, ArrowUpRight, ExternalLink } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, ExternalLink } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 
 /**

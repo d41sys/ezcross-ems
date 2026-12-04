@@ -2,26 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState, type TouchEvent, type WheelEvent } from 'react'
 import {
-  BatteryCharging,
-  Building2,
-  Check,
-  Flame,
-  Pencil,
-  Plus,
-  SolarPanel,
-  ThermometerSun,
-  Trash2,
-  X,
-  Zap,
-} from 'lucide-react'
-import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
   Badge,
+  BoltWorkbenchIcon,
+  BuildingEnvIcon,
   Button,
   Card,
+  CheckWorkbenchIcon,
+  CloseWorkbenchIcon,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -30,17 +21,28 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  EditWorkbenchIcon,
   EmptyState,
+  EvChargerWorkbenchIcon,
+  FlameWorkbenchIcon,
+  HeatPumpWorkbenchIcon,
   IconTile,
   Input,
+  PeakBatteryIcon,
+  PlusWorkbenchIcon,
   Separator,
+  SettingsWorkbenchIcon,
   Spinner,
+  SunWorkbenchIcon,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
   Text,
+  TrashWorkbenchIcon,
+  type WorkbenchIcon,
 } from '@/components/ui'
+import { CHIP_COLORS } from '@/components/energy-system/nodes/building-node'
 import { cn } from '@/lib/utils'
 import { formatNumber } from '@/lib/formatters'
 import { BUILDING_TYPES } from '@/lib/constants'
@@ -128,7 +130,8 @@ interface AssetDefinition {
   kind: AssetKind
   assetType: string
   label: string
-  icon: typeof SolarPanel
+  chipKey: keyof typeof CHIP_COLORS
+  icon: WorkbenchIcon
   defaultCapacityKw: number
   defaultStorageKwh?: number | null
   defaultEfficiency?: number | null
@@ -137,12 +140,13 @@ interface AssetDefinition {
 // ── Catalogue ─────────────────────────────────────────────────────────────────
 
 const ASSET_DEFINITIONS: AssetDefinition[] = [
-  { kind: 'pvNode', assetType: 'SOLAR_PV', label: 'Solar PV', icon: SolarPanel, defaultCapacityKw: 10 },
+  { kind: 'pvNode', assetType: 'SOLAR_PV', label: 'Solar PV', chipKey: 'PV', icon: SunWorkbenchIcon, defaultCapacityKw: 10 },
   {
     kind: 'bessNode',
     assetType: 'BATTERY',
     label: 'Battery',
-    icon: BatteryCharging,
+    chipKey: 'BESS',
+    icon: PeakBatteryIcon,
     defaultCapacityKw: 20,
     defaultStorageKwh: 40,
     defaultEfficiency: 0.95,
@@ -151,12 +155,13 @@ const ASSET_DEFINITIONS: AssetDefinition[] = [
     kind: 'heatPumpNode',
     assetType: 'HEAT_PUMP',
     label: 'Heat pump',
-    icon: ThermometerSun,
+    chipKey: 'HP',
+    icon: HeatPumpWorkbenchIcon,
     defaultCapacityKw: 12,
     defaultEfficiency: 0.35,
   },
-  { kind: 'boilerNode', assetType: 'BOILER', label: 'Boiler', icon: Flame, defaultCapacityKw: 20, defaultEfficiency: 0.9 },
-  { kind: 'evChargerNode', assetType: 'EV_CHARGER', label: 'EV charger', icon: Zap, defaultCapacityKw: 11 },
+  { kind: 'boilerNode', assetType: 'BOILER', label: 'Boiler', chipKey: 'Boiler', icon: FlameWorkbenchIcon, defaultCapacityKw: 20, defaultEfficiency: 0.9 },
+  { kind: 'evChargerNode', assetType: 'EV_CHARGER', label: 'EV charger', chipKey: 'EV', icon: EvChargerWorkbenchIcon, defaultCapacityKw: 11 },
 ]
 
 const DEF_BY_TYPE: Record<string, AssetDefinition> = Object.fromEntries(
@@ -497,13 +502,13 @@ export function BuildingDetailDialog({
           variant="outline"
           size="sm"
           disabled={availableToAdd.length === 0 || creatingType !== null}
-          className="shrink-0"
+          className="h-7 shrink-0 gap-1.5 rounded-[7px] border-(--border-default) bg-(--surface-bg) px-2.5 text-xs [&_svg]:size-3.5"
         >
-          {creatingType ? <Spinner variant="ring" size="xs" ariaLabel="Adding asset" /> : <Plus aria-hidden />}
+          {creatingType ? <Spinner variant="ring" size="xs" ariaLabel="Adding asset" /> : <PlusWorkbenchIcon aria-hidden="true" />}
           Add asset
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" className="shadow-none">
         {availableToAdd.map((def) => (
           <DropdownMenuItem
             key={def.assetType}
@@ -511,10 +516,14 @@ export function BuildingDetailDialog({
             onSelect={() => void handleAddAsset(def)}
             className="gap-2.5"
           >
-            <IconTile size="sm">
-              <def.icon />
-            </IconTile>
-            <Text as="span" size="sm" weight="medium">
+            <span
+              aria-hidden="true"
+              className="flex size-5 shrink-0 items-center justify-center rounded-[5px]"
+              style={CHIP_COLORS[def.chipKey]}
+            >
+              <def.icon className="size-3.5" />
+            </span>
+            <Text as="span" size="xs" weight="medium">
               {def.label}
             </Text>
           </DropdownMenuItem>
@@ -625,7 +634,7 @@ export function BuildingDetailDialog({
             className="text-(--danger-foreground) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
             aria-label={`Remove ${def.label}`}
           >
-            <Trash2 aria-hidden />
+            <TrashWorkbenchIcon className="size-3.5" aria-hidden="true" />
             {deletingId === asset.id ? 'Removing…' : 'Remove'}
           </Button>
         </div>
@@ -647,17 +656,30 @@ export function BuildingDetailDialog({
     ].join(' · ')
 
     return (
-      <AccordionItem key={asset.id} value={String(asset.id)} className={embedded ? 'border-b border-(--border-subtle)' : undefined}>
-        <AccordionTrigger className={cn('min-w-0 gap-3 py-2.5', embedded && 'rounded-md px-2 hover:bg-(--surface-subtle) data-[state=open]:bg-(--surface-subtle)')}>
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <IconTile size="sm">
-              <def.icon />
-            </IconTile>
+      <AccordionItem
+        key={asset.id}
+        value={String(asset.id)}
+        className={embedded ? 'overflow-hidden rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-default)' : undefined}
+      >
+        <AccordionTrigger
+          className={cn(
+            'min-w-0 gap-3 py-2.5',
+            embedded && 'px-3 py-2.5 hover:bg-(--surface-subtle)/60 data-[state=open]:border-b data-[state=open]:border-(--border-subtle) data-[state=open]:bg-(--surface-subtle)/70',
+          )}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="flex size-7 shrink-0 items-center justify-center rounded-[7px]"
+              style={CHIP_COLORS[def.chipKey]}
+            >
+              <def.icon className="size-3.5" />
+            </span>
             <div className="flex min-w-0 flex-col gap-0.5">
-              <Text size="sm" weight="medium" truncate>
+              <Text size="xs" weight="semibold" truncate>
                 {asset.name || def.label}
               </Text>
-              <Text size="xs" mono tone="muted" truncate>
+              <Text size="xs" mono tone="muted" className="text-[11px]" truncate>
                 {summary}
               </Text>
             </div>
@@ -668,7 +690,7 @@ export function BuildingDetailDialog({
             </Badge>
           ) : null}
         </AccordionTrigger>
-        <AccordionContent className={cn('flex flex-col gap-3', embedded && 'gap-4 px-2 pt-3')}>
+        <AccordionContent className={cn('flex flex-col gap-3', embedded && 'gap-3.5 px-3 py-3')}>
           {renderAssetBody(asset, def, assetFields(def))}
         </AccordionContent>
       </AccordionItem>
@@ -730,7 +752,7 @@ export function BuildingDetailDialog({
     const setDraft = isName ? setNameDraft : setAddressDraft
     const invalid = isName && nameInvalid
     return (
-      <div className={cn('flex min-w-0 items-center gap-1', editing && 'flex-1')}>
+      <div className={cn('group/id flex min-w-0 items-center gap-1', editing && 'flex-1')}>
         {editing ? (
           <Input
             autoFocus
@@ -755,7 +777,7 @@ export function BuildingDetailDialog({
         ) : (
           <Text
             as={isName ? 'h2' : 'span'}
-            size={isName ? 'base' : 'sm'}
+            size={isName ? 'sm' : 'xs'}
             weight={isName ? 'semibold' : undefined}
             tone={isName ? undefined : 'muted'}
             title={draft || undefined}
@@ -768,7 +790,10 @@ export function BuildingDetailDialog({
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="shrink-0"
+          className={cn(
+            'size-6 shrink-0 rounded-[5px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3',
+            !editing && 'opacity-0 transition-opacity duration-150 group-focus-within/id:opacity-100 group-hover/id:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
           aria-label={`${editing ? 'Done editing' : 'Edit'} ${label.toLowerCase()}`}
           title={`${editing ? 'Done editing' : 'Edit'} ${label.toLowerCase()}`}
           disabled={saving || (!isName && !addressReady)}
@@ -777,7 +802,7 @@ export function BuildingDetailDialog({
             else if (!invalid) setEditingIdentity(null)
           }}
         >
-          {editing ? <Check aria-hidden /> : <Pencil aria-hidden />}
+          {editing ? <CheckWorkbenchIcon aria-hidden="true" /> : <EditWorkbenchIcon aria-hidden="true" />}
         </Button>
       </div>
     )
@@ -789,7 +814,7 @@ export function BuildingDetailDialog({
     <div className="flex shrink-0 items-center justify-between gap-4 px-6 py-4">
       <div className="flex min-w-0 items-center gap-3">
         <IconTile size="lg">
-          <Building2 />
+          <BuildingEnvIcon aria-hidden="true" />
         </IconTile>
         <div className="flex min-w-0 flex-col gap-1">
           <DialogTitle asChild>
@@ -801,7 +826,7 @@ export function BuildingDetailDialog({
         </div>
       </div>
       <Button ref={closeRef} type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
-        <X aria-hidden />
+        <CloseWorkbenchIcon aria-hidden="true" />
       </Button>
     </div>
   )
@@ -812,50 +837,65 @@ export function BuildingDetailDialog({
     return (
       <Card
         as="section"
-        shadow
         aria-label={`${building.name} details`}
-        className="look-scroll flex max-h-full min-h-0 w-full flex-col overflow-hidden border-transparent p-0 text-sm"
+        className="look-scroll flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) p-0 text-xs shadow-none"
       >
-        <div className="flex shrink-0 flex-col gap-0.5 border-b border-(--border-subtle) p-3.5 pb-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className="flex shrink-0 items-start gap-2.5 border-b border-(--border-subtle) px-4 py-3">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+          >
+            <BuildingEnvIcon className="size-4" />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
               {renderIdentityField('name')}
-              <Badge variant="neutral" size="sm" className="shrink-0">
+              <Badge variant="neutral" size="xs" className="shrink-0">
                 {BUILDING_TYPE_LABEL[building.building_type] ?? building.building_type}
               </Badge>
             </div>
-            <Button type="button" variant="ghost" size="icon-sm" className="shrink-0" aria-label="Close details" onClick={onClose}>
-              <X aria-hidden />
-            </Button>
+            {nameInvalid ? <Text size="xs" tone="danger" role="alert">A building needs a name.</Text> : null}
+            {renderIdentityField('address')}
+            {building.is_energy_hub || !building.connected_to_network ? (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {building.is_energy_hub ? (
+                  <Badge variant="brand" size="xs">
+                    Energy hub
+                  </Badge>
+                ) : null}
+                {building.connected_to_network ? null : (
+                  <Badge variant="warning" size="xs">
+                    Off-grid
+                  </Badge>
+                )}
+              </div>
+            ) : null}
           </div>
-          {nameInvalid ? <Text size="xs" tone="danger" role="alert">A building needs a name.</Text> : null}
-          {renderIdentityField('address')}
-          {building.is_energy_hub || !building.connected_to_network ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {building.is_energy_hub ? (
-                <Badge variant="brand" size="sm">
-                  Energy hub
-                </Badge>
-              ) : null}
-              {building.connected_to_network ? null : (
-                <Badge variant="warning" size="sm">
-                  Off-grid
-                </Badge>
-              )}
-            </div>
-          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="-mr-1 size-7 shrink-0 rounded-[6px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
+            aria-label="Close details"
+            onClick={onClose}
+          >
+            <CloseWorkbenchIcon aria-hidden="true" />
+          </Button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3.5" data-testid="building-inspector-scroll">
-          <div className="flex flex-col gap-5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5" data-testid="building-inspector-scroll">
+          <div className="flex flex-col gap-4">
             <FormSection title="Physical">
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-3" data-testid="building-summary">
+              <dl className="grid grid-cols-2 gap-2" data-testid="building-summary">
                 {summaryFigures.map((figure) => (
-                  <div key={figure.label} className="flex flex-col gap-1">
-                    <Text as="dt" variant="eyebrow">
+                  <div
+                    key={figure.label}
+                    className="flex flex-col gap-0.5 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) px-3 py-2"
+                  >
+                    <Text as="dt" variant="caption" tone="muted">
                       {figure.label}
                     </Text>
-                    <Text as="dd" size="sm" mono weight="medium" className="whitespace-nowrap">
+                    <Text as="dd" size="sm" weight="semibold" className="whitespace-nowrap tabular-nums text-(--text-default)">
                       {figure.value}
                     </Text>
                   </div>
@@ -865,26 +905,41 @@ export function BuildingDetailDialog({
 
             <section aria-label="Energy assets" className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <Text as="h3" size="sm" weight="semibold">Energy assets</Text>
+                <div className="flex items-center gap-1.5">
+                  <Text as="h3" variant="eyebrow">
+                    Energy assets
+                  </Text>
+                  <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+                    {assets.length}
+                  </span>
+                </div>
                 {!initialLoading && addAssetMenu}
               </div>
               {initialLoading ? (
                 <Spinner size="xs" variant="ring" ariaLabel="Loading parameters..." />
               ) : assets.length ? (
-                <Accordion variant="plain" value={openAssetId} onValueChange={setOpenAssetId}>
+                <Accordion variant="separated" className="gap-2" value={openAssetId} onValueChange={setOpenAssetId}>
                   {assets.map(renderAssetItem)}
                 </Accordion>
               ) : (
-                <Text size="sm" tone="muted">No energy assets installed.</Text>
+                <div className="rounded-[8px] border border-dashed border-(--border-subtle) px-3 py-3 text-center">
+                  <Text size="xs" tone="muted">No energy assets installed.</Text>
+                </div>
               )}
             </section>
 
-            <Accordion variant="plain">
-              <AccordionItem value="building" className="border-y border-(--border-subtle)">
-                <AccordionTrigger className="rounded-md px-2 py-2.5 hover:bg-(--surface-subtle)">
-                  Building settings
+            <Accordion variant="separated">
+              <AccordionItem
+                value="building"
+                className="overflow-hidden rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-default)"
+              >
+                <AccordionTrigger className="px-3 py-2.5 text-xs font-medium hover:bg-(--surface-subtle)/60 data-[state=open]:border-b data-[state=open]:border-(--border-subtle) data-[state=open]:bg-(--surface-subtle)/70">
+                  <span className="flex items-center gap-2">
+                    <SettingsWorkbenchIcon className="size-3.5 text-(--text-muted)" aria-hidden="true" />
+                    <span>Building settings</span>
+                  </span>
                 </AccordionTrigger>
-                <AccordionContent className="flex flex-col gap-4 px-2 pt-2">
+                <AccordionContent className="flex flex-col gap-3.5 px-3 py-3">
                   <BuildingInfoForm buildingInfo={info} onChange={setInfo} showIdentity={false} />
                   {renderProfile('demand')}
                 </AccordionContent>
@@ -897,9 +952,18 @@ export function BuildingDetailDialog({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-(--border-subtle) px-3.5 py-2.5">
-          {statusLine}
-          <Button type="button" size="sm" className="shrink-0" disabled={!dirty || nameInvalid || saving} onClick={() => void handleSave()}>
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              aria-hidden="true"
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                saveError ? 'bg-(--danger-solid)' : dirty ? 'bg-(--warning-solid)' : 'bg-(--text-muted)/40',
+              )}
+            />
+            {statusLine}
+          </div>
+          <Button type="button" size="sm" className="h-7 shrink-0 rounded-[7px] px-3 text-xs" disabled={!dirty || nameInvalid || saving} onClick={() => void handleSave()}>
             {saving ? 'Saving…' : 'Save changes'}
           </Button>
         </div>
@@ -1018,7 +1082,7 @@ export function BuildingDetailDialog({
                     </div>
                   ) : assets.length === 0 ? (
                     <EmptyState
-                      icon={<Zap />}
+                      icon={<BoltWorkbenchIcon aria-hidden="true" />}
                       title="No energy assets yet"
                       description="Add PV, storage, heat or EV charging to model this building's flexibility."
                       action={addAssetMenu}

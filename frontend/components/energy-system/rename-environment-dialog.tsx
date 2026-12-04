@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Pencil } from 'lucide-react'
+import { Pencil } from '@/components/ui/solar-icons'
 import {
   Dialog,
   DialogBody,

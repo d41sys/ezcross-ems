@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { FileText, Upload, UploadCloud, X } from 'lucide-react'
+import { FileText, Upload, UploadCloud, X } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
 import { Button, type ButtonProps } from './button'

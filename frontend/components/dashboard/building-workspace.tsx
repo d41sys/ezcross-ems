@@ -3,7 +3,7 @@
 // digires-ds-escape: Experiment panel grid uses custom flex layout; table/form component extraction deferred.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Building2, ChevronDown, ChevronRight, Network, Pencil, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react'
+import { Building2, ChevronDown, ChevronRight, Network, Pencil, Play, Plus, Sparkles, Square, Trash2, X } from '@/components/ui/solar-icons'
 
 import { DashboardCreateScenarioModal, type SimulationDraft } from './dashboard-create-scenario-modal'
 import {

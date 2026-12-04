@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Play } from 'lucide-react'
+import { Play } from '@/components/ui/solar-icons'
 import {
   Alert,
   Button,

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type ChangeEvent, type FormEvent } from 'react'
-import { Mail, MailPlus, Trash2 } from 'lucide-react'
+import { Mail, MailPlus, Trash2 } from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

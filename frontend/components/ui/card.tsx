@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { ArrowUpRight, Check, ChevronRight, AlertTriangle, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, AlertTriangle, RefreshCw } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
 import { Skeleton } from './skeleton'

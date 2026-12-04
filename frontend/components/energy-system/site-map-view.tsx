@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import maplibregl, { type Map as BaseMap, type MapMouseEvent } from 'maplibre-gl'
 import { PolygonLayer } from '@deck.gl/layers'
 import { MapLibreOverlay } from '@deck.gl/maplibre'
-import { MapPin } from 'lucide-react'
+import { MapPin } from '@/components/ui/solar-icons'
 import {
   Button,
   DropdownMenuItem,

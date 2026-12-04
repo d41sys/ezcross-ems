@@ -2,7 +2,7 @@
 'use client'
 
 import { memo, useMemo, useState } from 'react'
-import { Activity, BarChart2, Building2 } from 'lucide-react'
+import { Activity, BarChart2, Building2 } from '@/components/ui/solar-icons'
 import {
   ChartCard,
   Badge,

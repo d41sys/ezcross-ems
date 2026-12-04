@@ -1,7 +1,7 @@
 'use client'
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Database } from 'lucide-react'
+import { ChevronDown, ChevronUp, Database } from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

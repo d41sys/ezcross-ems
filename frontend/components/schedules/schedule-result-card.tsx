@@ -11,7 +11,7 @@ import {
   Timer,
   Trash2,
   Trophy,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import type { Experiment } from '@/lib/api/experiments'
 import type { Schedule } from '@/lib/api/schedules'
 import {

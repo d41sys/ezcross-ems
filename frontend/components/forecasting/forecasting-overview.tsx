@@ -16,7 +16,7 @@ import {
   Trash2,
   Edit2,
   Eye,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

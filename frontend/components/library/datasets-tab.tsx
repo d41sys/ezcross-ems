@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { UploadCloud } from 'lucide-react'
+import { UploadCloud } from '@/components/ui/solar-icons'
 import {
   Alert,
   AlertDescription,

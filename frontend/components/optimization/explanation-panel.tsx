@@ -17,7 +17,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from '@/components/ui'
-import { MessageSquare, Lightbulb, BarChart3 } from 'lucide-react'
+import { MessageSquare, Lightbulb, BarChart3 } from '@/components/ui/solar-icons'
 import {
   getSimulationHourExplanation,
   type HourlyExplanationData,

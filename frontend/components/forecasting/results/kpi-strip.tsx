@@ -1,4 +1,4 @@
-import type { LucideIcon } from 'lucide-react'
+import type { LucideIcon } from '@/components/ui/solar-icons'
 import { CardStat, type CardStatTone } from '@/components/ui'
 import { cn } from '@/lib/utils'
 

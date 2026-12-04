@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { CalendarClock } from 'lucide-react'
+import { CalendarClock } from '@/components/ui/solar-icons'
 import { useSession } from 'next-auth/react'
 import {
   DataPagination,

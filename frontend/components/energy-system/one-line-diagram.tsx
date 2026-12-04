@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import { BatteryCharging, Flame, type LucideIcon } from 'lucide-react'
+import { BatteryCharging, Flame, type LucideIcon } from '@/components/ui/solar-icons'
 import { Badge, EmptyState, Legend, Text } from '@/components/ui'
 import { formatPower } from '@/lib/formatters'
 

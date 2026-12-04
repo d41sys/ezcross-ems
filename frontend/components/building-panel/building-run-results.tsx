@@ -1,18 +1,8 @@
 'use client'
 
-import { TriangleAlert } from 'lucide-react'
-import { Button, Text } from '@/components/ui'
+import { ArrowUpRightWorkbenchIcon, Badge, Button, Text } from '@/components/ui'
 import { formatDateTime } from '@/lib/formatters'
-import { cn } from '@/lib/utils'
 import type { EnvironmentRun } from '@/lib/api/environments'
-
-const RUN_STATUS_LABEL: Record<EnvironmentRun['status'], string> = {
-  QUEUED: 'Queued',
-  PENDING: 'Pending',
-  RUNNING: 'Running',
-  COMPLETED: 'Completed',
-  FAILED: 'Failed',
-}
 
 /** Runs listed before the rest collapse into a count. */
 const VISIBLE_RUNS = 5
@@ -28,56 +18,51 @@ export interface BuildingRunResultsProps {
 export function BuildingRunResults({ runs, onOpenRun }: BuildingRunResultsProps) {
   if (runs.length === 0) {
     return (
-      <Text size="sm" tone="muted">
-        No runs include this building yet.
-      </Text>
+      <div className="rounded-[8px] border border-dashed border-(--border-subtle) px-3 py-3 text-center">
+        <Text size="xs" tone="muted">
+          No runs include this building yet.
+        </Text>
+      </div>
     )
   }
   return (
-    <div className="flex flex-col gap-2.5">
-      <ul aria-label="Runs of this building" className="flex flex-col gap-2.5">
-        {runs.slice(0, VISIBLE_RUNS).map((run) => {
-          const failed = run.status === 'FAILED'
-          return (
-            <li key={run.id} className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Text size="sm" weight="medium" truncate>
-                    {run.algorithm}
-                  </Text>
-                  <span
-                    className={cn(
-                      'flex shrink-0 items-center gap-1 text-xs text-(--text-muted)',
-                      failed && 'font-medium text-(--danger-foreground)'
-                    )}
-                  >
-                    {failed ? <TriangleAlert className="size-3" aria-hidden="true" /> : null}
-                    {RUN_STATUS_LABEL[run.status]}
-                  </span>
-                </div>
-                <Text size="xs" tone="muted" className="tabular-nums" truncate>
-                  R-{run.id} · {formatDateTime(run.created_at)}
+    <div className="flex flex-col gap-2">
+      <ul aria-label="Runs of this building" className="flex flex-col gap-1.5">
+        {runs.slice(0, VISIBLE_RUNS).map((run) => (
+          <li
+            key={run.id}
+            className="flex items-center justify-between gap-2.5 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/50 px-3 py-2 transition-colors duration-150 hover:border-(--border-default)"
+          >
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <Text size="xs" weight="semibold" truncate>
+                  {run.algorithm}
                 </Text>
+                <Badge status={run.status.toLowerCase()} size="xs" className="shrink-0" />
               </div>
-              {onOpenRun ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  aria-label={`Open results of run R-${run.id}`}
-                  disabled={run.status !== 'COMPLETED'}
-                  onClick={() => onOpenRun(run)}
-                >
-                  Results
-                </Button>
-              ) : null}
-            </li>
-          )
-        })}
+              <Text size="xs" tone="muted" className="text-[11px] tabular-nums" truncate>
+                R-{run.id} · {formatDateTime(run.created_at)}
+              </Text>
+            </div>
+            {onOpenRun ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 gap-1 rounded-[6px] border-(--border-default) bg-(--surface-bg) px-2 text-xs text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3"
+                aria-label={`Open results of run R-${run.id}`}
+                disabled={run.status !== 'COMPLETED'}
+                onClick={() => onOpenRun(run)}
+              >
+                <span>Results</span>
+                <ArrowUpRightWorkbenchIcon aria-hidden="true" />
+              </Button>
+            ) : null}
+          </li>
+        ))}
       </ul>
       {runs.length > VISIBLE_RUNS ? (
-        <Text size="xs" tone="muted">
+        <Text size="xs" tone="muted" className="px-0.5">
           + {runs.length - VISIBLE_RUNS} older {runs.length - VISIBLE_RUNS === 1 ? 'run' : 'runs'}
         </Text>
       ) : null}

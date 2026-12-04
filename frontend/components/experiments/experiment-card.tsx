@@ -2,7 +2,7 @@
 
 import { memo, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Clock3, Copy, Cpu, Eye, FlaskConical, Pencil, Trash2 } from 'lucide-react'
+import { Clock3, Copy, Cpu, Eye, FlaskConical, Pencil, Trash2 } from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

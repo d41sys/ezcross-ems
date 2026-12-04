@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
-import { BarChart3 } from 'lucide-react'
+import { BarChart3 } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
 
 import { ChartCard } from '@/components/charts/chart-card'

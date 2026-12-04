@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useId, useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight } from '@/components/ui/solar-icons'
 import { expect, userEvent, waitFor, within } from 'storybook/test'
 import { cn } from '@/lib/utils'
 import { Button } from './button'

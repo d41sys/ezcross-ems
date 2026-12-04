@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, type ReactNode } from 'react'
-import { Settings2 } from 'lucide-react'
+import { Settings2 } from '@/components/ui/solar-icons'
 import { Badge, Card, CardContent, CardHeader, CardTitle, Text } from '@/components/ui'
 import type { Experiment, ExperimentResults } from '@/lib/api/experiments'
 import { formatDateTime, formatDuration } from '@/lib/formatters'

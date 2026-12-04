@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import Link from 'next/link'
-import { Cpu } from 'lucide-react'
+import { Cpu } from '@/components/ui/solar-icons'
 import { Alert, AlertDescription, Badge, Button, EmptyState, PageHeader, Skeleton, Text } from '@/components/ui'
 import { getAlgorithms, getEngines, type Algorithm, type Engine, type ServiceType } from '@/lib/api/experiments'
 

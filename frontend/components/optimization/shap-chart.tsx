@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import type { EChartsOption } from 'echarts'
-import { Info } from 'lucide-react'
+import { Info } from '@/components/ui/solar-icons'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import { Button, ChartCard, Text, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui'

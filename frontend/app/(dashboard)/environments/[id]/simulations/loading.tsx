@@ -1,4 +1,4 @@
-import { PlayCircle } from 'lucide-react'
+import { PlayCircle } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
 import { PageHeader, Skeleton, SkeletonTable } from '@/components/ui'
 

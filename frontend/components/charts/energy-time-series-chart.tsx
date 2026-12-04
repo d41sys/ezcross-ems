@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { EChartsOption, ECharts, SeriesOption } from 'echarts'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from '@/components/ui/solar-icons'
 
 import { Button, DatePicker, Popover, PopoverContent, PopoverTrigger, ToggleGroup } from '@/components/ui'
 import { AnimatedNumber } from '@/components/motion'

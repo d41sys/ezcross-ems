@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { Check, GitCompareArrows } from 'lucide-react'
+import { Check, GitCompareArrows } from '@/components/ui/solar-icons'
 
 import {
   Badge,

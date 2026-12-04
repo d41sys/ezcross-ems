@@ -635,8 +635,16 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
               {view === 'diagram' && (
                 <FloatingCanvasToolbar
-                  // Beside the zoom controls: the pane is narrower with the agent pane open, and the centre is taken by the site summary.
-                  className={cn('absolute right-14 z-40 max-sm:hidden', !showSimulationPanel && 'bottom-2.5')}
+                  // Beside the zoom controls, sliding clear of any open right-hand inspector panel.
+                  className={cn(
+                    'absolute z-40 transition-[right] duration-150 max-sm:hidden',
+                    !showSimulationPanel && 'bottom-2.5',
+                    inspectedBuilding && !showSimulationPanel
+                      ? 'right-[420px]'
+                      : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
+                        ? 'right-[340px]'
+                        : 'right-14',
+                  )}
                   style={floatingToolbarStyle}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
@@ -710,7 +718,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
               )}
 
               {inspectedBuilding && !showSimulationPanel && (
-                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-20 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
+                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-30 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
                   <BuildingDetailDialog
                     key={inspectedBuilding.id}
                     embedded

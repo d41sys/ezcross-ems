@@ -3,7 +3,7 @@
 import type { BuildingInfoState } from '@/types/environment-metadata'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Building2, Star, Plus } from 'lucide-react'
+import { Building2, Star, Plus } from '@/components/ui/solar-icons'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui'
 import {
   Badge,

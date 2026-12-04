@@ -1,6 +1,6 @@
 'use client'
 
-import { BatteryCharging, Flame, Heater, SolarPanel, Zap } from 'lucide-react'
+import { BatteryCharging, Flame, Heater, SolarPanel, Zap } from '@/components/ui/solar-icons'
 import { Badge, Input, FieldLabel, Switch, Text } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import type { EnergyNodeKind } from './types'

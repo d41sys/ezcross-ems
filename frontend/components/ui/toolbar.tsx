@@ -9,7 +9,7 @@
  */
 
 import * as React from 'react'
-import { ListFilter, Search } from 'lucide-react'
+import { ListFilter, Search } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Badge } from './badge'
 import { Button } from './button'

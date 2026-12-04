@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { AlertTriangle, Check, X } from 'lucide-react'
+import { AlertTriangle, Check, X } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Spinner } from './spinner'
 import { Text } from './text'

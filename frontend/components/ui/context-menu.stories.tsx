@@ -13,7 +13,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from './context-menu'
-import { Play, Pause, Trash2, Sliders } from 'lucide-react'
+import { Play, Pause, Trash2, Sliders } from '@/components/ui/solar-icons'
 import { Text } from './text'
 
 const meta: Meta<typeof ContextMenu> = {

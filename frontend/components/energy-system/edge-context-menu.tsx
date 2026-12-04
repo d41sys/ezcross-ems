@@ -1,7 +1,14 @@
 'use client'
 
-import { MapPin, Trash2, Cable } from 'lucide-react'
-import { DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, Text } from '@/components/ui'
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  MapViewIcon,
+  PlugWorkbenchIcon,
+  Text,
+  TrashWorkbenchIcon,
+} from '@/components/ui'
 import { formatDistance } from '@/lib/spatial-utils'
 import { FloatingMenu } from './floating-menu'
 
@@ -31,7 +38,7 @@ export function EdgeContextMenu({
 }: EdgeContextMenuProps) {
   const distanceMeta =
     distance != null ? (
-      <Text as="span" size="sm" mono tone="soft" className="normal-case">{formatDistance(distance)}</Text>
+      <Text as="span" size="xs" mono tone="soft" className="normal-case">{formatDistance(distance)}</Text>
     ) : undefined
 
   const handleCycleCableType = () => {
@@ -52,27 +59,27 @@ export function EdgeContextMenu({
     >
       {onAddWaypoint && (
         <DropdownMenuItem onSelect={onAddWaypoint}>
-          <MapPin size={13} className="opacity-60" />
-          <Text as="span" size="sm">Add waypoint</Text>
+          <MapViewIcon aria-hidden="true" />
+          Add waypoint
         </DropdownMenuItem>
       )}
       {onSetCableType && (
         <DropdownMenuItem onSelect={handleCycleCableType} className="justify-between">
-          <div className="flex items-center gap-2">
-            <Cable size={13} className="opacity-60" />
-            <Text as="span" size="sm">Cable type</Text>
-          </div>
-          {cableType && <Text as="span" size="sm" tone="muted" className="capitalize">{cableType}</Text>}
+          <span className="flex items-center gap-2">
+            <PlugWorkbenchIcon aria-hidden="true" />
+            Cable type
+          </span>
+          {cableType && <Text as="span" size="xs" tone="muted" className="capitalize">{cableType}</Text>}
         </DropdownMenuItem>
       )}
 
       <DropdownMenuSeparator />
 
       <DropdownMenuItem danger onSelect={onDelete} className="justify-between">
-        <div className="flex items-center gap-2">
-          <Trash2 size={13} />
-          <Text as="span" size="sm">Delete connection</Text>
-        </div>
+        <span className="flex items-center gap-2">
+          <TrashWorkbenchIcon aria-hidden="true" />
+          Delete connection
+        </span>
         <DropdownMenuShortcut>Del</DropdownMenuShortcut>
       </DropdownMenuItem>
     </FloatingMenu>

@@ -25,7 +25,7 @@ import {
   FileSpreadsheet,
   Settings,
   Search,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import { Text } from './text'
 
 const meta: Meta<typeof Command> = {

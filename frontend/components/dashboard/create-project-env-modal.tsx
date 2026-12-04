@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { Plus } from 'lucide-react'
+import { Plus } from '@/components/ui/solar-icons'
 import { apiFetch, ApiError, type Environment } from '@/lib/api'
 import {
   Alert,

@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { PlayCircle, Plus } from 'lucide-react'
+import { PlayCircle, Plus } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
 import { Badge, Button, PageHeader, Text } from '@/components/ui'
 import { SimulationsTable, type SimulationRecord } from './simulations-table'

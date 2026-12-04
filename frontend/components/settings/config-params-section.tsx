@@ -8,7 +8,7 @@ import {
   Settings,
   SlidersHorizontal,
   X,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

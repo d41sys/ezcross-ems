@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import { CalendarDays } from 'lucide-react'
+import { CalendarDays } from '@/components/ui/solar-icons'
 import {
   Button,
   Checkbox,

@@ -1,7 +1,7 @@
 'use client'
 
 import { startTransition, useEffect, useState } from 'react'
-import { Lightbulb } from 'lucide-react'
+import { Lightbulb } from '@/components/ui/solar-icons'
 import { Card, CardContent, CardHeader, CardTitle, Text } from '@/components/ui'
 import { ShapChart } from './shap-chart'
 import { InlineXAIDisclaimer } from './xai-disclaimer'

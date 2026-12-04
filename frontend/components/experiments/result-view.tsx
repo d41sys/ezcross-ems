@@ -1,6 +1,6 @@
 'use client'
 
-import { FileBarChart } from 'lucide-react'
+import { FileBarChart } from '@/components/ui/solar-icons'
 import type { Experiment } from '@/lib/api/experiments'
 import { Card, CardContent, CardStat, CodeBlock, EmptyState, Text } from '@/components/ui'
 

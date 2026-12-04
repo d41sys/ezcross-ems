@@ -1,4 +1,4 @@
-import { Building2, CalendarClock, Cpu, Database, TrendingUp, Zap, type LucideIcon } from 'lucide-react'
+import { Building2, CalendarClock, Cpu, Database, TrendingUp, Zap, type LucideIcon } from '@/components/ui/solar-icons'
 
 import { Badge, Link, Text, Timeline, type TimelineItem, type TimelineItemState } from '@/components/ui'
 import { RESOURCE_HREF } from '@/components/layout/resource-tabs'

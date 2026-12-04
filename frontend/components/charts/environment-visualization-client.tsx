@@ -9,7 +9,7 @@ import {
   type EnergyTimeSeriesReferenceLine,
   type EnergyTimeSeriesSeries,
 } from '@/components/charts/energy-time-series-chart'
-import { BarChart3, ChevronDown, Download, Gauge, Play } from "lucide-react";
+import { BarChart3, ChevronDown, Download, Gauge, Play } from '@/components/ui/solar-icons';
 
 import {
   ApiError,

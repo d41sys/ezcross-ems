@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, Copy, ScrollText } from 'lucide-react'
+import { Check, Copy, ScrollText } from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

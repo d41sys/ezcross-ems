@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { History } from 'lucide-react'
+import { History } from '@/components/ui/solar-icons'
 
 import { ACTIVITY_CATEGORIES, ActivityTimeline } from '@/components/dashboard/activity-feed'
 import { ACTIVITY_DESCRIPTION, ActivityRowsSkeleton } from '@/components/dashboard/dashboard-skeleton'

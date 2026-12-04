@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { useState } from 'react'
-import { Battery, LayoutGrid, List, Network, Sun } from 'lucide-react'
+import { Battery, LayoutGrid, List, Network, Sun } from '@/components/ui/solar-icons'
 import { ToggleGroup, ToggleGroupItem } from './toggle-group'
 import { Text } from './text'
 

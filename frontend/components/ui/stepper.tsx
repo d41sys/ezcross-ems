@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Check } from 'lucide-react'
+import { Check } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
 import { Text } from './text'

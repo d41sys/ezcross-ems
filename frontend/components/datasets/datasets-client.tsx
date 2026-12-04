@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { Database, FileSpreadsheet, Layers, UploadCloud } from 'lucide-react'
+import { Database, FileSpreadsheet, Layers, UploadCloud } from '@/components/ui/solar-icons'
 import {
   Alert,
   Button,

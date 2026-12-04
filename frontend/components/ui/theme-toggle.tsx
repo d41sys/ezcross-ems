@@ -1,6 +1,6 @@
 'use client'
 
-import { Moon, Sun } from 'lucide-react'
+import { Moon, Sun } from '@/components/ui/solar-icons'
 import { useDesignSystem } from '@/components/providers/design-system-provider'
 import { ToggleGroup, ToggleGroupItem } from './toggle-group'
 

@@ -18,7 +18,7 @@ import {
   SelectValue,
   Text,
 } from '@/components/ui'
-import { Lightbulb, ChevronDown, ChevronUp, Zap } from 'lucide-react'
+import { Lightbulb, ChevronDown, ChevronUp, Zap } from '@/components/ui/solar-icons'
 import {
   getAlgorithmRecommendation,
   type AlgorithmRecommendation,

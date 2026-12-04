@@ -1,6 +1,6 @@
 'use client'
 
-import { Gauge } from 'lucide-react'
+import { Gauge } from '@/components/ui/solar-icons'
 import { Card, Text } from '@/components/ui'
 import type { KpiOption } from '@/lib/api/experiments'
 

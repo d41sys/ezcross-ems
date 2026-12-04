@@ -20,7 +20,7 @@ import {
   Moon,
   Sun,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandFooter } from '@/components/ui'
 import { useTheme } from 'next-themes'
 import { RESOURCE_HREF, resourceEntry } from '@/components/layout/resource-tabs'

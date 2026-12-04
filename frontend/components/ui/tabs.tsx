@@ -3,7 +3,7 @@
 import * as React from 'react'
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { motion, useReducedMotion } from 'framer-motion'
-import type { LucideIcon } from 'lucide-react'
+import type { LucideIcon } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
 import { SlidingHighlight } from './internal/sliding-highlight'

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import type { Decorator, Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { SlidersHorizontal } from 'lucide-react'
+import { SlidersHorizontal } from '@/components/ui/solar-icons'
 import { Button, CodeBlock, Text } from '@/components/ui'
 import type { AgentFrame } from '@/lib/agent/frames'
 import { agentMessageToWire } from '@/lib/agent/rest-source'

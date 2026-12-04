@@ -5,7 +5,7 @@
  * Everything else renders DS components from `@/components/ui` directly.
  */
 
-import { HelpCircle } from 'lucide-react'
+import { HelpCircle } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
 import { Button, Text, ToggleGroup, ToggleGroupItem, Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui'

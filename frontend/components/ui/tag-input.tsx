@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from 'react'
-import { Plus } from 'lucide-react'
+import { Plus } from '@/components/ui/solar-icons'
 import { Badge } from './badge'
 import { Button } from './button'
 import { FieldDescription, FieldError, FieldLabel } from './input'

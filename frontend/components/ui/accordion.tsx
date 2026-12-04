@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import * as AccordionPrimitive from '@radix-ui/react-accordion'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDownIcon } from './workbench-icons'
 import { cn } from '@/lib/utils'
 
 export type AccordionVariant = 'bordered' | 'separated' | 'plain'
@@ -114,7 +114,7 @@ export const AccordionTrigger = React.forwardRef<
         {...props}
       >
         {children}
-        <ChevronDown className="h-4 w-4 shrink-0 text-(--text-muted) transition-transform duration-200" />
+        <ChevronDownIcon className="size-3.5 shrink-0 text-(--text-muted) transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]" aria-hidden="true" />
       </AccordionPrimitive.Trigger>
     </AccordionPrimitive.Header>
   )

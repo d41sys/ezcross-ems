@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Pipette } from 'lucide-react'
+import { Pipette } from '@/components/ui/solar-icons'
 import * as PopoverPrimitive from '@radix-ui/react-popover'
 
 import { cn } from '@/lib/utils'

@@ -1,6 +1,6 @@
 'use client'
 
-import { LineChart, SlidersHorizontal } from 'lucide-react'
+import { LineChart, SlidersHorizontal } from '@/components/ui/solar-icons'
 import { Card, Text } from '@/components/ui'
 import type { ServiceType } from '@/lib/api/experiments'
 

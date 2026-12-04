@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { Download, GitCompare } from 'lucide-react'
+import { Download, GitCompare } from '@/components/ui/solar-icons'
 import {
   Button, Card, CardContent, CardDescription, CardHeader, CardTitle, EmptyState, Text,
   Alert, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Badge,

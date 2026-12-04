@@ -6,7 +6,7 @@ import { EChartsBase } from '@/components/charts/echarts-base'
 import { ChartCard } from '@/components/charts/chart-card'
 import { Badge, Button } from '@/components/ui'
 import { useChartTheme } from '@/hooks/use-chart-theme'
-import { Eye, EyeOff, ImageDown } from 'lucide-react'
+import { Eye, EyeOff, ImageDown } from '@/components/ui/solar-icons'
 
 export interface AlgorithmData {
   name: string

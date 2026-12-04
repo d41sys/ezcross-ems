@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown } from '@/components/ui/solar-icons'
 import { Button, Collapse, Text, SlidingHighlight } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import type { ExplanationArtifact, ExplanationBlock, ExplanationSelection } from '@/types/explanation-artifact'

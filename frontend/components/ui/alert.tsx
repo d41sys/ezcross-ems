@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
-import { AlertCircle, AlertTriangle, CheckCircle, Info, X } from 'lucide-react'
+import { AlertCircle, AlertTriangle, CheckCircle, Info, X } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
 import { Text } from './text'

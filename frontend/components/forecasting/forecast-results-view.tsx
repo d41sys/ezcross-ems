@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import { BarChart3 } from 'lucide-react'
+import { BarChart3 } from '@/components/ui/solar-icons'
 import {
   Alert,
   Card,

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type ChangeEvent } from 'react'
-import { FileText, X } from 'lucide-react'
+import { FileText, X } from '@/components/ui/solar-icons'
 import {
   Alert,
   Button,

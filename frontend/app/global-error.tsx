@@ -1,6 +1,6 @@
 'use client'
 
-import { TriangleAlert } from 'lucide-react'
+import { TriangleAlert } from '@/components/ui/solar-icons'
 
 // digires-ds-escape: Global error must stay provider-free and cannot depend on UI primitives.
 interface GlobalErrorProps {

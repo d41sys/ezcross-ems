@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { FlaskConical, Database, BookOpen, type LucideIcon } from 'lucide-react'
+import { FlaskConical, Database, BookOpen, type LucideIcon } from '@/components/ui/solar-icons'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { DatasetsTab } from '@/components/library/datasets-tab'
 import { ReferencesTab } from '@/components/library/references-tab'

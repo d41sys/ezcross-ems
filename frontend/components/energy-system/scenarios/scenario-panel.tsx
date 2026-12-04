@@ -1,6 +1,6 @@
 'use client'
 
-import { Play, Trash2, BarChart2, RefreshCw } from 'lucide-react'
+import { Play, Trash2, BarChart2, RefreshCw } from '@/components/ui/solar-icons'
 import type { EChartsOption } from 'echarts'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { EnergyTimeSeriesChart } from '@/components/charts/energy-time-series-chart'

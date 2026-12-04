@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Database, Download, Maximize2 } from 'lucide-react'
+import { Database, Download, Maximize2 } from '@/components/ui/solar-icons'
 import {
   Button,
   Card,

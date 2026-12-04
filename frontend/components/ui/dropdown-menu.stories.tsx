@@ -21,7 +21,7 @@ import {
   Zap,
   Sparkles,
   ChevronDown,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 
 const meta: Meta<typeof DropdownMenu> = {
   title: 'Primitives/Overlays/DropdownMenu',

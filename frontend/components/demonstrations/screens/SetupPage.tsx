@@ -27,7 +27,7 @@ import {
   Plug,
   Sun,
   Zap,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 
 import {
   Alert,

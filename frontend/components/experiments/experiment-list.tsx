@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { FlaskConical, List, LayoutGrid } from 'lucide-react'
+import { FlaskConical, List, LayoutGrid } from '@/components/ui/solar-icons'
 import { ExperimentCard } from './experiment-card'
 import {
   DataPagination,

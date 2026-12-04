@@ -1,6 +1,6 @@
 'use client'
 
-import { GitBranch } from 'lucide-react'
+import { GitBranch } from '@/components/ui/solar-icons'
 import {
   Badge,
   Card,

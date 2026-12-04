@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { BookTemplate } from 'lucide-react'
+import { BookTemplate } from '@/components/ui/solar-icons'
 import {
   Dialog,
   DialogBody,

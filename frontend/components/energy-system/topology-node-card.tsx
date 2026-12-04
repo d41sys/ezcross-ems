@@ -1,7 +1,7 @@
 'use client'
 
 import type { ComponentType } from 'react'
-import { Building2, CircuitBoard, Network, Zap } from 'lucide-react'
+import { Building2, CircuitBoard, Network, Zap } from '@/components/ui/solar-icons'
 import { Text } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import type { TopologyNodeType } from '@/lib/network-topology'

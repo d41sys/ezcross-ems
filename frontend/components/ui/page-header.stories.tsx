@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { Plus, Download, Database, BarChart2, Shield } from 'lucide-react'
+import { Plus, Download, Database, BarChart2, Shield } from '@/components/ui/solar-icons'
 import { Badge } from './badge'
 import { Button } from './button'
 import { PageHeader } from './page-header'

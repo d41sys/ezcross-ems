@@ -15,7 +15,7 @@ import {
   User,
   Users,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 
 import {
   Alert,

@@ -7,7 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-} from "lucide-react"
+} from '@/components/ui/solar-icons'
 import { DayPicker, getDefaultClassNames } from "react-day-picker"
 import type { DayButton, DateRange } from "react-day-picker"
 import * as PopoverPrimitive from "@radix-ui/react-popover"

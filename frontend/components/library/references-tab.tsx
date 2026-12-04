@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,
