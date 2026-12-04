@@ -3,9 +3,11 @@
 import type { Icon as SolarIcon } from '@solar-icons/react/lib/types'
 import { AddIcon } from '@solar-icons/react/linear/add'
 import { AddSquareIcon } from '@solar-icons/react/linear/add-square'
+import { AlignHorizontalSpacingIcon } from '@solar-icons/react/linear/align-horizontal-spacing'
 import { AltArrowDownIcon } from '@solar-icons/react/linear/alt-arrow-down'
 import { AltArrowLeftIcon } from '@solar-icons/react/linear/alt-arrow-left'
 import { AltArrowRightIcon } from '@solar-icons/react/linear/alt-arrow-right'
+import { AltArrowUpIcon } from '@solar-icons/react/linear/alt-arrow-up'
 import { ArchiveDownMinimalisticIcon } from '@solar-icons/react/linear/archive-down-minimalistic'
 import { ArchiveUpMinimalisticIcon } from '@solar-icons/react/linear/archive-up-minimalistic'
 import { ArrowLeftIcon } from '@solar-icons/react/linear/arrow-left'
@@ -14,16 +16,25 @@ import { ArrowRightUpIcon } from '@solar-icons/react/linear/arrow-right-up'
 import { ArrowUpIcon } from '@solar-icons/react/linear/arrow-up'
 import { BatteryChargeIcon } from '@solar-icons/react/linear/battery-charge'
 import { BellIcon } from '@solar-icons/react/linear/bell'
+import { BillListIcon } from '@solar-icons/react/linear/bill-list'
+import { BoltIcon } from '@solar-icons/react/linear/bolt'
 import { Book2Icon } from '@solar-icons/react/linear/book-2'
+import { BookmarkSquareMinimalisticIcon } from '@solar-icons/react/linear/bookmark-square-minimalistic'
 import { BoxIcon } from '@solar-icons/react/linear/box'
+import { BranchingPathsUpIcon } from '@solar-icons/react/linear/branching-paths-up'
 import { Buildings2Icon } from '@solar-icons/react/linear/buildings-2'
 import { CalendarMarkIcon } from '@solar-icons/react/linear/calendar-mark'
+import { CarIcon } from '@solar-icons/react/linear/car'
 import { Chart2Icon } from '@solar-icons/react/linear/chart-2'
 import { ChatRoundDotsIcon } from '@solar-icons/react/linear/chat-round-dots'
 import { CheckIcon } from '@solar-icons/react/linear/check'
 import { CloseIcon } from '@solar-icons/react/linear/close'
+import { CpuBoltIcon } from '@solar-icons/react/linear/cpu-bolt'
+import { DangerTriangleIcon } from '@solar-icons/react/linear/danger-triangle'
 import { DatabaseIcon } from '@solar-icons/react/linear/database'
 import { DocumentTextIcon } from '@solar-icons/react/linear/document-text'
+import { DownloadMinimalisticIcon } from '@solar-icons/react/linear/download-minimalistic'
+import { FlameIcon } from '@solar-icons/react/linear/flame'
 import { FolderWithFilesIcon } from '@solar-icons/react/linear/folder-with-files'
 import { GraphNewUpIcon } from '@solar-icons/react/linear/graph-new-up'
 import { GraphUpIcon } from '@solar-icons/react/linear/graph-up'
@@ -32,24 +43,43 @@ import { Home2Icon } from '@solar-icons/react/linear/home-2'
 import { LayersIcon } from '@solar-icons/react/linear/layers'
 import { LightbulbBoltIcon } from '@solar-icons/react/linear/lightbulb-bolt'
 import { Logout2Icon } from '@solar-icons/react/linear/logout-2'
+import { MapIcon } from '@solar-icons/react/linear/map'
+import { MaximizeIcon } from '@solar-icons/react/linear/maximize'
 import { MaximizeSquareMinimalisticIcon } from '@solar-icons/react/linear/maximize-square-minimalistic'
 import { MenuDotsIcon } from '@solar-icons/react/linear/menu-dots'
 import { Microphone2Icon } from '@solar-icons/react/linear/microphone-2'
 import { Microphone2OffIcon } from '@solar-icons/react/linear/microphone-2-off'
 import { MinimalisticMagnifierIcon } from '@solar-icons/react/linear/minimalistic-magnifier'
+import { MinusIcon } from '@solar-icons/react/linear/minus'
 import { MonitorIcon } from '@solar-icons/react/linear/monitor'
 import { MoonIcon } from '@solar-icons/react/linear/moon'
 import { PaperclipIcon } from '@solar-icons/react/linear/paperclip'
+import { Pen2Icon } from '@solar-icons/react/linear/pen-2'
 import { PenNewSquareIcon } from '@solar-icons/react/linear/pen-new-square'
+import { PlugCircleIcon } from '@solar-icons/react/linear/plug-circle'
+import { PowerIcon } from '@solar-icons/react/linear/power'
+import { Pulse2Icon } from '@solar-icons/react/linear/pulse-2'
+import { QuestionCircleIcon } from '@solar-icons/react/linear/question-circle'
+import { RulerCrossPenIcon } from '@solar-icons/react/linear/ruler-cross-pen'
+import { SendSquareIcon } from '@solar-icons/react/linear/send-square'
 import { SettingsIcon } from '@solar-icons/react/linear/settings'
+import { SidebarCloseIcon } from '@solar-icons/react/linear/sidebar-close'
 import { SidebarMinimalisticIcon } from '@solar-icons/react/linear/sidebar-minimalistic'
+import { SidebarOpenIcon } from '@solar-icons/react/linear/sidebar-open'
 import { SpeedometerMiddleIcon } from '@solar-icons/react/linear/speedometer-middle'
 import { StarsMinimalisticIcon } from '@solar-icons/react/linear/stars-minimalistic'
+import { StopIcon } from '@solar-icons/react/linear/stop'
 import { Sun2Icon } from '@solar-icons/react/linear/sun-2'
+import { TextFieldIcon } from '@solar-icons/react/linear/text-field'
+import { ThermometerIcon } from '@solar-icons/react/linear/thermometer'
 import { TransferHorizontalIcon } from '@solar-icons/react/linear/transfer-horizontal'
 import { TrashBinMinimalisticIcon } from '@solar-icons/react/linear/trash-bin-minimalistic'
 import { Tuning2Icon } from '@solar-icons/react/linear/tuning-2'
+import { UndoLeftRoundIcon } from '@solar-icons/react/linear/undo-left-round'
+import { UndoRightRoundIcon } from '@solar-icons/react/linear/undo-right-round'
+import { UploadMinimalisticIcon } from '@solar-icons/react/linear/upload-minimalistic'
 import { UsersGroupRoundedIcon } from '@solar-icons/react/linear/users-group-rounded'
+import { Widget2Icon } from '@solar-icons/react/linear/widget-2'
 import { Widget4Icon } from '@solar-icons/react/linear/widget-4'
 
 import { cn } from '@/lib/utils'
@@ -109,17 +139,50 @@ export const ThreadMessageIcon = ChatRoundDotsIcon
 export const ChevronLeftIcon = AltArrowLeftIcon
 export const ChevronRightIcon = AltArrowRightIcon
 export const ChevronDownIcon = AltArrowDownIcon
+export const ChevronUpIcon = AltArrowUpIcon
 export const ArrowLeftWorkbenchIcon = ArrowLeftIcon
 export const ArrowRightWorkbenchIcon = ArrowRightIcon
 export const ArrowUpWorkbenchIcon = ArrowUpIcon
 export const ArrowUpRightWorkbenchIcon = ArrowRightUpIcon
 export const PlusWorkbenchIcon = AddIcon
+export const MinusWorkbenchIcon = MinusIcon
 export const CloseWorkbenchIcon = CloseIcon
 export const CheckWorkbenchIcon = CheckIcon
 export const MoreDotsIcon = MenuDotsIcon
 export const ArchiveWorkbenchIcon = ArchiveDownMinimalisticIcon
 export const UnarchiveWorkbenchIcon = ArchiveUpMinimalisticIcon
 export const TrashWorkbenchIcon = TrashBinMinimalisticIcon
+
+// ── Environment Navigation, Canvas & Energy Asset Marks (Solar Linear) ───────
+export const SidebarCloseWorkbenchIcon = SidebarCloseIcon
+export const SidebarOpenWorkbenchIcon = SidebarOpenIcon
+export const MonitoringWorkbenchIcon = Pulse2Icon
+export const LogsWorkbenchIcon = BillListIcon
+export const HelpWorkbenchIcon = QuestionCircleIcon
+export const DiagramViewIcon = RulerCrossPenIcon
+export const MapViewIcon = MapIcon
+export const NetworkViewIcon = BranchingPathsUpIcon
+export const ComponentsPaletteIcon = Widget2Icon
+export const TemplatesWorkbenchIcon = BookmarkSquareMinimalisticIcon
+export const EditWorkbenchIcon = Pen2Icon
+export const UploadWorkbenchIcon = UploadMinimalisticIcon
+export const DownloadWorkbenchIcon = DownloadMinimalisticIcon
+export const PublishWorkbenchIcon = SendSquareIcon
+export const UndoWorkbenchIcon = UndoLeftRoundIcon
+export const RedoWorkbenchIcon = UndoRightRoundIcon
+export const GridLayoutIcon = Widget2Icon
+export const DistributeIcon = AlignHorizontalSpacingIcon
+export const FitCanvasIcon = MaximizeIcon
+export const BoltWorkbenchIcon = BoltIcon
+export const TransformerWorkbenchIcon = CpuBoltIcon
+export const HeatPumpWorkbenchIcon = ThermometerIcon
+export const FlameWorkbenchIcon = FlameIcon
+export const EvChargerWorkbenchIcon = CarIcon
+export const PlugWorkbenchIcon = PlugCircleIcon
+export const WarningWorkbenchIcon = DangerTriangleIcon
+export const PowerWorkbenchIcon = PowerIcon
+export const TextNoteWorkbenchIcon = TextFieldIcon
+export const ZoneSquareWorkbenchIcon = StopIcon
 
 // ── Bundled Monochrome LLM Provider Marks ─────────────────────────────────────
 

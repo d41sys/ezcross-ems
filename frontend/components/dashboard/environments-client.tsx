@@ -2,18 +2,22 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { useSession } from 'next-auth/react'
-import { Building2, Network, Plus, UsersRound, type LucideIcon } from 'lucide-react'
 
 import { CreateProjectEnvModal } from '@/components/dashboard/create-project-env-modal'
 import { DashboardPageShell } from '@/components/layout'
 import {
   Alert,
+  ArrowUpRightWorkbenchIcon,
   Badge,
+  BuildingEnvIcon,
   Button,
   Card,
+  CommunityEnvIcon,
   EmptyState,
   Link,
+  MicrogridEnvIcon,
   PageHeader,
+  PlusWorkbenchIcon,
   Skeleton,
   Text,
   ToggleGroup,
@@ -21,6 +25,7 @@ import {
   Toolbar,
   ToolbarActions,
   ToolbarSearch,
+  type WorkbenchIcon,
 } from '@/components/ui'
 import { formatDate } from '@/lib/formatters'
 import { getEnvironments, type Environment } from '@/lib/api'
@@ -30,11 +35,11 @@ const CARDS = 'grid gap-4 sm:grid-cols-2 xl:grid-cols-3'
 
 type KindFilter = 'ALL' | 'LEC' | 'BUILDING'
 
-// The icons Home's configuration uses for the same types.
-const TYPES: Record<Environment['environment_type'], { label: string; icon: LucideIcon; tone: 'electric_demand' | 'market_price' | 'heat_demand' }> = {
-  BUILDING: { label: 'Building', icon: Building2, tone: 'electric_demand' },
-  LEC: { label: 'Energy community', icon: UsersRound, tone: 'market_price' },
-  GRID_NETWORK: { label: 'Grid network', icon: Network, tone: 'heat_demand' },
+// Solar Linear icons shared with Home's configuration and inventory rows.
+const TYPES: Record<Environment['environment_type'], { label: string; icon: WorkbenchIcon; tone: 'electric_demand' | 'market_price' | 'heat_demand' }> = {
+  BUILDING: { label: 'Building', icon: BuildingEnvIcon, tone: 'electric_demand' },
+  LEC: { label: 'Energy community', icon: CommunityEnvIcon, tone: 'market_price' },
+  GRID_NETWORK: { label: 'Grid network', icon: MicrogridEnvIcon, tone: 'heat_demand' },
 }
 
 /**
@@ -60,14 +65,20 @@ function EnvironmentCard({ env }: { env: Environment }) {
     >
       <Card
         rounded="xl"
-        className="flex w-full flex-col gap-3 p-4 group-hover/env:border-(--border-strong) group-active/env:bg-(--surface-hover)"
+        className="flex w-full flex-col gap-3 border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none transition-[border-color,background-color] duration-150 group-hover/env:border-(--border-strong)"
       >
         {/* Name, type, description and facts share one left edge. Each type has its own tone; the status keeps its lifecycle tone and dot. */}
-        <div className="flex min-w-0 items-start gap-3">
+        <div className="flex min-w-0 items-start justify-between gap-2.5">
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            <Text size="sm" weight="semibold" leading="snug" truncate className="max-w-full">
-              {env.name}
-            </Text>
+            <div className="flex max-w-full items-center gap-1.5">
+              <Text size="sm" weight="semibold" leading="snug" truncate className="max-w-full">
+                {env.name}
+              </Text>
+              <ArrowUpRightWorkbenchIcon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-opacity duration-150 group-hover/env:opacity-100"
+              />
+            </div>
             <Badge variant={type.tone} icon={type.icon} size="xs">
               {type.label}
             </Badge>
@@ -78,7 +89,7 @@ function EnvironmentCard({ env }: { env: Environment }) {
         <Text variant="small" leading="relaxed" className="line-clamp-2 min-h-[2lh] flex-1">
           {env.description}
         </Text>
-        <dl className="grid grid-cols-3 gap-3 rounded-lg bg-(--surface-subtle) px-3 py-2.5">
+        <dl className="grid grid-cols-3 gap-3 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) px-3 py-2">
           {facts.map((fact) => (
             <div key={fact.label} className="flex min-w-0 flex-col gap-0.5">
               <Text as="dt" variant="caption">
@@ -110,7 +121,7 @@ function EnvironmentList({ environments }: { environments: Environment[] }) {
     return (
       <EmptyState
         variant="dashed"
-        icon={<Building2 />}
+        icon={<BuildingEnvIcon />}
         title="No environments yet"
         description="Use the button above to create your first environment."
       />
@@ -125,6 +136,7 @@ function EnvironmentList({ environments }: { environments: Environment[] }) {
           <ToggleGroup
             type="single"
             size="sm"
+            equalWidth
             value={kind}
             onValueChange={(next) => next && setKind(next as KindFilter)}
             aria-label="Environment type"
@@ -226,7 +238,7 @@ export function EnvironmentsClient() {
       <Page
         actions={
           <Button type="button" size="sm" onClick={() => setShowModal(true)}>
-            <Plus aria-hidden="true" />
+            <PlusWorkbenchIcon className="size-3.5" aria-hidden="true" />
             New environment
           </Button>
         }

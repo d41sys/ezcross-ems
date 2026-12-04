@@ -225,7 +225,10 @@ async function startServices() {
   if (!(await isUp(`${API}/health`))) {
     const backend = path.join(ROOT, 'backend')
     // --no-sync: starting the app must not reinstall the developer's Python environment.
-    start('Backend', 'uv', ['run', '--no-sync', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8010', '--http', 'h11'], backend, {})
+    // In dev mode, enable --reload so backend route changes take effect automatically.
+    const uvicornArgs = ['run', '--no-sync', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8010', '--http', 'h11']
+    if (DEV) uvicornArgs.push('--reload')
+    start('Backend', 'uv', uvicornArgs, backend, {})
     start('Worker', 'uv', ['run', '--no-sync', 'celery', '-A', 'app.tasks.celery_app', 'worker', '--loglevel=info', '--concurrency=2'], backend, {})
   }
   if (!(await isUp(WEB))) {

@@ -1,7 +1,14 @@
 'use client'
 
-import { BookTemplate, GitBranch, Grid3x3, AlignHorizontalSpaceAround } from 'lucide-react'
-import { Button, Text, Separator } from '@/components/ui'
+import {
+  Button,
+  DistributeIcon,
+  GridLayoutIcon,
+  NetworkViewIcon,
+  Separator,
+  TemplatesWorkbenchIcon,
+  Text,
+} from '@/components/ui'
 
 export type BulkAction = 'connect-chain' | 'arrange-grid' | 'distribute' | 'save-template'
 
@@ -12,58 +19,58 @@ interface MultiSelectToolbarProps {
 
 export function MultiSelectToolbar({ count, onAction }: MultiSelectToolbarProps) {
   return (
-    <div className="pointer-events-auto flex items-center gap-3 rounded-lg bg-(--surface-bg) px-4 py-2 shadow-float">
-      <Text as="span" size="sm" weight="medium" mono className="whitespace-nowrap text-(--text-default)">
+    <div className="pointer-events-auto flex items-center gap-2.5 rounded-[10px] border border-(--border-default) bg-(--surface-bg) px-3 py-1.5 shadow-none">
+      <Text as="span" size="xs" weight="medium" mono className="whitespace-nowrap text-(--text-default)">
         {count} selected
       </Text>
 
-      <Separator orientation="vertical" className="h-4" />
+      <Separator orientation="vertical" className="h-3.5" />
 
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-0.5">
         <Button
           variant="ghost"
           size="sm"
           onClick={() => onAction('connect-chain')}
-          className="h-auto gap-1.5 rounded-md px-2 py-1 font-normal text-(--text-soft) hover:text-(--text-default)"
+          className="h-6 gap-1.5 rounded-[6px] px-2 font-normal text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3.5"
           title="Connect in chain (left to right)"
         >
-          <GitBranch size={13} className="opacity-60" />
-          <Text as="span" size="sm">Chain</Text>
+          <NetworkViewIcon aria-hidden="true" />
+          <Text as="span" size="xs">Chain</Text>
         </Button>
 
         <Button
           variant="ghost"
           size="sm"
           onClick={() => onAction('arrange-grid')}
-          className="h-auto gap-1.5 rounded-md px-2 py-1 font-normal text-(--text-soft) hover:text-(--text-default)"
+          className="h-6 gap-1.5 rounded-[6px] px-2 font-normal text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3.5"
           title="Arrange in grid"
         >
-          <Grid3x3 size={13} className="opacity-60" />
-          <Text as="span" size="sm">Grid</Text>
+          <GridLayoutIcon aria-hidden="true" />
+          <Text as="span" size="xs">Grid</Text>
         </Button>
 
         <Button
           variant="ghost"
           size="sm"
           onClick={() => onAction('distribute')}
-          className="h-auto gap-1.5 rounded-md px-2 py-1 font-normal text-(--text-soft) hover:text-(--text-default)"
+          className="h-6 gap-1.5 rounded-[6px] px-2 font-normal text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3.5"
           title="Distribute evenly"
         >
-          <AlignHorizontalSpaceAround size={13} className="opacity-60" />
-          <Text as="span" size="sm">Distribute</Text>
+          <DistributeIcon aria-hidden="true" />
+          <Text as="span" size="xs">Distribute</Text>
         </Button>
 
-        <Separator orientation="vertical" className="h-4" />
+        <Separator orientation="vertical" className="mx-1 h-3.5" />
 
         <Button
           variant="ghost"
           size="sm"
           onClick={() => onAction('save-template')}
-          className="h-auto gap-1.5 rounded-md px-2 py-1 font-normal text-(--text-soft) hover:text-(--text-default)"
+          className="h-6 gap-1.5 rounded-[6px] px-2 font-normal text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3.5"
           title="Save selection as template"
         >
-          <BookTemplate size={13} className="opacity-60" />
-          <Text as="span" size="sm">Save</Text>
+          <TemplatesWorkbenchIcon aria-hidden="true" />
+          <Text as="span" size="xs">Save</Text>
         </Button>
       </div>
     </div>

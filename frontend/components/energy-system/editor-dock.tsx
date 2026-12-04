@@ -1,8 +1,23 @@
 'use client'
 
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { BookTemplate, LayoutList, Pencil, Plus, Search, Sparkles, Trash2, Users, Zap } from 'lucide-react'
-import { Button, EmptyState, Stack, Text, SlidingHighlight } from '@/components/ui'
+import {
+  AgentWorkbenchIcon,
+  BoltWorkbenchIcon,
+  Button,
+  CommunityEnvIcon,
+  ComponentsPaletteIcon,
+  EditWorkbenchIcon,
+  EmptyState,
+  PlusWorkbenchIcon,
+  SearchWorkbenchIcon,
+  SlidingHighlight,
+  Stack,
+  TemplatesWorkbenchIcon,
+  Text,
+  TrashWorkbenchIcon,
+  type WorkbenchIcon,
+} from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { PaletteItems } from './drag-palette'
@@ -37,17 +52,17 @@ interface EditorDockProps {
   onSearch?: () => void
 }
 
-const TABS: Array<{ id: DockTab & string; icon: typeof Users; label: string }> = [
-  { id: 'installed', icon: Zap, label: 'Installed' },
-  { id: 'components', icon: LayoutList, label: 'Components' },
-  { id: 'communities', icon: Users, label: 'Communities' },
-  { id: 'templates', icon: BookTemplate, label: 'Templates' },
+const TABS: Array<{ id: DockTab & string; icon: WorkbenchIcon; label: string }> = [
+  { id: 'installed', icon: BoltWorkbenchIcon, label: 'Installed' },
+  { id: 'components', icon: ComponentsPaletteIcon, label: 'Components' },
+  { id: 'communities', icon: CommunityEnvIcon, label: 'Communities' },
+  { id: 'templates', icon: TemplatesWorkbenchIcon, label: 'Templates' },
 ]
 
-const TOOL = 'flex size-7 items-center justify-center rounded-[6px] transition-[background-color,color] duration-150 ease-out'
-const TOOL_IDLE = 'text-(--text-muted) hover:bg-transparent'
-const TOOL_ACTIVE = 'bg-(--interactive-selected-bg) text-(--interactive-primary-bg) hover:bg-(--interactive-selected-bg)'
-const PANEL_HEADING = 'flex shrink-0 items-center gap-2 px-3.5 pt-3 pb-2'
+const TOOL = 'flex size-7 items-center justify-center rounded-[6px] transition-[background-color,color] duration-150 ease-out [&_svg]:size-3.5'
+const TOOL_IDLE = 'text-(--text-muted) hover:bg-transparent hover:text-(--text-default)'
+const TOOL_ACTIVE = 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text) hover:bg-(--interactive-selected-bg)'
+const PANEL_HEADING = 'flex shrink-0 items-center gap-2 border-b border-(--border-subtle) px-3.5 py-2.5'
 
 /** Nonmodal: the canvas stays usable while a tool is open. */
 function ToolPanel({
@@ -56,7 +71,7 @@ function ToolPanel({
   id,
   children,
 }: {
-  icon: typeof Users
+  icon: WorkbenchIcon
   title: string
   id: string
   children: ReactNode
@@ -65,11 +80,11 @@ function ToolPanel({
     <section
       id={id}
       aria-label={title}
-      className="pointer-events-auto flex max-h-full w-64 min-w-0 flex-col overflow-hidden rounded-lg bg-(--surface-bg) shadow-float animate-in fade-in-0 slide-in-from-left-1.5 duration-200 ease-(--ease-out-soft) motion-reduce:animate-none"
+      className="pointer-events-auto flex max-h-full w-64 min-w-0 flex-col overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none animate-in fade-in-0 slide-in-from-left-1.5 duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:animate-none"
     >
       <div className={PANEL_HEADING}>
-        <Icon size={14} className="text-(--text-soft)" aria-hidden="true" />
-        <Text as="h2" size="sm" weight="semibold">{title}</Text>
+        <Icon className="size-3.5 text-(--accent-text)" aria-hidden="true" />
+        <Text as="h2" size="xs" weight="semibold">{title}</Text>
       </div>
       {children}
     </section>
@@ -134,7 +149,7 @@ export function EditorDock({
         data-slot="editor-tools"
         aria-label="Editor tools"
         aria-orientation="vertical"
-        className="pointer-events-auto relative isolate flex shrink-0 flex-col gap-0.5 rounded-md bg-(--surface-bg) p-0.5 shadow-float"
+        className="pointer-events-auto relative isolate flex shrink-0 flex-col gap-[2px] rounded-[9px] border border-(--border-default) bg-(--surface-bg) p-[2px] shadow-none"
       >
         <SlidingHighlight items="[data-slot=button]:not([aria-pressed=true])" className="rounded-[6px] bg-(--surface-subtle)" />
         {onSearch && (
@@ -147,7 +162,7 @@ export function EditorDock({
             onClick={() => { close(); onSearch() }}
             className={cn(TOOL, searchOpen ? TOOL_ACTIVE : TOOL_IDLE)}
           >
-            <Search size={15} aria-hidden="true" />
+            <SearchWorkbenchIcon aria-hidden="true" />
           </Button>
         )}
         {tabs.map(({ id, icon: Icon, label }) => {
@@ -171,11 +186,11 @@ export function EditorDock({
               title={label}
               className={cn(TOOL, active ? TOOL_ACTIVE : TOOL_IDLE)}
             >
-              <Icon size={15} aria-hidden="true" />
+              <Icon aria-hidden="true" />
             </Button>
           )
         })}
-        {tabs.length > 0 && <span aria-hidden="true" className="mx-1.5 my-0.5 border-t border-(--border-default)" />}
+        {tabs.length > 0 && <span aria-hidden="true" className="mx-1.5 my-0.5 border-t border-(--border-subtle)" />}
         <Button
           variant="ghost"
           size="icon"
@@ -185,31 +200,31 @@ export function EditorDock({
           title="AI agent"
           className={cn(TOOL, agentOpen ? TOOL_ACTIVE : TOOL_IDLE)}
         >
-          <Sparkles size={15} aria-hidden="true" />
+          <AgentWorkbenchIcon aria-hidden="true" />
         </Button>
       </div>
 
       {shownTab === 'components' && (
-        <ToolPanel icon={LayoutList} title="Components" id={panelId}>
+        <ToolPanel icon={ComponentsPaletteIcon} title="Components" id={panelId}>
           <PaletteItems />
         </ToolPanel>
       )}
 
       {shownTab === 'installed' && (
-        <ToolPanel icon={Zap} title="Installed" id={panelId}>
-          <div className="min-h-0 overflow-y-auto px-3.5 pb-3.5">{installed}</div>
+        <ToolPanel icon={BoltWorkbenchIcon} title="Installed" id={panelId}>
+          <div className="min-h-0 overflow-y-auto px-3.5 py-3">{installed}</div>
         </ToolPanel>
       )}
 
       {shownTab === 'communities' && (
-        <ToolPanel icon={Users} title="Communities" id={panelId}>
-          <div className="relative isolate flex min-h-0 flex-col overflow-y-auto p-1.5 pt-0">
+        <ToolPanel icon={CommunityEnvIcon} title="Communities" id={panelId}>
+          <div className="relative isolate flex min-h-0 flex-col gap-0.5 overflow-y-auto p-2">
             {/* The box follows the pointer, and the row whose buildings are hovered on the map
                 (`data-highlighted`), so map hover and list hover share one gliding surface. */}
             <SlidingHighlight
               active="[data-lec-row][data-highlighted]"
               items="[data-lec-row]"
-              className="rounded-md bg-(--surface-subtle)"
+              className="rounded-[6px] bg-(--surface-subtle)"
             />
             <Button
               variant="ghost"
@@ -220,13 +235,13 @@ export function EditorDock({
               }}
               onMouseEnter={() => onHoverLec(null)}
               onMouseLeave={() => onHoverLec(null)}
-              className="flex h-auto w-full items-center justify-between rounded-md px-2.5 py-2 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
+              className="flex h-auto w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
               style={{
                 background: activeLecId === null ? 'var(--interactive-selected-bg)' : undefined,
               }}
             >
-              <Text as="span" size="sm" className="font-medium">All</Text>
-              <Text as="span" size="sm" className="text-numeric" tone="soft">
+              <Text as="span" size="xs" className="font-medium">All</Text>
+              <Text as="span" size="xs" className="text-numeric" tone="soft">
                 {lecs.reduce((s, l) => s + l.building_ids.length, 0)}
               </Text>
             </Button>
@@ -244,7 +259,7 @@ export function EditorDock({
                   }}
                   onMouseEnter={() => onHoverLec(lec.id)}
                   onMouseLeave={() => onHoverLec(null)}
-                  className="group flex h-auto w-full items-center gap-2 rounded-md px-2.5 py-2 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
+                  className="group flex h-auto w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
                   style={{
                     background: active ? 'var(--interactive-selected-bg)' : undefined,
                   }}
@@ -253,10 +268,10 @@ export function EditorDock({
                     className="h-2 w-2 shrink-0 rounded-full transition-opacity duration-150"
                     style={{ backgroundColor: lec.color, opacity: active ? 1 : 0.5 }}
                   />
-                  <Text as="span" size="sm" className="truncate group-hover:text-(--text-default)" tone="soft">
+                  <Text as="span" size="xs" className="truncate group-hover:text-(--text-default)" tone="soft">
                     {lec.name}
                   </Text>
-                  <Text as="span" size="sm" className="text-numeric ml-auto shrink-0" tone="soft">
+                  <Text as="span" size="xs" className="text-numeric ml-auto shrink-0" tone="soft">
                     {lec.building_ids.length}
                   </Text>
                 </Button>
@@ -264,17 +279,17 @@ export function EditorDock({
             })}
           </div>
           {onCreateLec && (
-            <div className="shrink-0 border-t border-(--border-subtle) p-1.5">
+            <div className="shrink-0 border-t border-(--border-subtle) p-2">
               <Button
                 variant="ghost"
                 onClick={() => {
                   close()
                   onCreateLec()
                 }}
-                className="flex h-auto w-full items-center justify-center gap-2 rounded-md px-2.5 py-2 transition-[background-color] duration-150 ease-out hover:bg-(--surface-subtle)"
+                className="flex h-7 w-full items-center justify-center gap-1.5 rounded-[6px] px-2.5 transition-[background-color] duration-150 ease-out hover:bg-(--surface-subtle) [&_svg]:size-3.5"
               >
-                <Plus size={14} aria-hidden />
-                <Text as="span" size="sm" className="font-medium">Create community</Text>
+                <PlusWorkbenchIcon aria-hidden="true" />
+                <Text as="span" size="xs" className="font-medium">Create community</Text>
               </Button>
             </div>
           )}
@@ -282,13 +297,13 @@ export function EditorDock({
       )}
 
       {shownTab === 'templates' && (
-        <ToolPanel icon={BookTemplate} title="Templates" id={panelId}>
-          <div className="relative isolate flex min-h-0 flex-col overflow-y-auto p-1.5 pt-0">
-            <SlidingHighlight items="[data-template-row]" className="rounded-md bg-(--surface-subtle)" />
+        <ToolPanel icon={TemplatesWorkbenchIcon} title="Templates" id={panelId}>
+          <div className="relative isolate flex min-h-0 flex-col gap-0.5 overflow-y-auto p-2">
+            <SlidingHighlight items="[data-template-row]" className="rounded-[6px] bg-(--surface-subtle)" />
             {templates.length === 0 ? (
               <EmptyState
                 size="compact"
-                icon={<BookTemplate className="size-4" aria-hidden />}
+                icon={<TemplatesWorkbenchIcon className="size-4" aria-hidden="true" />}
                 title="No templates yet"
                 description="Select buildings and save as template."
               />
@@ -298,17 +313,17 @@ export function EditorDock({
                   key={t.id}
                   data-template-row=""
                   align="center"
-                  className="group justify-between rounded-md px-2.5 py-2"
+                  className="group justify-between rounded-[6px] px-2.5 py-1.5"
                 >
-                  <div className="flex flex-col gap-0 min-w-0 flex-1">
-                    <Text as="span" size="sm" className="truncate font-medium">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0">
+                    <Text as="span" size="xs" className="truncate font-medium">
                       {t.name}
                     </Text>
-                    <Text as="span" size="sm" className="text-numeric font-medium" tone="soft">
+                    <Text as="span" variant="caption" className="text-numeric" tone="muted">
                       {t.buildings.length} building{t.buildings.length !== 1 ? 's' : ''}
                     </Text>
                   </div>
-                  <div className="flex gap-1 shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
+                  <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
                     <Button
                       variant="ghost"
                       size="icon"
@@ -316,11 +331,11 @@ export function EditorDock({
                         close()
                         onApplyTemplate(t)
                       }}
-                      className="h-6 w-6 rounded-sm text-(--text-soft)"
+                      className="size-6 rounded-[5px] text-(--text-soft) [&_svg]:size-3.5"
                       title="Use template"
                       aria-label={`Use template ${t.name}`}
                     >
-                      <Plus size={14} aria-hidden />
+                      <PlusWorkbenchIcon aria-hidden="true" />
                     </Button>
                     <Button
                       variant="ghost"
@@ -329,21 +344,21 @@ export function EditorDock({
                         close()
                         onEditTemplate?.(t)
                       }}
-                      className="h-6 w-6 rounded-sm text-(--text-soft)"
+                      className="size-6 rounded-[5px] text-(--text-soft) [&_svg]:size-3"
                       title="Edit name or group"
                       aria-label={`Edit template ${t.name}`}
                     >
-                      <Pencil size={12} aria-hidden />
+                      <EditWorkbenchIcon aria-hidden="true" />
                     </Button>
                     <Button
                       variant="ghost"
                       size="icon"
                       onClick={() => onDeleteTemplate(t.id)}
-                      className="h-6 w-6 rounded-sm text-(--text-soft)"
+                      className="size-6 rounded-[5px] text-(--text-soft) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
                       title="Delete"
                       aria-label={`Delete template ${t.name}`}
                     >
-                      <Trash2 size={13} aria-hidden />
+                      <TrashWorkbenchIcon aria-hidden="true" />
                     </Button>
                   </div>
                 </Stack>
@@ -351,7 +366,7 @@ export function EditorDock({
             )}
           </div>
           {selectedCount >= 1 && (
-            <div className="shrink-0 p-2 pt-1">
+            <div className="shrink-0 border-t border-(--border-subtle) p-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -359,9 +374,9 @@ export function EditorDock({
                   close()
                   onSaveTemplate()
                 }}
-                className="w-full justify-center rounded-md"
+                className="w-full justify-center rounded-[6px]"
               >
-                <Text as="span" size="sm">Save selection ({selectedCount})</Text>
+                <Text as="span" size="xs">Save selection ({selectedCount})</Text>
               </Button>
             </div>
           )}

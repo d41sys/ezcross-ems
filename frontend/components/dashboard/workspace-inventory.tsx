@@ -172,7 +172,7 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
       className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg)"
     >
       {/* Top workbench panel header */}
-      <header className="flex shrink-0 flex-col gap-2.5 border-b border-(--border-subtle) px-4 py-3">
+      <header className="flex shrink-0 flex-col gap-2.5 border-b border-(--border-subtle) px-3.5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)">
@@ -246,8 +246,8 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
         </div>
       </header>
 
-      {/* Single-scroll table body (never clipped by nested max-height containers) */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Single-scroll table body with consistent 14px (p-3.5) panel inset around the framed table */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3.5">
         {failed ? (
           <div className="flex flex-1 items-center justify-center p-6">
             <Alert
@@ -263,7 +263,7 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
             />
           </div>
         ) : !data ? (
-          <div role="status" aria-label="Loading inventory" className="p-4">
+          <div role="status" aria-label="Loading inventory">
             <SkeletonTable rows={7} columns={4} />
           </div>
         ) : visibleItems.length === 0 ? (
@@ -294,7 +294,7 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
         ) : (
           <div className={cn('flex min-h-0 flex-1 flex-col overflow-hidden transition-opacity duration-150', fetching && 'opacity-70')}>
             <Table
-              framed={false}
+              framed
               scrollable
               stickyHeader
               maxHeightClassName="h-full"
@@ -402,7 +402,7 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
 
       {/* Persistent anchored footer bar — stays mounted across page changes so pagination glides smoothly */}
       {data && !failed ? (
-        <footer className="shrink-0 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-4 py-2">
+        <footer className="shrink-0 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-3.5 py-2.5">
           <DataPagination
             page={page}
             pageCount={pageCount}

@@ -492,7 +492,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                         </Text>
                       </Button>
 
-                      <div className="pointer-events-none absolute right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100">
+                      <div className="pointer-events-none absolute right-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100">
                         <Button
                           type="button"
                           variant="ghost"

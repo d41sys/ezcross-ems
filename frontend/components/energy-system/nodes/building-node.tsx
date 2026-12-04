@@ -1,9 +1,8 @@
 'use client'
 
 import { memo } from 'react'
-import { Building2 } from 'lucide-react'
 import { Handle, Position, useStore, type NodeProps } from '@xyflow/react'
-import { Text } from '@/components/ui'
+import { BuildingEnvIcon, Text } from '@/components/ui'
 import { BUILDING_TYPES } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 import type { EnergyNodeData } from '../types'
@@ -51,8 +50,8 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
         }}
         aria-hidden="true"
       >
-        {/* Floating hover card: the float hairline ring, no border of its own. */}
-        <div className="rounded-lg bg-(--surface-bg) p-3 shadow-float">
+        {/* Floating hover card: crisp hairline border, zero drop shadow. */}
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3 shadow-none">
           <Text size="sm" weight="semibold" truncate>{d.label}</Text>
           {d.buildingType && (
             <Text size="sm" tone="muted" className="mt-0.5">{BUILDING_TYPES.find((t) => t.value === d.buildingType)?.label ?? d.buildingType}</Text>
@@ -110,7 +109,7 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
         aria-label={`Building: ${d.label}`}
         aria-describedby={`building-tooltip-${d.buildingId}`}
       >
-        <Building2 size={28} className={selected ? 'text-(--accent-text)' : 'text-(--text-default)'} strokeWidth={1.5} />
+        <BuildingEnvIcon className={cn('size-7', selected ? 'text-(--accent-text)' : 'text-(--text-default)')} aria-hidden="true" />
 
         {/* Asset chips — inside the block */}
         {d.assetBadges && d.assetBadges.length > 0 && (

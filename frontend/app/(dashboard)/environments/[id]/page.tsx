@@ -5,9 +5,8 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useSession } from 'next-auth/react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Building2 } from 'lucide-react'
 import { addBuildingToLec, getLecs, type Asset, type Environment } from '@/lib/api'
-import { ConfirmDialog, EmptyState, useFilePicker, useToast } from '@/components/ui'
+import { BuildingEnvIcon, ConfirmDialog, EmptyState, useFilePicker, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import {
   extractGridCanvasState,
@@ -620,7 +619,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
                   <EmptyState
                     size="compact"
-                    icon={<Building2 aria-hidden="true" />}
+                    icon={<BuildingEnvIcon aria-hidden="true" />}
                     title="No buildings yet"
                     description="Open Components to drag in a building, or right-click the diagram to add one. In Map view, right-click a mapped building and choose Add and configure."
                     className="pointer-events-auto rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-8 py-6"
