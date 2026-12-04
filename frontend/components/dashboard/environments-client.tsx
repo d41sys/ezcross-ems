@@ -191,7 +191,30 @@ function CardsSkeleton() {
   return (
     <div className={CARDS} role="status" aria-label="Loading environments">
       {Array.from({ length: 3 }, (_, index) => (
-        <Skeleton key={index} className="h-42.5 w-full rounded-xl" />
+        <div
+          key={index}
+          className="flex flex-col gap-3 rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5"
+        >
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex flex-col gap-1.5">
+              <Skeleton className="h-4 w-32 rounded" />
+              <Skeleton className="h-5 w-24 rounded-full" />
+            </div>
+            <Skeleton className="h-5 w-14 rounded-full" />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Skeleton className="h-3 w-full rounded" />
+            <Skeleton className="h-3 w-3/4 rounded" />
+          </div>
+          <div className="grid grid-cols-3 gap-3 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) px-3 py-2">
+            {Array.from({ length: 3 }, (_, j) => (
+              <div key={j} className="flex flex-col gap-1">
+                <Skeleton className="h-2.5 w-10 rounded" />
+                <Skeleton className="h-3.5 w-14 rounded" />
+              </div>
+            ))}
+          </div>
+        </div>
       ))}
     </div>
   )

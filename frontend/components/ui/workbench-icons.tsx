@@ -63,9 +63,9 @@ import { QuestionCircleIcon } from '@solar-icons/react/linear/question-circle'
 import { RulerCrossPenIcon } from '@solar-icons/react/linear/ruler-cross-pen'
 import { SendSquareIcon } from '@solar-icons/react/linear/send-square'
 import { SettingsIcon } from '@solar-icons/react/linear/settings'
-import { SidebarCloseIcon } from '@solar-icons/react/linear/sidebar-close'
+import { PanelLeftCloseIcon } from '@solar-icons/react/linear/panel-left-close'
+import { PanelLeftOpenIcon } from '@solar-icons/react/linear/panel-left-open'
 import { SidebarMinimalisticIcon } from '@solar-icons/react/linear/sidebar-minimalistic'
-import { SidebarOpenIcon } from '@solar-icons/react/linear/sidebar-open'
 import { SpeedometerMiddleIcon } from '@solar-icons/react/linear/speedometer-middle'
 import { StarsMinimalisticIcon } from '@solar-icons/react/linear/stars-minimalistic'
 import { StopIcon } from '@solar-icons/react/linear/stop'
@@ -154,8 +154,8 @@ export const UnarchiveWorkbenchIcon = ArchiveUpMinimalisticIcon
 export const TrashWorkbenchIcon = TrashBinMinimalisticIcon
 
 // ── Environment Navigation, Canvas & Energy Asset Marks (Solar Linear) ───────
-export const SidebarCloseWorkbenchIcon = SidebarCloseIcon
-export const SidebarOpenWorkbenchIcon = SidebarOpenIcon
+export const SidebarCloseWorkbenchIcon = PanelLeftCloseIcon
+export const SidebarOpenWorkbenchIcon = PanelLeftOpenIcon
 export const MonitoringWorkbenchIcon = Pulse2Icon
 export const LogsWorkbenchIcon = BillListIcon
 export const HelpWorkbenchIcon = QuestionCircleIcon

@@ -2,7 +2,8 @@
 
 import { useCallback } from 'react'
 import type { XYPosition } from '@xyflow/react'
-import { createBuilding, updateBuilding, type Building, type Environment } from '@/lib/api'
+import { createBuilding, setBuildingParameters, updateBuilding, type Building, type Environment } from '@/lib/api'
+import { reverseGeocode } from '@/lib/api/site-map'
 import type {
   GridCanvasCustomEdge,
   GridCanvasNodeSize,
@@ -265,6 +266,11 @@ export function useGridCanvas({
       })
       setBuildings((current) => [...current, building])
       setSelectedNodeId(`building-${building.id}`)
+      void reverseGeocode(location.latitude, location.longitude)
+        .then((address) => {
+          if (address) return setBuildingParameters(token, building.id, { 'identity.address': address })
+        })
+        .catch(() => {})
     },
     [buildings.length, env, setBuildings, setSelectedNodeId, token],
   )
@@ -275,6 +281,11 @@ export function useGridCanvas({
       updateBuilding(token, buildingId, { latitude, longitude })
         .then((updated) => {
           setBuildings((prev) => prev.map((b) => (b.id === buildingId ? updated : b)))
+          void reverseGeocode(latitude, longitude)
+            .then((address) => {
+              if (address) return setBuildingParameters(token, buildingId, { 'identity.address': address })
+            })
+            .catch(() => {})
         })
         .catch(() => onError('Could not save the building location.'))
     },

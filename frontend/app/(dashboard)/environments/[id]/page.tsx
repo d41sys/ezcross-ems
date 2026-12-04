@@ -411,7 +411,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     ? getLatestCompletedRunForRow(environmentRuns, effectiveSelectedSimulationRowId)
     : null
   const floatingToolbarStyle = useMemo(
-    () => (showSimulationPanel ? { bottom: `${simulationPanelHeight + 24}px` } : undefined),
+    () => (showSimulationPanel ? { bottom: `${simulationPanelHeight + 20}px` } : undefined),
     [showSimulationPanel, simulationPanelHeight],
   )
   const plannerLiveSnapshot = useMemo((): PlannerLiveSnapshot => ({
@@ -718,11 +718,12 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
               )}
 
               {inspectedBuilding && !showSimulationPanel && (
-                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-30 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
+                <aside aria-label="Selection" className="absolute top-14 right-2.5 bottom-2.5 z-30 flex flex-col overflow-clip w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
                   <BuildingDetailDialog
                     key={inspectedBuilding.id}
                     embedded
                     building={inspectedBuilding}
+                    mapLocation={env}
                     token={token}
                     onDirtyChange={setBuildingEditorDirty}
                     onClose={() => handleNodeSelect('')}
@@ -746,7 +747,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 {showSimulationPanel && (
                   <motion.div
                     key="simulation-panel"
-                    className="pointer-events-none absolute right-3 bottom-3 left-[calc(var(--side-w,0px)+0.75rem)] z-50"
+                    className="pointer-events-none absolute right-2.5 bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-50"
                     initial={{ opacity: 0, y: 24 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 24 }}

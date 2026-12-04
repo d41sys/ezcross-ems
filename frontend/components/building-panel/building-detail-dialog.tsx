@@ -78,6 +78,7 @@ import { ForecastProfileSource } from './forecast-profile-source'
 import { FormSection, ParamRow, ProfileSourceField, type AppliedProfile } from './config-fields'
 import { SITE_ASSET_META, heatPumpCop, siteAssetFigures, siteAssetFromApi } from './site-assets'
 import { useFocusTrap } from '@/hooks/use-focus-trap'
+import { reverseGeocode } from '@/lib/api/site-map'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -111,6 +112,8 @@ export interface BuildingDetailDialogProps {
   onOpenRun?: (run: EnvironmentRun) => void
   /** Reports whether asset parameters are edited but not saved. Reports false when it unmounts. */
   onDirtyChange?: (dirty: boolean) => void
+  /** Optional fallback map coordinates (e.g. the environment centre) when the building has no pin yet. */
+  mapLocation?: { latitude: number | null; longitude: number | null } | null
 }
 
 type AssetKind = 'pvNode' | 'bessNode' | 'heatPumpNode' | 'boilerNode' | 'evChargerNode'
@@ -208,6 +211,7 @@ export function BuildingDetailDialog({
   onOpenRun,
   onBuildingUpdated,
   onDirtyChange,
+  mapLocation,
 }: BuildingDetailDialogProps) {
   // Controlled by the environment page; falls back to local state so the fields always respond.
   const [localInfo, setLocalInfo] = useState(buildingInfo)
@@ -287,6 +291,29 @@ export function BuildingDetailDialog({
       .catch(() => { if (live) setSaveError('Could not load this building’s address. Reopen the building to retry.') })
     return () => { live = false }
   }, [token, building.id])
+
+  // Auto-resolve street address from the building's current map position (falling back to the site centre).
+  const resolvedLat = building.latitude ?? mapLocation?.latitude ?? null
+  const resolvedLon = building.longitude ?? mapLocation?.longitude ?? null
+  const lastCoordsRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!addressReady || resolvedLat == null || resolvedLon == null) return
+    const coordKey = `${building.id}:${resolvedLat.toFixed(5)},${resolvedLon.toFixed(5)}`
+    const coordsMoved = lastCoordsRef.current !== null && lastCoordsRef.current.startsWith(`${building.id}:`) && lastCoordsRef.current !== coordKey
+    lastCoordsRef.current = coordKey
+    if (addressBase.trim() !== '' && !coordsMoved) return
+
+    const controller = new AbortController()
+    void reverseGeocode(resolvedLat, resolvedLon, controller.signal)
+      .then((resolved) => {
+        if (!resolved || controller.signal.aborted) return
+        setAddressBase(resolved)
+        setAddressDraft(resolved)
+        void setBuildingParameters(token, building.id, { 'identity.address': resolved }).catch(() => {})
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [addressReady, addressBase, building.id, resolvedLat, resolvedLon, token])
 
   // Load building assets and their initial parameters
   useEffect(() => {
@@ -623,21 +650,6 @@ export function BuildingDetailDialog({
             {settings}
           </>
         )}
-
-        <div className="flex justify-end">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => void handleDeleteAsset(asset)}
-            disabled={deletingId === asset.id}
-            className="text-(--danger-foreground) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
-            aria-label={`Remove ${def.label}`}
-          >
-            <TrashWorkbenchIcon className="size-3.5" aria-hidden="true" />
-            {deletingId === asset.id ? 'Removing…' : 'Remove'}
-          </Button>
-        </div>
       </>
     )
   }
@@ -655,6 +667,25 @@ export function BuildingDetailDialog({
       ...(site ? siteAssetFigures(site).map((f) => (f.label === 'COP' ? `COP ${f.value}` : f.value)) : []),
     ].join(' · ')
 
+    const removeButton = (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        onClick={() => void handleDeleteAsset(asset)}
+        disabled={deletingId === asset.id}
+        className="size-7 shrink-0 rounded-[6px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
+        aria-label={`Remove ${def.label}`}
+        title={`Remove ${def.label}`}
+      >
+        {deletingId === asset.id ? (
+          <Spinner variant="ring" size="xs" ariaLabel={`Removing ${def.label}`} />
+        ) : (
+          <TrashWorkbenchIcon aria-hidden="true" />
+        )}
+      </Button>
+    )
+
     return (
       <AccordionItem
         key={asset.id}
@@ -662,9 +693,10 @@ export function BuildingDetailDialog({
         className={embedded ? 'overflow-hidden rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-default)' : undefined}
       >
         <AccordionTrigger
+          action={removeButton}
           className={cn(
-            'min-w-0 gap-3 py-2.5',
-            embedded && 'px-3 py-2.5 hover:bg-(--surface-subtle)/60 data-[state=open]:border-b data-[state=open]:border-(--border-subtle) data-[state=open]:bg-(--surface-subtle)/70',
+            'min-w-0 gap-2.5 py-2.5',
+            embedded && 'pr-1.5 pl-3 py-2.5',
           )}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -838,7 +870,7 @@ export function BuildingDetailDialog({
       <Card
         as="section"
         aria-label={`${building.name} details`}
-        className="look-scroll flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) p-0 text-xs shadow-none"
+        className="flex h-full max-h-full min-h-0 w-full flex-col overflow-clip rounded-xl border border-(--border-default) bg-(--surface-bg) p-0 text-xs shadow-none"
       >
         <div className="flex shrink-0 items-start gap-2.5 border-b border-(--border-subtle) px-4 py-3">
           <span
@@ -883,7 +915,10 @@ export function BuildingDetailDialog({
           </Button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5" data-testid="building-inspector-scroll">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          data-testid="building-inspector-scroll"
+        >
           <div className="flex flex-col gap-4">
             <FormSection title="Physical">
               <dl className="grid grid-cols-2 gap-2" data-testid="building-summary">
@@ -933,7 +968,7 @@ export function BuildingDetailDialog({
                 value="building"
                 className="overflow-hidden rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-default)"
               >
-                <AccordionTrigger className="px-3 py-2.5 text-xs font-medium hover:bg-(--surface-subtle)/60 data-[state=open]:border-b data-[state=open]:border-(--border-subtle) data-[state=open]:bg-(--surface-subtle)/70">
+                <AccordionTrigger className="px-3 py-2.5 text-xs font-medium hover:bg-(--surface-subtle)/60 data-[state=open]:bg-(--surface-subtle)/60">
                   <span className="flex items-center gap-2">
                     <SettingsWorkbenchIcon className="size-3.5 text-(--text-muted)" aria-hidden="true" />
                     <span>Building settings</span>

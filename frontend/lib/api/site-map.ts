@@ -35,6 +35,49 @@ export async function fetchBuildingShapes(area: Area, signal?: AbortSignal): Pro
 
 // Nominatim, the OpenStreetMap geocoder. Its usage policy allows a search a person asked for, not as-you-type queries.
 const GEOCODER = 'https://nominatim.openstreetmap.org/search'
+const REVERSE_GEOCODER = 'https://nominatim.openstreetmap.org/reverse'
+
+const reverseCache = new Map<string, string | null>()
+
+/** Format a Nominatim reverse-geocode payload into a concise street + postal/city address. */
+export function addressFromReverse(answer: unknown): string | null {
+  if (!answer || typeof answer !== 'object') return null
+  const record = answer as { display_name?: unknown; address?: Record<string, unknown> }
+  const addr = record.address
+  if (addr && typeof addr === 'object') {
+    const str = (key: string) => (typeof addr[key] === 'string' ? addr[key].trim() : '')
+    const road = str('road') || str('pedestrian') || str('footway') || str('neighbourhood') || str('suburb')
+    const house = str('house_number')
+    const street = [road, house].filter(Boolean).join(' ')
+    const postcode = str('postcode')
+    const city = str('city') || str('town') || str('village') || str('municipality') || str('county')
+    const locality = [postcode, city].filter(Boolean).join(' ')
+    const combined = [street, locality].filter(Boolean).join(', ')
+    if (combined) return combined
+  }
+  return typeof record.display_name === 'string' && record.display_name.trim()
+    ? record.display_name.split(',').slice(0, 3).map((part) => part.trim()).filter(Boolean).join(', ')
+    : null
+}
+
+/** Resolve a human-readable street address from WGS84 map coordinates (cached per rounded coordinate). */
+export async function reverseGeocode(latitude: number, longitude: number, signal?: AbortSignal): Promise<string | null> {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null
+  const key = `${latitude.toFixed(5)},${longitude.toFixed(5)}`
+  if (reverseCache.has(key)) return reverseCache.get(key) ?? null
+  const params = new URLSearchParams({
+    lat: String(latitude),
+    lon: String(longitude),
+    format: 'jsonv2',
+    zoom: '18',
+    addressdetails: '1',
+  })
+  const response = await fetch(`${REVERSE_GEOCODER}?${params}`, { signal, credentials: 'omit' })
+  if (!response.ok) return null
+  const formatted = addressFromReverse(await response.json())
+  reverseCache.set(key, formatted)
+  return formatted
+}
 
 export interface Place {
   /** Stable within one answer. */
