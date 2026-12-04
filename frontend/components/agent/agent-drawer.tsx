@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { ArrowLeft, ArrowUpRight, History, Maximize2, MessageSquare, PanelRight, Plus, Sparkles, SquarePen, X } from 'lucide-react'
 import { Button, Collapse, Spinner, Text, SlidingHighlight } from '@/components/ui'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
@@ -88,26 +87,52 @@ function useInputFieldOptions(cards: readonly InputCard[], token: string | null)
   return options
 }
 
-const PANEL_EASE = [0.22, 1, 0.36, 1] as const
-
 /**
- * Docked, non-modal agent panel (OpenAI Codex app desktop / web style).
- * Animates smoothly on open, close, and transitions between Side panel and Full view.
+ * Docked, non-modal agent panel.
+ * On desktop (`lg+`), lives inside the shell's 2-track CSS Grid so open/close and Side panel ↔ Full view
+ * interpolate smoothly in lockstep with the workspace pane (zero layout jump or blank gap).
+ * On narrow screens (`< lg`), glides in from the right edge as an overlay sheet.
  */
 export function AgentDrawer() {
-  const { isOpen, fullView } = useAgent()
-  const reduceMotion = useReducedMotion()
+  const { isOpen, fullView, expanded } = useAgent()
+  const [mounted, setMounted] = useState(isOpen)
+  if (isOpen && !mounted) setMounted(true)
+
+  useEffect(() => {
+    if (isOpen || !mounted) return
+    const timer = window.setTimeout(() => setMounted(false), 320)
+    return () => window.clearTimeout(timer)
+  }, [isOpen, mounted])
 
   return (
-    <AnimatePresence initial={false}>
-      {isOpen ? <AgentPanel key="agent-panel" fullView={fullView} reduceMotion={Boolean(reduceMotion)} /> : null}
-    </AnimatePresence>
+    <div
+      data-slot="agent-pane"
+      role={isOpen ? 'dialog' : undefined}
+      aria-label={isOpen ? 'AI Agent' : undefined}
+      aria-hidden={!isOpen || undefined}
+      inert={!isOpen}
+      data-full-view={isOpen && fullView ? 'true' : undefined}
+      className={cn(
+        'fixed inset-y-0 right-0 z-50 flex min-h-0 flex-col overflow-hidden bg-(--surface-bg)',
+        'transition-[transform,opacity,border-color] duration-[280ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+        'lg:static lg:z-auto lg:min-w-0 lg:w-auto lg:max-w-none lg:translate-x-0 lg:rounded-xl lg:border',
+        AGENT_MOTION,
+        // Narrow viewport overlay slide vs desktop grid-track glide
+        isOpen
+          ? cn(
+              'translate-x-0 border-l border-(--border-default) opacity-100',
+              fullView ? 'w-full max-w-none' : expanded ? 'w-full max-w-[720px]' : 'w-full max-w-[440px]',
+            )
+          : 'pointer-events-none w-full max-w-[440px] translate-x-full border-transparent opacity-0 lg:opacity-0',
+      )}
+    >
+      {mounted ? <AgentPanel fullView={fullView} /> : null}
+    </div>
   )
 }
 
-function AgentPanel({ fullView, reduceMotion }: { fullView: boolean; reduceMotion: boolean }) {
+function AgentPanel({ fullView }: { fullView: boolean }) {
   const {
-    isOpen,
     token,
     close,
     exitFullView,
@@ -121,7 +146,6 @@ function AgentPanel({ fullView, reduceMotion }: { fullView: boolean; reduceMotio
     approvePlan,
     cancelRun,
     updateInput,
-    expanded,
   } = useAgent()
 
   const conversation = useAgentStore(s => s.conversation)
@@ -228,42 +252,7 @@ function AgentPanel({ fullView, reduceMotion }: { fullView: boolean; reduceMotio
   ) : null
 
   return (
-    <motion.div
-      role={isOpen ? 'dialog' : undefined}
-      aria-label={isOpen ? 'AI Agent' : undefined}
-      aria-hidden={!isOpen || undefined}
-      inert={!isOpen}
-      data-full-view={fullView ? 'true' : undefined}
-      initial={
-        reduceMotion
-          ? false
-          : fullView
-            ? { opacity: 0, scale: 0.985, y: 10 }
-            : { opacity: 0, x: 28 }
-      }
-      animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
-      exit={
-        reduceMotion
-          ? { opacity: 0 }
-          : fullView
-            ? { opacity: 0, scale: 0.985, y: 8 }
-            : { opacity: 0, x: 28 }
-      }
-      transition={{ duration: 0.24, ease: PANEL_EASE }}
-      className={cn(
-        // Below `lg` it lies over the page, parted by a hairline (no shadow anywhere); from `lg` up it is the right pane of
-        // the shell, or expands smoothly into full-view chat focus when launched from Home.
-        'fixed inset-y-0 right-0 z-50 flex w-full flex-col border-l border-(--border-default) bg-(--surface-bg) will-change-[transform,opacity]',
-        'lg:static lg:z-auto lg:overflow-hidden lg:rounded-xl lg:border',
-        'transition-[max-width,width,flex] duration-250 ease-(--ease-out-soft)',
-        AGENT_MOTION,
-        fullView
-          ? 'max-w-none flex-1'
-          : expanded
-            ? 'max-w-[720px] lg:min-w-80 lg:shrink-0 lg:w-2/5'
-            : 'max-w-[440px] lg:min-w-80 lg:shrink-0 lg:w-1/4',
-      )}
-    >
+    <div className="flex h-full min-h-0 min-w-[300px] flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-(--border-subtle) px-3">
         {fullView ? (
           <Button
@@ -476,6 +465,6 @@ function AgentPanel({ fullView, reduceMotion }: { fullView: boolean; reduceMotio
       <div className={cn(fullView && 'mx-auto w-full max-w-3xl')}>
         <AgentComposer />
       </div>
-    </motion.div>
+    </div>
   )
 }

@@ -316,8 +316,8 @@ describe('DashboardClient', () => {
     vi.mocked(getExperimentResults).mockResolvedValue({
       metrics: {},
       chartData: [
-        { t: '2026-05-12T00:00:00', pv: 1 },
-        { t: '2026-05-13T00:00:00', pv: 9 },
+        { t: '2026-05-12T00:00:00', pv: 1, gridImport: 8.4 },
+        { t: '2026-05-13T00:00:00', pv: 9, gridImport: 4.2 },
       ],
     })
     render(<DashboardClient />)
@@ -325,6 +325,13 @@ describe('DashboardClient', () => {
     expect(await screen.findByTestId('dispatch-chart')).toHaveTextContent('1 samples, pv 1 to 1')
     await user.click(screen.getByRole('combobox', { name: 'Choose day' }))
     expect(await screen.findByText('Dispatch calendar')).toBeInTheDocument()
+    // Short runs default to Week view with live day telemetry, and can switch to bounded Month view.
+    expect(screen.getByRole('grid', { name: 'Dispatch week' })).toBeInTheDocument()
+    expect(screen.getByText(/8\.4 kW/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'month' }))
+    expect(screen.getByRole('grid', { name: 'Dispatch month' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Previous month' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next month' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Last day' }))
     expect(screen.getByTestId('dispatch-chart')).toHaveTextContent('1 samples, pv 9 to 9')
   })

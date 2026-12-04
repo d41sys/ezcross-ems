@@ -2,15 +2,10 @@
 
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import {
   Building2,
-  CalendarDays,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   FolderKanban,
   Layers,
   MoreHorizontal,
@@ -21,16 +16,16 @@ import {
 } from 'lucide-react'
 
 import { DashboardSkeleton, HOME_LAYOUT } from '@/components/dashboard/dashboard-skeleton'
+import { DispatchCalendar } from '@/components/dashboard/dispatch-calendar'
 import { HomeComposer } from '@/components/dashboard/home-composer'
 import { WorkspaceInventory } from '@/components/dashboard/workspace-inventory'
-import { clockOf, sameCalendarDay, splitDispatchDays } from '@/components/dashboard/dispatch-days'
+import { clockOf, splitDispatchDays } from '@/components/dashboard/dispatch-days'
 import { dispatchPowerSeries, type BuildingDispatchPoint } from '@/components/experiments/results-chart'
 import { formatMinutes } from '@/components/forecasting/results/run-data'
 import {
   Alert,
   Badge,
   Button,
-  Calendar,
   CardStat,
   DropdownMenu,
   DropdownMenuContent,
@@ -38,9 +33,6 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   Link,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Select,
   SelectContent,
   SelectItem,
@@ -271,18 +263,12 @@ const BLOCK = 'rounded-xl border border-(--border-default) bg-(--surface-bg) p-2
 const shortDate = (time: number) => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 const runCount = (site: Site) => (site.runs.length === 0 ? 'no runs yet' : `${site.runs.length} run${site.runs.length === 1 ? '' : 's'}`)
 
-const HOME_EASE = [0.22, 1, 0.36, 1] as const
-
 function EnvironmentList({ sites }: { sites: Site[] }) {
   const [all, setAll] = useState(false)
-  const reduceMotion = useReducedMotion()
   const shown = all ? sites : sites.slice(0, LIST_ROWS)
   return (
-    <motion.section
+    <section
       aria-labelledby="environments-heading"
-      initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.24, delay: reduceMotion ? 0 : 0.04, ease: HOME_EASE }}
       className={`flex max-h-[40%] min-h-0 shrink-0 flex-col ${BLOCK}`}
     >
       <div className={RAIL_LABEL}>
@@ -329,7 +315,7 @@ function EnvironmentList({ sites }: { sites: Site[] }) {
           </Button>
         ) : null}
       </div>
-    </motion.section>
+    </section>
   )
 }
 
@@ -356,26 +342,14 @@ function Configuration({
   onBuilding: (name: string) => void
 }) {
   const fields = run ? runFields(run) : environmentFields(site)
-  const reduceMotion = useReducedMotion()
-  const configKey = run ? `run-${run.id}` : `env-${site.environment.id}`
   return (
-    <motion.section
+    <section
       aria-labelledby="configuration-heading"
-      initial={reduceMotion ? false : { opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.26, delay: reduceMotion ? 0 : 0.08, ease: HOME_EASE }}
       className={`flex min-h-0 flex-1 flex-col overflow-y-auto ${BLOCK}`}
     >
       <Text as="h2" id="configuration-heading" variant="caption" weight="medium" className={RAIL_LABEL}>
         Configuration
       </Text>
-      <motion.div
-        key={configKey}
-        initial={reduceMotion ? false : { opacity: 0.35, y: 3 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.18, ease: HOME_EASE }}
-        className="flex flex-col"
-      >
       {run ? (
         <div className={`${FIELDS} items-center gap-y-1 px-2`}>
           <Text size="sm" tone="muted" id="home-run-label">
@@ -432,8 +406,7 @@ function Configuration({
           </Text>,
         ])}
       </dl>
-      </motion.div>
-    </motion.section>
+    </section>
   )
 }
 
@@ -467,7 +440,6 @@ function Dispatch({
   )
   const days = useMemo(() => splitDispatchDays(rows), [rows])
   const [pickedState, setPickedState] = useState<{ runId?: number; day: number }>({ runId: run?.id, day: 0 })
-  const [calendarOpen, setCalendarOpen] = useState(false)
   const picked = pickedState.runId === run?.id ? pickedState.day : 0
   const setPicked = (next: number) => setPickedState({ runId: run?.id, day: next })
   const day = Math.min(picked, Math.max(0, days.length - 1))
@@ -488,17 +460,7 @@ function Dispatch({
 
   if (points.length === 0) return <EmptyState size="compact" className="m-auto" title="This run stored no dispatch data" />
 
-  const dayName = (i: number) => days[i]?.title ?? `Day ${i + 1}`
-  const selectedDate = dayDates[day]
   const stepMin = run?.metalearnConfig?.secondsPerTimeStep ? formatMinutes(run.metalearnConfig.secondsPerTimeStep / 60) : null
-  const pickByDate = (date: Date | undefined) => {
-    if (!date) return
-    const idx = dayDates.findIndex((d) => sameCalendarDay(d, date))
-    if (idx !== -1) {
-      setPicked(idx)
-      setCalendarOpen(false)
-    }
-  }
 
   return (
     <>
@@ -514,107 +476,14 @@ function Dispatch({
             </>
           ) : null}
         </div>
-        <div
-          role="group"
-          aria-label="Dispatch day"
-          className="inline-flex items-center gap-0.5 rounded-lg border border-(--border-default) bg-(--surface-subtle) p-0.5"
-        >
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-6 rounded-md text-(--text-soft) hover:bg-(--surface-bg) hover:text-(--text-default)"
-            aria-label="Previous day"
-            disabled={day <= 0}
-            onClick={() => setPicked(day - 1)}
-          >
-            <ChevronLeft aria-hidden="true" className="size-3.5" />
-          </Button>
-          <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="bare"
-                size="bare"
-                role="combobox"
-                aria-label="Choose day"
-                aria-expanded={calendarOpen}
-                aria-haspopup="dialog"
-                className="inline-flex h-6 items-center gap-1.5 rounded-md border border-(--border-subtle) bg-(--surface-bg) px-2.5 text-xs font-medium tabular-nums text-(--text-default) transition-colors duration-150 hover:border-(--border-default)"
-              >
-                <CalendarDays aria-hidden="true" className="size-3.5 shrink-0 text-(--accent-text)" />
-                <span>{dayName(day)}</span>
-                {days.length > 1 ? (
-                  <span className="text-[11px] font-normal text-(--text-muted)">
-                    {day + 1}/{days.length}
-                  </span>
-                ) : null}
-                <ChevronDown aria-hidden="true" className="size-3 text-(--text-muted)" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" sideOffset={6} className="w-auto p-0 shadow-none">
-              <div className="flex items-center justify-between gap-4 border-b border-(--border-subtle) px-3 py-2">
-                <Text as="p" size="xs" weight="semibold">
-                  Dispatch calendar
-                </Text>
-                <span className="rounded-md bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
-                  {days.length} {days.length === 1 ? 'day' : 'days'}
-                </span>
-              </div>
-              <div className="p-2">
-                <Calendar
-                  mode="single"
-                  selected={selectedDate}
-                  defaultMonth={selectedDate}
-                  onSelect={pickByDate}
-                  disabled={(date) => !dayDates.some((d) => sameCalendarDay(d, date))}
-                  className="p-0"
-                />
-              </div>
-              {days.length > 1 ? (
-                <div className="flex items-center justify-between gap-2 border-t border-(--border-subtle) px-2.5 py-2">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-xs text-(--text-soft)"
-                    disabled={day === 0}
-                    onClick={() => {
-                      setPicked(0)
-                      setCalendarOpen(false)
-                    }}
-                  >
-                    First day
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 px-2 text-xs text-(--text-soft)"
-                    disabled={day === days.length - 1}
-                    onClick={() => {
-                      setPicked(days.length - 1)
-                      setCalendarOpen(false)
-                    }}
-                  >
-                    Last day
-                  </Button>
-                </div>
-              ) : null}
-            </PopoverContent>
-          </Popover>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="size-6 rounded-md text-(--text-soft) hover:bg-(--surface-bg) hover:text-(--text-default)"
-            aria-label="Next day"
-            disabled={day >= days.length - 1}
-            onClick={() => setPicked(day + 1)}
-          >
-            <ChevronRight aria-hidden="true" className="size-3.5" />
-          </Button>
-        </div>
+        <DispatchCalendar
+          days={days}
+          dayDates={dayDates}
+          selectedIndex={day}
+          onSelectIndex={setPicked}
+          rows={rows}
+          stepLabel={stepMin}
+        />
       </div>
       <EnergyTimeSeriesChart
         labels={labels}
@@ -644,18 +513,10 @@ function Result({
   results: ExperimentResults | null | undefined
   building: string
 }) {
-  const reduceMotion = useReducedMotion()
-  const headerKey = run ? `run-${run.id}-${building}` : `env-${site.environment.id}`
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-start justify-between gap-4 border-b border-(--border-subtle) px-4 py-3">
-        <motion.div
-          key={headerKey}
-          initial={reduceMotion ? false : { opacity: 0.4, x: -4 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.18, ease: HOME_EASE }}
-          className="flex min-w-0 flex-col gap-1"
-        >
+        <div className="flex min-w-0 flex-col gap-1">
           <div className="flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1">
             <Text as="h2" variant="heading">
               {run ? run.name : site.environment.name}
@@ -669,7 +530,7 @@ function Result({
               {' The chart shows one day at a time; the figures below are for the whole run.'}
             </Text>
           ) : null}
-        </motion.div>
+        </div>
         <div className="flex shrink-0 items-center gap-2">
           {run ? (
             <Button asChild variant="default" size="sm" className="h-7 px-3">
@@ -744,9 +605,8 @@ function Result({
   )
 }
 
-/** The figures close the result: four flat recessed hairline tiles under the chart with subtle stagger. */
-function Figures({ results, runId }: { results: ExperimentResults | null | undefined; runId?: number }) {
-  const reduceMotion = useReducedMotion()
+/** The figures close the result: four flat recessed hairline tiles under the chart. */
+function Figures({ results }: { results: ExperimentResults | null | undefined }) {
   const items = KPIS.flatMap(({ key, format, ...item }) => {
     const value = results?.metrics?.[key]
     return typeof value === 'number' && Number.isFinite(value) ? [{ ...item, value: format(value) }] : []
@@ -754,16 +614,13 @@ function Figures({ results, runId }: { results: ExperimentResults | null | undef
   if (items.length === 0) return null
   return (
     <div className={`grid shrink-0 grid-cols-2 gap-2.5 border-t border-(--border-subtle) p-3.5 ${items.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
-      {items.map((item, idx) => (
-        <motion.div
-          key={`${runId ?? 'none'}-${item.label}`}
-          initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, delay: reduceMotion ? 0 : idx * 0.035, ease: HOME_EASE }}
+      {items.map((item) => (
+        <div
+          key={item.label}
           className="rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5"
         >
           <CardStat label={item.label} sublabel={item.sub} value={item.value} />
-        </motion.div>
+        </div>
       ))}
     </div>
   )
@@ -775,7 +632,6 @@ function Figures({ results, runId }: { results: ExperimentResults | null | undef
 export function DashboardClient() {
   const { data: session, status } = useSession()
   const router = useRouter()
-  const reduceMotion = useReducedMotion()
   const token = session?.user?.accessToken
   const { sites, failed, reload } = useSites(token)
   const [inventoryOpen, setInventoryOpen] = useState(false)
@@ -796,6 +652,8 @@ export function DashboardClient() {
 
   if (!failed && !sites) return <DashboardSkeleton />
 
+  const showInventory = inventoryOpen && Boolean(token)
+
   return (
     <div className={HOME_LAYOUT.page} data-testid="dashboard-overview">
       <h1 className="sr-only">Home</h1>
@@ -804,16 +662,11 @@ export function DashboardClient() {
         aria-hidden="true"
         data-testid="composer-blur-backdrop"
         onClick={() => setComposerActive(false)}
-        className={`absolute inset-0 z-20 bg-(--surface-canvas)/55 backdrop-blur-[5px] transition-opacity duration-200 ease-[cubic-bezier(0.2,0,0,1)] will-change-[opacity] motion-reduce:transition-none ${
+        className={`absolute inset-0 z-20 bg-(--surface-canvas)/60 backdrop-blur-[6px] transition-opacity duration-[200ms] ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity] motion-reduce:transition-none ${
           composerActive ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}
       />
-      <motion.div
-        initial={reduceMotion ? false : { opacity: 0, y: -6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22, ease: HOME_EASE }}
-        className={`${HOME_LAYOUT.top} relative flex-col items-stretch gap-2.5 lg:flex-row lg:items-start lg:justify-between`}
-      >
+      <div className={`${HOME_LAYOUT.top} relative flex-col items-stretch gap-2.5 lg:flex-row lg:items-start lg:justify-between`}>
         <div className="hidden xl:block xl:w-44 xl:shrink-0" aria-hidden="true" />
         <div className="flex min-w-0 flex-1 justify-center">
           <HomeComposer
@@ -836,71 +689,47 @@ export function DashboardClient() {
             Workspace inventory
           </Button>
         </div>
-      </motion.div>
-      <AnimatePresence mode="wait" initial={false}>
-        {inventoryOpen && token ? (
-          <motion.div
-            key="workspace-inventory"
-            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-            transition={{ duration: 0.2, ease: HOME_EASE }}
-            className="flex min-h-0 flex-1 flex-col"
-          >
-            <WorkspaceInventory token={token} />
-          </motion.div>
-        ) : failed ? (
-          <motion.div
-            key="home-failed"
-            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: HOME_EASE }}
-            className="flex flex-1 items-center justify-center p-8"
-          >
-            <Alert
-              className="w-full max-w-2xl"
-              variant="danger"
-              title="Home did not load"
-              description="The environments and their runs could not be read from the server."
-              action={
-                <Button variant="outline" size="sm" onClick={reload}>
-                  Retry
-                </Button>
-              }
-            />
-          </motion.div>
-        ) : !site ? (
-          <motion.div
-            key="home-empty"
-            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: HOME_EASE }}
-            className="flex flex-1 items-center justify-center p-8"
-          >
-            <EmptyState
-              title="No environments yet"
-              description="Create an environment and run an optimisation on it. Its dispatch chart and figures then appear here."
-              action={
-                <Button asChild variant="outline" size="sm">
-                  <Link href="/environments" animation="none" variant="subtle" className="text-(--text-default)">
-                    <Plus aria-hidden="true" />
-                    New environment
-                  </Link>
-                </Button>
-              }
-            />
-          </motion.div>
-        ) : (
-          <motion.div
-            key="home-workspace"
-            initial={reduceMotion ? false : { opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-            transition={{ duration: 0.2, ease: HOME_EASE }}
-            className="flex min-h-0 flex-1 flex-col"
-          >
+      </div>
+
+      {/* Persistent body: keeping the workbench mounted avoids blank flashes and chart remounts when toggling inventory. */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          aria-hidden={showInventory || undefined}
+          inert={showInventory}
+          className={`flex min-h-0 flex-1 flex-col transition-opacity duration-150 motion-reduce:transition-none ${
+            showInventory ? 'pointer-events-none opacity-0' : 'opacity-100'
+          }`}
+        >
+          {failed ? (
+            <div className="flex flex-1 items-center justify-center p-8">
+              <Alert
+                className="w-full max-w-2xl"
+                variant="danger"
+                title="Home did not load"
+                description="The environments and their runs could not be read from the server."
+                action={
+                  <Button variant="outline" size="sm" onClick={reload}>
+                    Retry
+                  </Button>
+                }
+              />
+            </div>
+          ) : !site ? (
+            <div className="flex flex-1 items-center justify-center p-8">
+              <EmptyState
+                title="No environments yet"
+                description="Create an environment and run an optimisation on it. Its dispatch chart and figures then appear here."
+                action={
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/environments" animation="none" variant="subtle" className="text-(--text-default)">
+                      <Plus aria-hidden="true" />
+                      New environment
+                    </Link>
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
             <Tabs
               orientation="vertical"
               value={String(site.environment.id)}
@@ -927,12 +756,18 @@ export function DashboardClient() {
               </div>
               <TabsContent value={String(site.environment.id)} className={`mt-0 ${HOME_LAYOUT.main}`}>
                 <Result site={site} run={run} results={results} building={building} />
-                <Figures results={results} runId={run?.id} />
+                <Figures results={results} />
               </TabsContent>
             </Tabs>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+        </div>
+
+        {showInventory && token ? (
+          <div className="absolute inset-0 z-10 flex min-h-0 flex-col bg-(--surface-canvas)">
+            <WorkspaceInventory token={token} />
+          </div>
+        ) : null}
+      </div>
     </div>
   )
 }

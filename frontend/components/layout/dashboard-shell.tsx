@@ -51,20 +51,35 @@ function WorkspaceFrames({
   nested: boolean
   pathname: string
 }) {
-  const { isOpen, fullView } = useAgent()
+  const { isOpen, fullView, expanded } = useAgent()
   const hideWorkspace = isOpen && fullView
+  const desktopColumns = !isOpen
+    ? 'lg:grid-cols-[100fr_0fr]'
+    : fullView
+      ? 'lg:grid-cols-[0fr_100fr]'
+      : expanded
+        ? 'lg:grid-cols-[60fr_40fr]'
+        : 'lg:grid-cols-[70fr_30fr] xl:grid-cols-[74fr_26fr]'
 
   return (
-    <div className={cn('flex min-h-0 flex-1 px-2.5 pb-2.5 transition-[gap] duration-200 ease-(--ease-out-soft)', hideWorkspace ? 'gap-0' : 'gap-1.5')}>
+    <div
+      className={cn(
+        'grid min-h-0 flex-1 grid-cols-[1fr] px-2.5 pb-2.5 transition-[grid-template-columns,gap] duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+        desktopColumns,
+        isOpen && !fullView ? 'lg:gap-1.5' : 'gap-0',
+      )}
+    >
       {/* `--side-w` is the room the left panel takes: pages start after it, the editor's grid runs behind it.
-          When the AI Agent enters full view, the workspace pane smoothly yields focus to the Agent canvas. */}
+          On desktop, the workspace and Agent pane share a 2-track CSS Grid so open/close and Full View glide in lockstep. */}
       <div
         data-testid="environment-pane"
         aria-hidden={hideWorkspace || undefined}
         inert={hideWorkspace}
         className={cn(
-          'relative isolate min-w-0 origin-left overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-canvas) transition-[flex,width,opacity,transform,--side-w] duration-250 ease-(--ease-out-soft) will-change-[opacity,transform] motion-reduce:transition-none',
-          hideWorkspace ? 'pointer-events-none w-0 flex-none scale-[0.985] border-0 opacity-0' : 'flex-1 scale-100 opacity-100',
+          'relative isolate min-h-0 min-w-0 overflow-hidden rounded-xl border bg-(--surface-canvas) transition-[opacity,border-color,--side-w] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+          hideWorkspace
+            ? 'pointer-events-none border-transparent opacity-0'
+            : 'border-(--border-default) opacity-100',
           inEnvironment ? '[--side-w:4rem]' : '[--side-w:0px]',
           inEnvironment && !navCollapsed && 'lg:[--side-w:15.5rem]',
         )}

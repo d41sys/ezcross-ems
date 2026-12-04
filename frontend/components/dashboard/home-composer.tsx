@@ -160,7 +160,7 @@ export interface HomeComposerProps {
  *  Submitting shifts layout attention directly into the Full-View AI Agent chat panel with live Model Reasoning.
  *  When docked in Split side-panel mode, collapses into a quiet 1-line strip so attention stays on the right panel.
  */
-const COMPOSER_EASE = [0.22, 1, 0.36, 1] as const
+const COMPOSER_EASE = [0.16, 1, 0.3, 1] as const
 
 export function HomeComposer({ run, siteName, context, active, onActiveChange }: HomeComposerProps) {
   const { draft, setDraft, open, openFullView, isOpen, fullView, send, pending, enqueue, newConversation } = useAgent()
@@ -429,63 +429,46 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
 
   return (
     <div ref={wrapperRef} className="relative z-30 w-full max-w-2xl">
-      <AnimatePresence mode="wait" initial={false}>
-        {docked ? (
-          <motion.div
-            key="docked-strip"
-            initial={reduceMotion ? false : { opacity: 0, y: -6, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.99 }}
-            transition={{ duration: 0.2, ease: COMPOSER_EASE }}
-            className="flex w-full items-center justify-between gap-3 rounded-xl border border-(--border-default) bg-(--surface-bg) px-3 py-2"
+      {docked ? (
+        <div className="flex w-full items-center justify-between gap-3 rounded-xl border border-(--border-default) bg-(--surface-bg) px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2 text-xs text-(--text-soft)">
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-(--interactive-primary-bg) motion-safe:animate-pulse" />
+            <span className="truncate">Conversation active in the Agent panel on the right</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {openFullView ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={openFullView}
+                className="h-6 gap-1.5 rounded-md px-2 text-xs font-medium text-(--accent-text) hover:bg-(--interactive-selected-bg)"
+              >
+                <Maximize2 className="size-3" aria-hidden="true" />
+                <span>Full view</span>
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="relative w-full">
+          <form
+            ref={formRef}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            className={`relative flex w-full flex-col overflow-hidden rounded-2xl border bg-(--surface-bg) shadow-none transition-[border-color,background-color] duration-150 ${
+              draggingFile
+                ? 'border-dashed border-(--accent-background-strong) bg-(--interactive-selected-bg)'
+                : active
+                  ? 'border-(--accent-background-strong)'
+                  : 'border-(--border-default)'
+            }`}
+            onSubmit={(event) => {
+              event.preventDefault()
+              void submit()
+            }}
           >
-            <div className="flex min-w-0 items-center gap-2 text-xs text-(--text-soft)">
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-(--interactive-primary-bg) motion-safe:animate-pulse" />
-              <span className="truncate">Conversation active in the Agent panel on the right</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {openFullView ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={openFullView}
-                  className="h-6 gap-1.5 rounded-md px-2 text-xs font-medium text-(--accent-text) hover:bg-(--interactive-selected-bg)"
-                >
-                  <Maximize2 className="size-3" aria-hidden="true" />
-                  <span>Full view</span>
-                </Button>
-              ) : null}
-            </div>
-          </motion.div>
-        ) : (
-          <motion.div
-            key="full-composer"
-            initial={reduceMotion ? false : { opacity: 0, y: 6, scale: 0.99 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4, scale: 0.99 }}
-            transition={{ duration: 0.2, ease: COMPOSER_EASE }}
-            className="relative w-full"
-          >
-            <form
-              ref={formRef}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              className={`relative flex w-full flex-col overflow-hidden border bg-(--surface-bg) shadow-none transition-[border-color,border-radius] duration-150 ${
-                active ? 'rounded-t-2xl rounded-b-none border-b-0' : 'rounded-2xl'
-              } ${
-                draggingFile
-                  ? 'border-dashed border-(--accent-background-strong) bg-(--interactive-selected-bg)'
-                  : active
-                    ? 'border-(--accent-background-strong)'
-                    : 'border-(--border-default)'
-              }`}
-              onSubmit={(event) => {
-                event.preventDefault()
-                void submit()
-              }}
-            >
 
         {/* ── ZONE 1: Top Context & Engine Strip ─────────────────────────────────── */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pt-2 pb-1">
@@ -940,18 +923,19 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
         </div>
       </form>
 
-      {/* ── UNIFIED ATTACHED SUGGESTION DRAWER (zero gap, one Spotlight card) ──── */}
+      {/* ── FLOATING SUGGESTION PANEL (crisp single-unit reveal, zero corner snap or card stagger) ── */}
       <AnimatePresence initial={false}>
         {active ? (
           <motion.div
             key="suggestion-drawer"
             role="region"
             aria-label="AI prompt options"
-            initial={reduceMotion ? false : { opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-            transition={{ duration: 0.2, ease: COMPOSER_EASE }}
-            className="absolute inset-x-0 top-full z-30 rounded-b-2xl border border-t border-(--accent-background-strong) border-t-(--border-subtle) bg-(--surface-bg) p-3 shadow-none will-change-[opacity,transform]"
+            initial={reduceMotion ? false : { opacity: 0, scale: 0.985, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.99, y: -3 }}
+            transition={{ duration: 0.16, ease: COMPOSER_EASE }}
+            style={{ transformOrigin: 'top center' }}
+            className="absolute inset-x-0 top-full z-30 mt-1.5 rounded-2xl border border-(--border-default) bg-(--surface-bg) p-3 shadow-none will-change-[opacity,transform]"
           >
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -998,90 +982,66 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             </div>
 
             {effectiveMode === 'create' ? (
-              <motion.div
-                key="create-grid"
-                initial={reduceMotion ? false : { opacity: 0.2, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.18, ease: COMPOSER_EASE }}
-                className="grid gap-2 sm:grid-cols-2"
-              >
-                  {CREATE_ENV_PRESETS.map((preset, idx) => {
-                    const Icon = preset.icon
-                    return (
-                      <motion.div
-                        key={preset.id}
-                        initial={reduceMotion ? false : { opacity: 0, y: 5 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.18, delay: reduceMotion ? 0 : idx * 0.025, ease: COMPOSER_EASE }}
-                      >
-                        <Button
-                          type="button"
-                          variant="bare"
-                          size="bare"
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => pickPrompt(preset.prompt)}
-                          className="group flex h-full w-full items-start justify-start gap-2.5 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) p-2.5 text-left transition-colors duration-150 hover:border-(--interactive-selected-border) hover:bg-(--interactive-selected-bg)"
-                        >
-                          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)">
-                            <Icon className="size-3.5" aria-hidden="true" />
-                          </span>
-                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="truncate text-xs font-medium text-(--text-default)">{preset.title}</span>
-                            <span className="truncate text-[11px] text-(--text-muted)">{preset.subtitle}</span>
-                            {preset.tags ? (
-                              <span className="mt-0.5 inline-flex text-[10px] font-medium text-(--accent-text)">{preset.tags}</span>
-                            ) : null}
-                          </span>
-                          <ArrowRight
-                            aria-hidden="true"
-                            className="mt-1 size-3.5 shrink-0 text-(--accent-text) opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0.5 group-hover:opacity-100"
-                          />
-                        </Button>
-                      </motion.div>
-                    )
-                  })}
-              </motion.div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {CREATE_ENV_PRESETS.map((preset) => {
+                  const Icon = preset.icon
+                  return (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      variant="bare"
+                      size="bare"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => pickPrompt(preset.prompt)}
+                      className="group flex h-full w-full items-start justify-start gap-2.5 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) p-2.5 text-left transition-colors duration-150 hover:border-(--interactive-selected-border) hover:bg-(--interactive-selected-bg)"
+                    >
+                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)">
+                        <Icon className="size-3.5" aria-hidden="true" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-xs font-medium text-(--text-default)">{preset.title}</span>
+                        <span className="truncate text-[11px] text-(--text-muted)">{preset.subtitle}</span>
+                        {preset.tags ? (
+                          <span className="mt-0.5 inline-flex text-[10px] font-medium text-(--accent-text)">{preset.tags}</span>
+                        ) : null}
+                      </span>
+                      <ArrowRight
+                        aria-hidden="true"
+                        className="mt-1 size-3.5 shrink-0 text-(--accent-text) opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0.5 group-hover:opacity-100"
+                      />
+                    </Button>
+                  )
+                })}
+              </div>
             ) : (
-              <motion.div
-                key="analyze-grid"
-                initial={reduceMotion ? false : { opacity: 0.2, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.18, ease: COMPOSER_EASE }}
-                className="grid gap-2 sm:grid-cols-2"
-              >
-                  {analyzeCards.map((card, idx) => {
-                    const Icon = card.icon
-                    return (
-                      <motion.div
-                        key={card.id}
-                        initial={reduceMotion ? false : { opacity: 0, y: 5 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.18, delay: reduceMotion ? 0 : idx * 0.025, ease: COMPOSER_EASE }}
-                      >
-                        <Button
-                          type="button"
-                          variant="bare"
-                          size="bare"
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => pickPrompt(card.prompt)}
-                          className="group flex h-full w-full items-start justify-start gap-2.5 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) p-2.5 text-left transition-colors duration-150 hover:border-(--border-default) hover:bg-(--surface-bg)"
-                        >
-                          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-(--border-default) bg-(--surface-bg) text-(--text-soft) transition-colors group-hover:border-(--interactive-selected-border) group-hover:text-(--accent-text)">
-                            <Icon className="size-3.5" aria-hidden="true" />
-                          </span>
-                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="truncate text-xs font-medium text-(--text-default)">{card.title}</span>
-                            <span className="truncate text-[11px] text-(--text-muted)">{card.subtitle}</span>
-                          </span>
-                          <ArrowRight
-                            aria-hidden="true"
-                            className="mt-1 size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0.5 group-hover:opacity-100"
-                          />
-                        </Button>
-                      </motion.div>
-                    )
-                  })}
-              </motion.div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {analyzeCards.map((card) => {
+                  const Icon = card.icon
+                  return (
+                    <Button
+                      key={card.id}
+                      type="button"
+                      variant="bare"
+                      size="bare"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => pickPrompt(card.prompt)}
+                      className="group flex h-full w-full items-start justify-start gap-2.5 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) p-2.5 text-left transition-colors duration-150 hover:border-(--border-default) hover:bg-(--surface-bg)"
+                    >
+                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-(--border-default) bg-(--surface-bg) text-(--text-soft) transition-colors group-hover:border-(--interactive-selected-border) group-hover:text-(--accent-text)">
+                        <Icon className="size-3.5" aria-hidden="true" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-xs font-medium text-(--text-default)">{card.title}</span>
+                        <span className="truncate text-[11px] text-(--text-muted)">{card.subtitle}</span>
+                      </span>
+                      <ArrowRight
+                        aria-hidden="true"
+                        className="mt-1 size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-[opacity,transform] duration-150 group-hover:translate-x-0.5 group-hover:opacity-100"
+                      />
+                    </Button>
+                  )
+                })}
+              </div>
             )}
 
             {/* Quiet keyboard & context status footer */}
@@ -1106,9 +1066,8 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
           </motion.div>
         ) : null}
       </AnimatePresence>
-          </motion.div>
-        )}
-      </AnimatePresence>
+        </div>
+      )}
     </div>
   )
 }
