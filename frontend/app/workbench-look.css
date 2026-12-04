@@ -28,40 +28,40 @@
 }
 
 :root:not(.dark):has([data-look='workbench']) {
-  /* Crisp neutral paper surfaces matching the reference light workbench:
-     outer frame (#eceef2) -> canvas (#f4f5f7) -> pure white panels/cards (#ffffff) -> recessed fills (#f1f2f5). */
-  --page-bg: #f4f5f7;
-  --surface-canvas: #f4f5f7;
+  /* Pure neutral paper surfaces matching the reference light workbench:
+     outer frame (#f2f2f4) -> dotted canvas (#f7f7f8) -> pure white panels/cards (#ffffff) -> recessed wells (#f3f3f5). */
+  --page-bg: #f7f7f8;
+  --surface-canvas: #f7f7f8;
   --surface-bg: #ffffff;
-  --surface-50: #f4f5f7;
-  --surface-100: #eceef2;
-  --surface-200: #e2e5eb;
+  --surface-50: #f7f7f8;
+  --surface-100: #f2f2f4;
+  --surface-200: #e7e7eb;
   --surface-default: #ffffff;
-  --surface-subtle: #f1f2f5;
-  --surface-hover: rgba(20, 21, 26, 0.045);
+  --surface-subtle: #f3f3f5;
+  --surface-hover: rgba(20, 20, 22, 0.04);
 
   /* Crisp neutral ink */
-  --text-primary: #14151a;
-  --text-secondary: #525560;
-  --neutral-on-background-strong: #14151a;
-  --neutral-on-background-medium: #525560;
-  --neutral-on-background-weak: #6f7380;
-  --neutral-border: #e3e5eb;
-  --neutral-border-subtle: #edeff3;
+  --text-primary: #141416;
+  --text-secondary: #55555d;
+  --neutral-on-background-strong: #141416;
+  --neutral-on-background-medium: #55555d;
+  --neutral-on-background-weak: #73737c;
+  --neutral-border: #e6e6ea;
+  --neutral-border-subtle: #efeff2;
 
-  /* Vivid emerald focus ring + interactive selection */
+  /* Deep emerald focus ring + interactive selection */
   --focus-ring: var(--accent-background-strong);
-  --focus-ring-soft: rgba(18, 179, 86, 0.20);
+  --focus-ring-soft: rgba(13, 122, 66, 0.18);
 }
 
-/* Dark theme: strictly ascending matte charcoal layers (matches the reference dark workbench):
-     outer frame / gutters        --surface-100     #0a0a0c  deepest obsidian edge
-     canvas (the framed pane)     --page-bg         #101012  matte charcoal ground
-     panels, sidebars, cards      --surface-bg      #19191d  visibly lifted dark charcoal
-     elevated cards & nodes       --surface-default #1e1e23  lifted node/card surface
-     inner fills, inputs, btns    --surface-subtle  #25252b  distinctly lighter recessed fill
-     hover                        --surface-200     #2f2f37  crisp hover lift
-   Green accent stays vivid and luminous: primary CTAs, active nav pill, [ On ] values, canvas flow. */
+/* Dark theme: pure neutral carbon layers (zero blue cast, matching the dark reference workbench):
+     outer frame / gutters        --surface-100     #0c0c0c  deepest carbon edge
+     canvas (the framed pane)     --page-bg         #111111  matte carbon ground
+     panels, sidebars, cards      --surface-bg      #171717  visibly lifted matte charcoal
+     elevated cards & nodes       --surface-default #1c1c1c  lifted node/card surface
+     inner fills, inputs, btns    --surface-subtle  #242424  distinctly lighter recessed fill
+     hover                        --surface-200     #2d2d2d  crisp hover lift
+   Deeper emerald accent stays refined and selective: primary CTAs, active nav pill, [ On ] values, canvas flow. */
 :root.dark:has([data-look='workbench']) {
   --surface-100: var(--graphite-950);
   --page-bg: var(--graphite-925);
@@ -72,14 +72,14 @@
   --surface-200: var(--graphite-750);
   --neutral-background-strong: var(--graphite-800);
   --neutral-background-medium: var(--graphite-850);
-  --neutral-border: rgba(255, 255, 255, 0.10);
-  --neutral-border-subtle: rgba(255, 255, 255, 0.065);
-  --surface-hover: rgba(255, 255, 255, 0.06);
+  --neutral-border: rgba(255, 255, 255, 0.095);
+  --neutral-border-subtle: rgba(255, 255, 255, 0.06);
+  --surface-hover: rgba(255, 255, 255, 0.055);
   --interactive-secondary-bg: var(--graphite-800);
   --interactive-secondary-hover: var(--graphite-750);
   --interactive-ghost-hover: var(--graphite-800);
-  --interactive-selected-bg: rgba(24, 193, 96, 0.16);
-  --interactive-selected-border: rgba(52, 226, 122, 0.32);
+  --interactive-selected-bg: rgba(17, 131, 72, 0.18);
+  --interactive-selected-border: rgba(48, 191, 116, 0.30);
 }
 
 /* Tactile filled controls (inputs, textareas, select triggers): soft neutral fill with
@@ -127,15 +127,15 @@
   letter-spacing: 0;
 }
 
-/* Subtle dot-grid canvas texture (matches both light and dark reference workbenches). */
+/* Delicate dot-grid canvas texture (matches both light and dark reference workbenches). */
 .look-grid {
   background-color: var(--surface-canvas);
-  background-image: radial-gradient(circle, rgba(20, 21, 26, 0.12) 1px, transparent 1px);
+  background-image: radial-gradient(circle, rgba(20, 20, 22, 0.085) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 
 .dark .look-grid {
-  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.065) 1px, transparent 1px);
 }
 
 /* globals.css hides every scrollbar; a panel that scrolls must show that it does. */

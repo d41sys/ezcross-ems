@@ -316,7 +316,7 @@ function Composer({ run, context }: { run: Experiment | undefined; context: stri
   return (
     <form
       ref={formRef}
-      className="flex w-full max-w-2xl flex-col rounded-xl border border-(--border-default) bg-(--surface-bg) p-2 transition-[border-color,box-shadow] duration-200 ease-(--ease-out-soft) focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 motion-reduce:transition-none"
+      className="flex w-full max-w-2xl flex-col rounded-xl border border-(--border-default) bg-(--surface-bg) p-2 shadow-(--shadow-card) transition-[border-color,box-shadow] duration-200 ease-(--ease-out-soft) focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 motion-reduce:transition-none"
       onSubmit={(event) => {
         event.preventDefault()
         void submit()
@@ -435,8 +435,8 @@ function Composer({ run, context }: { run: Experiment | undefined; context: stri
 // ── Rail: which environment, and how its run was set up ───────────────────────
 
 const RAIL_LABEL = 'flex h-7 shrink-0 items-center px-2'
-// Elevated side panels on the canvas with crisp hairline borders (matching the reference workbench panels).
-const BLOCK = 'rounded-xl border border-(--border-default) bg-(--surface-bg) p-2'
+// Elevated side panels on the canvas with crisp hairline borders and soft paper lift.
+const BLOCK = 'rounded-xl border border-(--border-default) bg-(--surface-bg) p-2 shadow-(--shadow-card)'
 const shortDate = (time: number) => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 const runCount = (site: Site) => (site.runs.length === 0 ? 'no runs yet' : `${site.runs.length} run${site.runs.length === 1 ? '' : 's'}`)
 
@@ -518,7 +518,7 @@ function Configuration({
       </Text>
       {run ? (
         <div className={`${FIELDS} items-center gap-y-1 px-2`}>
-          <Text size="sm" id="home-run-label">
+          <Text size="sm" tone="muted" id="home-run-label">
             Run
           </Text>
           <Select value={String(run.id)} onValueChange={onRun}>
@@ -536,7 +536,7 @@ function Configuration({
           </Select>
           {buildings.length > 0 ? (
             <>
-              <Text size="sm" id="home-building-label">
+              <Text size="sm" tone="muted" id="home-building-label">
                 Building
               </Text>
               <Select value={building} onValueChange={onBuilding}>
@@ -555,19 +555,19 @@ function Configuration({
           ) : null}
         </div>
       ) : null}
-      {/* A grey section head parts the two choices from what the run recorded. */}
+      {/* Subtle hairline divider parts the pickers from the recorded run settings (reference inspector rhythm). */}
       {run ? (
-        <Text as="h3" variant="caption" weight="medium" className={`${RAIL_LABEL} mt-2`}>
+        <Text as="h3" variant="caption" weight="medium" className={`${RAIL_LABEL} mt-2.5 border-t border-(--border-subtle) pt-2`}>
           Run settings
         </Text>
       ) : null}
-      {/* One 28px row per field, so the pickers above and the plain values keep one rhythm; a long value wraps from the first line. */}
+      {/* Muted property keys on the left, crisp medium values on the right (matches the reference inspector). */}
       <dl className={`${FIELDS} items-baseline gap-y-1 px-2`}>
         {fields.flatMap((field) => [
-          <Text as="dt" size="sm" key={field.label}>
+          <Text as="dt" size="sm" tone="muted" key={field.label}>
             {field.label}
           </Text>,
-          <Text as="dd" size="sm" className="flex min-h-7 items-center justify-end py-1 text-right tabular-nums" key={`${field.label}-value`}>
+          <Text as="dd" size="sm" weight="medium" className="flex min-h-7 items-center justify-end py-1 text-right tabular-nums" key={`${field.label}-value`}>
             <span className="break-words">{field.value}</span>
           </Text>,
         ])}
@@ -752,9 +752,9 @@ function Figures({ results }: { results: ExperimentResults | null | undefined })
   })
   if (items.length === 0) return null
   return (
-    <div className={`grid shrink-0 grid-cols-2 ${items.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+    <div className={`grid shrink-0 grid-cols-2 gap-2.5 border-t border-(--border-subtle) p-3.5 ${items.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
       {items.map((item) => (
-        <div key={item.label} className="p-4">
+        <div key={item.label} className="rounded-lg bg-(--surface-subtle) px-3.5 py-2.5">
           <CardStat label={item.label} sublabel={item.sub} value={item.value} />
         </div>
       ))}

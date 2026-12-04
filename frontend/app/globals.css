@@ -232,20 +232,19 @@
 @layer base {
   :root {
     color-scheme: light;
-    /* Foundation tokens — crisp cool-neutral paper ramp (matches the reference light workbench) */
+    /* Foundation tokens — pure neutral paper ramp (matches the reference light workbench) */
     --surface-0:   #ffffff;
-    --surface-50:  #f4f5f7;
-    --surface-100: #eceef2;
-    --surface-200: #e2e5eb;
-    --surface-300: #cdd2dc;
+    --surface-50:  #f7f7f8;
+    --surface-100: #f2f2f4;
+    --surface-200: #e7e7eb;
+    --surface-300: #d1d1d8;
 
-    --text-primary:   #14151a;
-    --text-secondary: #525560;
+    --text-primary:   #141416;
+    --text-secondary: #55555d;
 
-    /* One elevation for the whole app and it is not a shadow: a floating
-       surface is edged by a 1px hairline ring. sm/md/lg are aliases so every
-       caller gets the same edge. Surfaces with their own border skip it. */
-    --app-shadow-float: 0 0 0 1px var(--border-default);
+    /* Subtle hairline ring + whisper-soft ambient lift on light paper (matching reference cards). */
+    --app-shadow-float: 0 0 0 1px var(--border-default), 0 2px 8px rgba(15, 15, 20, 0.04);
+    --shadow-card: 0 1px 2px rgba(15, 15, 20, 0.04), 0 2px 6px rgba(15, 15, 20, 0.025);
     --app-shadow-warm-sm: var(--app-shadow-float);
     --app-shadow-warm-md: var(--app-shadow-float);
     --app-shadow-warm-lg: var(--app-shadow-float);
@@ -261,41 +260,41 @@
     --motion-duration-aurora: 10s;
 
     /* ── DS token bridge — light mode ── */
-    --page-bg:                      #f4f5f7;
+    --page-bg:                      #f7f7f8;
     --surface-bg:                   #ffffff;
-    --surface-border:               rgba(20, 21, 26, 0.08);
+    --surface-border:               rgba(20, 20, 22, 0.08);
 
-    /* Vivid emerald green accent (matches the bright energetic punch of the reference CTA) */
-    --accent-background-strong:     #12b356;
-    --accent-background-medium:     #18c460;
+    /* Refined deeper emerald green accent (WCAG AA 5.39:1 with white text; distinct from light success chips) */
+    --accent-background-strong:     #0d7a42;
+    --accent-background-medium:     #129450;
     --accent-background-soft:       #86efac;
-    --accent-background-weak:       #e7faee;
+    --accent-background-weak:       #eaf6ee;
     --accent-on-background-strong:  #ffffff;
     --accent-on-background-medium:  #ffffff;
     --accent-on-background-soft:    #052e16;
-    --accent-on-background-weak:    #0e9648;
+    --accent-on-background-weak:    #0b6b3a;
     /* Brand green used as TEXT/ICON colour (links, active tabs, highlights, [ On ] toggles). */
-    --accent-text:                  #0e9648;
-    --accent-border:                rgba(18, 179, 86, 0.30);
+    --accent-text:                  #0b6b3a;
+    --accent-border:                rgba(13, 122, 66, 0.24);
     --accent-solar:                 #f2c94c;
     --accent-solar-on:              #3a2e00;
 
-    --neutral-background-strong:    #f1f2f5;
+    --neutral-background-strong:    #f3f3f5;
     --neutral-background-medium:    var(--surface-0);
     --neutral-background-weak:      var(--surface-0);
-    --neutral-on-background-strong: #14151a;
-    --neutral-on-background-medium: #525560;
-    --neutral-on-background-weak:   #6f7380;
-    --neutral-border:               #e3e5eb;
-    --neutral-border-subtle:        #edeff3;
+    --neutral-on-background-strong: #141416;
+    --neutral-on-background-medium: #55555d;
+    --neutral-on-background-weak:   #73737c;
+    --neutral-border:               #e6e6ea;
+    --neutral-border-subtle:        #efeff2;
 
     /* Semantic tokens */
     --surface-canvas: var(--page-bg);
     --surface-default: var(--surface-bg);
-    --surface-light-gray: #f8f9fb;
-    --surface-subtle: #f1f2f5;
+    --surface-light-gray: #fafafa;
+    --surface-subtle: #f3f3f5;
     /* Crisp neutral hover wash; translucent so it reads cleanly on white panels and canvas. */
-    --surface-hover: rgba(20, 21, 26, 0.045);
+    --surface-hover: rgba(20, 20, 22, 0.04);
     --surface-overlay: var(--surface-bg);
     --text-default: var(--neutral-on-background-strong);
     --text-soft: var(--neutral-on-background-medium);
@@ -303,22 +302,22 @@
     --border-default: var(--neutral-border);
     --border-subtle: var(--neutral-border-subtle);
     --interactive-primary-bg: var(--accent-background-strong);
-    --interactive-primary-hover: #0e9b49;
+    --interactive-primary-hover: #0a6536;
     --interactive-primary-text: var(--accent-on-background-strong);
-    --interactive-secondary-bg: #f1f2f5;
-    --interactive-secondary-hover: #e5e7ed;
+    --interactive-secondary-bg: #f3f3f5;
+    --interactive-secondary-hover: #e8e8ec;
     --interactive-secondary-text: var(--neutral-on-background-strong);
-    --interactive-ghost-hover: #eff0f4;
+    --interactive-ghost-hover: #f0f0f3;
     --interactive-selected-bg: var(--accent-background-weak);
     --interactive-selected-border: var(--accent-border);
-    --interactive-halo: rgba(18, 179, 86, 0.16);
+    --interactive-halo: rgba(13, 122, 66, 0.14);
     --focus-ring: var(--accent-background-strong);
-    --focus-ring-soft: rgba(18, 179, 86, 0.20);
+    --focus-ring-soft: rgba(13, 122, 66, 0.18);
     /* ── Aliases for tokens referenced by components ── */
     --accent-solid: var(--accent-background-strong);
     --accent-surface: var(--accent-background-weak);
 
-    --border-strong: #cdd2dc;
+    --border-strong: #d1d1d8;
     --success-solid: #16a34a;
     --success-surface: #e7faee;
     --success-border: rgba(22, 163, 74, 0.24);
@@ -401,22 +400,21 @@
 
     --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
     --motion-duration-fast: 150ms;
-    /* ── Obsidian neutral dark ramp ──
-       Distinct matte charcoal steps matching the dark reference workbench:
-       outer frame (#0a0a0c) -> dotted canvas (#101012) -> lifted panels/cards (#19191d)
-       -> elevated card (#1e1e23) -> recessed inputs/wells (#25252b) -> hover (#2f2f37). */
-    --graphite-950: #0a0a0c;
-    --graphite-925: #101012;
-    --graphite-900: #19191d;
-    --graphite-850: #1e1e23;
-    --graphite-800: #25252b;
-    --graphite-750: #2f2f37;
-    --graphite-700: #3a3a44;
-    --graphite-600: #4e4e5a;
-    --graphite-500: #6c6c7a;
-    --graphite-400: #8e8e9b;
-    --graphite-300: #b0b0bc;
-    --graphite-100: #e6e6eb;
+    /* ── Pure neutral carbon dark ramp (zero blue/slate cast, matching the dark reference) ──
+       outer frame (#0c0c0c) -> dotted canvas (#111111) -> lifted panels/cards (#171717)
+       -> elevated card (#1c1c1c) -> recessed inputs/wells (#242424) -> hover (#2d2d2d). */
+    --graphite-950: #0c0c0c;
+    --graphite-925: #111111;
+    --graphite-900: #171717;
+    --graphite-850: #1c1c1c;
+    --graphite-800: #242424;
+    --graphite-750: #2d2d2d;
+    --graphite-700: #383838;
+    --graphite-600: #4c4c4c;
+    --graphite-500: #6b6b6b;
+    --graphite-400: #8e8e93;
+    --graphite-300: #aeaeb2;
+    --graphite-100: #e5e5e7;
     --graphite-50:  #f5f5f7;
 
   }
@@ -434,7 +432,8 @@
     --text-primary:   var(--graphite-50);
     --text-secondary: var(--graphite-300);
 
-    --app-shadow-float: 0 0 0 1px var(--border-default);
+    --app-shadow-float: 0 0 0 1px var(--border-default), 0 4px 16px rgba(0, 0, 0, 0.36);
+    --shadow-card: none;
     --app-shadow-warm-sm: var(--app-shadow-float);
     --app-shadow-warm-md: var(--app-shadow-float);
     --app-shadow-warm-lg: var(--app-shadow-float);
@@ -446,17 +445,17 @@
     --surface-bg:                   var(--graphite-900);
     --surface-border:               rgba(255, 255, 255, 0.10);
 
-    /* Luminous emerald accent on obsidian (matches the glowing vibrant punch of the dark reference CTA) */
-    --accent-background-strong:     #18c160;
-    --accent-background-medium:     #22d46e;
+    /* Rich deeper emerald accent on pure carbon (4.78:1 AA with white CTA text; 8.2:1 for accent text) */
+    --accent-background-strong:     #118348;
+    --accent-background-medium:     #1aa35b;
     --accent-background-soft:       #4ade80;
-    --accent-background-weak:       rgba(24, 193, 96, 0.16);
+    --accent-background-weak:       rgba(17, 131, 72, 0.18);
     --accent-on-background-strong:  #ffffff;
     --accent-on-background-medium:  #4ade80;
     --accent-on-background-soft:    #052e16;
-    --accent-on-background-weak:    #4ade80;
-    --accent-text:                  #34e27a;
-    --accent-border:                rgba(52, 226, 122, 0.32);
+    --accent-on-background-weak:    #30bf74;
+    --accent-text:                  #30bf74;
+    --accent-border:                rgba(48, 191, 116, 0.30);
     --accent-solar:                 #f2c94c;
     --accent-solar-on:              #3a2e00;
 
@@ -466,15 +465,15 @@
     --neutral-on-background-strong: var(--graphite-50);
     --neutral-on-background-medium: var(--graphite-300);
     --neutral-on-background-weak:   var(--graphite-400);
-    --neutral-border:               rgba(255, 255, 255, 0.10);
-    --neutral-border-subtle:        rgba(255, 255, 255, 0.065);
+    --neutral-border:               rgba(255, 255, 255, 0.095);
+    --neutral-border-subtle:        rgba(255, 255, 255, 0.06);
 
     --surface-canvas: var(--page-bg);
     --surface-default: var(--graphite-850);
     --surface-light-gray: var(--graphite-900);
     --surface-subtle: var(--graphite-800);
-    /* Crisp translucent hover lift; works cleanly on obsidian panels and cards. */
-    --surface-hover: rgba(255, 255, 255, 0.06);
+    /* Crisp translucent hover lift; works cleanly on carbon panels and cards. */
+    --surface-hover: rgba(255, 255, 255, 0.055);
     --surface-overlay: var(--surface-bg);
     --text-default: var(--neutral-on-background-strong);
     --text-soft: var(--neutral-on-background-medium);
@@ -482,24 +481,24 @@
     --border-default: var(--neutral-border);
     --border-subtle: var(--neutral-border-subtle);
     --interactive-primary-bg: var(--accent-background-strong);
-    --interactive-primary-hover: #22d46e;
+    --interactive-primary-hover: #159955;
     --interactive-primary-text: var(--accent-on-background-strong);
     --interactive-secondary-bg: var(--graphite-800);
     --interactive-secondary-hover: var(--graphite-750);
     --interactive-secondary-text: var(--neutral-on-background-strong);
     --interactive-ghost-hover: var(--graphite-800);
-    --interactive-selected-bg: rgba(24, 193, 96, 0.16);
-    --interactive-selected-border: rgba(52, 226, 122, 0.32);
-    --interactive-halo: rgba(52, 226, 122, 0.16);
-    --focus-ring: rgba(52, 226, 122, 0.72);
-    --focus-ring-soft: rgba(24, 193, 96, 0.22);
+    --interactive-selected-bg: rgba(17, 131, 72, 0.18);
+    --interactive-selected-border: rgba(48, 191, 116, 0.30);
+    --interactive-halo: rgba(48, 191, 116, 0.15);
+    --focus-ring: rgba(48, 191, 116, 0.65);
+    --focus-ring-soft: rgba(17, 131, 72, 0.24);
     --accent-solid: var(--accent-background-strong);
     --accent-surface: var(--accent-background-weak);
 
     --border-strong: rgba(255, 255, 255, 0.18);
     --success-solid: #22c55e;
-    --success-surface: rgba(34, 197, 94, 0.16);
-    --success-border: rgba(74, 222, 128, 0.28);
+    --success-surface: rgba(34, 197, 94, 0.15);
+    --success-border: rgba(74, 222, 128, 0.26);
     --success-foreground: #4ade80;
     --status-blue: #60a5fa;
     --status-indigo: #818cf8;

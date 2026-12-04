@@ -78,13 +78,13 @@ function EnvironmentCard({ env }: { env: Environment }) {
         <Text variant="small" leading="relaxed" className="line-clamp-2 min-h-[2lh] flex-1">
           {env.description}
         </Text>
-        <dl className="grid grid-cols-3 gap-4">
+        <dl className="grid grid-cols-3 gap-3 rounded-lg bg-(--surface-subtle) px-3 py-2.5">
           {facts.map((fact) => (
             <div key={fact.label} className="flex min-w-0 flex-col gap-0.5">
               <Text as="dt" variant="caption">
                 {fact.label}
               </Text>
-              <Text as="dd" size="sm" className="truncate tabular-nums">
+              <Text as="dd" size="sm" weight="medium" className="truncate tabular-nums">
                 {fact.value}
               </Text>
             </div>
