@@ -812,10 +812,10 @@ export function DashboardClient() {
         initial={reduceMotion ? false : { opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.22, ease: HOME_EASE }}
-        className={`${HOME_LAYOUT.top} relative flex-col items-stretch gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,42rem)_minmax(0,1fr)] lg:items-start`}
+        className={`${HOME_LAYOUT.top} relative flex-col items-stretch gap-2.5 lg:flex-row lg:items-start lg:justify-between`}
       >
-        <div className="hidden lg:block" aria-hidden="true" />
-        <div className="flex min-w-0 justify-center">
+        <div className="hidden xl:block xl:w-44 xl:shrink-0" aria-hidden="true" />
+        <div className="flex min-w-0 flex-1 justify-center">
           <HomeComposer
             run={failed ? undefined : run}
             siteName={failed ? undefined : site?.environment.name}
@@ -824,7 +824,7 @@ export function DashboardClient() {
             onActiveChange={setComposerActive}
           />
         </div>
-        <div className="flex shrink-0 justify-end">
+        <div className="flex shrink-0 justify-end xl:w-44">
           <Button
             variant="outline"
             size="sm"
