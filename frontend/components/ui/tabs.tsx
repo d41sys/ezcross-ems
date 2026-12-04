@@ -166,11 +166,11 @@ const TabsContent = React.forwardRef<
     <TabsPrimitive.Content ref={ref} asChild {...props}>
       <motion.div
         data-slot="tabs-content"
-        initial={reduceMotion ? false : { opacity: 0, [axis]: direction * 16 }}
+        initial={reduceMotion ? false : { opacity: 0, [axis]: direction * 4 }}
         animate={{ opacity: 1, [axis]: 0 }}
-        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
         className={cn(
-          'mt-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          'mt-3 will-change-[opacity,transform] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           className
         )}
       >

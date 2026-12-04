@@ -242,9 +242,9 @@
     --text-primary:   #141416;
     --text-secondary: #55555d;
 
-    /* Subtle hairline ring + whisper-soft ambient lift on light paper (matching reference cards). */
-    --app-shadow-float: 0 0 0 1px var(--border-default), 0 2px 8px rgba(15, 15, 20, 0.04);
-    --shadow-card: 0 1px 2px rgba(15, 15, 20, 0.04), 0 2px 6px rgba(15, 15, 20, 0.025);
+    /* Pure 1px hairline elevation — zero drop shadows anywhere. */
+    --app-shadow-float: 0 0 0 1px var(--border-default);
+    --shadow-card: none;
     --app-shadow-warm-sm: var(--app-shadow-float);
     --app-shadow-warm-md: var(--app-shadow-float);
     --app-shadow-warm-lg: var(--app-shadow-float);
@@ -432,7 +432,7 @@
     --text-primary:   var(--graphite-50);
     --text-secondary: var(--graphite-300);
 
-    --app-shadow-float: 0 0 0 1px var(--border-default), 0 4px 16px rgba(0, 0, 0, 0.36);
+    --app-shadow-float: 0 0 0 1px var(--border-default);
     --shadow-card: none;
     --app-shadow-warm-sm: var(--app-shadow-float);
     --app-shadow-warm-md: var(--app-shadow-float);

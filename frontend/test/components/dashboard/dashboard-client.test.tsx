@@ -286,6 +286,40 @@ describe('DashboardClient', () => {
       await user.click(screen.getByRole('button', { name: 'Example prompts' }))
       expect(await screen.findByRole('menuitem', { name: AGENT_PROMPT_SUGGESTIONS[0] })).toBeInTheDocument()
     })
+
+    it('reveals prompt and create-environment options when focused and fills the prompt on selection', async () => {
+      const user = userEvent.setup()
+      render(<DashboardClient />)
+      const input = await field()
+
+      await user.click(input)
+      expect(screen.getByRole('region', { name: 'AI prompt options' })).toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: /Residential energy community/i }))
+
+      expect(agent.setDraft).toHaveBeenLastCalledWith(
+        'Create a new LEC environment in Eindhoven with 4 residential buildings, rooftop PV, EV chargers, and a shared 100 kWh battery',
+      )
+      expect(agent.open).not.toHaveBeenCalled()
+      expect(agent.send).not.toHaveBeenCalled()
+    })
+  })
+
+  it('opens the dispatch calendar popover inside the chart to pick a day', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getExperimentResults).mockResolvedValue({
+      metrics: {},
+      chartData: [
+        { t: '2026-05-12T00:00:00', pv: 1 },
+        { t: '2026-05-13T00:00:00', pv: 9 },
+      ],
+    })
+    render(<DashboardClient />)
+
+    expect(await screen.findByTestId('dispatch-chart')).toHaveTextContent('1 samples, pv 1 to 1')
+    await user.click(screen.getByRole('combobox', { name: 'Choose day' }))
+    expect(await screen.findByText('Dispatch calendar')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Last day' }))
+    expect(screen.getByTestId('dispatch-chart')).toHaveTextContent('1 samples, pv 9 to 9')
   })
 
   it('steps through the days of the dispatch by its own time steps and stops at the first and last day', async () => {

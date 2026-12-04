@@ -7,15 +7,15 @@ import { PageHeader, Skeleton, Text } from '@/components/ui'
  * ending on one line.
  */
 export const HOME_LAYOUT = {
-  // Delicate dotted neutral canvas holding crisp elevated cards; from 1024px exactly as tall as the pane.
+  // Delicate dotted neutral canvas holding flat hairline cards; from 1024px exactly as tall as the pane.
   page: 'look-grid flex min-h-full flex-col lg:h-full lg:min-h-[40rem]',
-  top: 'flex shrink-0 justify-center px-4 pt-4 pb-2',
+  top: 'flex shrink-0 justify-center px-3 pt-3 pb-1.5',
   // The rail keeps 264px at every width: at 240px a building name and the finish date did not fit.
   frame: 'grid min-h-0 flex-1 lg:grid-cols-[264px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]',
-  // The left column holds two tinted blocks parted by 8px of white.
-  rail: 'm-2 flex min-h-0 min-w-0 flex-col gap-2',
-  // The result sits on an elevated card with a crisp hairline border and subtle paper lift.
-  main: 'm-2 flex min-h-0 min-w-0 flex-col rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-(--shadow-card) lg:ml-0',
+  // The left column holds two hairline cards parted by 8px of canvas.
+  rail: 'm-2.5 flex min-h-0 min-w-0 flex-col gap-2.5',
+  // The result sits on a flat hairline card with zero drop shadow.
+  main: 'm-2.5 flex min-h-0 min-w-0 flex-col rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none lg:ml-0',
 } as const
 
 /** Subtitle of the activity page (shared with its loading state). */

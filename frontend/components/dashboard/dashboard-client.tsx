@@ -7,15 +7,20 @@ import { useSession } from 'next-auth/react'
 import {
   ArrowUp,
   Building2,
+  CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FolderKanban,
   Layers,
   Lightbulb,
   MessageSquarePlus,
   MoreHorizontal,
   Network,
   Plus,
+  Sparkles,
   UsersRound,
+  Zap,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -23,20 +28,26 @@ import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
 import { useAgent } from '@/components/agent/agent-provider'
 import { DashboardSkeleton, HOME_LAYOUT } from '@/components/dashboard/dashboard-skeleton'
 import { WorkspaceInventory } from '@/components/dashboard/workspace-inventory'
-import { clockOf, splitDispatchDays } from '@/components/dashboard/dispatch-days'
+import { clockOf, sameCalendarDay, splitDispatchDays } from '@/components/dashboard/dispatch-days'
 import { dispatchPowerSeries, type BuildingDispatchPoint } from '@/components/experiments/results-chart'
 import { formatMinutes } from '@/components/forecasting/results/run-data'
 import {
   Alert,
   Badge,
   Button,
+  Calendar,
   CardStat,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EmptyState,
   Link,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Select,
   SelectContent,
   SelectItem,
@@ -263,28 +274,99 @@ const buildingsOf = (results: ExperimentResults | null | undefined) =>
 
 // ── Top: the AI prompt ────────────────────────────────────────────────────────
 
+interface EnvironmentPromptPreset {
+  id: string
+  title: string
+  subtitle: string
+  icon: LucideIcon
+  prompt: string
+}
+
+const CREATE_ENV_PROMPTS: readonly EnvironmentPromptPreset[] = [
+  {
+    id: 'lec',
+    title: 'Residential energy community',
+    subtitle: '4 buildings, PV, EV chargers & shared BESS',
+    icon: UsersRound,
+    prompt: 'Create a new LEC environment in Eindhoven with 4 residential buildings, rooftop PV, EV chargers, and a shared 100 kWh battery',
+  },
+  {
+    id: 'office',
+    title: 'Commercial office building',
+    subtitle: '50 kWp PV, 120 kWh BESS & heat pump',
+    icon: Building2,
+    prompt: 'Create a new building environment in NL for an office with 50 kWp solar PV, a 120 kWh battery, and a heat pump',
+  },
+  {
+    id: 'microgrid',
+    title: 'Industrial microgrid',
+    subtitle: '200 kWp PV & 500 kWh peak-shaving battery',
+    icon: Network,
+    prompt: 'Create a new grid network environment in NL with industrial load, 200 kWp PV, and a 500 kWh peak-shaving battery',
+  },
+  {
+    id: 'custom',
+    title: 'Custom environment from prompt',
+    subtitle: 'Describe your own location, assets & tariffs',
+    icon: Plus,
+    prompt: 'Create a new environment named ',
+  },
+]
+
+type ComposerTrayTab = 'all' | 'analyze' | 'create'
+
 /**
- * The prompt to the AI agent: one hairline box in the top rail, the same height whether or not it has focus,
- * so nothing on the page moves or is covered when it is used. The field grows with the text up to about six
- * lines, then scrolls. Under it one quiet row: the run Home is showing, example prompts (a menu, not chips),
- * "New chat", and Send. That row says so when the agent is busy (the message will queue) or a send failed
- * (the text stays in the field). Enter sends, Shift+Enter breaks the line, Enter confirming an IME composition
- * does neither. The prompt stays here until it is sent: only then does the agent pane open, in the chat already
- * running unless "New chat" is on. The pane's composer shares the same text.
+ * The prompt to the AI agent: one flat hairline box in the top rail, with a zero-shift floating
+ * option palette revealed when selected (offering run analysis prompts and create-environment
+ * prompt presets). Focusing or selecting an option never opens the agent pane until submitted.
  */
-function Composer({ run, context }: { run: Experiment | undefined; context: string | null }) {
+function Composer({
+  run,
+  siteName,
+  context,
+}: {
+  run: Experiment | undefined
+  siteName?: string
+  context: string | null
+}) {
   const { draft, setDraft, open, isOpen, send, pending, enqueue, newConversation } = useAgent()
+  const wrapperRef = useRef<HTMLDivElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   // WebKit fires the confirming Enter keydown after `compositionend`; the reset waits a tick.
   const composingRef = useRef(false)
   const [newChat, setNewChat] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [trayOpen, setTrayOpen] = useState(false)
+  const [trayTab, setTrayTab] = useState<ComposerTrayTab>('all')
   const empty = !draft.trim()
+
   // Examples name the run on show; with none, they are the agent pane's own examples.
-  const prompts = run
-    ? [`Explain the dispatch of EXP-${run.id}`, `What drove the result of EXP-${run.id}?`, `Compare EXP-${run.id} with my other runs`]
-    : AGENT_PROMPT_SUGGESTIONS
+  const prompts = useMemo(
+    () =>
+      run
+        ? [
+            `Explain the dispatch of EXP-${run.id}`,
+            `What drove the result of EXP-${run.id}?`,
+            `Compare EXP-${run.id} with my other runs`,
+            `Find peak shaving and battery savings opportunities in EXP-${run.id}`,
+            ...(siteName ? [`Forecast next 7 days PV and load for ${siteName}`] : []),
+          ]
+        : AGENT_PROMPT_SUGGESTIONS,
+    [run, siteName],
+  )
+
+  // Close the focus option palette on outside pointer-down without blocking internal clicks.
+  useEffect(() => {
+    if (!trayOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
+        setTrayOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [trayOpen])
 
   // Grow with the text; the CSS max-height stops it and the field scrolls from there.
   useLayoutEffect(() => {
@@ -294,11 +376,24 @@ function Composer({ run, context }: { run: Experiment | undefined; context: stri
     el.style.height = `${el.scrollHeight}px`
   }, [draft])
 
+  const pickPrompt = (text: string) => {
+    setFailed(false)
+    setDraft(text)
+    setTrayOpen(false)
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(text.length, text.length)
+    })
+  }
+
   // Same rule as the agent pane's composer: a message typed while one is in flight is queued, and a failed send gives the text back.
   const submit = async () => {
     if (empty) return
     const text = draft
     setFailed(false)
+    setTrayOpen(false)
     try {
       // A new chat cannot start under a running turn; the text then joins the current chat's queue.
       if (newChat && !pending) await newConversation()
@@ -313,130 +408,290 @@ function Composer({ run, context }: { run: Experiment | undefined; context: stri
     setDraft(text)
     setFailed(true)
   }
+
+  const showAnalyze = trayTab === 'all' || trayTab === 'analyze'
+  const showCreate = trayTab === 'all' || trayTab === 'create'
+
   return (
-    <form
-      ref={formRef}
-      className="flex w-full max-w-2xl flex-col rounded-xl border border-(--border-default) bg-(--surface-bg) p-2 shadow-(--shadow-card) transition-[border-color,box-shadow] duration-200 ease-(--ease-out-soft) focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20 motion-reduce:transition-none"
-      onSubmit={(event) => {
-        event.preventDefault()
-        void submit()
-      }}
-    >
-      <Textarea
-        ref={inputRef}
-        rows={1}
-        aria-label="Ask the AI agent"
-        placeholder={run ? `Ask the agent about EXP-${run.id}` : 'Ask the agent'}
-        value={draft}
-        onChange={(event) => {
-          setFailed(false)
-          setDraft(event.target.value)
+    <div ref={wrapperRef} className="relative w-full max-w-2xl">
+      <form
+        ref={formRef}
+        className="flex w-full flex-col rounded-xl border border-(--border-default) bg-(--surface-bg) p-2 shadow-none transition-colors duration-150 focus-within:border-(--accent-background-strong)"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void submit()
         }}
-        onCompositionStart={() => {
-          composingRef.current = true
-        }}
-        onCompositionEnd={() => {
-          setTimeout(() => {
-            composingRef.current = false
-          }, 0)
-        }}
-        onKeyDown={(event) => {
-          const { key, shiftKey, nativeEvent } = event
-          if (shouldSubmitOnEnter({ key, shiftKey, isComposing: nativeEvent.isComposing, keyCode: nativeEvent.keyCode }, composingRef.current)) {
-            event.preventDefault()
-            formRef.current?.requestSubmit()
-          } else if (key === 'Escape' && draft.length === 0) {
-            event.currentTarget.blur()
-          }
-        }}
-        className="max-h-36 min-h-0 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-1.5 py-1 leading-6 shadow-none focus-visible:border-0 focus-visible:ring-0"
-      />
-      <div className="mt-1 flex items-center gap-1">
-        <div className="min-w-0 flex-1 px-1.5" aria-live="polite">
-          {failed ? (
-            <Text as="p" variant="caption" tone="danger" role="alert" truncate>
-              Not sent. Your message is still here.
-            </Text>
-          ) : pending ? (
-            <Text as="p" variant="caption" truncate>
-              The agent is working. Sent messages queue.
-            </Text>
-          ) : context ? (
-            <Text as="p" variant="caption" truncate title={context}>
-              Viewing <span className="text-(--text-soft)">{context}</span>
-            </Text>
-          ) : (
-            <Text as="p" variant="caption" truncate>
-              No run in view
-            </Text>
-          )}
-        </div>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" aria-label="Example prompts" className="h-8 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft)">
-              <Lightbulb aria-hidden="true" />
-              <span className="hidden sm:inline">Examples</span>
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="max-w-80"
-            onCloseAutoFocus={(event) => {
-              // Back to the field, not the trigger: an example is a start for the prompt.
-              event.preventDefault()
-              inputRef.current?.focus()
+      >
+        <div className="flex items-start gap-2 px-1">
+          <Sparkles aria-hidden="true" className="mt-2 size-3.5 shrink-0 text-(--accent-text)" />
+          <Textarea
+            ref={inputRef}
+            rows={1}
+            aria-label="Ask the AI agent"
+            placeholder={run ? `Ask the agent about EXP-${run.id}` : 'Ask the agent'}
+            value={draft}
+            onFocus={() => setTrayOpen(true)}
+            onClick={() => setTrayOpen(true)}
+            onChange={(event) => {
+              setFailed(false)
+              setDraft(event.target.value)
             }}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={() => {
+              setTimeout(() => {
+                composingRef.current = false
+              }, 0)
+            }}
+            onKeyDown={(event) => {
+              const { key, shiftKey, nativeEvent } = event
+              if (shouldSubmitOnEnter({ key, shiftKey, isComposing: nativeEvent.isComposing, keyCode: nativeEvent.keyCode }, composingRef.current)) {
+                event.preventDefault()
+                formRef.current?.requestSubmit()
+              } else if (key === 'Escape') {
+                if (trayOpen) setTrayOpen(false)
+                else if (draft.length === 0) event.currentTarget.blur()
+              }
+            }}
+            className="max-h-36 min-h-0 w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-0.5 py-1 leading-6 shadow-none focus-visible:border-0 focus-visible:ring-0"
+          />
+        </div>
+        <div className="mt-1 flex items-center gap-1 border-t border-(--border-subtle) pt-1.5">
+          <div className="min-w-0 flex-1 px-1.5" aria-live="polite">
+            {failed ? (
+              <Text as="p" variant="caption" tone="danger" role="alert" truncate>
+                Not sent. Your message is still here.
+              </Text>
+            ) : pending ? (
+              <Text as="p" variant="caption" truncate>
+                The agent is working. Sent messages queue.
+              </Text>
+            ) : context ? (
+              <Text as="p" variant="caption" truncate title={context}>
+                Viewing <span className="text-(--text-soft)">{context}</span>
+              </Text>
+            ) : (
+              <Text as="p" variant="caption" truncate>
+                No run in view
+              </Text>
+            )}
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label="Create new environment with prompt"
+            aria-expanded={trayOpen && trayTab === 'create'}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (trayOpen && trayTab === 'create') {
+                setTrayOpen(false)
+              } else {
+                setTrayTab('create')
+                setTrayOpen(true)
+                inputRef.current?.focus()
+              }
+            }}
+            className={`h-7 shrink-0 gap-1 px-2 font-medium ${
+              trayOpen && trayTab === 'create'
+                ? 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
+                : 'text-(--accent-text) hover:bg-(--interactive-selected-bg)'
+            }`}
           >
-            {prompts.map((prompt) => (
-              <DropdownMenuItem
-                key={prompt}
-                className="whitespace-normal py-1.5 leading-snug"
-                onSelect={() => {
-                  setFailed(false)
-                  setDraft(prompt)
-                }}
+            <Plus aria-hidden="true" className="size-3.5" />
+            <span className="hidden sm:inline">Create env</span>
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="sm" aria-label="Example prompts" className="h-7 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft)">
+                <Lightbulb aria-hidden="true" />
+                <span className="hidden sm:inline">Examples</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="max-w-80 shadow-none"
+              onCloseAutoFocus={(event) => {
+                // Back to the field, not the trigger: an example is a start for the prompt.
+                event.preventDefault()
+                inputRef.current?.focus()
+              }}
+            >
+              <DropdownMenuLabel>{run ? `EXP-${run.id} analysis` : 'Suggested prompts'}</DropdownMenuLabel>
+              {prompts.map((prompt) => (
+                <DropdownMenuItem
+                  key={prompt}
+                  className="whitespace-normal py-1.5 leading-snug"
+                  onSelect={() => {
+                    setFailed(false)
+                    setDraft(prompt)
+                    setTrayOpen(false)
+                  }}
+                >
+                  {prompt}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>Create new environment</DropdownMenuLabel>
+              {CREATE_ENV_PROMPTS.map((preset) => (
+                <DropdownMenuItem
+                  key={preset.id}
+                  className="whitespace-normal py-1.5 leading-snug"
+                  onSelect={() => {
+                    setFailed(false)
+                    setDraft(preset.prompt)
+                    setTrayOpen(false)
+                  }}
+                >
+                  {preset.title}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label="New chat"
+            aria-pressed={newChat}
+            disabled={pending}
+            onClick={() => setNewChat((on) => !on)}
+            className="h-7 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)"
+          >
+            <MessageSquarePlus aria-hidden="true" />
+            <span className="hidden sm:inline">New chat</span>
+          </Button>
+          {/* The screen's one filled action, and only once there is something to send. While the agent pane is open its own send button is the filled one. */}
+          <Button
+            type="submit"
+            size="icon-sm"
+            variant={empty || isOpen ? 'ghost' : 'default'}
+            className="shrink-0"
+            aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
+            aria-keyshortcuts="Enter"
+            title="Enter sends, Shift+Enter starts a new line"
+            disabled={empty}
+          >
+            <ArrowUp aria-hidden="true" />
+          </Button>
+        </div>
+      </form>
+
+      {/* Focus-revealed prompt & environment-creation palette: zero layout shift, zero shadow, GPU-composited transition. */}
+      <div
+        role="region"
+        aria-label="AI prompt options"
+        aria-hidden={!trayOpen}
+        inert={!trayOpen}
+        className={`absolute inset-x-0 top-full z-30 mt-1.5 rounded-xl border border-(--border-default) bg-(--surface-bg) p-2.5 shadow-none transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.2,0,0,1)] will-change-[opacity,transform] motion-reduce:transition-none ${
+          trayOpen ? 'translate-y-0 opacity-100' : 'pointer-events-none -translate-y-1 opacity-0'
+        }`}
+      >
+        <div className="mb-2 flex items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
+          <div className="flex items-center gap-1" role="group" aria-label="Prompt option categories">
+            {(
+              [
+                { id: 'all', label: 'All options' },
+                { id: 'analyze', label: run ? `Analyze EXP-${run.id}` : 'Analyze' },
+                { id: 'create', label: 'Create environment' },
+              ] as const
+            ).map((tab) => (
+              <Button
+                key={tab.id}
+                type="button"
+                variant="bare"
+                size="bare"
+                aria-pressed={trayTab === tab.id}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setTrayTab(tab.id)}
+                className={`h-6 rounded-md px-2 text-xs font-medium transition-colors duration-150 ${
+                  trayTab === tab.id
+                    ? 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
+                    : 'border border-transparent text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)'
+                }`}
               >
-                {prompt}
-              </DropdownMenuItem>
+                {tab.label}
+              </Button>
             ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-label="New chat"
-          aria-pressed={newChat}
-          disabled={pending}
-          onClick={() => setNewChat((on) => !on)}
-          className="h-8 shrink-0 gap-1.5 px-2 font-normal text-(--text-soft) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)"
-        >
-          <MessageSquarePlus aria-hidden="true" />
-          <span className="hidden sm:inline">New chat</span>
-        </Button>
-        {/* The screen's one filled action, and only once there is something to send. While the agent pane is open its own send button is the filled one. */}
-        <Button
-          type="submit"
-          size="icon-sm"
-          variant={empty || isOpen ? 'ghost' : 'default'}
-          className="shrink-0"
-          aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
-          aria-keyshortcuts="Enter"
-          title="Enter sends, Shift+Enter starts a new line"
-          disabled={empty}
-        >
-          <ArrowUp aria-hidden="true" />
-        </Button>
+          </div>
+          <Text variant="caption" className="hidden sm:inline">
+            Click to fill · Enter to send
+          </Text>
+        </div>
+
+        <div className="flex max-h-72 flex-col gap-2.5 overflow-y-auto">
+          {showCreate ? (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between px-0.5">
+                <Text as="p" variant="caption" weight="medium" className="text-(--text-soft)">
+                  Create new environment with prompt
+                </Text>
+                <Badge variant="brand" size="xs">
+                  Prompt builder
+                </Badge>
+              </div>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {CREATE_ENV_PROMPTS.map((preset) => {
+                  const Icon = preset.icon
+                  return (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      variant="bare"
+                      size="bare"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => pickPrompt(preset.prompt)}
+                      className="flex h-auto items-start justify-start gap-2.5 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-2.5 py-2 text-left transition-colors duration-150 hover:border-(--interactive-selected-border) hover:bg-(--interactive-selected-bg)"
+                    >
+                      <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)">
+                        <Icon className="size-3.5" aria-hidden="true" />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="truncate text-xs font-medium text-(--text-default)">{preset.title}</span>
+                        <span className="truncate text-[11px] text-(--text-muted)">{preset.subtitle}</span>
+                      </span>
+                    </Button>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          {showAnalyze ? (
+            <div className="flex flex-col gap-1">
+              <Text as="p" variant="caption" weight="medium" className="px-0.5 text-(--text-soft)">
+                {run ? `Quick prompts for EXP-${run.id}` : 'Quick prompts'}
+              </Text>
+              <div className="flex flex-col gap-1">
+                {prompts.map((prompt) => (
+                  <Button
+                    key={prompt}
+                    type="button"
+                    variant="bare"
+                    size="bare"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pickPrompt(prompt)}
+                    className="flex h-auto w-full items-center justify-start gap-2 rounded-md px-2 py-1.5 text-left text-xs text-(--text-default) transition-colors duration-150 hover:bg-(--surface-subtle)"
+                  >
+                    <Zap className="size-3 shrink-0 text-(--text-muted)" aria-hidden="true" />
+                    <span className="truncate">{prompt}</span>
+                  </Button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
       </div>
-    </form>
+    </div>
   )
 }
 
 // ── Rail: which environment, and how its run was set up ───────────────────────
 
-const RAIL_LABEL = 'flex h-7 shrink-0 items-center px-2'
-// Elevated side panels on the canvas with crisp hairline borders and soft paper lift.
-const BLOCK = 'rounded-xl border border-(--border-default) bg-(--surface-bg) p-2 shadow-(--shadow-card)'
+const RAIL_LABEL = 'flex h-7 shrink-0 items-center justify-between px-2'
+// Flat hairline side panels on the dotted canvas — zero drop shadows.
+const BLOCK = 'rounded-xl border border-(--border-default) bg-(--surface-bg) p-2.5 shadow-none'
 const shortDate = (time: number) => new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 const runCount = (site: Site) => (site.runs.length === 0 ? 'no runs yet' : `${site.runs.length} run${site.runs.length === 1 ? '' : 's'}`)
 
@@ -445,9 +700,14 @@ function EnvironmentList({ sites }: { sites: Site[] }) {
   const shown = all ? sites : sites.slice(0, LIST_ROWS)
   return (
     <section aria-labelledby="environments-heading" className={`flex max-h-[40%] min-h-0 shrink-0 flex-col ${BLOCK}`}>
-      <Text as="h2" id="environments-heading" variant="caption" weight="medium" className={RAIL_LABEL}>
-        Recent environments
-      </Text>
+      <div className={RAIL_LABEL}>
+        <Text as="h2" id="environments-heading" variant="caption" weight="medium">
+          Recent environments
+        </Text>
+        <span className="rounded-md bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+          {sites.length}
+        </span>
+      </div>
       {/* A fixed share of the rail at most; more rows scroll in here. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <TabsList aria-label="Recent environments">
@@ -578,12 +838,25 @@ function Configuration({
 
 // ── Main: the result. Its chart, then its figures ─────────────────────────────
 
+function localDateFromIso(iso: string | null | undefined): Date {
+  const ms = iso ? Date.parse(iso) : NaN
+  const base = Number.isFinite(ms) ? new Date(ms) : new Date()
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate())
+}
+
 /**
- * One day of the dispatch at a time, with the days read from the rows' own stamps (see `splitDispatchDays`).
- * One building's dispatch when the run has buildings, else the engine's own. A building with no stored series shows none, not the total.
- * The day stays when the building changes, held inside the new series' bounds; a new run remounts this and opens on its first day.
+ * One day of the dispatch at a time, with an integrated calendar popover inside the chart toolbar.
+ * Keeping the chart mounted across run/day switches lets ECharts morph smoothly instead of remounting.
  */
-function Dispatch({ results, building }: { results: ExperimentResults; building: string }) {
+function Dispatch({
+  run,
+  results,
+  building,
+}: {
+  run: Experiment | undefined
+  results: ExperimentResults
+  building: string
+}) {
   const rows = useMemo(
     () =>
       building
@@ -592,38 +865,156 @@ function Dispatch({ results, building }: { results: ExperimentResults; building:
     [results, building],
   )
   const days = useMemo(() => splitDispatchDays(rows), [rows])
-  const [picked, setPicked] = useState(0)
-  const day = Math.min(picked, days.length - 1)
+  const [pickedState, setPickedState] = useState<{ runId?: number; day: number }>({ runId: run?.id, day: 0 })
+  const [calendarOpen, setCalendarOpen] = useState(false)
+  const picked = pickedState.runId === run?.id ? pickedState.day : 0
+  const setPicked = (next: number) => setPickedState({ runId: run?.id, day: next })
+  const day = Math.min(picked, Math.max(0, days.length - 1))
   const from = days[day]?.from ?? 0
   const to = days[day]?.to ?? 0
   const points = useMemo(() => rows.slice(from, to), [rows, from, to])
   const labels = useMemo(() => points.map((p, i) => clockOf(p.t || `t${p.timeStep ?? from + i}`)), [points, from])
   // One value axis: state of charge stays on the full result.
   const series = useMemo(() => dispatchPowerSeries(points), [points])
+
+  // Map every dispatch day to a calendar date (parsed from row stamps, or anchored on the run date).
+  const dayDates = useMemo(() => {
+    if (days.length === 0) return []
+    if (days.every((d) => d.date != null)) return days.map((d) => d.date!)
+    const anchor = localDateFromIso(run?.completedAt ?? run?.createdAt)
+    return days.map((_, i) => new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + i))
+  }, [days, run?.completedAt, run?.createdAt])
+
   if (points.length === 0) return <EmptyState size="compact" className="m-auto" title="This run stored no dispatch data" />
-  const dayName = (i: number) => days[i].title ?? `Day ${i + 1}`
+
+  const dayName = (i: number) => days[i]?.title ?? `Day ${i + 1}`
+  const selectedDate = dayDates[day]
+  const stepMin = run?.metalearnConfig?.secondsPerTimeStep ? formatMinutes(run.metalearnConfig.secondsPerTimeStep / 60) : null
+  const pickByDate = (date: Date | undefined) => {
+    if (!date) return
+    const idx = dayDates.findIndex((d) => sameCalendarDay(d, date))
+    if (idx !== -1) {
+      setPicked(idx)
+      setCalendarOpen(false)
+    }
+  }
+
   return (
     <>
-        <div role="group" aria-label="Dispatch day" className="flex shrink-0 items-center justify-end gap-0.5 pb-1">
-          <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Previous day" disabled={day <= 0} onClick={() => setPicked(day - 1)}>
-            <ChevronLeft aria-hidden="true" />
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pb-2">
+        <div className="flex items-center gap-2 text-xs text-(--text-muted)">
+          {building ? <span className="font-medium text-(--text-soft)">{building}</span> : null}
+          {building ? <span aria-hidden="true">·</span> : null}
+          <span className="tabular-nums">{points.length} samples</span>
+          {stepMin ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{stepMin}</span>
+            </>
+          ) : null}
+        </div>
+        <div
+          role="group"
+          aria-label="Dispatch day"
+          className="inline-flex items-center gap-0.5 rounded-lg border border-(--border-default) bg-(--surface-subtle) p-0.5"
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-6 rounded-md text-(--text-soft) hover:bg-(--surface-bg) hover:text-(--text-default)"
+            aria-label="Previous day"
+            disabled={day <= 0}
+            onClick={() => setPicked(day - 1)}
+          >
+            <ChevronLeft aria-hidden="true" className="size-3.5" />
           </Button>
-          <Select value={String(day)} onValueChange={(value) => setPicked(Number(value))}>
-            <SelectTrigger aria-label="Choose day" className="h-7 w-fit min-w-36 gap-1.5 border-0 bg-transparent px-2 shadow-none hover:bg-(--surface-hover)">
-              <SelectValue>{dayName(day)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent align="end">
-              {days.map((_, i) => (
-                <SelectItem key={i} value={String(i)}>
-                  {dayName(i)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Next day" disabled={day >= days.length - 1} onClick={() => setPicked(day + 1)}>
-            <ChevronRight aria-hidden="true" />
+          <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="bare"
+                size="bare"
+                role="combobox"
+                aria-label="Choose day"
+                aria-expanded={calendarOpen}
+                aria-haspopup="dialog"
+                className="inline-flex h-6 items-center gap-1.5 rounded-md border border-(--border-subtle) bg-(--surface-bg) px-2.5 text-xs font-medium tabular-nums text-(--text-default) transition-colors duration-150 hover:border-(--border-default)"
+              >
+                <CalendarDays aria-hidden="true" className="size-3.5 shrink-0 text-(--accent-text)" />
+                <span>{dayName(day)}</span>
+                {days.length > 1 ? (
+                  <span className="text-[11px] font-normal text-(--text-muted)">
+                    {day + 1}/{days.length}
+                  </span>
+                ) : null}
+                <ChevronDown aria-hidden="true" className="size-3 text-(--text-muted)" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" sideOffset={6} className="w-auto p-0 shadow-none">
+              <div className="flex items-center justify-between gap-4 border-b border-(--border-subtle) px-3 py-2">
+                <Text as="p" size="xs" weight="semibold">
+                  Dispatch calendar
+                </Text>
+                <span className="rounded-md bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+                  {days.length} {days.length === 1 ? 'day' : 'days'}
+                </span>
+              </div>
+              <div className="p-2">
+                <Calendar
+                  mode="single"
+                  selected={selectedDate}
+                  defaultMonth={selectedDate}
+                  onSelect={pickByDate}
+                  disabled={(date) => !dayDates.some((d) => sameCalendarDay(d, date))}
+                  className="p-0"
+                />
+              </div>
+              {days.length > 1 ? (
+                <div className="flex items-center justify-between gap-2 border-t border-(--border-subtle) px-2.5 py-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs text-(--text-soft)"
+                    disabled={day === 0}
+                    onClick={() => {
+                      setPicked(0)
+                      setCalendarOpen(false)
+                    }}
+                  >
+                    First day
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs text-(--text-soft)"
+                    disabled={day === days.length - 1}
+                    onClick={() => {
+                      setPicked(days.length - 1)
+                      setCalendarOpen(false)
+                    }}
+                  >
+                    Last day
+                  </Button>
+                </div>
+              ) : null}
+            </PopoverContent>
+          </Popover>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-6 rounded-md text-(--text-soft) hover:bg-(--surface-bg) hover:text-(--text-default)"
+            aria-label="Next day"
+            disabled={day >= days.length - 1}
+            onClick={() => setPicked(day + 1)}
+          >
+            <ChevronRight aria-hidden="true" className="size-3.5" />
           </Button>
         </div>
+      </div>
       <EnergyTimeSeriesChart
         labels={labels}
         series={series}
@@ -653,9 +1044,8 @@ function Result({
   building: string
 }) {
   return (
-    // 8px on top so the title row sits on the same line as the rail's first label; 16px on the other sides.
-    <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pt-2 pb-4">
-      <header className="flex items-start justify-between gap-4">
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex items-start justify-between gap-4 border-b border-(--border-subtle) px-4 py-3">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1">
             <Text as="h2" variant="heading">
@@ -686,11 +1076,11 @@ function Result({
           ) : null}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="size-7" aria-label="More actions">
+              <Button variant="outline" size="icon-sm" className="size-7 border-(--border-default) bg-(--surface-bg)" aria-label="More actions">
                 <MoreHorizontal aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="shadow-none">
               <DropdownMenuItem asChild>
                 <Link href={`/environments/${site.environment.id}`} animation="none">
                   Open environment
@@ -710,41 +1100,42 @@ function Result({
           </DropdownMenu>
         </div>
       </header>
-      {run && results === undefined ? (
-        chartFallback()
-      ) : results ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {/* A new run is a new series: its day starts again at the first. */}
-          <Dispatch key={run?.id} results={results} building={building} />
-        </div>
-      ) : (
-        <div className="flex flex-1 items-center justify-center p-8">
-          <EmptyState
-            size="compact"
-            title={run ? 'No result for this run' : 'No optimisation result yet'}
-            description={
-              run
-                ? (NO_RESULT[run.status] ?? 'This run has no stored result.')
-                : `Run an optimisation on ${site.environment.name}. Its dispatch chart and figures then appear here.`
-            }
-            action={
-              run ? undefined : (
-                <Button asChild variant="outline" size="sm">
-                  <Link href="/optimization/new" animation="none" variant="subtle" className="text-(--text-default)">
-                    <Plus aria-hidden="true" />
-                    New experiment
-                  </Link>
-                </Button>
-              )
-            }
-          />
-        </div>
-      )}
+      <div className="flex min-h-0 flex-1 flex-col px-4 pt-3 pb-3">
+        {run && results === undefined ? (
+          chartFallback()
+        ) : results ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <Dispatch run={run} results={results} building={building} />
+          </div>
+        ) : (
+          <div className="flex flex-1 items-center justify-center p-8">
+            <EmptyState
+              size="compact"
+              title={run ? 'No result for this run' : 'No optimisation result yet'}
+              description={
+                run
+                  ? (NO_RESULT[run.status] ?? 'This run has no stored result.')
+                  : `Run an optimisation on ${site.environment.name}. Its dispatch chart and figures then appear here.`
+              }
+              action={
+                run ? undefined : (
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/optimization/new" animation="none" variant="subtle" className="text-(--text-default)">
+                      <Plus aria-hidden="true" />
+                      New experiment
+                    </Link>
+                  </Button>
+                )
+              }
+            />
+          </div>
+        )}
+      </div>
     </div>
   )
 }
 
-/** The figures close the result: a row under the chart, parted by space; two by two on a narrow page. */
+/** The figures close the result: four flat recessed hairline tiles under the chart. */
 function Figures({ results }: { results: ExperimentResults | null | undefined }) {
   const items = KPIS.flatMap(({ key, format, ...item }) => {
     const value = results?.metrics?.[key]
@@ -754,7 +1145,7 @@ function Figures({ results }: { results: ExperimentResults | null | undefined })
   return (
     <div className={`grid shrink-0 grid-cols-2 gap-2.5 border-t border-(--border-subtle) p-3.5 ${items.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
       {items.map((item) => (
-        <div key={item.label} className="rounded-lg bg-(--surface-subtle) px-3.5 py-2.5">
+        <div key={item.label} className="rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5">
           <CardStat label={item.label} sublabel={item.sub} value={item.value} />
         </div>
       ))}
@@ -790,18 +1181,20 @@ export function DashboardClient() {
   return (
     <div className={HOME_LAYOUT.page} data-testid="dashboard-overview">
       <h1 className="sr-only">Home</h1>
-      <div className={`${HOME_LAYOUT.top} relative flex-col items-center lg:flex-row`}>
+      <div className={`${HOME_LAYOUT.top} relative flex-col items-center gap-2 lg:flex-row`}>
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
-          className="self-end lg:absolute lg:right-4 lg:top-4"
+          className="h-7 gap-1.5 self-end border-(--border-default) bg-(--surface-bg) px-2.5 text-xs font-medium text-(--text-soft) shadow-none hover:bg-(--surface-subtle) hover:text-(--text-default) aria-pressed:border-(--interactive-selected-border) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text) lg:absolute lg:top-3 lg:right-3"
           aria-pressed={inventoryOpen}
           onClick={() => setInventoryOpen((open) => !open)}
         >
+          <FolderKanban className="size-3.5" aria-hidden="true" />
           Workspace inventory
         </Button>
         <Composer
           run={failed ? undefined : run}
+          siteName={failed ? undefined : site?.environment.name}
           context={failed || !site ? null : [site.environment.name, run && `EXP-${run.id}`, building].filter(Boolean).join(' · ')}
         />
       </div>

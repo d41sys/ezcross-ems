@@ -119,10 +119,13 @@ export function SlidingHighlight({ active, items, inset, className }: SlidingHig
       }
       window.clearTimeout(hideTimer)
       hideTimer = undefined
-      // First placement (and resizes) jump into position; later moves slide.
+      // First placement (and resizes) jump into position; later moves glide on the GPU compositor.
       box.style.transitionProperty =
         reduceMotion ? 'none' : shown && (slide || item !== lastItem) ? 'transform, width, height, opacity' : 'opacity'
-      box.style.transform = `translate(${pos.x + left}px, ${pos.y + top}px)`
+      box.style.transitionDuration = reduceMotion ? '0ms' : '160ms'
+      box.style.transitionTimingFunction = 'cubic-bezier(0.2, 0, 0, 1)'
+      box.style.willChange = 'transform, opacity'
+      box.style.transform = `translate3d(${pos.x + left}px, ${pos.y + top}px, 0)`
       box.style.width = `${item.offsetWidth - left - right}px`
       box.style.height = `${item.offsetHeight - top - bottom}px`
       box.style.opacity = '1'

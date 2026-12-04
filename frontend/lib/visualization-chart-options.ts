@@ -58,7 +58,9 @@ export function buildVisualizationChartOption({
   const stateAxisUnit = series.find((item) => item.yAxisIndex === 1)?.unit ?? '%'
 
   return {
-    animationDurationUpdate: 280,
+    animationDuration: 240,
+    animationEasing: 'cubicOut',
+    animationDurationUpdate: 220,
     animationEasingUpdate: 'cubicOut',
     grid: {
       top: 16,

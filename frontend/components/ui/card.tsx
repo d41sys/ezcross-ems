@@ -54,7 +54,7 @@ const surfaceClassMap: Record<CardSurface, string> = {
 }
 
 const elevationClassMap: Record<CardElevation, string> = {
-  none: 'shadow-(--shadow-card)',
+  none: 'shadow-none',
   sm: 'shadow-float',
   md: 'shadow-float',
   lg: 'shadow-float',
