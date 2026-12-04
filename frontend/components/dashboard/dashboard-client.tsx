@@ -493,7 +493,7 @@ function EnvironmentList({ sites }: { sites: Site[] }) {
 const FIELDS = 'grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4'
 // No edge and no fill: the value with its chevron, and a hover wash that darkens (lightens on ink) whatever block it is on.
 // Pulled 8px right so its chevron ends on the same edge as the plain values below.
-const PICKER = 'h-7 w-fit max-w-full justify-self-end -mr-2 gap-1.5 border-0 bg-transparent px-2 shadow-none hover:bg-black/5 dark:hover:bg-white/10'
+const PICKER = 'h-7 w-fit max-w-full justify-self-end -mr-2 gap-1.5 border-0 bg-transparent px-2 shadow-none hover:bg-(--surface-hover)'
 
 /** What went into the result on show. Picking another run or building redraws the chart and the figures. */
 function Configuration({
@@ -610,7 +610,7 @@ function Dispatch({ results, building }: { results: ExperimentResults; building:
             <ChevronLeft aria-hidden="true" />
           </Button>
           <Select value={String(day)} onValueChange={(value) => setPicked(Number(value))}>
-            <SelectTrigger aria-label="Choose day" className="h-7 w-fit min-w-36 gap-1.5 border-0 bg-transparent px-2 shadow-none hover:bg-black/5 dark:hover:bg-white/10">
+            <SelectTrigger aria-label="Choose day" className="h-7 w-fit min-w-36 gap-1.5 border-0 bg-transparent px-2 shadow-none hover:bg-(--surface-hover)">
               <SelectValue>{dayName(day)}</SelectValue>
             </SelectTrigger>
             <SelectContent align="end">

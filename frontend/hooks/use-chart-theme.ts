@@ -82,23 +82,23 @@ export type ChartTheme = Record<BaseKey, string> & {
 
 /** Server / non-browser fallback (light theme values from globals.css). */
 const FALLBACK_BASE: Record<BaseKey, string> = {
-  textColor: 'rgb(15, 23, 42)',
-  softColor: 'rgb(75, 85, 99)',
-  axisColor: 'rgb(107, 114, 128)',
-  gridColor: 'rgba(0, 0, 0, 0.06)',
-  borderColor: 'rgba(0, 0, 0, 0.1)',
+  textColor: 'rgb(20, 20, 23)',
+  softColor: 'rgb(82, 82, 91)',
+  axisColor: 'rgb(110, 110, 119)',
+  gridColor: 'rgb(237, 237, 241)',
+  borderColor: 'rgb(228, 228, 233)',
   tooltipBg: 'rgb(255, 255, 255)',
-  tooltipBorder: 'rgba(0, 0, 0, 0.1)',
-  tooltipText: 'rgb(15, 23, 42)',
+  tooltipBorder: 'rgb(228, 228, 233)',
+  tooltipText: 'rgb(20, 20, 23)',
   surface: 'rgb(255, 255, 255)',
-  canvas: 'rgb(247, 247, 245)',
-  subtle: 'rgb(243, 244, 246)',
-  accent: 'rgb(11, 110, 59)',
-  accentText: 'rgb(11, 110, 59)',
-  success: 'rgb(16, 185, 129)',
-  warning: 'rgb(245, 158, 11)',
+  canvas: 'rgb(251, 251, 252)',
+  subtle: 'rgb(243, 243, 246)',
+  accent: 'rgb(15, 132, 68)',
+  accentText: 'rgb(13, 122, 65)',
+  success: 'rgb(22, 163, 74)',
+  warning: 'rgb(217, 119, 6)',
   danger: 'rgb(220, 38, 38)',
-  info: 'rgb(14, 165, 233)',
+  info: 'rgb(37, 99, 235)',
 }
 
 const FALLBACK_NODE: Record<ChartNodeKey, string> = {

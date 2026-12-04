@@ -232,15 +232,15 @@
 @layer base {
   :root {
     color-scheme: light;
-    /* Foundation tokens — tinted off-white with subtle green warmth */
-    --surface-0:   #fafbfa;
-    --surface-50:  #f6f7f6;
-    --surface-100: #f0f2f1;
-    --surface-200: #e3e6e4;
-    --surface-300: #d0d4d2;
+    /* Foundation tokens — crisp cool-neutral paper ramp (matches the reference workbench style) */
+    --surface-0:   #ffffff;
+    --surface-50:  #f7f7f9;
+    --surface-100: #f3f3f6;
+    --surface-200: #eaeaef;
+    --surface-300: #d1d1da;
 
-    --text-primary:   #111827;
-    --text-secondary: #6b7280;
+    --text-primary:   #141417;
+    --text-secondary: #52525b;
 
     /* One elevation for the whole app and it is not a shadow: a floating
        surface is edged by a 1px hairline ring. sm/md/lg are aliases so every
@@ -261,41 +261,41 @@
     --motion-duration-aurora: 10s;
 
     /* ── DS token bridge — light mode ── */
-    --page-bg:                      #f7f7f5;
+    --page-bg:                      #fbfbfc;
     --surface-bg:                   #ffffff;
-    --surface-border:               rgba(0,0,0,0.08);
+    --surface-border:               rgba(20, 20, 23, 0.08);
 
-    --accent-background-strong:     #0B6E3B;
-    --accent-background-medium:     #17A957;
-    --accent-background-soft:       #7EE27E;
-    --accent-background-weak:       rgba(23,169,87,0.10);
+    /* Vivid emerald green accent (replaces orange CTA energy while keeping WCAG AA >= 4.5:1) */
+    --accent-background-strong:     #0F8444;
+    --accent-background-medium:     #16A34A;
+    --accent-background-soft:       #86EFAC;
+    --accent-background-weak:       rgba(16, 163, 74, 0.10);
     --accent-on-background-strong:  #ffffff;
     --accent-on-background-medium:  #ffffff;
-    --accent-on-background-soft:    #08331A;
-    --accent-on-background-weak:    #0B6E3B;
-    /* Brand green used as TEXT/ICON colour (links, active tabs, highlights). */
-    --accent-text:                  #0B6E3B;
-    --accent-border:                rgba(23,169,87,0.35);
+    --accent-on-background-soft:    #052E16;
+    --accent-on-background-weak:    #0D7A41;
+    /* Brand green used as TEXT/ICON colour (links, active tabs, highlights, [ On ] toggles). */
+    --accent-text:                  #0D7A41;
+    --accent-border:                rgba(16, 163, 74, 0.28);
     --accent-solar:                 #F2C94C;
     --accent-solar-on:              #3A2E00;
 
     --neutral-background-strong:    var(--surface-100);
     --neutral-background-medium:    var(--surface-50);
     --neutral-background-weak:      var(--surface-0);
-    --neutral-on-background-strong: #0f172a;
-    --neutral-on-background-medium: #374151;
-    --neutral-on-background-weak:   #6b7280;
-    --neutral-border:               rgba(0,0,0,0.1);
-    --neutral-border-subtle:        rgba(0,0,0,0.06);
+    --neutral-on-background-strong: #141417;
+    --neutral-on-background-medium: #52525b;
+    --neutral-on-background-weak:   #6e6e77;
+    --neutral-border:               #e4e4e9;
+    --neutral-border-subtle:        #ededf1;
 
     /* Semantic tokens */
     --surface-canvas: var(--page-bg);
     --surface-default: var(--neutral-background-medium);
-    --surface-light-gray: #fefefe;
+    --surface-light-gray: #fafafa;
     --surface-subtle: var(--neutral-background-strong);
-    /* Soft green-grey hover wash (dropzone, table rows, list rows). Translucent so it
-       reads the same on white panels and darkens the off-white page canvas too. */
-    --surface-hover: color-mix(in oklab, var(--surface-200) 30%, transparent);
+    /* Crisp neutral hover wash; translucent so it reads cleanly on white panels and canvas. */
+    --surface-hover: rgba(20, 20, 23, 0.045);
     --surface-overlay: var(--surface-bg);
     --text-default: var(--neutral-on-background-strong);
     --text-soft: var(--neutral-on-background-medium);
@@ -303,7 +303,7 @@
     --border-default: var(--neutral-border);
     --border-subtle: var(--neutral-border-subtle);
     --interactive-primary-bg: var(--accent-background-strong);
-    --interactive-primary-hover: color-mix(in srgb, var(--accent-background-strong) 82%, white);
+    --interactive-primary-hover: #0C6F39;
     --interactive-primary-text: var(--accent-on-background-strong);
     --interactive-secondary-bg: var(--neutral-background-strong);
     --interactive-secondary-hover: var(--surface-200);
@@ -311,45 +311,38 @@
     --interactive-ghost-hover: var(--surface-100);
     --interactive-selected-bg: var(--accent-background-weak);
     --interactive-selected-border: var(--accent-border);
-    --interactive-halo: color-mix(in srgb, var(--accent-background-medium) 12%, transparent);
-    /* Was color-mix(accent-background-medium 60%, transparent) = rgb(116,203,154) over white,
-     * which is 1.95:1 — below WCAG 1.4.11's 3:1 floor for focus indicators. Full-strength
-     * accent-strong is 6.35:1 against paper. Dark mode already passes (4.26:1) and is unchanged. */
+    --interactive-halo: rgba(16, 163, 74, 0.14);
+    /* Full-strength accent-strong passes WCAG 1.4.11 (4.77:1 against paper). */
     --focus-ring: var(--accent-background-strong);
-    --focus-ring-soft: color-mix(in srgb, var(--accent-background-medium) 18%, transparent);
-    /* ── Aliases for tokens referenced by components but never defined ──
-       --accent-solid and --accent-surface had no definition, so the components using them
-       resolved to nothing. Mapped to their semantic equivalents:
-       accent-solid pairs with --interactive-primary-text (white) at 6.35:1. */
+    --focus-ring-soft: rgba(16, 163, 74, 0.18);
+    /* ── Aliases for tokens referenced by components ── */
     --accent-solid: var(--accent-background-strong);
     --accent-surface: var(--accent-background-weak);
 
-    --border-strong: color-mix(in srgb, var(--neutral-on-background-strong) 20%, transparent);
-    --success-solid: #10b981;
-    --success-surface: color-mix(in srgb, #10b981 12%, var(--surface-default));
-    --success-border: color-mix(in srgb, #10b981 26%, transparent);
-    /* 62%, not 82%: 4.63:1 on the success surface (was 3.12:1). */
-    --success-foreground: color-mix(in srgb, #10b981 62%, var(--text-default));
-    --status-blue: #3b82f6;
-    --status-indigo: #6366f1;
-    --status-violet: #8b5cf6;
-    --status-magenta: #d946ef;
-    --status-pink: #ec4899;
-    --status-red: #ef4444;
-    --status-orange: #f97316;
-    --status-yellow: #fbbf24;
+    --border-strong: #d1d1da;
+    --success-solid: #16a34a;
+    --success-surface: rgba(22, 163, 74, 0.10);
+    --success-border: rgba(22, 163, 74, 0.22);
+    --success-foreground: #0D7A41;
+    --status-blue: #2563eb;
+    --status-indigo: #4f46e5;
+    --status-violet: #7c3aed;
+    --status-magenta: #c026d3;
+    --status-pink: #db2777;
+    --status-red: #dc2626;
+    --status-orange: #ea580c;
+    --status-yellow: #d97706;
     --status-moss: #65a30d;
-    --status-green: #10b981;
-    --status-emerald: #34d399;
+    --status-green: #16a34a;
+    --status-emerald: #10b981;
     --status-aqua: #14b8a6;
-    --status-cyan: #06b6d4;
-    --status-gray: #9ca3af;
-    --warning-solid: #f59e0b;
-    --warning-surface: color-mix(in srgb, #f59e0b 14%, var(--surface-default));
-    --warning-border: color-mix(in srgb, #f59e0b 28%, transparent);
-    /* 56%, not 78%: 4.66:1 on the warning surface (was 2.91:1). */
-    --warning-foreground: color-mix(in srgb, #f59e0b 56%, var(--text-default));
-    --info-solid: #0ea5e9;
+    --status-cyan: #0891b2;
+    --status-gray: #71717a;
+    --warning-solid: #d97706;
+    --warning-surface: rgba(217, 119, 6, 0.10);
+    --warning-border: rgba(217, 119, 6, 0.24);
+    --warning-foreground: #92400e;
+    --info-solid: #2563eb;
 
     /* ── Node icon colours — single source of truth for canvas, panel, palette ── */
     --node-grid:       #6b7280;
@@ -390,18 +383,18 @@
     --market-nl:       #f97316;
     --market-se:       #3b82f6;
     --market-be:       #8b5cf6;
-    --info-surface: color-mix(in srgb, #0ea5e9 12%, var(--surface-default));
-    --info-border: color-mix(in srgb, #0ea5e9 24%, transparent);
-    /* 66%, not 82%: 4.54:1 on the info surface (was 3.36:1). */
-    --info-foreground: color-mix(in srgb, #0ea5e9 66%, var(--text-default));
+    --info-surface: rgba(37, 99, 235, 0.09);
+    --info-border: rgba(37, 99, 235, 0.22);
+    --info-foreground: #1d4ed8;
     --danger-solid: #dc2626;
-    --danger-border: color-mix(in srgb, #ef4444 42%, transparent);
-    --danger-surface: color-mix(in srgb, #ef4444 8%, var(--surface-default));
-    --danger-foreground: color-mix(in srgb, #ef4444 78%, var(--text-default));
+    --danger-border: rgba(220, 38, 38, 0.24);
+    --danger-surface: rgba(220, 38, 38, 0.09);
+    --danger-foreground: #b91c1c;
     --shadow-sm: var(--app-shadow-warm-sm);
     --shadow-md: var(--app-shadow-warm-md);
     --shadow-lg: var(--app-shadow-warm-lg);
 
+    /* ── Motion aliases ── */
     --motion-sm: var(--motion-duration-sm);
     --motion-md: var(--motion-duration-md);
     --motion-lg: var(--motion-duration-lg);
@@ -409,30 +402,32 @@
 
     --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
     --motion-duration-fast: 150ms;
-    /* ── Graphite-green neutral ramp ──
-       One dark neutral scale with a faint green hue (~140°) so every grey sits
-       with the brand green instead of drifting blue (slate) or pure black. */
-    --graphite-950: #0a0b0a;
-    --graphite-925: #0e100e;
-    --graphite-900: #131513;
-    --graphite-850: #181b18;
-    --graphite-800: #1f2320;
-    --graphite-750: #272b28;
-    --graphite-700: #2f3431;
-    --graphite-600: #414843;
-    --graphite-500: #626a64;
-    --graphite-400: #8e968f;
-    --graphite-300: #c3c9c4;
-    --graphite-100: #eaeeeb;
-    --graphite-50:  #f6f8f6;
+    /* ── Obsidian neutral dark ramp ──
+       Clean neutral carbon scale so vivid emerald accents and category pastels
+       (blue, violet, amber, red) stay crisp without muddy tinting. */
+    --graphite-950: #0c0c0e;
+    --graphite-925: #111114;
+    --graphite-900: #16161a;
+    --graphite-850: #1c1c21;
+    --graphite-800: #232329;
+    --graphite-750: #2c2c34;
+    --graphite-700: #35353f;
+    --graphite-600: #484854;
+    --graphite-500: #686876;
+    --graphite-400: #8a8a96;
+    --graphite-300: #a1a1aa;
+    --graphite-100: #e4e4e7;
+    --graphite-50:  #f4f4f6;
 
   }
 
   .dark {
     color-scheme: dark;
+    /* Strictly ascending obsidian elevation:
+       outer frame (#0c0c0e) -> canvas (#111114) -> panels (#16161a) -> cards (#1c1c21) -> recessed fills (#232329) -> hover (#2c2c34) */
     --surface-0:      var(--graphite-925);
     --surface-50:     var(--graphite-900);
-    --surface-100:    var(--graphite-850);
+    --surface-100:    var(--graphite-950);
     --surface-200:    var(--graphite-750);
     --surface-300:    var(--graphite-500);
 
@@ -447,20 +442,21 @@
     --card-border: 1px solid var(--border-subtle);
 
     /* ── DS token bridge — dark mode ── */
-    --page-bg:                      var(--graphite-950);
+    --page-bg:                      var(--graphite-925);
     --surface-bg:                   var(--graphite-900);
-    --surface-border:               var(--graphite-700);
+    --surface-border:               rgba(255, 255, 255, 0.10);
 
-    --accent-background-strong:     #0B6E3B;
-    --accent-background-medium:     #17A957;
-    --accent-background-soft:       #7EE27E;
-    --accent-background-weak:       rgba(23,169,87,0.14);
+    /* Luminous emerald accent on obsidian (4.59:1 AA with white CTA text; 9.63:1 for text accent) */
+    --accent-background-strong:     #0F8746;
+    --accent-background-medium:     #22C55E;
+    --accent-background-soft:       #4ADE80;
+    --accent-background-weak:       rgba(34, 197, 94, 0.13);
     --accent-on-background-strong:  #ffffff;
-    --accent-on-background-medium:  #7EE27E;
-    --accent-on-background-soft:    #08331A;
-    --accent-on-background-weak:    #B6F2C9;
-    --accent-text:                  #5FD08A;
-    --accent-border:                rgba(120,220,160,0.35);
+    --accent-on-background-medium:  #4ADE80;
+    --accent-on-background-soft:    #052E16;
+    --accent-on-background-weak:    #86EFAC;
+    --accent-text:                  #3DD68C;
+    --accent-border:                rgba(61, 214, 140, 0.28);
     --accent-solar:                 #F2C94C;
     --accent-solar-on:              #3A2E00;
 
@@ -470,15 +466,15 @@
     --neutral-on-background-strong: var(--graphite-50);
     --neutral-on-background-medium: var(--graphite-300);
     --neutral-on-background-weak:   var(--graphite-400);
-    --neutral-border:               var(--graphite-700);
-    --neutral-border-subtle:        color-mix(in srgb, var(--graphite-400) 16%, transparent);
+    --neutral-border:               rgba(255, 255, 255, 0.11);
+    --neutral-border-subtle:        rgba(255, 255, 255, 0.07);
 
     --surface-canvas: var(--page-bg);
     --surface-default: var(--neutral-background-medium);
     --surface-light-gray: var(--graphite-900);
     --surface-subtle: var(--neutral-background-strong);
-    /* Soft green-grey hover wash; translucent so it works on panels and the canvas. */
-    --surface-hover: color-mix(in oklab, var(--surface-200) 45%, transparent);
+    /* Crisp translucent hover lift; works cleanly on obsidian panels and cards. */
+    --surface-hover: rgba(255, 255, 255, 0.055);
     --surface-overlay: var(--surface-bg);
     --text-default: var(--neutral-on-background-strong);
     --text-soft: var(--neutral-on-background-medium);
@@ -486,29 +482,25 @@
     --border-default: var(--neutral-border);
     --border-subtle: var(--neutral-border-subtle);
     --interactive-primary-bg: var(--accent-background-strong);
-    --interactive-primary-hover: color-mix(in srgb, var(--accent-background-strong) 82%, white);
+    --interactive-primary-hover: #129A50;
     --interactive-primary-text: var(--accent-on-background-strong);
     --interactive-secondary-bg: var(--graphite-800);
     --interactive-secondary-hover: var(--graphite-750);
     --interactive-secondary-text: var(--neutral-on-background-strong);
     --interactive-ghost-hover: var(--graphite-800);
-    --interactive-selected-bg: color-mix(in srgb, var(--accent-background-medium) 16%, transparent);
-    --interactive-selected-border: color-mix(in srgb, var(--accent-background-soft) 24%, transparent);
-    --interactive-halo: color-mix(in srgb, var(--accent-background-soft) 14%, transparent);
-    --focus-ring: color-mix(in srgb, var(--accent-background-soft) 55%, transparent);
-    --focus-ring-soft: color-mix(in srgb, var(--accent-background-soft) 18%, transparent);
-    /* ── Aliases for tokens referenced by components but never defined ──
-       --accent-solid and --accent-surface had no definition, so the components using them
-       resolved to nothing. Mapped to their semantic equivalents:
-       accent-solid pairs with --interactive-primary-text (white) at 6.35:1. */
+    --interactive-selected-bg: rgba(34, 197, 94, 0.13);
+    --interactive-selected-border: rgba(61, 214, 140, 0.28);
+    --interactive-halo: rgba(61, 214, 140, 0.14);
+    --focus-ring: rgba(61, 214, 140, 0.65);
+    --focus-ring-soft: rgba(61, 214, 140, 0.20);
     --accent-solid: var(--accent-background-strong);
     --accent-surface: var(--accent-background-weak);
 
-    --border-strong: var(--graphite-600);
+    --border-strong: rgba(255, 255, 255, 0.18);
     --success-solid: #34d399;
-    --success-surface: color-mix(in srgb, #10b981 16%, var(--surface-default));
-    --success-border: color-mix(in srgb, #34d399 30%, transparent);
-    --success-foreground: color-mix(in srgb, #6ee7b7 84%, var(--text-default));
+    --success-surface: rgba(34, 197, 94, 0.14);
+    --success-border: rgba(52, 211, 153, 0.26);
+    --success-foreground: #4ade80;
     --status-blue: #60a5fa;
     --status-indigo: #818cf8;
     --status-violet: #a78bfa;
@@ -524,10 +516,10 @@
     --status-cyan: #22d3ee;
     --status-gray: #94a3b8;
     --warning-solid: #fbbf24;
-    --warning-surface: color-mix(in srgb, #f59e0b 16%, var(--surface-default));
-    --warning-border: color-mix(in srgb, #fbbf24 30%, transparent);
-    --warning-foreground: color-mix(in srgb, #fde68a 82%, var(--text-default));
-    --info-solid: #38bdf8;
+    --warning-surface: rgba(245, 158, 11, 0.15);
+    --warning-border: rgba(251, 191, 36, 0.26);
+    --warning-foreground: #fcd34d;
+    --info-solid: #60a5fa;
 
     /* ── Node icon colours (dark) ── */
     --node-grid:       #9ca3af;
@@ -557,37 +549,33 @@
 
     /* ── Entity type colours (dark) ── */
     --entity-lec:      #fbbf24;
-    --entity-lec-surface: color-mix(in srgb, #fbbf24 14%, transparent);
+    --entity-lec-surface: rgba(251, 191, 36, 0.14);
     --entity-building: var(--accent-text);
-    --entity-building-surface: color-mix(in srgb, var(--accent-background-medium) 14%, transparent);
+    --entity-building-surface: rgba(34, 197, 94, 0.14);
 
     /* ── Market badge colours (dark) ── */
     --market-nl:       #fb923c;
     --market-se:       #60a5fa;
     --market-be:       #a78bfa;
-    --info-surface: color-mix(in srgb, #0ea5e9 14%, var(--surface-default));
-    --info-border: color-mix(in srgb, #38bdf8 28%, transparent);
-    --info-foreground: color-mix(in srgb, #7dd3fc 84%, var(--text-default));
+    --info-surface: rgba(59, 130, 246, 0.15);
+    --info-border: rgba(96, 165, 250, 0.26);
+    --info-foreground: #93c5fd;
     --danger-solid: #dc2626;
-    --danger-border: color-mix(in srgb, #f87171 45%, transparent);
-    --danger-surface: color-mix(in srgb, #ef4444 12%, var(--surface-default));
-    --danger-foreground: color-mix(in srgb, #fca5a5 84%, var(--text-default));
+    --danger-border: rgba(248, 113, 113, 0.28);
+    --danger-surface: rgba(239, 68, 68, 0.14);
+    --danger-foreground: #fca5a5;
     --shadow-sm: var(--app-shadow-warm-sm);
     --shadow-md: var(--app-shadow-warm-md);
     --shadow-lg: var(--app-shadow-warm-lg);
 
   }
 
-  /* ── shadcn bridge ──
-     shadcn names alias the DS semantic layer so every primitive (Dialog,
-     Popover, Tooltip, Command, Sheet, Sonner, Calendar) renders on the same
-     neutral + green system. Declared on both selectors so the var() chain
-     re-resolves inside a `.dark` subtree. `accent` is the neutral hover
-     surface (as in shadcn), never the brand colour. */
+  /* ── shadcn bridge & shared semantic aliases ──
+     Declared on both selectors so CSS custom-property inheritance re-resolves
+     inside a `.dark` subtree. `accent` is the neutral hover surface (as in shadcn),
+     never the brand colour. */
   :root,
   .dark {
-    /* Shared semantic aliases that reference mode-overridden tokens — declared on both
-       selectors so CSS custom-property inheritance re-resolves inside `.dark`. */
     --success-text: var(--success-foreground);
     --error-text: var(--danger-foreground);
     --interactive-selected-text: var(--text-default);
