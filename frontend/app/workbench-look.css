@@ -28,43 +28,73 @@
 }
 
 :root:not(.dark):has([data-look='workbench']) {
-  /* surfaces: neutral greys in place of the green-tinted ones */
-  --page-bg: #f7f7f7;
+  /* Crisp neutral paper surfaces matching the reference workbench style:
+     outer frame (#f4f4f6) -> canvas (#fbfbfc) -> panels/cards (#ffffff) -> recessed fills (#f3f3f6). */
+  --page-bg: #fbfbfc;
+  --surface-bg: #ffffff;
   --surface-50: #ffffff;
-  --surface-100: #f5f5f6;
-  --surface-200: #ebebed;
+  --surface-100: #f4f4f6;
+  --surface-200: #eaeaef;
+  --surface-default: #f3f3f6;
+  --surface-subtle: #f3f3f6;
+  --surface-hover: rgba(20, 20, 23, 0.045);
 
-  /* ink: #6e6e73 is 5.0:1 on white, the weakest text still above 4.5:1 */
-  --text-primary: #18181a;
-  --text-secondary: #6e6e73;
-  --neutral-on-background-strong: #18181a;
-  --neutral-on-background-medium: #3f3f41;
-  --neutral-on-background-weak: #6e6e73;
-  --neutral-border: #e5e5e7;
-  --neutral-border-subtle: #efeff1;
+  /* Crisp neutral ink: #6e6e77 is 5.05:1 on white, 4.60:1 on #f3f3f6 fills */
+  --text-primary: #141417;
+  --text-secondary: #52525b;
+  --neutral-on-background-strong: #141417;
+  --neutral-on-background-medium: #52525b;
+  --neutral-on-background-weak: #6e6e77;
+  --neutral-border: #e4e4e9;
+  --neutral-border-subtle: #ededf1;
 
-  /* focus ring in ink, so the green stays free to mean "selected" */
-  --focus-ring: #18181a;
+  /* Vivid emerald focus ring + interactive selection */
+  --focus-ring: var(--accent-background-strong);
+  --focus-ring-soft: rgba(16, 163, 74, 0.16);
 }
 
-/* Dark theme: one step per layer, from the outside in, so no two layers share a colour.
-     frame (header and gutters)  --surface-100   graphite-850
-     canvas (the framed pane)    --page-bg       graphite-950   the darkest layer, the planning ground
-     panels, cards, menus        --surface-bg    graphite-800   one step above the canvas
-     fills inside a panel        --surface-200   graphite-750   hover, inputs, secondary buttons
-   Borders are translucent so one line reads on the canvas and on a panel; a selected row gets a
-   stronger green wash and its own edge. Only semantic tokens are set; the graphite scale is the app's own. */
+/* Dark theme: strictly ascending carbon-obsidian layers (matches the reference dark workbench):
+     outer frame / gutters        --surface-100  #0c0c0e  quietest carbon edge
+     canvas (the framed pane)     --page-bg      #111114  matte obsidian ground
+     panels, sidebars, inspector  --surface-bg   #16161a  lifted panel shell
+     cards & canvas nodes         --surface-default #1c1c21  elevated node card
+     inner fills, inputs, btns    --surface-subtle  #232329  recessed tactile fill
+     hover                        --surface-200  #2c2c34  crisp hover lift
+   Green accent stays vivid and selective: primary CTAs, active nav pill, [ On ] values, canvas flow. */
 :root.dark:has([data-look='workbench']) {
-  --surface-bg: var(--graphite-800);
-  --neutral-background-strong: var(--graphite-750);
-  --neutral-border: color-mix(in srgb, var(--graphite-500) 55%, transparent);
-  --neutral-border-subtle: color-mix(in srgb, var(--graphite-500) 28%, transparent);
-  --surface-hover: color-mix(in oklab, var(--graphite-600) 40%, transparent);
-  --interactive-secondary-bg: var(--graphite-750);
-  --interactive-secondary-hover: var(--graphite-700);
-  --interactive-ghost-hover: var(--graphite-750);
-  --interactive-selected-bg: color-mix(in srgb, var(--accent-background-medium) 22%, transparent);
-  --interactive-selected-border: color-mix(in srgb, var(--accent-background-soft) 32%, transparent);
+  --surface-100: var(--graphite-950);
+  --page-bg: var(--graphite-925);
+  --surface-bg: var(--graphite-900);
+  --surface-default: var(--graphite-850);
+  --surface-subtle: var(--graphite-800);
+  --surface-200: var(--graphite-750);
+  --neutral-background-strong: var(--graphite-800);
+  --neutral-background-medium: var(--graphite-850);
+  --neutral-border: rgba(255, 255, 255, 0.11);
+  --neutral-border-subtle: rgba(255, 255, 255, 0.07);
+  --surface-hover: rgba(255, 255, 255, 0.055);
+  --interactive-secondary-bg: var(--graphite-800);
+  --interactive-secondary-hover: var(--graphite-750);
+  --interactive-ghost-hover: var(--graphite-800);
+  --interactive-selected-bg: rgba(34, 197, 94, 0.13);
+  --interactive-selected-border: rgba(61, 214, 140, 0.28);
+}
+
+/* Tactile filled controls (inputs, textareas, select triggers): soft neutral fill with
+   no resting box border, hairline on hover, and emerald focus ring on focus. */
+:root:has([data-look='workbench']) :where([data-slot='input'], [data-slot='textarea'], [data-slot='input-group'], [data-slot='select-trigger']):not([aria-invalid='true']) {
+  background-color: var(--surface-subtle);
+  border-color: transparent;
+}
+
+:root:has([data-look='workbench']) :where([data-slot='input'], [data-slot='textarea'], [data-slot='input-group'], [data-slot='select-trigger']):not([aria-invalid='true']):hover {
+  border-color: var(--border-default);
+}
+
+:root:has([data-look='workbench']) :where([data-slot='input'], [data-slot='textarea'], [data-slot='select-trigger']):not([aria-invalid='true']):focus-visible,
+:root:has([data-look='workbench']) [data-slot='input-group']:not([aria-invalid='true']):focus-within {
+  background-color: var(--surface-bg);
+  border-color: var(--accent-background-medium);
 }
 
 :root:not(.dark):has([data-look='workbench']) ::selection {
@@ -94,13 +124,11 @@
   letter-spacing: 0;
 }
 
-/* A planning canvas has a measuring grid; the diagram draws its own (React Flow), this is for the other views. */
+/* Subtle dot-grid canvas texture (matches both light and dark reference workbenches). */
 .look-grid {
   background-color: var(--surface-canvas);
-  background-image:
-    linear-gradient(to right, var(--border-subtle) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--border-subtle) 1px, transparent 1px);
-  background-size: 72px 72px;
+  background-image: radial-gradient(circle, var(--border-default) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 /* globals.css hides every scrollbar; a panel that scrolls must show that it does. */

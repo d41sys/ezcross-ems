@@ -104,7 +104,7 @@ export function SuggestionPanel({ suggestions, onApply, onDismiss, closeSignal }
         size="sm"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="bg-(--surface-bg) whitespace-nowrap aria-expanded:border-(--brand-primary) aria-expanded:bg-[color-mix(in_oklab,var(--brand-primary)_12%,var(--surface-bg))]"
+        className="bg-(--surface-bg) whitespace-nowrap aria-expanded:border-(--interactive-selected-border) aria-expanded:bg-(--interactive-selected-bg)"
       >
         <Lightbulb aria-hidden="true" />
         <span>
