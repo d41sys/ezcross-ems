@@ -165,12 +165,14 @@ export function LECFilterPanel({
                       {lec.building_ids.length} bldgs · {lec.transformer_capacity_kw} kW
                     </Text>
                   </div>
-                  {isActive && (
-                    <div
-                      className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: lec.color }}
-                    />
-                  )}
+                  <div
+                    aria-hidden="true"
+                    className={cn(
+                      'mt-1 h-1.5 w-1.5 shrink-0 rounded-full transition-opacity duration-150 motion-reduce:transition-none',
+                      isActive ? 'opacity-100' : 'opacity-0',
+                    )}
+                    style={{ backgroundColor: lec.color }}
+                  />
                 </Button>
               )
             })}

@@ -41,9 +41,9 @@ const emptySimulationRows: SimulationRow[] = []
 const noScopes: SimulationScope[] = []
 const ALL_TARGETS = 'all'
 
-/** Columns of the experiment table: select, experiment, target, three KPIs, status, algorithm, run, compare/details. */
+/** Columns of the experiment table: select, experiment, target, three KPIs, status, algorithm, run, actions (compare/edit/details). */
 const ROW_GRID =
-  'grid-cols-[20px_minmax(116px,1.35fr)_minmax(92px,0.85fr)_72px_68px_58px_82px_74px_92px_54px]'
+  'grid-cols-[20px_minmax(116px,1.35fr)_minmax(92px,0.85fr)_72px_68px_58px_82px_74px_92px_82px]'
 
 /** What an experiment targets: one building, or a community (LEC) of buildings. */
 export interface SimulationScope {
@@ -552,20 +552,20 @@ export function BuildingSimulationPanel({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-3">
+        <div className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Text as="h2" size="sm" weight="semibold" className="text-(--text-default)">Experiments</Text>
+            <Text as="h2" size="sm" weight="semibold" className="shrink-0 text-(--text-default)">Experiments</Text>
             {rows.length > 0 || runCount > 0 ? (
-              <span className="rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+              <span className="shrink-0 rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
                 {rows.length} experiment{rows.length === 1 ? '' : 's'} · {runCount} run{runCount === 1 ? '' : 's'}
               </span>
             ) : (
-              <Text size="xs" tone="muted" className="hidden sm:inline">
+              <Text size="xs" tone="muted" truncate className="hidden sm:inline">
                 Each experiment targets a building or community
               </Text>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <div className="flex min-h-7 shrink-0 items-center justify-end gap-1.5">
             {targets.length > 1 && rows.length > 0 ? (
               <Select value={activeFilterKey} onValueChange={setFilterKey}>
                 <SelectTrigger aria-label="Filter experiments by target" className="h-7 w-fit min-w-44 rounded-[7px] text-xs">
@@ -720,7 +720,7 @@ export function BuildingSimulationPanel({
                   <span>Status</span>
                   <span>Algorithm</span>
                   <span>Run</span>
-                  <span className="text-right">Compare</span>
+                  <span className="text-right">Actions</span>
                 </div>
                 <div className="max-h-[260px] overflow-y-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <div className="relative isolate flex flex-col gap-0.5">
@@ -766,42 +766,32 @@ export function BuildingSimulationPanel({
                           >
                             <span
                               className={cn(
-                                'mx-auto flex size-3.5 items-center justify-center rounded-full border transition-colors duration-150',
+                                'mx-auto flex size-3.5 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150',
                                 !row && 'invisible',
                                 isSelected
                                   ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg)'
                                   : 'border-(--border-strong) bg-(--surface-bg)',
                               )}
                             >
-                              <span className={cn('size-1.5 rounded-full', isSelected ? 'bg-(--interactive-primary-text)' : 'bg-transparent')} />
+                              <span
+                                className={cn(
+                                  'size-1.5 rounded-full bg-(--interactive-primary-text) transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                                  isSelected ? 'scale-100 opacity-100' : 'scale-50 opacity-0',
+                                )}
+                              />
                             </span>
                             <div className="min-w-0">
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <Text as="span" size="xs" weight="semibold" truncate className="text-(--text-default)">
-                                  {description}
-                                </Text>
-                                {row && isSelected ? (
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    onClick={(event) => {
-                                      event.stopPropagation()
-                                      openEditModal(row)
-                                    }}
-                                    size="icon-sm"
-                                    className="size-5 shrink-0 rounded-[5px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3"
-                                    aria-label={`Edit experiment ${label}`}
-                                  >
-                                    <Pencil aria-hidden="true" />
-                                  </Button>
-                                ) : null}
-                              </div>
+                              <Text as="div" size="xs" weight="semibold" truncate className="text-(--text-default)">
+                                {description}
+                              </Text>
                               {row ? (
                                 <Text as="div" size="xs" mono tone="muted" className="mt-0.5 text-[11px]" truncate>
                                   PV {row.pvFactor} · BESS {row.batteryCapacity} kWh · {row.powerContract} kW
                                 </Text>
                               ) : (
-                                <Text size="xs" tone="muted" className="text-[11px]">Deleted; saved run kept</Text>
+                                <Text as="div" size="xs" tone="muted" className="mt-0.5 text-[11px]">
+                                  Deleted; saved run kept
+                                </Text>
                               )}
                             </div>
                             <div className="flex min-w-0 items-center gap-1.5">
@@ -865,11 +855,34 @@ export function BuildingSimulationPanel({
                                   aria-label={`Compare run ${run.runId}`}
                                 />
                               ) : null}
+                              {row ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className={cn(
+                                    'size-6 shrink-0 rounded-[6px] text-(--text-muted) transition-[opacity,color,background-color] duration-150 hover:text-(--text-default) motion-reduce:transition-none [&_svg]:size-3.5',
+                                    isSelected
+                                      ? 'opacity-100'
+                                      : 'opacity-0 group-hover/sim-row:opacity-100 group-focus-within/sim-row:opacity-100 [@media(hover:none)]:opacity-100',
+                                  )}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    openEditModal(row)
+                                  }}
+                                  aria-label={`Edit experiment ${label}`}
+                                  title="Edit experiment"
+                                >
+                                  <Pencil aria-hidden="true" />
+                                </Button>
+                              ) : (
+                                <span aria-hidden="true" className="size-6 shrink-0" />
+                              )}
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="icon-sm"
-                                className="size-6 rounded-[6px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
+                                className="size-6 shrink-0 rounded-[6px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
                                 onClick={(event) => {
                                   event.stopPropagation()
                                   toggleExpansion(entry.key)
