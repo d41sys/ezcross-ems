@@ -11,7 +11,7 @@ export default function Loading() {
       aria-busy="true"
       className="look-grid min-h-full bg-(--surface-canvas) p-2.5"
     >
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3">
+      <div className="flex w-full flex-col gap-3">
         <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5">
           <PageHeader loading size="sm" actions={<Skeleton className="h-8 w-32 rounded-[7px]" />} stats={STATS} />
         </div>

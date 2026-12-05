@@ -40,7 +40,7 @@ export default function ForecastingPage() {
 
   return (
     <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3">
+      <div className="flex w-full flex-col gap-3">
         {error && (
           <Alert variant="danger">
             <AlertDescription>{error}</AlertDescription>

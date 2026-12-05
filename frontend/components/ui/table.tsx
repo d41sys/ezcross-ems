@@ -37,7 +37,7 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
         // Rows scroll without a vertical bar; a table wider than its box shows the horizontal one.
         scrollable ? "overflow-auto" : "overflow-x-auto overflow-y-hidden",
         stickyHeader && cn("overscroll-contain", maxHeightClassName),
-        framed && "rounded-md border border-(--border-default) bg-(--surface-bg)"
+        framed && "rounded-[9px] border border-(--border-subtle) bg-(--surface-bg)"
       )}
     >
       {/* Body-row hover: one box glides between rows (header, footer, selected rows and a lone empty-state row excluded). */}
