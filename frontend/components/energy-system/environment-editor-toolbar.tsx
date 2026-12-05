@@ -93,7 +93,17 @@ export function EnvironmentEditorToolbar({
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <Button variant="outline" size="bare" className={cn(CONTROL, ON_CANVAS)} aria-pressed={runPanelOpen} onClick={onRunPanelToggle}>
+          <Button
+            variant="outline"
+            size="bare"
+            className={cn(
+              CONTROL,
+              ON_CANVAS,
+              'aria-pressed:border-(--interactive-selected-border) aria-pressed:bg-(--interactive-selected-bg) aria-pressed:text-(--accent-text)',
+            )}
+            aria-pressed={runPanelOpen}
+            onClick={onRunPanelToggle}
+          >
             <PlusWorkbenchIcon aria-hidden="true" />
             <span className="max-sm:sr-only">New experiment</span>
           </Button>

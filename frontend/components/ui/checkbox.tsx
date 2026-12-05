@@ -31,7 +31,7 @@ const Checkbox = React.forwardRef<
     )}
     {...props}
   >
-    <CheckboxPrimitive.Indicator className="flex items-center justify-center text-current animate-in zoom-in-75 duration-100">
+    <CheckboxPrimitive.Indicator className="flex items-center justify-center text-current animate-in zoom-in-75 duration-100 motion-reduce:animate-none">
       {icon ? (
         icon
       ) : indicator === 'none' ? null : indicator === 'dot' ? (

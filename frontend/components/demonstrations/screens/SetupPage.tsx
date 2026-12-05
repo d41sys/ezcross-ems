@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ArrowUpRight,
@@ -108,14 +108,15 @@ import {
 /* ── FadeSwap — crossfade when the tree or the selected node changes ───── */
 
 function FadeSwap({ swapKey, children }: { swapKey: string; children: ReactNode }) {
+  const reduceMotion = useReducedMotion()
   return (
     <AnimatePresence initial={false} mode="wait">
       <motion.div
         key={swapKey}
-        initial={{ opacity: 0, y: 4 }}
+        initial={reduceMotion ? false : { opacity: 0, y: 3 }}
         animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.15 }}
+        exit={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
+        transition={reduceMotion ? { duration: 0 } : { duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
       >
         {children}
       </motion.div>

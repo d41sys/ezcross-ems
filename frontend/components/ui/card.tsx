@@ -151,7 +151,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
           <span
             aria-hidden="true"
             data-slot="card-check"
-            className="absolute top-3.5 right-3.5 flex size-5 items-center justify-center rounded-full bg-(--interactive-primary-bg) text-(--interactive-primary-text) animate-in zoom-in-75 duration-150"
+            className="absolute top-3.5 right-3.5 flex size-5 items-center justify-center rounded-full bg-(--interactive-primary-bg) text-(--interactive-primary-text) animate-in zoom-in-75 duration-150 motion-reduce:animate-none"
           >
             <Check className="size-3.5 stroke-[2.5]" />
           </span>

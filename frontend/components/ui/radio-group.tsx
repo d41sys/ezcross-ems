@@ -72,7 +72,7 @@ const RadioGroupItem = React.forwardRef<
       )}
       {...props}
     >
-      <RadioGroupPrimitive.Indicator className="flex items-center justify-center animate-in zoom-in-75 duration-100">
+      <RadioGroupPrimitive.Indicator className="flex items-center justify-center animate-in zoom-in-75 duration-100 motion-reduce:animate-none">
         {variant === 'solid' ? (
           <span aria-hidden="true" className="size-1 rounded-full bg-white" />
         ) : (

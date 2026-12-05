@@ -77,7 +77,6 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
   const reduceMotion = useReducedMotion()
   const [filter, setFilter] = useState<FilterKey>('All')
   const [page, setPage] = useState(1)
-  const [direction, setDirection] = useState<1 | -1>(1)
   const [query, setQuery] = useState('')
   const [retries, setRetries] = useState(0)
   const [load, setLoad] = useState<Load>()
@@ -140,15 +139,11 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
   }, [filter, page, key, retries, token])
 
   const handleFilterChange = (next: FilterKey) => {
-    const prevIdx = FILTER_ORDER.indexOf(filter)
-    const nextIdx = FILTER_ORDER.indexOf(next)
-    setDirection(nextIdx >= prevIdx ? 1 : -1)
     setFilter(next)
     setPage(1)
   }
 
   const handlePageChange = (next: number) => {
-    setDirection(next >= page ? 1 : -1)
     setPage(next)
   }
 
@@ -320,10 +315,10 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
               <AnimatePresence mode="wait" initial={false}>
                 <motion.tbody
                   key={`${filter}:${page}`}
-                  initial={reduceMotion ? false : { opacity: 0, x: direction * 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: direction * -8 }}
-                  transition={{ duration: 0.16, ease: INVENTORY_EASE }}
+                  initial={reduceMotion ? false : { opacity: 0, y: 3 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
+                  transition={reduceMotion ? { duration: 0 } : { duration: 0.12, ease: INVENTORY_EASE }}
                   className="[&_tr:last-child]:border-0"
                 >
                   {visibleItems.map((item) => {

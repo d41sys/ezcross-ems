@@ -105,7 +105,7 @@ export function SuggestionPanel({ suggestions, onApply, onDismiss, closeSignal }
   const warningCount = suggestions.filter((s) => s.severity === 'warning').length
 
   return (
-    <div className="pointer-events-auto flex items-end gap-2">
+    <div className="pointer-events-auto relative flex items-end">
       <Button
         variant="outline"
         size="sm"
@@ -123,17 +123,16 @@ export function SuggestionPanel({ suggestions, onApply, onDismiss, closeSignal }
         )}
       </Button>
 
-      {/* The list opens to the right of the button, growing from its bottom-left corner. Closed, it is inert: out of the tab order and hidden from screen readers. */}
+      {/* Opens to the right using GPU-only opacity + transform (no width thrash / text re-wrap). Closed, it is inert. */}
       <div
         inert={!open}
-        className="w-72 origin-bottom-left overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none motion-reduce:transition-none!"
+        className="absolute bottom-0 left-[calc(100%+0.5rem)] w-72 origin-bottom-left overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none will-change-[opacity,transform] motion-reduce:transition-none!"
         style={{
           transformOrigin: '0 100%',
           opacity: open ? 1 : 0,
-          transform: open ? 'scale(1)' : 'scale(0.96)',
-          width: open ? '18rem' : 0,
+          transform: open ? 'translate3d(0, 0, 0) scale(1)' : 'translate3d(-6px, 0, 0) scale(0.96)',
           pointerEvents: open ? 'auto' : 'none',
-          transition: `opacity 200ms ${EASE_OUT}, transform 200ms ${EASE_OUT}, width 200ms ${EASE_OUT}`,
+          transition: `opacity 180ms ${EASE_OUT}, transform 180ms ${EASE_OUT}`,
         }}
       >
         <div className="flex items-center justify-between gap-2 border-b border-(--border-subtle) px-3.5 py-2.5">

@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from "react"
-import { motion } from "framer-motion"
+import { motion, useReducedMotion } from "framer-motion"
 
 import { cn } from "@/lib/utils"
 import { type ButtonProps, Button } from "@/components/ui/button"
@@ -196,6 +196,7 @@ function DataPagination({
   className,
 }: DataPaginationProps) {
   const layoutId = `pagination-active-${React.useId()}`
+  const reduceMotion = useReducedMotion()
   const safeCount = Math.max(1, pageCount)
   const start = total === 0 ? 0 : (page - 1) * pageSize + 1
   const end = Math.min(page * pageSize, total)
@@ -256,7 +257,7 @@ function DataPagination({
                       layoutId={layoutId}
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-0 -z-10 rounded-[6px] border border-(--border-default) bg-(--surface-bg)"
-                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                     />
                   )}
                   <span className="relative">{p}</span>

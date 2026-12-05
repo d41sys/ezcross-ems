@@ -774,7 +774,7 @@ export function DashboardClient() {
               initial={reduceMotion ? false : { opacity: 0, y: 10, scale: 0.994 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.994 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               className="look-grid absolute inset-0 z-10 flex min-h-0 flex-col p-2.5 will-change-[opacity,transform]"
             >
               <WorkspaceInventory token={token} onClose={() => setInventoryOpen(false)} />

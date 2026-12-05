@@ -1,7 +1,7 @@
 'use client'
 
 // digires-ds-escape: Experiment panel grid uses custom flex layout; table/form component extraction deferred.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Building2, ChevronRight, Network, Pencil, Play, Plus, Sparkles, Square, Trash2, X } from '@/components/ui/solar-icons'
 
@@ -304,19 +304,32 @@ export function BuildingSimulationPanel({
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = panelRef.current
     if (!element || !onHeightChange) return
 
-    const emitHeight = () => onHeightChange(element.getBoundingClientRect().height)
+    let lastHeight = -1
+    let frame: number | null = null
+    const emitHeight = () => {
+      const next = Math.round(element.offsetHeight || element.getBoundingClientRect().height)
+      if (next > 0 && Math.abs(next - lastHeight) >= 1) {
+        lastHeight = next
+        onHeightChange(next)
+      }
+    }
     emitHeight()
 
     const observer = new ResizeObserver(() => {
-      emitHeight()
+      if (frame !== null) cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        frame = null
+        emitHeight()
+      })
     })
     observer.observe(element)
 
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
       observer.disconnect()
     }
   }, [onHeightChange, visibleEntries.length, selectedRowIds.length, showCreateModal, showRunModal, isRunning])
@@ -743,7 +756,7 @@ export function BuildingSimulationPanel({
                               }
                             } : undefined}
                             className={cn(
-                              'grid w-full items-center gap-1.5 rounded-[7px] px-2 py-2 text-left transition-[background-color] duration-150',
+                              'group/sim-row grid w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-2 py-2 text-left transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                               ROW_GRID,
                               'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--focus-ring)',
                               isRowRunning
@@ -865,7 +878,7 @@ export function BuildingSimulationPanel({
                               >
                                 <ChevronRight
                                   className={cn(
-                                    'transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                                    'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                                     isExpanded && 'rotate-90 text-(--accent-text)',
                                   )}
                                   aria-hidden="true"

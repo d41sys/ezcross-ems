@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { motion, AnimatePresence, type HTMLMotionProps } from 'framer-motion'
+import { motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion'
 
 export interface FadeInProps extends Omit<HTMLMotionProps<'div'>, 'children'> {
   children: React.ReactNode
@@ -22,34 +22,39 @@ export function FadeIn({
   children,
   className = '',
   delay = 0,
-  duration = 0.4,
+  duration = 0.28,
   direction = 'up',
   y,
   ...props
 }: FadeInProps) {
+  const reduceMotion = useReducedMotion()
   const delaySec = delay > 10 ? delay / 1000 : delay
   const durationSec = duration > 10 ? duration / 1000 : duration
   const initialY =
     y !== undefined
       ? y
       : direction === 'up'
-        ? 16
+        ? 10
         : direction === 'down'
-          ? -16
+          ? -10
           : 0
   const initialX =
-    direction === 'left' ? -16 : direction === 'right' ? 16 : 0
+    direction === 'left' ? -10 : direction === 'right' ? 10 : 0
 
   return (
     <motion.div
       className={className}
-      initial={{ opacity: 0, x: initialX, y: initialY }}
+      initial={reduceMotion ? false : { opacity: 0, x: initialX, y: initialY }}
       animate={{ opacity: 1, x: 0, y: 0 }}
-      transition={{
-        duration: durationSec,
-        delay: delaySec,
-        ease: [0.22, 1, 0.36, 1],
-      }}
+      transition={
+        reduceMotion
+          ? { duration: 0 }
+          : {
+              duration: durationSec,
+              delay: delaySec,
+              ease: [0.22, 1, 0.36, 1],
+            }
+      }
       {...props}
     >
       {children}
@@ -75,12 +80,12 @@ const container = {
 }
 
 export const staggerItem = {
-  hidden: { opacity: 0, y: 8 },
+  hidden: { opacity: 0, y: 6 },
   show: {
     opacity: 1,
     y: 0,
     transition: {
-      duration: 0.35,
+      duration: 0.24,
       ease: [0.22, 1, 0.36, 1] as const,
     },
   },
@@ -89,22 +94,21 @@ export const staggerItem = {
 export function StaggerList({
   children,
   className,
-  staggerDelay = 0.05,
+  staggerDelay = 0.04,
   ...props
 }: StaggerListProps) {
+  const reduceMotion = useReducedMotion()
   return (
-    <AnimatePresence>
-      <motion.div
-        className={className}
-        variants={container}
-        initial="hidden"
-        animate="show"
-        custom={staggerDelay}
-        {...props}
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
+    <motion.div
+      className={className}
+      variants={container}
+      initial={reduceMotion ? false : 'hidden'}
+      animate="show"
+      custom={reduceMotion ? 0 : staggerDelay}
+      {...props}
+    >
+      {children}
+    </motion.div>
   )
 }
 StaggerList.displayName = 'StaggerList'
@@ -117,8 +121,13 @@ export function StaggerItem({
   children: React.ReactNode
   className?: string
 } & Omit<HTMLMotionProps<'div'>, 'children'>) {
+  const reduceMotion = useReducedMotion()
   return (
-    <motion.div variants={staggerItem} className={className} {...props}>
+    <motion.div
+      variants={reduceMotion ? undefined : staggerItem}
+      className={className}
+      {...props}
+    >
       {children}
     </motion.div>
   )

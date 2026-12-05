@@ -55,10 +55,26 @@ function useScrollIntoViewOnOpen(ref: React.RefObject<HTMLDivElement | null>, op
 const Collapse = React.forwardRef<HTMLDivElement, CollapseProps>(
   ({ open, className, innerClassName, lazy = false, scrollIntoViewOnOpen = false, children, ...props }, forwardedRef) => {
     const [mounted, setMounted] = React.useState(open || !lazy)
+    const [lazyReady, setLazyReady] = React.useState(open || !lazy)
     if (open && !mounted) setMounted(true)
     const ref = React.useRef<HTMLDivElement>(null)
     React.useImperativeHandle(forwardedRef, () => ref.current as HTMLDivElement)
     useScrollIntoViewOnOpen(ref, open, scrollIntoViewOnOpen)
+
+    React.useEffect(() => {
+      if (!mounted || lazyReady) return
+      // Give freshly mounted lazy children one layout frame at 0fr so the first open glides smoothly.
+      let frame2: number | null = null
+      const frame1 = requestAnimationFrame(() => {
+        frame2 = requestAnimationFrame(() => setLazyReady(true))
+      })
+      return () => {
+        cancelAnimationFrame(frame1)
+        if (frame2 !== null) cancelAnimationFrame(frame2)
+      }
+    }, [mounted, lazyReady])
+
+    const expanded = open && (!lazy || lazyReady)
 
     return (
       <div
@@ -67,7 +83,7 @@ const Collapse = React.forwardRef<HTMLDivElement, CollapseProps>(
         data-state={open ? 'open' : 'closed'}
         className={cn(
           'grid transition-[grid-template-rows,opacity] duration-[220ms] ease-(--ease-out-soft) motion-reduce:transition-none',
-          open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+          expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
           className
         )}
         inert={!open}
