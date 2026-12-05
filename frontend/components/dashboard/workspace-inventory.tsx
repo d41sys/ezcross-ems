@@ -302,19 +302,19 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
             >
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead scope="col" className="h-9 bg-(--surface-subtle)/60 px-4 text-[11px] font-medium text-(--text-muted)">
+                  <TableHead scope="col" className="h-9 px-4 text-[11px] font-medium text-(--text-muted)">
                     Item
                   </TableHead>
-                  <TableHead scope="col" className="h-9 w-36 bg-(--surface-subtle)/60 px-4 text-[11px] font-medium text-(--text-muted)">
+                  <TableHead scope="col" className="h-9 w-36 px-4 text-[11px] font-medium text-(--text-muted)">
                     Type
                   </TableHead>
-                  <TableHead scope="col" className="h-9 w-32 bg-(--surface-subtle)/60 px-4 text-[11px] font-medium text-(--text-muted)">
+                  <TableHead scope="col" className="h-9 w-32 px-4 text-[11px] font-medium text-(--text-muted)">
                     Status
                   </TableHead>
-                  <TableHead scope="col" numeric className="h-9 w-36 bg-(--surface-subtle)/60 px-4 text-[11px] font-medium text-(--text-muted)">
+                  <TableHead scope="col" numeric className="h-9 w-36 px-4 text-[11px] font-medium text-(--text-muted)">
                     Created
                   </TableHead>
-                  <TableHead scope="col" className="h-9 w-10 bg-(--surface-subtle)/60 px-3" aria-label="Open" />
+                  <TableHead scope="col" className="h-9 w-10 px-3" aria-label="Open" />
                 </TableRow>
               </TableHeader>
               <AnimatePresence mode="wait" initial={false}>
@@ -330,6 +330,13 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
                     const href = activityHref(item)
                     const meta = KIND_META[item.category]
                     const Icon = meta.icon
+                    const isRun = item.objectType === 'experiment' || item.objectType === 'environment_run'
+                    const subtitle = [
+                      item.environmentName && item.objectType !== 'environment' ? item.environmentName : null,
+                      isRun ? `Run #${item.objectId}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
                     return (
                       <TableRow key={item.id} className="group/inv-row">
                         <TableCell className="px-4 py-2.5">
@@ -352,9 +359,9 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
                                   {item.objectName}
                                 </span>
                               )}
-                              {item.environmentName && item.objectType !== 'environment' ? (
+                              {subtitle ? (
                                 <Text variant="caption" truncate className="text-[11px] text-(--text-muted)">
-                                  {item.environmentName}
+                                  {subtitle}
                                 </Text>
                               ) : null}
                             </div>
@@ -402,7 +409,7 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
 
       {/* Persistent anchored footer bar — stays mounted across page changes so pagination glides smoothly */}
       {data && !failed ? (
-        <footer className="shrink-0 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-3.5 py-2.5">
+        <footer className="shrink-0 px-3.5 pt-0 pb-3">
           <DataPagination
             page={page}
             pageCount={pageCount}
