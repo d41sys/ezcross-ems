@@ -71,7 +71,7 @@ import { cn } from "@/lib/utils";
 import { getLatestCompletedRunForRow } from "@/lib/simulation-runs";
 import { EnergyTimeSeriesLink } from './energy-time-series-link'
 
-const TOOLBAR_SELECT_CLASS = 'h-9 w-auto min-w-32 gap-2'
+const TOOLBAR_SELECT_CLASS = 'h-7 w-auto min-w-32 gap-2 rounded-[7px] text-xs'
 
 interface SimKpis {
   self_consumption_rate?: number;
@@ -139,16 +139,21 @@ const DEFAULT_KPIS = {
 /** Page skeleton shared by the client and the route's `loading.tsx`. */
 export function VisualizationLoadingSkeleton() {
   return (
-    <div role="status" aria-label="Loading visualization" className="flex h-full min-h-0 flex-col gap-4 px-8 pb-5 pt-3">
-      <div className="flex shrink-0 items-center gap-2">
+    <div
+      role="status"
+      aria-label="Loading visualization"
+      aria-busy="true"
+      className="look-grid flex h-full min-h-0 flex-col gap-3 bg-(--surface-canvas) p-2.5"
+    >
+      <div className="flex shrink-0 items-center gap-2 rounded-xl border border-(--border-default) bg-(--surface-bg) px-3.5 py-2.5">
         <Skeleton className="h-4 w-28" />
-        <Skeleton className="ml-2 h-9 w-40" />
-        <Skeleton className="h-9 w-24" />
-        <Skeleton className="h-9 w-40" />
-        <Skeleton className="ml-auto h-9 w-24" />
-        <Skeleton className="h-9 w-20" />
+        <Skeleton className="ml-2 h-7 w-40 rounded-[7px]" />
+        <Skeleton className="h-7 w-20 rounded-[7px]" />
+        <Skeleton className="h-7 w-40 rounded-[7px]" />
+        <Skeleton className="ml-auto h-7 w-24 rounded-[7px]" />
+        <Skeleton className="h-7 w-18 rounded-[7px]" />
       </div>
-      <div className="grid min-h-0 flex-1 grid-rows-2 gap-4">
+      <div className="grid min-h-0 flex-1 grid-rows-2 gap-3">
         <SkeletonChart />
         <SkeletonChart />
       </div>
@@ -554,15 +559,15 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
   const selectedKpis = extractStoredRunConfig(snapshot).selectedKpis
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto px-8 pb-5 pt-3">
-      <header className="flex flex-wrap items-center justify-between gap-2">
+    <div className="look-grid flex h-full min-h-0 flex-col gap-3 overflow-y-auto bg-(--surface-canvas) p-2.5">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-(--border-default) bg-(--surface-bg) px-3.5 py-2.5 shadow-none">
         <div className="flex items-center gap-2">
-          <Link href={`/environments/${envId}/visualization`} variant="subtle">All experiments</Link>
-          {run && <Text as="h2" weight="semibold">Run {run.id} · {run.algorithm}</Text>}
-          {run && <Badge status={run.status.toLowerCase()} size="sm" />}
+          <Link href={`/environments/${envId}/visualization`} variant="subtle" className="text-xs">All experiments</Link>
+          {run && <Text as="h2" size="sm" weight="semibold">Run {run.id} · {run.algorithm}</Text>}
+          {run && <Badge status={run.status.toLowerCase()} size="xs" />}
         </div>
         {run?.status === 'COMPLETED' && token && (
-          <Button size="sm" variant="outline" onClick={() => {
+          <Button size="sm" variant="outline" className="h-7 gap-1.5 rounded-[7px] px-2.5 text-xs [&_svg]:size-3.5" onClick={() => {
             void downloadEnvironmentRun(envId, run.id, token).catch(() => setError('Failed to export this run.'))
           }}>
             <Download aria-hidden="true" />
@@ -881,10 +886,10 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
     pollingRunId != null && (runState.status === 'RUNNING' || runState.status === 'QUEUED' || runState.status === 'PENDING')
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 px-8 pb-5 pt-3">
-      {/* ── Top toolbar ── */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <Text size="sm" weight="medium" tone="soft" truncate className="hidden max-w-48 sm:block">
+    <div className="look-grid flex h-full min-h-0 flex-col gap-3 bg-(--surface-canvas) p-2.5">
+      {/* ── Top workbench toolbar card ── */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-(--border-default) bg-(--surface-bg) px-3.5 py-2.5 shadow-none">
+        <Text size="xs" weight="semibold" truncate className="hidden max-w-48 text-(--text-default) sm:block">
           {buildingDisplayName}
         </Text>
 
@@ -905,6 +910,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
               type="button"
               variant={comparisonMode ? 'secondary' : 'outline'}
               size="sm"
+              className="h-7 rounded-[7px] px-2.5 text-xs"
               onClick={() => setComparisonMode((prev) => !prev)}
               aria-pressed={comparisonMode}
             >
@@ -925,16 +931,16 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
             )}
           </>
         )}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm">
+              <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 rounded-[7px] px-2.5 text-xs [&_svg]:size-3.5">
                 <Download aria-hidden="true" />
                 Export
                 <ChevronDown aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="shadow-none">
               <DropdownMenuItem disabled={!activeRunId} onSelect={() => void handleExportXlsx()}>
                 Download Excel
               </DropdownMenuItem>
@@ -947,6 +953,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
             onClick={handlePlot}
             disabled={isPlotting || simulationOptions.length === 0}
             size="sm"
+            className="h-7 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
             loading={isPlotting}
           >
             {!isPlotting && <Play aria-hidden="true" />}
@@ -955,7 +962,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
         </div>
       </div>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto">
         {runInProgress && (
           <Alert
             variant="info"
@@ -968,7 +975,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
         {runError != null && <Alert variant="danger" title="Experiment failed" description={runError} />}
 
         {primaryOption ? (
-          <div className={cn('grid flex-1 gap-4', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
+          <div className={cn('grid flex-1 gap-3', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
             <EnergyTimeSeriesLink key={envId}>
               <VisualizationChartCard
                 data={primaryData}
@@ -991,13 +998,15 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
             </EnergyTimeSeriesLink>
           </div>
         ) : (
-          <EmptyState
-            variant="dashed"
-            icon={<BarChart3 aria-hidden="true" />}
-            className="flex-1"
-            title="No experiments to visualize"
-            description="Create an experiment for this environment first, then plot its results here."
-          />
+          <div className="flex flex-1 rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
+            <EmptyState
+              variant="dashed"
+              icon={<BarChart3 aria-hidden="true" />}
+              className="flex-1"
+              title="No experiments to visualize"
+              description="Create an experiment for this environment first, then plot its results here."
+            />
+          </div>
         )}
       </div>
     </div>

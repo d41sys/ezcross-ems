@@ -3,14 +3,11 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { PlayCircle, Plus } from '@/components/ui/solar-icons'
-import { DashboardPageShell } from '@/components/layout'
-import { Badge, Button, PageHeader, Text } from '@/components/ui'
+import { AlertCircle, CheckCircle2, Loader, PlayCircle, Plus } from '@/components/ui/solar-icons'
+import { Button, PageHeader } from '@/components/ui'
 import { SimulationsTable, type SimulationRecord } from './simulations-table'
 import { SimulationsFormDialog } from './simulations-form-dialog'
 import { apiFetch, type Scenario } from '@/lib/api'
-
-const STATUS_ORDER = ['completed', 'running', 'pending', 'failed'] as const
 
 interface Strategy {
   id: number
@@ -139,55 +136,59 @@ export function SimulationsClient({ envId, simulationId }: { envId: number; simu
     }, {})
   }, [sims])
 
+  const completedCount = statusBreakdown.completed ?? 0
+  const inProgressCount = (statusBreakdown.running ?? 0) + (statusBreakdown.pending ?? 0)
+  const failedCount = statusBreakdown.failed ?? 0
+
   return (
-    <DashboardPageShell>
-      <PageHeader
-        titleAs="h2"
-        size="sm"
-        icon={<PlayCircle aria-hidden="true" />}
-        title="Experiments"
-        description="Evaluate PV and battery sizing across this environment's scenarios."
-        back={simulationId === undefined ? undefined : { href: `/environments/${envId}/simulations`, label: 'All experiments' }}
-        actions={
-          <Button onClick={() => setShowModal(true)}>
-            <Plus data-icon="inline-start" aria-hidden="true" />
-            New experiment
-          </Button>
-        }
-      >
-        {sims.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Text mono size="sm" tone="soft">
-              {sims.length} runs · {scenarios.length} scenarios
-            </Text>
-            {STATUS_ORDER.filter((s) => statusBreakdown[s]).map((s) => (
-              <Badge key={s} status={s} size="sm">{`${statusBreakdown[s]} ${s}`}</Badge>
-            ))}
-          </div>
+    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+      <div className="flex w-full flex-col gap-3">
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+          <PageHeader
+            titleAs="h2"
+            size="sm"
+            title="Experiments"
+            description="Evaluate PV and battery sizing across this environment's scenarios."
+            back={simulationId === undefined ? undefined : { href: `/environments/${envId}/simulations`, label: 'All experiments' }}
+            actions={
+              <Button size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setShowModal(true)}>
+                <Plus aria-hidden="true" />
+                New experiment
+              </Button>
+            }
+            stats={[
+              { label: 'Total runs', value: loading ? '–' : sims.length, sublabel: `${scenarios.length} scenario${scenarios.length === 1 ? '' : 's'}`, icon: <PlayCircle />, tone: 'blue' },
+              { label: 'Completed', value: loading ? '–' : completedCount, sublabel: 'Ready to inspect', icon: <CheckCircle2 />, tone: 'success' },
+              { label: 'In progress', value: loading ? '–' : inProgressCount, sublabel: 'Pending or running', icon: <Loader />, tone: 'warning' },
+              { label: 'Failed', value: loading ? '–' : failedCount, sublabel: 'Check run logs', icon: <AlertCircle />, tone: 'danger' },
+            ]}
+          />
+        </div>
+
+        <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
+          <SimulationsTable
+            simulations={records}
+            loading={loading}
+            emptyTitle={simulationId === undefined ? undefined : 'Experiment not found'}
+            emptyDescription={simulationId === undefined ? 'Run your first experiment to see self-consumption and self-sufficiency KPIs.' : 'This experiment is not available in this environment.'}
+            onNewSimulation={simulationId === undefined && records.length === 0 ? () => setShowModal(true) : undefined}
+          />
+        </section>
+
+        {showModal && (
+          <SimulationsFormDialog
+            envId={envId}
+            scenarios={scenarios}
+            token={token}
+            onClose={() => setShowModal(false)}
+            onCreated={() => {
+              setShowModal(false)
+              setLoading(true)
+              void loadData()
+            }}
+          />
         )}
-      </PageHeader>
-
-      <SimulationsTable
-        simulations={records}
-        loading={loading}
-        emptyTitle={simulationId === undefined ? undefined : 'Experiment not found'}
-        emptyDescription={simulationId === undefined ? 'Run your first experiment to see self-consumption and self-sufficiency KPIs.' : 'This experiment is not available in this environment.'}
-        onNewSimulation={simulationId === undefined && records.length === 0 ? () => setShowModal(true) : undefined}
-      />
-
-      {showModal && (
-        <SimulationsFormDialog
-          envId={envId}
-          scenarios={scenarios}
-          token={token}
-          onClose={() => setShowModal(false)}
-          onCreated={() => {
-            setShowModal(false)
-            setLoading(true)
-            void loadData()
-          }}
-        />
-      )}
-    </DashboardPageShell>
+      </div>
+    </div>
   )
 }

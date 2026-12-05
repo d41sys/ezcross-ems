@@ -49,7 +49,12 @@ export function ChartCard({
   const fill = height === 'fill'
 
   return (
-    <Card as="section" className={cn('min-w-0', fill && 'flex h-full flex-col', className)} {...props}>
+    <Card
+      as="section"
+      rounded="xl"
+      className={cn('min-w-0 border-(--border-default) bg-(--surface-bg) shadow-none', fill && 'flex h-full flex-col', className)}
+      {...props}
+    >
       {/* Narrow cards: actions drop below the title instead of squeezing it into a one-word column. */}
       <CardHeader action={actions} className="flex-wrap gap-y-3 [&>:first-child]:basis-56">
         <CardTitle>{title}</CardTitle>
