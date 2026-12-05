@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { Clock3 } from 'lucide-react'
+import { Clock3 } from '@/components/ui/solar-icons'
 import { Alert, Card, CardContent, Progress, Text, Timeline, type TimelineItem } from '@/components/ui'
 import type { Experiment } from '@/lib/api/experiments'
 import { formatDuration } from '@/lib/formatters'

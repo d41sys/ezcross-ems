@@ -1,4 +1,10 @@
-import { BookText, ChartSpline, Database, Workflow, type LucideIcon } from 'lucide-react'
+import {
+  DatasetsIcon,
+  DocumentsIcon,
+  ForecastingAlgorithmsIcon,
+  OptimizationAlgorithmsIcon,
+  type WorkbenchIcon,
+} from '@/components/ui'
 import { RESOURCE_PATHS, type ResourceId } from '@/stores/environment-tabs-store'
 
 export type { ResourceId }
@@ -10,15 +16,15 @@ export interface ResourceEntry {
   id: ResourceId
   label: string
   href: string
-  icon: LucideIcon
+  icon: WorkbenchIcon
 }
 
 /** The resources the launcher offers, in the order it lists them. */
 export const RESOURCES: ResourceEntry[] = [
-  { id: 'datasets', label: 'Datasets', href: RESOURCE_PATHS.datasets, icon: Database },
-  { id: 'documents', label: 'Documents', href: RESOURCE_PATHS.documents, icon: BookText },
-  { id: 'forecasting-algorithms', label: 'Forecasting algorithms', href: RESOURCE_PATHS['forecasting-algorithms'], icon: ChartSpline },
-  { id: 'optimization-algorithms', label: 'Optimization algorithms', href: RESOURCE_PATHS['optimization-algorithms'], icon: Workflow },
+  { id: 'datasets', label: 'Datasets', href: RESOURCE_PATHS.datasets, icon: DatasetsIcon },
+  { id: 'documents', label: 'Documents', href: RESOURCE_PATHS.documents, icon: DocumentsIcon },
+  { id: 'forecasting-algorithms', label: 'Forecasting algorithms', href: RESOURCE_PATHS['forecasting-algorithms'], icon: ForecastingAlgorithmsIcon },
+  { id: 'optimization-algorithms', label: 'Optimization algorithms', href: RESOURCE_PATHS['optimization-algorithms'], icon: OptimizationAlgorithmsIcon },
 ]
 
 export function resourceEntry(id: ResourceId): ResourceEntry {

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, CalendarClock, FlaskConical, Info, Trash2, X } from 'lucide-react'
+import { ArrowRight, CalendarClock, FlaskConical, Info, Trash2, X } from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

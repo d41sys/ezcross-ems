@@ -1,12 +1,13 @@
 'use client'
 
 /**
- * ToggleGroup — segmented control (Radix ToggleGroup).
+ * ToggleGroup — canonical segmented control (Radix ToggleGroup).
  *
- * Track: halfway between `--surface-100` and `--surface-200` (graphite-850 in dark) with `p-1` inset, no border.
- * Selected item is a flat `bg-(--surface-bg)` pill (no shadow); a
- * framer-motion `layoutId` indicator slides between items in single mode, and a shared
- * hover surface glides between items (same motion as Tabs).
+ * Exact concentric geometry across every segmented toggle in the workbench:
+ * - Outer track: `rounded-[9px]`, `1px` hairline border, `p-[2px]` uniform inset, `gap-[2px]` equal inter-item gap.
+ * - Inner items, sliding active thumb, and sliding hover highlight: `rounded-[6px]` (`9px - 1px - 2px = 6px`).
+ * - `size="sm"` produces a 28px control (`22px` items + `2px` inset + `1px` border on each side) matching `h-7` controls.
+ * - `size="md"` produces a 30px control (`24px` items + `2px` inset + `1px` border on each side).
  */
 
 import * as React from 'react'
@@ -32,10 +33,14 @@ const ToggleGroupContext = React.createContext<ToggleGroupContextValue>({
 })
 
 type RootProps = React.ComponentPropsWithoutRef<typeof ToggleGroupPrimitive.Root>
-export type ToggleGroupProps = RootProps & { size?: ToggleGroupSize }
+export type ToggleGroupProps = RootProps & {
+  size?: ToggleGroupSize
+  /** Size every option column equally (`grid-flow-col auto-cols-fr`). */
+  equalWidth?: boolean
+}
 
 const ToggleGroupRoot = React.forwardRef<React.ElementRef<typeof ToggleGroupPrimitive.Root>, ToggleGroupProps>(
-  ({ className, size = 'md', ...props }, ref) => {
+  ({ className, size = 'md', equalWidth = false, ...props }, ref) => {
     const layoutId = `toggle-indicator-${React.useId()}`
     const rawValue = props.value ?? props.defaultValue
     const [uncontrolled, setUncontrolled] = React.useState<string | string[] | undefined>(rawValue)
@@ -81,13 +86,16 @@ const ToggleGroupRoot = React.forwardRef<React.ElementRef<typeof ToggleGroupPrim
           ref={ref}
           data-slot="toggle-group"
           data-size={size}
-          // Both sizes: 2px inset round 24px items, so the control is 28px like the buttons and fields beside it.
-          className={cn('relative isolate inline-flex items-center gap-1 rounded-lg bg-[color-mix(in_oklab,var(--surface-100),var(--surface-200))] dark:bg-(--graphite-850) p-0.5', className)}
+          className={cn(
+            'relative isolate items-center gap-[2px] rounded-[9px] border border-(--border-subtle) bg-(--surface-subtle) p-[2px]',
+            equalWidth ? 'inline-grid auto-cols-fr grid-flow-col' : 'inline-flex',
+            className,
+          )}
           {...rootProps}
         >
           <SlidingHighlight
             items="[data-slot=toggle-group-item]:not([disabled]):not([data-state=on])"
-            className="rounded-md bg-(--surface-bg)/55 dark:bg-(--graphite-750)"
+            className="rounded-[6px] bg-(--surface-hover)"
           />
           {props.children}
         </ToggleGroupPrimitive.Root>
@@ -110,13 +118,13 @@ const ToggleGroupItem = React.forwardRef<
       value={value}
       data-slot="toggle-group-item"
       className={cn(
-        'relative inline-flex flex-1 select-none items-center justify-center whitespace-nowrap rounded-md transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+        'relative inline-flex flex-1 select-none items-center justify-center whitespace-nowrap rounded-[6px] transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-        'disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
-        size === 'sm' ? 'min-h-6 px-2.5 text-xs' : 'min-h-6 px-3 text-sm',
+        'disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-3.5 [&_svg]:shrink-0',
+        size === 'sm' ? 'h-[22px] px-2.5 text-xs' : 'h-6 px-3 text-xs',
         'text-(--text-muted) hover:text-(--text-default)',
         'data-[state=on]:font-medium data-[state=on]:text-(--text-default)',
-        !sliding && 'data-[state=on]:bg-(--surface-bg) dark:data-[state=on]:bg-(--graphite-700)',
+        !sliding && 'data-[state=on]:border data-[state=on]:border-(--border-default) data-[state=on]:bg-(--surface-bg) dark:data-[state=on]:bg-(--graphite-700)',
         className,
       )}
       {...props}
@@ -125,11 +133,11 @@ const ToggleGroupItem = React.forwardRef<
         <motion.span
           layoutId={layoutId}
           aria-hidden="true"
-          className="absolute inset-0 rounded-md bg-(--surface-bg) dark:bg-(--graphite-700)"
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="absolute inset-0 rounded-[6px] border border-(--border-default) bg-(--surface-bg) dark:bg-(--graphite-700)"
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         />
       )}
-      <span className="relative inline-flex items-center gap-1.5">{children}</span>
+      <span className="relative inline-flex items-center justify-center gap-1.5 leading-none">{children}</span>
     </ToggleGroupPrimitive.Item>
   )
 })
@@ -147,6 +155,7 @@ export interface ToggleGroupOptionsProps<T extends string> {
   onChange(value: T): void
   options: ToggleGroupOption<T>[]
   size?: ToggleGroupSize
+  equalWidth?: boolean
   className?: string
   disabled?: boolean
   'aria-label'?: string

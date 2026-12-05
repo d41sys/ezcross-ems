@@ -1,28 +1,33 @@
+'use client'
+
 import * as React from "react"
-import { ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react"
+import { motion } from "framer-motion"
 
 import { cn } from "@/lib/utils"
 import { type ButtonProps, Button } from "@/components/ui/button"
 import { Link } from "@/components/ui/link"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Text } from "@/components/ui/text"
+import { ChevronLeftIcon, ChevronRightIcon, MoreDotsIcon } from "@/components/ui/workbench-icons"
 import { SlidingHighlight } from "./internal/sliding-highlight"
 
 /**
- * Page buttons are ghosts with no hover fill of their own: two sliding boxes behind them carry
- * the state. The current-page frame glides when the page changes; the hover wash glides between
- * buttons. Both hosts (`PaginationContent`, the `DataPagination` nav) are `relative isolate`.
+ * Page buttons are ghosts with no hover fill of their own: a framer-motion `layoutId`
+ * active pill glides smoothly when changing pages, while a shared `SlidingHighlight`
+ * hover wash glides between non-current buttons.
  */
 const PAGE_BUTTON =
-  "text-numeric hover:bg-transparent aria-[current=page]:font-semibold aria-[current=page]:text-(--text-default)"
+  "relative text-numeric hover:bg-transparent aria-[current=page]:font-semibold aria-[current=page]:text-(--text-default)"
 
-function PageHighlights() {
+function PageHighlights({ includeActive = true }: { includeActive?: boolean }) {
   return (
     <>
-      <SlidingHighlight active="[aria-current=page]" className="rounded-md border border-(--border-default) bg-(--surface-bg)" />
+      {includeActive && (
+        <SlidingHighlight active="[aria-current=page]" className="rounded-[6px] border border-(--border-default) bg-(--surface-bg)" />
+      )}
       <SlidingHighlight
         items="[data-slot=button]:not(:disabled):not([aria-current=page]), a:not([aria-disabled=true]):not([aria-current=page])"
-        className="rounded-md bg-(--interactive-ghost-hover)"
+        className="rounded-[6px] bg-(--interactive-ghost-hover)"
       />
     </>
   )
@@ -107,7 +112,7 @@ const PaginationPrevious = ({
     className={cn("gap-1 pl-2.5", className)}
     {...props}
   >
-    <ChevronLeft className="h-4 w-4" />
+    <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
     <Text as="span">Previous</Text>
   </PaginationLink>
 )
@@ -124,7 +129,7 @@ const PaginationNext = ({
     {...props}
   >
     <Text as="span">Next</Text>
-    <ChevronRight className="h-4 w-4" />
+    <ChevronRightIcon className="size-3.5" aria-hidden="true" />
   </PaginationLink>
 )
 PaginationNext.displayName = "PaginationNext"
@@ -138,7 +143,7 @@ const PaginationEllipsis = ({
     className={cn("flex size-7 items-center justify-center", className)}
     {...props}
   >
-    <MoreHorizontal className="h-4 w-4" />
+    <MoreDotsIcon className="size-3.5" aria-hidden="true" />
     <Text as="span" className="sr-only">More pages</Text>
   </span>
 )
@@ -190,21 +195,22 @@ function DataPagination({
   compact = false,
   className,
 }: DataPaginationProps) {
+  const layoutId = `pagination-active-${React.useId()}`
   const safeCount = Math.max(1, pageCount)
   const start = total === 0 ? 0 : (page - 1) * pageSize + 1
   const end = Math.min(page * pageSize, total)
 
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-3 text-sm text-(--text-soft)", className)}>
-      <Text as="p" tone="soft" className="text-sm leading-normal">
-        Showing <Text as="span" mono tone="default">{start}–{end}</Text> of{" "}
-        <Text as="span" mono tone="default">{total}</Text>
+    <div className={cn("flex flex-wrap items-center justify-between gap-3 text-xs text-(--text-soft)", className)}>
+      <Text as="p" size="xs" tone="soft" className="leading-normal">
+        Showing <Text as="span" mono size="xs" tone="default">{start}–{end}</Text> of{" "}
+        <Text as="span" mono size="xs" tone="default">{total}</Text>
         {itemLabel ? ` ${itemLabel}` : null}
       </Text>
       <div className="flex items-center gap-3">
         {onPageSizeChange && (
           <Select value={String(pageSize)} onValueChange={(v) => onPageSizeChange(Number(v))}>
-            <SelectTrigger aria-label="Rows per page" className="h-8 w-[4.5rem] text-numeric">
+            <SelectTrigger aria-label="Rows per page" className="h-7 w-[4.5rem] text-numeric">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -214,11 +220,18 @@ function DataPagination({
             </SelectContent>
           </Select>
         )}
-        <nav role="navigation" aria-label="Pagination" className="relative isolate flex items-center gap-1">
-          <PageHighlights />
-          <Button variant="ghost" size="sm" className="hover:bg-transparent" aria-label="Previous" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
-            <ChevronLeft aria-hidden="true" />
-            {!compact && <Text as="span" className="hidden sm:inline">Previous</Text>}
+        <nav role="navigation" aria-label="Pagination" className="relative isolate flex items-center gap-0.5">
+          <PageHighlights includeActive={false} />
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 rounded-[6px] px-2 hover:bg-transparent"
+            aria-label="Previous"
+            disabled={page <= 1}
+            onClick={() => onPageChange(page - 1)}
+          >
+            <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
+            {!compact && <Text as="span" size="xs" className="hidden sm:inline">Previous</Text>}
           </Button>
           {compact ? (
             <Text as="span" mono tone="muted" size="xs" className="whitespace-nowrap px-1">
@@ -227,7 +240,7 @@ function DataPagination({
           ) : (
             pageWindow(page, safeCount).map((p, i) =>
               p === "ellipsis" ? (
-                <PaginationEllipsis key={`e${i}`} className="size-8" />
+                <PaginationEllipsis key={`e${i}`} className="size-7" />
               ) : (
                 <Button
                   key={p}
@@ -235,17 +248,32 @@ function DataPagination({
                   size="sm"
                   aria-label={`Page ${p}`}
                   aria-current={p === page ? "page" : undefined}
-                  className={cn(PAGE_BUTTON, "min-w-8 px-2")}
+                  className={cn(PAGE_BUTTON, "h-7 min-w-7 rounded-[6px] px-2")}
                   onClick={() => onPageChange(p)}
                 >
-                  {p}
+                  {p === page && (
+                    <motion.span
+                      layoutId={layoutId}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 -z-10 rounded-[6px] border border-(--border-default) bg-(--surface-bg)"
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    />
+                  )}
+                  <span className="relative">{p}</span>
                 </Button>
               )
             )
           )}
-          <Button variant="ghost" size="sm" className="hover:bg-transparent" aria-label="Next" disabled={page >= safeCount} onClick={() => onPageChange(page + 1)}>
-            {!compact && <Text as="span" className="hidden sm:inline">Next</Text>}
-            <ChevronRight aria-hidden="true" />
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 rounded-[6px] px-2 hover:bg-transparent"
+            aria-label="Next"
+            disabled={page >= safeCount}
+            onClick={() => onPageChange(page + 1)}
+          >
+            {!compact && <Text as="span" size="xs" className="hidden sm:inline">Next</Text>}
+            <ChevronRightIcon className="size-3.5" aria-hidden="true" />
           </Button>
         </nav>
       </div>

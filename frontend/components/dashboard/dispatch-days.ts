@@ -4,6 +4,8 @@ export interface DispatchDay {
   to: number
   /** "Tue, 06 May 2025" or "Tue 06 May" from the stamps; `null` when the series carries only a clock, so the caller counts. */
   title: string | null
+  /** Local calendar date when the series carries a dated stamp; omitted for clock-only synthetic days. */
+  date?: Date
 }
 
 /** What a dispatch row may say about its time; the rows are stored loosely and not every engine writes every field. */
@@ -71,22 +73,42 @@ export function splitDispatchDays(rows: readonly Row[]): DispatchDay[] {
     if (key === currentKey) days[days.length - 1].to = i + 1
     else {
       currentKey = key
-      days.push({ from: i, to: i + 1, title: stamp ? isoTitle(stamp) : prefix })
+      const parsedDate = stamp ? isoDate(stamp) : parsePrefixDate(prefix)
+      days.push({ from: i, to: i + 1, title: stamp ? isoTitle(stamp) : prefix, ...(parsedDate ? { date: parsedDate } : {}) })
     }
   }
   return days
 }
 
-function isoTitle(stamp: string): string | null {
+function isoDate(stamp: string): Date | null {
   const [, y, m, d] = stamp.match(ISO_DAY) ?? []
   if (!y) return null
   // A local date built from the stamp's own digits: no timezone shift can move it.
-  return new Date(Number(y), Number(m) - 1, Number(d)).toLocaleDateString('en-GB', {
+  return new Date(Number(y), Number(m) - 1, Number(d))
+}
+
+function parsePrefixDate(prefix: string | null): Date | null {
+  if (!prefix || !/\b\d{4}\b/.test(prefix)) return null
+  const ms = Date.parse(prefix)
+  if (!Number.isFinite(ms)) return null
+  const d = new Date(ms)
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
+}
+
+function isoTitle(stamp: string): string | null {
+  const date = isoDate(stamp)
+  if (!date) return null
+  return date.toLocaleDateString('en-GB', {
     weekday: 'short',
     day: '2-digit',
     month: 'short',
     year: 'numeric',
   })
+}
+
+/** True when two Date instances represent the same local calendar day. */
+export function sameCalendarDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 
 /** The label of a sample inside its day: "Mon 05 May 07:00" or "2025-05-05T07:00:00" reads "07:00" once the day is named beside the chart. */

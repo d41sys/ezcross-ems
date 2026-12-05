@@ -51,7 +51,7 @@ const RadioGroupItem = React.forwardRef<
       data-slot="radio-group-item"
       data-variant={variant}
       className={cn(
-        'aspect-square size-4 shrink-0 rounded-full border transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none motion-reduce:active:scale-100 active:scale-[0.96]',
+        'aspect-square size-4 shrink-0 rounded-full border transition-[background-color,border-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
         'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
         'disabled:cursor-not-allowed disabled:opacity-50 disabled:pointer-events-none',
         // Unchecked state

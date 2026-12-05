@@ -7,7 +7,7 @@ import {
   LoaderCircle,
   OctagonX,
   TriangleAlert,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import { useTheme } from 'next-themes'
 import { Toaster as Sonner, toast as sonnerToast } from 'sonner'
 

@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useMemo } from 'react'
-import { AlignLeft, ChevronDown, CircleAlert, CircleCheck, FileJson } from 'lucide-react'
+import { AlignLeft, ChevronDown, CircleAlert, CircleCheck, FileJson } from '@/components/ui/solar-icons'
 import {
   DropdownMenu,
   DropdownMenuContent,

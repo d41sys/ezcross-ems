@@ -4,7 +4,7 @@ import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { type DialogProps } from "@radix-ui/react-dialog"
 import { Command as CommandPrimitive } from "cmdk"
-import { Search, X } from "lucide-react"
+import { Search, X } from '@/components/ui/solar-icons'
 import { Kbd, KbdGroup } from "./kbd"
 
 import { cn } from "@/lib/utils"

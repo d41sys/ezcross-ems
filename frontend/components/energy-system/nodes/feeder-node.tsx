@@ -1,7 +1,7 @@
 'use client'
 
 import { memo } from 'react'
-import { GitBranch } from 'lucide-react'
+import { GitBranch } from '@/components/ui/solar-icons'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { NodeShell } from './node-shell'
 import type { EnergyNodeData } from '../types'

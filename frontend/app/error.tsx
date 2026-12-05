@@ -31,7 +31,7 @@ export default function AppError({ error, reset }: Props) {
           <button
             type="button"
             onClick={reset}
-            className="transition-transform duration-150 active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            className="transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             style={{
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               height: 32, padding: '0 16px', borderRadius: 8, border: 'none', cursor: 'pointer',
@@ -42,7 +42,7 @@ export default function AppError({ error, reset }: Props) {
           </button>
           <a
             href="/dashboard"
-            className="transition-transform duration-150 active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            className="transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             style={{
               display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
               height: 32, padding: '0 16px', borderRadius: 8,

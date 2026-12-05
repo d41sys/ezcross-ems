@@ -1,6 +1,6 @@
 'use client'
 
-import { Info } from 'lucide-react'
+import { Info } from '@/components/ui/solar-icons'
 import { Alert, AlertDescription, AlertTitle, Text } from '@/components/ui'
 
 interface XAIDisclaimerProps {

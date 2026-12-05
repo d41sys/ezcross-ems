@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { Search, Euro, Zap, Copy } from 'lucide-react'
+import { Search, Euro, Zap, Copy } from '@/components/ui/solar-icons'
 import {
   Input,
   Textarea,

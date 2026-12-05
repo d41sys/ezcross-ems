@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { Battery, Building2, Flame, Sun, Thermometer, Zap } from 'lucide-react'
+import { Battery, Building2, Flame, Sun, Thermometer, Zap } from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

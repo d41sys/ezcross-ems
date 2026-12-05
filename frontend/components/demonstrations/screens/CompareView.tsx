@@ -8,8 +8,9 @@
  * real load-profile overlay; savings decomposed from metric deltas.
  */
 
-import { useEffect, useState } from 'react'
-import { Check, GitCompareArrows } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { Check, GitCompareArrows } from '@/components/ui/solar-icons'
 
 import {
   Badge,
@@ -77,10 +78,26 @@ const METRICS: MetricDef[] = [
 ]
 
 export function CompareView({ token }: { token: string }) {
+  const searchParams = useSearchParams()
   const compareSel = useExperimentsV2((s) => s.compareSel)
+  const setCompareSel = useExperimentsV2((s) => s.setCompareSel)
   const toggleCompare = useExperimentsV2((s) => s.toggleCompare)
   const { runs, loading } = useDemoRuns(token)
   const [detailsMap, setDetailsMap] = useState<Record<number, Experiment>>({})
+  const appliedUrlRunsRef = useRef<string | null>(null)
+
+  const runsParam = searchParams?.get('runs') ?? null
+  useEffect(() => {
+    if (!runsParam || appliedUrlRunsRef.current === runsParam) return
+    const parsed = runsParam
+      .split(',')
+      .map((s) => Number.parseInt(s.trim().replace(/^EXP-/i, ''), 10))
+      .filter((id) => Number.isFinite(id) && id > 0)
+    if (parsed.length > 0) {
+      appliedUrlRunsRef.current = runsParam
+      setCompareSel([...new Set(parsed)])
+    }
+  }, [runsParam, setCompareSel])
 
   useEffect(() => {
     if (!token || compareSel.length === 0) return
@@ -203,7 +220,10 @@ export function CompareView({ token }: { token: string }) {
               {METRICS.map((m) => {
                 const vals = selected.map(m.get)
                 const numeric = vals.filter((v): v is number => v != null)
-                const best = numeric.length > 1 ? Math.max(...numeric) : null
+                const hasSpread = new Set(numeric).size > 1
+                const best = hasSpread
+                  ? (m.lowerIsBetter ? Math.min(...numeric) : Math.max(...numeric))
+                  : null
                 return (
                   <TableRow key={m.label}>
                     <TableCell>{m.label}</TableCell>
@@ -233,35 +253,99 @@ export function CompareView({ token }: { token: string }) {
 
         {/* 3. Load profile overlay — scalable chart */}
         {selected.length > 0 && (
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle>Load profile · selected runs</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="w-full min-w-0">
-                {compareSel.some((id) => !detailsMap[id]) ? (
-                  <Skeleton className="h-[280px] w-full rounded-md" aria-label="Loading load profile chart" />
-                ) : (
-                  <LiveOverlayChart
-                    height={280}
-                    ariaLabel="Substation net load of selected runs"
-                    times={(selected[0]?.experiment.results?.chartData ?? []).map((row) => String(row.t ?? ''))}
-                    lines={selected.map((r) => ({
-                      values: (r.experiment.results?.chartData ?? []).map((row) => Number(row.substationImport ?? 0)),
-                      name: `${r.name} · EXP-${r.id}`,
-                      color: seriesColor(r.id, compareSel),
-                    }))}
-                  />
-                )}
-              </div>
-            </CardContent>
-          </Card>
+          <LoadProfileOverlayCard
+            selected={selected}
+            compareSel={compareSel}
+            loading={compareSel.some((id) => !detailsMap[id])}
+          />
         )}
 
         {/* 4. Savings waterfall */}
         {selected.length > 1 && <SavingsWaterfall selected={selected} />}
       </div>
     </DashboardPageShell>
+  )
+}
+
+/** Extracts hourly/step load time-series from aggregatorChartData or chartData. */
+function extractLoadSeries(results: Experiment['results']): { times: string[]; values: number[] } {
+  const agg = results?.aggregatorChartData ?? []
+  const raw = (agg.length > 0 ? agg : (results?.chartData ?? [])) as Array<Record<string, unknown>>
+  const times: string[] = []
+  const values: number[] = []
+  for (let i = 0; i < raw.length; i++) {
+    const row = raw[i]
+    const netLoad = typeof row.netLoad === 'number' && Number.isFinite(row.netLoad) ? row.netLoad : null
+    const subImp = typeof row.substationImport === 'number' && Number.isFinite(row.substationImport) ? row.substationImport : null
+    const subExp = typeof row.substationExport === 'number' && Number.isFinite(row.substationExport) ? row.substationExport : null
+    const gridImp = typeof row.gridImport === 'number' && Number.isFinite(row.gridImport) ? row.gridImport : null
+    const gridExp = typeof row.gridExport === 'number' && Number.isFinite(row.gridExport) ? row.gridExport : null
+    const demand = typeof row.demand === 'number' && Number.isFinite(row.demand) ? row.demand : null
+
+    const value =
+      netLoad ??
+      (subImp != null ? subImp - (subExp ?? 0) : null) ??
+      (gridImp != null ? gridImp - (gridExp ?? 0) : null) ??
+      demand
+    if (value == null) continue
+    times.push(typeof row.t === 'string' && row.t ? row.t : `t${i}`)
+    values.push(value)
+  }
+  return { times, values }
+}
+
+function LoadProfileOverlayCard({
+  selected,
+  compareSel,
+  loading,
+}: {
+  selected: DemoRun[]
+  compareSel: number[]
+  loading: boolean
+}) {
+  const extracted = useMemo(
+    () =>
+      selected.map((r) => ({
+        run: r,
+        series: extractLoadSeries(r.experiment.results),
+      })),
+    [selected],
+  )
+  const withData = extracted.filter((e) => e.series.values.length > 0)
+  const times = withData[0]?.series.times ?? []
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle>Load profile · selected runs</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div className="w-full min-w-0">
+          {loading ? (
+            <Skeleton className="h-[280px] w-full rounded-md" aria-label="Loading load profile chart" />
+          ) : withData.length === 0 ? (
+            <EmptyState
+              size="compact"
+              variant="dashed"
+              className="h-[200px]"
+              icon={<GitCompareArrows className="size-4" />}
+              title="No time-series load profile recorded for these runs"
+            />
+          ) : (
+            <LiveOverlayChart
+              height={280}
+              ariaLabel="Substation net load of selected runs"
+              times={times}
+              lines={withData.map(({ run, series }) => ({
+                values: series.values,
+                name: `${run.name} · EXP-${run.id}`,
+                color: seriesColor(run.id, compareSel),
+              }))}
+            />
+          )}
+        </div>
+      </CardContent>
+    </Card>
   )
 }
 

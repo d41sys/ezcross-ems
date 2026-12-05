@@ -1,4 +1,4 @@
-import { BatteryCharging, Flame, SolarPanel, ThermometerSun, UtilityPole, Zap, type LucideIcon } from 'lucide-react'
+import { BatteryCharging, Flame, SolarPanel, ThermometerSun, UtilityPole, Zap, type LucideIcon } from '@/components/ui/solar-icons'
 import type { Asset } from '@/lib/api/environments'
 import { formatEnergy, formatNumber, formatPercent, formatPower } from '@/lib/formatters'
 

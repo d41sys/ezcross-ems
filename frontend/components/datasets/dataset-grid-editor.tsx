@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState, type ChangeEvent } from 'react'
-import { FileSpreadsheet } from 'lucide-react'
+import { FileSpreadsheet } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

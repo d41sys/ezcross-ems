@@ -1,6 +1,6 @@
 import * as React from 'react'
 import Link from 'next/link'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
 import { Card, CardStat, type CardStatTone } from './card'
@@ -170,13 +170,13 @@ export function PageHeader({
         (Array.isArray(stats) ? (
           // One card split by hairlines, not a row of separate cards. Each cell draws its own right and
           // bottom line into the 1 px gap, so any number of figures works and an empty track stays blank.
-          <Card data-slot="page-header-stats" className="overflow-hidden">
+          <Card data-slot="page-header-stats" rounded="xl" className="overflow-hidden border-(--border-default) bg-(--surface-bg) shadow-none">
             <div className="grid min-w-0 grid-cols-2 gap-px lg:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] [&>*]:shadow-[1px_0_0_var(--border-subtle),0_1px_0_var(--border-subtle)]">
               {stats.map((stat) =>
                 loading ? (
-                  <SkeletonStat key={stat.label} className="min-h-28 justify-between rounded-none border-0" />
+                  <SkeletonStat key={stat.label} className="min-h-22 justify-between rounded-none border-0" />
                 ) : (
-                  <div key={stat.label} data-testid={stat.testId} className="min-h-28 p-5">
+                  <div key={stat.label} data-testid={stat.testId} className="px-4 py-3.5">
                     <CardStat
                       label={stat.label}
                       value={stat.value}

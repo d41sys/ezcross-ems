@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import * as AccordionPrimitive from '@radix-ui/react-accordion'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDownIcon } from './workbench-icons'
 import { cn } from '@/lib/utils'
 
 export type AccordionVariant = 'bordered' | 'separated' | 'plain'
@@ -93,20 +93,31 @@ export const AccordionItem = React.forwardRef<
 })
 AccordionItem.displayName = 'AccordionItem'
 
+export interface AccordionTriggerProps
+  extends React.ComponentPropsWithoutRef<typeof AccordionPrimitive.Trigger> {
+  /** Optional trailing action rendered beside the trigger button inside the header (never nested inside `<button>`). */
+  action?: React.ReactNode
+}
+
 export const AccordionTrigger = React.forwardRef<
   React.ElementRef<typeof AccordionPrimitive.Trigger>,
-  React.ComponentPropsWithoutRef<typeof AccordionPrimitive.Trigger>
->(({ className, children, ...props }, ref) => {
+  AccordionTriggerProps
+>(({ className, children, action, ...props }, ref) => {
   const { variant } = React.useContext(AccordionContext)
 
   return (
-    <AccordionPrimitive.Header className="flex">
+    <AccordionPrimitive.Header
+      className={cn(
+        'flex min-w-0 items-center transition-colors duration-150',
+        variant === 'separated' && 'hover:bg-(--surface-subtle)/60 has-[[data-state=open]]:bg-(--surface-subtle)/60',
+      )}
+    >
       <AccordionPrimitive.Trigger
         ref={ref}
         data-slot="accordion-trigger"
         className={cn(
-          'flex flex-1 items-center justify-between py-4 text-left text-sm font-medium transition-colors hover:text-(--text-default)',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+          'flex min-w-0 flex-1 items-center justify-between py-4 text-left text-sm font-medium transition-colors hover:text-(--text-default)',
+          'focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--focus-ring) focus-visible:ring-offset-0',
           variant !== 'plain' ? 'px-4' : 'px-0',
           '[&[data-state=open]>svg]:rotate-180 [&[data-state=open]>svg]:text-(--accent-text)',
           className,
@@ -114,8 +125,9 @@ export const AccordionTrigger = React.forwardRef<
         {...props}
       >
         {children}
-        <ChevronDown className="h-4 w-4 shrink-0 text-(--text-muted) transition-transform duration-200" />
+        <ChevronDownIcon className="size-3.5 shrink-0 text-(--text-muted) transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]" aria-hidden="true" />
       </AccordionPrimitive.Trigger>
+      {action ? <div className="flex shrink-0 items-center pr-2">{action}</div> : null}
     </AccordionPrimitive.Header>
   )
 })

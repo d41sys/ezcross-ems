@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { fn } from 'storybook/test'
-import { CalendarClock, Database, FlaskConical, Plus, Upload } from 'lucide-react'
+import { CalendarClock, Database, FlaskConical, Plus, Upload } from '@/components/ui/solar-icons'
 import { Button } from './button'
 import { EmptyState } from './empty-state'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './table'

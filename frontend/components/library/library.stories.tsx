@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { UploadCloud } from 'lucide-react'
+import { UploadCloud } from '@/components/ui/solar-icons'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { LibraryClient } from './library-client'
 import { DatasetsTab } from './datasets-tab'

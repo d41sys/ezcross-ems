@@ -1,14 +1,24 @@
 'use client'
 
-import { DraftingCompass, Map as MapIcon, Network } from 'lucide-react'
-import { ToggleGroup, ToggleGroupItem, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui'
+import {
+  DiagramViewIcon,
+  MapViewIcon,
+  NetworkViewIcon,
+  ToggleGroup,
+  ToggleGroupItem,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui'
+import { cn } from '@/lib/utils'
 
 export type CanvasView = 'diagram' | 'map' | 'network'
 
 const VIEWS = [
-  { value: 'diagram', label: 'Diagram', hint: 'Diagram: edit the site', icon: DraftingCompass },
-  { value: 'map', label: 'Map', hint: 'Map: the site where it stands', icon: MapIcon },
-  { value: 'network', label: 'Network', hint: 'Network: the connection tree', icon: Network },
+  { value: 'diagram', label: 'Diagram', hint: 'Diagram: edit the site', icon: DiagramViewIcon },
+  { value: 'map', label: 'Map', hint: 'Map: the site where it stands', icon: MapViewIcon },
+  { value: 'network', label: 'Network', hint: 'Network: the connection tree', icon: NetworkViewIcon },
 ] as const
 
 interface CanvasViewToggleProps {
@@ -24,11 +34,12 @@ export function CanvasViewToggle({ view, onViewChange, className }: CanvasViewTo
       <ToggleGroup
         type="single"
         size="sm"
+        equalWidth
         value={view}
         // Radix sends '' when the pressed item is pressed again; a view is always selected.
         onValueChange={(value) => value && onViewChange(value as CanvasView)}
         aria-label="Canvas view"
-        className={className}
+        className={cn('border-(--border-default) bg-(--surface-bg)', className)}
       >
         {VIEWS.map(({ value, label, hint, icon: Icon }) => (
           <Tooltip key={value}>

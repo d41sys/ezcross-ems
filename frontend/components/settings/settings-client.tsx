@@ -15,7 +15,7 @@ import {
   User,
   Users,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 
 import {
   Alert,
@@ -53,6 +53,7 @@ import { ConfigParamsSection } from '@/components/settings/config-params-section
 import {
   apiFetch,
   getWorkspaceInvites,
+  getWorkspaces,
   resendWorkspaceInvite,
   revokeWorkspaceInvite,
   type WorkspaceInvite,
@@ -82,7 +83,7 @@ type PasswordError = { field: 'new' | 'confirm'; message: string } | null
 export function SettingsClient({ token, user, defaultTab = 'profile' }: ISettingsClientProps) {
   const { theme, setTheme, resolvedTheme } = useTheme()
   const { toast } = useToast()
-  const { activeWorkspaceId } = useWorkspaceStore()
+  const { activeWorkspaceId, setActiveWorkspace, setWorkspaces } = useWorkspaceStore()
   const [activeSection, setActiveSection] = useState<SectionId>(defaultTab)
   const [name, setName] = useState(user.name)
   const [currentPw, setCurrentPw] = useState('')
@@ -143,11 +144,30 @@ export function SettingsClient({ token, user, defaultTab = 'profile' }: ISetting
     let ignore = false
 
     async function loadInvites() {
-      if (!activeWorkspaceId || !token) return
+      if (!token) return
+      let resolvedWorkspaceId = activeWorkspaceId
+
+      // Reconcile persisted/default workspace id against live workspaces before querying workspace-scoped endpoints.
+      if (setWorkspaces && setActiveWorkspace) {
+        try {
+          const list = await getWorkspaces(token)
+          if (ignore) return
+          setWorkspaces(list)
+          const matchesActive = resolvedWorkspaceId !== null && list.some((w) => w.id === resolvedWorkspaceId)
+          if (!matchesActive) {
+            resolvedWorkspaceId = list[0]?.id ?? null
+            if (resolvedWorkspaceId !== null) setActiveWorkspace(resolvedWorkspaceId)
+          }
+        } catch {
+          // Fall back to activeWorkspaceId if listing workspaces fails.
+        }
+      }
+
+      if (!resolvedWorkspaceId) return
       setLoadingInvites(true)
       setInviteError(null)
       try {
-        const data = await getWorkspaceInvites(token, activeWorkspaceId)
+        const data = await getWorkspaceInvites(token, resolvedWorkspaceId)
         if (!ignore) {
           startTransition(() => {
             setInvites(data.filter((invite) => invite.status === 'PENDING'))
@@ -169,7 +189,7 @@ export function SettingsClient({ token, user, defaultTab = 'profile' }: ISetting
     return () => {
       ignore = true
     }
-  }, [activeWorkspaceId, token])
+  }, [activeWorkspaceId, setActiveWorkspace, setWorkspaces, token])
 
   function handleSelectChange(next: SectionId) {
     const trigger = tabsRootRef.current?.querySelector<HTMLElement>(

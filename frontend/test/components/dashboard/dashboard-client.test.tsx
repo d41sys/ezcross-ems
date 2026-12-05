@@ -175,16 +175,18 @@ describe('DashboardClient', () => {
       await waitFor(() => expect(input).toHaveFocus())
     })
 
-    it('sends the text into the agent pane on submit and clears the field', async () => {
+    it('creates a new conversation, sends the text into the agent pane on submit, and clears the field', async () => {
       agent.draft = 'Explain EXP-40'
       render(<DashboardClient />)
       await field()
 
+      expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Send to the AI agent' }))
       await waitFor(() => expect(agent.send).toHaveBeenCalledWith('Explain EXP-40'))
+      expect(agent.newConversation).toHaveBeenCalledTimes(1)
+      expect(agent.newConversation.mock.invocationCallOrder[0]).toBeLessThan(agent.send.mock.invocationCallOrder[0])
       expect(agent.open).toHaveBeenCalled()
       expect(agent.setDraft).toHaveBeenCalledWith('')
-      expect(agent.newConversation).not.toHaveBeenCalled()
     })
 
     it('sends on Enter but not on Shift+Enter', async () => {
@@ -249,30 +251,16 @@ describe('DashboardClient', () => {
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     })
 
-    it('queues the message while the agent is working instead of sending it', async () => {
+    it('queues the message while the agent is working instead of starting a new conversation', async () => {
       agent.pending = true
       agent.draft = 'And EXP-41?'
       render(<DashboardClient />)
       await field()
 
-      expect(screen.getByRole('button', { name: 'New chat' })).toBeDisabled()
       fireEvent.click(screen.getByRole('button', { name: 'Queue for the AI agent' }))
       await waitFor(() => expect(agent.enqueue).toHaveBeenCalledWith('And EXP-41?'))
       expect(agent.send).not.toHaveBeenCalled()
       expect(agent.newConversation).not.toHaveBeenCalled()
-    })
-
-    it('starts a new chat before sending when asked to', async () => {
-      agent.draft = 'Fresh start'
-      render(<DashboardClient />)
-      await field()
-
-      const toggle = screen.getByRole('button', { name: 'New chat' })
-      fireEvent.click(toggle)
-      expect(toggle).toHaveAttribute('aria-pressed', 'true')
-      fireEvent.click(screen.getByRole('button', { name: 'Send to the AI agent' }))
-      await waitFor(() => expect(agent.send).toHaveBeenCalledWith('Fresh start'))
-      expect(agent.newConversation.mock.invocationCallOrder[0]).toBeLessThan(agent.send.mock.invocationCallOrder[0])
     })
 
     it('keeps the prompt, with the examples of the agent pane, when Home did not load', async () => {
@@ -286,6 +274,66 @@ describe('DashboardClient', () => {
       await user.click(screen.getByRole('button', { name: 'Example prompts' }))
       expect(await screen.findByRole('menuitem', { name: AGENT_PROMPT_SUGGESTIONS[0] })).toBeInTheDocument()
     })
+
+    it('blurs the workspace on focus and lets the scope dropdown switch to create-environment prompting', async () => {
+      const user = userEvent.setup()
+      render(<DashboardClient />)
+      const input = await field()
+
+      await user.click(input)
+      expect(screen.getByTestId('composer-blur-backdrop')).toHaveClass('opacity-100')
+      expect(screen.getByRole('region', { name: 'AI prompt options' })).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Prompt scope and mode' }))
+      await user.click(await screen.findByRole('menuitem', { name: /Create new environment/i }))
+      await user.click(screen.getByRole('button', { name: /Residential energy community/i }))
+
+      expect(agent.setDraft).toHaveBeenLastCalledWith(
+        'Create a new LEC environment in Eindhoven with 4 residential buildings, rooftop PV, EV chargers, and a shared 100 kWh battery',
+      )
+      expect(agent.open).not.toHaveBeenCalled()
+      expect(agent.send).not.toHaveBeenCalled()
+    })
+
+    it('exposes model/thinking settings, usage check, attach, and mic controls inside the composer', async () => {
+      const user = userEvent.setup()
+      render(<DashboardClient />)
+      await field()
+
+      await user.click(screen.getByRole('button', { name: 'Model and thinking settings' }))
+      expect(await screen.findByText('Thinking mode')).toBeInTheDocument()
+      await user.click(screen.getByRole('radio', { name: 'Deep' }))
+
+      await user.click(screen.getByRole('button', { name: 'Usage check' }))
+      expect(await screen.findByText('Usage check')).toBeInTheDocument()
+      expect(screen.getByLabelText('Attach file')).toBeInTheDocument()
+      expect(screen.getByLabelText('Voice input')).toBeInTheDocument()
+    })
+  })
+
+  it('opens the dispatch calendar popover inside the chart to pick a day', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getExperimentResults).mockResolvedValue({
+      metrics: {},
+      chartData: [
+        { t: '2026-05-12T00:00:00', pv: 1, gridImport: 8.4 },
+        { t: '2026-05-13T00:00:00', pv: 9, gridImport: 4.2 },
+      ],
+    })
+    render(<DashboardClient />)
+
+    expect(await screen.findByTestId('dispatch-chart')).toHaveTextContent('1 samples, pv 1 to 1')
+    await user.click(screen.getByRole('combobox', { name: 'Choose day' }))
+    expect(await screen.findByText('Dispatch calendar')).toBeInTheDocument()
+    // Short runs default to Week view with live day telemetry, and can switch to bounded Month view.
+    expect(screen.getByRole('grid', { name: 'Dispatch week' })).toBeInTheDocument()
+    expect(screen.getByText(/8\.4 kW/)).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'Month' }))
+    expect(screen.getByRole('grid', { name: 'Dispatch month' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Previous month' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Next month' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Last day' }))
+    expect(screen.getByTestId('dispatch-chart')).toHaveTextContent('1 samples, pv 9 to 9')
   })
 
   it('steps through the days of the dispatch by its own time steps and stops at the first and last day', async () => {

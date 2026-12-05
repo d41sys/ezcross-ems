@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, type ReactNode } from 'react'
-import { Settings2 } from 'lucide-react'
+import { Settings2 } from '@/components/ui/solar-icons'
 import { Badge, Card, CardContent, CardHeader, CardTitle, Text } from '@/components/ui'
 import type { Experiment, ExperimentResults } from '@/lib/api/experiments'
 import { formatDateTime, formatDuration } from '@/lib/formatters'
@@ -81,7 +81,10 @@ export function RunDetails({ experiment, results }: RunDetailsProps) {
             <DetailField label="Target" value={experiment.targetColumn ?? '—'} />
             <DetailField label="Weather" value={experiment.weatherSource ?? '—'} />
             <DetailField label="Horizon" value={`${experiment.forecastHorizonDays} day${experiment.forecastHorizonDays === 1 ? '' : 's'}`} />
-            <DetailField label="Validation" value={experiment.validationWindowDays ? `${experiment.validationWindowDays} days` : '—'} />
+            <DetailField
+              label="Validation"
+              value={experiment.validationWindowDays ? `${experiment.validationWindowDays} day${experiment.validationWindowDays === 1 ? '' : 's'}` : '—'}
+            />
             <div className="col-span-2">
               <DetailField
                 label={`Covariates (${experiment.covariateColumns.length})`}

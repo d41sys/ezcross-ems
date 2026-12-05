@@ -5,9 +5,8 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useSession } from 'next-auth/react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Building2 } from 'lucide-react'
 import { addBuildingToLec, getLecs, type Asset, type Environment } from '@/lib/api'
-import { ConfirmDialog, EmptyState, useFilePicker, useToast } from '@/components/ui'
+import { BuildingEnvIcon, ConfirmDialog, EmptyState, useFilePicker, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import {
   extractGridCanvasState,
@@ -412,7 +411,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     ? getLatestCompletedRunForRow(environmentRuns, effectiveSelectedSimulationRowId)
     : null
   const floatingToolbarStyle = useMemo(
-    () => (showSimulationPanel ? { bottom: `${simulationPanelHeight + 24}px` } : undefined),
+    () => (showSimulationPanel ? { bottom: `${simulationPanelHeight + 20}px` } : undefined),
     [showSimulationPanel, simulationPanelHeight],
   )
   const plannerLiveSnapshot = useMemo((): PlannerLiveSnapshot => ({
@@ -593,6 +592,14 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 onDropNode={grid.handleDropNode}
                 onSelectionChange={setSelectedNodeIds}
                 onPaneClick={closeAllPanels}
+                controlsRightPx={
+                  inspectedBuilding && !showSimulationPanel
+                    ? 420
+                    : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
+                      ? 340
+                      : undefined
+                }
+                controlsBottomPx={showSimulationPanel ? Math.max(simulationPanelHeight + 20, 200) : undefined}
               />
               </div>
 
@@ -609,6 +616,13 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   onPlaceBuilding={grid.handlePlaceBuilding}
                   searchOpen={mapSearchOpen}
                   onSearchClose={() => setMapSearchOpen(false)}
+                  rightInsetPx={
+                    inspectedBuilding && !showSimulationPanel
+                      ? 410
+                      : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
+                        ? 330
+                        : 0
+                  }
                   onCreateBuilding={async (location) => {
                     if (buildingEditorDirty) throw new Error('Save or discard the current building edits before adding another building.')
                     await grid.handleCreateBuildingOnMap(location)
@@ -620,7 +634,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
                   <EmptyState
                     size="compact"
-                    icon={<Building2 aria-hidden="true" />}
+                    icon={<BuildingEnvIcon aria-hidden="true" />}
                     title="No buildings yet"
                     description="Open Components to drag in a building, or right-click the diagram to add one. In Map view, right-click a mapped building and choose Add and configure."
                     className="pointer-events-auto rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-8 py-6"
@@ -636,8 +650,16 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
               {view === 'diagram' && (
                 <FloatingCanvasToolbar
-                  // Beside the zoom controls: the pane is narrower with the agent pane open, and the centre is taken by the site summary.
-                  className={cn('absolute right-14 z-40 max-sm:hidden', !showSimulationPanel && 'bottom-2.5')}
+                  // Beside the zoom controls, sliding clear of any open right-hand inspector panel.
+                  className={cn(
+                    'absolute z-40 transition-[right] duration-150 max-sm:hidden',
+                    !showSimulationPanel && 'bottom-2.5',
+                    inspectedBuilding && !showSimulationPanel
+                      ? 'right-[460px]'
+                      : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
+                        ? 'right-[380px]'
+                        : 'right-14',
+                  )}
                   style={floatingToolbarStyle}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
@@ -711,11 +733,12 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
               )}
 
               {inspectedBuilding && !showSimulationPanel && (
-                <aside aria-label="Selection" className="absolute top-14 right-2.5 z-20 flex max-h-[calc(100%-66px)] w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
+                <aside aria-label="Selection" className="absolute top-14 right-2.5 bottom-2.5 z-30 flex flex-col overflow-clip w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
                   <BuildingDetailDialog
                     key={inspectedBuilding.id}
                     embedded
                     building={inspectedBuilding}
+                    mapLocation={env}
                     token={token}
                     onDirtyChange={setBuildingEditorDirty}
                     onClose={() => handleNodeSelect('')}
@@ -739,7 +762,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 {showSimulationPanel && (
                   <motion.div
                     key="simulation-panel"
-                    className="pointer-events-none absolute right-3 bottom-3 left-[calc(var(--side-w,0px)+0.75rem)] z-50"
+                    className="pointer-events-none absolute right-2.5 bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-50"
                     initial={{ opacity: 0, y: 24 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 24 }}

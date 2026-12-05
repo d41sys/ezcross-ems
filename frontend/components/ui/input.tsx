@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import * as LabelPrimitive from '@radix-ui/react-label'
-import { Eye, EyeOff, Minus, Plus } from 'lucide-react'
+import { Eye, EyeOff, Minus, Plus } from '@/components/ui/solar-icons'
 import { cva, type VariantProps } from 'class-variance-authority'
 
 import { Button } from './button'

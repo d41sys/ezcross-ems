@@ -183,10 +183,10 @@ export const Overview: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const [filter] = canvas.getAllByRole('combobox', { name: 'Filter by type' })
-    await userEvent.click(filter)
-    await userEvent.click(await within(canvasElement.ownerDocument.body).findByRole('option', { name: 'PV generation' }))
-    await waitFor(() => expect(filter).toHaveTextContent('PV generation'))
+    const [filterGroup] = canvas.getAllByRole('radiogroup', { name: 'Filter by type' })
+    const pvFilter = within(filterGroup).getByRole('radio', { name: 'Solar PV' })
+    await userEvent.click(pvFilter)
+    await waitFor(() => expect(pvFilter).toHaveAttribute('aria-checked', 'true'))
     const [tasksTable] = canvas.getAllByRole('table')
     // Header row + the single PV task.
     await expect(within(tasksTable).getAllByRole('row')).toHaveLength(2)

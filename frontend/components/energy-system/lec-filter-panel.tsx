@@ -1,6 +1,6 @@
 'use client'
 
-import { ChevronLeft, ChevronRight, Users } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Users } from '@/components/ui/solar-icons'
 import { Button, Text, Separator, Stack, SlidingHighlight } from '@/components/ui'
 import { cn } from '@/lib/utils'
 

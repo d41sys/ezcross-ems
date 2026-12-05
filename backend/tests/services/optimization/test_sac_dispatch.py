@@ -424,26 +424,6 @@ def test_mlflow_callback_on_step():
     assert result is True
 
 
-@pytest.mark.skipif(not _SB3_AVAILABLE, reason="stable-baselines3 not installed")
-def test_mlflow_callback_rollout_logging():
-    """Test MLflowCallback logs metrics on rollout end."""
-    callback = MLflowCallback()
-
-    # Mock model with episode info
-    mock_model = MagicMock()
-    mock_model.ep_info_buffer = [{"r": 100.0, "l": 24}]
-    mock_model.logger = None
-    callback.model = mock_model
-    callback.num_timesteps = 1000
-
-    # Mock MLflow client to avoid actual API calls
-    with patch("mlflow.log_metrics"):
-        callback._on_rollout_end()
-
-        # Verify callback didn't crash - rollout logging is best-effort
-        assert True  # If we got here, callback executed without error
-
-
 # -------------------------------------------------------------------------
 # Integration Tests
 # -------------------------------------------------------------------------

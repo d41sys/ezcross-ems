@@ -8,7 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { Building2, Plus } from 'lucide-react'
+import { Building2, Plus } from '@/components/ui/solar-icons'
 import {
   Alert,
   Button,

@@ -2,39 +2,45 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { useSession } from 'next-auth/react'
-import { Building2, Network, Plus, UsersRound, type LucideIcon } from 'lucide-react'
 
 import { CreateProjectEnvModal } from '@/components/dashboard/create-project-env-modal'
-import { DashboardPageShell } from '@/components/layout'
 import {
   Alert,
+  ArrowUpRightWorkbenchIcon,
   Badge,
+  BuildingEnvIcon,
   Button,
   Card,
+  CheckWorkbenchIcon,
+  CommunityEnvIcon,
   EmptyState,
+  EnvironmentsIcon,
+  Input,
   Link,
+  MicrogridEnvIcon,
   PageHeader,
+  PlusWorkbenchIcon,
+  SearchWorkbenchIcon,
   Skeleton,
   Text,
   ToggleGroup,
   ToggleGroupItem,
-  Toolbar,
-  ToolbarActions,
-  ToolbarSearch,
+  type PageHeaderStat,
+  type WorkbenchIcon,
 } from '@/components/ui'
 import { formatDate } from '@/lib/formatters'
 import { getEnvironments, type Environment } from '@/lib/api'
 
 /** The environment grid, shared by the list and its loading state. */
-const CARDS = 'grid gap-4 sm:grid-cols-2 xl:grid-cols-3'
+const CARDS = 'grid gap-3 sm:grid-cols-2 xl:grid-cols-3'
 
 type KindFilter = 'ALL' | 'LEC' | 'BUILDING'
 
-// The icons Home's configuration uses for the same types.
-const TYPES: Record<Environment['environment_type'], { label: string; icon: LucideIcon; tone: 'electric_demand' | 'market_price' | 'heat_demand' }> = {
-  BUILDING: { label: 'Building', icon: Building2, tone: 'electric_demand' },
-  LEC: { label: 'Energy community', icon: UsersRound, tone: 'market_price' },
-  GRID_NETWORK: { label: 'Grid network', icon: Network, tone: 'heat_demand' },
+// Solar Linear icons shared with Home's configuration and inventory rows.
+const TYPES: Record<Environment['environment_type'], { label: string; icon: WorkbenchIcon; tone: 'electric_demand' | 'market_price' | 'heat_demand' }> = {
+  BUILDING: { label: 'Building', icon: BuildingEnvIcon, tone: 'electric_demand' },
+  LEC: { label: 'Energy community', icon: CommunityEnvIcon, tone: 'market_price' },
+  GRID_NETWORK: { label: 'Grid network', icon: MicrogridEnvIcon, tone: 'heat_demand' },
 }
 
 /**
@@ -60,14 +66,20 @@ function EnvironmentCard({ env }: { env: Environment }) {
     >
       <Card
         rounded="xl"
-        className="flex w-full flex-col gap-3 p-4 group-hover/env:border-(--border-strong) group-active/env:bg-(--surface-hover)"
+        className="flex w-full flex-col gap-3 border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none transition-[border-color,background-color] duration-150 group-hover/env:border-(--border-strong)"
       >
         {/* Name, type, description and facts share one left edge. Each type has its own tone; the status keeps its lifecycle tone and dot. */}
-        <div className="flex min-w-0 items-start gap-3">
+        <div className="flex min-w-0 items-start justify-between gap-2.5">
           <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
-            <Text size="sm" weight="semibold" leading="snug" truncate className="max-w-full">
-              {env.name}
-            </Text>
+            <div className="flex max-w-full items-center gap-1.5">
+              <Text size="sm" weight="semibold" leading="snug" truncate className="max-w-full">
+                {env.name}
+              </Text>
+              <ArrowUpRightWorkbenchIcon
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-opacity duration-150 group-hover/env:opacity-100"
+              />
+            </div>
             <Badge variant={type.tone} icon={type.icon} size="xs">
               {type.label}
             </Badge>
@@ -78,13 +90,13 @@ function EnvironmentCard({ env }: { env: Environment }) {
         <Text variant="small" leading="relaxed" className="line-clamp-2 min-h-[2lh] flex-1">
           {env.description}
         </Text>
-        <dl className="grid grid-cols-3 gap-4">
+        <dl className="grid grid-cols-3 gap-3 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) px-3 py-2">
           {facts.map((fact) => (
             <div key={fact.label} className="flex min-w-0 flex-col gap-0.5">
               <Text as="dt" variant="caption">
                 {fact.label}
               </Text>
-              <Text as="dd" size="sm" className="truncate tabular-nums">
+              <Text as="dd" size="sm" weight="medium" className="truncate tabular-nums">
                 {fact.value}
               </Text>
             </div>
@@ -108,23 +120,34 @@ function EnvironmentList({ environments }: { environments: Environment[] }) {
 
   if (environments.length === 0) {
     return (
-      <EmptyState
-        variant="dashed"
-        icon={<Building2 />}
-        title="No environments yet"
-        description="Use the button above to create your first environment."
-      />
+      <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
+        <EmptyState
+          variant="dashed"
+          size="compact"
+          icon={<BuildingEnvIcon />}
+          title="No environments yet"
+          description="Use the button above to create your first environment."
+        />
+      </section>
     )
   }
 
   return (
-    <>
-      <Toolbar aria-label="Environment filters">
-        <ToolbarSearch value={query} onValueChange={setQuery} placeholder="Search environments" />
-        <ToolbarActions>
+    <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-(--border-subtle) px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <Text as="h2" size="sm" weight="semibold" className="text-(--text-default)">
+              Workspace environments
+            </Text>
+            <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+              {visible.length}
+            </span>
+          </div>
           <ToggleGroup
             type="single"
             size="sm"
+            equalWidth
             value={kind}
             onValueChange={(next) => next && setKind(next as KindFilter)}
             aria-label="Environment type"
@@ -133,62 +156,124 @@ function EnvironmentList({ environments }: { environments: Environment[] }) {
             <ToggleGroupItem value="LEC">Communities</ToggleGroupItem>
             <ToggleGroupItem value="BUILDING">Buildings</ToggleGroupItem>
           </ToggleGroup>
-        </ToolbarActions>
-      </Toolbar>
-      {visible.length === 0 ? (
-        <EmptyState
-          size="compact"
-          variant="dashed"
-          title="No matching environments"
-          description="Try another name or type."
-          onReset={() => {
-            setQuery('')
-            setKind('ALL')
-          }}
-        />
-      ) : (
-        <div className={CARDS} role="list" aria-label="Environment list" data-testid="dashboard-inner-panel">
-          {visible.map((env) => (
-            <div key={env.id} role="listitem" className="min-w-0">
-              <EnvironmentCard env={env} />
-            </div>
-          ))}
         </div>
-      )}
-    </>
+
+        <div className="relative w-full sm:w-56">
+          <SearchWorkbenchIcon
+            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-(--text-muted)"
+            aria-hidden="true"
+          />
+          <Input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search environments"
+            aria-label="Search environments"
+            className="h-7 rounded-[7px] pl-8 text-xs"
+          />
+        </div>
+      </div>
+
+      <div className="p-3.5">
+        {visible.length === 0 ? (
+          <EmptyState
+            size="compact"
+            variant="dashed"
+            title="No matching environments"
+            description="Try another name or type."
+            onReset={() => {
+              setQuery('')
+              setKind('ALL')
+            }}
+          />
+        ) : (
+          <div className={CARDS} role="list" aria-label="Environment list" data-testid="dashboard-inner-panel">
+            {visible.map((env) => (
+              <div key={env.id} role="listitem" className="min-w-0">
+                <EnvironmentCard env={env} />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
   )
 }
 
-function Page({ actions, children }: { actions: ReactNode; children: ReactNode }) {
+function Page({
+  actions,
+  stats,
+  loading = false,
+  children,
+}: {
+  actions: ReactNode
+  stats?: PageHeaderStat[]
+  loading?: boolean
+  children: ReactNode
+}) {
   return (
-    <DashboardPageShell
-      header={
-        <PageHeader
-          title="Environments"
-          description="Open an environment to set up its energy system and run forecasting and optimisation."
-          actions={actions}
-        />
-      }
-    >
-      {children}
-    </DashboardPageShell>
+    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+      <div className="flex w-full flex-col gap-3">
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+          <PageHeader
+            size="sm"
+            loading={loading}
+            title="Environments"
+            description="Open an environment to set up its energy system and run forecasting and optimisation."
+            actions={actions}
+            stats={stats}
+          />
+        </div>
+        {children}
+      </div>
+    </div>
   )
 }
 
 function CardsSkeleton() {
   return (
-    <div className={CARDS} role="status" aria-label="Loading environments">
-      {Array.from({ length: 3 }, (_, index) => (
-        <Skeleton key={index} className="h-42.5 w-full rounded-xl" />
-      ))}
+    <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5">
+      <div className={CARDS} role="status" aria-label="Loading environments">
+        {Array.from({ length: 3 }, (_, index) => (
+          <div
+            key={index}
+            className="flex flex-col gap-3 rounded-xl border border-(--border-subtle) bg-(--surface-bg) p-3.5"
+          >
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex flex-col gap-1.5">
+                <Skeleton className="h-4 w-32 rounded" />
+                <Skeleton className="h-5 w-24 rounded-full" />
+              </div>
+              <Skeleton className="h-5 w-14 rounded-full" />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Skeleton className="h-3 w-full rounded" />
+              <Skeleton className="h-3 w-3/4 rounded" />
+            </div>
+            <div className="grid grid-cols-3 gap-3 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) px-3 py-2">
+              {Array.from({ length: 3 }, (_, j) => (
+                <div key={j} className="flex flex-col gap-1">
+                  <Skeleton className="h-2.5 w-10 rounded" />
+                  <Skeleton className="h-3.5 w-14 rounded" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
 
+const SKELETON_STATS: PageHeaderStat[] = ['Total environments', 'Communities', 'Buildings', 'Published'].map((label) => ({
+  label,
+  value: '',
+}))
+
 /** The route's loading state: the page with its cards still to come. */
 export function EnvironmentsSkeleton() {
   return (
-    <Page actions={<Skeleton className="h-7 w-36 shrink-0" />}>
+    <Page loading actions={<Skeleton className="h-8 w-36 shrink-0 rounded-[7px]" />} stats={SKELETON_STATS}>
       <CardsSkeleton />
     </Page>
   )
@@ -220,19 +305,29 @@ export function EnvironmentsClient() {
   }, [token])
 
   const loading = status === 'loading' || (token !== undefined && environments === null && error === null)
+  const list = environments ?? []
+  const communityCount = list.filter((env) => env.environment_type === 'LEC').length
+  const buildingCount = list.filter((env) => env.environment_type === 'BUILDING').length
+  const publishedCount = list.filter((env) => env.status === 'PUBLISHED').length
 
   return (
     <>
       <Page
         actions={
-          <Button type="button" size="sm" onClick={() => setShowModal(true)}>
-            <Plus aria-hidden="true" />
+          <Button type="button" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setShowModal(true)}>
+            <PlusWorkbenchIcon aria-hidden="true" />
             New environment
           </Button>
         }
+        stats={[
+          { label: 'Total environments', value: loading ? '–' : list.length, sublabel: 'In this workspace', icon: <EnvironmentsIcon />, tone: 'blue' },
+          { label: 'Communities', value: loading ? '–' : communityCount, sublabel: 'Multi-building LECs', icon: <CommunityEnvIcon />, tone: 'violet' },
+          { label: 'Buildings', value: loading ? '–' : buildingCount, sublabel: 'Single-site models', icon: <BuildingEnvIcon />, tone: 'warning' },
+          { label: 'Published', value: loading ? '–' : publishedCount, sublabel: 'Ready for experiments', icon: <CheckWorkbenchIcon />, tone: 'success' },
+        ]}
       >
         {error ? <Alert variant="danger" description={`Failed to load environments: ${error}`} /> : null}
-        {loading ? <CardsSkeleton /> : error ? null : <EnvironmentList environments={environments ?? []} />}
+        {loading ? <CardsSkeleton /> : error ? null : <EnvironmentList environments={list} />}
       </Page>
 
       {showModal ? <CreateProjectEnvModal onClose={() => setShowModal(false)} token={token} /> : null}

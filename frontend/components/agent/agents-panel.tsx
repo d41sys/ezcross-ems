@@ -2,7 +2,7 @@
 'use client'
 
 import { useCallback, useContext, useId, useMemo, useState, useSyncExternalStore } from 'react'
-import { ArrowLeft, ChevronRight } from 'lucide-react'
+import { ArrowLeft, ChevronRight } from '@/components/ui/solar-icons'
 import { Alert, Button, Collapse, Text, SlidingHighlight } from '@/components/ui'
 import { AgentStoreContext } from '@/lib/agent/use-agent-store'
 import { formatDateTime, formatDuration } from '@/lib/formatters'

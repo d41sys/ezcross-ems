@@ -1,7 +1,7 @@
 'use client'
 
 import { usePathname } from 'next/navigation'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight } from '@/components/ui/solar-icons'
 import { Badge, Link, Text, SlidingHighlight } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useHeaderState } from './header-state'

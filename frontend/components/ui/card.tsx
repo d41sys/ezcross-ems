@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { ArrowUpRight, Check, ChevronRight, AlertTriangle, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, AlertTriangle, RefreshCw } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
 import { Skeleton } from './skeleton'
@@ -373,25 +373,28 @@ const CardStat = React.forwardRef<HTMLDivElement, CardStatProps>(
       <div
         ref={ref}
         data-slot="card-stat"
-        className={cn('flex flex-col gap-1.5', className)}
+        className={cn('flex flex-col gap-1', className)}
         {...props}
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 items-center gap-1.5">
             {tone !== 'default' && (
-              <span className={cn('size-2 shrink-0 rounded-[2px]', toneMarkClasses[tone])} aria-hidden="true" />
+              <span className={cn('size-1.5 shrink-0 rounded-full', toneMarkClasses[tone])} aria-hidden="true" />
             )}
-            <Text as="span" size="sm" tone="soft" className="truncate">{label}</Text>
+            <Text as="span" size="xs" weight="medium" tone="soft" className="truncate">{label}</Text>
           </span>
           {icon && (
-            <span className="shrink-0 text-(--text-muted) [&_svg]:size-3.5" aria-hidden="true">
+            <span
+              className="flex size-6 shrink-0 items-center justify-center rounded-[6px] border border-(--border-subtle) bg-(--surface-subtle) text-(--text-muted) [&_svg]:size-3.5"
+              aria-hidden="true"
+            >
               {icon}
             </span>
           )}
         </div>
 
         <div className="flex items-baseline gap-1.5">
-          <Text as="span" className="text-2xl font-semibold tracking-tight tabular-nums text-(--text-default)">
+          <Text as="span" className="text-xl font-semibold tracking-tight tabular-nums text-(--text-default)">
             {value}
           </Text>
           {unit && (
@@ -402,7 +405,7 @@ const CardStat = React.forwardRef<HTMLDivElement, CardStatProps>(
         </div>
 
         {(sublabel || delta != null || trend) && (
-          <div className="flex items-center gap-2 text-xs text-(--text-muted)">
+          <div className="flex items-center gap-2 text-[11px] text-(--text-muted)">
             {delta != null && (
               <Text
                 as="span"

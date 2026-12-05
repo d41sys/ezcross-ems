@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { Plus } from '@/components/ui/solar-icons';
 import {
   Accordion,
   Button,

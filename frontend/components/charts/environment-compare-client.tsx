@@ -4,8 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
-import { BarChart3 } from 'lucide-react'
-import { DashboardPageShell } from '@/components/layout'
+import { BarChart3 } from '@/components/ui/solar-icons'
 
 import { ChartCard } from '@/components/charts/chart-card'
 import { EChartsBase } from '@/components/charts/echarts-base'
@@ -31,11 +30,11 @@ const RUN_TOKENS = ['--info-solid', '--success-solid', '--warning-solid'] as con
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
-const KPI_DEFS: Array<{ key: keyof RunKpis; label: string; unit?: string; better: 'higher' | 'lower' }> = [
-  { key: 'sc', label: 'Self-consumption', better: 'higher' },
-  { key: 'ss', label: 'Self-sufficiency', better: 'higher' },
-  { key: 'bess', label: 'Battery utilisation', better: 'higher' },
-  { key: 'fp', label: 'Battery flexibility', better: 'higher' },
+const KPI_DEFS: Array<{ key: keyof RunKpis; label: string; unit?: string; better: 'higher' | 'lower'; isRatio?: boolean }> = [
+  { key: 'sc', label: 'Self-consumption', unit: '%', better: 'higher', isRatio: true },
+  { key: 'ss', label: 'Self-sufficiency', unit: '%', better: 'higher', isRatio: true },
+  { key: 'bess', label: 'Battery utilisation', unit: '%', better: 'higher', isRatio: true },
+  { key: 'fp', label: 'Battery flexibility', unit: '%', better: 'higher', isRatio: true },
   { key: 'cap', label: 'Battery capacity', unit: 'kWh', better: 'higher' },
   { key: 'cost', label: 'Cost', unit: '€', better: 'lower' },
 ]
@@ -140,10 +139,14 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
 
   const runLegend: LegendItem[] = selectedRuns.map((run, index) => ({ label: `Run #${run.id}`, color: RUN_TOKENS[index] }))
 
-  const kpiRows: ComparisonKpiRow[] = KPI_DEFS.map((def) => ({
+  const kpiRows: ComparisonKpiRow[] = KPI_DEFS.map(({ isRatio, ...def }) => ({
     ...def,
-    digits: 2,
-    values: selectedRuns.map((run) => firstResult(run)?.kpis?.[def.key] ?? null),
+    digits: isRatio ? 1 : 2,
+    values: selectedRuns.map((run) => {
+      const raw = firstResult(run)?.kpis?.[def.key]
+      if (raw == null) return null
+      return isRatio && Math.abs(raw) <= 1 ? raw * 100 : raw
+    }),
   }))
 
   const barOption = (seriesKey: keyof RunSeries): EChartsOption => ({
@@ -164,105 +167,119 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
   })
 
   return (
-    <DashboardPageShell>
-      <PageHeader
-        icon={<BarChart3 aria-hidden="true" />}
-        eyebrow="Run comparison"
-        title="Compare runs"
-        description="Pick up to three completed runs to compare their KPIs and monthly energy side by side."
-      />
-
-      <section className="flex flex-col gap-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-col gap-1">
-            <Text as="h2" size="sm" weight="semibold">Completed runs</Text>
-            <Text size="sm" tone="soft">Select up to {MAX_COMPARE} runs; colours carry through the table and charts.</Text>
-          </div>
-          <Text mono size="sm" tone="muted" className="whitespace-nowrap">
-            {selected.length}/{MAX_COMPARE} selected
-          </Text>
+    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+      <div className="flex w-full flex-col gap-3">
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+          <PageHeader
+            size="sm"
+            title="Compare runs"
+            description="Pick up to three completed runs to compare their KPIs and monthly energy side by side."
+          />
         </div>
-        <div>
-          {loading ? (
-            <div role="status" aria-label="Loading runs" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {Array.from({ length: 3 }, (_, index) => (
-                <Skeleton key={index} className="h-18 w-full rounded-lg" />
+
+        <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none">
+          <div className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-3">
+            <div className="flex min-w-0 items-baseline gap-2">
+              <Text as="h2" size="sm" weight="semibold" className="text-(--text-default)">Completed runs</Text>
+              <Text size="xs" tone="muted" className="hidden sm:inline">
+                Select up to {MAX_COMPARE} runs; colours carry through the table and charts.
+              </Text>
+            </div>
+            <span className="shrink-0 rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+              {selected.length}/{MAX_COMPARE} selected
+            </span>
+          </div>
+          <div className="p-3.5">
+            {loading ? (
+              <div role="status" aria-label="Loading runs" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 3 }, (_, index) => (
+                  <Skeleton key={index} className="h-18 w-full rounded-lg" />
+                ))}
+              </div>
+            ) : error ? (
+              <Alert variant="danger" title="Runs could not be loaded" description={error} />
+            ) : runs.length === 0 ? (
+              <EmptyState
+                variant="dashed"
+                size="compact"
+                icon={<BarChart3 aria-hidden="true" />}
+                title="No completed runs yet"
+                description="Run an optimization experiment for this environment to compare its results."
+              />
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {runs.map((run) => {
+                  const colorIndex = selected.indexOf(run.id)
+                  const isSelected = colorIndex >= 0
+                  const blocked = !isSelected && selected.length >= MAX_COMPARE
+                  return (
+                    <Card
+                      key={run.id}
+                      selectable
+                      selectionMode="multiple"
+                      selected={isSelected}
+                      aria-disabled={blocked || undefined}
+                      data-testid={`run-toggle-${run.id}`}
+                      onClick={() => !blocked && toggleRun(run.id)}
+                      className={cn('flex flex-col gap-1 rounded-[9px] p-3.5 shadow-none', blocked && 'cursor-not-allowed opacity-50')}
+                    >
+                      {isSelected ? (
+                        <Legend items={[{ label: `Run #${run.id}`, color: RUN_TOKENS[colorIndex] }]} />
+                      ) : (
+                        <Text variant="eyebrow" tone="muted">Run #{run.id}</Text>
+                      )}
+                      <Text size="xs" weight="semibold" truncate className="pr-6">{run.algorithm}</Text>
+                      <Text mono size="xs" tone="muted">{formatDate(run.created_at)}</Text>
+                    </Card>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {selectedRuns.length > 0 ? (
+          <>
+            <section
+              className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none"
+              aria-labelledby="kpi-comparison-heading"
+            >
+              <div className="border-b border-(--border-subtle) px-4 py-3">
+                <Text as="h2" id="kpi-comparison-heading" size="sm" weight="semibold" className="text-(--text-default)">
+                  KPI comparison
+                </Text>
+              </div>
+              <div className="p-3.5">
+                <ComparisonKpiTable
+                  data-testid="kpi-table"
+                  columns={selectedRuns.map((run, index) => ({ id: run.id, label: `Run #${run.id}`, color: RUN_TOKENS[index] }))}
+                  rows={kpiRows}
+                />
+              </div>
+            </section>
+
+            <div className="grid gap-3 lg:grid-cols-3">
+              {SERIES_CHARTS.map((chart) => (
+                <ChartCard key={chart.key} title={chart.title} description={chart.description} legend={runLegend} height={220}>
+                  <EChartsBase option={barOption(chart.key)} height="100%" />
+                </ChartCard>
               ))}
             </div>
-          ) : error ? (
-            <Alert variant="danger" title="Runs could not be loaded" description={error} />
-          ) : runs.length === 0 ? (
-            <EmptyState
-              variant="dashed"
-              size="compact"
-              icon={<BarChart3 aria-hidden="true" />}
-              title="No completed runs yet"
-              description="Run an optimization experiment for this environment to compare its results."
-            />
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {runs.map((run) => {
-                const colorIndex = selected.indexOf(run.id)
-                const isSelected = colorIndex >= 0
-                const blocked = !isSelected && selected.length >= MAX_COMPARE
-                return (
-                  <Card
-                    key={run.id}
-                    selectable
-                    selectionMode="multiple"
-                    selected={isSelected}
-                    aria-disabled={blocked || undefined}
-                    data-testid={`run-toggle-${run.id}`}
-                    onClick={() => !blocked && toggleRun(run.id)}
-                    className={cn('flex flex-col gap-1 p-4', blocked && 'cursor-not-allowed opacity-50')}
-                  >
-                    {isSelected ? (
-                      <Legend items={[{ label: `Run #${run.id}`, color: RUN_TOKENS[colorIndex] }]} />
-                    ) : (
-                      <Text variant="eyebrow" tone="muted">Run #{run.id}</Text>
-                    )}
-                    <Text size="sm" weight="medium" truncate className="pr-6">{run.algorithm}</Text>
-                    <Text mono size="xs" tone="muted">{formatDate(run.created_at)}</Text>
-                  </Card>
-                )
-              })}
+          </>
+        ) : (
+          !loading && !error && runs.length > 0 && (
+            <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
+              <EmptyState
+                variant="dashed"
+                size="compact"
+                icon={<BarChart3 aria-hidden="true" />}
+                title="Select a run to start comparing"
+                description="KPIs and monthly charts appear here once at least one run is selected."
+              />
             </div>
-          )}
-        </div>
-      </section>
-
-      {selectedRuns.length > 0 ? (
-        <>
-          <section className="flex flex-col gap-3" aria-labelledby="kpi-comparison-heading">
-            <Text as="h2" id="kpi-comparison-heading" variant="eyebrow" tone="muted">
-              KPI comparison
-            </Text>
-            <ComparisonKpiTable
-              data-testid="kpi-table"
-              columns={selectedRuns.map((run, index) => ({ id: run.id, label: `Run #${run.id}`, color: RUN_TOKENS[index] }))}
-              rows={kpiRows}
-            />
-          </section>
-
-          <div className="grid gap-4 lg:grid-cols-3">
-            {SERIES_CHARTS.map((chart) => (
-              <ChartCard key={chart.key} title={chart.title} description={chart.description} legend={runLegend} height={220}>
-                <EChartsBase option={barOption(chart.key)} height="100%" />
-              </ChartCard>
-            ))}
-          </div>
-        </>
-      ) : (
-        !loading && !error && runs.length > 0 && (
-          <EmptyState
-            variant="dashed"
-            size="compact"
-            icon={<BarChart3 aria-hidden="true" />}
-            title="Select a run to start comparing"
-            description="KPIs and monthly charts appear here once at least one run is selected."
-          />
-        )
-      )}
-    </DashboardPageShell>
+          )
+        )}
+      </div>
+    </div>
   )
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type ChangeEvent, type FormEvent } from 'react'
-import { UserPlus } from 'lucide-react'
+import { UserPlus } from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

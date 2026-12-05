@@ -1,6 +1,6 @@
 'use client'
 
-import { Trash2, Users } from 'lucide-react'
+import { Trash2, Users } from '@/components/ui/solar-icons'
 import {
   Avatar,
   Button,

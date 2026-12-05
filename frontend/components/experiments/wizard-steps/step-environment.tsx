@@ -1,6 +1,6 @@
 'use client'
 
-import { Building2, ChevronDown, ChevronUp, Database } from 'lucide-react'
+import { Building2, ChevronDown, ChevronUp, Database } from '@/components/ui/solar-icons'
 import { useEffect, useId, useMemo, useState } from 'react'
 import {
   Alert,

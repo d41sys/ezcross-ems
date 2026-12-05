@@ -1,9 +1,18 @@
 'use client'
 
 import { useMemo, useState, useCallback, useLayoutEffect, useRef } from 'react'
-import { Button, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui'
+import {
+  Button,
+  FitCanvasIcon,
+  MinusWorkbenchIcon,
+  PlusWorkbenchIcon,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui'
 import { cn } from '@/lib/utils'
-import { Maximize, Minus, Plus } from 'lucide-react'
 import { TopologyBusBar, TopologyNodeCard } from './topology-node-card'
 import { assetRow } from './asset-notation'
 import { assignZoneIdx } from './flow-builders'
@@ -359,15 +368,15 @@ export function NetworkTreeView({
       </div>
 
       {/* Same zoom stack and corner as the map view. */}
-      <div role="group" aria-label="View controls" className="absolute bottom-2.5 right-2.5 z-10 flex flex-col overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--surface-bg)]">
-        <Button variant="ghost" size="icon" className="rounded-none" onClick={() => setZoom(z => Math.min(3, z * 1.2))} aria-label="Zoom in">
-          <Plus className="size-4" />
+      <div role="group" aria-label="View controls" className="absolute right-2.5 bottom-2.5 z-10 flex flex-col overflow-hidden rounded-sm border border-(--border-default) bg-(--surface-bg)">
+        <Button variant="ghost" size="icon" shape="square" className="rounded-none [&_svg]:size-3.5" onClick={() => setZoom(z => Math.min(3, z * 1.2))} aria-label="Zoom in">
+          <PlusWorkbenchIcon aria-hidden="true" />
         </Button>
-        <Button variant="ghost" size="icon" className="rounded-none border-t border-[var(--border-subtle)]" onClick={() => setZoom(z => Math.max(0.3, z * 0.8))} aria-label="Zoom out">
-          <Minus className="size-4" />
+        <Button variant="ghost" size="icon" shape="square" className="rounded-none border-t border-(--border-subtle) [&_svg]:size-3.5" onClick={() => setZoom(z => Math.max(0.3, z * 0.8))} aria-label="Zoom out">
+          <MinusWorkbenchIcon aria-hidden="true" />
         </Button>
-        <Button variant="ghost" size="icon" className="rounded-none border-t border-[var(--border-subtle)]" onClick={handleFitView} aria-label="Fit view">
-          <Maximize className="size-4" />
+        <Button variant="ghost" size="icon" shape="square" className="rounded-none border-t border-(--border-subtle) [&_svg]:size-3.5" onClick={handleFitView} aria-label="Fit view">
+          <FitCanvasIcon aria-hidden="true" />
         </Button>
       </div>
     </div>

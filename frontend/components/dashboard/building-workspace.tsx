@@ -3,7 +3,7 @@
 // digires-ds-escape: Experiment panel grid uses custom flex layout; table/form component extraction deferred.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Building2, ChevronDown, ChevronRight, Network, Pencil, Play, Plus, Sparkles, Square, Trash2, X } from 'lucide-react'
+import { Building2, ChevronRight, Network, Pencil, Play, Plus, Sparkles, Square, Trash2, X } from '@/components/ui/solar-icons'
 
 import { DashboardCreateScenarioModal, type SimulationDraft } from './dashboard-create-scenario-modal'
 import {
@@ -43,7 +43,7 @@ const ALL_TARGETS = 'all'
 
 /** Columns of the experiment table: select, experiment, target, three KPIs, status, algorithm, run, compare/details. */
 const ROW_GRID =
-  'grid-cols-[40px_minmax(200px,1.2fr)_minmax(168px,0.8fr)_112px_112px_80px_96px_120px_150px_88px]'
+  'grid-cols-[20px_minmax(116px,1.35fr)_minmax(92px,0.85fr)_72px_68px_58px_82px_74px_92px_54px]'
 
 /** What an experiment targets: one building, or a community (LEC) of buildings. */
 export interface SimulationScope {
@@ -463,10 +463,10 @@ export function BuildingSimulationPanel({
 
   function renderConfiguration(row: SimulationRow) {
     return (
-      <div className="mb-3 grid gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-4 py-3 md:grid-cols-2">
+      <div className="mb-2.5 grid gap-3 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/50 px-3.5 py-2.5 text-xs md:grid-cols-2">
         <div>
-          <Text as="span" className="text-eyebrow text-(--text-muted)">Configuration</Text>
-          <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-base text-(--text-soft) [&>span:nth-child(even)]:text-numeric">
+          <Text as="span" variant="eyebrow" className="text-[11px] text-(--text-muted)">Configuration</Text>
+          <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-(--text-soft) [&>span:nth-child(even)]:text-numeric [&>span:nth-child(even)]:text-(--text-default)">
             <Text as="span">Retrofit package</Text>
             <Text as="span" className="text-right capitalize">{row.retrofitPackage}</Text>
             <Text as="span">Retrofit params</Text>
@@ -474,12 +474,12 @@ export function BuildingSimulationPanel({
             <Text as="span">Battery rate</Text>
             <Text as="span" className="text-right">{row.batteryRate}</Text>
             <Text as="span">SoC window</Text>
-            <Text as="span" className="text-right">{row.socMin} - {row.socMax}</Text>
+            <Text as="span" className="text-right">{row.socMin} – {row.socMax}</Text>
           </div>
         </div>
         <div>
-          <Text as="span" className="text-eyebrow text-(--text-muted)">Parameters</Text>
-          <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-base text-(--text-soft) [&>span:nth-child(even)]:text-numeric">
+          <Text as="span" variant="eyebrow" className="text-[11px] text-(--text-muted)">Parameters</Text>
+          <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-(--text-soft) [&>span:nth-child(even)]:text-numeric [&>span:nth-child(even)]:text-(--text-default)">
             <Text as="span">Battery scale</Text>
             <Text as="span" className="text-right">{row.batteryScale}</Text>
             <Text as="span">Battery cycle</Text>
@@ -500,17 +500,17 @@ export function BuildingSimulationPanel({
     <>
       <div
         ref={panelRef}
-        className="animate-slide-up rounded-xl bg-(--surface-bg) px-4 py-4 shadow-float"
+        className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none"
       >
         {isRunning ? (
-          <div className="mb-4 overflow-hidden rounded-lg border border-(--success-border) bg-(--success-surface) px-4 py-3">
+          <div className="border-b border-(--success-border) bg-(--success-surface) px-4 py-3">
             <Stack direction="row" align="start" gap={3}>
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-(--success-border) bg-(--surface-default) text-(--success-solid)">
-                <Sparkles size={16} className="animate-status-dot motion-reduce:animate-none" />
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--success-border) bg-(--surface-bg) text-(--success-solid)">
+                <Sparkles className="size-4 animate-status-dot motion-reduce:animate-none" />
               </div>
               <div className="min-w-0 flex-1">
                 <Stack direction="row" align="center" gap={2}>
-                  <Text as="span" className="animate-status-text text-sm font-semibold">
+                  <Text as="span" className="animate-status-text text-xs font-semibold">
                     Running {runningRowIds.length} experiment{runningRowIds.length === 1 ? '' : 's'}
                   </Text>
                   <span className="inline-flex items-center gap-0.5" aria-hidden="true">
@@ -519,36 +519,43 @@ export function BuildingSimulationPanel({
                     <span className="animate-status-dot size-1.5 rounded-full bg-(--success-solid)" style={{ animationDelay: '300ms' }} />
                   </span>
                 </Stack>
-                <Text size="sm" tone="soft" className="mt-1">
+                <Text size="xs" tone="soft" className="mt-0.5">
                   Preparing the selected configuration, launching the optimization flow, and opening visualization with the results.
                 </Text>
                 {/* Indeterminate progress bar — driven by real backend status via runProgress */}
-                <Progress value={Math.max(runProgress, 8)} variant="success" size="md" className="mt-3" aria-hidden="true" />
-                <div className="mt-1 flex items-center justify-between text-sm font-medium">
-                  <Text as="span" className="text-(--text-soft)">
+                <Progress value={Math.max(runProgress, 8)} variant="success" size="sm" className="mt-2.5" aria-hidden="true" />
+                <div className="mt-1 flex items-center justify-between text-xs font-medium">
+                  <Text as="span" size="xs" className="text-(--text-soft)">
                     {runProgress >= 50 ? 'Running…' : 'Queued…'}
                   </Text>
-                  <Text as="span" className="text-numeric text-(--success-foreground)">{Math.round(runProgress)}%</Text>
+                  <Text as="span" size="xs" className="text-numeric text-(--success-foreground)">{Math.round(runProgress)}%</Text>
                 </div>
               </div>
             </Stack>
           </div>
         ) : runError ? (
-          <Alert variant="danger" className="mb-4" description={`Run failed: ${runError}`} />
-        ) : null}
-        <Stack direction="row" justify="between" align="center" gap={4} className="border-b border-(--border-subtle) pb-4">
-          <div className="min-w-0">
-            <Text as="h2" variant="heading">Experiments</Text>
-            <Text size="sm" tone="muted" className="mt-0.5">
-              {rows.length === 0 && runCount === 0
-                ? 'Each experiment belongs to one building or community; every run is listed with its target and results.'
-                : `${rows.length} experiment${rows.length === 1 ? '' : 's'} · ${runCount} run${runCount === 1 ? '' : 's'}`}
-            </Text>
+          <div className="px-4 pt-3">
+            <Alert variant="danger" size="compact" description={`Run failed: ${runError}`} />
           </div>
-          <Stack direction="row" wrap justify="end" align="center" gap={2}>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Text as="h2" size="sm" weight="semibold" className="text-(--text-default)">Experiments</Text>
+            {rows.length > 0 || runCount > 0 ? (
+              <span className="rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+                {rows.length} experiment{rows.length === 1 ? '' : 's'} · {runCount} run{runCount === 1 ? '' : 's'}
+              </span>
+            ) : (
+              <Text size="xs" tone="muted" className="hidden sm:inline">
+                Each experiment targets a building or community
+              </Text>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
             {targets.length > 1 && rows.length > 0 ? (
               <Select value={activeFilterKey} onValueChange={setFilterKey}>
-                <SelectTrigger aria-label="Filter experiments by target" className="w-fit min-w-48">
+                <SelectTrigger aria-label="Filter experiments by target" className="h-7 w-fit min-w-44 rounded-[7px] text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -566,6 +573,7 @@ export function BuildingSimulationPanel({
                 type="button"
                 variant="outline"
                 size="sm"
+                className="h-7 rounded-[7px] px-2.5 text-xs"
                 disabled={selectedCompareRunIds.length < 2}
                 onClick={() => {
                   const params = new URLSearchParams()
@@ -576,20 +584,28 @@ export function BuildingSimulationPanel({
                 Compare selected
               </Button>
             ) : null}
-            {onClose && (
-              <Button type="button" onClick={onClose} variant="ghost" size="sm">
-                <X size={14} />
-                Close
-              </Button>
-            )}
             {selectedRowIds.length > 0 ? (
-              <Button type="button" onClick={handleDeleteSelected} variant="ghost" size="sm" aria-label="Delete experiment">
-                <Trash2 size={14} />
+              <Button
+                type="button"
+                onClick={handleDeleteSelected}
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 rounded-[7px] px-2.5 text-xs text-(--danger-foreground) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
+                aria-label="Delete experiment"
+              >
+                <Trash2 aria-hidden="true" />
                 Delete
               </Button>
             ) : null}
-            <Button type="button" onClick={openCreateModal} variant="outline" size="sm" disabled={targets.length === 0}>
-              <Plus size={14} />
+            <Button
+              type="button"
+              onClick={openCreateModal}
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 rounded-[7px] border-(--border-default) bg-(--surface-bg) px-2.5 text-xs [&_svg]:size-3.5"
+              disabled={targets.length === 0}
+            >
+              <Plus aria-hidden="true" />
               New experiment
             </Button>
             {/* The one filled action of the panel, and only once there is something to run or stop. */}
@@ -605,46 +621,52 @@ export function BuildingSimulationPanel({
                 }}
                 variant={isRunning ? 'destructive' : 'default'}
                 size="sm"
+                className="h-7 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
                 disabled={!isRunning && selection.scope === null}
               >
                 {isRunning ? (
                   <>
-                    <Square size={12} strokeWidth={2.4} fill="currentColor" />
+                    <Square className="size-3" fill="currentColor" aria-hidden="true" />
                     Stop following
                   </>
                 ) : (
                   <>
-                    <Play size={14} />
+                    <Play aria-hidden="true" />
                     {`Run ${selectedRowIds.length} experiment${selectedRowIds.length === 1 ? '' : 's'}`}
                   </>
                 )}
               </Button>
             ) : null}
-          </Stack>
-        </Stack>
+            {onClose && (
+              <Button
+                type="button"
+                onClick={onClose}
+                variant="ghost"
+                size="icon-sm"
+                className="size-7 rounded-[7px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
+                aria-label="Close"
+                title="Close experiments"
+              >
+                <X aria-hidden="true" />
+              </Button>
+            )}
+          </div>
+        </div>
 
-        {selection.blocker ? <Alert variant="warning" size="compact" className="mt-4" description={selection.blocker} /> : null}
+        {selection.blocker ? (
+          <div className="px-4 pt-3">
+            <Alert variant="warning" size="compact" description={selection.blocker} />
+          </div>
+        ) : null}
         {targets.length === 0 && visibleEntries.length > 0 ? (
-          <Alert variant="info" className="mt-4" title="No building or community yet" description="Add a building on the map, then assign a target before running these experiments." />
+          <div className="px-4 pt-3">
+            <Alert variant="info" title="No building or community yet" description="Add a building on the map, then assign a target before running these experiments." />
+          </div>
         ) : null}
 
-        <div className="mt-4 min-h-[220px] overflow-x-auto">
-          {/* The table and its headings exist only once there is a row; the empty state centres in the panel. */}
-          <div className={cn('flex flex-col', visibleEntries.length > 0 && 'min-w-[1300px]')}>
-            <div className={cn('grid items-center gap-3 px-2 py-1 text-eyebrow text-(--text-muted)', ROW_GRID, visibleEntries.length === 0 && 'hidden')}>
-              <Text as="span" className="text-center">Select</Text>
-              <Text as="span">Experiment</Text>
-              <Text as="span">Target</Text>
-              <Text as="span" className="whitespace-nowrap text-right">Self consumption</Text>
-              <Text as="span" className="whitespace-nowrap text-right">Self sufficiency</Text>
-              <Text as="span" className="text-right">Energy cost</Text>
-              <Text as="span">Status</Text>
-              <Text as="span">Algorithm</Text>
-              <Text as="span">Run</Text>
-              <Text as="span" className="text-center">Compare</Text>
-            </div>
-            <div className="mt-3 flex-1 overflow-y-auto">
-            {visibleEntries.length === 0 ? (
+        <div className="p-3.5">
+          {visibleEntries.length === 0 ? (
+            <div className="rounded-[9px] border border-dashed border-(--border-subtle) py-6">
               <EmptyState
                 size="compact"
                 icon={<Play />}
@@ -664,161 +686,209 @@ export function BuildingSimulationPanel({
                         ? `Create an experiment for ${scope.name} to see it here.`
                         : 'Create an experiment for a building or community to see it here.'
                 }
-                className="min-h-40"
+                className="min-h-32"
               />
-            ) : (
-              <div className="relative isolate space-y-1">
-                <SlidingHighlight items="[data-sim-row]" className="rounded-md bg-(--surface-hover)" />
-                {visibleEntries.map((entry) => {
-                  const { row, run, target: view } = entry
-                  const description = row?.description ?? `Removed experiment ${entry.rowId}`
-                  const label = run && (row === null || (runIndex[entry.rowId]?.length ?? 0) > 1) ? `${description} (run ${run.runId})` : description
-                  const isSelected = selectedRowIds.includes(entry.rowId)
-                  const isRowRunning = runningRowIds.includes(entry.rowId)
-                  const isExpanded = expandedKeys.includes(entry.key)
-                  const toggleSelection = () => {
-                    setSelectedRowIds((current) => (
-                      current.includes(entry.rowId)
-                        ? current.filter((id) => id !== entry.rowId)
-                        : [...current, entry.rowId]
-                    ))
-                  }
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              <div className="flex min-w-[780px] flex-col">
+                <div
+                  className={cn(
+                    'grid items-center gap-1.5 border-b border-(--border-subtle) bg-(--surface-subtle)/60 px-3 py-2 text-[11px] font-medium text-(--text-muted)',
+                    ROW_GRID,
+                  )}
+                >
+                  <span><span className="sr-only">Select</span></span>
+                  <span>Experiment</span>
+                  <span>Target</span>
+                  <span className="leading-tight text-right">Self consumption</span>
+                  <span className="leading-tight text-right">Self sufficiency</span>
+                  <span className="leading-tight text-right">Energy cost</span>
+                  <span>Status</span>
+                  <span>Algorithm</span>
+                  <span>Run</span>
+                  <span className="text-right">Compare</span>
+                </div>
+                <div className="max-h-[260px] overflow-y-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <div className="relative isolate flex flex-col gap-0.5">
+                    <SlidingHighlight items="[data-sim-row]" className="rounded-[7px] bg-(--surface-hover)" />
+                    {visibleEntries.map((entry) => {
+                      const { row, run, target: view } = entry
+                      const description = row?.description ?? `Removed experiment ${entry.rowId}`
+                      const label = run && (row === null || (runIndex[entry.rowId]?.length ?? 0) > 1) ? `${description} (run ${run.runId})` : description
+                      const isSelected = selectedRowIds.includes(entry.rowId)
+                      const isRowRunning = runningRowIds.includes(entry.rowId)
+                      const isExpanded = expandedKeys.includes(entry.key)
+                      const toggleSelection = () => {
+                        setSelectedRowIds((current) => (
+                          current.includes(entry.rowId)
+                            ? current.filter((id) => id !== entry.rowId)
+                            : [...current, entry.rowId]
+                        ))
+                      }
 
-                  return (
-                    <div key={entry.key}>
-                      <div
-                        data-sim-row=""
-                        onClick={row ? toggleSelection : undefined}
-                        role={row ? 'button' : undefined}
-                        tabIndex={row ? 0 : undefined}
-                        aria-label={row ? `Select experiment ${label}` : undefined}
-                        aria-pressed={row ? isSelected : undefined}
-                        onKeyDown={row ? (event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            toggleSelection()
-                          }
-                        } : undefined}
-                        className={cn(
-                          'animate-fade-in grid w-full items-center gap-3 rounded-md px-2 py-1.5 text-left',
-                          ROW_GRID,
-                          'transition-[background-color] duration-150',
-                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-                          isRowRunning ? 'bg-(--success-surface)' : isSelected && 'bg-(--surface-subtle)',
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            'mx-auto flex size-3.5 items-center justify-center rounded-full border',
-                            !row && 'invisible',
-                            isSelected ? 'border-(--text-default) bg-(--text-default)' : 'border-(--text-muted) bg-(--surface-default)',
-                          )}
-                        >
-                          <span className={cn('size-1.5 rounded-full', isSelected ? 'bg-(--surface-default)' : 'bg-transparent')} />
-                        </span>
-                        <div className="min-w-0">
-                          <Stack direction="row" align="center" gap={2}>
-                            <Text as="span" className="truncate text-sm font-semibold text-(--text-default)">{description}</Text>
-                            {row && isSelected ? (
+                      return (
+                        <div key={entry.key}>
+                          <div
+                            data-sim-row=""
+                            onClick={row ? toggleSelection : undefined}
+                            role={row ? 'button' : undefined}
+                            tabIndex={row ? 0 : undefined}
+                            aria-label={row ? `Select experiment ${label}` : undefined}
+                            aria-pressed={row ? isSelected : undefined}
+                            onKeyDown={row ? (event) => {
+                              if (event.key === 'Enter' || event.key === ' ') {
+                                event.preventDefault()
+                                toggleSelection()
+                              }
+                            } : undefined}
+                            className={cn(
+                              'grid w-full items-center gap-1.5 rounded-[7px] px-2 py-2 text-left transition-[background-color] duration-150',
+                              ROW_GRID,
+                              'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--focus-ring)',
+                              isRowRunning
+                                ? 'bg-(--success-surface)'
+                                : isSelected && 'bg-(--interactive-selected-bg)',
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'mx-auto flex size-3.5 items-center justify-center rounded-full border transition-colors duration-150',
+                                !row && 'invisible',
+                                isSelected
+                                  ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg)'
+                                  : 'border-(--border-strong) bg-(--surface-bg)',
+                              )}
+                            >
+                              <span className={cn('size-1.5 rounded-full', isSelected ? 'bg-(--interactive-primary-text)' : 'bg-transparent')} />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <Text as="span" size="xs" weight="semibold" truncate className="text-(--text-default)">
+                                  {description}
+                                </Text>
+                                {row && isSelected ? (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      openEditModal(row)
+                                    }}
+                                    size="icon-sm"
+                                    className="size-5 shrink-0 rounded-[5px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3"
+                                    aria-label={`Edit experiment ${label}`}
+                                  >
+                                    <Pencil aria-hidden="true" />
+                                  </Button>
+                                ) : null}
+                              </div>
+                              {row ? (
+                                <Text as="div" size="xs" mono tone="muted" className="mt-0.5 text-[11px]" truncate>
+                                  PV {row.pvFactor} · BESS {row.batteryCapacity} kWh · {row.powerContract} kW
+                                </Text>
+                              ) : (
+                                <Text size="xs" tone="muted" className="text-[11px]">Deleted; saved run kept</Text>
+                              )}
+                            </div>
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              {view.kind === 'community' ? (
+                                <Network className="size-3.5 shrink-0 text-(--text-muted)" aria-hidden="true" />
+                              ) : view.kind === 'building' ? (
+                                <Building2 className="size-3.5 shrink-0 text-(--text-muted)" aria-hidden="true" />
+                              ) : null}
+                              <div className="min-w-0">
+                                <Text as="span" size="xs" weight="medium" truncate className="block text-(--text-default)">
+                                  {view.name}
+                                </Text>
+                                {view.problem ? (
+                                  <Text as="span" size="xs" className="block text-[11px] text-(--warning-foreground)" truncate>
+                                    {view.problem}
+                                  </Text>
+                                ) : (
+                                  <Text as="span" size="xs" tone="muted" className="block text-[11px]" truncate>
+                                    {view.kind === 'community'
+                                      ? view.scope
+                                        ? `Community · ${view.scope.buildingIds.length} building${view.scope.buildingIds.length === 1 ? '' : 's'}`
+                                        : 'Community'
+                                      : view.kind === 'building'
+                                        ? 'Building'
+                                        : '—'}
+                                  </Text>
+                                )}
+                              </div>
+                            </div>
+                            <Text as="span" size="xs" mono weight="medium" className="justify-self-end text-right tabular-nums text-(--text-default)">
+                              {formatPercent(run?.kpis?.SC)}
+                            </Text>
+                            <Text as="span" size="xs" mono weight="medium" className="justify-self-end text-right tabular-nums text-(--text-default)">
+                              {formatPercent(run?.kpis?.SS)}
+                            </Text>
+                            <Text as="span" size="xs" mono weight="medium" className="justify-self-end text-right tabular-nums text-(--text-default)">
+                              {formatNumber(run?.kpis?.Cost)}
+                            </Text>
+                            <div title={run?.runError ?? undefined}>
+                              <Badge status={run ? run.latestStatus : isRowRunning ? 'Running' : 'Draft'} size="xs" />
+                            </div>
+                            <Text as="span" size="xs" mono tone="soft" truncate>
+                              {run?.algorithm ?? '—'}
+                            </Text>
+                            <div className="min-w-0">
+                              <Text as="span" size="xs" mono tone="soft" className="block truncate tabular-nums">
+                                {run ? formatRunTime(run.completedAt ?? run.createdAt) : 'No run yet'}
+                              </Text>
+                              {run ? (
+                                <Text as="span" size="xs" mono tone="muted" className="block text-[11px]">
+                                  R-{run.runId}
+                                </Text>
+                              ) : null}
+                            </div>
+                            <div className="flex items-center justify-end gap-1">
+                              {run?.comparable ? (
+                                <Checkbox
+                                  checked={selectedCompareRunIds.includes(run.runId)}
+                                  onCheckedChange={() => toggleCompareRun(run.runId)}
+                                  onClick={(event) => event.stopPropagation()}
+                                  aria-label={`Compare run ${run.runId}`}
+                                />
+                              ) : null}
                               <Button
                                 type="button"
                                 variant="ghost"
+                                size="icon-sm"
+                                className="size-6 rounded-[6px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
                                 onClick={(event) => {
                                   event.stopPropagation()
-                                  openEditModal(row)
+                                  toggleExpansion(entry.key)
                                 }}
-                                size="icon-sm"
-                                className="size-6"
-                                aria-label={`Edit experiment ${label}`}
+                                aria-label={`Toggle details for ${label}`}
                               >
-                                <Pencil size={11} strokeWidth={2} />
+                                <ChevronRight
+                                  className={cn(
+                                    'transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                                    isExpanded && 'rotate-90 text-(--accent-text)',
+                                  )}
+                                  aria-hidden="true"
+                                />
                               </Button>
-                            ) : null}
-                          </Stack>
-                          {row ? (
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm font-medium text-(--text-soft)">
-                              <Text as="span" className="truncate">PV <Text as="span" className="text-numeric">{row.pvFactor}</Text></Text>
-                              <Text as="span" className="truncate">BESS <Text as="span" className="text-numeric">{row.batteryCapacity} kWh</Text></Text>
-                              <Text as="span" className="truncate">Contract <Text as="span" className="text-numeric">{row.powerContract} kW</Text></Text>
                             </div>
-                          ) : (
-                            <Text size="sm" tone="muted">Deleted; its saved run is kept.</Text>
-                          )}
-                        </div>
-                        <div className="flex min-w-0 items-center gap-2">
-                          {view.kind === 'community' ? (
-                            <Network size={14} aria-hidden="true" className="shrink-0 text-(--text-muted)" />
-                          ) : view.kind === 'building' ? (
-                            <Building2 size={14} aria-hidden="true" className="shrink-0 text-(--text-muted)" />
-                          ) : null}
-                          <div className="min-w-0">
-                            <Text as="span" className="block truncate text-sm font-semibold text-(--text-default)">{view.name}</Text>
-                            {view.problem ? (
-                              <Text as="span" className="block text-sm font-medium text-(--warning-foreground)">{view.problem}</Text>
-                            ) : (
-                              <Text as="span" className="block truncate text-sm font-medium text-(--text-soft)">
-                                {view.kind === 'community'
-                                  ? view.scope
-                                    ? `Community · ${view.scope.buildingIds.length} building${view.scope.buildingIds.length === 1 ? '' : 's'}`
-                                    : 'Community'
-                                  : view.kind === 'building'
-                                    ? 'Building'
-                                    : '—'}
-                              </Text>
-                            )}
                           </div>
+                          <Collapse open={isExpanded} lazy innerClassName="pt-1.5">
+                            <div className="px-2">
+                              {run?.runError ? (
+                                <Alert variant="danger" size="compact" className="mb-2.5" description={`Run ${run.runId} failed: ${run.runError}`} />
+                              ) : null}
+                              {row ? renderConfiguration(row) : null}
+                            </div>
+                          </Collapse>
                         </div>
-                        <Text as="span" className="justify-self-end text-right text-numeric text-sm font-semibold text-(--text-soft)">{formatPercent(run?.kpis?.SC)}</Text>
-                        <Text as="span" className="justify-self-end text-right text-numeric text-sm font-semibold text-(--text-soft)">{formatPercent(run?.kpis?.SS)}</Text>
-                        <Text as="span" className="justify-self-end text-right text-numeric text-sm font-semibold text-(--text-soft)">{formatNumber(run?.kpis?.Cost)}</Text>
-                        <div title={run?.runError ?? undefined}>
-                          <Badge status={run ? run.latestStatus : isRowRunning ? 'Running' : 'Draft'} size="sm" />
-                        </div>
-                        <Text as="span" className="truncate text-sm font-medium text-(--text-soft)">{run?.algorithm ?? '—'}</Text>
-                        <div className="min-w-0">
-                          <Text as="span" className="block whitespace-nowrap text-numeric text-sm font-medium text-(--text-soft)">
-                            {run ? formatRunTime(run.completedAt ?? run.createdAt) : 'No run yet'}
-                          </Text>
-                          {run ? <Text as="span" className="block text-sm font-medium text-(--text-muted)">Run {run.runId}</Text> : null}
-                        </div>
-                        <div className="flex items-center justify-end gap-1">
-                          {run?.comparable ? (
-                            <Checkbox
-                              checked={selectedCompareRunIds.includes(run.runId)}
-                              onCheckedChange={() => toggleCompareRun(run.runId)}
-                              onClick={(event) => event.stopPropagation()}
-                              aria-label={`Compare run ${run.runId}`}
-                            />
-                          ) : null}
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              toggleExpansion(entry.key)
-                            }}
-                            aria-label={`Toggle details for ${label}`}
-                          >
-                            {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                          </Button>
-                        </div>
-                      </div>
-                      <Collapse open={isExpanded} lazy innerClassName="pt-2">
-                        <div className="px-2">
-                          {run?.runError ? (
-                            <Alert variant="danger" size="compact" className="mb-3" description={`Run ${run.runId} failed: ${run.runError}`} />
-                          ) : null}
-                          {row ? renderConfiguration(row) : null}
-                        </div>
-                      </Collapse>
-                    </div>
-                  );
-                })}
+                      )
+                    })}
+                  </div>
+                </div>
               </div>
-            )}
             </div>
-          </div>
+          )}
         </div>
       </div>
       <DashboardCreateScenarioModal

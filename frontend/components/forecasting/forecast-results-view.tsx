@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import { BarChart3 } from 'lucide-react'
+import { BarChart3 } from '@/components/ui/solar-icons'
 import {
   Alert,
   Card,
@@ -86,7 +86,7 @@ export function ForecastResultsView({ experiment, results, drift, unit = 'kW' }:
   const backtest = results.backtest
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3">
       {fallback && (
         <Alert
           variant="warning"

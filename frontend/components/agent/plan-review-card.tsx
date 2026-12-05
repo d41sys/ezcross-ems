@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { AlertTriangle, Check, ListChecks } from 'lucide-react'
+import { AlertTriangle, Check, ListChecks } from '@/components/ui/solar-icons'
 import { Button, Text } from '@/components/ui'
 import type { AgentPlan, InputCard, PlanState } from '@/types/agent'
 import { AgentBlock, AgentStatusGlyph, type AgentStatusTone } from './agent-primitives'

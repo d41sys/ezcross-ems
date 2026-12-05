@@ -95,6 +95,11 @@ describe('OptimizationResultsChart', () => {
     expect(option.series.map((s: { name: string }) => s.name)).toEqual(['Cost saving', 'Peak reduction'])
     expect(option.series[0].data).toEqual([1200, 1560, null])
     expect(option.series[1].data).toEqual([8.5, 11.2, null])
+    // Mixed unit families split onto left (magnitude) and right (%) axes with 10-slot categorical palette.
+    expect(Array.isArray(option.yAxis)).toBe(true)
+    expect(option.series[0].yAxisIndex).toBe(0)
+    expect(option.series[1].yAxisIndex).toBe(1)
+    expect(option.color).toHaveLength(10)
   })
 
   it('renders a no-data state when no KPI values are available', () => {

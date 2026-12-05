@@ -306,10 +306,6 @@ export function getScenarios(token: string, envId: number): Promise<Scenario[]> 
   return apiFetch<Scenario[]>(`/environments/${envId}/scenarios`, { token, cache: 'no-store' })
 }
 
-export function getSimulations(token: string, scenarioId: number): Promise<Simulation[]> {
-  return apiFetch<Simulation[]>(`/scenarios/${scenarioId}/simulations`, { token, cache: 'no-store' })
-}
-
 // ─── Environment Run types ───────────────────────────────────────────────────
 
 export interface EnvironmentRunKpis {
@@ -401,13 +397,6 @@ export function getEnvironmentRun(token: string, envId: number, runId: number): 
 
 export function listEnvironmentRuns(token: string, envId: number): Promise<EnvironmentRun[]> {
   return apiFetch<EnvironmentRun[]>(`/environments/${envId}/runs`, { token, cache: 'no-store' })
-}
-
-export function startEnvironmentRun(token: string, envId: number, runId: number): Promise<EnvironmentRun> {
-  return apiFetch<EnvironmentRun>(`/environments/${envId}/runs/${runId}/start`, {
-    method: 'POST',
-    token,
-  })
 }
 
 // ─── Scoped parameters ────────────────────────────────────────────────────────

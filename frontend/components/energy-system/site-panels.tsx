@@ -1,6 +1,11 @@
 'use client'
 
-import { BatteryCharging, SolarPanel, ThermometerSun, type LucideIcon } from 'lucide-react'
+import {
+  HeatPumpWorkbenchIcon,
+  PeakBatteryIcon,
+  SunWorkbenchIcon,
+  type WorkbenchIcon,
+} from '@/components/ui'
 import type { Asset, Building } from '@/lib/api'
 import { cn, formatEnergy, formatPower } from '@/lib/utils'
 import { CHIP_COLORS } from './nodes/building-node'
@@ -23,7 +28,7 @@ interface Row {
   label: string
   value: string
   swatch?: string
-  icon?: LucideIcon
+  icon?: WorkbenchIcon
   /** Background and ink of the square the icon sits in. */
   tint?: { background: string; color: string }
 }
@@ -60,9 +65,9 @@ interface SiteSummaryProps {
 export function SiteSummary({ buildings, assets, lecs }: SiteSummaryProps) {
   const ofType = (type: string) => assets.filter((asset) => asset.asset_type === type)
   const rows: Row[] = [
-    { label: 'Solar', value: power(sum(ofType('SOLAR_PV').map((asset) => asset.capacity_kw))), icon: SolarPanel, tint: CHIP_COLORS.PV },
-    { label: 'Storage', value: energy(sum(ofType('BATTERY').map((asset) => asset.storage_kwh ?? 0))), icon: BatteryCharging, tint: CHIP_COLORS.BESS },
-    { label: 'Heat pumps', value: power(sum(ofType('HEAT_PUMP').map((asset) => asset.capacity_kw))), icon: ThermometerSun, tint: CHIP_COLORS.HP },
+    { label: 'Solar', value: power(sum(ofType('SOLAR_PV').map((asset) => asset.capacity_kw))), icon: SunWorkbenchIcon, tint: CHIP_COLORS.PV },
+    { label: 'Storage', value: energy(sum(ofType('BATTERY').map((asset) => asset.storage_kwh ?? 0))), icon: PeakBatteryIcon, tint: CHIP_COLORS.BESS },
+    { label: 'Heat pumps', value: power(sum(ofType('HEAT_PUMP').map((asset) => asset.capacity_kw))), icon: HeatPumpWorkbenchIcon, tint: CHIP_COLORS.HP },
   ]
 
   return (

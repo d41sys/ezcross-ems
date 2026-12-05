@@ -7,7 +7,7 @@
  */
 
 import { useState } from 'react'
-import { Lightbulb, Play, RotateCcw } from 'lucide-react'
+import { Lightbulb, Play, RotateCcw } from '@/components/ui/solar-icons'
 import {
   Alert,
   AlertDescription,

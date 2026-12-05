@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { HelpCircle } from 'lucide-react'
+import { HelpCircle } from '@/components/ui/solar-icons'
 import {
   Tooltip,
   TooltipContent,

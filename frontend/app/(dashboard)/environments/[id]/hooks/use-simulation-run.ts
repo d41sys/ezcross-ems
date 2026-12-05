@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation'
 import {
   ApiError,
   createEnvironmentRun,
-  startEnvironmentRun,
   updateEnvironment,
   type Environment,
   type EnvironmentRun,
@@ -99,13 +98,12 @@ export function useSimulationRun({
         setSimulationRows(extractStoredSimulationRows(updated))
         setRunConfig(extractStoredRunConfig(updated))
 
-        const run = await createEnvironmentRun(token, env.id, {
+        // POST /environments/{id}/runs executes the simulation and returns the updated run directly.
+        const startedRun = await createEnvironmentRun(token, env.id, {
           algorithm: nextRunConfig.algorithm,
           selected_simulation_ids: selectedIds,
           input_metadata_snapshot: nextMetadata as Record<string, unknown>,
         })
-
-        const startedRun = await startEnvironmentRun(token, env.id, run.id)
         setEnvironmentRuns((current) => [startedRun, ...current.filter((entry) => entry.id !== startedRun.id)])
 
         const metadataWithRunId = {
@@ -119,7 +117,9 @@ export function useSimulationRun({
         const finalEnv = await updateEnvironment(token, env.id, { metadata: metadataWithRunId }).catch(() => updated)
         setEnv(finalEnv)
 
-        startRunPolling(startedRun.id)
+        if (startedRun.status === 'PENDING' || startedRun.status === 'QUEUED' || startedRun.status === 'RUNNING') {
+          startRunPolling(startedRun.id)
+        }
 
         const params = new URLSearchParams()
         if (selectedIds[0]) params.set('primary', selectedIds[0])

@@ -30,7 +30,7 @@ import {
   Sparkles,
   Sun,
   Zap,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 
 import {
   Alert,
@@ -62,7 +62,7 @@ import { listExplanations, triggerExplanation } from '@/lib/api/experiment-expla
 import type { ExplanationArtifact } from '@/types/explanation-artifact'
 import { useDemoExperiment, type ExperimentResults } from '../shared/useDemoData'
 import { DemandIntensityCard, EnergyFlowCard } from '../shared/result-charts'
-import { DashboardPageShell, ResultsLoadingShell } from '@/components/layout'
+import { ResultsLoadingShell } from '@/components/layout'
 import { useExperimentsV2 } from '../store'
 import { formatCurrency, formatDateTime, formatDuration, formatNumber } from '@/lib/formatters'
 
@@ -147,10 +147,9 @@ const KPI_META: Record<string, KpiMeta> = {
   cost_saving: {
     label: 'Cost saving',
     sub: 'vs no-battery baseline, run horizon',
-    unit: '€',
     icon: Euro,
     tone: 'success',
-    toStr: (v) => formatNumber(Math.round(v)),
+    toStr: formatCurrency,
   },
 }
 
@@ -165,6 +164,17 @@ const num = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null
 
 type GenericRow = Record<string, number | string>
+
+function isAggregatorPoint(p: GenericRow): p is GenericRow & AggregatorDispatchPoint {
+  return (
+    typeof p.substationImport === 'number' ||
+    typeof p.substationExport === 'number' ||
+    typeof p.netLoad === 'number' ||
+    typeof p.wholesalePrice === 'number' ||
+    typeof p.retailTariffImp === 'number' ||
+    typeof p.retailTariffExp === 'number'
+  )
+}
 
 function isDispatchPoint(p: GenericRow): p is GenericRow & OptimizationDispatchPoint {
   return typeof p.t === 'string' && (
@@ -230,78 +240,87 @@ export function ResultsPage({ token }: { token: string }) {
 
   if (error || !experiment) {
     return (
-      <DashboardPageShell>
-        <Alert
-          variant="danger"
-          title="Could not load this optimization run"
-          description={error ?? 'Not found.'}
-          action={
-            <Button asChild variant="outline">
-              <Link href="/optimization" animation="none">Back to optimization</Link>
-            </Button>
-          }
-        />
-      </DashboardPageShell>
+      <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+        <div className="flex w-full flex-col gap-3">
+          <Alert
+            variant="danger"
+            title="Could not load this optimization run"
+            description={error ?? 'Not found.'}
+            action={
+              <Button asChild variant="outline">
+                <Link href="/optimization" animation="none">Back to optimization</Link>
+              </Button>
+            }
+          />
+        </div>
+      </div>
     )
   }
 
   const stats = kpiStats(results)
 
   return (
-    <DashboardPageShell>
-      <PageHeader
-        title={experiment.name}
-        back={{ href: '/optimization', label: 'Optimization' }}
-        badge={<Badge status={experiment.status} />}
-        description={[
-          `EXP-${experiment.id}`,
-          experiment.engineName,
-          experiment.environmentName || 'workspace run',
-          formatDuration(experiment.durationSec),
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-        actions={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => router.push(`/optimization/new?clone=${experiment.id}`)}
-          >
-            <Settings2 aria-hidden="true" />
-            Edit and rerun
-          </Button>
-        }
-        stats={stats.length > 0 ? stats : undefined}
-      />
+    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+      <div className="flex w-full flex-col gap-3">
+        <Tabs value={resTab} onValueChange={(value) => setResTab(value as 'overview' | 'xai')} className="flex flex-col gap-3">
+          <section className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+            <PageHeader
+              size="sm"
+              title={experiment.name}
+              back={{ href: '/optimization', label: 'Optimization' }}
+              badge={<Badge status={experiment.status} />}
+              description={[
+                `EXP-${experiment.id}`,
+                experiment.engineName,
+                experiment.environmentName || 'workspace run',
+                formatDuration(experiment.durationSec),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 rounded-[7px]"
+                  onClick={() => router.push(`/optimization/new?clone=${experiment.id}`)}
+                >
+                  <Settings2 aria-hidden="true" />
+                  Edit and rerun
+                </Button>
+              }
+              stats={stats.length > 0 ? stats : undefined}
+            />
+            <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+              <TabsList>
+                <TabsTrigger value="overview" icon={LayoutDashboard}>
+                  Overview
+                </TabsTrigger>
+                <TabsTrigger value="xai" icon={Sparkles}>
+                  Explainability
+                  {explanations.length > 0 ? <Badge size="sm" mono>{explanations.length}</Badge> : null}
+                </TabsTrigger>
+              </TabsList>
+            </div>
+          </section>
 
-      <Tabs value={resTab} onValueChange={(value) => setResTab(value as 'overview' | 'xai')}>
-        <TabsList>
-          <TabsTrigger value="overview" icon={LayoutDashboard}>
-            Overview
-          </TabsTrigger>
-          <TabsTrigger value="xai" icon={Sparkles}>
-            Explainability
-            {explanations.length > 0 ? <Badge size="sm" mono>{explanations.length}</Badge> : null}
-          </TabsTrigger>
-        </TabsList>
+          <TabsContent value="overview" className="mt-0 flex flex-col gap-3">
+            <OverviewTab experiment={experiment} results={results} />
+            <OptimizationRunDetails experiment={experiment} results={results} />
+          </TabsContent>
 
-        <TabsContent value="overview" className="mt-6 flex flex-col gap-6">
-          <OverviewTab experiment={experiment} results={results} />
-          <OptimizationRunDetails experiment={experiment} results={results} />
-        </TabsContent>
-
-        <TabsContent value="xai" className="mt-6" aria-label="Explanation lab">
-          <ExplanationLab
-            artifacts={explanations}
-            experimentId={experiment.id}
-            onGenerate={generateExplanations}
-            generating={isGeneratingExplanation}
-            generationError={explanationError}
-          />
-        </TabsContent>
-      </Tabs>
-    </DashboardPageShell>
+          <TabsContent value="xai" className="mt-0" aria-label="Explanation lab">
+            <ExplanationLab
+              artifacts={explanations}
+              experimentId={experiment.id}
+              onGenerate={generateExplanations}
+              generating={isGeneratingExplanation}
+              generationError={explanationError}
+            />
+          </TabsContent>
+        </Tabs>
+      </div>
+    </div>
   )
 }
 
@@ -322,7 +341,11 @@ function OverviewTab({
   experiment: Experiment
   results: ExperimentResults | null
 }) {
-  const aggRows = (results?.aggregatorChartData ?? results?.chartData ?? []) as unknown as AggregatorDispatchPoint[]
+  const aggRows = useMemo(
+    () =>
+      ((results?.aggregatorChartData ?? results?.chartData ?? []) as unknown as GenericRow[]).filter(isAggregatorPoint),
+    [results],
+  )
   const buildings = results?.buildingChartData ?? {}
   const buildingNames = results?.buildingNames ?? Object.keys(buildings)
 
@@ -354,7 +377,7 @@ function OverviewTab({
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3">
       {hasPerAlgorithm && <OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={experiment.kpiIds} />}
 
       <EnergyTimeSeriesLink key={experiment.id}>
@@ -367,7 +390,7 @@ function OverviewTab({
           />
         )}
 
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           <EnergyFlowCard results={results} />
           <DemandIntensityCard results={results} />
         </div>
@@ -399,7 +422,7 @@ function OptimizationRunDetails({ experiment, results }: { experiment: Experimen
   ].filter((f): f is { label: string; value: string } => f.value != null)
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3">
       <RunDetailsCard>
         <DetailColumn title="Run">
           <DetailField label="Service" value={experiment.service} />

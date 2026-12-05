@@ -11,7 +11,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CircleAlert, RefreshCw } from 'lucide-react'
+import { CircleAlert, RefreshCw } from '@/components/ui/solar-icons'
 
 import { Alert, AlertDescription, Button, EmptyState, Link, Skeleton, Spinner, Text } from '@/components/ui'
 import { ForecastChart, type ChartPoint } from '@/components/experiments/results-chart'

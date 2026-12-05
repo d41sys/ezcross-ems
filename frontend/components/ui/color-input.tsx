@@ -1,7 +1,7 @@
 'use client'
 
 import * as React from 'react'
-import { Pipette } from 'lucide-react'
+import { Pipette } from '@/components/ui/solar-icons'
 import * as PopoverPrimitive from '@radix-ui/react-popover'
 
 import { cn } from '@/lib/utils'
@@ -68,7 +68,7 @@ export const ColorSwatch = React.forwardRef<HTMLButtonElement, ColorSwatchProps>
         aria-label={props['aria-label'] ?? color}
         style={{ backgroundColor: color, ...style }}
         className={cn(
-          'relative rounded-md border border-[color:color-mix(in_srgb,var(--text-default)_16%,transparent)] transition-transform duration-150 hover:scale-105 active:scale-95',
+          'relative rounded-md border border-[color:color-mix(in_srgb,var(--text-default)_16%,transparent)] transition-colors duration-150',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           isSelected && 'ring-2 ring-ring ring-offset-2 ring-offset-background',
           swatchSizes[size],

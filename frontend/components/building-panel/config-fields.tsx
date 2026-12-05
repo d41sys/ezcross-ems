@@ -71,18 +71,18 @@ export function ParamRow({ label, hint, unit, value, min, max, step, onChange }:
   const hintId = hint ? `${id}-hint` : undefined
   const suffix = unit ? (SHORT_UNIT[unit] ?? unit) : ''
   return (
-    <div className="flex min-h-9 items-center justify-between gap-4" data-testid="param-row">
+    <div className="flex min-h-8 items-center justify-between gap-3" data-testid="param-row">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <FieldLabel htmlFor={id} className="truncate font-normal text-(--text-soft)">
+        <FieldLabel htmlFor={id} className="truncate text-xs font-normal text-(--text-soft)">
           {label}
         </FieldLabel>
         {hint ? (
-          <Text id={hintId} size="xs" tone="muted" truncate>
+          <Text id={hintId} size="xs" tone="muted" className="leading-snug text-pretty">
             {hint}
           </Text>
         ) : null}
       </div>
-      <InputGroup className="w-28 shrink-0">
+      <InputGroup className="h-7 w-28 shrink-0">
         <InputGroupInput
           id={id}
           type="number"
@@ -93,11 +93,11 @@ export function ParamRow({ label, hint, unit, value, min, max, step, onChange }:
           value={value}
           aria-describedby={hintId}
           onChange={(event) => onChange(event.target.value)}
-          className="min-w-0 px-2.5 text-right text-numeric text-xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          className="min-w-0 px-2 text-right text-numeric text-xs [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
         />
         {suffix ? (
-          <InputGroupAddon align="inline-end" className="pr-2.5 pl-0">
-            <InputGroupText className="text-xs">{suffix}</InputGroupText>
+          <InputGroupAddon align="inline-end" className="pr-2 pl-0">
+            <InputGroupText className="text-[11px]">{suffix}</InputGroupText>
           </InputGroupAddon>
         ) : null}
       </InputGroup>
@@ -200,17 +200,18 @@ export function ProfileSourceField({
 
   return (
     <div role="group" aria-label={title} className="flex flex-col gap-2">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <Text size="sm" tone="soft">
+      <div className="flex flex-col gap-1.5">
+        <Text size="xs" weight="medium" tone="soft">
           {title}
         </Text>
         <ToggleGroup
           type="single"
           size="sm"
+          equalWidth
           aria-label={`${title} source`}
           value={mode}
           onValueChange={(next) => next && setMode(next as ProfileSourceMode)}
-          className="shrink-0"
+          className="w-full"
         >
           <ToggleGroupItem value="dataset">Dataset</ToggleGroupItem>
           <ToggleGroupItem value="file">Upload file</ToggleGroupItem>
@@ -228,7 +229,7 @@ export function ProfileSourceField({
             }}
             disabled={datasets === null || applying || options.length === 0}
           >
-            <SelectTrigger id={`${id}-dataset`} aria-label={`${title} dataset`} className="text-xs">
+            <SelectTrigger id={`${id}-dataset`} aria-label={`${title} dataset`} className="h-8 rounded-[7px] text-xs">
               <SelectValue placeholder={datasets === null ? 'Loading…' : options.length ? 'Select a dataset' : `No ${NOUN[kind]} CSV datasets yet`} />
             </SelectTrigger>
             <SelectContent>

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
-import { Download, GitCompare } from 'lucide-react'
+import { Download, GitCompare } from '@/components/ui/solar-icons'
 import {
   Button, Card, CardContent, CardDescription, CardHeader, CardTitle, EmptyState, Text,
   Alert, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Badge,
@@ -219,7 +219,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
               <Link
                 key={exp.id}
                 href={`/experiments/${exp.id}/results`}
-                className="rounded-md no-underline transition-transform duration-150 active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="rounded-md no-underline transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <Badge variant="info" size="sm">
                   <Text as="span" mono>#{exp.id}</Text> · {exp.name || exp.algorithmIds.join(',')}

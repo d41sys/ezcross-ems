@@ -144,6 +144,11 @@ class ConversationCreate(BaseModel):
     title: str = Field(default="New conversation", max_length=255)
 
 
+class ConversationUpdate(BaseModel):
+    archived: bool | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+
+
 class ConversationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

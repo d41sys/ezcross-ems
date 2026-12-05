@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, type Ref } from 'react'
-import { ArrowRight, Calendar as CalendarIcon, LineChart } from 'lucide-react'
+import { ArrowRight, Calendar as CalendarIcon, LineChart } from '@/components/ui/solar-icons'
 import { formatTypedDate, parseTypedRange } from './date-input'
 import {
   Badge,

@@ -2,8 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { AlertTriangle, BarChart3, CheckCircle2, Layers } from 'lucide-react'
-import { DashboardPageShell } from '@/components/layout'
+import { AlertTriangle, BarChart3, CheckCircle2 } from '@/components/ui/solar-icons'
 
 import {
   ComparisonKpiTable,
@@ -99,6 +98,21 @@ const DEFAULT_FORM: ComparisonCreate = {
 
 interface ComparisonClientProps {
   environmentId: number
+}
+
+/** Converts raw backend Pydantic validation traces into a concise, readable summary. */
+function formatComparisonError(raw: string): string {
+  const cleaned = raw.replace(/\s*For further information visit https?:\/\/\S+/gi, '').trim()
+  const pydanticMatch = cleaned.match(
+    /validation error for (\S+)\s+([a-z0-9_.-]+)\s+([^\[]+?)(?:\s*\[[^\]]*input_value=([^,\]]+)[^\]]*\])?$/i,
+  )
+  if (pydanticMatch) {
+    const [, , field, reason, value] = pydanticMatch
+    const label = field.replaceAll('_', ' ')
+    const num = value !== undefined && Number.isFinite(Number(value)) ? Number(value).toFixed(2) : value?.trim()
+    return `Result validation failed for ${label}${num ? ` (${num})` : ''}: ${reason.trim()}.`
+  }
+  return cleaned
 }
 
 export function ComparisonClient({ environmentId }: ComparisonClientProps) {
@@ -208,33 +222,36 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
     setForm((current) => ({ ...current, [key]: value }))
 
   return (
-    <DashboardPageShell className="animate-fade-in">
-      <PageHeader
-        icon={<Layers aria-hidden="true" />}
-        title="Algorithm comparison"
-        description={`${environment?.name ?? 'Environment'} · Rule-based, MILP, and Rolling MPC strategies for measured building profiles`}
-        stats={
-          comparisons.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <Text size="sm" tone="soft">
-                <Text as="span" mono tone="default">{comparisons.length}</Text> comparison
-                {comparisons.length !== 1 ? 's' : ''}
-              </Text>
-              {STATUS_SUMMARY.map(({ key, status, label }) =>
-                statusCount[key] ? (
-                  <Badge key={key} status={status} size="sm">
-                    <Text as="span" mono>{statusCount[key]}</Text> {label}
-                  </Badge>
-                ) : null,
-              )}
-            </div>
-          ) : null
-        }
-      />
+    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+      <div className="flex w-full flex-col gap-3">
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+          <PageHeader
+            size="sm"
+            title="Algorithm comparison"
+            description={`${environment?.name ?? 'Environment'} · Rule-based, MILP, and Rolling MPC strategies for measured building profiles`}
+            stats={
+              comparisons.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Text size="xs" tone="soft">
+                    <Text as="span" mono tone="default">{comparisons.length}</Text> comparison
+                    {comparisons.length !== 1 ? 's' : ''}
+                  </Text>
+                  {STATUS_SUMMARY.map(({ key, status, label }) =>
+                    statusCount[key] ? (
+                      <Badge key={key} status={status} size="xs">
+                        <Text as="span" mono>{statusCount[key]}</Text> {label}
+                      </Badge>
+                    ) : null,
+                  )}
+                </div>
+              ) : null
+            }
+          />
+        </div>
 
-      {/* ── Run form + Profile upload ── */}
-      <section className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-        <Card as="section">
+        {/* ── Run form + Profile upload ── */}
+        <section className="grid gap-3 lg:grid-cols-[1.2fr_0.8fr]">
+          <Card as="section" rounded="xl" className="border-(--border-default) bg-(--surface-bg) shadow-none">
           <CardHeader
             action={comparisonsLoading ? <Spinner size="sm" aria-label="Loading comparisons" /> : null}
           >
@@ -328,7 +345,12 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
                   <Badge status={comparison.status} size="sm" />
                 </div>
                 {comparison.error_message && (
-                  <Text size="sm" tone="danger">{comparison.error_message}</Text>
+                  <Alert
+                    variant="danger"
+                    size="compact"
+                    className="mt-1"
+                    description={formatComparisonError(comparison.error_message)}
+                  />
                 )}
               </div>
             )}
@@ -338,7 +360,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
         </Card>
 
         <Collapse open={Boolean(selectedBuildingId)} innerClassName="flex flex-col">
-          <Card as="section" className="flex-1">
+          <Card as="section" rounded="xl" className="flex-1 border-(--border-default) bg-(--surface-bg) shadow-none">
             <CardHeader>
               <CardTitle>Data profiles</CardTitle>
               <CardDescription>Upload measured full-year hourly demand and PV CSVs for this building.</CardDescription>
@@ -382,16 +404,19 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
 
       {/* ── Results section ── */}
       {comparisons.length > 0 && (
-        <section className="flex flex-col gap-4" aria-labelledby="comparison-results-heading">
-          <div className="flex flex-wrap items-center gap-3">
-            <Text as="h2" id="comparison-results-heading" variant="eyebrow" tone="muted" className="mr-auto">
+        <section
+          className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none"
+          aria-labelledby="comparison-results-heading"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-(--border-subtle) px-4 py-3">
+            <Text as="h2" id="comparison-results-heading" size="sm" weight="semibold" className="text-(--text-default)">
               Results
             </Text>
             <Select
               value={String(activeComparisonId ?? '')}
               onValueChange={(value) => setSelectedComparisonId(Number(value))}
             >
-              <SelectTrigger aria-label="Comparison" className="w-fit min-w-56">
+              <SelectTrigger aria-label="Comparison" className="h-7 w-fit min-w-52 rounded-[7px] text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -404,51 +429,65 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
             </Select>
           </div>
 
-          <ComparisonKpiTable
-            columns={ALGORITHM_COLUMNS}
-            rows={COMPARISON_KPI_ROWS.map((row) => ({
-              ...row,
-              values: [comparison?.rule_based_kpis, comparison?.milp_kpis, comparison?.mpc_kpis].map(
-                (kpis) => kpis?.[row.key] ?? null,
-              ),
-            }))}
-          />
+          <div className="flex flex-col gap-3.5 p-3.5">
+            <ComparisonKpiTable
+              columns={ALGORITHM_COLUMNS}
+              rows={COMPARISON_KPI_ROWS.map((row) => ({
+                ...row,
+                values: [comparison?.rule_based_kpis, comparison?.milp_kpis, comparison?.mpc_kpis].map(
+                  (kpis) => kpis?.[row.key] ?? null,
+                ),
+              }))}
+            />
 
-          {dispatch && comparison?.status === 'COMPLETED' ? (
-            <HourlyDispatchChart
-              dispatch={dispatch}
-              // Limits and capacity of the run being shown, not the (possibly edited) form.
-              batteryCapacityKwh={comparison.bat_capacity_kwh}
-              socMinPct={comparison.soc_min * 100}
-              socMaxPct={comparison.soc_max * 100}
-            />
-          ) : (
-            <EmptyState
-              variant="dashed"
-              size="compact"
-              icon={dispatchLoading ? <Spinner size="md" /> : <BarChart3 aria-hidden="true" />}
-              title={dispatchLoading ? 'Loading hourly dispatch charts…' : 'No hourly dispatch yet'}
-              description={
-                dispatchLoading ? undefined : 'Run or select a completed comparison to see the hourly dispatch charts.'
-              }
-            />
-          )}
+            {dispatch && comparison?.status === 'COMPLETED' ? (
+              <HourlyDispatchChart
+                dispatch={dispatch}
+                // Limits and capacity of the run being shown, not the (possibly edited) form.
+                batteryCapacityKwh={comparison.bat_capacity_kwh}
+                socMinPct={comparison.soc_min * 100}
+                socMaxPct={comparison.soc_max * 100}
+              />
+            ) : (
+              <EmptyState
+                variant="dashed"
+                size="compact"
+                icon={dispatchLoading ? <Spinner size="md" /> : <BarChart3 aria-hidden="true" />}
+                title={dispatchLoading ? 'Loading hourly dispatch charts…' : 'No hourly dispatch yet'}
+                description={
+                  dispatchLoading ? undefined : 'Run or select a completed comparison to see the hourly dispatch charts.'
+                }
+              />
+            )}
+          </div>
         </section>
       )}
-    </DashboardPageShell>
+      </div>
+    </div>
   )
 }
 
 /** Page skeleton shared by the client and the route's `loading.tsx`. */
 export function ComparisonClientSkeleton() {
   return (
-    <DashboardPageShell role="status" aria-label="Loading comparison workspace">
-      <PageHeader loading />
-      <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-        <SkeletonCard media={false} className="h-96" />
-        <SkeletonCard media={false} className="h-96" />
+    <div
+      role="status"
+      aria-label="Loading comparison workspace"
+      aria-busy="true"
+      className="look-grid min-h-full bg-(--surface-canvas) p-2.5"
+    >
+      <div className="flex w-full flex-col gap-3">
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5">
+          <PageHeader loading size="sm" />
+        </div>
+        <div className="grid gap-3 lg:grid-cols-[1.2fr_0.8fr]">
+          <SkeletonCard media={false} className="h-96 rounded-xl" />
+          <SkeletonCard media={false} className="h-96 rounded-xl" />
+        </div>
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5">
+          <SkeletonTable rows={5} columns={4} />
+        </div>
       </div>
-      <SkeletonTable rows={5} columns={4} />
-    </DashboardPageShell>
+    </div>
   )
 }

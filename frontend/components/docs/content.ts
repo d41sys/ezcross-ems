@@ -8,7 +8,7 @@ import {
   Scale,
   ShieldCheck,
   type LucideIcon,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import type { AccordionItemData, BadgeVariant } from '@/components/ui'
 
 /** Static copy for the Docs page (no API): design-system guidance plus the EU AI Act compliance reference. */

@@ -2,8 +2,34 @@
 
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import type { ReactNode } from 'react'
-import { BatteryCharging, Building2, Cable, CarFront, Check, ChevronDown, ChevronUp, Flame, GitBranch, Network, Pencil, Power, SolarPanel, Square, Type, X, Zap } from 'lucide-react'
-import { Badge, Button, Collapse, Field, FieldDescription, FieldLabel, FileUpload, Input, Text, Textarea } from '@/components/ui'
+import {
+  Badge,
+  BoltWorkbenchIcon,
+  BuildingEnvIcon,
+  Button,
+  CheckWorkbenchIcon,
+  ChevronDownIcon,
+  CloseWorkbenchIcon,
+  Collapse,
+  CommunityEnvIcon,
+  EditWorkbenchIcon,
+  EvChargerWorkbenchIcon,
+  Field,
+  FieldDescription,
+  FieldLabel,
+  FileUpload,
+  FlameWorkbenchIcon,
+  Input,
+  NetworkViewIcon,
+  PeakBatteryIcon,
+  PlugWorkbenchIcon,
+  PowerWorkbenchIcon,
+  SunWorkbenchIcon,
+  Text,
+  Textarea,
+  TextNoteWorkbenchIcon,
+  ZoneSquareWorkbenchIcon,
+} from '@/components/ui'
 import { cn } from '@/lib/utils'
 import {
   COLLAPSED_PANEL_VISIBLE_ROWS,
@@ -101,22 +127,22 @@ const KIND_COLOR: Record<EnergyNodeKind, string> = {
 }
 
 const KIND_ICON: Record<EnergyNodeKind, ReactNode> = {
-  gridNode: <Zap className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  transformerNode: <Cable className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  feederNode: <GitBranch className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  buildingNode: <Building2 className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  busBarNode: <Cable className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  zoneBoundaryNode: <Square className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  textNoteNode: <Type className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  highlightNode: <Square className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  pvNode: <SolarPanel className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  bessNode: <BatteryCharging className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  heatPumpNode: <CarFront className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  boilerNode: <Flame className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  electricityDemandNode: <Zap className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  heatDemandNode: <Flame className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  lecNode: <Network className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
-  tapNode: <Cable className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />,
+  gridNode: <BoltWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  transformerNode: <PlugWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  feederNode: <NetworkViewIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  buildingNode: <BuildingEnvIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  busBarNode: <PlugWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  zoneBoundaryNode: <ZoneSquareWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  textNoteNode: <TextNoteWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  highlightNode: <ZoneSquareWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  pvNode: <SunWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  bessNode: <PeakBatteryIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  heatPumpNode: <EvChargerWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  boilerNode: <FlameWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  electricityDemandNode: <BoltWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  heatDemandNode: <FlameWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  lecNode: <CommunityEnvIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
+  tapNode: <PlugWorkbenchIcon className="size-4 text-(--interactive-primary-text)" aria-hidden="true" />,
 }
 
 export function PropertiesPanel({
@@ -250,8 +276,8 @@ export function PropertiesPanel({
   return (
     <aside className={getEditorSidePanelClass({ expanded: isExpanded })}>
       <div className="sticky top-0 z-10 shrink-0 border-b border-(--border-subtle) bg-(--surface-bg)">
-        <div className="flex items-center px-3 pb-3 pt-3">
-          <div className={cn('mr-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-token-sm', KIND_COLOR[nodeKind], !state.enabled && 'opacity-40')}>
+        <div className="flex items-center px-3.5 py-3">
+          <div className={cn('mr-2.5 flex size-7 shrink-0 items-center justify-center rounded-[7px]', KIND_COLOR[nodeKind], !state.enabled && 'opacity-40')}>
             {KIND_ICON[nodeKind]}
           </div>
           <div className="min-w-0 grow">
@@ -302,11 +328,10 @@ export function PropertiesPanel({
                 onClick={handleRenameSave}
                 variant="ghost"
                 size="icon"
-                className="mr-1 h-6 w-6 shrink-0 rounded-token-sm"
+                className="mr-1 size-6 shrink-0 rounded-[6px] [&_svg]:size-3.5"
                 aria-label="Save component name"
-               
               >
-                <Check size={14} />
+                <CheckWorkbenchIcon aria-hidden="true" />
               </Button>
             ) : (
               <Button
@@ -317,11 +342,10 @@ export function PropertiesPanel({
                 }}
                 variant="ghost"
                 size="icon"
-                className="mr-1 h-6 w-6 shrink-0 rounded-token-sm"
+                className="mr-1 size-6 shrink-0 rounded-[6px] [&_svg]:size-3.5"
                 aria-label="Edit component name"
-               
               >
-                <Pencil size={14} />
+                <EditWorkbenchIcon aria-hidden="true" />
               </Button>
             )}
             <Button
@@ -329,32 +353,30 @@ export function PropertiesPanel({
               onClick={() => onToggle(nodeId)}
               variant="ghost"
               size="icon"
-              className="mr-1 h-6 w-6 shrink-0 rounded-token-sm"
+              className="mr-1 size-6 shrink-0 rounded-[6px] [&_svg]:size-3.5"
               aria-label={state.enabled ? 'Disable component' : 'Enable component'}
-             
             >
-              <Power size={14} />
+              <PowerWorkbenchIcon aria-hidden="true" />
             </Button>
-            <div className="mr-2 h-3.5 w-px bg-(--border-subtle)" aria-hidden="true" />
+            <div className="mx-1 h-3.5 w-px bg-(--border-subtle)" aria-hidden="true" />
             <Button
               type="button"
               onClick={onClose}
               variant="ghost"
               size="icon"
-              className="h-6 w-6 rounded-full"
+              className="size-6 rounded-[6px] [&_svg]:size-3.5"
               aria-label="Close properties"
-             
             >
-              <X size={14} />
+              <CloseWorkbenchIcon aria-hidden="true" />
             </Button>
           </div>
         </div>
-        <div className="px-3 pb-3 pt-1">
+        <div className="px-3.5 pt-0.5 pb-3">
           <Textarea
             value={state.description ?? `${KIND_LABEL[nodeKind]} parameters and operating assumptions for this component.`}
             onChange={(event: ChangeEvent<HTMLTextAreaElement>) => onChange(nodeId, { description: event.target.value })}
             placeholder="Add description..."
-            className="min-h-[48px] resize-none whitespace-pre-wrap rounded-token-sm border-transparent bg-(--surface-subtle) px-2 py-1.5 text-sm leading-[18px] text-(--text-soft) shadow-none"
+            className="min-h-[48px] resize-none whitespace-pre-wrap rounded-[7px] border-transparent bg-(--surface-subtle) px-2.5 py-1.5 text-xs leading-[18px] text-(--text-soft) shadow-none"
             rows={2}
             aria-label="Node description"
           />
@@ -362,7 +384,7 @@ export function PropertiesPanel({
       </div>
       <div
         ref={scrollRef}
-        className={cn('flex flex-1 flex-col gap-3 px-5 pb-4 pt-3', isExpanded && 'overflow-y-auto')}
+        className={cn('flex flex-1 flex-col gap-3 px-3.5 py-3', isExpanded && 'overflow-y-auto')}
       >
         {pinnedFields.map(renderField)}
         {uploadPinned ? uploadRow : null}
@@ -384,17 +406,22 @@ export function PropertiesPanel({
         aria-hidden="true"
       />
       {hasHiddenContent ? (
-        <div className="shrink-0 px-3 pb-2">
+        <div className="shrink-0 px-3.5 pb-2.5">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={() => setIsExpanded((current) => !current)}
             className={PANEL_MORE_BUTTON_CLASS}
-           
           >
-            {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-            <Text size="sm">{isExpanded ? 'Less' : 'More'}</Text>
+            <ChevronDownIcon
+              aria-hidden="true"
+              className={cn(
+                'size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                isExpanded && 'rotate-180',
+              )}
+            />
+            <Text size="xs">{isExpanded ? 'Less' : 'More'}</Text>
           </Button>
         </div>
       ) : null}

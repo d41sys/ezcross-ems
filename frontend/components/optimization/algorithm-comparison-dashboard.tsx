@@ -15,7 +15,7 @@ import {
   FieldLabel,
   Text,
 } from '@/components/ui'
-import { RefreshCw, Download, ImageDown } from 'lucide-react'
+import { RefreshCw, Download, ImageDown } from '@/components/ui/solar-icons'
 import { ComparisonTable } from './comparison-table'
 import { OverlaidTimeSeriesChart } from './overlaid-time-series-chart'
 import type { OverlaidTimeSeriesChartHandle } from './overlaid-time-series-chart'

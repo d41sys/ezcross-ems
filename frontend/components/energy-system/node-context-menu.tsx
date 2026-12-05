@@ -1,17 +1,8 @@
 "use client";
 
 import {
-  Ban,
-  BookTemplate,
-  Cable,
-  Link2,
-  Pencil,
-  Power,
-  Play,
-  Users,
-  Trash2,
-} from "lucide-react";
-import {
+  CommunityEnvIcon,
+  DispatchWaveIcon,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -19,7 +10,13 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
+  EditWorkbenchIcon,
+  NetworkViewIcon,
+  PlugWorkbenchIcon,
+  PowerWorkbenchIcon,
+  TemplatesWorkbenchIcon,
   Text,
+  TrashWorkbenchIcon,
 } from "@/components/ui";
 import { FloatingMenu } from "./floating-menu";
 
@@ -80,13 +77,13 @@ export function NodeContextMenu({
     >
       {onOpenRuns && (
         <DropdownMenuItem onSelect={onOpenRuns}>
-          <Play size={13} className="opacity-60" />
-          <Text as="span" size="sm">Open experiments</Text>
+          <DispatchWaveIcon aria-hidden="true" />
+          Open experiments
         </DropdownMenuItem>
       )}
       <DropdownMenuItem onSelect={onEdit}>
-        <Pencil size={13} className="opacity-60" />
-        <Text as="span" size="sm">Edit properties</Text>
+        <EditWorkbenchIcon aria-hidden="true" />
+        Edit properties
       </DropdownMenuItem>
 
       {showConnectNearby && nearbyNodes.length > 0 && onConnectTo && (
@@ -99,11 +96,11 @@ export function NodeContextMenu({
               onSelect={() => onConnectTo(node.id)}
               className="justify-between"
             >
-              <div className="flex items-center gap-2">
-                <Link2 size={13} className="opacity-60" />
-                <Text as="span" size="sm" truncate>{node.label}</Text>
-              </div>
-              <Text as="span" size="sm" mono tone="muted" className="shrink-0">
+              <span className="flex min-w-0 items-center gap-2">
+                <NetworkViewIcon aria-hidden="true" />
+                <span className="truncate">{node.label}</span>
+              </span>
+              <Text as="span" size="xs" mono tone="muted" className="shrink-0">
                 {node.distance}
               </Text>
             </DropdownMenuItem>
@@ -113,27 +110,23 @@ export function NodeContextMenu({
 
       {showConnectNearby && nearbyNodes.length === 0 && onConnectNearby && (
         <DropdownMenuItem onSelect={onConnectNearby}>
-          <Cable size={13} className="opacity-60" />
-          <Text as="span" size="sm">Connect to nearest</Text>
+          <PlugWorkbenchIcon aria-hidden="true" />
+          Connect to nearest
         </DropdownMenuItem>
       )}
 
       {showToggle && (
         <DropdownMenuItem onSelect={onToggle}>
-          {enabled ? (
-            <Ban size={13} className="opacity-60" />
-          ) : (
-            <Power size={13} className="opacity-60" />
-          )}
-          <Text as="span" size="sm">{enabled ? "Disable node" : "Enable node"}</Text>
+          <PowerWorkbenchIcon aria-hidden="true" />
+          {enabled ? "Disable node" : "Enable node"}
         </DropdownMenuItem>
       )}
 
       {onAddToCommunity && (
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
-            <Users size={13} className="opacity-60" />
-            <Text as="span" size="sm">Add to community</Text>
+            <CommunityEnvIcon aria-hidden="true" />
+            Add to community
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
             {communities.length === 0 ? (
@@ -149,8 +142,8 @@ export function NodeContextMenu({
 
       {onSaveAsTemplate && (
         <DropdownMenuItem onSelect={onSaveAsTemplate}>
-          <BookTemplate size={13} className="opacity-60" />
-          <Text as="span" size="sm">Save as template</Text>
+          <TemplatesWorkbenchIcon aria-hidden="true" />
+          Save as template
         </DropdownMenuItem>
       )}
 
@@ -162,10 +155,10 @@ export function NodeContextMenu({
             onSelect={onDelete}
             className="justify-between"
           >
-            <div className="flex items-center gap-2">
-              <Trash2 size={13} />
-              <Text as="span" size="sm">Delete</Text>
-            </div>
+            <span className="flex items-center gap-2">
+              <TrashWorkbenchIcon aria-hidden="true" />
+              Delete
+            </span>
             <DropdownMenuShortcut>Del</DropdownMenuShortcut>
           </DropdownMenuItem>
         </>

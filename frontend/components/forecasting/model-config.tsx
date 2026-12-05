@@ -25,7 +25,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import type { ForecastModelParam } from '@/lib/api/forecast-tasks'
 import type { ForecastWorkbenchModel } from './use-forecast-workbench'

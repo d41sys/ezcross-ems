@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { Database, FileSpreadsheet, Layers, UploadCloud } from 'lucide-react'
+import { Database, FileSpreadsheet, Layers, UploadCloud } from '@/components/ui/solar-icons'
 import {
   Alert,
   Button,
@@ -29,6 +29,8 @@ export interface DatasetsClientProps {
   onUploadOpenChange: (open: boolean) => void
   selectedDatasetId?: string
   onCloseSelectedDataset?: () => void
+  /** Hide the inline KPI strip when the parent page header already renders stats. */
+  hideStats?: boolean
 }
 
 export function DatasetsClient({
@@ -41,6 +43,7 @@ export function DatasetsClient({
   onUploadOpenChange,
   selectedDatasetId,
   onCloseSelectedDataset,
+  hideStats = false,
 }: DatasetsClientProps) {
   const { data: session } = useSession()
   const token = session?.user?.accessToken ?? ''
@@ -78,7 +81,7 @@ export function DatasetsClient({
   const totalRows = datasets.reduce((sum, d) => sum + (d.row_count ?? 0), 0)
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3">
       {error && <Alert variant="danger" description={error} />}
       {!loading && !error && selectedDatasetId !== undefined && !previewDataset && (
         <Alert variant="danger" description="This dataset is not available in your library." />
@@ -86,64 +89,72 @@ export function DatasetsClient({
 
       {/* ── Loading state ── */}
       {loading && (
-        <div className="flex flex-col gap-6">
-          <Card className="grid grid-cols-1 divide-y divide-(--border-subtle) overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            {[0, 1, 2].map((i) => (
-              <SkeletonStat key={i} className="min-h-28 justify-between rounded-none border-0" />
-            ))}
-          </Card>
-          <SkeletonTable rows={5} columns={5} />
+        <div className="flex flex-col gap-3">
+          {!hideStats && (
+            <Card rounded="xl" className="grid grid-cols-1 divide-y divide-(--border-subtle) overflow-hidden border-(--border-default) bg-(--surface-bg) shadow-none sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              {[0, 1, 2].map((i) => (
+                <SkeletonStat key={i} className="min-h-22 justify-between rounded-none border-0" />
+              ))}
+            </Card>
+          )}
+          <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
+            <SkeletonTable rows={5} columns={5} />
+          </div>
         </div>
       )}
 
       {/* ── Empty state ── */}
       {!loading && !hasDatasets && (
-        <EmptyState
-          variant="dashed"
-          className="py-12"
-          icon={<Database />}
-          title="No datasets yet"
-          description="Upload a time-series CSV file to start using forecasting experiments."
-          action={
-            <Button
-              type="button"
-              onClick={() => onUploadOpenChange(true)}
-            >
-              <UploadCloud
-                size={14}
-                aria-hidden="true"
-                data-icon="inline-start"
-              />
-              Upload dataset
-            </Button>
-          }
-        />
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
+          <EmptyState
+            variant="dashed"
+            size="compact"
+            className="py-10"
+            icon={<Database />}
+            title="No datasets yet"
+            description="Upload a time-series CSV file to start using forecasting experiments."
+            action={
+              <Button
+                type="button"
+                size="sm"
+                className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
+                onClick={() => onUploadOpenChange(true)}
+              >
+                <UploadCloud aria-hidden="true" />
+                Upload dataset
+              </Button>
+            }
+          />
+        </div>
       )}
 
       {/* ── Populated state ── */}
       {!loading && hasDatasets && (
         <>
-          {/* KPI summary: one card split by hairlines */}
-          <Card className="grid grid-cols-1 divide-y divide-(--border-subtle) overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            <CardStat className="min-h-28 p-5" label="Total datasets" value={datasets.length} icon={<Database />} />
-            <CardStat className="min-h-28 p-5" label="Total volume" value={formatBytes(totalSize)} icon={<FileSpreadsheet />} />
-            <CardStat
-              className="min-h-28 p-5"
-              label="Time-series rows"
-              value={totalRows > 0 ? totalRows.toLocaleString() : '—'}
-              icon={<Layers />}
-            />
-          </Card>
+          {!hideStats && (
+            <Card rounded="xl" className="grid grid-cols-1 divide-y divide-(--border-subtle) overflow-hidden border-(--border-default) bg-(--surface-bg) shadow-none sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              <CardStat className="px-4 py-3.5" label="Total datasets" value={datasets.length} icon={<Database />} />
+              <CardStat className="px-4 py-3.5" label="Total volume" value={formatBytes(totalSize)} icon={<FileSpreadsheet />} />
+              <CardStat
+                className="px-4 py-3.5"
+                label="Time-series rows"
+                value={totalRows > 0 ? totalRows.toLocaleString() : '—'}
+                icon={<Layers />}
+              />
+            </Card>
+          )}
 
-          <DatasetTable
-            datasets={datasets}
-            onEdit={setPreviewId}
-            onDelete={(id) => {
-              const ds = datasets.find((d) => d.id === id)
-              if (ds) onRequestDelete(ds)
-            }}
-            onDownload={(id) => void handleDownload(id)}
-          />
+          <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
+            <DatasetTable
+              datasets={datasets}
+              onEdit={setPreviewId}
+              onDelete={(id) => {
+                const ds = datasets.find((d) => d.id === id)
+                if (ds) onRequestDelete(ds)
+              }}
+              onDownload={(id) => void handleDownload(id)}
+            />
+          </section>
         </>
       )}
 

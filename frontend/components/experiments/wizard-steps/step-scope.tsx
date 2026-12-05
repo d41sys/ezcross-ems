@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Building2, Globe, Network } from 'lucide-react'
+import { Building2, Globe, Network } from '@/components/ui/solar-icons'
 import { Card, EmptyState, Spinner, Text } from '@/components/ui'
 import type { OptimizationScope } from '@/lib/api/experiments'
 import { getLecs, type LEC } from '@/lib/api/environments'

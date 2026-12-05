@@ -37,7 +37,7 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
         // Rows scroll without a vertical bar; a table wider than its box shows the horizontal one.
         scrollable ? "overflow-auto" : "overflow-x-auto overflow-y-hidden",
         stickyHeader && cn("overscroll-contain", maxHeightClassName),
-        framed && "rounded-md border border-(--border-default) bg-(--surface-bg)"
+        framed && "rounded-[9px] border border-(--border-subtle) bg-(--surface-bg)"
       )}
     >
       {/* Body-row hover: one box glides between rows (header, footer, selected rows and a lone empty-state row excluded). */}
@@ -64,11 +64,12 @@ const TableHeader = React.forwardRef<
     <thead
       ref={ref}
       className={cn(
-        "bg-(--surface-default) [&_tr]:border-b [&_tr]:border-(--border-default)",
-        // Opaque base under the (translucent) head tint so scrolled rows never show through;
-        // collapsed row borders stay behind when the head sticks, so an inset hairline travels with it.
-        sticky &&
-          "sticky top-0 z-10 bg-(--surface-bg) [&_th]:bg-(--surface-default) [&_th]:shadow-[inset_0_-1px_0_var(--border-default)]",
+        "bg-(--surface-subtle)",
+        // Non-sticky headers use a normal row hairline. Sticky headers disable the row border and draw a
+        // single opaque inset hairline on each cell so scrolled rows never bleed through and no double line appears.
+        sticky
+          ? "sticky top-0 z-10 [&_tr]:border-b-0 [&_th]:bg-(--surface-subtle) [&_th]:shadow-[inset_0_-1px_0_var(--border-subtle)]"
+          : "[&_tr]:border-b [&_tr]:border-(--border-subtle)",
         className
       )}
       {...props}

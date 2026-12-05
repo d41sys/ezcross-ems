@@ -1,6 +1,6 @@
 'use client'
 
-import { Activity } from 'lucide-react'
+import { Activity } from '@/components/ui/solar-icons'
 import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, EmptyState, Text } from '@/components/ui'
 import { EnergyTimeSeriesChart } from '@/components/charts/energy-time-series-chart'
 import type { DriftReport } from '@/lib/api/experiments'
@@ -46,7 +46,8 @@ export function ModelDriftCard({ drift, experimentId, fallbackMae, unit, rowCoun
   const verdict = VERDICT[drift.driftVerdict]
   const trend = drift.accuracyTrend
   const markerLeft = `${(Math.min(Math.max(drift.psi, 0), PSI_MAX) / PSI_MAX) * 100}%`
-  const thisMae = trend.find((p) => p.experimentId === experimentId)?.mae ?? fallbackMae
+  // Prefer the MAE computed directly from this run's displayed validation points so this figure always agrees with the top KPI strip.
+  const thisMae = fallbackMae ?? trend.find((p) => p.experimentId === experimentId)?.mae
   const earlier = trend.filter((p) => p.experimentId !== experimentId && p.mae != null)
   const earlierMae = earlier.length > 0 ? earlier.reduce((sum, p) => sum + (p.mae as number), 0) / earlier.length : null
 

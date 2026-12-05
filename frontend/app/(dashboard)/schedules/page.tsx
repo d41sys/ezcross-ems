@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { CalendarClock, Plus } from 'lucide-react'
+import { CalendarClock, Plus } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
 import { SchedulesClient } from '@/components/schedules/schedules-client'
 import { ScheduleCreateDialog } from '@/components/schedules/schedule-create-dialog'

@@ -1,6 +1,6 @@
 import * as React from 'react'
 import type { ReactNode } from 'react'
-import { FolderOpen, RotateCcw } from 'lucide-react'
+import { FolderOpen, RotateCcw } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
 import { IconTile } from './icon-tile'

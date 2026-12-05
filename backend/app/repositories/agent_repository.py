@@ -85,20 +85,50 @@ async def list_conversations(
     user_id: int,
     workspace_id: int,
     limit: int = 50,
+    include_archived: bool = False,
 ) -> list[AgentConversation]:
     """Return past conversations for the user in the workspace, newest first."""
     if not await _is_workspace_member(db, user_id, workspace_id):
         return []
+    conditions = [
+        AgentConversation.workspace_id == workspace_id,
+        AgentConversation.owner_id == user_id,
+    ]
+    if not include_archived:
+        conditions.append(AgentConversation.state != AgentConversationState.ARCHIVED)
     result = await db.execute(
         select(AgentConversation)
-        .where(
-            AgentConversation.workspace_id == workspace_id,
-            AgentConversation.owner_id == user_id,
-        )
+        .where(*conditions)
         .order_by(AgentConversation.created_at.desc())
         .limit(limit)
     )
     return list(result.scalars().all())
+
+
+async def update_conversation(
+    db: AsyncSession,
+    conv: AgentConversation,
+    *,
+    title: str | None = None,
+    state: str | None = None,
+) -> AgentConversation:
+    """Update mutable metadata/state fields on an agent conversation."""
+    if title is not None:
+        conv.title = title
+    if state is not None:
+        conv.state = state
+    conv.updated_at = datetime.now(UTC)
+    await db.flush()
+    return conv
+
+
+async def delete_conversation(
+    db: AsyncSession,
+    conv: AgentConversation,
+) -> None:
+    """Hard-delete a conversation; child messages, inputs, plans, runs cascade."""
+    await db.delete(conv)
+    await db.flush()
 
 
 # ── Messages ──────────────────────────────────────────────────────────────────

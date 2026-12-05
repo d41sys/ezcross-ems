@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Plus, Building2, Users, Cpu } from 'lucide-react'
+import { Plus, Building2, Users, Cpu } from '@/components/ui/solar-icons'
 import {
   Button,
   Card,

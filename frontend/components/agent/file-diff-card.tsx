@@ -1,7 +1,7 @@
 'use client'
 
 import { useId, useState } from 'react'
-import { FileCode2 } from 'lucide-react'
+import { FileCode2 } from '@/components/ui/solar-icons'
 import { Button, Collapse, Text } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { AgentBlock, AgentChevron } from './agent-primitives'

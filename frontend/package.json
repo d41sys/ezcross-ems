@@ -53,6 +53,7 @@
     "@radix-ui/react-tooltip": "^1.4.1",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
+    "@solar-icons/react": "^2.8.0",
     "@tanstack/react-query": "^5.107.1",
     "@xyflow/react": "^12.12.1",
     "class-variance-authority": "^0.7.1",

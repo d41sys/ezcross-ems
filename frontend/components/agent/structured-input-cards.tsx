@@ -1,7 +1,7 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { ChevronDown, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, SlidersHorizontal } from '@/components/ui/solar-icons'
 import type { InputCard } from '@/types/agent'
 import {
   Button,

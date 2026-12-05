@@ -2,12 +2,12 @@
 
 import { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
-import { Search, Sparkles } from 'lucide-react'
-import { Button } from '@/components/ui'
+import { AgentWorkbenchIcon, Button, Kbd, SearchWorkbenchIcon } from '@/components/ui'
 import { NotificationBell } from '@/components/notifications/notification-bell'
 import { useCommandPalette } from '@/components/command-palette'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
+import { DigiresLogo } from './digires-logo'
 import { EnvironmentTabs, useTabInView } from './environment-tabs'
 import { environmentNav, HOME_NAV, isCurrent } from './side-nav'
 import { resourceEntry } from './resource-tabs'
@@ -18,14 +18,11 @@ interface TopBarProps {
   userEmail?: string
 }
 
-/** 28 px icon controls with 8 px corners. */
-const CONTROL = 'size-7 rounded-md text-(--text-default) [&_svg]:size-3.5'
-
 /**
- * The app's header, 36 px tall: the account on the left, then the tabs (Home, one per open
- * environment and resource, and the launcher that adds more), and search, notifications and the AI
- * agent on the right. While the
- * editor shows its tools strip, the AI agent button is in that strip and hidden here.
+ * The app's header, 40 px tall: brand emblem and tabs on the left (Home, open environments and
+ * resources, and the tab launcher), and the command search bar, notifications, AI agent toggle,
+ * and account avatar on the right. While the editor shows its tools strip, the AI agent button
+ * lives in that strip and hides here.
  */
 export function TopBar({ userName, userEmail }: TopBarProps) {
   const pathname = usePathname() ?? ''
@@ -47,37 +44,59 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
   }, [pathname, page])
 
   return (
-    // The shell is --surface-100, the ghost buttons' own hover wash; an ink tint keeps hover visible on it.
+    // The shell is --surface-100; hairline surface controls lift cleanly off the rail without shadows.
     <header
       role="banner"
       data-testid="dashboard-topbar"
-      className="flex h-9 shrink-0 items-center gap-2 px-2.5 [--interactive-ghost-hover:rgb(0_0_0/0.05)] dark:[--interactive-ghost-hover:rgb(255_255_255/0.1)]"
+      className="flex h-10 shrink-0 items-center gap-2 px-2.5 [--interactive-ghost-hover:rgb(0_0_0/0.05)] dark:[--interactive-ghost-hover:rgb(255_255_255/0.08)]"
     >
       <div ref={announcerRef} role="status" aria-live="polite" aria-atomic="true" className="sr-only" />
 
-      <UserMenu userName={userName} userEmail={userEmail} />
+      {/* Authentic DigiRES brand mark anchoring the workbench titlebar */}
+      <div className="flex shrink-0 items-center gap-2" aria-hidden="true">
+        <DigiresLogo variant="mark" size={18} label={null} />
+        <span className="h-3.5 w-px bg-(--border-default)" />
+      </div>
+
       <EnvironmentTabs />
 
-      <div role="toolbar" aria-label="User controls" className="flex shrink-0 items-center gap-1">
-        <Button variant="ghost" size="bare" onClick={openCommandPalette} className={CONTROL} aria-label="Search routes and actions" title="Search (⌘K)">
-          <Search aria-hidden="true" />
-        </Button>
-        <NotificationBell />
+      <div role="toolbar" aria-label="User controls" className="flex shrink-0 items-center gap-1.5">
         <Button
-          variant="ghost"
+          variant="bare"
+          size="bare"
+          onClick={openCommandPalette}
+          className="inline-flex h-7 items-center gap-2 rounded-sm border border-(--border-default) bg-(--surface-bg) px-2 text-xs font-normal text-(--text-muted) transition-colors duration-150 hover:border-(--border-strong) hover:text-(--text-default)"
+          aria-label="Search routes and actions"
+          title="Search (⌘K)"
+        >
+          <SearchWorkbenchIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="hidden md:inline">Search…</span>
+          <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
+        </Button>
+
+        <NotificationBell />
+
+        <Button
+          variant="bare"
           size="bare"
           onClick={() => window.dispatchEvent(new Event('agent:toggle'))}
           className={cn(
-            CONTROL,
+            'inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-colors duration-150',
             '[body:has([data-slot=editor-tools])_&]:hidden',
-            agentOpen && 'bg-(--interactive-primary-bg) text-(--interactive-primary-text) hover:bg-(--interactive-primary-bg)',
+            agentOpen
+              ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg) text-(--interactive-primary-text)'
+              : 'border-(--border-default) bg-(--surface-bg) text-(--text-default) hover:border-(--border-strong)',
           )}
           aria-label="Open AI agent"
           aria-pressed={agentOpen}
           title="AI agent"
         >
-          <Sparkles aria-hidden="true" />
+          <AgentWorkbenchIcon className={cn('size-3.5 shrink-0', !agentOpen && 'text-(--accent-text)')} aria-hidden="true" />
+          <span className="hidden sm:inline">Agent</span>
         </Button>
+
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-(--border-default)" />
+        <UserMenu userName={userName} userEmail={userEmail} />
       </div>
     </header>
   )

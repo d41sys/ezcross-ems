@@ -18,11 +18,6 @@ describe('useToast', () => {
     vi.clearAllMocks()
   })
 
-  it('exposes a toast function', () => {
-    const { result } = renderHook(() => useToast())
-    expect(typeof result.current.toast).toBe('function')
-  })
-
   it('delegates each type to the matching sonner method with the message', () => {
     const { result } = renderHook(() => useToast())
     result.current.toast('success', 'Saved')

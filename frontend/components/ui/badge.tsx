@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
-import { X, type LucideIcon } from 'lucide-react'
+import { X, type LucideIcon } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
 import { Button } from './button'
@@ -30,16 +30,15 @@ const badgeVariants = cva(
           'border-(--info-border) bg-(--info-surface) text-(--info-foreground)',
         solid:
           'border-transparent bg-(--interactive-primary-bg) text-(--interactive-primary-text)',
-        // Text share of each tone is the most that keeps 11px text at 4.5:1 or more on its fill (light theme, on white):
-        // blue 72% (5.0:1), yellow 50% (4.67:1), violet 82% (4.75:1), orange 66% (4.59:1). At 82% blue was 4.24, yellow 2.22, orange 3.39.
+        // Soft pastel-tinted category chips matching the reference 4-hue semantic system (blue, amber, violet, orange/coral)
         electric_demand:
-          'border-[color:color-mix(in_srgb,var(--status-blue)_28%,transparent)] bg-[color:color-mix(in_srgb,var(--status-blue)_12%,var(--surface-default))] text-[color:color-mix(in_srgb,var(--status-blue)_72%,var(--text-default))]',
+          'border-[color:color-mix(in_srgb,var(--status-blue)_26%,transparent)] bg-[color:color-mix(in_srgb,var(--status-blue)_13%,var(--surface-bg))] text-(--status-blue)',
         pv_generation:
-          'border-[color:color-mix(in_srgb,var(--status-yellow)_28%,transparent)] bg-[color:color-mix(in_srgb,var(--status-yellow)_12%,var(--surface-default))] text-[color:color-mix(in_srgb,var(--status-yellow)_50%,var(--text-default))]',
+          'border-[color:color-mix(in_srgb,var(--status-yellow)_28%,transparent)] bg-[color:color-mix(in_srgb,var(--status-yellow)_14%,var(--surface-bg))] text-(--warning-foreground)',
         market_price:
-          'border-[color:color-mix(in_srgb,var(--status-violet)_28%,transparent)] bg-[color:color-mix(in_srgb,var(--status-violet)_12%,var(--surface-default))] text-[color:color-mix(in_srgb,var(--status-violet)_82%,var(--text-default))]',
+          'border-[color:color-mix(in_srgb,var(--status-violet)_26%,transparent)] bg-[color:color-mix(in_srgb,var(--status-violet)_13%,var(--surface-bg))] text-(--status-violet)',
         heat_demand:
-          'border-[color:color-mix(in_srgb,var(--status-orange)_28%,transparent)] bg-[color:color-mix(in_srgb,var(--status-orange)_12%,var(--surface-default))] text-[color:color-mix(in_srgb,var(--status-orange)_66%,var(--text-default))]',
+          'border-[color:color-mix(in_srgb,var(--status-orange)_26%,transparent)] bg-[color:color-mix(in_srgb,var(--status-orange)_13%,var(--surface-bg))] text-[color:color-mix(in_srgb,var(--status-orange)_82%,var(--text-default))]',
       },
       shape: {
         pill: 'rounded-full',

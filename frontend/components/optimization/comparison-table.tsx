@@ -26,7 +26,7 @@ import {
   Clock,
   Trophy,
   ListOrdered,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import type { AlgorithmResult } from '@/lib/api/algorithm-comparison'
 
 interface ComparisonTableProps {

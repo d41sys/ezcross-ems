@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { BarChart2, Calendar, Check, ChevronDown, Database, ListPlus, Pencil, Play, RefreshCw, X } from 'lucide-react'
+import { BarChart2, Calendar, Check, ChevronDown, Database, ListPlus, Pencil, Play, RefreshCw, X } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,
@@ -417,7 +417,7 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
                         />
                         {wb.derivedDurationDays != null && (
                           <FieldDescription>
-                            Derived span: <Text as="span" tone="default" className="tabular-nums">{wb.derivedDurationDays} days</Text>
+                            Derived span: <Text as="span" tone="default" className="tabular-nums">{wb.derivedDurationDays} day{wb.derivedDurationDays === 1 ? '' : 's'}</Text>
                           </FieldDescription>
                         )}
                       </Field>
@@ -447,7 +447,7 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
                           ))}
                         </SelectContent>
                       </Select>
-                      {wb.availableDatasets.length === 0 && (
+                      {!wb.datasetsLoading && wb.availableDatasets.length === 0 && (
                         <FieldDescription>
                           No datasets in this workspace yet. Upload one from the workspace datasets view.
                         </FieldDescription>

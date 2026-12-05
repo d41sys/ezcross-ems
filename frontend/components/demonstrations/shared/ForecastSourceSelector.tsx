@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import type { LucideIcon } from 'lucide-react'
-import { AlertTriangle, CheckCircle2, Clock, Plus, TrendingUp } from 'lucide-react'
+import type { LucideIcon } from '@/components/ui/solar-icons'
+import { AlertTriangle, CheckCircle2, Clock, Plus, TrendingUp } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

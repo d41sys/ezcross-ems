@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { PlayCircle } from 'lucide-react'
+import { PlayCircle } from '@/components/ui/solar-icons'
 import {
   Alert,
   AlertDescription,

@@ -3,7 +3,7 @@
 import * as React from 'react'
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { motion, useReducedMotion } from 'framer-motion'
-import type { LucideIcon } from 'lucide-react'
+import type { LucideIcon } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
 import { SlidingHighlight } from './internal/sliding-highlight'
@@ -141,7 +141,7 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
             className={
               vertical
                 ? // Vertical rail: the active surface itself glides between rows, in the Selected Wash (DESIGN.md: rows).
-                  'pointer-events-none absolute inset-0 -z-10 rounded-md bg-(--interactive-selected-bg)'
+                  'pointer-events-none absolute inset-0 -z-10 rounded-md border border-(--interactive-selected-border) bg-(--interactive-selected-bg)'
                 : 'pointer-events-none absolute inset-x-2.5 bottom-0 h-0.5 rounded-full bg-(--interactive-primary-bg)'
             }
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
@@ -166,11 +166,11 @@ const TabsContent = React.forwardRef<
     <TabsPrimitive.Content ref={ref} asChild {...props}>
       <motion.div
         data-slot="tabs-content"
-        initial={reduceMotion ? false : { opacity: 0, [axis]: direction * 16 }}
+        initial={reduceMotion ? false : { opacity: 0, [axis]: direction * 4 }}
         animate={{ opacity: 1, [axis]: 0 }}
-        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}
         className={cn(
-          'mt-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+          'mt-3 will-change-[opacity,transform] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
           className
         )}
       >

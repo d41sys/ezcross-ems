@@ -62,7 +62,7 @@ export function FloatingMenu({
         align="start"
         side="bottom"
         sideOffset={2}
-        className={cn(minWidthClass, 'p-1.5')}
+        className={cn(minWidthClass, 'shadow-none')}
         aria-label={ariaLabel ?? `${title} actions`}
         onCloseAutoFocus={(event) => event.preventDefault()}
       >

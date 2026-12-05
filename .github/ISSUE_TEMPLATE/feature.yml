@@ -11,5 +11,8 @@ body:
     attributes: {label: Proposal}
   - type: textarea
     id: acceptance
-    attributes: {label: Acceptance criteria, value: "- [ ] "}
+    attributes:
+      label: Acceptance criteria
+      description: Describe what a reviewer should observe, not how to implement it.
+      placeholder: "Example: Opening a dataset shows its preview in the center panel without opening the left panel."
     validations: {required: true}

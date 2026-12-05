@@ -1,6 +1,6 @@
 'use client'
 
-import { AlertTriangle, BarChart3, GitBranch, TrendingUp } from 'lucide-react'
+import { AlertTriangle, BarChart3, GitBranch, TrendingUp } from '@/components/ui/solar-icons'
 import type { ExplanationSelection } from '@/types/explanation-artifact'
 import { Text, ToggleGroup, ToggleGroupItem, Toolbar } from '@/components/ui'
 import { updateSelection } from '@/lib/explanation-selection'

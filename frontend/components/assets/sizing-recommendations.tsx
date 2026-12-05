@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Gauge } from 'lucide-react'
+import { Gauge } from '@/components/ui/solar-icons'
 import { ApiError, apiFetch, type Asset } from '@/lib/api'
 import { formatNumber } from '@/lib/formatters'
 import {

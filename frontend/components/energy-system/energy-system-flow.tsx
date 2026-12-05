@@ -85,6 +85,10 @@ interface EnergySystemFlowProps {
   onDropNode?: (type: string, position: XYPosition) => void
   onSelectionChange?: (nodeIds: string[]) => void
   onPaneClick?: () => void
+  /** Right offset (px) for the bottom-right zoom controls when a right-side inspector panel is open. */
+  controlsRightPx?: number
+  /** Bottom offset (px) for the bottom-right zoom controls when the bottom experiments drawer is open. */
+  controlsBottomPx?: number
 }
 export {
   buildGridCanvasEdges,
@@ -125,6 +129,8 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   onDropNode,
   onSelectionChange,
   onPaneClick,
+  controlsRightPx,
+  controlsBottomPx,
 }: EnergySystemFlowProps) {
 
   const nodeTypes = useMemo(() => NODE_TYPES, [])
@@ -445,9 +451,13 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
         <Controls
           position="bottom-right"
           showInteractive={false}
-          style={CONTROLS_STYLE}
+          style={{
+            ...CONTROLS_STYLE,
+            ...(controlsRightPx != null ? { right: controlsRightPx } : {}),
+            ...(controlsBottomPx != null ? { bottom: controlsBottomPx } : {}),
+          }}
           // React Flow's stylesheet is unlayered, so it beats a plain utility: hence the `!`.
-          className="[&_button]:size-7!"
+          className="transition-[right,bottom] duration-150 [&_button]:size-7!"
         />
       </ReactFlow>
 

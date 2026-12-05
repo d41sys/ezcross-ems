@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { AlertCircle, CheckCircle2, FlaskConical, Loader2, Plus } from 'lucide-react'
+import { AlertCircle, CheckCircle2, FlaskConical, Loader2, Plus } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
 import { ExperimentList } from '@/components/experiments/experiment-list'
 import { ExperimentWizard } from '@/components/experiments/experiment-wizard'

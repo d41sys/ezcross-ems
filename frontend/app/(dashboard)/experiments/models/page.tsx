@@ -1,5 +1,5 @@
 import { type Metadata } from 'next'
-import { FlaskConical } from 'lucide-react'
+import { FlaskConical } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
 import { PageHeader } from '@/components/ui'
 import { ModelsClient } from './models-client'

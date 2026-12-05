@@ -97,6 +97,7 @@ export async function getComplianceReport(
     include_shap?: boolean
     include_rules?: boolean
     include_override_history?: boolean
+    token?: string
   }
 ): Promise<ComplianceReport> {
   const params = new URLSearchParams()
@@ -109,18 +110,19 @@ export async function getComplianceReport(
   if (options?.include_override_history !== undefined) {
     params.append('include_override_history', String(options.include_override_history))
   }
-  
+
   const queryString = params.toString()
-  const url = `/v1/simulations/${simulationId}/compliance-report${queryString ? '?' + queryString : ''}`
-  
-  return apiFetch(url)
+  const url = `/simulations/${simulationId}/compliance-report${queryString ? '?' + queryString : ''}`
+
+  return apiFetch(url, { token: options?.token })
 }
 
 /**
  * Get compliance checklist for a simulation
  */
 export async function getComplianceChecklist(
-  simulationId: number
+  simulationId: number,
+  token?: string,
 ): Promise<ComplianceReport['compliance_checklist']> {
-  return apiFetch(`/v1/simulations/${simulationId}/compliance-checklist`)
+  return apiFetch(`/simulations/${simulationId}/compliance-checklist`, { token })
 }

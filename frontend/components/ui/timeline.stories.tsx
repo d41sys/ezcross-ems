@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { Database, FileDown, Play, Upload, UserPlus } from 'lucide-react'
+import { Database, FileDown, Play, Upload, UserPlus } from '@/components/ui/solar-icons'
 import { Badge } from './badge'
 import { Timeline, type TimelineItem } from './timeline'
 

@@ -1,7 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
-import { Activity, BarChart2, CalendarDays, Clock, Grid3x3, Layers, Sigma, Waves } from 'lucide-react'
+import { Activity, BarChart2, CalendarDays, Clock, Grid3x3, Layers, Sigma, Waves } from '@/components/ui/solar-icons'
 import {
   Badge,
   BarList,

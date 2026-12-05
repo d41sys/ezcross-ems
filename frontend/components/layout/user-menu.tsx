@@ -2,11 +2,12 @@
 
 import { useRouter } from 'next/navigation'
 import { signOut } from 'next-auth/react'
-import { ArrowLeftRight, Check, Laptop, LogOut, Moon, Plus, Settings, Sun, Users } from 'lucide-react'
 import { useTheme, type Theme } from '@/components/providers/theme-provider'
 import {
   Avatar,
   Button,
+  CheckWorkbenchIcon,
+  CommunityEnvIcon,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -15,6 +16,13 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  LogoutWorkbenchIcon,
+  MoonWorkbenchIcon,
+  PlusWorkbenchIcon,
+  SettingsWorkbenchIcon,
+  SunWorkbenchIcon,
+  SwitchWorkspaceIcon,
+  SystemThemeIcon,
   Text,
   ToggleGroup,
 } from '@/components/ui'
@@ -30,9 +38,9 @@ export interface UserMenuProps {
 }
 
 const THEME_OPTIONS: { value: Theme; label: string; icon: React.ReactNode }[] = [
-  { value: 'light', label: 'Light', icon: <Sun aria-hidden="true" /> },
-  { value: 'dark', label: 'Dark', icon: <Moon aria-hidden="true" /> },
-  { value: 'system', label: 'System', icon: <Laptop aria-hidden="true" /> },
+  { value: 'light', label: 'Light', icon: <SunWorkbenchIcon aria-hidden="true" /> },
+  { value: 'dark', label: 'Dark', icon: <MoonWorkbenchIcon aria-hidden="true" /> },
+  { value: 'system', label: 'System', icon: <SystemThemeIcon aria-hidden="true" /> },
 ]
 
 /**
@@ -54,7 +62,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
           variant="ghost"
           size="bare"
           className={cn(
-            'size-7 shrink-0 rounded-full border border-transparent transition-colors duration-150 hover:border-(--text-muted) hover:bg-transparent active:scale-100 data-[state=open]:border-(--text-muted) data-[state=open]:bg-transparent',
+            'size-7 shrink-0 rounded-full border border-(--border-default) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-strong) hover:bg-(--surface-bg) data-[state=open]:border-(--accent-background-strong)',
             className,
           )}
           aria-label="User menu"
@@ -63,7 +71,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
           <Avatar name={name} size="xs" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" sideOffset={8} className="min-w-64 p-1.5">
+      <DropdownMenuContent align="end" sideOffset={8} className="min-w-64 p-1.5 shadow-none">
         <div className="flex items-center gap-3 px-2 pt-1.5 pb-2.5">
           <Avatar name={name} size="md" />
           <div className="flex min-w-0 flex-col">
@@ -79,12 +87,12 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
         </div>
 
         <DropdownMenuItem onSelect={() => router.push('/dashboard/settings')}>
-          <Settings aria-hidden="true" />
+          <SettingsWorkbenchIcon aria-hidden="true" />
           Settings
         </DropdownMenuItem>
         {/* Arrow keys move between theme options instead of menu items. */}
         <div
-          className="flex items-center justify-between gap-4 px-2 py-1.5"
+          className="flex items-center justify-between gap-3 px-2 py-1.5"
           onKeyDown={(e) => {
             if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.stopPropagation()
           }}
@@ -92,10 +100,10 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
           <Text as="span" size="sm" tone="soft">
             Theme
           </Text>
-          <ToggleGroup size="sm" aria-label="Theme" value={theme} onChange={(next) => setTheme(next)} options={THEME_OPTIONS} />
+          <ToggleGroup size="sm" equalWidth aria-label="Theme" value={theme} onChange={(next) => setTheme(next)} options={THEME_OPTIONS} />
         </div>
         <DropdownMenuItem danger onSelect={() => signOut({ redirectTo: '/auth/login' })}>
-          <LogOut aria-hidden="true" />
+          <LogoutWorkbenchIcon aria-hidden="true" />
           Sign out
         </DropdownMenuItem>
 
@@ -120,12 +128,12 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
         <DropdownMenuSeparator />
 
         <DropdownMenuItem onSelect={() => router.push('/environments')}>
-          <Plus aria-hidden="true" />
+          <PlusWorkbenchIcon aria-hidden="true" />
           New environment
         </DropdownMenuItem>
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
-            <ArrowLeftRight aria-hidden="true" />
+            <SwitchWorkspaceIcon aria-hidden="true" />
             Switch workspace
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="min-w-48">
@@ -133,13 +141,13 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
               <DropdownMenuItem key={item.id} aria-current={item.id === activeWorkspaceId ? 'true' : undefined} onSelect={() => setActiveWorkspace(item.id)}>
                 <WorkspaceAvatar name={item.name} size="sm" />
                 <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                {item.id === activeWorkspaceId && <Check className="text-(--accent-text)" aria-hidden="true" />}
+                {item.id === activeWorkspaceId && <CheckWorkbenchIcon className="text-(--accent-text)" aria-hidden="true" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
         <DropdownMenuItem onSelect={() => router.push('/workspaces')}>
-          <Users aria-hidden="true" />
+          <CommunityEnvIcon aria-hidden="true" />
           Manage workspaces
         </DropdownMenuItem>
       </DropdownMenuContent>

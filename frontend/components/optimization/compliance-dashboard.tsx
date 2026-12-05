@@ -5,7 +5,7 @@ import {
   Download,
   ShieldCheck,
   FileText,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import {
   Accordion,
   Badge,

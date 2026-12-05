@@ -133,17 +133,18 @@ export function AssetSourceField({
 
   return (
     <div role="group" aria-label={slot.title} className="flex flex-col gap-2">
-      <div className="flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <Text size="sm" tone="soft">
+      <div className="flex flex-col gap-1.5">
+        <Text size="xs" weight="medium" tone="soft">
           {slot.title}
         </Text>
         <ToggleGroup
           type="single"
           size="sm"
+          equalWidth
           aria-label={`${slot.title} source`}
           value={mode}
           onValueChange={(next) => next && setMode(next as Mode)}
-          className="shrink-0"
+          className="w-full"
         >
           <ToggleGroupItem value="dataset">Dataset</ToggleGroupItem>
           <ToggleGroupItem value="file">CSV</ToggleGroupItem>
@@ -161,7 +162,7 @@ export function AssetSourceField({
             }}
             disabled={datasets === null || busy || datasets.length === 0}
           >
-            <SelectTrigger id={`${id}-dataset`} aria-label={`${slot.title} dataset`} className="text-xs">
+            <SelectTrigger id={`${id}-dataset`} aria-label={`${slot.title} dataset`} className="h-8 rounded-[7px] text-xs">
               <SelectValue placeholder={datasets === null ? 'Loading…' : datasets.length ? 'Select a dataset' : 'No datasets yet'} />
             </SelectTrigger>
             <SelectContent>
@@ -212,7 +213,7 @@ export function AssetSourceField({
               }}
               disabled={forecastTasks === null || busy || tasks.length === 0}
             >
-              <SelectTrigger id={`${id}-forecast`} aria-label={`${slot.title} forecast`} className="min-w-0 text-xs">
+              <SelectTrigger id={`${id}-forecast`} aria-label={`${slot.title} forecast`} className="h-8 min-w-0 rounded-[7px] text-xs">
                 <SelectValue placeholder={forecastTasks === null ? 'Loading…' : tasks.length ? 'Attach an existing forecast' : 'No forecasts of this kind yet'} />
               </SelectTrigger>
               <SelectContent>

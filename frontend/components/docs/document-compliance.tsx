@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { AlertCircle, CheckCircle2, Clock, ListChecks } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Clock, ListChecks } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

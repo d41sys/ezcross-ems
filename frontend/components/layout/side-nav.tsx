@@ -3,21 +3,24 @@
 import { Fragment } from 'react'
 import { usePathname } from 'next/navigation'
 import {
-  Activity,
-  Boxes,
-  Building2,
-  CalendarClock,
-  CircleHelp,
-  GitCompareArrows,
-  LayoutDashboard,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ScrollText,
-  SlidersHorizontal,
-  TrendingUp,
-  type LucideIcon,
-} from 'lucide-react'
-import { Button, Link, Text } from '@/components/ui'
+  BuildingEnvIcon,
+  Button,
+  CalendarWorkbenchIcon,
+  CompareRunsIcon,
+  EnvironmentsIcon,
+  ForecastingAlgorithmsIcon,
+  HelpWorkbenchIcon,
+  HomeWorkbenchIcon,
+  Link,
+  LogsWorkbenchIcon,
+  MonitoringWorkbenchIcon,
+  OptimizationAlgorithmsIcon,
+  SidebarCloseWorkbenchIcon,
+  SidebarOpenWorkbenchIcon,
+  SlidingHighlight,
+  Text,
+  type WorkbenchIcon,
+} from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { useTabInView } from './environment-tabs'
@@ -26,7 +29,7 @@ import { RESOURCE_HREF } from './resource-tabs'
 export interface NavItem {
   href: string
   label: string
-  icon: LucideIcon
+  icon: WorkbenchIcon
   /** Only the exact path is "current"; without it every deeper path counts too. */
   exact?: boolean
   /** Other sections whose pages belong under this entry. */
@@ -36,13 +39,13 @@ export interface NavItem {
 /** The pages of the Home tab. Home has no left panel; the header names these pages to screen readers. */
 export const HOME_NAV: NavItem[][] = [
   [
-    { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { href: '/environments', label: 'Environments', icon: Boxes },
+    { href: '/dashboard', label: 'Dashboard', icon: HomeWorkbenchIcon },
+    { href: '/environments', label: 'Environments', icon: EnvironmentsIcon },
   ],
   [
-    { href: '/forecasting', label: 'Forecasting', icon: TrendingUp },
-    { href: '/optimization', label: 'Optimization', icon: SlidersHorizontal, also: ['/experiments'] },
-    { href: '/schedules', label: 'Schedules', icon: CalendarClock },
+    { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
+    { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
+    { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
   ],
 ]
 
@@ -51,15 +54,15 @@ export function environmentNav(id: number): NavItem[][] {
   const base = `/environments/${id}`
   return [
     [
-      { href: base, label: 'Energy system', icon: Building2, exact: true },
-      { href: '/forecasting', label: 'Forecasting', icon: TrendingUp },
-      { href: '/optimization', label: 'Optimization', icon: SlidersHorizontal, also: ['/experiments'] },
+      { href: base, label: 'Energy system', icon: BuildingEnvIcon, exact: true },
+      { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
+      { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
     ],
     [
-      { href: `${base}/simulations`, label: 'Logs', icon: ScrollText },
-      { href: `${base}/comparison`, label: 'Comparison', icon: GitCompareArrows, also: [`${base}/compare`] },
+      { href: `${base}/simulations`, label: 'Logs', icon: LogsWorkbenchIcon },
+      { href: `${base}/comparison`, label: 'Comparison', icon: CompareRunsIcon, also: [`${base}/compare`] },
     ],
-    [{ href: `${base}/visualization`, label: 'Monitoring', icon: Activity }],
+    [{ href: `${base}/visualization`, label: 'Monitoring', icon: MonitoringWorkbenchIcon }],
   ]
 }
 
@@ -70,14 +73,17 @@ export function isCurrent(item: NavItem, pathname: string) {
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)'
 // Names stay in the page and are clipped by the row, so the rail and the list are one layout at two widths.
-const ROW = cn('flex h-8 shrink-0 items-center gap-2.5 overflow-hidden rounded-md px-2 text-sm whitespace-nowrap transition-colors duration-150 [&_svg]:size-4 [&_svg]:shrink-0', FOCUS)
-const IDLE = 'text-(--text-soft) hover:bg-(--surface-hover) hover:text-(--text-default)'
-const DIVIDER = 'my-2 border-t border-(--border-default)'
+const ROW = cn(
+  'flex h-8 shrink-0 items-center gap-2.5 overflow-hidden rounded-[7px] border border-transparent px-2 text-xs whitespace-nowrap transition-colors duration-150 [&_svg]:size-4 [&_svg]:shrink-0',
+  FOCUS,
+)
+const IDLE = 'text-(--text-soft) hover:text-(--text-default)'
+const DIVIDER = 'my-2 border-t border-(--border-subtle)'
 
 /**
  * The left panel of an environment's tab. It floats on the pane, so the editor's grid runs behind
- * it: a 56 px rail of icons, or a 240 px list from `lg` up when the user opens it. Its width follows
- * the pane's `--side-w`, so it eases together with everything placed beside it. Home has no panel.
+ * it: a rail of icons, or a full list from `lg` up when the user opens it. Uses the same 10px
+ * (`2.5`) outer inset and hairline card grammar as Home (zero drop shadows).
  */
 export function SideNav() {
   const pathname = usePathname() ?? ''
@@ -89,38 +95,48 @@ export function SideNav() {
   return (
     <aside
       data-testid="side-nav"
-      // 8 px: the pane's 12 px corner less the 4 px this panel is inset from it, so the two corners are concentric.
-      className="absolute top-1 bottom-1 left-1 z-40 flex w-[calc(var(--side-w)-0.5rem)] flex-col overflow-x-hidden overflow-y-auto rounded-md bg-(--surface-bg) px-3 py-2 shadow-float"
+      className={cn(
+        'absolute top-2.5 bottom-2.5 left-2.5 z-40 flex flex-col overflow-x-hidden overflow-y-auto rounded-xl border border-(--border-default) bg-(--surface-bg) py-2.5 shadow-none transition-[width,padding] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+        navCollapsed
+          ? 'w-[calc(var(--side-w)-0.75rem)] px-2'
+          : 'w-[calc(var(--side-w)-1.25rem)] px-2.5',
+      )}
     >
-      <div className="flex shrink-0">
+      <div className={cn('flex shrink-0 items-center overflow-hidden', navCollapsed ? 'flex-col gap-2' : 'gap-2')}>
         <Button
           variant="ghost"
           size="bare"
           onClick={toggleNav}
           aria-label={navCollapsed ? 'Open the left panel' : 'Close the left panel'}
           aria-expanded={!navCollapsed}
-          className="ml-auto hidden size-8 shrink-0 rounded-md text-(--text-soft) lg:flex [&_svg]:size-4"
+          className={cn(
+            'hidden size-7 shrink-0 rounded-[7px] text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default) lg:flex [&_svg]:size-3.5',
+            !navCollapsed && 'order-last ml-auto',
+          )}
         >
-          {navCollapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
+          {navCollapsed ? <SidebarOpenWorkbenchIcon aria-hidden="true" /> : <SidebarCloseWorkbenchIcon aria-hidden="true" />}
         </Button>
-      </div>
-
-      <div className="mt-1 flex shrink-0 items-center gap-2.5 overflow-hidden lg:mt-2">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-(--interactive-primary-bg) text-(--interactive-primary-text)">
-          <Boxes className="size-4" aria-hidden="true" />
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-(--interactive-primary-bg) text-(--interactive-primary-text)">
+          <EnvironmentsIcon className="size-3.5" aria-hidden="true" />
         </span>
-        <div className="min-w-0 flex-1">
-          <Text as="p" size="sm" weight="semibold" truncate>
-            {name}
-          </Text>
-          <Text as="p" size="xs" tone="muted" truncate>
-            Environment
-          </Text>
-        </div>
+        {!navCollapsed && (
+          <div className="min-w-0 flex-1">
+            <Text as="p" size="xs" weight="semibold" truncate>
+              {name}
+            </Text>
+            <Text as="p" variant="caption" truncate>
+              Environment
+            </Text>
+          </div>
+        )}
       </div>
       <div aria-hidden="true" className={DIVIDER} />
 
-      <nav aria-label="Environment navigation" className="flex flex-col gap-0.5">
+      <nav aria-label="Environment navigation" className="relative isolate flex flex-col gap-0.5">
+        <SlidingHighlight
+          items="[data-slot=side-nav-item]:not([aria-current=page])"
+          className="rounded-[7px] bg-(--surface-hover)"
+        />
         {environmentNav(environmentId).map((group, index) => (
           <Fragment key={group[0].label}>
             {index > 0 && <div aria-hidden="true" className={DIVIDER} />}
@@ -132,11 +148,18 @@ export function SideNav() {
                   href={item.href}
                   animation="none"
                   title={item.label}
+                  data-slot="side-nav-item"
                   aria-current={current ? 'page' : undefined}
-                  className={cn(ROW, current ? 'bg-(--interactive-selected-bg) font-semibold text-(--accent-text)' : IDLE)}
+                  className={cn(
+                    ROW,
+                    navCollapsed && 'justify-center px-0',
+                    current
+                      ? 'border-(--interactive-selected-border) bg-(--interactive-selected-bg) font-medium text-(--accent-text)'
+                      : IDLE,
+                  )}
                 >
                   <item.icon aria-hidden="true" />
-                  <span>{item.label}</span>
+                  {!navCollapsed && <span>{item.label}</span>}
                 </Link>
               )
             })}
@@ -145,9 +168,15 @@ export function SideNav() {
       </nav>
 
       <div className="mt-auto flex flex-col pt-2">
-        <Link href={RESOURCE_HREF.documents} animation="none" aria-label="Open docs" title="Docs" className={cn(ROW, IDLE)}>
-          <CircleHelp aria-hidden="true" />
-          <span>Docs</span>
+        <Link
+          href={RESOURCE_HREF.documents}
+          animation="none"
+          aria-label="Open docs"
+          title="Docs"
+          className={cn(ROW, IDLE, 'hover:bg-(--surface-hover)', navCollapsed && 'justify-center px-0')}
+        >
+          <HelpWorkbenchIcon aria-hidden="true" />
+          {!navCollapsed && <span>Docs</span>}
         </Link>
       </div>
     </aside>

@@ -1,6 +1,6 @@
 /** Agent domain types — mirrors backend/app/schemas/agent.py */
 
-export type ConversationState = 'collecting' | 'planning' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type ConversationState = 'collecting' | 'planning' | 'running' | 'completed' | 'failed' | 'cancelled' | 'archived'
 export type PlanState = 'collecting' | 'valid' | 'proposed' | 'approved' | 'superseded' | 'revoked'
 type RunState = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 type InputStatus = 'proposed' | 'confirmed' | 'invalid' | 'unavailable'

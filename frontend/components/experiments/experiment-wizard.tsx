@@ -3,7 +3,7 @@
 
 import { useReducer, useEffect, useRef, useState, useMemo, useCallback, startTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, ArrowRight, Play, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Play, X } from '@/components/ui/solar-icons'
 import { StepService }     from './wizard-steps/step-service'
 import { StepEnvironment } from './wizard-steps/step-environment'
 import { StepScope }       from './wizard-steps/step-scope'

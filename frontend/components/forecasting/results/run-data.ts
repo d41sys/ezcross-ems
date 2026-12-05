@@ -1,5 +1,5 @@
-import type { LucideIcon } from 'lucide-react'
-import { Braces, Minus, Percent, Rows3, Target, TrendingDown } from 'lucide-react'
+import type { LucideIcon } from '@/components/ui/solar-icons'
+import { Braces, Minus, Percent, Rows3, Target, TrendingDown } from '@/components/ui/solar-icons'
 import type { CardStatTone } from '@/components/ui'
 import type { Experiment, ExperimentResults } from '@/lib/api/experiments'
 import { formatNumber } from '@/lib/formatters'

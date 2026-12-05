@@ -1,6 +1,6 @@
 'use client'
 
-import { Play, Square } from 'lucide-react'
+import { Play, Square } from '@/components/ui/solar-icons'
 import {
   Alert,
   Button,

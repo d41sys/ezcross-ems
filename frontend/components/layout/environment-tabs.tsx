@@ -1,10 +1,9 @@
 'use client'
 
-import { useEffect, useEffectEvent, useRef } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { Home, X } from 'lucide-react'
-import { Button, Link } from '@/components/ui'
+import { Button, CloseWorkbenchIcon, HomeWorkbenchIcon, Link } from '@/components/ui'
 import { getEnvironments } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { RESOURCE_PATHS, resourceOf, tabOf, useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
@@ -12,10 +11,10 @@ import { resourceEntry } from './resource-tabs'
 import { TabLauncher } from './tab-launcher'
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)'
-/** A tab of the header: 28 px tall; the one in view is a filled chip with no border. */
-const TAB = 'flex h-7 shrink-0 items-center rounded-md text-sm transition-colors duration-150'
-const TAB_CURRENT = 'bg-(--surface-200) font-medium text-(--text-default)'
-const TAB_IDLE = 'text-(--text-soft) hover:bg-(--surface-hover) hover:text-(--text-default)'
+/** A tab of the header: 28 px tall; the active tab lifts cleanly onto --surface-bg with a 1 px hairline. */
+const TAB = 'flex h-7 items-center rounded-sm border text-xs transition-colors duration-150'
+const TAB_CURRENT = 'border-(--border-default) bg-(--surface-bg) font-medium text-(--text-default)'
+const TAB_IDLE = 'border-transparent text-(--text-soft) hover:bg-(--surface-hover) hover:text-(--text-default)'
 
 /** The open tabs of the signed-in account, and the tab that holds this page: an environment, a resource, or Home (both null). */
 export function useTabInView(pathname: string) {
@@ -69,9 +68,31 @@ export function EnvironmentTabs() {
   const checkedFor = useRef<string | undefined>(undefined)
   const activeTabRef = useRef<HTMLDivElement>(null)
   const stripRef = useRef<HTMLElement>(null)
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [overflowEdge, setOverflowEdge] = useState<{ left: boolean; right: boolean }>({ left: false, right: false })
+
+  const updateScrollEdges = useCallback(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    const left = el.scrollLeft > 2
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2
+    setOverflowEdge((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+  }, [])
+
   useEffect(() => {
     activeTabRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }, [activeId, resourceId, tabs.length, resources.length])
+    const frame = requestAnimationFrame(updateScrollEdges)
+    return () => cancelAnimationFrame(frame)
+  }, [activeId, resourceId, tabs.length, resources.length, updateScrollEdges])
+
+  useEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    updateScrollEdges()
+    const observer = new ResizeObserver(updateScrollEdges)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [updateScrollEdges, tabs.length, resources.length])
 
   useEffect(() => {
     // Once per sign-in, and again for each new tab: stored tabs may name environments that were deleted or belong to another account.
@@ -142,17 +163,30 @@ export function EnvironmentTabs() {
         aria-current={onHome ? 'page' : undefined}
         aria-label="Home"
         title="Home"
-        className={cn(TAB, FOCUS, 'w-7 justify-center [&_svg]:size-3.5', onHome ? TAB_CURRENT : TAB_IDLE)}
+        className={cn(TAB, FOCUS, 'shrink-0 gap-1.5 px-2.5 [&_svg]:size-3.5', onHome ? TAB_CURRENT : TAB_IDLE)}
       >
-        <Home aria-hidden="true" />
+        <HomeWorkbenchIcon aria-hidden="true" className={cn(onHome && 'text-(--accent-text)')} />
+        <span>Home</span>
       </Link>
       {hasTabs && <span aria-hidden="true" className="h-4 shrink-0 border-l border-(--border-default)" />}
 
-      {/* Many tabs scroll here, so Home, the launcher and the controls on the right stay in place; tabs cut off at an edge fade out. The padding keeps focus rings from being cut off. */}
+      {/* Tabs compress gracefully first, then scroll horizontally with hidden scrollbars and edge fades only where overflow exists. */}
       <div
+        ref={scrollerRef}
+        onScroll={updateScrollEdges}
+        onWheel={(event) => {
+          const el = scrollerRef.current
+          if (!el || el.scrollWidth <= el.clientWidth) return
+          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+            el.scrollLeft += event.deltaY
+          }
+        }}
         className={cn(
-          '-my-1 flex min-w-0 items-center gap-1 overflow-x-auto py-1',
-          hasTabs && 'px-1 [mask-image:linear-gradient(to_right,transparent,black_6px,black_calc(100%-6px),transparent)]',
+          '-my-1 flex min-w-0 items-center gap-1 overflow-x-auto py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          hasTabs && 'px-0.5',
+          overflowEdge.left && overflowEdge.right && '[mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]',
+          overflowEdge.left && !overflowEdge.right && '[mask-image:linear-gradient(to_right,transparent,black_20px,black)]',
+          !overflowEdge.left && overflowEdge.right && '[mask-image:linear-gradient(to_right,black,black_calc(100%-20px),transparent)]',
         )}
       >
         {strip.map((tab) => {
@@ -160,7 +194,7 @@ export function EnvironmentTabs() {
           const name = resource ? resource.label : (tabs.find((open) => open.id === tab.environmentId)?.name ?? `Environment ${tab.environmentId}`)
           const current = tab.key === inView
           return (
-            <div key={tab.key} ref={current ? activeTabRef : undefined} className={cn(TAB, 'group max-w-28 min-w-20 pr-0.5 sm:max-w-44', current ? TAB_CURRENT : TAB_IDLE)}>
+            <div key={tab.key} ref={current ? activeTabRef : undefined} className={cn(TAB, 'group min-w-[84px] max-w-28 flex-[0_1_auto] pr-0.5 sm:max-w-44', current ? TAB_CURRENT : TAB_IDLE)}>
               <Link
                 href={tab.path}
                 animation="none"
@@ -168,7 +202,7 @@ export function EnvironmentTabs() {
                 onClick={() => tab.environmentId !== undefined && activate(tab.environmentId)}
                 aria-current={current ? 'page' : undefined}
                 title={name}
-                className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1 pl-2.5 text-inherit', FOCUS)}
+                className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] py-1 pr-1 pl-2 text-xs text-inherit', FOCUS)}
               >
                 {resource && <resource.icon aria-hidden="true" className="size-3.5 shrink-0" />}
                 <span className="min-w-0 truncate">{name}</span>
@@ -183,7 +217,7 @@ export function EnvironmentTabs() {
                   !current && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
                 )}
               >
-                <X aria-hidden="true" />
+                <CloseWorkbenchIcon aria-hidden="true" />
               </Button>
             </div>
           )

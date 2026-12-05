@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
-import { UploadCloud } from 'lucide-react'
+import { UploadCloud } from '@/components/ui/solar-icons'
 import { Button, Card, PageHeader, Text } from '@/components/ui'
 import { DatasetsClient } from './datasets-client'
 import { DatasetTable } from './dataset-table'

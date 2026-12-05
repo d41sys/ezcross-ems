@@ -31,9 +31,33 @@ export async function getConversation(
 
 export async function listConversations(
   token: string,
+  options?: { includeArchived?: boolean },
 ): Promise<AgentConversation[]> {
-  return apiFetch<AgentConversation[]>('/api/v1/agent/conversations', {
+  const query = options?.includeArchived ? '?include_archived=true' : ''
+  return apiFetch<AgentConversation[]>(`/api/v1/agent/conversations${query}`, {
     token,
+  })
+}
+
+export async function updateConversation(
+  id: number,
+  payload: { archived?: boolean; title?: string },
+  token: string,
+): Promise<AgentConversation> {
+  return apiFetch<AgentConversation>(`/api/v1/agent/conversations/${id}`, {
+    token,
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function deleteConversation(
+  id: number,
+  token: string,
+): Promise<void> {
+  await apiFetch<void>(`/api/v1/agent/conversations/${id}`, {
+    token,
+    method: 'DELETE',
   })
 }
 

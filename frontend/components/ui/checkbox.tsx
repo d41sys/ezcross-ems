@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
-import { Check, Minus } from 'lucide-react'
+import { Check, Minus } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
 
@@ -22,7 +22,7 @@ const Checkbox = React.forwardRef<
     ref={ref}
     data-slot="checkbox"
     className={cn(
-      'group peer inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border border-(--border-default) bg-(--surface-bg) shadow-none transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none motion-reduce:active:scale-100 active:scale-[0.96]',
+      'group peer inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border border-(--border-default) bg-(--surface-bg) shadow-none transition-[background-color,border-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
       'disabled:cursor-not-allowed disabled:opacity-50 disabled:pointer-events-none',
       'data-[state=checked]:border-(--interactive-primary-bg) data-[state=checked]:bg-(--interactive-primary-bg) data-[state=checked]:text-(--interactive-primary-text)',

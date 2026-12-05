@@ -102,7 +102,7 @@ export function BuildingInfoForm({ buildingInfo, onChange, buildings = [], showI
   }
 
   return (
-    <div className="@container flex flex-col gap-6">
+    <div className="@container flex flex-col gap-4">
       {showIdentity ? (
       <FormSection title="Identity">
         <div className="grid grid-cols-1 gap-x-4 gap-y-3 @md:grid-cols-2">
@@ -154,10 +154,10 @@ export function BuildingInfoForm({ buildingInfo, onChange, buildings = [], showI
 
       {/* Climate (weather station) is resolved by the backend from the location; not edited here. */}
       <FormSection title="Envelope parameters">
-        <div className="flex flex-col gap-1">
-          <div className="flex min-h-9 items-center justify-between gap-4">
-            <FieldLabel htmlFor="building-thermal" className="font-normal text-(--text-soft)">
-              Thermal demand (heating and cooling)
+        <div className="flex flex-col gap-2">
+          <div className="flex min-h-8 items-center justify-between gap-3">
+            <FieldLabel htmlFor="building-thermal" className="text-xs font-normal text-(--text-soft)">
+              Thermal demand (heating &amp; cooling)
             </FieldLabel>
             <Switch
               id="building-thermal"
@@ -166,19 +166,20 @@ export function BuildingInfoForm({ buildingInfo, onChange, buildings = [], showI
               onCheckedChange={(checked) => set('useThermalDemand', checked)}
             />
           </div>
-          <div className="flex min-h-9 items-center justify-between gap-4">
-            <Text size="sm" tone="soft" truncate>
+          <div className="flex flex-col gap-1.5 py-0.5">
+            <Text size="xs" tone="soft">
               Retrofit package
             </Text>
             <ToggleGroup
               type="single"
               size="sm"
+              equalWidth
               aria-label="Retrofit package"
               value={buildingInfo.retrofitPackage}
               onValueChange={(val) => {
                 if (val) set('retrofitPackage', val as BuildingInfoState['retrofitPackage'])
               }}
-              className="shrink-0"
+              className="w-full"
             >
               {RETROFIT_PACKAGES.map((pkg) => (
                 <ToggleGroupItem key={pkg} value={pkg}>
@@ -187,17 +188,19 @@ export function BuildingInfoForm({ buildingInfo, onChange, buildings = [], showI
               ))}
             </ToggleGroup>
           </div>
-          {RETROFIT_FIELDS.map((field, i) => (
-            <ParamRow
-              key={field.label}
-              label={field.label}
-              unit={field.unit}
-              step={field.step}
-              min={0}
-              value={retrofit[i]}
-              onChange={(raw) => setRetrofit(i, raw)}
-            />
-          ))}
+          <div className="flex flex-col gap-1 pt-0.5">
+            {RETROFIT_FIELDS.map((field, i) => (
+              <ParamRow
+                key={field.label}
+                label={field.label}
+                unit={field.unit}
+                step={field.step}
+                min={0}
+                value={retrofit[i]}
+                onChange={(raw) => setRetrofit(i, raw)}
+              />
+            ))}
+          </div>
         </div>
       </FormSection>
     </div>

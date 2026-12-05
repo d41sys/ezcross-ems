@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { BatteryCharging, Sun, Zap } from 'lucide-react'
+import { BatteryCharging, Sun, Zap } from '@/components/ui/solar-icons'
 import { IconTile } from './icon-tile'
 import { Text } from './text'
 

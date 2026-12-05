@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { ArrowRight, Columns3, PanelBottomOpen, Sigma } from 'lucide-react'
+import { ArrowRight, Columns3, PanelBottomOpen, Sigma } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

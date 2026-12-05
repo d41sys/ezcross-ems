@@ -56,7 +56,6 @@ export function EChartsBase({
     const container = containerRef.current
     if (!container) return
 
-    let resizeTimer: ReturnType<typeof setTimeout>
     let resizeFrame = 0
 
     const chart = echarts.init(container, registerDigiresTheme(chartTheme), { renderer: 'canvas' })
@@ -73,14 +72,9 @@ export function EChartsBase({
     }
 
     const observer = new ResizeObserver(() => {
-      // Debounce: scroll-driven layout can fire ResizeObserver dozens of
-      // times per second. Each chart.resize() recomputes layout for every
-      // series, so collapse the burst into a single trailing rAF call.
-      clearTimeout(resizeTimer)
-      resizeTimer = setTimeout(() => {
-        cancelAnimationFrame(resizeFrame)
-        resizeFrame = requestAnimationFrame(() => chartRef.current?.resize())
-      }, 120)
+      // Coalesce burst ResizeObserver callbacks into one animation frame so resize feels immediate and 60fps.
+      cancelAnimationFrame(resizeFrame)
+      resizeFrame = requestAnimationFrame(() => chartRef.current?.resize())
     })
     observer.observe(container)
 
@@ -88,7 +82,6 @@ export function EChartsBase({
     onChartReadyRef.current?.(chart)
 
     return () => {
-      clearTimeout(resizeTimer)
       cancelAnimationFrame(resizeFrame)
       observer.disconnect()
       chart.dispose()
@@ -100,9 +93,11 @@ export function EChartsBase({
   useEffect(() => {
     const chart = chartRef.current
     if (!chart) return
+    // replaceMerge updates matching series IDs smoothly via animationDurationUpdate
+    // while cleanly dropping removed series/axes instead of wiping & redrawing from 0.
     chart.setOption(option, {
-      notMerge: true,
-      lazyUpdate: false,
+      replaceMerge: ['series', 'xAxis', 'yAxis', 'dataZoom'],
+      lazyUpdate: true,
     })
   }, [option])
 

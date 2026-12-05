@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
-import { Bot, RefreshCw, Sparkles } from 'lucide-react'
+import { Bot, RefreshCw, Sparkles } from '@/components/ui/solar-icons'
 import type { ExplanationArtifact, ExplanationBlock, ExplanationSelection } from '@/types/explanation-artifact'
 import { createSelection, updateSelection } from '@/lib/explanation-selection'
 import { triggerExplanation } from '@/lib/api/experiment-explanations'

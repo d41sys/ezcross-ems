@@ -1,6 +1,6 @@
 'use client'
 
-import { TriangleAlert } from 'lucide-react'
+import { TriangleAlert } from '@/components/ui/solar-icons'
 
 // digires-ds-escape: Global error must stay provider-free and cannot depend on UI primitives.
 interface GlobalErrorProps {
@@ -23,7 +23,7 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
               <button
                 type="button"
                 onClick={reset}
-                className="rounded-(--radius-lg) bg-(--interactive-primary-bg) px-6 py-2 text-sm font-medium text-(--interactive-primary-text) transition-[background-color,transform] duration-150 hover:bg-(--interactive-primary-hover) active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="rounded-(--radius-lg) bg-(--interactive-primary-bg) px-6 py-2 text-sm font-medium text-(--interactive-primary-text) transition-colors duration-150 hover:bg-(--interactive-primary-hover) focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 Try again
               </button>
@@ -32,7 +32,7 @@ export default function GlobalError({ error, reset }: GlobalErrorProps) {
                 onClick={() => {
                   window.location.href = '/'
                 }}
-                className="rounded-(--radius-lg) border border-(--border-subtle) px-6 py-2 text-sm font-medium text-(--text-soft) transition-[background-color,transform] duration-150 hover:bg-(--surface-subtle) active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                className="rounded-(--radius-lg) border border-(--border-subtle) px-6 py-2 text-sm font-medium text-(--text-soft) transition-colors duration-150 hover:bg-(--surface-subtle) focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 Go home
               </button>

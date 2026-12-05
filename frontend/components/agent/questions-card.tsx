@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type KeyboardEvent } from 'react'
-import { Check } from 'lucide-react'
+import { Check } from '@/components/ui/solar-icons'
 import { Button, Input, Tabs, TabsContent, TabsList, TabsTrigger, Text } from '@/components/ui'
 import type { QuestionAnswer, QuestionChoices } from '@/lib/agent/questions'
 import { cn } from '@/lib/utils'

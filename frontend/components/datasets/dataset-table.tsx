@@ -9,7 +9,7 @@ import {
   LayoutGrid,
   Rows3,
   Trash2,
-} from 'lucide-react'
+} from '@/components/ui/solar-icons'
 import {
   Badge,
   Button,

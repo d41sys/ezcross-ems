@@ -1,19 +1,24 @@
 'use client'
 
-import { Building2, CircuitBoard } from 'lucide-react'
-import { Text, SlidingHighlight } from '@/components/ui'
+import {
+  BuildingEnvIcon,
+  SlidingHighlight,
+  Text,
+  TransformerWorkbenchIcon,
+  type WorkbenchIcon,
+} from '@/components/ui'
 
 type DragNodeType = 'building' | 'transformer'
 
 interface PaletteItem {
   type: DragNodeType
   label: string
-  icon: typeof Building2
+  icon: WorkbenchIcon
 }
 
 const ITEMS: PaletteItem[] = [
-  { type: 'building', label: 'Building', icon: Building2 },
-  { type: 'transformer', label: 'Transformer', icon: CircuitBoard },
+  { type: 'building', label: 'Building', icon: BuildingEnvIcon },
+  { type: 'transformer', label: 'Transformer', icon: TransformerWorkbenchIcon },
 ]
 
 function DragItem({ item }: { item: PaletteItem }) {
@@ -29,13 +34,13 @@ function DragItem({ item }: { item: PaletteItem }) {
       draggable
       onDragStart={handleDragStart}
       data-palette-item=""
-      className="group flex cursor-grab items-center gap-3 rounded-md px-1.5 py-1.5 active:cursor-grabbing"
+      className="group flex cursor-grab items-center gap-2.5 rounded-[7px] px-2 py-1.5 active:cursor-grabbing"
       title={`Drag to add ${item.label}`}
     >
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-(--surface-subtle) transition-colors group-hover:bg-(--border-subtle)">
-        <Icon size={16} className="text-(--text-soft)" />
+      <div className="flex size-8 shrink-0 items-center justify-center rounded-[6px] border border-(--border-subtle) bg-(--surface-subtle) transition-colors group-hover:border-(--border-default)">
+        <Icon className="size-4 text-(--text-soft) group-hover:text-(--accent-text)" aria-hidden="true" />
       </div>
-      <Text as="span" size="sm" tone="soft" className="font-medium group-hover:text-(--text-default)">
+      <Text as="span" size="xs" tone="soft" className="font-medium group-hover:text-(--text-default)">
         {item.label}
       </Text>
     </div>
@@ -45,8 +50,8 @@ function DragItem({ item }: { item: PaletteItem }) {
 /** The components a user drags onto the diagram; the editor's tools strip shows them in its panel. */
 export function PaletteItems() {
   return (
-    <div className="relative isolate flex min-h-0 flex-1 flex-col overflow-y-auto p-1.5 pt-0">
-      <SlidingHighlight items="[data-palette-item]" className="rounded-md bg-(--surface-subtle)" />
+    <div className="relative isolate flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+      <SlidingHighlight items="[data-palette-item]" className="rounded-[7px] bg-(--surface-subtle)" />
       {ITEMS.map((item) => (
         <DragItem key={item.type} item={item} />
       ))}

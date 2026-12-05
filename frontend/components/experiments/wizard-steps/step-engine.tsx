@@ -1,6 +1,6 @@
 'use client'
 
-import { Cpu } from 'lucide-react'
+import { Cpu } from '@/components/ui/solar-icons'
 import { Badge, Card, Text } from '@/components/ui'
 import type { Engine } from '@/lib/api/experiments'
 
