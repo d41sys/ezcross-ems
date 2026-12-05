@@ -7,8 +7,11 @@ import {
   TrendingUp,
   Plus,
   Play,
+  Calendar,
   Clock,
   Database,
+  Search,
+  Sparkles,
   CheckCircle2,
   AlertCircle,
   Trash2,
@@ -21,6 +24,7 @@ import {
   Button,
   DataPagination,
   EmptyState,
+  Input,
   Link,
   PageHeader,
   Table,
@@ -33,9 +37,6 @@ import {
   Text,
   ToggleGroup,
   ToggleGroupItem,
-  Toolbar,
-  ToolbarFilters,
-  ToolbarSearch,
 } from '@/components/ui'
 import { type ForecastTask, deleteForecastTask, runForecastTask } from '@/lib/api/forecast-tasks'
 import { FORECAST_TYPE_LABELS, modelLabel } from './forecast-options'
@@ -162,19 +163,13 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
             </NextLink>
           </Button>
         }
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Text mono size="sm" tone="soft">
-            {totalTasks} configuration{totalTasks === 1 ? '' : 's'} · {completedRunsCount} completed
-          </Text>
-          <Badge status="fresh" size="sm">
-            <span className="tabular-nums">{freshCount}</span> <span>Fresh forecasts</span>
-          </Badge>
-          <Badge variant="neutral" size="sm">
-            <span className="tabular-nums">{activeSchedules}</span> <span>Active schedules</span>
-          </Badge>
-        </div>
-      </PageHeader>
+        stats={[
+          { label: 'Total configurations', value: totalTasks, sublabel: 'Across all 4 types', icon: <TrendingUp />, tone: 'blue' },
+          { label: 'Fresh forecasts', value: freshCount, sublabel: 'Valid through horizon', icon: <CheckCircle2 />, tone: 'success' },
+          { label: 'Active schedules', value: activeSchedules, sublabel: 'Automated recurring runs', icon: <Calendar />, tone: 'warning' },
+          { label: 'Completed runs', value: completedRunsCount, sublabel: 'Available for optimisation', icon: <Sparkles />, tone: 'violet' },
+        ]}
+      />
 
       {feedback && (
         <Alert
@@ -187,18 +182,18 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
         />
       )}
 
-      <div className="flex flex-col gap-4">
-        <Toolbar aria-label="Forecast filters">
-          <ToolbarSearch
-            value={searchQuery}
-            onValueChange={(value) => {
-              setSearchQuery(value)
-              setTaskPage(1)
-            }}
-            placeholder="Search forecasts…"
-            aria-label="Search forecasts"
-          />
-          <ToolbarFilters>
+      <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none">
+        {/* Card header: title + count + concentric type tabs + search */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-(--border-subtle) px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5">
+              <Text as="h3" size="sm" weight="semibold" className="text-(--text-default)">
+                Configurations
+              </Text>
+              <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+                {filteredTasks.length}
+              </span>
+            </div>
             <ToggleGroup
               type="single"
               size="sm"
@@ -216,272 +211,301 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-          </ToolbarFilters>
-        </Toolbar>
+          </div>
+
+          <div className="relative w-full sm:w-56">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-(--text-muted)"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={searchQuery}
+              onChange={(event) => {
+                setSearchQuery(event.target.value)
+                setTaskPage(1)
+              }}
+              placeholder="Search forecasts…"
+              aria-label="Search forecasts"
+              className="h-7 rounded-[7px] pl-8 text-xs"
+            />
+          </div>
+        </div>
 
         {/* Tasks Table / Empty state */}
-        {filteredTasks.length === 0 ? (
-          <EmptyState
-            variant="dashed"
-            size="compact"
-            icon={<TrendingUp />}
-            title={tasks.length === 0 ? 'No forecast configurations yet' : 'No matching forecasts'}
-            description={
-              tasks.length === 0
-                ? 'Build your first forecast for demand, PV, market price, or heat. Once run, results can be directly imported into optimisation.'
-                : 'Try another type filter or search term.'
-            }
-            action={
-              tasks.length === 0 ? (
-                <Button asChild size="sm">
-                  <NextLink href="/forecasting/new">
-                    <Plus data-icon="inline-start" aria-hidden="true" />
-                    Create forecast
-                  </NextLink>
-                </Button>
-              ) : undefined
-            }
-            onReset={
-              tasks.length > 0
-                ? () => {
-                    setFilterType('all')
-                    setSearchQuery('')
-                    setTaskPage(1)
-                  }
-                : undefined
-            }
-          />
-        ) : (
-          <>
+        <div className="p-3.5">
+          {filteredTasks.length === 0 ? (
+            <EmptyState
+              variant="dashed"
+              size="compact"
+              icon={<TrendingUp />}
+              title={tasks.length === 0 ? 'No forecast configurations yet' : 'No matching forecasts'}
+              description={
+                tasks.length === 0
+                  ? 'Build your first forecast for demand, PV, market price, or heat. Once run, results can be directly imported into optimisation.'
+                  : 'Try another type filter or search term.'
+              }
+              action={
+                tasks.length === 0 ? (
+                  <Button asChild size="sm">
+                    <NextLink href="/forecasting/new">
+                      <Plus data-icon="inline-start" aria-hidden="true" />
+                      Create forecast
+                    </NextLink>
+                  </Button>
+                ) : undefined
+              }
+              onReset={
+                tasks.length > 0
+                  ? () => {
+                      setFilterType('all')
+                      setSearchQuery('')
+                      setTaskPage(1)
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <>
+              <Table framed className="[&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Forecast name</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Data &amp; resolution</TableHead>
+                    <TableHead>Model &amp; metric</TableHead>
+                    <TableHead>Freshness</TableHead>
+                    <TableHead>Latest execution</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pagedTasks.map((task) => {
+                    const isFresh =
+                      task.latest_experiment?.valid_through &&
+                      new Date(task.latest_experiment.valid_through).getTime() > now
+
+                    const resolution = task.eda_profile?.resolution || '1h'
+                    const duration = task.eda_profile?.duration || (task.start_date && task.end_date ? 'Custom range' : 'No data')
+
+                    return (
+                      <TableRow key={task.id}>
+                        <TableCell>
+                          <Link
+                            href={`/forecasting/${task.id}`}
+                            className="text-xs font-semibold text-(--text-default)"
+                          >
+                            {task.name}
+                          </Link>
+                          {task.target_column && (
+                            <Text as="div" size="xs" tone="muted" className="text-[11px]">
+                              Target:{' '}
+                              <Text as="span" mono className="text-[11px]">
+                                {task.target_column}
+                              </Text>
+                            </Text>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={task.forecast_type} size="xs">
+                            {FORECAST_TYPE_LABELS[task.forecast_type]}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-1.5 text-xs">
+                            <Database className="size-3.5 text-(--text-muted)" aria-hidden="true" />
+                            <Text as="span" size="xs">{task.dataset_id ? `Dataset #${task.dataset_id}` : 'IoE API'}</Text>
+                          </div>
+                          <Text as="div" size="xs" tone="muted" className="text-[11px]">
+                            {resolution} · {duration}
+                          </Text>
+                        </TableCell>
+                        <TableCell>
+                          <Text as="div" size="xs" weight="medium">
+                            {modelLabel(task.model_id)}
+                          </Text>
+                          <Text as="div" size="xs" tone="muted" className="text-[11px]">
+                            Primary: {task.primary_metric?.toUpperCase() || 'RMSE'}
+                          </Text>
+                        </TableCell>
+                        <TableCell>
+                          {/* Live forecasts are Fresh until their last hour passes; backtests on a past test range have
+                              no validity window, so a completed one reads "Backtested", not stale. */}
+                          {!task.latest_experiment_id ? (
+                            <Badge status="queued" size="xs" dot={false} icon={AlertCircle}>
+                              Not run
+                            </Badge>
+                          ) : task.latest_experiment?.status === 'queued' || task.latest_experiment?.status === 'running' ? (
+                            <Badge status="running" size="xs" dot={false} icon={Clock} />
+                          ) : task.latest_experiment?.status === 'failed' ? (
+                            <Badge status="failed" size="xs" dot={false} icon={AlertCircle} />
+                          ) : isFresh ? (
+                            <Badge status="fresh" size="xs" dot={false} icon={CheckCircle2} />
+                          ) : task.latest_experiment?.valid_through ? (
+                            <Badge status="stale" size="xs" dot={false} icon={Clock}>
+                              Expired
+                            </Badge>
+                          ) : (
+                            <Badge status="completed" size="xs" dot={false} icon={CheckCircle2}>
+                              Backtested
+                            </Badge>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          {task.latest_experiment_id ? (
+                            <Text as="span" size="xs" mono className="tabular-nums">
+                              Run #{task.latest_experiment_id}
+                            </Text>
+                          ) : (
+                            <Text as="span" size="xs" tone="muted">
+                              Pending first run
+                            </Text>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex items-center justify-end gap-0.5">
+                            {task.latest_experiment_id ? (
+                              <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="View results">
+                                <NextLink
+                                  href={`/forecasting/${task.id}/result/${task.latest_experiment_id}`}
+                                  aria-label="View results"
+                                >
+                                  <Eye className="size-3.5" aria-hidden="true" />
+                                </NextLink>
+                              </Button>
+                            ) : (
+                              <Button variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" disabled title="No results yet" aria-label="View results">
+                                <Eye className="size-3.5" aria-hidden="true" />
+                              </Button>
+                            )}
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="size-7 rounded-[6px]"
+                              loading={runningTaskId === task.id}
+                              disabled={!task.dataset_id}
+                              onClick={() => handleRunNow(task)}
+                              title="Run forecast now"
+                              aria-label="Run now"
+                            >
+                              {runningTaskId !== task.id && <Play className="size-3.5 text-(--success-solid)" aria-hidden="true" />}
+                            </Button>
+                            <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="Edit configuration">
+                              <NextLink href={`/forecasting/${task.id}`} aria-label="Edit">
+                                <Edit2 className="size-3.5" aria-hidden="true" />
+                              </NextLink>
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="size-7 rounded-[6px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
+                              onClick={() => setDeletingTask(task)}
+                              title="Delete task"
+                              aria-label="Delete"
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+              {filteredTasks.length > PAGE_SIZE && (
+                <DataPagination
+                  className="mt-3 pt-1"
+                  page={currentTaskPage}
+                  pageCount={taskPageCount}
+                  onPageChange={setTaskPage}
+                  total={filteredTasks.length}
+                  pageSize={PAGE_SIZE}
+                  itemLabel="tasks"
+                />
+              )}
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Recurrence Schedules Section */}
+      {activeSchedules > 0 && (
+        <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none">
+          <div className="flex items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-3">
+            <div>
+              <Text as="h3" size="sm" weight="semibold" className="text-(--text-default)">
+                Active forecast schedules
+              </Text>
+              <Text size="xs" tone="muted">
+                Recurring forecasts refresh your predictions automatically before optimisation runs.
+              </Text>
+            </div>
+            <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+              {activeSchedules}
+            </span>
+          </div>
+
+          <div className="p-3.5">
             <Table framed className="[&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2">
               <TableHeader>
                 <TableRow>
-                  <TableHead>Forecast name</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Data &amp; resolution</TableHead>
-                  <TableHead>Model &amp; metric</TableHead>
-                  <TableHead>Freshness</TableHead>
-                  <TableHead>Latest execution</TableHead>
+                  <TableHead>Task name</TableHead>
+                  <TableHead>Recurrence cadence</TableHead>
+                  <TableHead>First / next run</TableHead>
+                  <TableHead>Timezone</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {pagedTasks.map((task) => {
-                  const isFresh =
-                    task.latest_experiment?.valid_through &&
-                    new Date(task.latest_experiment.valid_through).getTime() > now
-
-                  const resolution = task.eda_profile?.resolution || '1h'
-                  const duration = task.eda_profile?.duration || (task.start_date && task.end_date ? 'Custom range' : 'No data')
+                {pagedSchedules.map((task) => {
+                  const sched = task.schedule_policy
+                  const days = sched.repeatEveryDays
+                  const cadence = !days
+                    ? 'One-time'
+                    : days === 1
+                      ? 'Every day'
+                      : `Every ${days} days`
 
                   return (
                     <TableRow key={task.id}>
                       <TableCell>
-                        <Link
-                          href={`/forecasting/${task.id}`}
-                          className="text-xs font-semibold text-(--text-default)"
-                        >
+                        <Link href={`/forecasting/${task.id}`} className="text-xs font-medium text-(--text-default)">
                           {task.name}
                         </Link>
-                        {task.target_column && (
-                          <Text as="div" size="xs" tone="muted" className="text-[11px]">
-                            Target:{' '}
-                            <Text as="span" mono className="text-[11px]">
-                              {task.target_column}
-                            </Text>
-                          </Text>
-                        )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={task.forecast_type} size="xs">
-                          {FORECAST_TYPE_LABELS[task.forecast_type]}
-                        </Badge>
+                        <Badge variant="outline" size="xs">{cadence}</Badge>
+                      </TableCell>
+                      <TableCell numeric className="text-left">
+                        {sched.firstRunAt ? formatInZone(sched.firstRunAt, sched.timezone) : 'Immediate'}
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-1.5 text-xs">
-                          <Database className="size-3.5 text-(--text-muted)" aria-hidden="true" />
-                          <Text as="span" size="xs">{task.dataset_id ? `Dataset #${task.dataset_id}` : 'IoE API'}</Text>
-                        </div>
-                        <Text as="div" size="xs" tone="muted" className="text-[11px]">
-                          {resolution} · {duration}
-                        </Text>
-                      </TableCell>
-                      <TableCell>
-                        <Text as="div" size="xs" weight="medium">
-                          {modelLabel(task.model_id)}
-                        </Text>
-                        <Text as="div" size="xs" tone="muted" className="text-[11px]">
-                          Primary: {task.primary_metric?.toUpperCase() || 'RMSE'}
-                        </Text>
-                      </TableCell>
-                      <TableCell>
-                        {/* Live forecasts are Fresh until their last hour passes; backtests on a past test range have
-                            no validity window, so a completed one reads "Backtested", not stale. */}
-                        {!task.latest_experiment_id ? (
-                          <Badge status="queued" size="xs" dot={false} icon={AlertCircle}>
-                            Not run
-                          </Badge>
-                        ) : task.latest_experiment?.status === 'queued' || task.latest_experiment?.status === 'running' ? (
-                          <Badge status="running" size="xs" dot={false} icon={Clock} />
-                        ) : task.latest_experiment?.status === 'failed' ? (
-                          <Badge status="failed" size="xs" dot={false} icon={AlertCircle} />
-                        ) : isFresh ? (
-                          <Badge status="fresh" size="xs" dot={false} icon={CheckCircle2} />
-                        ) : task.latest_experiment?.valid_through ? (
-                          <Badge status="stale" size="xs" dot={false} icon={Clock}>
-                            Expired
-                          </Badge>
-                        ) : (
-                          <Badge status="completed" size="xs" dot={false} icon={CheckCircle2}>
-                            Backtested
-                          </Badge>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {task.latest_experiment_id ? (
-                          <Text as="span" size="xs" mono className="tabular-nums">
-                            Run #{task.latest_experiment_id}
-                          </Text>
-                        ) : (
-                          <Text as="span" size="xs" tone="muted">
-                            Pending first run
-                          </Text>
-                        )}
+                        {sched.timezone || 'UTC'}
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-0.5">
-                          {task.latest_experiment_id ? (
-                            <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="View results">
-                              <NextLink
-                                href={`/forecasting/${task.id}/result/${task.latest_experiment_id}`}
-                                aria-label="View results"
-                              >
-                                <Eye className="size-3.5" aria-hidden="true" />
-                              </NextLink>
-                            </Button>
-                          ) : (
-                            <Button variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" disabled title="No results yet" aria-label="View results">
-                              <Eye className="size-3.5" aria-hidden="true" />
-                            </Button>
-                          )}
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="size-7 rounded-[6px]"
-                            loading={runningTaskId === task.id}
-                            disabled={!task.dataset_id}
-                            onClick={() => handleRunNow(task)}
-                            title="Run forecast now"
-                            aria-label="Run now"
-                          >
-                            {runningTaskId !== task.id && <Play className="size-3.5 text-(--success-solid)" aria-hidden="true" />}
-                          </Button>
-                          <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="Edit configuration">
-                            <NextLink href={`/forecasting/${task.id}`} aria-label="Edit">
-                              <Edit2 className="size-3.5" aria-hidden="true" />
-                            </NextLink>
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="size-7 rounded-[6px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
-                            onClick={() => setDeletingTask(task)}
-                            title="Delete task"
-                            aria-label="Delete"
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </Button>
-                        </div>
+                        <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="Edit schedule">
+                          <NextLink href={`/forecasting/${task.id}`} aria-label={`Edit schedule for ${task.name}`}>
+                            <Edit2 className="size-3.5" aria-hidden="true" />
+                          </NextLink>
+                        </Button>
                       </TableCell>
                     </TableRow>
                   )
                 })}
               </TableBody>
             </Table>
-            {filteredTasks.length > PAGE_SIZE && (
+            {scheduledTasks.length > PAGE_SIZE && (
               <DataPagination
-                page={currentTaskPage}
-                pageCount={taskPageCount}
-                onPageChange={setTaskPage}
-                total={filteredTasks.length}
+                className="mt-3 pt-1"
+                page={currentSchedulePage}
+                pageCount={schedulePageCount}
+                onPageChange={setSchedulePage}
+                total={scheduledTasks.length}
                 pageSize={PAGE_SIZE}
-                itemLabel="tasks"
+                itemLabel="schedules"
               />
             )}
-          </>
-        )}
-      </div>
-
-      {/* Recurrence Schedules Section */}
-      {activeSchedules > 0 && (
-        <section className="flex flex-col gap-3 pt-2">
-          <div>
-            <Text as="h3" size="sm" weight="semibold" className="text-(--text-default)">
-              Active forecast schedules
-            </Text>
-            <Text size="xs" tone="muted">
-              Recurring forecasts refresh your predictions automatically before optimisation runs.
-            </Text>
           </div>
-
-          <Table framed className="[&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Task name</TableHead>
-                <TableHead>Recurrence cadence</TableHead>
-                <TableHead>First / next run</TableHead>
-                <TableHead>Timezone</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {pagedSchedules.map((task) => {
-                const sched = task.schedule_policy
-                const days = sched.repeatEveryDays
-                const cadence = !days
-                  ? 'One-time'
-                  : days === 1
-                    ? 'Every day'
-                    : `Every ${days} days`
-
-                return (
-                  <TableRow key={task.id}>
-                    <TableCell>
-                      <Link href={`/forecasting/${task.id}`} className="text-xs font-medium text-(--text-default)">
-                        {task.name}
-                      </Link>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="outline" size="xs">{cadence}</Badge>
-                    </TableCell>
-                    <TableCell numeric className="text-left">
-                      {sched.firstRunAt ? formatInZone(sched.firstRunAt, sched.timezone) : 'Immediate'}
-                    </TableCell>
-                    <TableCell>
-                      {sched.timezone || 'UTC'}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="Edit schedule">
-                        <NextLink href={`/forecasting/${task.id}`} aria-label={`Edit schedule for ${task.name}`}>
-                          <Edit2 className="size-3.5" aria-hidden="true" />
-                        </NextLink>
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-          {scheduledTasks.length > PAGE_SIZE && (
-            <DataPagination
-              page={currentSchedulePage}
-              pageCount={schedulePageCount}
-              onPageChange={setSchedulePage}
-              total={scheduledTasks.length}
-              pageSize={PAGE_SIZE}
-              itemLabel="schedules"
-            />
-          )}
         </section>
       )}
 

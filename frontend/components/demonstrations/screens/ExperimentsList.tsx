@@ -11,7 +11,7 @@
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Edit2, Eye, MapPin, Plus, RefreshCw, Trash2, X, Zap } from '@/components/ui/solar-icons'
+import { AlertCircle, CheckCircle2, Edit2, Eye, Loader, MapPin, Plus, RefreshCw, Search, Trash2, X, Zap } from '@/components/ui/solar-icons'
 
 import {
   Alert,
@@ -21,6 +21,7 @@ import {
   ConfirmDialog,
   DataPagination,
   EmptyState,
+  Input,
   Link,
   PageHeader,
   Separator,
@@ -34,10 +35,6 @@ import {
   Text,
   ToggleGroup,
   ToggleGroupItem,
-  Toolbar,
-  ToolbarActions,
-  ToolbarFilters,
-  ToolbarSearch,
   toast,
 } from '@/components/ui'
 import { DashboardPageShell } from '@/components/layout'
@@ -136,33 +133,27 @@ export function ExperimentsList({ token }: { token: string }) {
         title="Optimization"
         description="Optimisation runs on your workspace environments. Select two or more completed runs to compare."
         actions={newRunAction}
-      >
-        {!loading && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Text mono size="sm" tone="soft">
-              {runs.length} {runs.length === 1 ? 'run' : 'runs'}
-            </Text>
-            {completed.length > 0 && <Badge status="completed" size="sm">{`${completed.length} completed`}</Badge>}
-            {inProgressCount > 0 && <Badge status="running" size="sm">{`${inProgressCount} in progress`}</Badge>}
-            {failedCount > 0 && <Badge status="failed" size="sm">{`${failedCount} failed`}</Badge>}
-          </div>
-        )}
-      </PageHeader>
+        stats={[
+          { label: 'Total runs', value: loading ? '–' : runs.length, sublabel: 'In this workspace', icon: <Zap />, tone: 'blue' },
+          { label: 'Completed', value: loading ? '–' : completed.length, sublabel: 'Available to compare', icon: <CheckCircle2 />, tone: 'success' },
+          { label: 'In progress', value: loading ? '–' : inProgressCount, sublabel: 'Queued or running', icon: <Loader />, tone: 'warning' },
+          { label: 'Failed', value: loading ? '–' : failedCount, sublabel: 'Edit and rerun to retry', icon: <AlertCircle />, tone: 'danger' },
+        ]}
+      />
 
       {error && <Alert size="compact" variant="danger" description={error} />}
 
-      <div className="flex flex-col gap-4">
-        <Toolbar aria-label="Optimization filters">
-          <ToolbarSearch
-            value={searchQuery}
-            onValueChange={(value) => {
-              setSearchQuery(value)
-              setPage(1)
-            }}
-            placeholder="Search runs…"
-            aria-label="Search optimization runs"
-          />
-          <ToolbarFilters>
+      <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-(--border-subtle) px-4 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-1.5">
+              <Text as="h3" size="sm" weight="semibold" className="text-(--text-default)">
+                Runs
+              </Text>
+              <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+                {filteredRuns.length}
+              </span>
+            </div>
             <ToggleGroup
               type="single"
               size="sm"
@@ -179,8 +170,26 @@ export function ExperimentsList({ token }: { token: string }) {
               <ToggleGroupItem value="running">In progress</ToggleGroupItem>
               <ToggleGroupItem value="failed">Failed</ToggleGroupItem>
             </ToggleGroup>
-          </ToolbarFilters>
-          <ToolbarActions>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <div className="relative w-48 sm:w-56">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-(--text-muted)"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                value={searchQuery}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value)
+                  setPage(1)
+                }}
+                placeholder="Search runs…"
+                aria-label="Search optimization runs"
+                className="h-7 rounded-[7px] pl-8 text-xs"
+              />
+            </div>
             <Button
               variant="outline"
               size="icon-sm"
@@ -191,126 +200,129 @@ export function ExperimentsList({ token }: { token: string }) {
             >
               <RefreshCw className="size-3.5" aria-hidden="true" />
             </Button>
-          </ToolbarActions>
-        </Toolbar>
-
-        {loading ? (
-          <div aria-busy="true" aria-label="Loading optimization runs">
-            <SkeletonTable rows={RUNS_PAGE_SIZE} columns={6} />
           </div>
-        ) : filteredRuns.length === 0 ? (
-          <EmptyState
-            variant="dashed"
-            size="compact"
-            icon={<Zap />}
-            title={runs.length === 0 ? 'No optimization runs yet' : 'No matching runs'}
-            description={
-              runs.length === 0
-                ? 'Configure a run on one of your environments and it will show up here.'
-                : 'Try another status filter or search term.'
-            }
-            action={runs.length === 0 ? newRunAction : undefined}
-            onReset={
-              runs.length > 0
-                ? () => {
-                    setStatusFilter('all')
-                    setSearchQuery('')
-                    setPage(1)
-                  }
-                : undefined
-            }
-          />
-        ) : (
-          <>
-            <Table framed className="[&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10">
-                    <Checkbox
-                      checked={allPageSelected ? true : somePageSelected ? 'indeterminate' : false}
-                      disabled={pageCompleted.length === 0}
-                      onCheckedChange={handleToggleSelectAll}
-                      aria-label="Toggle select all completed runs"
+        </div>
+
+        <div className="p-3.5">
+          {loading ? (
+            <div aria-busy="true" aria-label="Loading optimization runs">
+              <SkeletonTable rows={RUNS_PAGE_SIZE} columns={6} />
+            </div>
+          ) : filteredRuns.length === 0 ? (
+            <EmptyState
+              variant="dashed"
+              size="compact"
+              icon={<Zap />}
+              title={runs.length === 0 ? 'No optimization runs yet' : 'No matching runs'}
+              description={
+                runs.length === 0
+                  ? 'Configure a run on one of your environments and it will show up here.'
+                  : 'Try another status filter or search term.'
+              }
+              action={runs.length === 0 ? newRunAction : undefined}
+              onReset={
+                runs.length > 0
+                  ? () => {
+                      setStatusFilter('all')
+                      setSearchQuery('')
+                      setPage(1)
+                    }
+                  : undefined
+              }
+            />
+          ) : (
+            <>
+              <Table framed className="[&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-10">
+                      <Checkbox
+                        checked={allPageSelected ? true : somePageSelected ? 'indeterminate' : false}
+                        disabled={pageCompleted.length === 0}
+                        onCheckedChange={handleToggleSelectAll}
+                        aria-label="Toggle select all completed runs"
+                      />
+                    </TableHead>
+                    <TableHead>Run</TableHead>
+                    <TableHead>Environment &amp; engine</TableHead>
+                    <TableHead>Headline KPI</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pageRuns.map((run) => (
+                    <ListRow
+                      key={run.id}
+                      run={run}
+                      checked={compareSel.includes(run.id)}
+                      onToggle={() => toggleCompare(run.id)}
+                      onEdit={() => router.push(`/optimization/new?clone=${run.id}`)}
+                      onView={() => router.push(`/optimization/run/${run.id}`)}
+                      onDelete={() => setRunToDelete(run)}
                     />
-                  </TableHead>
-                  <TableHead>Run</TableHead>
-                  <TableHead>Environment &amp; engine</TableHead>
-                  <TableHead>Headline KPI</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {pageRuns.map((run) => (
-                  <ListRow
-                    key={run.id}
-                    run={run}
-                    checked={compareSel.includes(run.id)}
-                    onToggle={() => toggleCompare(run.id)}
-                    onEdit={() => router.push(`/optimization/new?clone=${run.id}`)}
-                    onView={() => router.push(`/optimization/run/${run.id}`)}
-                    onDelete={() => setRunToDelete(run)}
-                  />
-                ))}
-              </TableBody>
-            </Table>
+                  ))}
+                </TableBody>
+              </Table>
 
-            {filteredRuns.length > RUNS_PAGE_SIZE && (
-              <DataPagination
-                page={currentPage}
-                pageCount={pageCount}
-                onPageChange={setPage}
-                total={filteredRuns.length}
-                pageSize={RUNS_PAGE_SIZE}
-                itemLabel="runs"
-              />
-            )}
-          </>
-        )}
-
-        {/* Selection banner — stays strictly BELOW the table */}
-        <AnimatePresence initial={false}>
-          {compareSel.length > 0 && (
-            <motion.div
-              key="compare-selection-bar"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 6 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-[9px] border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-3.5 py-2.5"
-            >
-              <div className="flex items-center gap-2.5">
-                <Text as="span" size="xs" weight="semibold" className="whitespace-nowrap text-(--accent-text)">
-                  <Text as="span" mono>{compareSel.length}</Text> {compareSel.length === 1 ? 'run' : 'runs'} selected
-                </Text>
-                <Separator orientation="vertical" className="h-4" />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1 rounded-[6px] px-2 text-xs"
-                  onClick={() => setCompareSel([])}
-                >
-                  <X className="size-3.5" aria-hidden="true" />
-                  Deselect all
-                </Button>
-              </div>
-
-              {compareSel.length >= 2 ? (
-                <Button asChild size="sm" className="h-7 rounded-[7px] px-3 text-xs">
-                  <Link href="/optimization/compare" animation="none">
-                    Compare selected ({compareSel.length}) →
-                  </Link>
-                </Button>
-              ) : (
-                <Text as="span" size="xs" tone="soft">
-                  Select at least 2 completed runs to compare
-                </Text>
+              {filteredRuns.length > RUNS_PAGE_SIZE && (
+                <DataPagination
+                  className="mt-3 pt-1"
+                  page={currentPage}
+                  pageCount={pageCount}
+                  onPageChange={setPage}
+                  total={filteredRuns.length}
+                  pageSize={RUNS_PAGE_SIZE}
+                  itemLabel="runs"
+                />
               )}
-            </motion.div>
+            </>
           )}
-        </AnimatePresence>
-      </div>
+
+          {/* Selection banner — stays strictly BELOW the table */}
+          <AnimatePresence initial={false}>
+            {compareSel.length > 0 && (
+              <motion.div
+                key="compare-selection-bar"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 6 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[9px] border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-3.5 py-2.5"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Text as="span" size="xs" weight="semibold" className="whitespace-nowrap text-(--accent-text)">
+                    <Text as="span" mono>{compareSel.length}</Text> {compareSel.length === 1 ? 'run' : 'runs'} selected
+                  </Text>
+                  <Separator orientation="vertical" className="h-4" />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 rounded-[6px] px-2 text-xs"
+                    onClick={() => setCompareSel([])}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                    Deselect all
+                  </Button>
+                </div>
+
+                {compareSel.length >= 2 ? (
+                  <Button asChild size="sm" className="h-7 rounded-[7px] px-3 text-xs">
+                    <Link href="/optimization/compare" animation="none">
+                      Compare selected ({compareSel.length}) →
+                    </Link>
+                  </Button>
+                ) : (
+                  <Text as="span" size="xs" tone="soft">
+                    Select at least 2 completed runs to compare
+                  </Text>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </section>
 
       <ConfirmDialog
         open={runToDelete !== null}
