@@ -43,7 +43,7 @@ const ALL_TARGETS = 'all'
 
 /** Columns of the experiment table: select, experiment, target, three KPIs, status, algorithm, run, compare/details. */
 const ROW_GRID =
-  'grid-cols-[24px_minmax(150px,1.25fr)_minmax(118px,0.85fr)_92px_88px_68px_90px_86px_118px_54px]'
+  'grid-cols-[20px_minmax(116px,1.35fr)_minmax(92px,0.85fr)_72px_68px_58px_82px_74px_92px_54px]'
 
 /** What an experiment targets: one building, or a community (LEC) of buildings. */
 export interface SimulationScope {
@@ -691,19 +691,19 @@ export function BuildingSimulationPanel({
             </div>
           ) : (
             <div className="overflow-x-auto rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <div className="flex min-w-[920px] flex-col">
+              <div className="flex min-w-[780px] flex-col">
                 <div
                   className={cn(
-                    'grid items-center gap-2 border-b border-(--border-subtle) bg-(--surface-subtle)/60 px-3 py-2 text-[11px] font-medium text-(--text-muted)',
+                    'grid items-center gap-1.5 border-b border-(--border-subtle) bg-(--surface-subtle)/60 px-3 py-2 text-[11px] font-medium text-(--text-muted)',
                     ROW_GRID,
                   )}
                 >
                   <span><span className="sr-only">Select</span></span>
                   <span>Experiment</span>
                   <span>Target</span>
-                  <span className="whitespace-nowrap text-right">Self consumption</span>
-                  <span className="whitespace-nowrap text-right">Self sufficiency</span>
-                  <span className="whitespace-nowrap text-right">Energy cost</span>
+                  <span className="leading-tight text-right">Self consumption</span>
+                  <span className="leading-tight text-right">Self sufficiency</span>
+                  <span className="leading-tight text-right">Energy cost</span>
                   <span>Status</span>
                   <span>Algorithm</span>
                   <span>Run</span>
@@ -743,7 +743,7 @@ export function BuildingSimulationPanel({
                               }
                             } : undefined}
                             className={cn(
-                              'grid w-full items-center gap-2 rounded-[7px] px-2 py-2 text-left transition-[background-color] duration-150',
+                              'grid w-full items-center gap-1.5 rounded-[7px] px-2 py-2 text-left transition-[background-color] duration-150',
                               ROW_GRID,
                               'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--focus-ring)',
                               isRowRunning

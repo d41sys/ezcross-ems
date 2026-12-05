@@ -540,8 +540,8 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       {isEmpty ? (
         <div
           className={cn(
-            'flex flex-1 flex-col justify-end gap-4 overflow-y-auto px-4 pb-2',
-            fullView && 'mx-auto w-full max-w-3xl justify-center',
+            'flex flex-1 flex-col justify-center gap-4 overflow-y-auto px-4 py-6',
+            fullView && 'mx-auto w-full max-w-3xl',
           )}
           role="log"
           aria-label="Agent conversation"

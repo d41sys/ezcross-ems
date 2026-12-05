@@ -100,6 +100,21 @@ interface ComparisonClientProps {
   environmentId: number
 }
 
+/** Converts raw backend Pydantic validation traces into a concise, readable summary. */
+function formatComparisonError(raw: string): string {
+  const cleaned = raw.replace(/\s*For further information visit https?:\/\/\S+/gi, '').trim()
+  const pydanticMatch = cleaned.match(
+    /validation error for (\S+)\s+([a-z0-9_.-]+)\s+([^\[]+?)(?:\s*\[[^\]]*input_value=([^,\]]+)[^\]]*\])?$/i,
+  )
+  if (pydanticMatch) {
+    const [, , field, reason, value] = pydanticMatch
+    const label = field.replaceAll('_', ' ')
+    const num = value !== undefined && Number.isFinite(Number(value)) ? Number(value).toFixed(2) : value?.trim()
+    return `Result validation failed for ${label}${num ? ` (${num})` : ''}: ${reason.trim()}.`
+  }
+  return cleaned
+}
+
 export function ComparisonClient({ environmentId }: ComparisonClientProps) {
   const { data: session, status } = useSession()
   const token = session?.user?.accessToken ?? ''
@@ -330,7 +345,12 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
                   <Badge status={comparison.status} size="sm" />
                 </div>
                 {comparison.error_message && (
-                  <Text size="sm" tone="danger">{comparison.error_message}</Text>
+                  <Alert
+                    variant="danger"
+                    size="compact"
+                    className="mt-1"
+                    description={formatComparisonError(comparison.error_message)}
+                  />
                 )}
               </div>
             )}

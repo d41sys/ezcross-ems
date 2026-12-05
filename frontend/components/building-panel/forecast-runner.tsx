@@ -391,15 +391,17 @@ export function ForecastRunner({ forecastType, token, taskName, binding, dataset
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={AUTO}>Auto · best of the available algorithms</SelectItem>
-          {(catalog?.models ?? []).map((m) => {
-            const lacks = columns ? m.required_covariates.filter((c) => !columns.includes(c)) : []
-            return (
-              <SelectItem key={m.id} value={m.id} disabled={!m.available || lacks.length > 0}>
-                {m.name}
-                {!m.available ? ` · ${m.unavailable_reason ?? 'unavailable'}` : lacks.length > 0 ? ` · needs ${lacks.join(', ')}` : ''}
-              </SelectItem>
-            )
-          })}
+          {(catalog?.models ?? [])
+            .filter((m) => m.id !== AUTO)
+            .map((m) => {
+              const lacks = columns ? m.required_covariates.filter((c) => !columns.includes(c)) : []
+              return (
+                <SelectItem key={m.id} value={m.id} disabled={!m.available || lacks.length > 0}>
+                  {m.name}
+                  {!m.available ? ` · ${m.unavailable_reason ?? 'unavailable'}` : lacks.length > 0 ? ` · needs ${lacks.join(', ')}` : ''}
+                </SelectItem>
+              )
+            })}
         </SelectContent>
       </Select>
       {catalogError ? <Alert variant="danger" description={catalogError} /> : null}

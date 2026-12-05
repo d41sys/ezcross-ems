@@ -19,7 +19,7 @@ export interface KpiStripItem {
 export function KpiStrip({ items, className }: { items: KpiStripItem[]; className?: string }) {
   return (
     <div className={cn('overflow-hidden', className)}>
-      <div className="-mb-px -mr-px grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
+      <div className="-mb-px -mr-px grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9.25rem,1fr))]">
         {items.map(({ icon: Icon, ...item }) => (
           <div key={item.label} className="border-r border-b border-(--border-subtle) p-4">
             <CardStat

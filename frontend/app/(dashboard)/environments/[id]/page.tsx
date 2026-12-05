@@ -608,6 +608,13 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   onPlaceBuilding={grid.handlePlaceBuilding}
                   searchOpen={mapSearchOpen}
                   onSearchClose={() => setMapSearchOpen(false)}
+                  rightInsetPx={
+                    inspectedBuilding && !showSimulationPanel
+                      ? 410
+                      : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
+                        ? 330
+                        : 0
+                  }
                   onCreateBuilding={async (location) => {
                     if (buildingEditorDirty) throw new Error('Save or discard the current building edits before adding another building.')
                     await grid.handleCreateBuildingOnMap(location)

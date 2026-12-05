@@ -77,7 +77,7 @@ export function ParamRow({ label, hint, unit, value, min, max, step, onChange }:
           {label}
         </FieldLabel>
         {hint ? (
-          <Text id={hintId} size="xs" tone="muted" truncate>
+          <Text id={hintId} size="xs" tone="muted" className="leading-snug text-pretty">
             {hint}
           </Text>
         ) : null}

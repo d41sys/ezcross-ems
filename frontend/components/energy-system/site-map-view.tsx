@@ -1,7 +1,7 @@
 'use client'
 
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent } from 'react'
 import maplibregl, { type Map as BaseMap, type MapMouseEvent } from 'maplibre-gl'
 import { PolygonLayer } from '@deck.gl/layers'
 import { MapLibreOverlay } from '@deck.gl/maplibre'
@@ -39,6 +39,8 @@ export interface SiteMapViewProps {
   /** The existing editor toolbar owns the compact search toggle. */
   searchOpen?: boolean
   onSearchClose?: () => void
+  /** Pixel width occupied by an open right-hand inspector panel so bottom overlays and zoom controls stay clear. */
+  rightInsetPx?: number
   className?: string
 }
 
@@ -135,7 +137,7 @@ function readPalette(host: HTMLElement) {
 }
 
 /** The site where it stands: a tilted street map with the site's buildings raised and coloured by community. */
-export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, onNodeSelect, onPlaceBuilding, onNodeContextMenu, onCreateBuilding, searchOpen = false, onSearchClose, className }: SiteMapViewProps) {
+export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, onNodeSelect, onPlaceBuilding, onNodeContextMenu, onCreateBuilding, searchOpen = false, onSearchClose, rightInsetPx = 0, className }: SiteMapViewProps) {
   const host = useRef<HTMLDivElement>(null)
   const fitted = useRef('')
   const dark = useSyncExternalStore(watchTheme, isDark, () => false)
@@ -266,7 +268,11 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
       )
     })
     map.on('move', () => setCameraMoves((n) => n + 1))
-    map.once('load', () => setView({ map, overlay }))
+    map.once('load', () => {
+      // Collapse MapLibre's compact attribution pill on load so it stays out of the way of bottom overlays until clicked.
+      container.querySelector('.maplibregl-ctrl-attrib.maplibregl-compact-show')?.classList.remove('maplibregl-compact-show')
+      setView({ map, overlay })
+    })
     return () => {
       setView(null)
       map.remove()
@@ -549,9 +555,10 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
   const summary = `Map of the site: ${plural(placed.length, 'building', 'buildings')} on the map, ${plural(lecs.length, 'energy community', 'energy communities')}`
 
   // MapLibre's stylesheet is unlayered, so only `!` utilities win over it: the credit moves left of the zoom stack and takes the theme's colours
-  const credit = '[&_.maplibregl-ctrl-bottom-right]:right-12! [&_.maplibregl-ctrl-attrib]:bg-[var(--surface-bg)]! [&_.maplibregl-ctrl-attrib]:text-[var(--text-muted)]! [&_.maplibregl-ctrl-attrib_a]:text-[var(--text-muted)]!'
+  const credit = '[&_.maplibregl-ctrl-bottom-right]:right-[calc(var(--map-right-inset,0px)+3rem)]! [&_.maplibregl-ctrl-attrib]:bg-[var(--surface-bg)]! [&_.maplibregl-ctrl-attrib]:text-[var(--text-muted)]! [&_.maplibregl-ctrl-attrib_a]:text-[var(--text-muted)]!'
+  const insetStyle = { '--map-right-inset': rightInsetPx > 0 ? `${rightInsetPx}px` : '0px' } as CSSProperties
   return (
-    <div className={cn('relative size-full overflow-hidden bg-[var(--surface-subtle)]', credit, className)} role="group" aria-label={summary}>
+    <div style={insetStyle} className={cn('relative size-full overflow-hidden bg-[var(--surface-subtle)]', credit, className)} role="group" aria-label={summary}>
       {/* MapLibre makes its container position: relative, so the size cannot come from inset-0 */}
       <div ref={host} className="size-full" />
 
@@ -645,8 +652,8 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
         )
       })}
 
-      {/* above the bottom row of controls until there is room beside them */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-12 z-10 flex flex-col items-center gap-1.5 px-2.5 text-[11px] text-[var(--text-default)] lg:bottom-2.5 lg:px-14">
+      {/* Positioned above the bottom row of view toggle, suggestions, and map controls, centered within the unoccluded map area. */}
+      <div className="pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+3rem)] bottom-12 left-[calc(var(--side-w,0px)+0.625rem)] z-10 flex flex-col items-center gap-1.5 px-2.5 text-[11px] text-[var(--text-default)]">
         {note && (
           <p role={coverage.kind === 'error' && !loading ? 'alert' : 'status'} className={cn(BAR, 'px-2.5 py-1 text-center')}>
             {note}
@@ -723,7 +730,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
         ) : null}
       </div>
 
-      <div role="group" aria-label="View controls" className={cn(BAR, 'absolute right-2.5 bottom-2.5 z-10 flex flex-col overflow-hidden')}>
+      <div role="group" aria-label="View controls" className={cn(BAR, 'absolute right-[calc(var(--map-right-inset,0px)+0.625rem)] bottom-2.5 z-10 flex flex-col overflow-hidden transition-[right] duration-150')}>
         <Button variant="ghost" size="icon" shape="square" className="size-7 rounded-none [&_svg]:size-3.5" aria-label="Zoom in" disabled={!view} onClick={() => view?.map.zoomIn()}>
           <PlusWorkbenchIcon aria-hidden="true" />
         </Button>

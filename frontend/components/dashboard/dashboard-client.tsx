@@ -198,7 +198,10 @@ function runFields(e: Experiment): Field[] {
           { label: 'Finished', value: formatDate(e.completedAt) },
           { label: 'Solve time', value: e.durationSec != null && <Measure text={formatDuration(e.durationSec)} /> },
         ]
-      : [{ label: 'Created', value: `${formatDate(e.createdAt)}${isSample(e) ? ', not run' : ''}` }]),
+      : [
+          { label: 'Created', value: formatDate(e.createdAt) },
+          ...(isSample(e) ? [{ label: 'Status', value: 'Not run' }] : []),
+        ]),
   ].filter((field) => field.value)
 }
 
@@ -612,15 +615,17 @@ function Figures({ results }: { results: ExperimentResults | null | undefined })
   })
   if (items.length === 0) return null
   return (
-    <div className={`grid shrink-0 grid-cols-2 gap-2.5 border-t border-(--border-subtle) p-3.5 ${items.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
-      {items.map((item) => (
-        <div
-          key={item.label}
-          className="rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5"
-        >
-          <CardStat label={item.label} sublabel={item.sub} value={item.value} />
-        </div>
-      ))}
+    <div className="@container shrink-0 border-t border-(--border-subtle) p-3.5">
+      <div className={`grid grid-cols-2 gap-2.5 ${items.length === 4 ? '@2xl:grid-cols-4' : '@xl:grid-cols-3'}`}>
+        {items.map((item) => (
+          <div
+            key={item.label}
+            className="min-w-0 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5"
+          >
+            <CardStat label={item.label} sublabel={item.sub} value={item.value} />
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

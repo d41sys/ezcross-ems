@@ -268,15 +268,15 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
             />
           ) : (
             <>
-              <Table framed className="[&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3 [&_th]:py-2">
+              <Table framed className="[&_td]:px-2 [&_td]:py-2.5 [&_th]:px-2 [&_th]:py-2">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Forecast name</TableHead>
+                    <TableHead>Forecast</TableHead>
                     <TableHead>Type</TableHead>
-                    <TableHead>Data &amp; resolution</TableHead>
-                    <TableHead>Model &amp; metric</TableHead>
+                    <TableHead>Data</TableHead>
+                    <TableHead>Model</TableHead>
                     <TableHead>Freshness</TableHead>
-                    <TableHead>Latest execution</TableHead>
+                    <TableHead>Latest run</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -291,15 +291,16 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
 
                     return (
                       <TableRow key={task.id}>
-                        <TableCell>
+                        <TableCell className="max-w-[165px]">
                           <Link
                             href={`/forecasting/${task.id}`}
-                            className="text-xs font-semibold text-(--text-default)"
+                            className="block max-w-[160px] truncate text-xs font-semibold text-(--text-default)"
+                            title={task.name}
                           >
                             {task.name}
                           </Link>
                           {task.target_column && (
-                            <Text as="div" size="xs" tone="muted" className="text-[11px]">
+                            <Text as="div" size="xs" tone="muted" truncate className="max-w-[160px] text-[11px]">
                               Target:{' '}
                               <Text as="span" mono className="text-[11px]">
                                 {task.target_column}
@@ -352,21 +353,21 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
                             </Badge>
                           )}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="whitespace-nowrap">
                           {task.latest_experiment_id ? (
                             <Text as="span" size="xs" mono className="tabular-nums">
                               Run #{task.latest_experiment_id}
                             </Text>
                           ) : (
                             <Text as="span" size="xs" tone="muted">
-                              Pending first run
+                              Not run
                             </Text>
                           )}
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-0.5">
                             {task.latest_experiment_id ? (
-                              <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="View results">
+                              <Button asChild variant="ghost" size="icon-sm" className="size-6 rounded-[6px]" title="View results">
                                 <NextLink
                                   href={`/forecasting/${task.id}/result/${task.latest_experiment_id}`}
                                   aria-label="View results"
@@ -375,14 +376,14 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
                                 </NextLink>
                               </Button>
                             ) : (
-                              <Button variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" disabled title="No results yet" aria-label="View results">
+                              <Button variant="ghost" size="icon-sm" className="size-6 rounded-[6px]" disabled title="No results yet" aria-label="View results">
                                 <Eye className="size-3.5" aria-hidden="true" />
                               </Button>
                             )}
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              className="size-7 rounded-[6px]"
+                              className="size-6 rounded-[6px]"
                               loading={runningTaskId === task.id}
                               disabled={!task.dataset_id}
                               onClick={() => handleRunNow(task)}
@@ -391,7 +392,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
                             >
                               {runningTaskId !== task.id && <Play className="size-3.5 text-(--success-solid)" aria-hidden="true" />}
                             </Button>
-                            <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="Edit configuration">
+                            <Button asChild variant="ghost" size="icon-sm" className="size-6 rounded-[6px]" title="Edit configuration">
                               <NextLink href={`/forecasting/${task.id}`} aria-label="Edit">
                                 <Edit2 className="size-3.5" aria-hidden="true" />
                               </NextLink>
@@ -399,7 +400,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              className="size-7 rounded-[6px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
+                              className="size-6 rounded-[6px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
                               onClick={() => setDeletingTask(task)}
                               title="Delete task"
                               aria-label="Delete"
