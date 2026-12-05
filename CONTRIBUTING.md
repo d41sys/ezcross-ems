@@ -97,11 +97,13 @@ cd frontend && pnpm test:e2e
 
 ## Pull Request Process
 
-1. Pick or open an issue (use the Bug / Feature / Task form); it lives on the [Roadmap project](https://github.com/users/d41sys/projects/4).
-2. Branch from `dev`, write tests first, implement.
-3. Open a PR into `dev` with `Closes #<issue>` in the body.
+1. Pick or open an issue (use the Bug / Feature / Task form) on the [Roadmap project](https://github.com/users/d41sys/projects/4). State the result a reviewer should be able to observe.
+2. Before implementing changes that are hard to undo, agree on the plan in the issue. For example, settle units, time resolution, and whether old simulation results stay readable before changing their format. For UI changes where the intended interaction is unclear, align on a sketch or screenshot first.
+3. Branch from `dev`, write tests first, and implement. Open a PR into `dev` with `Closes #<issue>` and record how you verified the result using the PR template.
 4. Push the branch; GitHub Actions runs `.github/workflows/ci.yml` on the PR. Fix every failure; `dev` branch protection requires its `ci` check.
 5. Squash-merge feature and fix PRs. For branch synchronization (`main` → `dev`) and milestone promotion (`dev` → `main`), use a merge commit to preserve shared ancestry; squashing would leave the source commits outside the destination's history.
+
+In review, check the riskiest part of the change yourself even if CI and agent review pass. When the same mistake recurs, add a focused regression test or lint rule if it can catch the mistake reliably.
 
 PR title must follow Conventional Commits (the `title` job of the CI workflow checks the PR) — it becomes the squash commit and the CHANGELOG entry:
 `feat(forecast): add Wind power model`, `fix(milp): correct SoC boundary constraint`.

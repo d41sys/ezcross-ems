@@ -8,9 +8,9 @@ Closes #
 
 ## Verification
 
-- [ ] Backend: `pytest` passes
-- [ ] Frontend: `pnpm test -- --run` and `pnpm build` pass
-- [ ] Manually tested (screenshots for UI changes)
+<!-- Name the issue criterion you checked, the steps or focused command you ran, and the result. List relevant checks you did not run and why. -->
+<!-- For UI changes, exercise the flow in the running app with sample data. Include a screenshot or clip when it helps the reviewer see the result. -->
+<!-- For changes that are hard to undo, name what could break and link the decision from the issue or ADR. -->
 
 ## Checklist
 

@@ -14,4 +14,6 @@ body:
     attributes: {label: Tasks, value: "- [ ] "}
   - type: textarea
     id: acceptance
-    attributes: {label: Acceptance criteria}
+    attributes:
+      label: Acceptance criteria
+      description: Name a result a reviewer can check. If the goal already states it, leave this blank.

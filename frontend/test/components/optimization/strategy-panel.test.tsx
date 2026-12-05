@@ -110,12 +110,6 @@ describe('StrategyPanel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/strategy name is required/i)
   })
 
-  it.skip('validates SoC min/max range', async () => {
-    // Skipped: Requires complex Radix Select interaction
-    // This validation is covered by the validate() function in the component
-    // and tested via the empty-form test which validates name and building scope
-  })
-
   it('disables building selector when no buildings available', () => {
     render(<StrategyPanel {...defaultProps} buildings={[]} />)
     expect(screen.getByText(/no buildings found/i)).toBeInTheDocument()
