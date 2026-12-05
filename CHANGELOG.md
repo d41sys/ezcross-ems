@@ -12,6 +12,27 @@
 * **agent:** preserve warning and failure outcomes for tool envelopes without a data payload after the Zod update.
 * **deps:** align the Vitest runner, V8 coverage and Playwright browser provider at 5.0.5 to satisfy their exact peer dependencies.
 
+## [1.2.0](https://github.com/d41sys/ezcross-ems/compare/v1.1.0...v1.2.0) (2026-12-05)
+
+
+### Features
+
+* **agent:** generate the workbench wire contract ([#91](https://github.com/d41sys/ezcross-ems/issues/91)) ([3b53428](https://github.com/d41sys/ezcross-ems/commit/3b53428695d72c63caa1bad17d6b4e3a49df29a0))
+* **api:** serve browser requests from the frontend origin ([#87](https://github.com/d41sys/ezcross-ems/issues/87)) ([1f72103](https://github.com/d41sys/ezcross-ems/commit/1f72103620ad8ca23177942d5e545d9fd78b405d))
+* **ems-harness:** add the standalone constraint-editing EMS agent harness ([76cffea](https://github.com/d41sys/ezcross-ems/commit/76cffeaeed4168e964d6e96586388b1dcb0138e0))
+* **home:** browse live workspace inventory ([#92](https://github.com/d41sys/ezcross-ems/issues/92)) ([8e1f2f4](https://github.com/d41sys/ezcross-ems/commit/8e1f2f48f727bc17a03d347c39968fb4204c14a2))
+* **research:** compare dispatch implementations on a shared site ([#96](https://github.com/d41sys/ezcross-ems/issues/96)) ([7e6eb8d](https://github.com/d41sys/ezcross-ems/commit/7e6eb8de8e7a7334444ab4ec2b9dc9089e5cf3f6))
+* **results:** link the time range and cursor across run charts ([#89](https://github.com/d41sys/ezcross-ems/issues/89)) ([81fc6a9](https://github.com/d41sys/ezcross-ems/commit/81fc6a9703b401cbc61c35dbd9a00f09a9dad9d1))
+* **theme:** adopt neutral paper/obsidian palette with vivid green accent ([#98](https://github.com/d41sys/ezcross-ems/issues/98)) ([08737f8](https://github.com/d41sys/ezcross-ems/commit/08737f8c09e7b6fcd0fd335b89f730ea1535262d))
+* **theme:** match light/dark reference color ramps with vivid emerald accent ([#101](https://github.com/d41sys/ezcross-ems/issues/101)) ([6c4273a](https://github.com/d41sys/ezcross-ems/commit/6c4273a700c31346826d53f931a761139b21e723))
+* **workbench:** refine desktop planning workflows ([#72](https://github.com/d41sys/ezcross-ems/issues/72)) ([9dc304f](https://github.com/d41sys/ezcross-ems/commit/9dc304f60a2e8dee0ce577faaa83dd350fd6cdbb))
+
+
+### Bug Fixes
+
+* **platform:** wire backend stubs, add 15-min MTU support, and harden Electron ([#100](https://github.com/d41sys/ezcross-ems/issues/100)) ([52aa017](https://github.com/d41sys/ezcross-ems/commit/52aa0170b627d466759de08d60f4f49ef132f38e))
+* **security:** restrict local service listeners to loopback ([#95](https://github.com/d41sys/ezcross-ems/issues/95)) ([fb1097f](https://github.com/d41sys/ezcross-ems/commit/fb1097f55902c48ddcb210b889e859bf9bd984c8))
+
 ## [1.1.0](https://github.com/d41sys/ezcross-ems/compare/v1.0.0...v1.1.0) (2026-11-30)
 
 
