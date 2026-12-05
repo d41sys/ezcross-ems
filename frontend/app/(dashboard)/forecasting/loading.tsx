@@ -1,24 +1,12 @@
+import { DashboardPageShell } from '@/components/layout'
 import { PageHeader, Skeleton, SkeletonTable } from '@/components/ui'
 
-const STATS = ['a', 'b', 'c', 'd'].map((label) => ({ label, value: '' }))
-
-/** Mirrors the forecasting workbench: hairline header card + stats, then the framed task table. */
+/** Mirrors the forecasting page: PageHeader with action, toolbar, then the framed task table. */
 export default function Loading() {
   return (
-    <div
-      role="status"
-      aria-label="Loading forecasts"
-      aria-busy="true"
-      className="look-grid min-h-full bg-(--surface-canvas) p-2.5"
-    >
-      <div className="flex w-full flex-col gap-3">
-        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5">
-          <PageHeader loading size="sm" actions={<Skeleton className="h-8 w-32 rounded-[7px]" />} stats={STATS} />
-        </div>
-        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5">
-          <SkeletonTable rows={5} columns={7} />
-        </div>
-      </div>
-    </div>
+    <DashboardPageShell role="status" aria-label="Loading forecasts" aria-busy="true">
+      <PageHeader loading size="sm" actions={<Skeleton className="h-8 w-32 rounded-[7px]" />} />
+      <SkeletonTable rows={5} columns={7} />
+    </DashboardPageShell>
   )
 }

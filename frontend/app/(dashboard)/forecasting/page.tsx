@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
+import { DashboardPageShell } from '@/components/layout'
 import { ForecastingOverview } from '@/components/forecasting/forecasting-overview'
 import { listForecastTasks, type ForecastTask } from '@/lib/api/forecast-tasks'
 import { Alert, AlertDescription } from '@/components/ui'
@@ -39,15 +40,13 @@ export default function ForecastingPage() {
   if (loading && tasks.length === 0) return <Loading />
 
   return (
-    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
-      <div className="flex w-full flex-col gap-3">
-        {error && (
-          <Alert variant="danger">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-        <ForecastingOverview initialTasks={tasks} token={token} />
-      </div>
-    </div>
+    <DashboardPageShell>
+      {error && (
+        <Alert variant="danger">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      <ForecastingOverview initialTasks={tasks} token={token} />
+    </DashboardPageShell>
   )
 }
