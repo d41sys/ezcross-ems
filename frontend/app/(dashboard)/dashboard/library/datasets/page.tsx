@@ -1,5 +1,4 @@
 import type { Metadata } from 'next'
-import { DashboardPageShell } from '@/components/layout'
 import { DatasetsPanel } from '@/components/datasets/datasets-panel'
 
 export const metadata: Metadata = {
@@ -14,8 +13,10 @@ export default async function DatasetsPage({
 }) {
   const { datasetId } = await searchParams
   return (
-    <DashboardPageShell>
-      <DatasetsPanel datasetId={datasetId} />
-    </DashboardPageShell>
+    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+      <div className="flex w-full flex-col gap-3">
+        <DatasetsPanel datasetId={datasetId} />
+      </div>
+    </div>
   )
 }

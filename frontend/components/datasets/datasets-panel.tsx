@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { UploadCloud } from '@/components/ui/solar-icons'
+import { Database, FileSpreadsheet, LayoutGrid, Layers, UploadCloud } from '@/components/ui/solar-icons'
 import { DatasetsClient } from '@/components/datasets/datasets-client'
 import { RESOURCE_HREF } from '@/components/layout/resource-tabs'
 import { Button, ConfirmDialog, PageHeader } from '@/components/ui'
@@ -12,6 +12,7 @@ import {
   deleteDataset,
   type Dataset,
 } from '@/lib/api/datasets'
+import { formatBytes } from '@/lib/utils'
 
 /** The workspace's data files: list, upload, preview and delete. Shown in the Datasets tab. */
 export function DatasetsPanel({ datasetId }: { datasetId?: string }) {
@@ -73,21 +74,37 @@ export function DatasetsPanel({ datasetId }: { datasetId?: string }) {
     }
   }
 
+  const totalSize = datasets.reduce((sum, d) => sum + d.file_size_bytes, 0)
+  const totalRows = datasets.reduce((sum, d) => sum + (d.row_count ?? 0), 0)
+  const categoryCount = new Set(datasets.map((d) => d.category)).size
+
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Datasets"
-        actions={
-          <Button type="button" size="sm" onClick={() => setUploadOpen(true)}>
-            <UploadCloud aria-hidden="true" data-icon="inline-start" />
-            Upload dataset
-          </Button>
-        }
-      />
+    <div className="flex flex-col gap-3">
+      <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+        <PageHeader
+          size="sm"
+          title="Datasets"
+          description="Upload, preview, and manage measured time-series CSV files for forecasting and optimisation."
+          actions={
+            <Button type="button" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setUploadOpen(true)}>
+              <UploadCloud aria-hidden="true" />
+              Upload dataset
+            </Button>
+          }
+          stats={[
+            { label: 'Total datasets', value: loading ? '–' : datasets.length, sublabel: 'In workspace library', icon: <Database />, tone: 'blue' },
+            { label: 'Total volume', value: loading ? '–' : formatBytes(totalSize), sublabel: 'Stored CSV files', icon: <FileSpreadsheet />, tone: 'success' },
+            { label: 'Time-series rows', value: loading ? '–' : (totalRows > 0 ? totalRows.toLocaleString() : '—'), sublabel: 'Measured data points', icon: <Layers />, tone: 'violet' },
+            { label: 'Categories', value: loading ? '–' : categoryCount, sublabel: 'Demand, PV, tariff & weather', icon: <LayoutGrid />, tone: 'warning' },
+          ]}
+        />
+      </div>
+
       <DatasetsClient
         datasets={datasets}
         loading={loading}
         error={error}
+        hideStats
         onRefresh={() => void fetchDatasets()}
         onRequestDelete={handleDelete}
         uploadOpen={uploadOpen}
