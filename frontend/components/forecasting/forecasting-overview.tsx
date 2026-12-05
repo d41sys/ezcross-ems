@@ -149,27 +149,28 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader
-        titleAs="h2"
-        size="sm"
-        title="Forecasting workbench"
-        description="Create, schedule, profile, and review typed forecasts for demand, generation, and price."
-        actions={
-          <Button asChild size="sm">
-            <NextLink href="/forecasting/new">
-              <Plus data-icon="inline-start" aria-hidden="true" />
-              New forecast
-            </NextLink>
-          </Button>
-        }
-        stats={[
-          { label: 'Total configurations', value: totalTasks, sublabel: 'Across all 4 types', icon: <TrendingUp />, tone: 'blue' },
-          { label: 'Fresh forecasts', value: freshCount, sublabel: 'Valid through horizon', icon: <CheckCircle2 />, tone: 'success' },
-          { label: 'Active schedules', value: activeSchedules, sublabel: 'Automated recurring runs', icon: <Calendar />, tone: 'warning' },
-          { label: 'Completed runs', value: completedRunsCount, sublabel: 'Available for optimisation', icon: <Sparkles />, tone: 'violet' },
-        ]}
-      />
+    <div className="flex flex-col gap-3">
+      <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+        <PageHeader
+          size="sm"
+          title="Forecasting workbench"
+          description="Create, schedule, profile, and review typed forecasts for demand, generation, and price."
+          actions={
+            <Button asChild size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
+              <NextLink href="/forecasting/new">
+                <Plus aria-hidden="true" />
+                New forecast
+              </NextLink>
+            </Button>
+          }
+          stats={[
+            { label: 'Total configurations', value: totalTasks, sublabel: 'Across all 4 types', icon: <TrendingUp />, tone: 'blue' },
+            { label: 'Fresh forecasts', value: freshCount, sublabel: 'Valid through horizon', icon: <CheckCircle2 />, tone: 'success' },
+            { label: 'Active schedules', value: activeSchedules, sublabel: 'Automated recurring runs', icon: <Calendar />, tone: 'warning' },
+            { label: 'Completed runs', value: completedRunsCount, sublabel: 'Available for optimisation', icon: <Sparkles />, tone: 'violet' },
+          ]}
+        />
+      </div>
 
       {feedback && (
         <Alert
@@ -183,11 +184,11 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
       )}
 
       <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none">
-        {/* Card header: title + count + concentric type tabs + search */}
+        {/* Card header: title + count + type segmented tabs + search */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-(--border-subtle) px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-1.5">
-              <Text as="h3" size="sm" weight="semibold" className="text-(--text-default)">
+              <Text as="h2" size="sm" weight="semibold" className="text-(--text-default)">
                 Configurations
               </Text>
               <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
@@ -247,9 +248,9 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
               }
               action={
                 tasks.length === 0 ? (
-                  <Button asChild size="sm">
+                  <Button asChild size="sm" className="h-7 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
                     <NextLink href="/forecasting/new">
-                      <Plus data-icon="inline-start" aria-hidden="true" />
+                      <Plus aria-hidden="true" />
                       Create forecast
                     </NextLink>
                   </Button>
@@ -433,7 +434,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
         <section className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none">
           <div className="flex items-center justify-between gap-2 border-b border-(--border-subtle) px-4 py-3">
             <div>
-              <Text as="h3" size="sm" weight="semibold" className="text-(--text-default)">
+              <Text as="h2" size="sm" weight="semibold" className="text-(--text-default)">
                 Active forecast schedules
               </Text>
               <Text size="xs" tone="muted">
