@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { Alert } from '@/components/ui'
-import { DashboardPageShell, ResultsLoadingShell } from '@/components/layout'
+import { ResultsLoadingShell } from '@/components/layout'
 import { ForecastRunView } from '@/components/forecasting/results/forecast-run-view'
 import { getExperiment } from '@/lib/api/experiments'
 
@@ -41,9 +41,11 @@ export default function ExperimentResultsPage() {
   }
   if (state === 'error') {
     return (
-      <DashboardPageShell>
-        <Alert variant="danger" description="Failed to load this run." />
-      </DashboardPageShell>
+      <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+        <div className="flex w-full flex-col gap-3">
+          <Alert variant="danger" description="Failed to load this run." />
+        </div>
+      </div>
     )
   }
   return <ResultsLoadingShell label="Loading run" back={{ href: '/forecasting', label: 'Forecasting' }} />

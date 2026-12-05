@@ -421,7 +421,7 @@ export function ConfigParamsSection({ token, workspaceId, id, className }: Props
             size="compact"
             icon={<SlidersHorizontal className="size-5 text-(--text-muted)" aria-hidden="true" />}
             title="No workspace overrides"
-            description="Using global defaults for all parameters. Click the pencil icon next to a value to create an override."
+            description="All parameters are currently inheriting their global defaults."
           />
         )}
 

@@ -592,6 +592,14 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 onDropNode={grid.handleDropNode}
                 onSelectionChange={setSelectedNodeIds}
                 onPaneClick={closeAllPanels}
+                controlsRightPx={
+                  inspectedBuilding && !showSimulationPanel
+                    ? 420
+                    : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
+                      ? 340
+                      : undefined
+                }
+                controlsBottomPx={showSimulationPanel ? Math.max(simulationPanelHeight + 20, 200) : undefined}
               />
               </div>
 
@@ -647,9 +655,9 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                     'absolute z-40 transition-[right] duration-150 max-sm:hidden',
                     !showSimulationPanel && 'bottom-2.5',
                     inspectedBuilding && !showSimulationPanel
-                      ? 'right-[420px]'
+                      ? 'right-[460px]'
                       : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
-                        ? 'right-[340px]'
+                        ? 'right-[380px]'
                         : 'right-14',
                   )}
                   style={floatingToolbarStyle}

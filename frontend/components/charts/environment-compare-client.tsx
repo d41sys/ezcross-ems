@@ -30,11 +30,11 @@ const RUN_TOKENS = ['--info-solid', '--success-solid', '--warning-solid'] as con
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
-const KPI_DEFS: Array<{ key: keyof RunKpis; label: string; unit?: string; better: 'higher' | 'lower' }> = [
-  { key: 'sc', label: 'Self-consumption', better: 'higher' },
-  { key: 'ss', label: 'Self-sufficiency', better: 'higher' },
-  { key: 'bess', label: 'Battery utilisation', better: 'higher' },
-  { key: 'fp', label: 'Battery flexibility', better: 'higher' },
+const KPI_DEFS: Array<{ key: keyof RunKpis; label: string; unit?: string; better: 'higher' | 'lower'; isRatio?: boolean }> = [
+  { key: 'sc', label: 'Self-consumption', unit: '%', better: 'higher', isRatio: true },
+  { key: 'ss', label: 'Self-sufficiency', unit: '%', better: 'higher', isRatio: true },
+  { key: 'bess', label: 'Battery utilisation', unit: '%', better: 'higher', isRatio: true },
+  { key: 'fp', label: 'Battery flexibility', unit: '%', better: 'higher', isRatio: true },
   { key: 'cap', label: 'Battery capacity', unit: 'kWh', better: 'higher' },
   { key: 'cost', label: 'Cost', unit: '€', better: 'lower' },
 ]
@@ -139,10 +139,14 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
 
   const runLegend: LegendItem[] = selectedRuns.map((run, index) => ({ label: `Run #${run.id}`, color: RUN_TOKENS[index] }))
 
-  const kpiRows: ComparisonKpiRow[] = KPI_DEFS.map((def) => ({
+  const kpiRows: ComparisonKpiRow[] = KPI_DEFS.map(({ isRatio, ...def }) => ({
     ...def,
-    digits: 2,
-    values: selectedRuns.map((run) => firstResult(run)?.kpis?.[def.key] ?? null),
+    digits: isRatio ? 1 : 2,
+    values: selectedRuns.map((run) => {
+      const raw = firstResult(run)?.kpis?.[def.key]
+      if (raw == null) return null
+      return isRatio && Math.abs(raw) <= 1 ? raw * 100 : raw
+    }),
   }))
 
   const barOption = (seriesKey: keyof RunSeries): EChartsOption => ({

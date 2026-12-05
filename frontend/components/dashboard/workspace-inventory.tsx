@@ -391,7 +391,7 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
                               variant="muted"
                               animation="none"
                               aria-label={`Open ${item.objectName}`}
-                              className="inline-flex size-6 items-center justify-center rounded-[6px] text-(--text-muted) opacity-0 transition-[opacity,color,transform] duration-150 group-focus-within/inv-row:opacity-100 group-hover/inv-row:opacity-100 hover:text-(--text-default)"
+                              className="inline-flex size-6 items-center justify-center rounded-[6px] text-(--text-muted) opacity-45 transition-[opacity,color,transform] duration-150 group-focus-within/inv-row:opacity-100 group-hover/inv-row:opacity-100 hover:text-(--text-default)"
                             >
                               <ArrowUpRightWorkbenchIcon className="size-3.5" aria-hidden="true" />
                             </Link>

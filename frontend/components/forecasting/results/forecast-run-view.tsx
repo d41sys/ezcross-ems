@@ -15,7 +15,6 @@ import {
   TabsList,
   TabsTrigger,
 } from '@/components/ui'
-import { DashboardPageShell } from '@/components/layout'
 import { ExplanationLab } from '@/components/explanation-lab/explanation-lab'
 import { exportExperimentResults } from '@/lib/api/experiments'
 import { getForecastTask, runForecastTask, type ForecastTask, type ForecastType } from '@/lib/api/forecast-tasks'
@@ -117,87 +116,91 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
   const failed = experiment?.status === 'failed'
 
   return (
-    <DashboardPageShell>
-      <PageHeader
-        back={back}
-        title={`Run #${runId}`}
-        badge={experiment && <Badge status={experiment.status} />}
-        description={meta}
-        loading={!experiment && !run.error}
-        actions={
-          completed && results ? (
-            <>
-              <Button type="button" variant="outline" size="sm" onClick={() => void handleDownload()}>
-                <Download aria-hidden="true" />
-                Download CSV
+    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
+      <div className="flex w-full flex-col gap-3">
+        <section className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+          <PageHeader
+            size="sm"
+            back={back}
+            title={`Run #${runId}`}
+            badge={experiment && <Badge status={experiment.status} />}
+            description={meta}
+            loading={!experiment && !run.error}
+            actions={
+              completed && results ? (
+                <Button type="button" variant="outline" size="sm" className="h-8 rounded-[7px]" onClick={() => void handleDownload()}>
+                  <Download aria-hidden="true" />
+                  Download CSV
+                </Button>
+              ) : undefined
+            }
+          />
+          {completed && experiment && results && (
+            <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+              <Tabs value={view} onValueChange={switchView}>
+                <TabsList aria-label="Result views">
+                  <TabsTrigger value="result" className="gap-1.5">
+                    <LayoutDashboard className="size-4" aria-hidden="true" />
+                    Overview
+                  </TabsTrigger>
+                  <TabsTrigger value="explanation" className="gap-1.5">
+                    <Sparkles className="size-4" aria-hidden="true" />
+                    Explanation lab
+                    {run.explanations.length > 0 && <Badge size="xs">{run.explanations.length}</Badge>}
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </div>
+          )}
+        </section>
+
+        {run.error && <Alert variant="danger" description={run.error} />}
+
+        {!experiment && !run.error && (
+          <div className="flex flex-col gap-3" aria-busy="true">
+            <Skeleton className="h-40 w-full rounded-xl" />
+            <SkeletonChart />
+          </div>
+        )}
+
+        {experiment && !completed && (
+          <RunProgress
+            experiment={experiment}
+            failureActions={
+              failed && forecastTaskId != null ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={() => void handleRetry()} loading={retrying}>
+                    <RefreshCw aria-hidden="true" />
+                    Retry run
+                  </Button>
+                  <Button asChild variant="outline" size="sm">
+                    <Link href={`/forecasting/${forecastTaskId}`} animation="none">
+                      <Pencil aria-hidden="true" />
+                      Edit task
+                    </Link>
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          />
+        )}
+
+        {completed && !results && (
+          <Alert
+            variant="info"
+            title="Results are still being finalized."
+            description="The run is complete, but its result payload is not available yet."
+            action={
+              <Button type="button" variant="outline" size="sm" onClick={() => void run.reload()} disabled={run.reloading}>
+                <RefreshCw aria-hidden="true" />
+                {run.reloading ? 'Reloading…' : 'Reload result'}
               </Button>
-            </>
-          ) : undefined
-        }
-      />
+            }
+          />
+        )}
 
-      {run.error && <Alert variant="danger" description={run.error} />}
-
-      {!experiment && !run.error && (
-        <div className="flex flex-col gap-4" aria-busy="true">
-          <Skeleton className="h-40 w-full rounded-lg" />
-          <SkeletonChart />
-        </div>
-      )}
-
-      {experiment && !completed && (
-        <RunProgress
-          experiment={experiment}
-          failureActions={
-            failed && forecastTaskId != null ? (
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" onClick={() => void handleRetry()} loading={retrying}>
-                  <RefreshCw aria-hidden="true" />
-                  Retry run
-                </Button>
-                <Button asChild variant="outline" size="sm">
-                  <Link href={`/forecasting/${forecastTaskId}`} animation="none">
-                    <Pencil aria-hidden="true" />
-                    Edit task
-                  </Link>
-                </Button>
-              </div>
-            ) : undefined
-          }
-        />
-      )}
-
-      {completed && !results && (
-        <Alert
-          variant="info"
-          title="Results are still being finalized."
-          description="The run is complete, but its result payload is not available yet."
-          action={
-            <Button type="button" variant="outline" size="sm" onClick={() => void run.reload()} disabled={run.reloading}>
-              <RefreshCw aria-hidden="true" />
-              {run.reloading ? 'Reloading…' : 'Reload result'}
-            </Button>
-          }
-        />
-      )}
-
-      {completed && experiment && results && (
-        <div className="flex flex-col gap-6">
-          <Tabs value={view} onValueChange={switchView}>
-            <TabsList aria-label="Result views">
-              <TabsTrigger value="result" className="gap-1.5">
-                <LayoutDashboard className="size-4" aria-hidden="true" />
-                Overview
-              </TabsTrigger>
-              <TabsTrigger value="explanation" className="gap-1.5">
-                <Sparkles className="size-4" aria-hidden="true" />
-                Explanation lab
-                {run.explanations.length > 0 && <Badge size="xs">{run.explanations.length}</Badge>}
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {view === 'result' ? (
+        {completed && experiment && results && (
+          view === 'result' ? (
             <ForecastResultsView experiment={experiment} results={results} drift={run.drift} unit={unit} />
           ) : (
             <div role="tabpanel" aria-label="Explanation lab">
@@ -209,9 +212,9 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
                 generationError={run.explanationError}
               />
             </div>
-          )}
-        </div>
-      )}
-    </DashboardPageShell>
+          )
+        )}
+      </div>
+    </div>
   )
 }

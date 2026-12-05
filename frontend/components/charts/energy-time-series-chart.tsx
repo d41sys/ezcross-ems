@@ -1035,7 +1035,15 @@ export function EnergyTimeSeriesChart({
               data: lines.map((line) => ({
                 yAxis: line.value,
                 lineStyle: { color: axisColor, type: 'dashed' as const, width: 1, opacity: 0.7 },
-                label: { formatter: line.label, position: 'insideEndTop' as const, fontSize: 10, color: axisColor },
+                label: {
+                  formatter: line.label,
+                  position: 'insideEndTop' as const,
+                  fontSize: 10,
+                  color: axisColor,
+                  backgroundColor: surface,
+                  padding: [2, 4],
+                  borderRadius: 3,
+                },
               })),
             },
           }]
@@ -1046,6 +1054,7 @@ export function EnergyTimeSeriesChart({
     axisColor,
     gridColor,
     gridRight,
+    surface,
     axisLabelChars,
     hasData,
     hiddenSeries,
@@ -1200,7 +1209,7 @@ export function EnergyTimeSeriesChart({
         // Each item is one line: dot, coloured name, then the coloured number + unit. Names cap at 22 characters
         // (full name on hover) and the number slot is sized from the series' own extremes, so hovering never
         // reflows the row. When the items don't fit (narrow cards) they wrap onto a second line.
-        <div className={cn('flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 px-1 pt-2', legendRule && 'border-t border-(--border-subtle)')} aria-label="Chart series filter">
+        <div className={cn('flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 px-1 pt-2', legendRule && 'border-t border-(--border-subtle)')} aria-label="Chart series filter">
           {resolvedSeries.map((item) => {
             const isVisible = !hiddenSeries.has(item.id)
             const shownIndex = hoverIndex ?? lastHoverIndex
@@ -1218,7 +1227,7 @@ export function EnergyTimeSeriesChart({
                 aria-pressed={isVisible}
                 onClick={() => toggleSeries(item.id)}
                 className={cn(
-                  'h-9 shrink-0 items-center justify-start gap-1.5 rounded-[var(--radius-sm)] px-2.5 transition-colors hover:bg-(--interactive-ghost-hover)',
+                  'h-8 shrink-0 items-center justify-start gap-1.5 rounded-[var(--radius-sm)] px-2 transition-colors hover:bg-(--interactive-ghost-hover)',
                   !isVisible && 'opacity-40',
                 )}
               >
@@ -1234,11 +1243,10 @@ export function EnergyTimeSeriesChart({
                 >
                   {item.label}
                 </span>
-                {/* Number cell is exactly as wide as the series' widest value (right-aligned, so the unit hugs the
-                    number); the unit always keeps its place and the idle dash overlays the cell, so hovering never
-                    changes the item's width. */}
-                <span className="ml-1 inline-flex items-baseline tabular-nums">
-                  <span className="inline-grid text-lg font-bold leading-none" style={{ width: `${item.lower ? item.valueChars * 2 + 3 : item.valueChars}ch` }}>
+                {/* Number cell stays sized to the series' widest value so hovering never reflows the row;
+                    idle dash hugs the label on the left rather than floating across empty width. */}
+                <span className="ml-0.5 inline-flex items-baseline tabular-nums">
+                  <span className="inline-grid text-sm font-semibold leading-none" style={{ width: `${item.lower ? item.valueChars * 2 + 3 : item.valueChars}ch` }}>
                     <span aria-hidden={idle} className={cn('text-right [grid-area:1/1]', idle && 'invisible')}>
                       {/* The number stays mounted after the pointer leaves so the next hover rolls from it. */}
                       {hasValue && item.lower ? (
@@ -1254,10 +1262,10 @@ export function EnergyTimeSeriesChart({
                         />
                       ) : null}
                     </span>
-                    {idle ? <span className="text-(--text-muted) [grid-area:1/1]">—</span> : null}
+                    {idle ? <span className="text-left text-xs font-normal text-(--text-muted) [grid-area:1/1]">—</span> : null}
                   </span>
                   {' '}
-                  <span aria-hidden={idle} className={cn('ml-1 text-xs font-semibold text-(--text-muted)', idle && 'invisible')}>
+                  <span aria-hidden={idle} className={cn('ml-0.5 text-[11px] font-medium text-(--text-muted)', idle && 'invisible')}>
                     {item.unit}
                   </span>
                 </span>

@@ -86,7 +86,7 @@ export function ForecastResultsView({ experiment, results, drift, unit = 'kW' }:
   const backtest = results.backtest
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3">
       {fallback && (
         <Alert
           variant="warning"

@@ -46,7 +46,10 @@ export function ObjectiveChart({ terms, height }: { terms: ObjectiveTerm[]; heig
           label: {
             show: true,
             position: 'right',
+            distance: 8,
             fontSize: 9,
+            color: ct.softColor,
+            textBorderWidth: 0,
             formatter: (p: unknown) => {
               const v = sorted[(p as { dataIndex: number }).dataIndex]?.value ?? 0
               return `${v < 0 ? '−' : ''}€${compact(Math.abs(v))}`
@@ -83,7 +86,15 @@ export function ConstraintSlackChart({ rows, height }: { rows: ConstraintRow[]; 
           itemStyle: { color: r.status === 'binding' ? ct.danger : r.status === 'active' ? ct.warning : ct.success, borderRadius: [0, 3, 3, 0] },
         })),
         barMaxWidth: 12,
-        label: { show: true, position: 'right', fontSize: 9, formatter: (p: unknown) => compact((p as { value: number }).value) },
+        label: {
+          show: true,
+          position: 'right',
+          distance: 8,
+          fontSize: 9,
+          color: ct.softColor,
+          textBorderWidth: 0,
+          formatter: (p: unknown) => compact((p as { value: number }).value),
+        },
       },
     ],
   }), [rows, ct])
@@ -151,7 +162,10 @@ export function SensitivityChart({ features, units }: { features: SensitivityFea
         label: {
           show: true,
           position: 'right',
+          distance: 8,
           fontSize: 9,
+          color: ct.softColor,
+          textBorderWidth: 0,
           formatter: (p: unknown) => {
             const v = (p as { value: number }).value
             return `${v >= 0 ? '+' : '−'}${compact(Math.abs(v))}`
@@ -192,7 +206,16 @@ export function HourlyErrorChart({ byHour, overall, units, highlight, height = 2
           symbol: 'none',
           silent: true,
           lineStyle: { type: 'dashed', color: ct.axisColor },
-          label: { formatter: `MAE ${formatQuantity(overall, units)}`, fontSize: 9, position: 'insideEndTop' },
+          label: {
+            formatter: `MAE ${formatQuantity(overall, units)}`,
+            fontSize: 9,
+            position: 'insideEndTop',
+            color: ct.softColor,
+            backgroundColor: ct.surface,
+            padding: [2, 4],
+            borderRadius: 3,
+            textBorderWidth: 0,
+          },
           data: [{ yAxis: overall }],
         },
       },

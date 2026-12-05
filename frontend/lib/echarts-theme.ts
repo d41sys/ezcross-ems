@@ -65,7 +65,11 @@ export function buildDigiresTheme(theme: ChartTheme) {
       },
     },
     line: { lineStyle: { width: 1.5 }, symbolSize: 6, smooth: false },
-    bar: { barMaxWidth: 40, itemStyle: { borderRadius: [4, 4, 0, 0] } },
+    bar: {
+      barMaxWidth: 40,
+      itemStyle: { borderRadius: [4, 4, 0, 0] },
+      label: { color: theme.softColor, textBorderWidth: 0, textBorderColor: 'transparent' },
+    },
   }
 }
 

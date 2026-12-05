@@ -167,19 +167,21 @@ interface FirstRunPickerProps {
 export function FirstRunPicker({ value, onChange }: FirstRunPickerProps) {
   const [date = '', time = '00:00'] = value.split('T')
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_8rem] gap-2">
-      <Field>
-        <FieldLabel htmlFor="first-run-date">First run</FieldLabel>
-        <DatePicker
-          id="first-run-date"
-          value={parseLocalDateString(date)}
-          onChange={(d) => d && onChange(`${toLocalDateString(d)}T${time}`)}
-        />
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="first-run-time">Time</FieldLabel>
-        <TimePicker id="first-run-time" value={time} onChange={(next) => onChange(`${date}T${next}`)} />
-      </Field>
+    <div className="@container">
+      <div className="grid grid-cols-1 gap-2 @[17rem]:grid-cols-[minmax(0,1fr)_7.5rem]">
+        <Field className="min-w-0">
+          <FieldLabel htmlFor="first-run-date">First run</FieldLabel>
+          <DatePicker
+            id="first-run-date"
+            value={parseLocalDateString(date)}
+            onChange={(d) => d && onChange(`${toLocalDateString(d)}T${time}`)}
+          />
+        </Field>
+        <Field className="min-w-0">
+          <FieldLabel htmlFor="first-run-time">Time</FieldLabel>
+          <TimePicker id="first-run-time" value={time} onChange={(next) => onChange(`${date}T${next}`)} />
+        </Field>
+      </div>
     </div>
   )
 }

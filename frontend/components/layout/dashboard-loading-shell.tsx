@@ -106,18 +106,34 @@ export interface ResultsLoadingShellProps {
  */
 export function ResultsLoadingShell({ label = 'Loading results', back, kpis = 5 }: ResultsLoadingShellProps) {
   return (
-    <DashboardPageShell role="status" aria-label={label} aria-busy="true">
-      <Text className="sr-only">{label}</Text>
-      <PageHeader
-        loading
-        back={back}
-        actions={<Skeleton variant="pill" className="h-9 w-32" />}
-        stats={Array.from({ length: kpis }, (_, i) => ({ label: `stat-${i}`, value: null }))}
-      />
-      <Skeleton className="h-9 w-64 rounded-md" />
-      <SkeletonChart />
-      <SkeletonTable rows={6} columns={6} />
-    </DashboardPageShell>
+    <div
+      role="status"
+      aria-label={label}
+      aria-busy="true"
+      className="look-grid min-h-full bg-(--surface-canvas) p-2.5"
+    >
+      <div className="flex w-full flex-col gap-3">
+        <Text className="sr-only">{label}</Text>
+        <section className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+          <PageHeader
+            size="sm"
+            loading
+            back={back}
+            actions={<Skeleton variant="pill" className="h-8 w-32" />}
+            stats={Array.from({ length: kpis }, (_, i) => ({ label: `stat-${i}`, value: null }))}
+          />
+          <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+            <Skeleton className="h-8 w-56 rounded-md" />
+          </div>
+        </section>
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-4 shadow-none">
+          <SkeletonChart />
+        </div>
+        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-4 shadow-none">
+          <SkeletonTable rows={6} columns={6} />
+        </div>
+      </div>
+    </div>
   )
 }
 
