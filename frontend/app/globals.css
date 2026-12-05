@@ -1175,7 +1175,7 @@
 }
 
 .animate-accordion-down {
-  animation: accordion-down 200ms ease-out both;
+  animation: accordion-down 200ms ease-out backwards;
 }
 
 .animate-accordion-up {
@@ -1183,7 +1183,7 @@
 }
 
 [data-slot='accordion-content'][data-state='open'] {
-  animation: accordion-down 200ms ease-out both;
+  animation: accordion-down 200ms ease-out backwards;
 }
 
 [data-slot='accordion-content'][data-state='closed'] {
