@@ -385,10 +385,10 @@ async def test_archive_restore_and_delete_conversation(
     active_list = await auth_client.get("/api/v1/agent/conversations")
     assert all(c["id"] != conv_id for c in active_list.json())
 
-    all_list = await auth_client.get("/api/v1/agent/conversations?include_archived=true")
-    assert any(
-        c["id"] == conv_id and c["state"] == "archived" for c in all_list.json()
+    all_list = await auth_client.get(
+        "/api/v1/agent/conversations?include_archived=true"
     )
+    assert any(c["id"] == conv_id and c["state"] == "archived" for c in all_list.json())
 
     # Restore moves back into the active list.
     restore_resp = await auth_client.patch(

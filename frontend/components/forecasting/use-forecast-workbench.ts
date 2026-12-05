@@ -82,6 +82,7 @@ export interface ForecastWorkbenchModel {
   selectedDatasetId: number | null
   setSelectedDatasetId: Setter<number | null>
   availableDatasets: Dataset[]
+  datasetsLoading: boolean
   selectedDataset: Dataset | null
   edaProfile: EDAProfile | null
   /** `ingesting` = a new source is being crawled / profiled (the profile card waits for it). */
@@ -241,6 +242,8 @@ export function useForecastWorkbench(
   )
   const [selectedDatasetId, setSelectedDatasetIdState] = useState<number | null>(initialTask?.dataset_id || null)
   const [availableDatasets, setAvailableDatasets] = useState<Dataset[]>([])
+  const [datasetsLoadedToken, setDatasetsLoadedToken] = useState<string | null>(null)
+  const datasetsLoading = Boolean(token) && datasetsLoadedToken !== token
   const [edaProfile, setEdaProfile] = useState<EDAProfile | null>(initialTask?.eda_profile || null)
   const [ingestionState, setIngestionState] = useState<IngestionState>(
     initialTask?.eda_profile ? 'profiled' : 'empty',
@@ -395,9 +398,18 @@ export function useForecastWorkbench(
 
   useEffect(() => {
     if (!token) return
+    let active = true
     getDatasets(token)
-      .then(setAvailableDatasets)
+      .then((list) => {
+        if (active) setAvailableDatasets(list)
+      })
       .catch(() => {})
+      .finally(() => {
+        if (active) setDatasetsLoadedToken(token)
+      })
+    return () => {
+      active = false
+    }
   }, [token])
 
   const catalogRequestKey = `${forecastType}:${token}`
@@ -899,6 +911,7 @@ export function useForecastWorkbench(
     selectedDatasetId,
     setSelectedDatasetId,
     availableDatasets,
+    datasetsLoading,
     selectedDataset,
     edaProfile,
     ingestionState,

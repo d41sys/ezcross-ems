@@ -6,10 +6,10 @@
 
 /** Structure tree card · configuration panel · run card. */
 export const SETUP_GRID =
-  'grid grid-cols-1 items-start gap-6 min-[1160px]:grid-cols-[260px_minmax(0,1fr)_340px]'
+  'grid grid-cols-1 items-start gap-6 min-[1160px]:grid-cols-[260px_minmax(0,1fr)_360px]'
 
 /** The tree and the run card stay in view while the configuration column scrolls. */
-export const SETUP_STICKY = 'min-[1160px]:sticky min-[1160px]:top-6'
+export const SETUP_STICKY = 'min-[1160px]:sticky min-[1160px]:top-4'
 
 /** Configuration column: node header, then section cards straight on the canvas. */
 export const SETUP_CONFIG_PANEL = 'flex min-w-0 flex-col gap-6'

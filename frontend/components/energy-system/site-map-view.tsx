@@ -652,8 +652,8 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
         )
       })}
 
-      {/* Positioned above the bottom row of view toggle, suggestions, and map controls, centered within the unoccluded map area. */}
-      <div className="pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+3rem)] bottom-12 left-[calc(var(--side-w,0px)+0.625rem)] z-10 flex flex-col items-center gap-1.5 px-2.5 text-[11px] text-[var(--text-default)]">
+      {/* Positioned beside the bottom-right zoom controls so bottom-left view toggle and suggestions popover never collide with map status pills. */}
+      <div className="pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+3rem)] bottom-2.5 left-[calc(var(--side-w,0px)+14rem)] z-10 flex flex-col items-end gap-1.5 text-[11px] text-[var(--text-default)]">
         {note && (
           <p role={coverage.kind === 'error' && !loading ? 'alert' : 'status'} className={cn(BAR, 'px-2.5 py-1 text-center')}>
             {note}

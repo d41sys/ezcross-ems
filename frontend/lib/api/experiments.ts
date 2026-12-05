@@ -260,7 +260,7 @@ function mapToExperiment(r: ExperimentApiResponse): Experiment {
     id: r.id,
     name: r.name,
     environmentId: r.environment_id ?? 0,
-    environmentName: `Environment ${r.environment_id ?? ''}`,
+    environmentName: r.environment_id != null ? `Environment #${r.environment_id}` : '',
     engineId: r.engine_id,
     engineName: r.engine_id,
     service: r.service as ServiceType,

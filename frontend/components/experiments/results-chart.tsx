@@ -114,10 +114,45 @@ const OPTIMIZATION_KPI_LABELS: Record<string, string> = {
   bess_utilisation_pct: 'Battery use',
 }
 
-/** Categorical KPI colours, resolved from `--status-*` / semantic tokens. */
+/** Categorical KPI colours, 10 distinct hues resolved from `--status-*` tokens. */
 function optimizationKpiColors(ct: ChartTheme): string[] {
   const { status } = ct
-  return [status.green, ct.warning, ct.info, status.violet, status.emerald, status.gray, status.moss, status.yellow, status.blue, status.red]
+  return [
+    status.green,
+    status.blue,
+    status.orange,
+    status.violet,
+    status.cyan,
+    status.pink,
+    status.moss,
+    status.red,
+    status.indigo,
+    status.yellow,
+  ]
+}
+
+const PCT_KPI_KEYS = new Set([
+  'peak_reduction',
+  'peak_reduction_pct',
+  'self_suff',
+  'self_sufficiency_pct',
+  'self_consumption',
+  'self_consumption_pct',
+  'bess_utilisation',
+  'bess_utilisation_pct',
+])
+
+function isPercentKpi(kpiId: string): boolean {
+  return PCT_KPI_KEYS.has(kpiId) || kpiId.endsWith('_pct')
+}
+
+function kpiUnitSuffix(kpiId: string): string {
+  if (isPercentKpi(kpiId)) return '%'
+  if (kpiId.endsWith('_eur') || kpiId === 'cost_saving') return ' €'
+  if (kpiId.endsWith('_kwh') || kpiId === 'grid_import' || kpiId === 'grid_export' || kpiId === 'pv_generation') return ' kWh'
+  if (kpiId.endsWith('_kw')) return ' kW'
+  if (kpiId.endsWith('_kg') || kpiId === 'co2_reduction') return ' kg'
+  return ''
 }
 
 /** Tokens of a snake_case KPI key that keep a fixed spelling (units, acronyms). */
@@ -260,6 +295,10 @@ export const OptimizationResultsChart = memo(function OptimizationResultsChart({
     [colors, numericKpiIds],
   )
 
+  const hasPct = useMemo(() => numericKpiIds.some(isPercentKpi), [numericKpiIds])
+  const hasNonPct = useMemo(() => numericKpiIds.some((id) => !isPercentKpi(id)), [numericKpiIds])
+  const splitAxes = hasPct && hasNonPct
+
   const option = useMemo(() => ({
     color: colors,
     tooltip: {
@@ -269,26 +308,54 @@ export const OptimizationResultsChart = memo(function OptimizationResultsChart({
       axisPointer: { type: 'shadow' as const },
       valueFormatter: (value: unknown) => (typeof value === 'number' ? formatNumber(Math.round(value * 100) / 100) : 'n/a'),
     },
-    grid: { left: 8, right: 8, top: 12, bottom: 8, containLabel: true },
+    grid: { left: 8, right: splitAxes ? 12 : 8, top: 18, bottom: 8, containLabel: true },
     xAxis: {
       type: 'category' as const,
       data: algorithms,
       axisLabel: { interval: 0, margin: 10 },
     },
-    yAxis: {
-      type: 'value' as const,
-      axisLabel: { formatter: (v: number) => formatNumber(v), margin: 8 },
-    },
-    series: numericKpiIds.map((kpiId) => ({
-      name: formatKpiLabel(kpiId),
-      type: 'bar' as const,
-      data: algorithms.map(algorithmId => {
-        const value = perAlgorithm[algorithmId]?.kpis?.[kpiId]
-        return typeof value === 'number' && Number.isFinite(value) ? value : null
-      }),
-      barMaxWidth: 28,
-    })),
-  }), [algorithms, colors, numericKpiIds, perAlgorithm])
+    yAxis: splitAxes
+      ? [
+          {
+            type: 'value' as const,
+            axisLabel: { formatter: (v: number) => formatNumber(v), margin: 8 },
+          },
+          {
+            type: 'value' as const,
+            min: 0,
+            max: 100,
+            position: 'right' as const,
+            axisLabel: { formatter: (v: number) => `${formatNumber(v)}%`, margin: 8 },
+            splitLine: { show: false },
+          },
+        ]
+      : {
+          type: 'value' as const,
+          axisLabel: {
+            formatter: (v: number) => (hasPct ? `${formatNumber(v)}%` : formatNumber(v)),
+            margin: 8,
+          },
+        },
+    series: numericKpiIds.map((kpiId) => {
+      const unit = kpiUnitSuffix(kpiId)
+      return {
+        name: formatKpiLabel(kpiId),
+        type: 'bar' as const,
+        ...(splitAxes ? { yAxisIndex: isPercentKpi(kpiId) ? 1 : 0 } : {}),
+        tooltip: unit
+          ? {
+              valueFormatter: (value: unknown) =>
+                typeof value === 'number' ? `${formatNumber(Math.round(value * 100) / 100)}${unit}` : 'n/a',
+            }
+          : undefined,
+        data: algorithms.map(algorithmId => {
+          const value = perAlgorithm[algorithmId]?.kpis?.[kpiId]
+          return typeof value === 'number' && Number.isFinite(value) ? value : null
+        }),
+        barMaxWidth: 28,
+      }
+    }),
+  }), [algorithms, colors, hasPct, numericKpiIds, perAlgorithm, splitAxes])
 
   const toolbar = (
     <div className="flex shrink-0 flex-wrap justify-end gap-1.5">

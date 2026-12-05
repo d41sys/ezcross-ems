@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -43,7 +43,7 @@ describe('EditorDock', () => {
     expect(screen.getByTitle('Drag to add Building')).toBeInTheDocument()
 
     rerender(dock({}))
-    expect(screen.queryByTitle('Drag to add Building')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTitle('Drag to add Building')).not.toBeInTheDocument())
 
     const toggled = vi.fn()
     window.addEventListener('agent:toggle', toggled)
@@ -62,7 +62,7 @@ describe('EditorDock', () => {
     expect(installed).toHaveAttribute('aria-pressed', 'true')
 
     await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('region', { name: 'Installed' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Installed' })).not.toBeInTheDocument())
     expect(installed).toHaveFocus()
 
     await userEvent.click(screen.getByRole('button', { name: 'Templates' }))
@@ -92,7 +92,7 @@ describe('EditorDock', () => {
 
     expect(onSelectLec).toHaveBeenCalledWith(7)
     expect(onHoverLec).toHaveBeenLastCalledWith(null)
-    expect(screen.queryByRole('region', { name: 'Communities' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Communities' })).not.toBeInTheDocument())
   })
 
   it('closes the components palette on a canvas click', async () => {
@@ -101,7 +101,7 @@ describe('EditorDock', () => {
     expect(screen.getByTitle('Drag to add Building')).toBeInTheDocument()
 
     rerender(dock({ components: true, closeSignal: 1 }))
-    expect(screen.queryByTitle('Drag to add Building')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTitle('Drag to add Building')).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: 'Components' })).toHaveAttribute('aria-pressed', 'false')
   })
 

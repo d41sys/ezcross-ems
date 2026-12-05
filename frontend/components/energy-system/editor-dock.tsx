@@ -87,7 +87,7 @@ function ToolPanel({
       initial={reduceMotion ? false : { opacity: 0, scale: 0.92, x: -6 }}
       animate={{ opacity: 1, scale: 1, x: 0 }}
       exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, x: -6 }}
-      transition={{ duration: 0.18, ease: PANEL_EASE }}
+      transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: PANEL_EASE }}
       style={{ transformOrigin: '0 0' }}
       className="pointer-events-auto flex max-h-full w-64 min-w-0 flex-col overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none will-change-[transform,opacity]"
     >

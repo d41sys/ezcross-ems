@@ -45,15 +45,31 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
 }: ScheduleResultCardProps) {
   const [showHistory, setShowHistory] = useState(false)
 
+  const service = schedule.templateConfig?.service as string | undefined
+  const isOptimization = service === 'optimisation' || service === 'optimization'
   const metrics = lastRun?.status === 'completed' ? lastRun.results?.metrics : undefined
   const metricItems: { label: string; value: string; tone?: 'success' }[] = []
-  if (typeof metrics?.rmse === 'number') metricItems.push({ label: 'RMSE', value: metrics.rmse.toFixed(3) })
-  if (typeof metrics?.mae === 'number') metricItems.push({ label: 'MAE', value: metrics.mae.toFixed(3) })
-  if (typeof metrics?.r2 === 'number') metricItems.push({ label: 'R²', value: metrics.r2.toFixed(3) })
-  if (typeof metrics?.cost_saving === 'number') {
-    metricItems.push({ label: 'Saved', value: formatCurrency(metrics.cost_saving), tone: 'success' })
+  if (isOptimization) {
+    if (typeof metrics?.cost_saving === 'number') {
+      metricItems.push({ label: 'Saved', value: formatCurrency(metrics.cost_saving), tone: 'success' })
+    }
+    if (typeof metrics?.aggregator_margin_eur === 'number') {
+      metricItems.push({ label: 'Margin', value: formatCurrency(metrics.aggregator_margin_eur), tone: 'success' })
+    }
+    if (typeof metrics?.self_sufficiency_pct === 'number') {
+      metricItems.push({ label: 'Self-sufficiency', value: `${metrics.self_sufficiency_pct.toFixed(1)}%` })
+    }
+    if (typeof metrics?.peak_reduction_pct === 'number') {
+      metricItems.push({ label: 'Peak reduction', value: `${metrics.peak_reduction_pct.toFixed(1)}%` })
+    }
+  } else {
+    if (typeof metrics?.rmse === 'number') metricItems.push({ label: 'RMSE', value: metrics.rmse.toFixed(3) })
+    if (typeof metrics?.mae === 'number') metricItems.push({ label: 'MAE', value: metrics.mae.toFixed(3) })
+    if (typeof metrics?.r2 === 'number') metricItems.push({ label: 'R²', value: metrics.r2.toFixed(3) })
+    if (typeof metrics?.cost_saving === 'number') {
+      metricItems.push({ label: 'Saved', value: formatCurrency(metrics.cost_saving), tone: 'success' })
+    }
   }
-  const service = schedule.templateConfig?.service as string | undefined
 
   const cronLabel = schedule.cronExpression ? formatCron(schedule.cronExpression) : null
 

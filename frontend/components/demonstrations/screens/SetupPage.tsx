@@ -518,8 +518,8 @@ export function SetupPage({ token }: { token: string }) {
       <div className={SETUP_GRID}>
         {/* Column 1 — structure tree card */}
         <nav aria-label="Structure" className={cn('min-w-0', SETUP_STICKY)}>
-          <Card>
-            <div className="flex h-11 items-center justify-between gap-2 border-b border-(--border-subtle) px-4">
+          <Card className="min-[1160px]:flex min-[1160px]:max-h-[calc(100vh-5.5rem)] min-[1160px]:flex-col min-[1160px]:overflow-hidden">
+            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-(--border-subtle) px-4">
               <Text variant="eyebrow">Structure</Text>
               {envWithBuildings && (
                 <Text mono size="2xs" tone="muted" className="whitespace-nowrap">
@@ -527,7 +527,7 @@ export function SetupPage({ token }: { token: string }) {
                 </Text>
               )}
             </div>
-            <div className="p-2">
+            <div className="min-h-0 flex-1 overflow-y-auto p-2 look-scroll">
               <FadeSwap swapKey={String(envId ?? 'none')}>
                 {tree.length === 0 ? (
                   envsLoading ? (
@@ -1448,7 +1448,8 @@ function RunPanel({
 
   return (
     <aside aria-label="Run" className={cn('min-w-0', SETUP_STICKY)}>
-      <Card>
+      <Card className="min-[1160px]:flex min-[1160px]:max-h-[calc(100vh-5.5rem)] min-[1160px]:flex-col min-[1160px]:overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-y-auto look-scroll">
         {/* Locator map — full bleed across the top, location caption on the map */}
         <div className="relative border-b border-(--border-subtle)">
           <LocatorMap active={siteId} height={SETUP_MAP_HEIGHT} />
@@ -1584,9 +1585,10 @@ function RunPanel({
             </Collapse>
           </div>
         </section>
+        </div>
 
         {/* Actions */}
-        <div className={cn('grid gap-3 border-t border-(--border-subtle) p-5', runId != null && 'grid-cols-2')}>
+        <div className={cn('grid shrink-0 gap-3 border-t border-(--border-subtle) bg-(--surface-bg) p-5', runId != null && 'grid-cols-2')}>
           {runId != null && (
             <Button asChild variant="outline">
               <Link href={`/optimization/run/${runId}`} animation="none">

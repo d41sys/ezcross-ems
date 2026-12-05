@@ -291,16 +291,17 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
 
                     return (
                       <TableRow key={task.id}>
-                        <TableCell className="max-w-[165px]">
+                        <TableCell className="max-w-[220px]">
                           <Link
                             href={`/forecasting/${task.id}`}
-                            className="block max-w-[160px] truncate text-xs font-semibold text-(--text-default)"
+                            animation="none"
+                            className="block max-w-[210px] truncate text-xs font-semibold text-(--text-default) hover:underline"
                             title={task.name}
                           >
                             {task.name}
                           </Link>
                           {task.target_column && (
-                            <Text as="div" size="xs" tone="muted" truncate className="max-w-[160px] text-[11px]">
+                            <Text as="div" size="xs" tone="muted" truncate className="max-w-[210px] text-[11px]">
                               Target:{' '}
                               <Text as="span" mono className="text-[11px]">
                                 {task.target_column}

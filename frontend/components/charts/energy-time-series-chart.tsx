@@ -881,8 +881,11 @@ export function EnergyTimeSeriesChart({
       yAxis: baseYAxes.map((axis, index) => {
         const { min: _min, max: _max, ...rest } = axis
         const shift = 2 * nameShift(index)
+        const fixedPercentAxis = index === 1 && statePercentOnly
         return {
           ...(index === 1 && !statePercentOnly ? rest : axis),
+          // Leave subtle top headroom on auto-scaled value axes so peak lines (e.g. flat tariffs) never clip the top border.
+          ...(!fixedPercentAxis ? { boundaryGap: [0, '8%'] as [number, string] } : {}),
           // An axis with no visible lines has a meaningless scale, so drop its numbers and unit.
           name: axisHasVisible[index] ? axisUnits[index] : '',
           nameLocation: 'end',
