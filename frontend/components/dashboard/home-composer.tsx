@@ -570,14 +570,16 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   <FileChipIcon className="size-3 text-(--accent-text)" aria-hidden="true" />
                   <span className="max-w-28 truncate font-medium">{file.name}</span>
                   <span className="text-[10px] tabular-nums text-(--text-muted)">{formatBytes(file.size)}</span>
-                  <button
+                  <Button
                     type="button"
+                    variant="bare"
+                    size="bare"
                     aria-label={`Remove attachment ${file.name}`}
                     onClick={() => setAttachments((prev) => prev.filter((f) => !(f.name === file.name && f.size === file.size)))}
-                    className="ml-0.5 rounded-full text-(--text-muted) transition-colors hover:text-(--text-default)"
+                    className="ml-0.5 inline-flex size-4 items-center justify-center rounded-full text-(--text-muted) transition-colors hover:text-(--text-default)"
                   >
                     <CloseWorkbenchIcon className="size-3" aria-hidden="true" />
-                  </button>
+                  </Button>
                 </motion.span>
               ))}
             </AnimatePresence>

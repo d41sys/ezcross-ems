@@ -327,7 +327,7 @@ export function EditorDock({
                         {t.buildings.length} building{t.buildings.length !== 1 ? 's' : ''}
                       </Text>
                     </div>
-                    <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">
+                    <div className="pointer-events-none flex shrink-0 gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                       <Button
                         variant="ghost"
                         size="icon"

@@ -22,15 +22,15 @@ function TemplateCard({
   onDelete: () => void
 }) {
   return (
-    <div data-template-card="" className="group flex flex-col gap-2 rounded-token-lg border border-(--border-subtle) p-3 transition-colors hover:border-(--border-default)">
+    <div data-template-card="" className="group flex flex-col gap-2 rounded-[9px] border border-(--border-subtle) p-3 transition-colors hover:border-(--border-default)">
       <Stack direction="row" gap={3} align="center" justify="between">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           {template.category === 'building' ? (
-            <Building2 size={13} className="text-(--text-soft)" />
+            <Building2 size={13} className="shrink-0 text-(--text-soft)" />
           ) : (
-            <LayoutGrid size={13} className="text-(--text-soft)" />
+            <LayoutGrid size={13} className="shrink-0 text-(--text-soft)" />
           )}
-          <Text size="sm" weight="semibold">
+          <Text size="sm" weight="semibold" truncate>
             {template.name}
           </Text>
         </div>
@@ -38,7 +38,7 @@ function TemplateCard({
           variant="ghost"
           size="icon"
           onClick={onDelete}
-          className="h-5 w-5 rounded text-(--text-soft) opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+          className="pointer-events-none h-5 w-5 shrink-0 rounded-[5px] text-(--text-soft) opacity-0 transition-opacity duration-150 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 hover:text-(--danger-foreground) motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
           aria-label="Delete template"
         >
           <Trash2 size={11} />
@@ -58,7 +58,7 @@ function TemplateCard({
         variant="outline"
         size="sm"
         onClick={onApply}
-        className="w-full justify-center rounded-token-md"
+        className="w-full justify-center rounded-[7px]"
       >
         <Plus size={12} />
         <Text size="sm">Use template</Text>
@@ -123,7 +123,7 @@ export function TemplateLibrary({
             />
           ) : (
             <div className="relative isolate flex flex-col gap-2">
-              <SlidingHighlight items="[data-template-card]" className="rounded-token-lg bg-(--surface-subtle)" />
+              <SlidingHighlight items="[data-template-card]" className="rounded-[9px] bg-(--surface-subtle)" />
               {filtered.map((template) => (
                 <TemplateCard
                   key={template.id}

@@ -100,28 +100,21 @@ export function LoginForm() {
           autoComplete="email"
         />
 
-        <div className="flex flex-col gap-1.5">
-          <Input
-            id="password"
-            name="password"
-            type="password"
-            label="Password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            required
-            aria-required="true"
-            aria-invalid={Boolean(visibleError)}
-            aria-describedby={visibleError ? 'login-error' : undefined}
-            autoComplete="current-password"
-          />
-          <div className="flex justify-end">
-            <Link href="/auth/forgot-password" variant="subtle" size="sm">
-              Forgot your password?
-            </Link>
-          </div>
-        </div>
+        <Input
+          id="password"
+          name="password"
+          type="password"
+          label="Password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          required
+          aria-required="true"
+          aria-invalid={Boolean(visibleError)}
+          aria-describedby={visibleError ? 'login-error' : undefined}
+          autoComplete="current-password"
+        />
 
-        <Button type="submit" size="lg" className="w-full mt-2" disabled={isSubmitting}>
+        <Button type="submit" size="lg" className="mt-2 w-full" loading={isSubmitting} disabled={isSubmitting}>
           {isSubmitting ? 'Signing in…' : 'Sign in'}
         </Button>
       </Form>
