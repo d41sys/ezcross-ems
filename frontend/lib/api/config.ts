@@ -32,7 +32,8 @@ export function updateConfigParam(
   scope: string,
   scopeId?: number,
 ): Promise<ConfigParameterRead> {
-  return apiFetch<ConfigParameterRead>(`/config/${key}`, {
+  const encodedKey = key.split('/').map(encodeURIComponent).join('/')
+  return apiFetch<ConfigParameterRead>(`/config/${encodedKey}`, {
     method: 'PATCH',
     token,
     body: JSON.stringify({

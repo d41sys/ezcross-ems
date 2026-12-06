@@ -3,6 +3,16 @@ import { calculateDistance } from './spatial-utils'
 
 type XYPosition = { x: number; y: number }
 
+const DEFAULT_GRID_SPACING = 120
+
+function hasFinitePosition(pos: GridCanvasPosition | undefined): pos is GridCanvasPosition {
+  return pos !== undefined && Number.isFinite(pos.x) && Number.isFinite(pos.y)
+}
+
+function deduplicateIds(nodeIds: string[]): string[] {
+  return Array.from(new Set(nodeIds))
+}
+
 /**
  * Connect nodes in a chain (sorted left-to-right by X position).
  * Returns edges for consecutive pairs: A→B→C→D.
@@ -12,13 +22,18 @@ export function connectInChain(
   positions: Record<string, GridCanvasPosition>,
   gridScale: number = 10,
 ): GridCanvasCustomEdge[] {
-  if (nodeIds.length < 2) return []
+  const uniqueIds = deduplicateIds(nodeIds)
+  if (uniqueIds.length < 2) return []
 
-  const sorted = [...nodeIds].sort((a, b) => {
+  const sorted = [...uniqueIds].sort((a, b) => {
     const posA = positions[a]
     const posB = positions[b]
-    if (!posA || !posB) return 0
-    return posA.x - posB.x
+    const validA = hasFinitePosition(posA)
+    const validB = hasFinitePosition(posB)
+    if (!validA && !validB) return 0
+    if (!validA) return 1
+    if (!validB) return -1
+    return posA.x - posB.x || posA.y - posB.y
   })
 
   const edges: GridCanvasCustomEdge[] = []
@@ -27,9 +42,10 @@ export function connectInChain(
     const target = sorted[i + 1]
     const sourcePos = positions[source]
     const targetPos = positions[target]
-    const dist = sourcePos && targetPos
+    const rawDist = sourcePos && targetPos
       ? calculateDistance(sourcePos, targetPos, gridScale)
-      : undefined
+      : Number.NaN
+    const dist = Number.isFinite(rawDist) ? rawDist : undefined
 
     edges.push({
       id: `custom-${source}-${target}`,
@@ -50,29 +66,37 @@ export function connectInChain(
 export function arrangeInGrid(
   nodeIds: string[],
   positions: Record<string, GridCanvasPosition>,
-  spacing: number = 120,
+  spacing: number = DEFAULT_GRID_SPACING,
 ): Record<string, XYPosition> {
-  if (nodeIds.length === 0) return {}
+  const uniqueIds = deduplicateIds(nodeIds)
+  if (uniqueIds.length === 0) return {}
 
-  let cx = 0, cy = 0, count = 0
-  for (const id of nodeIds) {
+  let cx = 0
+  let cy = 0
+  let count = 0
+  for (const id of uniqueIds) {
     const pos = positions[id]
-    if (pos) { cx += pos.x; cy += pos.y; count++ }
+    if (hasFinitePosition(pos)) {
+      cx += pos.x
+      cy += pos.y
+      count++
+    }
   }
   if (count === 0) return {}
   cx /= count
   cy /= count
 
-  const cols = Math.ceil(Math.sqrt(nodeIds.length))
-  const rows = Math.ceil(nodeIds.length / cols)
-  const offsetX = cx - ((cols - 1) * spacing) / 2
-  const offsetY = cy - ((rows - 1) * spacing) / 2
+  const safeSpacing = Number.isFinite(spacing) && spacing >= 0 ? spacing : DEFAULT_GRID_SPACING
+  const cols = Math.ceil(Math.sqrt(uniqueIds.length))
+  const rows = Math.ceil(uniqueIds.length / cols)
+  const offsetX = cx - ((cols - 1) * safeSpacing) / 2
+  const offsetY = cy - ((rows - 1) * safeSpacing) / 2
 
   const result: Record<string, XYPosition> = {}
-  nodeIds.forEach((id, i) => {
+  uniqueIds.forEach((id, i) => {
     const col = i % cols
     const row = Math.floor(i / cols)
-    result[id] = { x: offsetX + col * spacing, y: offsetY + row * spacing }
+    result[id] = { x: offsetX + col * safeSpacing, y: offsetY + row * safeSpacing }
   })
 
   return result
@@ -85,9 +109,10 @@ export function distributeEvenly(
   nodeIds: string[],
   positions: Record<string, GridCanvasPosition>,
 ): Record<string, XYPosition> {
-  if (nodeIds.length < 3) return {}
+  const uniqueIds = deduplicateIds(nodeIds)
+  if (uniqueIds.length < 3) return {}
 
-  const validIds = nodeIds.filter((id) => positions[id])
+  const validIds = uniqueIds.filter((id) => hasFinitePosition(positions[id]))
   if (validIds.length < 3) return {}
 
   const xs = validIds.map((id) => positions[id].x)

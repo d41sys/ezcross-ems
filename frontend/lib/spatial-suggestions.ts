@@ -32,21 +32,33 @@ export function generateSuggestions(
     ...gridCanvasState.buildingNodePositions,
     ...gridCanvasState.nodePositions,
   }
-  const gridScale = gridCanvasState.grid_scale_meters || 10
+  const rawScale = gridCanvasState.grid_scale_meters
+  const gridScale = typeof rawScale === 'number' && Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 10
   const edges = gridCanvasState.customEdges
+
+  // Deduplicate buildings by ID to avoid duplicate islanded or self-pair suggestions
+  const uniqueBuildings: BuildingInfo[] = []
+  const seenBuildingIds = new Set<number>()
+  for (const building of buildings) {
+    if (seenBuildingIds.has(building.id)) continue
+    seenBuildingIds.add(building.id)
+    uniqueBuildings.push(building)
+  }
 
   // Build adjacency set for quick lookup
   const connectedPairs = new Set<string>()
   for (const edge of edges) {
+    if (edge.source === edge.target) continue
     connectedPairs.add(`${edge.source}|${edge.target}`)
     connectedPairs.add(`${edge.target}|${edge.source}`)
   }
 
-  // 1. Nearby unconnected buildings (< 100m apart, no edge)
-  for (let i = 0; i < buildings.length; i++) {
-    for (let j = i + 1; j < buildings.length; j++) {
-      const a = buildings[i]
-      const b = buildings[j]
+  // 1. Nearby unconnected buildings (<= 100m apart, no edge)
+  for (let i = 0; i < uniqueBuildings.length; i++) {
+    for (let j = i + 1; j < uniqueBuildings.length; j++) {
+      const rawA = uniqueBuildings[i]
+      const rawB = uniqueBuildings[j]
+      const [a, b] = rawA.id <= rawB.id ? [rawA, rawB] : [rawB, rawA]
       const aId = `building-${a.id}`
       const bId = `building-${b.id}`
       const aPos = allPositions[aId]
@@ -55,10 +67,11 @@ export function generateSuggestions(
       if (connectedPairs.has(`${aId}|${bId}`)) continue
 
       const dist = calculateDistance(aPos, bPos, gridScale)
-      if (dist > 100) continue
+      if (!Number.isFinite(dist) || dist > 100) continue
 
       const id = `connect-${a.id}-${b.id}`
-      if (dismissed.has(id)) continue
+      const reverseId = `connect-${b.id}-${a.id}`
+      if (dismissed.has(id) || dismissed.has(reverseId)) continue
 
       suggestions.push({
         id,
@@ -75,7 +88,7 @@ export function generateSuggestions(
   // 2. Long cable warnings (> 300m)
   for (const edge of edges) {
     const dist = edge.distance_meters
-    if (!dist || dist <= 300) continue
+    if (typeof dist !== 'number' || !Number.isFinite(dist) || dist <= 300) continue
 
     const id = `long-cable-${edge.id}`
     if (dismissed.has(id)) continue
@@ -93,11 +106,12 @@ export function generateSuggestions(
   // 3. Islanded buildings (no connections at all)
   const connectedNodes = new Set<string>()
   for (const edge of edges) {
+    if (edge.source === edge.target) continue
     connectedNodes.add(edge.source)
     connectedNodes.add(edge.target)
   }
 
-  for (const building of buildings) {
+  for (const building of uniqueBuildings) {
     const nodeId = `building-${building.id}`
     if (connectedNodes.has(nodeId)) continue
 
