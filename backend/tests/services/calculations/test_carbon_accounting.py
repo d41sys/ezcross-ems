@@ -691,6 +691,189 @@ def test_evaluate_carbon_accounting_optional_branches() -> None:
     assert with_overrides["lifecycle_payback"]["annual_operational_avoided_kg"] == 100.0
 
 
+def test_evaluate_carbon_accounting_8760_step_annual_district_reconciliation() -> None:
+    """8,760-step (1-year hourly) district profile reconciles without float64 drift."""
+    n = 8760
+    demand: list[float] = []
+    pv_gen: list[float] = []
+    gc_series: list[float] = []
+    grid_avg: list[float] = []
+    residual_mix: list[float] = []
+    mef: list[float] = []
+
+    for h in range(n):
+        hod = h % 24
+        doy = h // 24
+        season = 1.0 + 0.35 * math.cos(2.0 * math.pi * (doy - 15) / 365.0)
+        solar_season = 1.0 - 0.55 * math.cos(2.0 * math.pi * (doy - 15) / 365.0)
+
+        base_d = 187.37 if 17 <= hod < 22 else (113.29 if 7 <= hod < 17 else 74.13)
+        demand.append(base_d * season)
+
+        if 7 <= hod < 18:
+            pv = 240.7 * solar_season * math.sin(math.pi * (hod - 7) / 11.0)
+        else:
+            pv = 0.0
+        pv_gen.append(pv)
+
+        gc_series.append(35.3 + 20.7 * math.sin(2.0 * math.pi * h / 48.0 + 0.4))
+        grid_avg.append(280.0 + 95.0 * math.sin(2.0 * math.pi * (hod - 12) / 24.0))
+        residual_mix.append(440.0 + 85.0 * math.sin(2.0 * math.pi * (hod - 12) / 24.0))
+        mef.append(360.0 + 180.0 * math.sin(2.0 * math.pi * (hod - 13) / 24.0))
+
+    b_self = [min(d, pv) for d, pv in zip(demand, pv_gen)]
+    b_imp = [max(0.0, d - pv) for d, pv in zip(demand, pv_gen)]
+    b_exp = [max(0.0, pv - d) for d, pv in zip(demand, pv_gen)]
+    b_cfe = [pv + gc for pv, gc in zip(pv_gen, gc_series)]
+
+    soc = 0.0
+    max_soc = 500.0
+    rte = 0.90
+    c_self: list[float] = []
+    c_imp: list[float] = []
+    c_exp: list[float] = []
+    c_cfe: list[float] = []
+
+    for h in range(n):
+        hod = h % 24
+        d = demand[h]
+        pv = pv_gen[h]
+        direct = min(d, pv)
+        surplus = max(0.0, pv - d)
+        deficit = max(0.0, d - pv)
+
+        charge = min(surplus, max_soc - soc, 125.0)
+        soc += charge
+        rem_exp = surplus - charge
+
+        discharge = 0.0
+        if 17 <= hod < 22 and deficit > 0.0 and soc > 0.0:
+            discharge = min(deficit, soc * rte, 125.0)
+            soc -= discharge / rte
+
+        self_cfe = direct + discharge
+        c_self.append(self_cfe)
+        c_imp.append(deficit - discharge)
+        c_exp.append(rem_exp)
+        c_cfe.append(self_cfe + rem_exp + gc_series[h])
+
+    audit = evaluate_carbon_accounting(
+        {
+            "country": "NL",
+            "interval_minutes": 60.0,
+            "baseline": {
+                "demand_kwh": demand,
+                "grid_import_kwh": b_imp,
+                "grid_export_kwh": b_exp,
+                "self_consumed_cfe_kwh": b_self,
+                "contracted_gc_kwh": gc_series,
+                "cfe_generation_kwh": b_cfe,
+            },
+            "controlled": {
+                "demand_kwh": demand,
+                "grid_import_kwh": c_imp,
+                "grid_export_kwh": c_exp,
+                "self_consumed_cfe_kwh": c_self,
+                "contracted_gc_kwh": gc_series,
+                "cfe_generation_kwh": c_cfe,
+            },
+            "grid_avg_factor_g_per_kwh": grid_avg,
+            "residual_mix_factor_g_per_kwh": residual_mix,
+            "marginal_factor_g_per_kwh": mef,
+            "assets": [{"type": "bess_kwh", "capacity_unit_value": 500.0}],
+            "annualized_net_cost_eur": 3500.0,
+        }
+    )
+    _assert_all_numbers_finite(audit)
+
+    assert audit["intervals"] == 8760
+    assert audit["horizon_hours"] == pytest.approx(8760.0)
+    assert (
+        audit["scope2_dual_reporting"]["baseline"]["energy_reconciliation"][
+            "reconciled"
+        ]
+        is True
+    )
+    assert (
+        audit["scope2_dual_reporting"]["controlled"]["energy_reconciliation"][
+            "reconciled"
+        ]
+        is True
+    )
+    assert (
+        audit["cfe_247_matching"]["baseline"]["energy_reconciliation"]["reconciled"]
+        is True
+    )
+    assert (
+        audit["cfe_247_matching"]["controlled"]["energy_reconciliation"]["reconciled"]
+        is True
+    )
+    assert audit["consequential_mef"]["reconciliation"]["reconciled"] is True
+    assert audit["reconciliation"]["all_balances_reconciled"] is True
+    assert audit["cfe_247_matching"]["cfe_247_uplift_pct_points"] > 0.0
+    assert audit["consequential_mef"]["avoided_emissions_kg"] > 0.0
+    assert audit["lifecycle_payback"] is not None
+    assert audit["lifecycle_payback"]["annualization_factor"] == pytest.approx(1.0)
+
+
+def test_annual_35040_step_15min_mtu_cfe_scope2_and_mef_reconciliation() -> None:
+    """35,040-step (1-year 15-min MTU) regression test for float64 accumulation."""
+    n = 35040
+    demand = [27.13 + 11.7 * math.sin(2.0 * math.pi * i / 96.0) for i in range(n)]
+    cfe_gen = [
+        max(0.0, 41.37 * math.sin(2.0 * math.pi * (i % 96 - 24) / 96.0))
+        for i in range(n)
+    ]
+    grid_share = [0.22 + 0.15 * math.cos(2.0 * math.pi * i / 96.0) for i in range(n)]
+
+    cfe_res = compute_247_cfe_matching(
+        {
+            "demand_kwh": demand,
+            "cfe_generation_kwh": cfe_gen,
+            "grid_cfe_share": grid_share,
+        }
+    )
+    _assert_all_numbers_finite(cfe_res)
+    assert cfe_res["intervals"] == 35040
+    assert cfe_res["energy_reconciliation"]["reconciled"] is True
+
+    grid_imp = [max(0.0, d - g) for d, g in zip(demand, cfe_gen)]
+    self_cfe = [min(d, g) for d, g in zip(demand, cfe_gen)]
+    gc_kwh = [6.37 if (i % 96) < 40 else 1.13 for i in range(n)]
+    scope2_res = compute_scope2_dual_reporting(
+        {
+            "country": "DE",
+            "grid_import_kwh": grid_imp,
+            "self_consumed_cfe_kwh": self_cfe,
+            "contracted_gc_kwh": gc_kwh,
+        }
+    )
+    _assert_all_numbers_finite(scope2_res)
+    assert scope2_res["energy_reconciliation"]["reconciled"] is True
+
+    baseline_net = [d - g for d, g in zip(demand, cfe_gen)]
+    # Controlled profile shifts 5 kWh from evening steps into midday steps
+    controlled_net = [
+        net + (4.7 if 36 <= (i % 96) < 56 else (-4.7 if 68 <= (i % 96) < 88 else 0.0))
+        for i, net in enumerate(baseline_net)
+    ]
+    mef_series = [
+        480.0 if 68 <= (i % 96) < 88 else (195.0 if 36 <= (i % 96) < 56 else 340.0)
+        for i in range(n)
+    ]
+    mef_res = compute_marginal_emissions_delta(
+        {
+            "baseline_net_import_kwh": baseline_net,
+            "controlled_net_import_kwh": controlled_net,
+            "marginal_factor_g_per_kwh": mef_series,
+        }
+    )
+    _assert_all_numbers_finite(mef_res)
+    assert mef_res["intervals"] == 35040
+    assert mef_res["reconciliation"]["reconciled"] is True
+    assert mef_res["avoided_emissions_kg"] > 0.0
+
+
 # ---------------------------------------------------------------------------
 # 6. Strict Validation (NaN, Inf, bool, negative, types, lengths)
 # ---------------------------------------------------------------------------

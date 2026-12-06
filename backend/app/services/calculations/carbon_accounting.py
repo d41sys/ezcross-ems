@@ -19,6 +19,18 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 _EPS: Final[float] = 1e-12
+_REL_TOL: Final[float] = 1e-9
+
+
+def _is_reconciled(lhs: float, rhs: float, *, scale: float = 0.0) -> bool:
+    """Return True when ``lhs`` and ``rhs`` agree within relative + absolute tolerance."""
+    return math.isclose(
+        lhs,
+        rhs,
+        rel_tol=_REL_TOL,
+        abs_tol=max(_EPS, _REL_TOL * abs(scale)),
+    )
+
 
 # Reference default grid emission intensities (gCO2eq/kWh).
 # Clearly tagged as reference defaults derived from European Environment Agency (EEA),
@@ -272,38 +284,39 @@ def compute_scope2_dual_reporting(payload: dict[str, Any]) -> dict[str, Any]:
         min_value=0.0,
     )
 
-    total_grid_import_kwh = 0.0
-    total_self_consumed_cfe_kwh = 0.0
-    total_contracted_gc_supplied_kwh = 0.0
-    total_matched_gc_kwh = 0.0
-    total_excess_gc_kwh = 0.0
-    total_residual_import_kwh = 0.0
-
-    location_emissions_kg = 0.0
-    market_contracted_emissions_kg = 0.0
-    market_residual_emissions_kg = 0.0
+    matched_gc_series: list[float] = []
+    excess_gc_series: list[float] = []
+    residual_import_series: list[float] = []
+    location_emissions_series: list[float] = []
+    market_contracted_series: list[float] = []
+    market_residual_series: list[float] = []
 
     for idx in range(horizon):
         imp = grid_import[idx]
-        self_cfe = self_consumed_cfe[idx]
         gc = contracted_gc[idx]
 
         matched_gc = min(imp, gc)
         excess_gc = max(0.0, gc - imp)
         residual_imp = imp - matched_gc
 
-        total_grid_import_kwh += imp
-        total_self_consumed_cfe_kwh += self_cfe
-        total_contracted_gc_supplied_kwh += gc
-        total_matched_gc_kwh += matched_gc
-        total_excess_gc_kwh += excess_gc
-        total_residual_import_kwh += residual_imp
+        matched_gc_series.append(matched_gc)
+        excess_gc_series.append(excess_gc)
+        residual_import_series.append(residual_imp)
 
-        location_emissions_kg += imp * grid_avg_factors[idx] / 1000.0
-        market_contracted_emissions_kg += matched_gc * contracted_factors[idx] / 1000.0
-        market_residual_emissions_kg += (
-            residual_imp * residual_mix_factors[idx] / 1000.0
-        )
+        location_emissions_series.append(imp * grid_avg_factors[idx] / 1000.0)
+        market_contracted_series.append(matched_gc * contracted_factors[idx] / 1000.0)
+        market_residual_series.append(residual_imp * residual_mix_factors[idx] / 1000.0)
+
+    total_grid_import_kwh = math.fsum(grid_import)
+    total_self_consumed_cfe_kwh = math.fsum(self_consumed_cfe)
+    total_contracted_gc_supplied_kwh = math.fsum(contracted_gc)
+    total_matched_gc_kwh = math.fsum(matched_gc_series)
+    total_excess_gc_kwh = math.fsum(excess_gc_series)
+    total_residual_import_kwh = math.fsum(residual_import_series)
+
+    location_emissions_kg = math.fsum(location_emissions_series)
+    market_contracted_emissions_kg = math.fsum(market_contracted_series)
+    market_residual_emissions_kg = math.fsum(market_residual_series)
 
     market_emissions_kg = market_contracted_emissions_kg + market_residual_emissions_kg
     total_consumption_kwh = total_grid_import_kwh + total_self_consumed_cfe_kwh
@@ -330,9 +343,9 @@ def compute_scope2_dual_reporting(payload: dict[str, Any]) -> dict[str, Any]:
         else 0.0
     )
 
-    energy_balance_error_kwh = abs(
-        (total_matched_cfe_kwh + total_residual_import_kwh) - total_consumption_kwh
-    )
+    reconciled_supply_kwh = total_matched_cfe_kwh + total_residual_import_kwh
+    energy_balance_error_kwh = abs(reconciled_supply_kwh - total_consumption_kwh)
+    scope2_reconciled = _is_reconciled(reconciled_supply_kwh, total_consumption_kwh)
 
     return {
         "methodology": "GHG Protocol Scope 2 Dual Reporting",
@@ -369,7 +382,7 @@ def compute_scope2_dual_reporting(payload: dict[str, Any]) -> dict[str, Any]:
             "matched_cfe_kwh": total_matched_cfe_kwh,
             "residual_import_kwh": total_residual_import_kwh,
             "energy_balance_error_kwh": energy_balance_error_kwh,
-            "reconciled": energy_balance_error_kwh <= _EPS,
+            "reconciled": scope2_reconciled,
         },
     }
 
@@ -412,14 +425,12 @@ def compute_247_cfe_matching(payload: dict[str, Any]) -> dict[str, Any]:
         max_value=1.0,
     )
 
-    total_demand_kwh = 0.0
-    total_cfe_generation_kwh = 0.0
-    contractual_matched_cfe_kwh = 0.0
-    grid_background_cfe_kwh = 0.0
-    total_matched_cfe_kwh = 0.0
-    surplus_cfe_kwh = 0.0
-    uncovered_demand_kwh = 0.0
-    residual_fossil_import_kwh = 0.0
+    contractual_matched_series: list[float] = []
+    grid_background_series: list[float] = []
+    total_matched_series: list[float] = []
+    surplus_series: list[float] = []
+    uncovered_series: list[float] = []
+    residual_fossil_series: list[float] = []
 
     fully_matched_intervals = 0
     partial_cfe_intervals = 0
@@ -438,14 +449,12 @@ def compute_247_cfe_matching(payload: dict[str, Any]) -> dict[str, Any]:
         matched_total = matched_contractual + bg_cfe
         residual_fossil = uncovered - bg_cfe
 
-        total_demand_kwh += d
-        total_cfe_generation_kwh += g
-        contractual_matched_cfe_kwh += matched_contractual
-        grid_background_cfe_kwh += bg_cfe
-        total_matched_cfe_kwh += matched_total
-        surplus_cfe_kwh += surplus
-        uncovered_demand_kwh += uncovered
-        residual_fossil_import_kwh += residual_fossil
+        contractual_matched_series.append(matched_contractual)
+        grid_background_series.append(bg_cfe)
+        total_matched_series.append(matched_total)
+        surplus_series.append(surplus)
+        uncovered_series.append(uncovered)
+        residual_fossil_series.append(residual_fossil)
 
         if d <= _EPS:
             zero_demand_intervals += 1
@@ -455,6 +464,15 @@ def compute_247_cfe_matching(payload: dict[str, Any]) -> dict[str, Any]:
             zero_cfe_intervals += 1
         else:
             partial_cfe_intervals += 1
+
+    total_demand_kwh = math.fsum(demand)
+    total_cfe_generation_kwh = math.fsum(cfe_generation)
+    contractual_matched_cfe_kwh = math.fsum(contractual_matched_series)
+    grid_background_cfe_kwh = math.fsum(grid_background_series)
+    total_matched_cfe_kwh = math.fsum(total_matched_series)
+    surplus_cfe_kwh = math.fsum(surplus_series)
+    uncovered_demand_kwh = math.fsum(uncovered_series)
+    residual_fossil_import_kwh = math.fsum(residual_fossil_series)
 
     if total_demand_kwh > 0.0:
         cfe_247_pct = 100.0 * total_matched_cfe_kwh / total_demand_kwh
@@ -481,12 +499,15 @@ def compute_247_cfe_matching(payload: dict[str, Any]) -> dict[str, Any]:
         else 0.0
     )
 
-    demand_balance_error_kwh = abs(
-        (total_matched_cfe_kwh + residual_fossil_import_kwh) - total_demand_kwh
-    )
+    reconciled_demand_kwh = total_matched_cfe_kwh + residual_fossil_import_kwh
+    reconciled_generation_kwh = contractual_matched_cfe_kwh + surplus_cfe_kwh
+    demand_balance_error_kwh = abs(reconciled_demand_kwh - total_demand_kwh)
     generation_balance_error_kwh = abs(
-        (contractual_matched_cfe_kwh + surplus_cfe_kwh) - total_cfe_generation_kwh
+        reconciled_generation_kwh - total_cfe_generation_kwh
     )
+    cfe_reconciled = _is_reconciled(
+        reconciled_demand_kwh, total_demand_kwh
+    ) and _is_reconciled(reconciled_generation_kwh, total_cfe_generation_kwh)
 
     return {
         "methodology": "EnergyTag 24/7 CFE Granular Certificate Matching",
@@ -512,10 +533,7 @@ def compute_247_cfe_matching(payload: dict[str, Any]) -> dict[str, Any]:
         "energy_reconciliation": {
             "demand_balance_error_kwh": demand_balance_error_kwh,
             "generation_balance_error_kwh": generation_balance_error_kwh,
-            "reconciled": (
-                demand_balance_error_kwh <= _EPS
-                and generation_balance_error_kwh <= _EPS
-            ),
+            "reconciled": cfe_reconciled,
         },
     }
 
@@ -572,15 +590,15 @@ def compute_marginal_emissions_delta(payload: dict[str, Any]) -> dict[str, Any]:
             min_value=0.0,
         )
 
-    baseline_import_kwh = 0.0
-    baseline_export_kwh = 0.0
-    controlled_import_kwh = 0.0
-    controlled_export_kwh = 0.0
+    baseline_import_series: list[float] = []
+    baseline_export_series: list[float] = []
+    controlled_import_series: list[float] = []
+    controlled_export_series: list[float] = []
 
-    baseline_import_emissions_kg = 0.0
-    baseline_export_credit_kg = 0.0
-    controlled_import_emissions_kg = 0.0
-    controlled_export_credit_kg = 0.0
+    baseline_import_emissions_series: list[float] = []
+    baseline_export_credit_series: list[float] = []
+    controlled_import_emissions_series: list[float] = []
+    controlled_export_credit_series: list[float] = []
 
     for idx in range(horizon):
         b_net = baseline_net[idx]
@@ -593,15 +611,25 @@ def compute_marginal_emissions_delta(payload: dict[str, Any]) -> dict[str, Any]:
         c_imp = max(0.0, c_net)
         c_exp = max(0.0, -c_net)
 
-        baseline_import_kwh += b_imp
-        baseline_export_kwh += b_exp
-        controlled_import_kwh += c_imp
-        controlled_export_kwh += c_exp
+        baseline_import_series.append(b_imp)
+        baseline_export_series.append(b_exp)
+        controlled_import_series.append(c_imp)
+        controlled_export_series.append(c_exp)
 
-        baseline_import_emissions_kg += b_imp * mef / 1000.0
-        baseline_export_credit_kg += b_exp * exp_mef / 1000.0
-        controlled_import_emissions_kg += c_imp * mef / 1000.0
-        controlled_export_credit_kg += c_exp * exp_mef / 1000.0
+        baseline_import_emissions_series.append(b_imp * mef / 1000.0)
+        baseline_export_credit_series.append(b_exp * exp_mef / 1000.0)
+        controlled_import_emissions_series.append(c_imp * mef / 1000.0)
+        controlled_export_credit_series.append(c_exp * exp_mef / 1000.0)
+
+    baseline_import_kwh = math.fsum(baseline_import_series)
+    baseline_export_kwh = math.fsum(baseline_export_series)
+    controlled_import_kwh = math.fsum(controlled_import_series)
+    controlled_export_kwh = math.fsum(controlled_export_series)
+
+    baseline_import_emissions_kg = math.fsum(baseline_import_emissions_series)
+    baseline_export_credit_kg = math.fsum(baseline_export_credit_series)
+    controlled_import_emissions_kg = math.fsum(controlled_import_emissions_series)
+    controlled_export_credit_kg = math.fsum(controlled_export_credit_series)
 
     baseline_emissions_kg = baseline_import_emissions_kg - baseline_export_credit_kg
     controlled_emissions_kg = (
@@ -622,9 +650,18 @@ def compute_marginal_emissions_delta(payload: dict[str, Any]) -> dict[str, Any]:
         else None
     )
 
-    decomposition_error_kg = abs(
-        (import_reduction_avoided_kg + export_displacement_avoided_kg)
-        - avoided_emissions_kg
+    recomposed_avoided_kg = import_reduction_avoided_kg + export_displacement_avoided_kg
+    decomposition_error_kg = abs(recomposed_avoided_kg - avoided_emissions_kg)
+    mef_scale_kg = max(
+        baseline_import_emissions_kg,
+        baseline_export_credit_kg,
+        controlled_import_emissions_kg,
+        controlled_export_credit_kg,
+    )
+    mef_reconciled = _is_reconciled(
+        recomposed_avoided_kg,
+        avoided_emissions_kg,
+        scale=mef_scale_kg,
     )
 
     return {
@@ -657,7 +694,7 @@ def compute_marginal_emissions_delta(payload: dict[str, Any]) -> dict[str, Any]:
         },
         "reconciliation": {
             "decomposition_error_kg": decomposition_error_kg,
-            "reconciled": decomposition_error_kg <= _EPS,
+            "reconciled": mef_reconciled,
         },
     }
 
@@ -703,8 +740,8 @@ def compute_lifecycle_carbon_payback(payload: dict[str, Any]) -> dict[str, Any]:
         )
 
     asset_breakdown: list[dict[str, Any]] = []
-    total_embodied_kg = 0.0
-    annualized_embodied_kg = 0.0
+    embodied_series: list[float] = []
+    annualized_embodied_series: list[float] = []
     max_lifetime_years = 0.0
 
     for idx, raw_asset in enumerate(raw_assets):
@@ -754,8 +791,8 @@ def compute_lifecycle_carbon_payback(payload: dict[str, Any]) -> dict[str, Any]:
         embodied_kg = capacity_value * embodied_per_unit
         annual_embodied_kg = embodied_kg / lifetime_years
 
-        total_embodied_kg += embodied_kg
-        annualized_embodied_kg += annual_embodied_kg
+        embodied_series.append(embodied_kg)
+        annualized_embodied_series.append(annual_embodied_kg)
         if lifetime_years > max_lifetime_years:
             max_lifetime_years = lifetime_years
 
@@ -771,6 +808,9 @@ def compute_lifecycle_carbon_payback(payload: dict[str, Any]) -> dict[str, Any]:
                 "used_default_lifetime": used_default_lifetime,
             }
         )
+
+    total_embodied_kg = math.fsum(embodied_series)
+    annualized_embodied_kg = math.fsum(annualized_embodied_series)
 
     if data.get("analysis_horizon_years") is not None:
         analysis_horizon_years = _as_finite_float(
@@ -1036,11 +1076,11 @@ def evaluate_carbon_accounting(payload: dict[str, Any]) -> dict[str, Any]:
     mef_err = float(mef_delta["reconciliation"]["decomposition_error_kg"])
 
     all_reconciled = (
-        b_s2_err <= _EPS
-        and c_s2_err <= _EPS
-        and b_cfe_err <= _EPS
-        and c_cfe_err <= _EPS
-        and mef_err <= _EPS
+        bool(baseline_scope2["energy_reconciliation"]["reconciled"])
+        and bool(controlled_scope2["energy_reconciliation"]["reconciled"])
+        and bool(baseline_cfe["energy_reconciliation"]["reconciled"])
+        and bool(controlled_cfe["energy_reconciliation"]["reconciled"])
+        and bool(mef_delta["reconciliation"]["reconciled"])
     )
 
     return {
