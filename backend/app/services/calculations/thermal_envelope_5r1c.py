@@ -1582,9 +1582,10 @@ def evaluate_building_thermal_flex(payload: dict[str, Any]) -> dict[str, Any]:
         "t_m_init_c": flex_input.get("t_m_init_c", baseline_sim["t_m_final_c"]),
         "t_out_c": flex_input.get("t_out_c", sim_input.get("t_out_c")),
         "dt_seconds": flex_input.get("dt_seconds", baseline_sim["dt_seconds"]),
-        "t_min_c": flex_input.get("t_min_c", baseline_sim["comfort_min_c"]),
-        "t_max_c": flex_input.get("t_max_c", baseline_sim["comfort_max_c"]),
     }
+    if flex_input.get("comfort_category") is None:
+        flex_payload["t_min_c"] = baseline_sim["comfort_min_c"]
+        flex_payload["t_max_c"] = baseline_sim["comfort_max_c"]
 
     for optional_key in (
         "t_sup_c",
@@ -1592,6 +1593,8 @@ def evaluate_building_thermal_flex(payload: dict[str, Any]) -> dict[str, Any]:
         "phi_sol_w",
         "horizon_steps",
         "comfort_category",
+        "t_min_c",
+        "t_max_c",
         "t_heat_set_c",
         "t_cool_set_c",
         "max_heat_w",

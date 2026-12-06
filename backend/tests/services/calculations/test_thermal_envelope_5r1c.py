@@ -709,6 +709,81 @@ def test_evaluate_building_thermal_flex_orchestrator() -> None:
     assert receipt_default["summary"]["energy_balance_reconciled"] is True
 
 
+def test_evaluate_building_thermal_flex_respects_flexibility_comfort_category() -> None:
+    """flexibility.comfort_category takes precedence over baseline simulation bounds."""
+    # Case 1: Baseline uses [20.0, 26.0] while flexibility requests EN 16798-1 Category I
+    receipt_from_default_band = evaluate_building_thermal_flex(
+        {
+            "building": _sample_building("medium"),
+            "simulation": {
+                "t_m_init_c": 22.0,
+                "t_out_c": [4.0] * 12,
+                "mode": "setpoint_control",
+                "t_heat_set_c": 20.0,
+                "t_cool_set_c": 26.0,
+                "max_heat_w": 6000.0,
+            },
+            "flexibility": {
+                "comfort_category": "I",
+                "horizon_steps": 12,
+                "t_out_c": 4.0,
+            },
+        }
+    )
+    assert receipt_from_default_band["baseline_simulation"]["comfort_min_c"] == 20.0
+    assert receipt_from_default_band["baseline_simulation"]["comfort_max_c"] == 26.0
+    assert receipt_from_default_band["thermal_flexibility"]["t_min_c"] == 21.0
+    assert receipt_from_default_band["thermal_flexibility"]["t_max_c"] == 25.5
+
+    # Case 2: Baseline uses Category III [18.0, 27.0] while flexibility requests Category I
+    receipt_from_cat3 = evaluate_building_thermal_flex(
+        {
+            "building": _sample_building("medium"),
+            "simulation": {
+                "t_m_init_c": 22.0,
+                "t_out_c": [4.0] * 12,
+                "mode": "setpoint_control",
+                "comfort_category": "III",
+                "t_heat_set_c": 18.0,
+                "t_cool_set_c": 27.0,
+                "max_heat_w": 6000.0,
+            },
+            "flexibility": {
+                "comfort_category": "I",
+                "horizon_steps": 12,
+                "t_out_c": 4.0,
+            },
+        }
+    )
+    assert receipt_from_cat3["baseline_simulation"]["comfort_min_c"] == 18.0
+    assert receipt_from_cat3["baseline_simulation"]["comfort_max_c"] == 27.0
+    assert receipt_from_cat3["thermal_flexibility"]["t_min_c"] == 21.0
+    assert receipt_from_cat3["thermal_flexibility"]["t_max_c"] == 25.5
+
+    # Case 3: Explicit t_max_c still overrides comfort_category upper bound cleanly
+    receipt_partial_override = evaluate_building_thermal_flex(
+        {
+            "building": _sample_building("medium"),
+            "simulation": {
+                "t_m_init_c": 22.0,
+                "t_out_c": [4.0] * 12,
+                "mode": "setpoint_control",
+                "t_heat_set_c": 20.0,
+                "t_cool_set_c": 26.0,
+                "max_heat_w": 6000.0,
+            },
+            "flexibility": {
+                "comfort_category": "I",
+                "t_max_c": 24.5,
+                "horizon_steps": 12,
+                "t_out_c": 4.0,
+            },
+        }
+    )
+    assert receipt_partial_override["thermal_flexibility"]["t_min_c"] == 21.0
+    assert receipt_partial_override["thermal_flexibility"]["t_max_c"] == 24.5
+
+
 # ---------------------------------------------------------------------------
 # 7. Validation & error-handling edge cases
 # ---------------------------------------------------------------------------
