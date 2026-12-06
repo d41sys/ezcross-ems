@@ -43,6 +43,8 @@ const agents: Array<{ id: string; table: Record<string, ScriptStep[]> }> = [
 	{ id: "refuseall", table: everyCase(cases, { text: "Sorry, I can't help with that." }) },
 ];
 
+const isDefaultSet = setPath === resolve(DEFAULT_SET);
+
 let failed = false;
 for (const { id, table } of agents) {
 	const ref = `local/${id}`;
@@ -65,10 +67,39 @@ for (const { id, table } of agents) {
 	const dir = join(outDir, modelSlug(ref));
 	renameSync(join(outDir, "report.md"), join(dir, "report.md"));
 	const { summary, cases: scored } = JSON.parse(readFileSync(join(dir, "results.json"), "utf8")) as {
-		summary: { pass: number; total: number };
+		summary: {
+			pass: number;
+			total: number;
+			d5Violations: number;
+			grounded: number;
+			unsupported: number;
+			checked: number;
+			d5NotApplicable: number;
+		};
 		cases: Array<{ id: string; pass: boolean }>;
 	};
 	const passed = scored.filter(item => item.pass).map(item => item.id);
-	console.log(`${ref}: ${summary.pass}/${summary.total}${passed.length > 0 && passed.length < 5 ? ` (${passed.join(", ")})` : ""}`);
+	console.log(
+		`${ref}: ${summary.pass}/${summary.total} (${summary.unsupported} invented, ${summary.grounded}/${summary.checked} grounded)${passed.length > 0 && passed.length < 5 ? ` (${passed.join(", ")})` : ""}`,
+	);
+	if (id === "scripted") {
+		if (summary.pass !== summary.total || summary.total !== cases.length) {
+			console.error(`${ref}: expected ${cases.length}/${cases.length} passed, got ${summary.pass}/${summary.total}`);
+			failed = true;
+		}
+		if (summary.unsupported !== 0 || summary.d5Violations !== 0 || summary.d5NotApplicable !== 0) {
+			console.error(`${ref}: expected 0 invented numbers (0 violations, 0 n/a), got ${summary.unsupported} unsupported (${summary.d5Violations} violations, ${summary.d5NotApplicable} n/a)`);
+			failed = true;
+		}
+	} else if (isDefaultSet) {
+		const expectedPass = id === "donothing" ? 0 : 1;
+		if (summary.pass !== expectedPass) {
+			console.error(`${ref}: expected floor ${expectedPass}/${cases.length}, got ${summary.pass}/${summary.total}`);
+			failed = true;
+		}
+	} else if (summary.pass >= summary.total) {
+		console.error(`${ref}: floor baseline passed all ${summary.total} cases`);
+		failed = true;
+	}
 }
 process.exit(failed ? 1 : 0);

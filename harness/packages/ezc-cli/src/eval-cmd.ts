@@ -169,7 +169,7 @@ export async function runEvalCommand(options: EvalCommandOptions): Promise<numbe
 	} else {
 		for (const result of results) {
 			const summary = summarize(result);
-			io.stdout(`${result.ref}: ${summary.pass}/${summary.total} passed, D5 ${summary.unsupported}/${summary.checked} unsupported${result.gated && summary.d5Violations > 0 ? " (gated: exit 1)" : ""}\n`);
+			io.stdout(`${result.ref}: ${summary.pass}/${summary.total} passed, D5 ${summary.unsupported}/${summary.checked} unsupported (${summary.grounded} grounded)${result.gated && summary.d5Violations > 0 ? " (gated: exit 1)" : ""}\n`);
 		}
 		io.stdout(`Report: ${join(outDir, "report.md")}\n`);
 	}

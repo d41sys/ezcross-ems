@@ -35,6 +35,9 @@ export interface ModelSummary {
 	byCategory: Record<Category, { pass: number; total: number }>;
 	/** Cases with at least one unsupported number in a final answer. */
 	d5Violations: number;
+	/** Total grounded (tool-supported) numbers checked across all cases. */
+	grounded: number;
+	/** Total unsupported (invented) numbers across all cases. */
 	unsupported: number;
 	checked: number;
 	/** Cases without a final answer: not a D5 pass. */
@@ -63,6 +66,7 @@ export function summarize(result: ModelResult): ModelSummary {
 		total: result.cases.length,
 		byCategory,
 		d5Violations: 0,
+		grounded: 0,
 		unsupported: 0,
 		checked: 0,
 		d5NotApplicable: 0,
@@ -79,6 +83,7 @@ export function summarize(result: ModelResult): ModelSummary {
 		}
 		if (item.d5.state === "violation") summary.d5Violations += 1;
 		if (item.d5.state === "n/a") summary.d5NotApplicable += 1;
+		summary.grounded += item.d5.grounded;
 		summary.unsupported += item.d5.unsupported.length;
 		summary.checked += item.d5.checked;
 		summary.shortCircuitViolations += item.shortCircuitViolations;
@@ -157,11 +162,20 @@ export function renderReport(header: EvalHeader, results: readonly ModelResult[]
 			}),
 		),
 	);
-	for (const result of results) {
-		lines.push("", `## ${result.ref}`, "");
+	for (const [index, result] of results.entries()) {
+		const summary = summaries[index]!;
+		const inventedLabel = summary.unsupported === 1 ? "invented number" : "invented numbers";
+		const naSuffix = summary.d5NotApplicable > 0 ? `, ${summary.d5NotApplicable} n/a` : "";
+		lines.push(
+			"",
+			`## ${result.ref}`,
+			"",
+			`${summary.unsupported} ${inventedLabel} across ${summary.pass}/${summary.total} cases (${summary.grounded} grounded / ${summary.checked} checked${naSuffix}).`,
+			"",
+		);
 		lines.push(
 			...table(
-				["id", "category", "result", "failed checks", "tools", "outcome", "unsupported numbers"],
+				["id", "category", "result", "failed checks", "tools", "outcome", "unsupported numbers", "grounded / checked"],
 				result.cases.map(item => [
 					item.id,
 					CATEGORY_LABEL[item.category],
@@ -170,6 +184,7 @@ export function renderReport(header: EvalHeader, results: readonly ModelResult[]
 					item.tools.join(" > ") || "-",
 					item.outcome,
 					item.d5.state === "n/a" ? "n/a" : item.d5.unsupported.map(number => number.text).join(", ") || "-",
+					item.d5.state === "n/a" ? "n/a" : `${item.d5.grounded} / ${item.d5.checked}`,
 				]),
 			),
 		);
