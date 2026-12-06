@@ -74,6 +74,8 @@ export interface AssetTypeDefinition {
   readonly defaultCapacityKw?: number
   readonly defaultStorageKwh?: number | null
   readonly defaultEfficiency?: number | null
+  /** Whether the backend `POST /assets` endpoint accepts creating this type (default: true). */
+  readonly creatable?: boolean
 }
 
 export interface AssetValidationResult {
@@ -453,6 +455,7 @@ export const THERMAL_STORAGE_DEFINITION: AssetTypeDefinition = {
   description: 'Sensible thermal energy storage buffer tank with standing heat losses.',
   defaultCapacityKw: 25,
   defaultStorageKwh: 100,
+  creatable: false,
   fields: [
     {
       key: 'storage_kwh',
@@ -665,6 +668,117 @@ export const CHP_DEFINITION: AssetTypeDefinition = {
   ],
 }
 
+export const SOLAR_THERMAL_DEFINITION: AssetTypeDefinition = {
+  type: 'SOLAR_THERMAL',
+  label: 'Solar thermal',
+  shortLabel: 'ST',
+  carrier: 'heat',
+  description: 'Solar thermal collector array harvesting irradiance for heating and domestic hot water.',
+  defaultCapacityKw: 15,
+  defaultEfficiency: 0.75,
+  fields: [
+    {
+      key: 'thermal_capacity_kw',
+      label: 'Thermal capacity',
+      kind: 'number',
+      unit: 'kW',
+      min: 0.5,
+      max: 50000,
+      step: 0.5,
+      required: true,
+      defaultValue: 15,
+      section: 'Sizing',
+    },
+    {
+      key: 'collector_area_m2',
+      label: 'Collector area',
+      kind: 'number',
+      unit: 'm²',
+      min: 1,
+      max: 100000,
+      step: 0.5,
+      required: true,
+      defaultValue: 20,
+      section: 'Sizing',
+    },
+    {
+      key: 'tilt_deg',
+      label: 'Collector tilt',
+      kind: 'number',
+      unit: '°',
+      min: 0,
+      max: 90,
+      step: 1,
+      required: true,
+      defaultValue: 35,
+      section: 'Orientation',
+    },
+    {
+      key: 'azimuth_deg',
+      label: 'Azimuth',
+      kind: 'number',
+      unit: '°',
+      min: 0,
+      max: 360,
+      step: 1,
+      required: true,
+      defaultValue: 180,
+      hint: '0° north, 180° south',
+      section: 'Orientation',
+    },
+    {
+      key: 'optical_efficiency_pct',
+      label: 'Optical efficiency',
+      kind: 'number',
+      unit: '%',
+      min: 30,
+      max: 95,
+      step: 0.5,
+      required: true,
+      defaultValue: 75,
+      section: 'Performance',
+    },
+    {
+      key: 'min_flow_temperature_c',
+      label: 'Minimum flow temperature',
+      kind: 'number',
+      unit: '°C',
+      min: 20,
+      max: 90,
+      step: 1,
+      required: true,
+      defaultValue: 40,
+      section: 'Thermal',
+    },
+    {
+      key: 'max_flow_temperature_c',
+      label: 'Maximum flow temperature',
+      kind: 'number',
+      unit: '°C',
+      min: 30,
+      max: 120,
+      step: 1,
+      required: true,
+      defaultValue: 85,
+      section: 'Thermal',
+    },
+  ],
+  crossFieldRules: [
+    {
+      id: 'min_flow_lt_max_flow',
+      fields: ['min_flow_temperature_c', 'max_flow_temperature_c'],
+      validate: (values) => {
+        const minFlow = Number(values.min_flow_temperature_c)
+        const maxFlow = Number(values.max_flow_temperature_c)
+        if (minFlow >= maxFlow) {
+          return `Minimum flow temperature (${minFlow} °C) must be less than Maximum flow temperature (${maxFlow} °C)`
+        }
+        return null
+      },
+    },
+  ],
+}
+
 export const P2X_DEFINITION: AssetTypeDefinition = {
   type: 'P2X',
   label: 'P2X electrolyser',
@@ -673,6 +787,7 @@ export const P2X_DEFINITION: AssetTypeDefinition = {
   description: 'Power-to-X electrolyser converting surplus electricity into storable fuel.',
   defaultCapacityKw: 100,
   defaultEfficiency: 0.68,
+  creatable: false,
   fields: [
     {
       key: 'rated_input_power_kw',
@@ -740,6 +855,7 @@ export const P2X_DEFINITION: AssetTypeDefinition = {
 
 export const BUILTIN_ASSET_DEFINITIONS: readonly AssetTypeDefinition[] = [
   SOLAR_PV_DEFINITION,
+  SOLAR_THERMAL_DEFINITION,
   BATTERY_DEFINITION,
   EV_CHARGER_DEFINITION,
   HEAT_PUMP_DEFINITION,

@@ -145,6 +145,7 @@ interface AssetCatalogueEntry {
   defaultCapacityKw: number
   defaultStorageKwh?: number | null
   defaultEfficiency?: number | null
+  creatable: boolean
 }
 
 // ── Catalogue ─────────────────────────────────────────────────────────────────
@@ -163,6 +164,7 @@ const VISUAL_META_BY_TYPE: Record<
   }
 > = {
   SOLAR_PV: { label: 'Solar PV', chipKey: 'PV', icon: SunWorkbenchIcon, defaultCapacityKw: 10 },
+  SOLAR_THERMAL: { chipKey: 'PV', icon: SunWorkbenchIcon },
   BATTERY: {
     label: 'Battery',
     chipKey: 'BESS',
@@ -196,6 +198,7 @@ function toCatalogueEntry(def: AssetTypeDefinition): AssetCatalogueEntry {
     defaultCapacityKw: visual?.defaultCapacityKw ?? def.defaultCapacityKw ?? 10,
     defaultStorageKwh: visual?.defaultStorageKwh ?? def.defaultStorageKwh,
     defaultEfficiency: visual?.defaultEfficiency ?? def.defaultEfficiency,
+    creatable: def.creatable !== false,
   }
 }
 
@@ -533,7 +536,7 @@ export function BuildingDetailDialog({
   const enabledTypes = useMemo(() => new Set(assets.map((a) => a.asset_type.toUpperCase())), [assets])
 
   const catalogue = listAssetDefinitions().map(toCatalogueEntry)
-  const availableToAdd = catalogue.filter((d) => !enabledTypes.has(d.assetType))
+  const availableToAdd = catalogue.filter((d) => d.creatable && !enabledTypes.has(d.assetType))
 
   const invalidAssetIds = useMemo(() => {
     const invalid = new Set<number>()
@@ -561,6 +564,7 @@ export function BuildingDetailDialog({
   async function handleAddAsset(def: AssetCatalogueEntry) {
     setAddMenuOpen(false)
     setCreatingType(def.assetType)
+    setSaveError(null)
     try {
       const created = await createAsset(token, {
         name: def.label,
@@ -581,6 +585,12 @@ export function BuildingDetailDialog({
       }
       setSection('assets')
       setOpenAssetId(String(created.id))
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? `Could not add ${def.label}: ${err.message}`
+          : `Could not add ${def.label}.`,
+      )
     } finally {
       setCreatingType(null)
     }
@@ -816,6 +826,7 @@ export function BuildingDetailDialog({
         values={fieldValues}
         showHeader={false}
         showSections={formDef.fields.some((field) => Boolean(field.section))}
+        showAllErrors={invalidAssetIds.has(asset.id)}
         compact
         onValuesChange={(nextRaw, nextValidation) =>
           handleAssetValuesChange(asset, formDef, nextRaw, nextValidation)

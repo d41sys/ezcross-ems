@@ -286,6 +286,7 @@ export function AssetDefinitionForm({
               checked={checked}
               disabled={disabled}
               ariaLabel={field.label}
+              aria-invalid={isInvalid || undefined}
               aria-describedby={describedBy}
               onCheckedChange={(nextChecked) => handleFieldChange(field.key, nextChecked)}
             />

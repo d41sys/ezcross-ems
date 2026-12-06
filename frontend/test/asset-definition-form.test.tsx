@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AssetDefinitionForm } from '@/components/building-panel/asset-definition-form'
@@ -24,6 +25,7 @@ describe('asset-definitions registry & validator', () => {
     expect(types).toEqual(
       expect.arrayContaining([
         'SOLAR_PV',
+        'SOLAR_THERMAL',
         'BATTERY',
         'EV_CHARGER',
         'HEAT_PUMP',
@@ -33,6 +35,10 @@ describe('asset-definitions registry & validator', () => {
         'P2X',
       ]),
     )
+
+    expect(getAssetDefinition('SOLAR_THERMAL')?.creatable).not.toBe(false)
+    expect(getAssetDefinition('THERMAL_STORAGE')?.creatable).toBe(false)
+    expect(getAssetDefinition('P2X')?.creatable).toBe(false)
 
     expect(getAssetDefinition('BESS')?.type).toBe('BATTERY')
     expect(getAssetDefinition('bess')?.type).toBe('BATTERY')
@@ -117,6 +123,21 @@ describe('asset-definitions registry & validator', () => {
     expect(badChpEff.valid).toBe(false)
     expect(badChpEff.formErrors).toContain(
       'Combined electric (55 %) and thermal (55 %) efficiency cannot exceed 100 %',
+    )
+
+    const solarThermal = getAssetDefinition('SOLAR_THERMAL')!
+    const badSolarThermalFlow = validateAssetConfig(solarThermal, {
+      thermal_capacity_kw: 15,
+      collector_area_m2: 20,
+      tilt_deg: 35,
+      azimuth_deg: 180,
+      optical_efficiency_pct: 75,
+      min_flow_temperature_c: 85,
+      max_flow_temperature_c: 80,
+    })
+    expect(badSolarThermalFlow.valid).toBe(false)
+    expect(badSolarThermalFlow.formErrors).toContain(
+      'Minimum flow temperature (85 °C) must be less than Maximum flow temperature (80 °C)',
     )
   })
 
@@ -503,5 +524,76 @@ describe('BuildingDetailDialog inspector integration', () => {
     } finally {
       unregister()
     }
+  })
+
+  it('keeps inline field errors and aria-invalid visible after collapsing and reopening an invalid asset', async () => {
+    const chpAsset: Asset = {
+      id: 301,
+      name: 'Campus CHP',
+      asset_type: 'CHP',
+      capacity_kw: 50,
+      storage_kwh: null,
+      efficiency: 0.85,
+      environment_id: 2,
+      building_id: 11,
+    }
+    const solarThermalAsset: Asset = {
+      id: 302,
+      name: 'Roof Solar Thermal',
+      asset_type: 'SOLAR_THERMAL',
+      capacity_kw: 15,
+      storage_kwh: null,
+      efficiency: 0.75,
+      environment_id: 2,
+      building_id: 11,
+    }
+    mockInspectorApis([chpAsset, solarThermalAsset])
+
+    render(<BuildingDetailDialog embedded building={building} token="tok" onClose={() => {}} />)
+
+    // Open CHP and enter an out-of-range value
+    fireEvent.click(await screen.findByRole('button', { name: /^Campus CHP/ }))
+    const electricInput = await screen.findByLabelText('Electric capacity')
+    fireEvent.change(electricInput, { target: { value: '0' } })
+    expect(screen.getByText('Electric capacity must be between 1 and 50000 kW')).toBeInTheDocument()
+    expect(electricInput).toHaveAttribute('aria-invalid', 'true')
+
+    // Switch away to Solar Thermal (collapsing Campus CHP)
+    fireEvent.click(screen.getByRole('button', { name: /^Roof Solar Thermal/ }))
+    expect(await screen.findByLabelText('Collector area')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Electric capacity')).not.toBeInTheDocument()
+
+    // Reopen Campus CHP — inline error and aria-invalid must still be visible
+    fireEvent.click(screen.getByRole('button', { name: /^Campus CHP/ }))
+    const reopenedInput = await screen.findByLabelText('Electric capacity')
+    expect(reopenedInput).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByText('Electric capacity must be between 1 and 50000 kW')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled()
+  })
+
+  it('excludes non-creatable asset types from Add asset and surfaces creation failures cleanly', async () => {
+    const user = userEvent.setup()
+    mockInspectorApis([])
+    vi.spyOn(envApi, 'createAsset').mockRejectedValue(new Error('422 Unprocessable Entity'))
+
+    render(<BuildingDetailDialog embedded building={building} token="tok" onClose={() => {}} />)
+
+    const addButton = await screen.findByRole('button', { name: /add asset/i })
+    await user.click(addButton)
+
+    // Backend-supported canonical types (including Solar thermal & CHP) are offered
+    const solarThermalItem = await screen.findByRole('menuitem', { name: /solar thermal/i })
+    expect(solarThermalItem).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /^chp$/i })).toBeInTheDocument()
+
+    // Inspectable-only types not accepted by backend AssetCreate are excluded
+    expect(screen.queryByRole('menuitem', { name: /thermal storage/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /p2x electrolyser/i })).not.toBeInTheDocument()
+
+    // A rejected createAsset call surfaces a user-facing alert instead of an unhandled rejection
+    await user.click(solarThermalItem)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not add Solar thermal: 422 Unprocessable Entity',
+    )
   })
 })
