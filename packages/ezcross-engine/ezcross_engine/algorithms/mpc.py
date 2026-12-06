@@ -720,6 +720,11 @@ class MPCDispatch(OptimizationAlgorithm):
             raise ValueError(f"control_step must be an int >= 1, got {control_step!r}")
         if control_step < 1:
             raise ValueError(f"control_step must be >= 1, got {control_step}")
+        if control_step > resolved_horizon:
+            raise ValueError(
+                f"control_step ({control_step}) must be <= "
+                f"prediction_horizon ({resolved_horizon})"
+            )
         validated_limit = _require_finite("time_limit_s", time_limit_s)
         if validated_limit <= 0.0:
             raise ValueError(f"time_limit_s must be > 0, got {validated_limit}")
@@ -826,7 +831,7 @@ class MPCDispatch(OptimizationAlgorithm):
             if window_sol.used_relaxation:
                 relaxed_windows += 1
 
-            accept = min(self._control_step, total_steps - step)
+            accept = min(self._control_step, end - step)
             for k in range(accept):
                 bc_k = window_sol.battery_charge[k]
                 bd_k = window_sol.battery_discharge[k]

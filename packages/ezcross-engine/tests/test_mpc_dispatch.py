@@ -201,10 +201,25 @@ class TestMPCInterface:
             MPCDispatch(prediction_horizon=6, prediction_window=12)
         with pytest.raises(ValueError, match="prediction_horizon"):
             MPCDispatch(prediction_horizon=0)
+        with pytest.raises(ValueError, match="prediction_horizon"):
+            MPCDispatch(prediction_horizon=True)  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="control_step"):
             MPCDispatch(control_step=0)
+        with pytest.raises(ValueError, match="control_step"):
+            MPCDispatch(control_step=True)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="control_step"):
+            MPCDispatch(prediction_horizon=2, control_step=4)
+        with pytest.raises(ValueError, match="control_step"):
+            MPCDispatch(prediction_horizon=1, control_step=2)
         with pytest.raises(ValueError, match="time_limit_s"):
             MPCDispatch(time_limit_s=float("nan"))
+
+    def test_control_step_equal_to_prediction_horizon_is_valid(self) -> None:
+        scenario = _make_scenario()
+        sol = MPCDispatch(prediction_horizon=6, control_step=6).solve(scenario)
+        assert sol.status == OptimisationStatus.OPTIMAL
+        assert sol.metadata.extra_info["windows_solved"] == 4
+        _assert_physics_invariants(sol, scenario)
 
     def test_accepts_scenario_and_legacy_district_forecast_and_entrypoint(self) -> None:
         scenario = _make_scenario()
