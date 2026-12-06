@@ -13,6 +13,7 @@ import pytest
 from app.services.calculations.flexibility_envelope import (
     SIGN_CONVENTION,
     _audit_asset_dispatch,
+    _blend_to_feasible_dispatch,
     aggregate_flexibility_regions,
     build_der_flexibility_envelope,
     disaggregate_flexibility_dispatch,
@@ -1237,3 +1238,235 @@ def test_aliases_explicit_sigma_e_between_inner_outer_and_auditor_detection() ->
     assert v_hp_lo["max_energy_violation_kwh"] > 0.0
     _, v_hp_hi = _audit_asset_dispatch(hp, [6.0, 6.0, 6.0, 6.0])
     assert v_hp_hi["max_energy_violation_kwh"] > 0.0
+
+
+# ---------------------------------------------------------------------------
+# 8. Verifier Regression Tests (Defects 1, 2, 3)
+# ---------------------------------------------------------------------------
+
+
+def test_regression_defect1_lossy_cycling_bess_outer_and_inner_full_length() -> None:
+    """Lossy cycling BESS (p_initial=-20, terminal=40) must have valid outer e_max and full-length inner bounds."""
+    env = build_der_flexibility_envelope(
+        {
+            "asset_id": "bess_edge",
+            "asset_type": "BESS",
+            "horizon": 12,
+            "dt_hours": 1.0,
+            "p_charge_max_kw": 20.0,
+            "p_discharge_max_kw": 20.0,
+            "soc_min_kwh": 0.0,
+            "soc_max_kwh": 40.0,
+            "soc_initial_kwh": 35.0,
+            "soc_final_min_kwh": 40.0,
+            "soc_final_max_kwh": 40.0,
+            "eta_charge": 0.80,
+            "eta_discharge": 0.80,
+            "ramp_up_kw_per_step": 10.0,
+            "ramp_down_kw_per_step": 10.0,
+            "p_initial_kw": -20.0,
+        }
+    )
+    assert len(env["e_inner_min_kwh"]) == 12
+    assert len(env["e_inner_max_kwh"]) == 12
+    # Center trajectory cumulative energy must lie strictly within outer [e_min, e_max].
+    cum_center = 0.0
+    for t in range(12):
+        cum_center += env["p_center_kw"][t]
+        assert env["e_min_kwh"][t] - 1e-9 <= cum_center <= env["e_max_kwh"][t] + 1e-9
+
+    region = aggregate_flexibility_regions({"ders": [env]})
+    assert region["inner_subset_of_outer"] is True
+    assert len(region["e_inner_min_kwh"]) == 12
+    assert len(region["e_inner_max_kwh"]) == 12
+
+    res = disaggregate_flexibility_dispatch(
+        {"region": region, "p_agg_kw": region["p_center_kw"]}
+    )
+    assert res["all_assets_feasible"] is True
+    assert res["disaggregation_reconciled"] is True
+    assert res["max_constraint_violation"] == 0.0
+
+
+def test_regression_defect2_stage2_infeasible_targets_on_ramp_limited_bess_and_hp() -> (
+    None
+):
+    """Stage 2 projection must preserve 0.0 hardware violations on extreme infeasible targets with ramps."""
+    bess_ramped = {
+        "asset_id": "bess_ramp_proj",
+        "asset_type": "BESS",
+        "horizon": 12,
+        "dt_hours": 1.0,
+        "p_charge_max_kw": 20.0,
+        "p_discharge_max_kw": 20.0,
+        "soc_min_kwh": 0.0,
+        "soc_max_kwh": 100.0,
+        "soc_initial_kwh": 50.0,
+        "soc_final_min_kwh": 55.0,
+        "soc_final_max_kwh": 60.0,
+        "eta_charge": 0.92,
+        "eta_discharge": 0.90,
+        "ramp_up_kw_per_step": 4.0,
+        "ramp_down_kw_per_step": 4.0,
+        "p_initial_kw": 0.0,
+    }
+    for extreme_target in ([-100.0] * 12, [100.0] * 12):
+        res = disaggregate_flexibility_dispatch(
+            {"ders": [bess_ramped], "p_agg_kw": extreme_target}
+        )
+        assert res["all_assets_feasible"] is True
+        assert res["max_power_violation_kw"] == 0.0
+        assert res["max_energy_violation_kwh"] == 0.0
+        assert res["max_ramp_violation_kw"] == 0.0
+        assert res["disaggregation_reconciled"] is False
+
+    hp_ramped = {
+        "asset_id": "hp_ramp_proj",
+        "asset_type": "HEAT_PUMP_TCL",
+        "horizon": 12,
+        "dt_hours": 1.0,
+        "thermal_capacitance_kwh_per_c": 10.0,
+        "thermal_conductance_kw_per_c": 0.5,
+        "cop": 3.0,
+        "p_elec_max_kw": 8.0,
+        "outdoor_temp_c": [2.0] * 12,
+        "t_min_c": 19.5,
+        "t_max_c": 22.5,
+        "t_initial_c": 21.0,
+        "ramp_up_kw_per_step": 1.0,
+        "ramp_down_kw_per_step": 1.0,
+        "p_initial_kw": 3.0,
+    }
+    for extreme_hp_target in ([0.0] * 12, [20.0] * 12):
+        res_hp = disaggregate_flexibility_dispatch(
+            {"ders": [hp_ramped], "p_agg_kw": extreme_hp_target}
+        )
+        assert res_hp["all_assets_feasible"] is True
+        assert res_hp["max_power_violation_kw"] == 0.0
+        assert res_hp["max_energy_violation_kwh"] == 0.0
+        assert res_hp["max_ramp_violation_kw"] == 0.0
+        assert res_hp["disaggregation_reconciled"] is False
+
+
+def test_regression_defect3_ramp_constrained_bess_and_ev_feasible_specs() -> None:
+    """Trivially feasible ramp-constrained BESS and EV_V2G specs must build, aggregate, and disaggregate."""
+    bess_spec = {
+        "asset_id": "bess_ramp_ok",
+        "asset_type": "BESS",
+        "horizon": 12,
+        "dt_hours": 1.0,
+        "p_charge_max_kw": 20.0,
+        "p_discharge_max_kw": 20.0,
+        "soc_min_kwh": 0.0,
+        "soc_max_kwh": 100.0,
+        "soc_initial_kwh": 50.0,
+        "soc_final_min_kwh": 55.0,
+        "soc_final_max_kwh": 60.0,
+        "eta_charge": 0.92,
+        "eta_discharge": 0.90,
+        "ramp_up_kw_per_step": 4.0,
+        "ramp_down_kw_per_step": 4.0,
+        "p_initial_kw": 0.0,
+    }
+    ev_spec = {
+        "asset_id": "ev_ramp_ok",
+        "asset_type": "EV_V2G",
+        "horizon": 10,
+        "dt_hours": 1.0,
+        "arrival_step": 1,
+        "departure_step": 8,
+        "p_charge_max_kw": 11.0,
+        "p_v2g_max_kw": 11.0,
+        "battery_capacity_kwh": 60.0,
+        "soc_min_kwh": 5.0,
+        "soc_initial_kwh": 20.0,
+        "target_soc_kwh": 45.0,
+        "eta_charge": 0.92,
+        "eta_discharge": 0.92,
+        "ramp_up_kw_per_step": 2.0,
+        "ramp_down_kw_per_step": 2.0,
+        "p_initial_kw": 0.0,
+    }
+    for spec in (bess_spec, ev_spec):
+        env = build_der_flexibility_envelope(spec)
+        assert env["feasible"] is True
+        _, v_center = _audit_asset_dispatch(env, env["p_center_kw"])
+        assert v_center["max_power_violation_kw"] == 0.0
+        assert v_center["max_energy_violation_kwh"] == 0.0
+        assert v_center["max_ramp_violation_kw"] == 0.0
+
+        reg = aggregate_flexibility_regions({"ders": [env]})
+        assert reg["inner_subset_of_outer"] is True
+        rng = random.Random(314)
+        for _ in range(10):
+            p_agg = _sample_inner_trajectory(reg, rng)
+            res = disaggregate_flexibility_dispatch({"region": reg, "p_agg_kw": p_agg})
+            assert res["all_assets_feasible"] is True
+            assert res["disaggregation_reconciled"] is True
+            assert res["max_constraint_violation"] == 0.0
+
+        # Extreme infeasible pulls on EV must also keep all_assets_feasible == True.
+        h_n = int(env["horizon"])
+        for pull in ([-50.0] * h_n, [50.0] * h_n):
+            res_ext = disaggregate_flexibility_dispatch(
+                {"region": reg, "p_agg_kw": pull}
+            )
+            assert res_ext["all_assets_feasible"] is True
+            assert res_ext["max_constraint_violation"] == 0.0
+
+    # Genuinely ramp-infeasible terminal target must still raise ValueError.
+    with pytest.raises(ValueError, match="unreachable"):
+        build_der_flexibility_envelope(
+            {
+                "asset_id": "ev_ramp_impossible",
+                "asset_type": "EV_V2G",
+                "horizon": 10,
+                "dt_hours": 1.0,
+                "arrival_step": 1,
+                "departure_step": 8,
+                "p_charge_max_kw": 11.0,
+                "p_v2g_max_kw": 11.0,
+                "battery_capacity_kwh": 60.0,
+                "soc_min_kwh": 5.0,
+                "soc_initial_kwh": 20.0,
+                "target_soc_kwh": 55.0,  # max ramp-feasible final SoC is ~49.44 < 55
+                "eta_charge": 0.92,
+                "eta_discharge": 0.92,
+                "ramp_up_kw_per_step": 2.0,
+                "ramp_down_kw_per_step": 2.0,
+                "p_initial_kw": 0.0,
+            }
+        )
+
+    # One-sided ramps (ramp_up only / ramp_down only) and convex safety blend helper.
+    bess_env = build_der_flexibility_envelope(bess_spec)
+    blended_p, _, blended_viol = _blend_to_feasible_dispatch(bess_env, [100.0] * 12)
+    assert len(blended_p) == 12
+    assert max(blended_viol.values()) == 0.0
+
+    for one_sided in (
+        {"ramp_up_kw_per_step": 3.0},
+        {"ramp_down_kw_per_step": 3.0},
+    ):
+        hp_one = build_der_flexibility_envelope(
+            {
+                "asset_id": "hp_one_sided",
+                "asset_type": "HEAT_PUMP_TCL",
+                "horizon": 8,
+                "thermal_capacitance_kwh_per_c": 10.0,
+                "thermal_conductance_kw_per_c": 0.5,
+                "cop": 3.0,
+                "p_elec_max_kw": 8.0,
+                "outdoor_temp_c": [3.0] * 8,
+                "t_min_c": 19.5,
+                "t_max_c": 22.5,
+                "t_initial_c": 21.0,
+                "p_initial_kw": 3.0,
+                **one_sided,
+            }
+        )
+        res_one = disaggregate_flexibility_dispatch(
+            {"ders": [hp_one], "p_agg_kw": [20.0] * 8}
+        )
+        assert res_one["all_assets_feasible"] is True
+        assert res_one["max_constraint_violation"] == 0.0

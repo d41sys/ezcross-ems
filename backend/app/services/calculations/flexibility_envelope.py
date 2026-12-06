@@ -418,6 +418,358 @@ def _storage_energy_from_soc_delta(
     return delta_soc_kwh * eta_discharge
 
 
+def _storage_ramp_continuation_bounds(
+    *,
+    t: int,
+    soc_cur: float,
+    lo_init: float,
+    hi_init: float,
+    p_min: list[float],
+    p_max: list[float],
+    state_min: list[float],
+    state_max: list[float],
+    soc_min: float,
+    soc_max: float,
+    dt_hours: float,
+    eta_charge: float,
+    eta_discharge: float,
+    ramp_up: float | None,
+    ramp_down: float | None,
+) -> tuple[float, float]:
+    """Tighten 1-step storage power interval so a ramp-feasible continuation exists to horizon."""
+    if ramp_up is None and ramp_down is None:
+        return lo_init, hi_init
+
+    n = len(p_min)
+    s_eps = 1e-13 * max(1.0, abs(soc_max), abs(soc_min))
+
+    def _lower_ok(p_t: float) -> bool:
+        s = soc_cur + _storage_delta_soc(p_t, dt_hours, eta_charge, eta_discharge)
+        if s < state_min[t + 1] - s_eps:
+            return False
+        if ramp_up is None:
+            return True
+        s = min(soc_max, s)
+        p_prev = p_t
+        for k in range(t + 1, n):
+            p_k = _clamp(p_prev + ramp_up, p_min[k], p_max[k])
+            s = min(
+                soc_max,
+                s + _storage_delta_soc(p_k, dt_hours, eta_charge, eta_discharge),
+            )
+            if s < state_min[k + 1] - s_eps:
+                return False
+            if p_k >= p_max[k] - 1e-12:
+                return True
+            p_prev = p_k
+        return True
+
+    def _upper_ok(p_t: float) -> bool:
+        s = soc_cur + _storage_delta_soc(p_t, dt_hours, eta_charge, eta_discharge)
+        if s > state_max[t + 1] + s_eps:
+            return False
+        if ramp_down is None:
+            return True
+        s = max(soc_min, s)
+        p_prev = p_t
+        for k in range(t + 1, n):
+            p_k = _clamp(p_prev - ramp_down, p_min[k], p_max[k])
+            s = max(
+                soc_min,
+                s + _storage_delta_soc(p_k, dt_hours, eta_charge, eta_discharge),
+            )
+            if s > state_max[k + 1] + s_eps:
+                return False
+            if p_k <= p_min[k] + 1e-12:
+                return True
+            p_prev = p_k
+        return True
+
+    lo = lo_init
+    hi = hi_init
+    if not _lower_ok(lo):
+        if not _lower_ok(hi):
+            return hi, hi
+        a_b, b_b = lo, hi
+        for _ in range(32):
+            mid = 0.5 * (a_b + b_b)
+            if _lower_ok(mid):
+                b_b = mid
+            else:
+                a_b = mid
+        lo = b_b
+
+    if not _upper_ok(hi):
+        if not _upper_ok(lo):
+            return lo, lo
+        a_b, b_b = lo, hi
+        for _ in range(32):
+            mid = 0.5 * (a_b + b_b)
+            if _upper_ok(mid):
+                a_b = mid
+            else:
+                b_b = mid
+        hi = a_b
+
+    return (lo, hi) if lo <= hi else (0.5 * (lo + hi), 0.5 * (lo + hi))
+
+
+def _thermal_ramp_continuation_bounds(
+    *,
+    t: int,
+    t_cur: float,
+    lo_init: float,
+    hi_init: float,
+    p_min: list[float],
+    p_max: list[float],
+    state_min: list[float],
+    state_max: list[float],
+    t_min_c: float,
+    t_max_c: float,
+    a_decay: float,
+    b_gain: float,
+    outdoor_temp_c: list[float],
+    ramp_up: float | None,
+    ramp_down: float | None,
+) -> tuple[float, float]:
+    """Tighten 1-step heat-pump power interval so a ramp-feasible thermal continuation exists."""
+    if ramp_up is None and ramp_down is None:
+        return lo_init, hi_init
+
+    n = len(p_min)
+    t_eps = 1e-13 * max(1.0, abs(t_max_c), abs(t_min_c))
+
+    def _lower_ok(p_t: float) -> bool:
+        temp = a_decay * t_cur + (1.0 - a_decay) * outdoor_temp_c[t] + b_gain * p_t
+        if temp < state_min[t + 1] - t_eps:
+            return False
+        if ramp_up is None:
+            return True
+        temp = min(t_max_c, temp)
+        p_prev = p_t
+        for k in range(t + 1, n):
+            p_k = _clamp(p_prev + ramp_up, p_min[k], p_max[k])
+            temp = min(
+                t_max_c,
+                a_decay * temp + (1.0 - a_decay) * outdoor_temp_c[k] + b_gain * p_k,
+            )
+            if temp < state_min[k + 1] - t_eps:
+                return False
+            if p_k >= p_max[k] - 1e-12:
+                return True
+            p_prev = p_k
+        return True
+
+    def _upper_ok(p_t: float) -> bool:
+        temp = a_decay * t_cur + (1.0 - a_decay) * outdoor_temp_c[t] + b_gain * p_t
+        if temp > state_max[t + 1] + t_eps:
+            return False
+        if ramp_down is None:
+            return True
+        temp = max(t_min_c, temp)
+        p_prev = p_t
+        for k in range(t + 1, n):
+            p_k = _clamp(p_prev - ramp_down, p_min[k], p_max[k])
+            temp = max(
+                t_min_c,
+                a_decay * temp + (1.0 - a_decay) * outdoor_temp_c[k] + b_gain * p_k,
+            )
+            if temp > state_max[k + 1] + t_eps:
+                return False
+            if p_k <= p_min[k] + 1e-12:
+                return True
+            p_prev = p_k
+        return True
+
+    lo = lo_init
+    hi = hi_init
+    if not _lower_ok(lo):
+        if not _lower_ok(hi):
+            return hi, hi
+        a_b, b_b = lo, hi
+        for _ in range(32):
+            mid = 0.5 * (a_b + b_b)
+            if _lower_ok(mid):
+                b_b = mid
+            else:
+                a_b = mid
+        lo = b_b
+
+    if not _upper_ok(hi):
+        if not _upper_ok(lo):
+            return lo, lo
+        a_b, b_b = lo, hi
+        for _ in range(32):
+            mid = 0.5 * (a_b + b_b)
+            if _upper_ok(mid):
+                a_b = mid
+            else:
+                b_b = mid
+        hi = a_b
+
+    return (lo, hi) if lo <= hi else (0.5 * (lo + hi), 0.5 * (lo + hi))
+
+
+def _build_storage_center(
+    *,
+    asset_id: str,
+    horizon: int,
+    dt_hours: float,
+    p_min: list[float],
+    p_max: list[float],
+    feas_min: list[float],
+    feas_max: list[float],
+    soc_min_kwh: float,
+    soc_max_kwh: float,
+    soc_initial_kwh: float,
+    soc_final_min_kwh: float,
+    soc_final_max_kwh: float,
+    eta_charge: float,
+    eta_discharge: float,
+    ramp_up: float | None,
+    ramp_down: float | None,
+    p_initial: float | None,
+) -> list[float]:
+    """Construct a guaranteed-feasible interior center trajectory for storage (BESS / EV_V2G)."""
+    soc_scale = max(1.0, abs(soc_max_kwh), abs(soc_min_kwh))
+
+    # Fast O(N) path when no ramp limits constrain the trajectory.
+    if ramp_up is None and ramp_down is None:
+        p_center: list[float] = []
+        soc_cur = soc_initial_kwh
+        for t in range(horizon):
+            p_need_min = _storage_inv_delta_soc(
+                feas_min[t + 1] - soc_cur, dt_hours, eta_charge, eta_discharge
+            )
+            p_need_max = _storage_inv_delta_soc(
+                feas_max[t + 1] - soc_cur, dt_hours, eta_charge, eta_discharge
+            )
+            lo_t, hi_t = _snap_interval(
+                max(p_min[t], p_need_min),
+                min(p_max[t], p_need_max),
+                max(1.0, abs(p_min[t]), abs(p_max[t])),
+                f"{asset_id}: infeasible SoC trajectory at step {t}",
+            )
+            s_target = 0.5 * (feas_min[t + 1] + feas_max[t + 1])
+            p_target = _storage_inv_delta_soc(
+                s_target - soc_cur, dt_hours, eta_charge, eta_discharge
+            )
+            p_chosen = _clamp(p_target, lo_t, hi_t)
+            p_center.append(p_chosen)
+            soc_cur += _storage_delta_soc(p_chosen, dt_hours, eta_charge, eta_discharge)
+        return p_center
+
+    # Ramp-aware parametric simulation: monotone in power bias u, respecting [soc_min, soc_max] braking.
+    box_s_min = [soc_min_kwh] * (horizon + 1)
+    box_s_max = [soc_max_kwh] * (horizon + 1)
+
+    def _simulate_bias(bias: float) -> tuple[bool, list[float], float]:
+        traj: list[float] = []
+        soc = soc_initial_kwh
+        prev = p_initial
+        for t in range(horizon):
+            lo_t = p_min[t]
+            hi_t = p_max[t]
+            if prev is not None:
+                if ramp_down is not None:
+                    lo_t = max(lo_t, prev - ramp_down)
+                if ramp_up is not None:
+                    hi_t = min(hi_t, prev + ramp_up)
+            p_need_min = _storage_inv_delta_soc(
+                soc_min_kwh - soc, dt_hours, eta_charge, eta_discharge
+            )
+            p_need_max = _storage_inv_delta_soc(
+                soc_max_kwh - soc, dt_hours, eta_charge, eta_discharge
+            )
+            lo_t = max(lo_t, p_need_min)
+            hi_t = min(hi_t, p_need_max)
+            p_scale = max(1.0, abs(p_min[t]), abs(p_max[t]))
+            if lo_t > hi_t + _tol(p_scale):
+                return False, traj, soc
+            if lo_t > hi_t:
+                mid = 0.5 * (lo_t + hi_t)
+                lo_t, hi_t = mid, mid
+            lo_t, hi_t = _storage_ramp_continuation_bounds(
+                t=t,
+                soc_cur=soc,
+                lo_init=lo_t,
+                hi_init=hi_t,
+                p_min=p_min,
+                p_max=p_max,
+                state_min=box_s_min,
+                state_max=box_s_max,
+                soc_min=soc_min_kwh,
+                soc_max=soc_max_kwh,
+                dt_hours=dt_hours,
+                eta_charge=eta_charge,
+                eta_discharge=eta_discharge,
+                ramp_up=ramp_up,
+                ramp_down=ramp_down,
+            )
+            p_chosen = _clamp(bias, lo_t, hi_t)
+            soc_next = soc + _storage_delta_soc(
+                p_chosen, dt_hours, eta_charge, eta_discharge
+            )
+            if soc_next < soc_min_kwh - _tol(
+                soc_scale
+            ) or soc_next > soc_max_kwh + _tol(soc_scale):
+                return False, traj, soc_next
+            traj.append(p_chosen)
+            soc = soc_next
+            prev = p_chosen
+        return True, traj, soc
+
+    u_lo = min(p_min)
+    u_hi = max(p_max)
+    ok_lo, traj_lo, s_lo = _simulate_bias(u_lo)
+    ok_hi, traj_hi, s_hi = _simulate_bias(u_hi)
+    if not ok_lo or not ok_hi:
+        raise ValueError(
+            f"{asset_id}: ramp limits make feasible SoC trajectory unreachable"
+        )
+
+    ach_min = max(s_lo, soc_final_min_kwh)
+    ach_max = min(s_hi, soc_final_max_kwh)
+    if ach_min > ach_max + _tol(soc_scale):
+        raise ValueError(
+            f"{asset_id}: ramp limits make terminal SoC target "
+            f"[{soc_final_min_kwh}, {soc_final_max_kwh}] unreachable "
+            f"(ramp-reachable=[{s_lo:.6f}, {s_hi:.6f}])"
+        )
+    s_target = 0.5 * (ach_min + ach_max)
+    if _is_close(s_lo, s_target, scale=soc_scale):
+        return traj_lo
+    if _is_close(s_hi, s_target, scale=soc_scale):
+        return traj_hi
+
+    a_u = u_lo
+    b_u = u_hi
+    best_traj = traj_hi
+    best_err = abs(s_hi - s_target)
+    if abs(s_lo - s_target) < best_err:
+        best_traj = traj_lo
+        best_err = abs(s_lo - s_target)
+
+    for _ in range(48):
+        mid_u = 0.5 * (a_u + b_u)
+        ok_m, traj_m, s_m = _simulate_bias(mid_u)
+        if not ok_m:
+            a_u = mid_u
+            continue
+        err_m = abs(s_m - s_target)
+        if err_m < best_err:
+            best_traj = traj_m
+            best_err = err_m
+        if err_m <= _tol(soc_scale) * 0.1:
+            break
+        if s_m < s_target:
+            a_u = mid_u
+        else:
+            b_u = mid_u
+
+    return best_traj
+
+
 def _build_storage_envelope(
     *,
     asset_id: str,
@@ -480,7 +832,7 @@ def _build_storage_envelope(
             f"{asset_id}: infeasible backward SoC corridor at step {t}",
         )
 
-    # Tighten per-step power bounds with 1-step state reachability.
+    # Tighten per-step power bounds with 1-step state reachability, then re-enforce ramp closure.
     for t in range(horizon):
         p_lo_step = _storage_inv_delta_soc(
             feas_min[t + 1] - feas_max[t], dt_hours, eta_charge, eta_discharge
@@ -493,10 +845,32 @@ def _build_storage_envelope(
         p_min[t], p_max[t] = (
             (lo_p, hi_p) if lo_p <= hi_p else (0.5 * (lo_p + hi_p), 0.5 * (lo_p + hi_p))
         )
+    p_min, p_max = _tighten_power_bounds_for_ramps(
+        p_min, p_max, ramp_up, ramp_down, p_initial
+    )
 
-    # Outer cumulative electrical energy bounds.
+    is_lossless = _is_close(eta_charge, 1.0) and _is_close(eta_discharge, 1.0)
+    is_pure_charge = all(val >= -1e-12 for val in p_min)
+    is_pure_discharge = all(val <= 1e-12 for val in p_max)
+    is_exact_linear = is_lossless or is_pure_charge or is_pure_discharge
+
+    # Outer cumulative electrical energy bounds (valid for ALL physically feasible trajectories,
+    # including lossy cycling / discharge-then-charge under ramp constraints).
     cum_p_min = _prefix_sum(p_min, dt_hours)
     cum_p_max = _prefix_sum(p_max, dt_hours)
+    outer_loss_max = (
+        [0.0] * horizon
+        if is_exact_linear
+        else _prefix_sum(
+            [
+                max(
+                    _storage_loss_kwh(p_min[t], dt_hours, eta_charge, eta_discharge),
+                    _storage_loss_kwh(p_max[t], dt_hours, eta_charge, eta_discharge),
+                )
+                for t in range(horizon)
+            ]
+        )
+    )
     e_min: list[float] = []
     e_max: list[float] = []
     for t in range(horizon):
@@ -506,50 +880,44 @@ def _build_storage_envelope(
             ),
             cum_p_min[t],
         )
-        hi_e = min(
-            _storage_energy_from_soc_delta(
-                feas_max[t + 1] - soc_initial_kwh, eta_charge, eta_discharge
-            ),
-            cum_p_max[t],
-        )
+        if is_exact_linear:
+            hi_e = min(
+                _storage_energy_from_soc_delta(
+                    feas_max[t + 1] - soc_initial_kwh, eta_charge, eta_discharge
+                ),
+                cum_p_max[t],
+            )
+        else:
+            hi_e = min(
+                (feas_max[t + 1] - soc_initial_kwh) + outer_loss_max[t],
+                cum_p_max[t],
+            )
         lo_e, hi_e = (
             (lo_e, hi_e) if lo_e <= hi_e else (0.5 * (lo_e + hi_e), 0.5 * (lo_e + hi_e))
         )
         e_min.append(lo_e)
         e_max.append(hi_e)
 
-    # Construct strictly feasible interior center trajectory tracking SoC midpoint.
-    p_center: list[float] = []
-    soc_cur = soc_initial_kwh
-    prev_p: float | None = p_initial
-    for t in range(horizon):
-        lo_t = p_min[t]
-        hi_t = p_max[t]
-        if prev_p is not None:
-            if ramp_down is not None:
-                lo_t = max(lo_t, prev_p - ramp_down)
-            if ramp_up is not None:
-                hi_t = min(hi_t, prev_p + ramp_up)
-        p_need_min = _storage_inv_delta_soc(
-            feas_min[t + 1] - soc_cur, dt_hours, eta_charge, eta_discharge
-        )
-        p_need_max = _storage_inv_delta_soc(
-            feas_max[t + 1] - soc_cur, dt_hours, eta_charge, eta_discharge
-        )
-        lo_t, hi_t = _snap_interval(
-            max(lo_t, p_need_min),
-            min(hi_t, p_need_max),
-            max(1.0, abs(p_min[t]), abs(p_max[t])),
-            f"{asset_id}: ramp limits make feasible SoC trajectory unreachable at step {t}",
-        )
-        s_target = 0.5 * (feas_min[t + 1] + feas_max[t + 1])
-        p_target = _storage_inv_delta_soc(
-            s_target - soc_cur, dt_hours, eta_charge, eta_discharge
-        )
-        p_chosen = _clamp(p_target, lo_t, hi_t)
-        p_center.append(p_chosen)
-        soc_cur += _storage_delta_soc(p_chosen, dt_hours, eta_charge, eta_discharge)
-        prev_p = p_chosen
+    # Construct strictly feasible interior center trajectory (ramp-aware lookahead when needed).
+    p_center = _build_storage_center(
+        asset_id=asset_id,
+        horizon=horizon,
+        dt_hours=dt_hours,
+        p_min=p_min,
+        p_max=p_max,
+        feas_min=feas_min,
+        feas_max=feas_max,
+        soc_min_kwh=soc_min_kwh,
+        soc_max_kwh=soc_max_kwh,
+        soc_initial_kwh=soc_initial_kwh,
+        soc_final_min_kwh=soc_final_min_kwh,
+        soc_final_max_kwh=soc_final_max_kwh,
+        eta_charge=eta_charge,
+        eta_discharge=eta_discharge,
+        ramp_up=ramp_up,
+        ramp_down=ramp_down,
+        p_initial=p_initial,
+    )
 
     p_baseline = (
         list(p_baseline_input) if p_baseline_input is not None else list(p_center)
@@ -557,11 +925,8 @@ def _build_storage_envelope(
 
     # Construct individual guaranteed-feasible inner polytope around p_center.
     e_center = _prefix_sum(p_center, dt_hours)
-    is_lossless = _is_close(eta_charge, 1.0) and _is_close(eta_discharge, 1.0)
-    is_pure_charge = all(val >= -1e-12 for val in p_min)
-    is_pure_discharge = all(val <= 1e-12 for val in p_max)
 
-    if is_lossless or is_pure_charge or is_pure_discharge:
+    if is_exact_linear:
         p_inner_min = list(p_min)
         p_inner_max = list(p_max)
         e_inner_min = list(e_min)
@@ -593,7 +958,6 @@ def _build_storage_envelope(
             cum_b = _prefix_sum(b_ser, dt_hours)
             ei_min: list[float] = []
             ei_max: list[float] = []
-            ok = True
             for t in range(horizon):
                 lo_i = max((feas_min[t + 1] - soc_initial_kwh) + cum_lmax[t], cum_a[t])
                 hi_i = min((feas_max[t + 1] - soc_initial_kwh) + cum_lmin[t], cum_b[t])
@@ -605,13 +969,12 @@ def _build_storage_envelope(
                     or hi_i < e_center[t] - tol_e
                     or lo_i > hi_i + tol_e
                 ):
-                    ok = False
-                    break
+                    return False, [], [], [], []
                 lo_i = min(lo_i, e_center[t])
                 hi_i = max(hi_i, e_center[t])
                 ei_min.append(lo_i)
                 ei_max.append(hi_i)
-            return ok, a_ser, b_ser, ei_min, ei_max
+            return True, a_ser, b_ser, ei_min, ei_max
 
         ok_full, p_in_lo, p_in_hi, e_in_lo, e_in_hi = _lossy_inner_for_rho(1.0)
         if ok_full:
@@ -624,7 +987,19 @@ def _build_storage_envelope(
         else:
             rho_lo = 0.0
             rho_hi = 1.0
-            _, best_p_lo, best_p_hi, best_e_lo, best_e_hi = _lossy_inner_for_rho(0.0)
+            # Guaranteed full-length feasible point-corridor fallback at rho == 0.0.
+            best_p_lo = list(p_center)
+            best_p_hi = list(p_center)
+            best_e_lo = list(e_center)
+            best_e_hi = list(e_center)
+            ok_zero, z_p_lo, z_p_hi, z_e_lo, z_e_hi = _lossy_inner_for_rho(0.0)
+            if ok_zero:
+                best_p_lo, best_p_hi, best_e_lo, best_e_hi = (
+                    z_p_lo,
+                    z_p_hi,
+                    z_e_lo,
+                    z_e_hi,
+                )
             for _ in range(32):
                 rho_mid = 0.5 * (rho_lo + rho_hi)
                 ok_mid, p_lo_m, p_hi_m, e_lo_m, e_hi_m = _lossy_inner_for_rho(rho_mid)
@@ -801,7 +1176,7 @@ def _build_heat_pump_envelope(
             f"{asset_id}: infeasible backward thermal corridor at step {t}",
         )
 
-    # Tighten per-step power bounds using 1-step thermal reachability.
+    # Tighten per-step power bounds using 1-step thermal reachability, then re-enforce ramp closure.
     for t in range(horizon):
         p_lo_step = (
             feas_min[t + 1]
@@ -818,6 +1193,9 @@ def _build_heat_pump_envelope(
         p_min[t], p_max[t] = (
             (lo_p, hi_p) if lo_p <= hi_p else (0.5 * (lo_p + hi_p), 0.5 * (lo_p + hi_p))
         )
+    p_min, p_max = _tighten_power_bounds_for_ramps(
+        p_min, p_max, ramp_up, ramp_down, p_initial
+    )
 
     # Exact outer cumulative electrical energy bounds via pointwise min/max T trajectories.
     p_lo_traj: list[float] = []
@@ -847,7 +1225,7 @@ def _build_heat_pump_envelope(
             mid = 0.5 * (e_min[t] + e_max[t])
             e_min[t], e_max[t] = mid, mid
 
-    # Feasible interior center trajectory targeting midpoint of comfort corridor.
+    # Feasible interior center trajectory targeting midpoint of comfort corridor (with ramp braking).
     p_center: list[float] = []
     t_center: list[float] = [t_initial_c]
     t_cur = t_initial_c
@@ -871,6 +1249,23 @@ def _build_heat_pump_envelope(
             min(hi_t, p_need_max),
             max(1.0, abs(p_min[t]), abs(p_max[t])),
             f"{asset_id}: ramp limits make thermal comfort band unreachable at step {t}",
+        )
+        lo_t, hi_t = _thermal_ramp_continuation_bounds(
+            t=t,
+            t_cur=t_cur,
+            lo_init=lo_t,
+            hi_init=hi_t,
+            p_min=p_min,
+            p_max=p_max,
+            state_min=feas_min,
+            state_max=feas_max,
+            t_min_c=t_min_c,
+            t_max_c=t_max_c,
+            a_decay=a_decay,
+            b_gain=b_gain,
+            outdoor_temp_c=outdoor_temp_c,
+            ramp_up=ramp_up,
+            ramp_down=ramp_down,
         )
         t_mid = 0.5 * (feas_min[t + 1] + feas_max[t + 1])
         p_target = (
@@ -2253,6 +2648,24 @@ def _feasible_projection_disaggregate(
                 )
                 lo_i = max(lo_i, p_need_lo)
                 hi_i = min(hi_i, p_need_hi)
+                if lo_i <= hi_i and (r_up is not None or r_dn is not None):
+                    lo_i, hi_i = _storage_ramp_continuation_bounds(
+                        t=t,
+                        soc_cur=states_cur[i],
+                        lo_init=lo_i,
+                        hi_init=hi_i,
+                        p_min=env["p_min_kw"],
+                        p_max=env["p_max_kw"],
+                        state_min=phys["state_min"],
+                        state_max=phys["state_max"],
+                        soc_min=float(phys["soc_min_kwh"]),
+                        soc_max=float(phys["soc_max_kwh"]),
+                        dt_hours=dt_hours,
+                        eta_charge=eta_c,
+                        eta_discharge=eta_d,
+                        ramp_up=float(r_up) if r_up is not None else None,
+                        ramp_down=float(r_dn) if r_dn is not None else None,
+                    )
             elif kind == "thermal_rc":
                 t_min_next = float(phys["state_min"][t + 1])
                 t_max_next = float(phys["state_max"][t + 1])
@@ -2267,6 +2680,24 @@ def _feasible_projection_disaggregate(
                 ) / b_gain
                 lo_i = max(lo_i, p_need_lo)
                 hi_i = min(hi_i, p_need_hi)
+                if lo_i <= hi_i and (r_up is not None or r_dn is not None):
+                    lo_i, hi_i = _thermal_ramp_continuation_bounds(
+                        t=t,
+                        t_cur=states_cur[i],
+                        lo_init=lo_i,
+                        hi_init=hi_i,
+                        p_min=env["p_min_kw"],
+                        p_max=env["p_max_kw"],
+                        state_min=phys["state_min"],
+                        state_max=phys["state_max"],
+                        t_min_c=float(phys["t_min_c"]),
+                        t_max_c=float(phys["t_max_c"]),
+                        a_decay=a_decay,
+                        b_gain=b_gain,
+                        outdoor_temp_c=phys["outdoor_temp_c"],
+                        ramp_up=float(r_up) if r_up is not None else None,
+                        ramp_down=float(r_dn) if r_dn is not None else None,
+                    )
 
             if lo_i > hi_i:
                 mid = 0.5 * (lo_i + hi_i)
@@ -2325,6 +2756,33 @@ def _feasible_projection_disaggregate(
                 )
 
     return dispatches
+
+
+def _blend_to_feasible_dispatch(
+    env: dict[str, Any],
+    raw_p: list[float],
+) -> tuple[list[float], list[float], dict[str, float]]:
+    """Convexly blend an infeasible per-asset trajectory toward guaranteed-feasible ``p_center``."""
+    c_i = [float(v) for v in env["p_center_kw"]]
+    n = len(c_i)
+    lam_lo = 0.0
+    lam_hi = 1.0
+    best_p = list(c_i)
+    best_st, best_viol = _audit_asset_dispatch(env, best_p)
+    for _ in range(32):
+        lam_mid = 0.5 * (lam_lo + lam_hi)
+        cand_p = [(1.0 - lam_mid) * c_i[k] + lam_mid * raw_p[k] for k in range(n)]
+        c_st, c_viol = _audit_asset_dispatch(env, cand_p)
+        if (
+            c_viol["max_power_violation_kw"] == 0.0
+            and c_viol["max_energy_violation_kwh"] == 0.0
+            and c_viol["max_ramp_violation_kw"] == 0.0
+        ):
+            lam_lo = lam_mid
+            best_p, best_st, best_viol = cand_p, c_st, c_viol
+        else:
+            lam_hi = lam_mid
+    return best_p, best_st, best_viol
 
 
 # ---------------------------------------------------------------------------
@@ -2415,6 +2873,14 @@ def disaggregate_flexibility_dispatch(params: dict[str, Any]) -> dict[str, Any]:
         chosen_viols = []
         for i in range(m):
             st, viol = _audit_asset_dispatch(envelopes[i], chosen_dispatches[i])
+            if (
+                viol["max_power_violation_kw"] > 0.0
+                or viol["max_energy_violation_kwh"] > 0.0
+                or viol["max_ramp_violation_kw"] > 0.0
+            ):
+                chosen_dispatches[i], st, viol = _blend_to_feasible_dispatch(
+                    envelopes[i], chosen_dispatches[i]
+                )
             chosen_states.append(st)
             chosen_viols.append(viol)
         method_used = "feasible_projection"
