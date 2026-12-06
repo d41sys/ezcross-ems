@@ -762,6 +762,135 @@ def test_hard_infeasible_import_and_export_caps_honest_reporting() -> None:
     assert abs(res_exp["community"]["max_export_overload_kw"] - 13.0) < 1e-6
 
 
+def test_max_iter_reached_on_feasible_problem_never_reports_infeasible() -> None:
+    """Exhausting max_iter on a feasible problem must report max_iter_reached, not infeasible."""
+    feasible_pl = _make_sample_payload(
+        m_buildings=2,
+        horizon=24,
+        feeder_import_limit_kw=8.5,
+        feeder_export_limit_kw=6.0,
+    )
+
+    # With max_iter=1, ADMM cannot converge or satisfy the tight feeder cap yet
+    early = solve_admm_lec_coordination({**copy.deepcopy(feasible_pl), "max_iter": 1})
+    assert early["status"] == "max_iter_reached"
+    assert early["converged"] is False
+    assert early["feasible"] is False
+    assert early["iterations"] == 1
+    assert early["community"]["max_feeder_violation_kw"] > 0.0
+
+    # Same problem with full budget converges cleanly to optimal & feasible
+    full = solve_admm_lec_coordination({**copy.deepcopy(feasible_pl), "max_iter": 2000})
+    assert full["status"] == "optimal"
+    assert full["converged"] is True
+    assert full["feasible"] is True
+    assert full["community"]["max_feeder_violation_kw"] <= 1e-5
+
+    # Genuinely infeasible problem still reports status="infeasible" & feasible=False
+    infeasible_pl = {
+        **copy.deepcopy(feasible_pl),
+        "feeder_import_limit_kw": 0.5,
+        "max_iter": 500,
+    }
+    inf_res = solve_admm_lec_coordination(infeasible_pl)
+    assert inf_res["status"] == "infeasible"
+    assert inf_res["feasible"] is False
+    assert inf_res["community"]["max_feeder_violation_kw"] > 1.0
+
+
+def test_uncoordinated_negative_price_with_pv_and_load_curtailment_matches_lp() -> None:
+    """Verify _solve_uncoordinated_building matches HiGHS LP at curtailment saturation breakpoints."""
+    # Verifier repro: negative export/import prices + PV curtailment + simultaneous ch/dis
+    repro: dict[str, Any] = {
+        "dt_hours": 1.0,
+        "feeder_import_limit_kw": 100.0,
+        "feeder_export_limit_kw": 100.0,
+        "import_price_eur_per_kwh": [0.05, -0.50],
+        "export_price_eur_per_kwh": [-0.10, -0.50],
+        "abs_tol": 1e-7,
+        "rel_tol": 1e-6,
+        "buildings": [
+            {
+                "building_id": "single_b",
+                "demand_kw": [0.5, 0.0],
+                "pv_kw": [2.0, 0.0],
+                "bess": {
+                    "capacity_kwh": 10.0,
+                    "max_charge_kw": 6.0,
+                    "max_discharge_kw": 6.0,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_init": 0.5,
+                    "eta_charge": 0.9,
+                    "eta_discharge": 0.9,
+                    "degradation_eur_per_kwh": 0.0,
+                    "enforce_terminal_soc": False,
+                },
+                "allow_pv_curtailment": True,
+                "pv_curtailment_cost_eur_per_kwh": 0.0,
+            }
+        ],
+    }
+    lp_repro = _solve_centralized_highs_lp(repro)
+    assert lp_repro["status"] == 0
+    comp = calculate_admm_lec_coordination(repro)
+    uncoord_cost = comp["uncoordinated"]["individual_total_cost_eur"]
+    coord_cost = comp["coordinated"]["community"]["total_cost_eur"]
+    assert abs(uncoord_cost - lp_repro["fun"]) < 1e-12
+    assert abs(coord_cost - uncoord_cost) < 1e-5
+    assert abs(comp["baseline_comparison"]["cost_savings_vs_individual_eur"]) < 1e-5
+
+    # 40 randomized single-building HiGHS LP cross-checks with negative prices & curtailment
+    rng = random.Random(2710040)
+    for trial in range(40):
+        horizon = rng.choice([2, 4, 8, 12])
+        dt = rng.choice([0.5, 1.0])
+        c_imp = [rng.uniform(-0.60, 0.30) for _ in range(horizon)]
+        c_exp = [c_imp[t] - rng.uniform(0.0, 0.25) for t in range(horizon)]
+        cap = rng.uniform(5.0, 20.0)
+        smin = rng.uniform(0.05, 0.2)
+        smax = rng.uniform(0.8, 0.95)
+        pl: dict[str, Any] = {
+            "dt_hours": dt,
+            "feeder_import_limit_kw": 1e5,
+            "feeder_export_limit_kw": 1e5,
+            "import_price_eur_per_kwh": c_imp,
+            "export_price_eur_per_kwh": c_exp,
+            "max_iter": 1,
+            "buildings": [
+                {
+                    "building_id": f"unc_{trial}",
+                    "demand_kw": [rng.uniform(0.0, 5.0) for _ in range(horizon)],
+                    "pv_kw": [rng.uniform(0.0, 6.0) for _ in range(horizon)],
+                    "bess": {
+                        "capacity_kwh": cap,
+                        "max_charge_kw": rng.uniform(2.0, 8.0),
+                        "max_discharge_kw": rng.uniform(2.0, 8.0),
+                        "soc_min": smin,
+                        "soc_max": smax,
+                        "soc_init": rng.uniform(smin, smax),
+                        "eta_charge": rng.uniform(0.80, 0.98),
+                        "eta_discharge": rng.uniform(0.80, 0.98),
+                        "degradation_eur_per_kwh": rng.choice([0.0, 0.0, 0.005, 0.02]),
+                        "enforce_terminal_soc": rng.choice([True, False]),
+                    },
+                    "allow_pv_curtailment": True,
+                    "pv_curtailment_cost_eur_per_kwh": rng.choice([0.0, 0.02, 0.08]),
+                    "max_load_curtailment_kw": rng.choice([0.0, 1.5, 3.0]),
+                    "load_curtailment_cost_eur_per_kwh": rng.choice([0.0, 0.10, 0.40]),
+                }
+            ],
+        }
+        lp_val = _solve_centralized_highs_lp(pl)["fun"]
+        unc_val = calculate_admm_lec_coordination(pl)["uncoordinated"][
+            "individual_total_cost_eur"
+        ]
+        rel_err = abs(unc_val - lp_val) / max(1.0, abs(lp_val))
+        assert rel_err < 1e-10, (
+            f"Trial {trial}: LP={lp_val:.8f}, uncoord={unc_val:.8f}, err={rel_err:.2e}"
+        )
+
+
 def test_flat_bess_keys_single_step_and_extreme_negative_price_zero_deg() -> None:
     """Exercise flat BESS schema, T=1, single building, and negative prices with deg=0."""
     # Single step T=1 with flat BESS keys & omitted export price / feeder_export_limit

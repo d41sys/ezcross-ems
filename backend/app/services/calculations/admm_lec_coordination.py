@@ -1477,7 +1477,6 @@ def _solve_uncoordinated_building(
     p_shed = [0.0] * horizon
 
     diff_eta = (1.0 / eta_d) - eta_c
-    mu_cross = (2.0 * deg / diff_eta) if diff_eta > _EPS else math.inf
 
     for t in range(horizon):
         mu = _invert_polyline(sum_ms[t], sum_ys[t], soc[t])
@@ -1498,17 +1497,24 @@ def _solve_uncoordinated_building(
             pch0 = 0.0
             pdis0 = min(p_dis_max, -de * eta_d / dt_hours)
 
-        if mu >= mu_cross - _POLY_MERGE_EPS and diff_eta > _EPS:
+        if diff_eta > _EPS:
             w_max = min(eta_c * (p_ch_max - pch0), (p_dis_max - pdis0) / eta_d)
             if w_max > 0.0:
-                # Choose w in [0, w_max] minimizing LP stage cost
+                # Choose w in [0, w_max] minimizing LP stage cost for fixed de.
+                # All interior piecewise-linear breakpoints occur where base_p(w)
+                # hits 0, -max_pv_curtailment_kw[t], or +max_load_curtailment_kw[t].
                 coeff_u = (1.0 / eta_c) - eta_d
                 coeff_deg = deg * ((1.0 / eta_c) + eta_d)
-                # Breakpoints: w=0, w=w_max, and where base+u0+coeff_u*w = 0
+                base_u0 = building.base_net_kw[t] + pch0 - pdis0
                 w_cands = [0.0, w_max]
-                w_zero = -(building.base_net_kw[t] + pch0 - pdis0) / coeff_u
-                if 0.0 < w_zero < w_max:
-                    w_cands.append(w_zero)
+                for target_base_p in (
+                    0.0,
+                    -building.max_pv_curtailment_kw[t],
+                    building.max_load_curtailment_kw[t],
+                ):
+                    w_cand = (target_base_p - base_u0) / coeff_u
+                    if 0.0 < w_cand < w_max:
+                        w_cands.append(w_cand)
                 best_w = 0.0
                 best_val = math.inf
                 for w_val in w_cands:
@@ -1521,7 +1527,9 @@ def _solve_uncoordinated_building(
                         + building.load_curtailment_cost_eur_per_kwh * ps_try
                         + coeff_deg * w_val
                     )
-                    if val < best_val - 1e-14:
+                    if val < best_val - 1e-14 or (
+                        abs(val - best_val) <= 1e-14 and w_val < best_w
+                    ):
                         best_val = val
                         best_w = w_val
                 pch0 += best_w / eta_c
@@ -2235,10 +2243,7 @@ def solve_admm_lec_coordination(payload: Mapping[str, Any]) -> dict[str, Any]:
     )
     feasible = (not infeasible_detected) and hard_cap_ok
 
-    if infeasible_detected or (
-        not hard_cap_ok
-        and community["max_feeder_violation_kw"] > max(1e-2, 100.0 * spec.feeder_tol_kw)
-    ):
+    if infeasible_detected:
         status = "infeasible"
     elif converged:
         status = "optimal"
