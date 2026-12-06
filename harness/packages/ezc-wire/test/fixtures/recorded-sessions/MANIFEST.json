@@ -1,0 +1,84 @@
+{
+  "wireProtocolVersion": 2,
+  "typesSource": {
+    "path": "harness/packages/ezc-wire/src/types.ts",
+    "sha256": "21f9afa23d630d6cdbf338db7970418cb3d55f7f296ffe6b4844728b8ff3bc76"
+  },
+  "coverage": {
+    "clientFrameTypes": [
+      "abort",
+      "answer",
+      "approve",
+      "deny",
+      "followUp",
+      "hello",
+      "new_session",
+      "prompt",
+      "steer"
+    ],
+    "hostFrameTypes": [
+      "approval-end",
+      "approval-request",
+      "bye",
+      "error",
+      "event",
+      "outcome",
+      "question-end",
+      "question-request",
+      "snapshot",
+      "state",
+      "welcome"
+    ],
+    "agentEventTypes": [
+      "agent_end",
+      "agent_start",
+      "message_end",
+      "message_start",
+      "message_update",
+      "notice",
+      "tool_execution_end",
+      "tool_execution_start",
+      "tool_execution_update",
+      "turn_end",
+      "turn_start"
+    ]
+  },
+  "sessions": [
+    {
+      "id": "01-forecast-tool-turn",
+      "file": "01-forecast-tool-turn.ndjson",
+      "description": "Full forecasting turn with image prompt, steer, followUp, thinking stripping, streaming updates, tool execution progress, and completed run outcome.",
+      "frameCount": 26,
+      "clientFrameCount": 4,
+      "hostFrameCount": 22,
+      "sha256": "98fb228ac34b30d73eaeb52a4583e2fbd75c9fe608f697f78a546beef7c9b1c9"
+    },
+    {
+      "id": "02-approval-allow-and-deny",
+      "file": "02-approval-allow-and-deny.ndjson",
+      "description": "Policy-gated workflow covering both an approved simulation tool call and a denied dispatch tool call with info/warning notices and error toolResult.",
+      "frameCount": 26,
+      "clientFrameCount": 4,
+      "hostFrameCount": 22,
+      "sha256": "d3f29b71c7458ae34dbcef9b22987c48ae123e59a6d1add18776321ac95c208c"
+    },
+    {
+      "id": "03-clarifying-question-and-answer",
+      "file": "03-clarifying-question-and-answer.ndjson",
+      "description": "Clarifying ask_user workflow exercising both option selection with pre-flight confirmIssues and custom free-text answers plus a synthetic continuation message.",
+      "frameCount": 23,
+      "clientFrameCount": 4,
+      "hostFrameCount": 19,
+      "sha256": "0dcd4eb7cf46573e521a45da47906f00fa6ca0c971a0752edb4423b5409f5fdc"
+    },
+    {
+      "id": "04-mid-stream-abort-and-reconnect-replay",
+      "file": "04-mid-stream-abort-and-reconnect-replay.ndjson",
+      "description": "Busy new_session rejection (error), mid-stream abort, host restart bye, reconnect snapshot restoring stream + activeTools + open approval, completion, and fresh new_session.",
+      "frameCount": 31,
+      "clientFrameCount": 7,
+      "hostFrameCount": 24,
+      "sha256": "93e557ac4b30d31f71f54db1ee62ca539acb9069d105070108b4e74645c09103"
+    }
+  ]
+}
