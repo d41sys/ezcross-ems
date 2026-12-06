@@ -1462,6 +1462,22 @@ def _compute_max_servable_water(inp: _SimulationInput) -> tuple[list[float], flo
     return q_served, v_hi
 
 
+def _merge_intervals(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Merge overlapping or touching closed intervals ``[a, b]``."""
+    if not intervals:
+        return []
+    intervals.sort()
+    merged: list[tuple[float, float]] = [intervals[0]]
+    for lo, hi in intervals[1:]:
+        prev_lo, prev_hi = merged[-1]
+        if lo <= prev_hi + 1e-12:
+            if hi > prev_hi:
+                merged[-1] = (prev_lo, hi)
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
 def _project_pump_q_min(
     q_cont: list[float],
     q_served: list[float],
@@ -1476,48 +1492,137 @@ def _project_pump_q_min(
     n = inp.horizon_steps
     dt = inp.step_hours
     res = inp.reservoir
+    v_init = res.v_init_m3
     v_min_eff = res.v_min_effective_m3
     v_max = res.v_max_m3
     q_max = inp.pump.q_max_m3_per_h
+    q_min_vol = q_min * dt
+    q_max_vol = q_max * dt
+    vol_tol = _scaled_tol(res.capacity_m3, rel=1e-11, abs_tol=1e-11)
 
-    # Backward suffix feasibility bounds so every step can still reach v_target_end
+    # Exact backward feasible-interval propagation for discrete action set {0} U [q_min, q_max]
+    feasible_sets: list[list[tuple[float, float]]] = [[] for _ in range(n + 1)]
+    feasible_sets[n] = [(v_target_end, v_max)]
+    for t in range(n - 1, -1, -1):
+        d_vol = q_served[t] * dt
+        prev_intervals: list[tuple[float, float]] = []
+        for a, b in feasible_sets[t + 1]:
+            # Branch 1: pump OFF (q = 0) -> v - d_vol in [a, b]
+            lo0 = max(v_min_eff, a + d_vol)
+            hi0 = min(v_max, b + d_vol)
+            if lo0 <= hi0 + 1e-12:
+                prev_intervals.append((lo0, max(lo0, hi0)))
+            # Branch 2: pump ON (q in [q_min, q_max]) -> v + q*dt - d_vol in [a, b]
+            lo1 = max(v_min_eff, a + d_vol - q_max_vol)
+            hi1 = min(v_max, b + d_vol - q_min_vol)
+            if lo1 <= hi1 + 1e-12:
+                prev_intervals.append((lo1, max(lo1, hi1)))
+        merged = _merge_intervals(prev_intervals)
+        if len(merged) > 64:
+            # Keep widest intervals if pathological fixed-speed step fragments
+            merged.sort(key=lambda iv: iv[1] - iv[0], reverse=True)
+            merged = _merge_intervals(merged[:64])
+        feasible_sets[t] = merged
+
+    discrete_feasible = any(
+        a - vol_tol <= v_init <= b + vol_tol for a, b in feasible_sets[0]
+    )
+
+    # Fallback continuous suffix bounds only if no discrete schedule exists from v_init
     v_req_min: list[float] = [v_min_eff] * (n + 1)
     v_req_max: list[float] = [v_max] * (n + 1)
-    v_req_min[n] = v_target_end
-    v_req_max[n] = v_max
-    for t in range(n - 1, -1, -1):
-        v_req_min[t] = max(v_min_eff, v_req_min[t + 1] - (q_max - q_served[t]) * dt)
-        v_req_max[t] = min(v_max, v_req_max[t + 1] + q_served[t] * dt)
+    if not discrete_feasible:
+        v_req_min[n] = v_target_end
+        v_req_max[n] = v_max
+        for t in range(n - 1, -1, -1):
+            v_req_min[t] = max(v_min_eff, v_req_min[t + 1] - (q_max - q_served[t]) * dt)
+            v_req_max[t] = min(v_max, v_req_max[t + 1] + q_served[t] * dt)
 
     q_out: list[float] = [0.0] * n
-    v = res.v_init_m3
+    v = v_init
+    running = 0.0
+    comp = 0.0
     carry_vol = 0.0
 
     for t in range(n):
         d = q_served[t]
-        q_lo = max(0.0, d + (v_req_min[t + 1] - v) / dt)
-        q_hi = min(q_max, max(0.0, d + (v_req_max[t + 1] - v) / dt))
-        if q_lo > q_hi:
-            q_lo = q_hi
+        desired = q_cont[t] + carry_vol / dt
 
-        target = min(q_hi, max(q_lo, q_cont[t] + carry_vol / dt))
-        if 0.0 < target < q_min:
-            can_zero = q_lo <= 1e-12
-            can_qmin = q_min <= q_hi + 1e-12
-            if can_zero and can_qmin:
-                q_chosen = q_min if target >= 0.5 * q_min else 0.0
-            elif can_qmin:
-                q_chosen = min(q_hi, q_min)
+        if discrete_feasible:
+            next_set = feasible_sets[t + 1]
+            # Check exact Neumaier v_next for q = 0.0
+            dv0 = -d * dt
+            s0 = running + dv0
+            c0 = comp + (
+                (running - s0) + dv0
+                if abs(running) >= abs(dv0)
+                else (dv0 - s0) + running
+            )
+            v_zero = v_init + (s0 + c0)
+            can_zero = v_zero >= v_min_eff and any(
+                a - vol_tol <= v_zero <= b + vol_tol for a, b in next_set
+            )
+
+            best_q_on: float | None = None
+            best_on_dist = math.inf
+            for a, b in next_set:
+                qa = max(q_min, d + (a - v) / dt)
+                qb = min(q_max, d + (b - v) / dt)
+                if qa > qb + vol_tol / dt:
+                    continue
+                if qa > qb:
+                    mid = min(q_max, max(q_min, 0.5 * (qa + qb)))
+                    qa = mid
+                    qb = mid
+                q_cand = min(qb, max(qa, desired))
+                q_cand = min(q_max, max(q_min, q_cand))
+                dist = abs(q_cand - desired)
+                if dist < best_on_dist:
+                    best_on_dist = dist
+                    best_q_on = q_cand
+
+            if can_zero and best_q_on is not None:
+                q_chosen = 0.0 if desired <= 0.5 * best_q_on else best_q_on
             elif can_zero:
                 q_chosen = 0.0
+            elif best_q_on is not None:
+                q_chosen = best_q_on
+            else:
+                q_lo = max(0.0, d + (v_min_eff - v) / dt)
+                q_hi = min(q_max, max(0.0, d + (v_max - v) / dt))
+                q_chosen = min(q_hi, max(q_lo, desired))
+        else:
+            q_lo = max(0.0, d + (v_req_min[t + 1] - v) / dt)
+            q_hi = min(q_max, max(0.0, d + (v_req_max[t + 1] - v) / dt))
+            if q_lo > q_hi:
+                q_lo = q_hi
+            target = min(q_hi, max(q_lo, desired))
+            if 0.0 < target < q_min:
+                can_zero_fb = q_lo <= 1e-12
+                can_qmin_fb = q_min <= q_hi + 1e-12
+                if can_zero_fb and can_qmin_fb:
+                    q_chosen = q_min if target >= 0.5 * q_min else 0.0
+                elif can_qmin_fb:
+                    q_chosen = min(q_hi, q_min)
+                elif can_zero_fb:
+                    q_chosen = 0.0
+                else:
+                    q_chosen = target
             else:
                 q_chosen = target
-        else:
-            q_chosen = target
 
         carry_vol += (q_cont[t] - q_chosen) * dt
         q_out[t] = q_chosen
-        v = min(v_max, max(v_min_eff, v + (q_chosen - d) * dt))
+        dv = (q_chosen - d) * dt
+        s_try = running + dv
+        c_try = comp + (
+            (running - s_try) + dv
+            if abs(running) >= abs(dv)
+            else (dv - s_try) + running
+        )
+        running = s_try
+        comp = c_try
+        v = v_init + (running + comp)
 
     return q_out
 
@@ -1825,21 +1930,70 @@ def _optimize_pumping_pass(
     return q_opt
 
 
+def _reconstruct_causal_flare(
+    b_chp: Sequence[float],
+    biogas: _BiogasSpec,
+    step_hours: float,
+) -> list[float]:
+    """Derive causal safety flaring strictly from gasometer overflow above ``g_max``."""
+    n = len(b_chp)
+    g_init = biogas.g_init_nm3
+    g_max = biogas.g_max_nm3
+    inflow = biogas.inflow_nm3_per_h
+    b_flare: list[float] = [0.0] * n
+
+    running = 0.0
+    comp = 0.0
+    for t in range(n):
+        dg = (inflow[t] - b_chp[t]) * step_hours
+        s_try = running + dg
+        c_try = comp + (
+            (running - s_try) + dg
+            if abs(running) >= abs(dg)
+            else (dg - s_try) + running
+        )
+        g_tent = g_init + (s_try + c_try)
+        if g_tent > g_max:
+            bf = (g_tent - g_max) / step_hours
+            dg = (inflow[t] - b_chp[t] - bf) * step_hours
+            s_try = running + dg
+            c_try = comp + (
+                (running - s_try) + dg
+                if abs(running) >= abs(dg)
+                else (dg - s_try) + running
+            )
+            g_tent = g_init + (s_try + c_try)
+            if g_tent > g_max:
+                bf = math.nextafter(bf, math.inf)
+                dg = (inflow[t] - b_chp[t] - bf) * step_hours
+                s_try = running + dg
+                c_try = comp + (
+                    (running - s_try) + dg
+                    if abs(running) >= abs(dg)
+                    else (dg - s_try) + running
+                )
+            b_flare[t] = bf
+        running = s_try
+        comp = c_try
+
+    return b_flare
+
+
 def _project_biogas_b_min(
     b_chp_cont: list[float],
-    b_flare_cont: list[float],
     biogas: _BiogasSpec,
     step_hours: float,
     g_target_end: float,
     b_export_cap: Sequence[float] | None = None,
 ) -> tuple[list[float], list[float]]:
-    """Project continuous CHP biogas flow onto ``{0} U [b_min, b_max]`` preserving conservation."""
+    """Project continuous CHP biogas flow onto ``{0} U [b_min, b_max]`` with causal flaring."""
     b_min = biogas.b_chp_min_nm3_per_h
     if b_min <= 0.0:
-        return b_chp_cont, b_flare_cont
+        return b_chp_cont, _reconstruct_causal_flare(b_chp_cont, biogas, step_hours)
 
     n = len(b_chp_cont)
     dt = step_hours
+    g_init = biogas.g_init_nm3
     g_min = biogas.g_min_nm3
     g_max = biogas.g_max_nm3
     b_max = biogas.b_chp_max_nm3_per_h
@@ -1847,7 +2001,9 @@ def _project_biogas_b_min(
 
     b_chp_out: list[float] = [0.0] * n
     b_flare_out: list[float] = [0.0] * n
-    g = biogas.g_init_nm3
+    g = g_init
+    running = 0.0
+    comp = 0.0
 
     for t in range(n):
         max_avail = max(0.0, inflow[t] + (g - g_min) / dt)
@@ -1864,21 +2020,52 @@ def _project_biogas_b_min(
             else:
                 bc = 0.0
 
-        bf = max(0.0, b_flare_cont[t])
-        # Ensure gasometer stays in [g_min, g_max]
-        g_next = g + (inflow[t] - bc - bf) * dt
+        # Causal overflow flaring only when g_next > g_max
+        dg = (inflow[t] - bc) * dt
+        s_try = running + dg
+        c_try = comp + (
+            (running - s_try) + dg
+            if abs(running) >= abs(dg)
+            else (dg - s_try) + running
+        )
+        g_next = g_init + (s_try + c_try)
         if g_next < g_min:
-            bf = max(0.0, bf - (g_min - g_next) / dt)
-            g_next = g + (inflow[t] - bc - bf) * dt
-            if g_next < g_min:
-                bc = 0.0
-                g_next = g + (inflow[t] - bc - bf) * dt
+            bc = 0.0
+            dg = inflow[t] * dt
+            s_try = running + dg
+            c_try = comp + (
+                (running - s_try) + dg
+                if abs(running) >= abs(dg)
+                else (dg - s_try) + running
+            )
+            g_next = g_init + (s_try + c_try)
+
+        bf = 0.0
         if g_next > g_max:
-            bf += (g_next - g_max) / dt
-            g_next = g_max
+            bf = (g_next - g_max) / dt
+            dg = (inflow[t] - bc - bf) * dt
+            s_try = running + dg
+            c_try = comp + (
+                (running - s_try) + dg
+                if abs(running) >= abs(dg)
+                else (dg - s_try) + running
+            )
+            g_next = g_init + (s_try + c_try)
+            if g_next > g_max:
+                bf = math.nextafter(bf, math.inf)
+                dg = (inflow[t] - bc - bf) * dt
+                s_try = running + dg
+                c_try = comp + (
+                    (running - s_try) + dg
+                    if abs(running) >= abs(dg)
+                    else (dg - s_try) + running
+                )
+                g_next = g_init + (s_try + c_try)
 
         b_chp_out[t] = bc
         b_flare_out[t] = bf
+        running = s_try
+        comp = c_try
         g = g_next
 
     return b_chp_out, b_flare_out
@@ -1891,7 +2078,7 @@ def _optimize_biogas_pass(
     import_cap_per_step: Sequence[float] | None = None,
     cap_penalty_per_kwh: float = 0.0,
 ) -> tuple[list[float], list[float]]:
-    """Optimize biogas gasometer storage, CHP dispatch, and flaring in ``O(T log T)``."""
+    """Optimize biogas gasometer storage, CHP dispatch, and causal flaring in ``O(T log T)``."""
     n = inp.horizon_steps
     biogas = inp.biogas
     if biogas is None:
@@ -1936,6 +2123,12 @@ def _optimize_biogas_pass(
     aux_load = inp.aux_load_kw
     allow_exp = inp.allow_grid_export
     exp_lim = inp.grid_export_limit_kw
+    imp_lim = inp.grid_import_limit_kw
+    imp_lim_penalty = (
+        max(1e4, 100.0 * max(abs(p) for p in imp_prices) + cap_penalty_per_kwh + 1e4)
+        if imp_lim is not None
+        else 0.0
+    )
 
     # For each step, record profitable CHP tranches (strictly cheaper than flaring)
     step_tranches: list[list[tuple[float, float]]] = [[] for _ in range(n)]
@@ -1947,26 +2140,42 @@ def _optimize_biogas_pass(
         max_chp_vol = b_max * dt
         tranches: list[tuple[float, float]] = []
         used_chp_vol = 0.0
+        # Strictly decreasing flare cost with t so overflow flaring occurs causally at step t
+        flare_cost_t = _FLARE_TIE_BREAK_COST * (1.0 + (n - t) / n)
+
+        # 0. Grid-import-limit shaving CHP tranche (highest priority above grid_import_limit_kw)
+        if imp_lim is not None and net_imp_no_chp > imp_lim:
+            lim_excess_kw = net_imp_no_chp - imp_lim
+            lim_vol = min(max_chp_vol, (lim_excess_kw / elec_yield) * dt)
+            lim_cost = (chp_om - imp_prices[t] - imp_lim_penalty) * elec_yield
+            if lim_vol > 1e-15 and lim_cost < flare_cost_t:
+                tranches.append((lim_cost, lim_vol))
+                used_chp_vol += lim_vol
+                net_imp_no_chp = max(0.0, net_imp_no_chp - (lim_vol / dt) * elec_yield)
 
         # 1. Peak-shaving CHP tranche (above import_cap_per_step[t])
+        rem_chp_vol = max_chp_vol - used_chp_vol
         cap_kw = import_cap_per_step[t] if import_cap_per_step is not None else None
-        if cap_kw is not None and net_imp_no_chp > cap_kw and cap_penalty_per_kwh > 0.0:
+        if (
+            rem_chp_vol > 1e-15
+            and cap_kw is not None
+            and net_imp_no_chp > cap_kw
+            and cap_penalty_per_kwh > 0.0
+        ):
             peak_excess_kw = net_imp_no_chp - cap_kw
-            peak_vol = min(max_chp_vol, (peak_excess_kw / elec_yield) * dt)
+            peak_vol = min(rem_chp_vol, (peak_excess_kw / elec_yield) * dt)
             peak_cost = (chp_om - imp_prices[t] - cap_penalty_per_kwh) * elec_yield
-            if peak_vol > 1e-15 and peak_cost < _FLARE_TIE_BREAK_COST:
+            if peak_vol > 1e-15 and peak_cost < flare_cost_t:
                 tranches.append((peak_cost, peak_vol))
                 used_chp_vol += peak_vol
-                net_imp_no_chp -= peak_excess_kw * (
-                    peak_vol / ((peak_excess_kw / elec_yield) * dt)
-                )
+                net_imp_no_chp = max(0.0, net_imp_no_chp - (peak_vol / dt) * elec_yield)
 
         # 2. Normal grid-import displacement CHP tranche
         rem_chp_vol = max_chp_vol - used_chp_vol
         if rem_chp_vol > 1e-15 and net_imp_no_chp > 1e-15:
             imp_vol = min(rem_chp_vol, (net_imp_no_chp / elec_yield) * dt)
             imp_cost = (chp_om - imp_prices[t]) * elec_yield
-            if imp_vol > 1e-15 and imp_cost < _FLARE_TIE_BREAK_COST:
+            if imp_vol > 1e-15 and imp_cost < flare_cost_t:
                 tranches.append((imp_cost, imp_vol))
                 used_chp_vol += imp_vol
 
@@ -1981,24 +2190,22 @@ def _optimize_biogas_pass(
             else:
                 exp_vol = rem_chp_vol
             exp_cost = (chp_om - exp_prices[t]) * elec_yield
-            if exp_vol > 1e-15 and exp_cost < _FLARE_TIE_BREAK_COST:
+            if exp_vol > 1e-15 and exp_cost < flare_cost_t:
                 tranches.append((exp_cost, exp_vol))
                 used_chp_vol += exp_vol
 
         profitable_chp_cap_nm3[t] = used_chp_vol
-        # 4. Unlimited safety flare tranche (zero financial cost, tiny positive tie-breaker)
-        tranches.append((_FLARE_TIE_BREAK_COST, flare_cap))
+        # 4. Unlimited safety flare tranche (zero financial cost, causal decreasing tie-breaker)
+        tranches.append((flare_cost_t, flare_cap))
         tranches.sort(key=lambda item: item[0])
         step_tranches[t] = tranches
 
     z_alloc = _solve_cumulative_min_cost_flow(lower_bounds, upper_bounds, step_tranches)
 
     b_chp: list[float] = [0.0] * n
-    b_flare: list[float] = [0.0] * n
     for t in range(n):
         z_t = max(0.0, z_alloc[t])
         chp_vol = min(z_t, profitable_chp_cap_nm3[t])
-        flare_vol = max(0.0, z_t - chp_vol)
         bc_rate = min(b_max, chp_vol / dt)
         if not allow_exp:
             max_elec_t = pump_elec_kw[t] + aux_load[t]
@@ -2007,7 +2214,6 @@ def _optimize_biogas_pass(
                 if bc_rate * elec_yield > max_elec_t and bc_rate > 0.0:
                     bc_rate = math.nextafter(bc_rate, 0.0)
         b_chp[t] = bc_rate
-        b_flare[t] = flare_vol / dt
 
     if biogas.b_chp_min_nm3_per_h > 0.0:
         b_exp_cap: list[float] | None = None
@@ -2025,8 +2231,10 @@ def _optimize_biogas_pass(
                 for t in range(n)
             ]
         b_chp, b_flare = _project_biogas_b_min(
-            b_chp, b_flare, biogas, dt, g_target_end, b_exp_cap
+            b_chp, biogas, dt, g_target_end, b_exp_cap
         )
+    else:
+        b_flare = _reconstruct_causal_flare(b_chp, biogas, dt)
 
     return b_chp, b_flare
 
@@ -2077,6 +2285,25 @@ def _run_flexible_dispatch(
     else:
         g_target_end = 0.0
 
+    def _feasibility_metrics(ev: _ScheduleEvaluation) -> tuple[float, int, float]:
+        imp_excess = 0.0
+        if inp.grid_import_limit_kw is not None:
+            lim = inp.grid_import_limit_kw
+            lim_tol = _scaled_tol(max(lim, 1.0))
+            imp_excess = math.fsum(
+                (g - lim) * inp.step_hours
+                for g in ev.grid_import_kw
+                if g > lim + lim_tol
+            )
+        q_min_val = inp.pump.q_min_m3_per_h
+        q_min_viol = 0
+        if q_min_val > 0.0:
+            q_tol = _scaled_tol(q_min_val)
+            for q_val in ev.pump_flow_m3_per_h:
+                if 1e-12 < q_val < q_min_val - q_tol:
+                    q_min_viol += 1
+        return (imp_excess, q_min_viol, ev.unmet_water_m3)
+
     def _try_candidate(
         q_cand: list[float],
         bc_cand: list[float],
@@ -2084,9 +2311,29 @@ def _run_flexible_dispatch(
         current_best: _ScheduleEvaluation,
     ) -> _ScheduleEvaluation:
         cand = _evaluate_schedule(inp, q_cand, q_served_flex, bc_cand, bf_cand)
+        c_imp, c_qviol, c_unmet = _feasibility_metrics(cand)
+        b_imp, b_qviol, b_unmet = _feasibility_metrics(current_best)
+
+        # Lexicographic priority:
+        # 1. grid_import_limit_kw excess
+        if c_imp < b_imp - 1e-9:
+            return cand
+        if c_imp > b_imp + 1e-9:
+            return current_best
+        # 2. q_min_m3_per_h discrete violations
+        if c_qviol < b_qviol:
+            return cand
+        if c_qviol > b_qviol:
+            return current_best
+        # 3. Unmet water demand
+        if c_unmet < b_unmet - 1e-9:
+            return cand
+        if c_unmet > b_unmet + 1e-9:
+            return current_best
+        # 4. Exact total cost (energy + demand charge)
         if cand.total_cost_eur < current_best.total_cost_eur - 1e-12:
             return cand
-        # Tie-break: if equal cost within tolerance, prefer lower peak or less flaring
+        # 5. Tie-breakers: lower flaring, then lower peak grid import
         if abs(cand.total_cost_eur - current_best.total_cost_eur) <= 1e-12:
             if cand.biogas_flared_nm3 < current_best.biogas_flared_nm3 - 1e-9:
                 return cand

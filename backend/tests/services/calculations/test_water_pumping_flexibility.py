@@ -233,6 +233,71 @@ class TestReservoirAndFireReserve:
         for q in res["flexible"]["timeseries"]["pump_flow_m3_per_h"]:
             assert q == 0.0 or (q >= q_min - 1e-9 and q <= 180.0 + 1e-9)
 
+    def test_q_min_enforced_when_v_init_near_or_at_v_max(self) -> None:
+        # Verifier Repro 1: v_max - v_init = 20 < q_min * dt = 80
+        res1 = simulate_water_pumping_flexibility(
+            _base_payload(
+                horizon=12,
+                step_hours=1.0,
+                demand=[30.0] * 12,
+                prices=[0.02] * 4 + [0.40] * 8,
+                pump_overrides={"q_min_m3_per_h": 80.0, "q_max_m3_per_h": 200.0},
+                reservoir_overrides={
+                    "capacity_m3": 1000.0,
+                    "v_min_m3": 100.0,
+                    "v_fire_reserve_m3": 200.0,
+                    "v_max_m3": 900.0,
+                    "v_init_m3": 880.0,
+                },
+            )
+        )
+        assert res1["kpis"]["fire_reserve_respected"] is True
+        assert res1["kpis"]["cost_dominant"] is True
+        for q in res1["flexible"]["timeseries"]["pump_flow_m3_per_h"]:
+            assert q == 0.0 or (q >= 80.0 - 1e-9 and q <= 200.0 + 1e-9)
+
+        # Verifier Repro 2: v_init == v_max == 1000, q_min == 60
+        res2 = simulate_water_pumping_flexibility(
+            _base_payload(
+                horizon=24,
+                step_hours=1.0,
+                demand=[30.0] * 24,
+                prices=[0.05] * 8 + [0.30] * 16,
+                pump_overrides={"q_min_m3_per_h": 60.0, "q_max_m3_per_h": 200.0},
+                reservoir_overrides={
+                    "capacity_m3": 1000.0,
+                    "v_min_m3": 100.0,
+                    "v_fire_reserve_m3": 200.0,
+                    "v_max_m3": 1000.0,
+                    "v_init_m3": 1000.0,
+                },
+            )
+        )
+        assert res2["kpis"]["fire_reserve_respected"] is True
+        assert res2["kpis"]["cost_dominant"] is True
+        for q in res2["flexible"]["timeseries"]["pump_flow_m3_per_h"]:
+            assert q == 0.0 or (q >= 60.0 - 1e-9 and q <= 200.0 + 1e-9)
+
+        # Degenerate tiny usable tank (< q_min * dt): graceful fallback without breaching fire reserve
+        res_tiny = simulate_water_pumping_flexibility(
+            _base_payload(
+                horizon=6,
+                step_hours=1.0,
+                demand=[30.0] * 6,
+                prices=[0.05, 0.30, 0.05, 0.30, 0.05, 0.30],
+                pump_overrides={"q_min_m3_per_h": 80.0, "q_max_m3_per_h": 200.0},
+                reservoir_overrides={
+                    "capacity_m3": 500.0,
+                    "v_min_m3": 100.0,
+                    "v_fire_reserve_m3": 480.0,
+                    "v_max_m3": 500.0,
+                    "v_init_m3": 490.0,
+                },
+            )
+        )
+        assert res_tiny["kpis"]["fire_reserve_respected"] is True
+        assert res_tiny["kpis"]["cost_dominant"] is True
+
     def test_infeasible_peak_demand_reports_unmet_water_explicitly(self) -> None:
         # Demand surges above q_max + available reservoir above fire reserve
         payload = _base_payload(
@@ -478,6 +543,92 @@ class TestBiogasGasometerAndCHP:
             res["flexible"]["summary"]["biogas_self_sufficiency_ratio"]
             > res["baseline"]["summary"]["biogas_self_sufficiency_ratio"]
         )
+        # Causal safety flaring invariant: flaring only occurs when gasometer is at g_max
+        for branch in ("baseline", "flexible"):
+            fl = res[branch]["timeseries"]["biogas_flared_nm3_per_h"]
+            gv = res[branch]["timeseries"]["gasometer_volume_nm3"]
+            for t_idx, flare_rate in enumerate(fl):
+                if flare_rate > 1e-9:
+                    assert gv[t_idx + 1] == pytest.approx(280.0, abs=_scaled_tol(300.0))
+
+    def test_biogas_causal_flaring_never_vents_stored_gas_before_spike(self) -> None:
+        # Verifier repro: inflow spike at step 4 must NOT vent stored gas at steps 0..3
+        payload = _base_payload(
+            horizon=12,
+            demand=[100.0] * 12,
+            prices=[0.20] * 12,
+            aux_load_kw=[100.0] * 12,
+            pump_overrides={
+                "h_static_m": 40.0,
+                "k_friction_h2_per_m5": 1e-4,
+                "q_max_m3_per_h": 200.0,
+            },
+            reservoir_overrides={
+                "capacity_m3": 2000.0,
+                "v_min_m3": 200.0,
+                "v_fire_reserve_m3": 400.0,
+                "v_max_m3": 1800.0,
+                "v_init_m3": 1000.0,
+            },
+            biogas={
+                "inflow_nm3_per_h": [10.0] * 4 + [450.0] + [10.0] * 7,
+                "gasometer_capacity_nm3": 400.0,
+                "g_min_nm3": 20.0,
+                "g_max_nm3": 380.0,
+                "g_init_nm3": 200.0,
+                "chp_p_elec_max_kw": 150.0,
+            },
+        )
+        res = simulate_water_pumping_flexibility(payload)
+        assert res["kpis"]["cost_dominant"] is True
+        for branch in ("baseline", "flexible"):
+            fl = res[branch]["timeseries"]["biogas_flared_nm3_per_h"]
+            gv = res[branch]["timeseries"]["gasometer_volume_nm3"]
+            sm = res[branch]["summary"]
+            # Zero venting before step 4's spike
+            assert all(f <= 1e-12 for f in fl[:4])
+            for t_idx, flare_rate in enumerate(fl):
+                if flare_rate > 1e-9:
+                    assert gv[t_idx + 1] == pytest.approx(380.0, abs=_scaled_tol(400.0))
+            assert sm["biogas_conservation_error_nm3"] <= _scaled_tol(500.0)
+            assert min(gv) >= 20.0 - _scaled_tol(400.0)
+            assert max(gv) <= 380.0 + _scaled_tol(400.0)
+
+    def test_grid_import_limit_enforced_jointly_by_pumping_and_biogas_chp(self) -> None:
+        # Verifier repro: aux spike (150 kW) exceeds grid_import_limit_kw=120 kW;
+        # biogas CHP must prioritize shaving the import limit before price arbitrage.
+        payload = _base_payload(
+            horizon=12,
+            demand=[100.0] * 12,
+            prices=[0.20] * 12,
+            aux_load_kw=[20.0] * 4 + [150.0] * 4 + [20.0] * 4,
+            demand_charge_eur_per_kw=0.0,
+            grid_import_limit_kw=120.0,
+            pump_overrides={
+                "h_static_m": 40.0,
+                "k_friction_h2_per_m5": 1e-4,
+                "q_max_m3_per_h": 200.0,
+            },
+            reservoir_overrides={
+                "capacity_m3": 2000.0,
+                "v_min_m3": 200.0,
+                "v_fire_reserve_m3": 400.0,
+                "v_max_m3": 1800.0,
+                "v_init_m3": 1000.0,
+            },
+            biogas={
+                "inflow_nm3_per_h": [20.0] * 12,
+                "gasometer_capacity_nm3": 600.0,
+                "g_min_nm3": 50.0,
+                "g_max_nm3": 550.0,
+                "g_init_nm3": 300.0,
+                "chp_p_elec_max_kw": 100.0,
+            },
+        )
+        res = simulate_water_pumping_flexibility(payload)
+        assert res["baseline"]["summary"]["peak_grid_import_kw"] <= 120.0 + 1e-9
+        assert res["flexible"]["summary"]["peak_grid_import_kw"] <= 120.0 + 1e-9
+        assert res["kpis"]["cost_dominant"] is True
 
     def test_biogas_chp_shaves_electrical_peak_and_respects_min_load_and_no_export(
         self,
@@ -653,16 +804,37 @@ class TestRandomizedFuzzDominanceAndConservation:
             base_s = res["baseline"]["summary"]
             flex_s = res["flexible"]["summary"]
 
-            # 1. Exact total-cost dominance (all well-posed scenarios)
+            # 1. Exact total-cost dominance (all well-posed scenarios where baseline respects imp_limit)
+            base_imp_excess = (
+                math.fsum(
+                    (g - imp_limit) * step_hours
+                    for g in res["baseline"]["timeseries"]["grid_import_kw"]
+                    if g > imp_limit + _scaled_tol(max(imp_limit, 1.0))
+                )
+                if imp_limit is not None
+                else 0.0
+            )
+            flex_imp_excess = (
+                math.fsum(
+                    (g - imp_limit) * step_hours
+                    for g in res["flexible"]["timeseries"]["grid_import_kw"]
+                    if g > imp_limit + _scaled_tol(max(imp_limit, 1.0))
+                )
+                if imp_limit is not None
+                else 0.0
+            )
+            assert flex_imp_excess <= base_imp_excess + 1e-9
+
             cost_scale = max(
                 abs(base_s["total_cost_eur"]), abs(flex_s["total_cost_eur"]), 1.0
             )
-            assert flex_s["total_cost_eur"] <= base_s["total_cost_eur"] + _scaled_tol(
-                cost_scale
-            ), (
-                f"trial {trial} broke dominance: flex={flex_s['total_cost_eur']} > base={base_s['total_cost_eur']}"
-            )
-            assert res["kpis"]["cost_dominant"] is True
+            if base_imp_excess <= 1e-9:
+                assert flex_s["total_cost_eur"] <= base_s[
+                    "total_cost_eur"
+                ] + _scaled_tol(cost_scale), (
+                    f"trial {trial} broke dominance: flex={flex_s['total_cost_eur']} > base={base_s['total_cost_eur']}"
+                )
+                assert res["kpis"]["cost_dominant"] is True
 
             # 2. Fire-reserve & reservoir bounds never breached
             vol_tol = _scaled_tol(cap_m3)
@@ -670,8 +842,10 @@ class TestRandomizedFuzzDominanceAndConservation:
             assert flex_s["reservoir_min_observed_m3"] >= v_min_eff - vol_tol
             assert flex_s["reservoir_max_observed_m3"] <= v_max + vol_tol
 
-            # 3. Exact multi-carrier conservation
-            for branch_summary in (base_s, flex_s):
+            # 3. Exact multi-carrier conservation & causal biogas flaring
+            for branch_name in ("baseline", "flexible"):
+                branch_summary = res[branch_name]["summary"]
+                branch_ts = res[branch_name]["timeseries"]
                 elec_scale = max(
                     branch_summary["peak_grid_import_kw"],
                     branch_summary["total_elec_load_kwh"]
@@ -693,8 +867,79 @@ class TestRandomizedFuzzDominanceAndConservation:
                     assert branch_summary[
                         "biogas_conservation_error_nm3"
                     ] <= _scaled_tol(bio_scale)
+                    g_max_val = biogas_cfg["g_max_nm3"]
+                    g_tol = _scaled_tol(max(biogas_cfg["gasometer_capacity_nm3"], 1.0))
+                    fl_ts = branch_ts["biogas_flared_nm3_per_h"]
+                    gv_ts = branch_ts["gasometer_volume_nm3"]
+                    for t_idx, flare_rate in enumerate(fl_ts):
+                        if flare_rate > 1e-9:
+                            assert gv_ts[t_idx + 1] == pytest.approx(
+                                g_max_val, abs=g_tol
+                            )
                 for val in branch_summary.values():
                     assert math.isfinite(val)
+
+    def test_250_randomized_q_min_fuzz_zero_violations(self) -> None:
+        rng = random.Random(22102)
+        for trial in range(250):
+            horizon = rng.choice([8, 12, 16, 24, 36])
+            step_hours = rng.choice([0.25, 0.5, 1.0])
+            q_max = rng.uniform(100.0, 300.0)
+            q_min = rng.uniform(0.15, 0.55) * q_max
+            demand = [rng.uniform(0.0, 0.75 * q_max) for _ in range(horizon)]
+            prices = [rng.uniform(-0.10, 0.50) for _ in range(horizon)]
+
+            cap_m3 = rng.uniform(max(500.0, 4.0 * q_min * step_hours), 5000.0)
+            v_fire = rng.uniform(0.1, 0.35) * cap_m3
+            v_max = rng.uniform(v_fire + 1.5 * q_min * step_hours, cap_m3)
+            # Bias v_init close to v_max (including exact v_max) to stress terminal discrete gap
+            if trial % 3 == 0:
+                v_init = v_max
+            elif trial % 3 == 1:
+                v_init = rng.uniform(max(v_fire, v_max - q_min * step_hours), v_max)
+            else:
+                v_init = rng.uniform(v_fire, v_max)
+
+            payload = _base_payload(
+                horizon=horizon,
+                step_hours=step_hours,
+                demand=demand,
+                prices=prices,
+                demand_charge_eur_per_kw=rng.choice([0.0, 10.0]),
+                pump_overrides={
+                    "h_static_m": rng.uniform(20.0, 70.0),
+                    "k_friction_h2_per_m5": rng.choice([0.0, 2e-4, 1e-3]),
+                    "q_min_m3_per_h": q_min,
+                    "q_max_m3_per_h": q_max,
+                    "q_bep_m3_per_h": 0.75 * q_max,
+                },
+                reservoir_overrides={
+                    "capacity_m3": cap_m3,
+                    "v_min_m3": 0.0,
+                    "v_fire_reserve_m3": v_fire,
+                    "v_max_m3": v_max,
+                    "v_init_m3": v_init,
+                },
+            )
+            res = simulate_water_pumping_flexibility(payload)
+            q_tol = _scaled_tol(q_min)
+            base_viols = [
+                q
+                for q in res["baseline"]["timeseries"]["pump_flow_m3_per_h"]
+                if 1e-12 < q < q_min - q_tol
+            ]
+            flex_viols = [
+                q
+                for q in res["flexible"]["timeseries"]["pump_flow_m3_per_h"]
+                if 1e-12 < q < q_min - q_tol
+            ]
+            assert len(flex_viols) <= len(base_viols), (
+                f"trial {trial}: flex had q_min violations {flex_viols} vs base {base_viols}"
+            )
+            if not base_viols:
+                assert not flex_viols
+            assert res["kpis"]["fire_reserve_respected"] is True
+            assert res["kpis"]["cost_dominant"] is True
 
 
 # ---------------------------------------------------------------------------
