@@ -248,6 +248,7 @@ class _ThermalCoeffs:
     a11: float
     a22: float
     det: float
+    ca_wall: float
     k_a: float
     k_p: float
     k_e: float
@@ -267,18 +268,18 @@ def _build_thermal_coeffs(
 ) -> _ThermalCoeffs:
     ca_dt = c_air / dt
     cp_dt = c_prod / dt
-    a11 = ca_dt + ua_wall + ua_ap
+    ca_wall = ca_dt + ua_wall
+    a11 = ca_wall + ua_ap
     a22 = cp_dt + ua_ap
-    # Cancellation-free positive determinant of the 2x2 implicit matrix
-    det = (ca_dt + ua_wall) * a22 + ua_ap * cp_dt
-    inv_det = 1.0 / det
-    k_a = a22 * inv_det
-    k_p = ua_ap * inv_det
+    # Strictly linear in ua_ap: no ua_ap^2 overflow or catastrophic cancellation
+    det = ca_wall * cp_dt + ua_ap * (ca_wall + cp_dt)
+    k_a = a22 / det
+    k_p = ua_ap / det
     k_e = c_air * k_a + c_prod * k_p
-    m11 = (a22 * ca_dt) * inv_det
-    m12 = (ua_ap * cp_dt) * inv_det
-    m21 = (ua_ap * ca_dt) * inv_det
-    m22 = (a11 * cp_dt) * inv_det
+    m11 = k_a * ca_dt
+    m12 = k_p * cp_dt
+    m21 = k_p * ca_dt
+    m22 = (a11 / det) * cp_dt
     ua_ap_over_cp_dt = ua_ap / cp_dt
     return _ThermalCoeffs(
         c_air=c_air,
@@ -291,6 +292,7 @@ def _build_thermal_coeffs(
         a11=a11,
         a22=a22,
         det=det,
+        ca_wall=ca_wall,
         k_a=k_a,
         k_p=k_p,
         k_e=k_e,
@@ -309,11 +311,11 @@ def _free_float_step(
     t_amb: float,
     q_heat: float,
 ) -> tuple[float, float]:
-    """Compute next (t_air, t_prod) with zero cooling using delta-form Cramer's rule."""
-    r1 = tc.ua_wall * (t_amb - t_air) + tc.ua_ap * (t_prod - t_air) + q_heat
-    r2 = tc.ua_ap * (t_air - t_prod)
-    dt_air = (tc.a22 * r1 + tc.ua_ap * r2) / tc.det
-    dt_prod = (tc.ua_ap * r1 + tc.a11 * r2) / tc.det
+    """Compute next (t_air, t_prod) with zero cooling, free of +-ua_ap^2 cancellation."""
+    q_ext = tc.ua_wall * (t_amb - t_air) + q_heat
+    d_pa = t_prod - t_air
+    dt_air = tc.k_a * q_ext + tc.m12 * d_pa
+    dt_prod = tc.k_p * (q_ext - tc.ca_wall * d_pa)
     return t_air + dt_air, t_prod + dt_prod
 
 
@@ -393,7 +395,8 @@ def step_two_node_thermal(
     t_p1 = t_p_free - tc.k_p * q_cool
 
     q_wall = ua_wall * (t_amb - t_a1)
-    q_air_to_prod = ua_ap * (t_a1 - t_p1)
+    # Identically equal to ua_ap * (t_a1 - t_p1) via product ODE, free of cancellation
+    q_air_to_prod = tc.cp_dt * (t_p1 - t_p0)
     de_air = c_air * (t_a1 - t_a0)
     de_prod = c_prod * (t_p1 - t_p0)
     net_heat_kwh = (q_wall + q_inf + q_def - q_cool) * dt
@@ -1296,10 +1299,8 @@ def _run_flexible_candidate(
     c_air = tc.c_air
     c_prod = tc.c_prod
     ua_wall = tc.ua_wall
-    ua_ap = tc.ua_ap
-    a11 = tc.a11
-    a22 = tc.a22
-    inv_det = 1.0 / tc.det
+    ca_wall = tc.ca_wall
+    m12 = tc.m12
     k_a = tc.k_a
     k_p = tc.k_p
     inv_k_a = 1.0 / k_a
@@ -1356,11 +1357,11 @@ def _run_flexible_candidate(
         q_def_t = q_def_arr[t]
         t_amb_t = t_amb_arr[t]
 
-        # Inlined delta-form 2x2 free-floating step
-        r1 = ua_wall * (t_amb_t - t_a) + ua_ap * (t_p - t_a) + q_inf_t + q_def_t
-        r2 = ua_ap * (t_a - t_p)
-        t_a_free = t_a + (a22 * r1 + ua_ap * r2) * inv_det
-        t_p_free = t_p + (ua_ap * r1 + a11 * r2) * inv_det
+        # Inlined cancellation-free 2x2 free-floating step
+        q_ext = ua_wall * (t_amb_t - t_a) + q_inf_t + q_def_t
+        d_pa = t_p - t_a
+        t_a_free = t_a + k_a * q_ext + m12 * d_pa
+        t_p_free = t_p + k_p * (q_ext - ca_wall * d_pa)
 
         # Hard 1-step HACCP bounds within hardware limit q_max
         q_haccp_lo = (t_a_free - t_a_max) * inv_k_a
@@ -1502,15 +1503,10 @@ def _run_flexible_candidate(
             q_ff_hi = q_cool
             for j in range(1, max_j + 1):
                 s = t + j
-                r1_s = (
-                    ua_wall * (t_amb_arr[s] - ta_f)
-                    + ua_ap * (tp_f - ta_f)
-                    + q_inf_arr[s]
-                    + q_def_arr[s]
-                )
-                r2_s = ua_ap * (ta_f - tp_f)
-                ta_f = ta_f + (a22 * r1_s + ua_ap * r2_s) * inv_det
-                tp_f = tp_f + (ua_ap * r1_s + a11 * r2_s) * inv_det
+                q_ext_s = ua_wall * (t_amb_arr[s] - ta_f) + q_inf_arr[s] + q_def_arr[s]
+                d_pa_s = tp_f - ta_f
+                ta_f = ta_f + k_a * q_ext_s + m12 * d_pa_s
+                tp_f = tp_f + k_p * (q_ext_s - ca_wall * d_pa_s)
                 sp_j = ff_sp[j]
                 if sp_j > 0.0:
                     q_lim_j = (tp_f - t_p_min_guard) / sp_j

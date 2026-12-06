@@ -1008,6 +1008,84 @@ class TestControlPhysicsRegressions:
             max(1.0, flex["total_cooling_kwh_th"])
         )
 
+    @pytest.mark.parametrize("ua_ap", [1e14, 1e18, 1e25])
+    def test_step_two_node_cancellation_free_stiff_distinct_initial_temps(
+        self, ua_ap: float
+    ) -> None:
+        out = step_two_node_thermal(
+            t_air_c=-19.0,
+            t_product_c=-18.5,
+            t_ambient_c=30.0,
+            q_cool_kw=15.0,
+            q_infiltration_kw=10.0,
+            q_defrost_kw=2.0,
+            c_air_kwh_per_k=4.0,
+            c_product_kwh_per_k=60.0,
+            ua_wall_kw_per_k=0.25,
+            ua_air_product_kw_per_k=ua_ap,
+            step_hours=0.5,
+        )
+        # In the infinitely stiff limit, air and product equilibrate cleanly to the
+        # lumped-mass temperature and preserve exact thermal conservation.
+        assert abs(out["t_air_next_c"] - out["t_product_next_c"]) <= 1e-10
+        assert abs(out["thermal_balance_residual_kwh"]) <= 1e-11
+        expected_q_ap = (60.0 / 0.5) * (out["t_product_next_c"] - (-18.5))
+        assert out["q_air_to_product_kw"] == pytest.approx(expected_q_ap, abs=1e-12)
+        assert math.isfinite(out["q_air_to_product_kw"])
+        assert out["q_air_to_product_kw"] != 0.0
+
+    @pytest.mark.parametrize("ua_ap", [1e14, 1e18, 1e25])
+    def test_dr_engine_cancellation_free_stiff_distinct_initial_temps_48_steps(
+        self, ua_ap: float
+    ) -> None:
+        n = 48
+        dt = 0.5
+        t_amb = [12.0 if ((i * dt) % 24.0) < 8.0 else 32.0 for i in range(n)]
+        imp = [
+            0.05
+            if ((i * dt) % 24.0) < 8.0
+            else (0.35 if ((i * dt) % 24.0) < 20.0 else 0.12)
+            for i in range(n)
+        ]
+        q_inf = [4.0 if ((i * dt) % 24.0) < 8.0 else 12.0 for i in range(n)]
+
+        res = calculate_cold_chain_refrigeration_dr(
+            {
+                "refrigerant": "co2_r744",
+                "step_hours": dt,
+                "t_ambient_c": t_amb,
+                "import_price_eur_per_kwh": imp,
+                "q_infiltration_kw": q_inf,
+                "aux_elec_kw": 1.5,
+                "c_air_kwh_per_k": 4.0,
+                "c_product_kwh_per_k": 60.0,
+                "ua_wall_kw_per_k": 0.25,
+                "ua_air_product_kw_per_k": ua_ap,
+                "q_cool_max_kw": 50.0,
+                "t_product_min_c": -24.0,
+                "t_product_max_c": -18.0,
+                "t_air_min_c": -26.0,
+                "t_air_max_c": -16.0,
+                "t_setpoint_c": -18.5,
+                "t_air_init_c": -19.0,
+                "t_product_init_c": -18.5,
+                "include_timeseries": False,
+            }
+        )
+        base = res["baseline"]
+        flex = res["flexible"]
+        assert flex["selected_strategy"] != "baseline_fallback"
+        assert flex["haccp_violation_steps"] == 0
+        assert res["kpis"]["cost_savings_pct"] > 40.0
+        assert res["kpis"]["terminal_state_verified"] is True
+        assert res["kpis"]["cost_dominance_verified"] is True
+        for branch in (base, flex):
+            th_scale = max(1.0, branch["total_cooling_kwh_th"])
+            assert branch["max_thermal_balance_residual_kwh"] <= _tol(th_scale)
+            assert abs(branch["cumulative_thermal_balance_residual_kwh"]) <= _tol(
+                th_scale
+            )
+
     def test_five_x_price_spread_sweep_sub_product_air_band_zero_fallbacks(
         self,
     ) -> None:
