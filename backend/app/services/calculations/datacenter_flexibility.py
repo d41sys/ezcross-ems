@@ -373,9 +373,9 @@ def _parse_cooling_and_thermal_config(params: dict[str, Any]) -> dict[str, Any]:
         if hp_cop_override is not None:
             hp_cop = hp_cop_override
         else:
+            delta_t = t_dh_supply_c - t_capture_c
             t_dh_k = t_dh_supply_c + _KELVIN_OFFSET
-            t_cap_k = t_capture_c + _KELVIN_OFFSET
-            cop_carnot = t_dh_k / (t_dh_k - t_cap_k)
+            cop_carnot = t_dh_k / delta_t
             cop_raw = hp_carnot_eff * cop_carnot
             hp_cop = max(hp_cop_min, min(hp_cop_max, cop_raw))
 
@@ -1019,41 +1019,122 @@ def _schedule_deferrable_workloads(
                 if take > 1e-12:
                     job_alloc[j_idx][t] = take
                     free_headroom_kw[t] -= take
+                    ren_headroom_kw[t] = max(0.0, ren_headroom_kw[t] - take)
                     current_it_kw[t] += take
                     rem_kw -= take
         else:
-            # Build candidate tranches: zero-cost surplus onsite PV tranche (when grid
-            # marginal cost > 0) plus regular grid-cost tranche.
-            tranches: list[tuple[float, float, int, bool]] = []
+            # Convex tranches:
+            # - For g_cost >= 0: behind-the-meter PV tranche at 0.0, then grid at g_cost
+            # - For g_cost < 0 with no PV headroom: pure grid import at g_cost
+            # Non-convex steps (g_cost < 0 with ren_headroom > 0) have cost 0.0 on the
+            # first ren_headroom_kw[t] kW and g_cost only on load exceeding PV headroom,
+            # so their exact average cost depends on current allocation size.
+            convex_tranches: list[tuple[float, float, int, bool]] = []
+            neg_pv_steps: list[int] = []
             for t in range(r_step, d_step):
                 g_cost = grid_marginal_cost_per_kwh_it[t]
-                if g_cost > 0.0 and ren_headroom_kw[t] > 1e-12:
-                    tranches.append((0.0, current_it_kw[t], t, True))
-                tranches.append((g_cost, current_it_kw[t], t, False))
-            tranches.sort(key=lambda item: (round(item[0], 12), item[1], item[2]))
-
-            for _, _, t, is_ren_tranche in tranches:
-                if rem_kw <= 1e-12:
-                    break
-                already = job_alloc[j_idx].get(t, 0.0)
-                cap_job = p_max_kw - already
-                if cap_job <= 1e-12 or free_headroom_kw[t] <= 1e-12:
-                    continue
-                if is_ren_tranche:
-                    take = min(rem_kw, cap_job, free_headroom_kw[t], ren_headroom_kw[t])
-                    if take > 1e-12:
-                        job_alloc[j_idx][t] = already + take
-                        free_headroom_kw[t] -= take
-                        ren_headroom_kw[t] -= take
-                        current_it_kw[t] += take
-                        rem_kw -= take
+                if g_cost < 0.0 and ren_headroom_kw[t] > 1e-12:
+                    neg_pv_steps.append(t)
                 else:
-                    take = min(rem_kw, cap_job, free_headroom_kw[t])
+                    if g_cost > 0.0 and ren_headroom_kw[t] > 1e-12:
+                        convex_tranches.append((0.0, current_it_kw[t], t, True))
+                    convex_tranches.append((g_cost, current_it_kw[t], t, False))
+            convex_tranches.sort(
+                key=lambda item: (round(item[0], 12), item[1], item[2])
+            )
+
+            if not neg_pv_steps:
+                for _, _, t, is_ren_tranche in convex_tranches:
+                    if rem_kw <= 1e-12:
+                        break
+                    already = job_alloc[j_idx].get(t, 0.0)
+                    cap_job = p_max_kw - already
+                    if cap_job <= 1e-12 or free_headroom_kw[t] <= 1e-12:
+                        continue
+                    if is_ren_tranche:
+                        take = min(
+                            rem_kw, cap_job, free_headroom_kw[t], ren_headroom_kw[t]
+                        )
+                    else:
+                        take = min(rem_kw, cap_job, free_headroom_kw[t])
                     if take > 1e-12:
                         job_alloc[j_idx][t] = already + take
                         free_headroom_kw[t] -= take
+                        ren_headroom_kw[t] = max(0.0, ren_headroom_kw[t] - take)
                         current_it_kw[t] += take
                         rem_kw -= take
+            else:
+                conv_idx = 0
+                n_conv = len(convex_tranches)
+                while rem_kw > 1e-12:
+                    # Advance past exhausted convex tranches
+                    best_conv: tuple[float, float, int, bool, float] | None = None
+                    while conv_idx < n_conv:
+                        c_val, _, c_t, c_is_ren = convex_tranches[conv_idx]
+                        already = job_alloc[j_idx].get(c_t, 0.0)
+                        cap_t = min(rem_kw, p_max_kw - already, free_headroom_kw[c_t])
+                        if c_is_ren:
+                            cap_t = min(cap_t, ren_headroom_kw[c_t])
+                        if cap_t <= 1e-12:
+                            conv_idx += 1
+                            continue
+                        best_conv = (c_val, current_it_kw[c_t], c_t, c_is_ren, cap_t)
+                        break
+
+                    # Evaluate exact average cost of each negative-price + PV step
+                    best_neg: tuple[float, float, int, float] | None = None
+                    for n_t in neg_pv_steps:
+                        already = job_alloc[j_idx].get(n_t, 0.0)
+                        cap_t = min(rem_kw, p_max_kw - already, free_headroom_kw[n_t])
+                        if cap_t <= 1e-12:
+                            continue
+                        pv_avail = ren_headroom_kw[n_t]
+                        grid_part = max(0.0, cap_t - pv_avail)
+                        avg_cost = (
+                            grid_marginal_cost_per_kwh_it[n_t] * grid_part / cap_t
+                        )
+                        cand = (avg_cost, current_it_kw[n_t], n_t, cap_t)
+                        if best_neg is None or (
+                            round(cand[0], 12),
+                            cand[1],
+                            cand[2],
+                        ) < (round(best_neg[0], 12), best_neg[1], best_neg[2]):
+                            best_neg = cand
+
+                    if best_conv is None and best_neg is None:
+                        break
+
+                    use_neg = False
+                    if best_conv is None:
+                        use_neg = True
+                    elif best_neg is not None:
+                        use_neg = (
+                            round(best_neg[0], 12),
+                            best_neg[1],
+                            best_neg[2],
+                        ) < (round(best_conv[0], 12), best_conv[1], best_conv[2])
+
+                    if use_neg and best_neg is not None:
+                        _, _, t_pick, take = best_neg
+                        already = job_alloc[j_idx].get(t_pick, 0.0)
+                        job_alloc[j_idx][t_pick] = already + take
+                        free_headroom_kw[t_pick] -= take
+                        ren_headroom_kw[t_pick] = max(
+                            0.0, ren_headroom_kw[t_pick] - take
+                        )
+                        current_it_kw[t_pick] += take
+                        rem_kw -= take
+                    elif best_conv is not None:
+                        _, _, t_pick, _, take = best_conv
+                        already = job_alloc[j_idx].get(t_pick, 0.0)
+                        job_alloc[j_idx][t_pick] = already + take
+                        free_headroom_kw[t_pick] -= take
+                        ren_headroom_kw[t_pick] = max(
+                            0.0, ren_headroom_kw[t_pick] - take
+                        )
+                        current_it_kw[t_pick] += take
+                        rem_kw -= take
+                        conv_idx += 1
 
         if rem_kw > 1e-12:
             rem_kw = _augment_workload_allocation(
@@ -1230,8 +1311,9 @@ def _parse_ups_config(
 
     autonomy_energy_kwh = critical_it_kw * (autonomy_minutes / 60.0) / eta_discharge
     soc_reserve_min_kwh = soc_min_kwh + autonomy_energy_kwh
+    cap_tol = max(1e-12, 1e-9 * max(capacity_kwh, 1.0))
 
-    if soc_reserve_min_kwh > soc_max_kwh + 1e-12:
+    if soc_reserve_min_kwh > soc_max_kwh + cap_tol:
         raise ValueError(
             f"Insufficient UPS capacity for mandatory N+1 autonomy reserve: "
             f"requires {soc_reserve_min_kwh:.3f} kWh (floor {soc_min_kwh:.3f} + "
@@ -1260,12 +1342,12 @@ def _parse_ups_config(
             soc_max_kwh - soc_reserve_min_kwh
         )
 
-    if soc_initial_kwh < soc_reserve_min_kwh - 1e-12:
+    if soc_initial_kwh < soc_reserve_min_kwh - cap_tol:
         raise ValueError(
             f"Initial UPS SoC ({soc_initial_kwh:.3f} kWh) is below mandatory "
             f"N+1 outage autonomy reserve floor ({soc_reserve_min_kwh:.3f} kWh)."
         )
-    if soc_initial_kwh > soc_max_kwh + 1e-12:
+    if soc_initial_kwh > soc_max_kwh + cap_tol:
         raise ValueError(
             f"Initial UPS SoC ({soc_initial_kwh:.3f} kWh) exceeds maximum "
             f"UPS SoC ({soc_max_kwh:.3f} kWh)."
@@ -1318,6 +1400,7 @@ def _try_peak_shave_block(
     eta_chg: float,
     eta_dis: float,
     dt_hours: float,
+    soc_margin: float,
 ) -> tuple[bool, list[float], list[float], list[float], float]:
     """Attempt to shave every step in a block down to <= target_kw.
 
@@ -1336,8 +1419,10 @@ def _try_peak_shave_block(
         return (True, p_chg, p_dis, soc, 0.0)
     dis_steps.sort(key=lambda j: (-net_load[j], -marg_price[j], j))
 
-    # Candidate charge steps below target_kw (cheapest first, surplus PV prioritized)
-    chg_candidates = [i for i in range(n) if net_load[i] < target_kw - 1e-12]
+    # Candidate charge steps with grid+PV headroom below target_kw (cheapest first)
+    chg_candidates = [
+        i for i in range(n) if (net_load[i] - surplus_ren[i]) < target_kw - 1e-12
+    ]
     chg_candidates.sort(
         key=lambda i: (0.0 if ren_left[i] > 1e-12 else marg_price[i], net_load[i], i)
     )
@@ -1354,17 +1439,17 @@ def _try_peak_shave_block(
                 break
             if i == j or p_dis[i] > 1e-12:
                 continue
-            headroom_grid = target_kw - (net_load[i] + p_chg[i])
-            avail_chg_kw = min(p_chg_max - p_chg[i], headroom_grid + ren_left[i])
+            headroom_grid_pv = target_kw - net_load[i] + surplus_ren[i] - p_chg[i]
+            avail_chg_kw = min(p_chg_max - p_chg[i], headroom_grid_pv)
             if avail_chg_kw <= 1e-12:
                 continue
 
             if i < j:
                 max_soc_path = max(soc[i + 1 : j + 1])
-                soc_cap = soc_max - max_soc_path - 1e-11
+                soc_cap = soc_max - max_soc_path - soc_margin
             else:
                 min_soc_path = min(soc[j + 1 : i + 1])
-                soc_cap = min_soc_path - soc_reserve_min - 1e-11
+                soc_cap = min_soc_path - soc_reserve_min - soc_margin
 
             if soc_cap <= 1e-12:
                 continue
@@ -1419,6 +1504,7 @@ def _arbitrage_pass_block(
     dt_hours: float,
     cycle_deg: float,
     peak_ceiling_kw: float | None,
+    soc_margin: float,
 ) -> None:
     """In-place profitable PV and grid-price arbitrage pass on a block."""
     n = len(net_load)
@@ -1450,9 +1536,9 @@ def _arbitrage_pass_block(
                     continue
 
                 if i < j:
-                    soc_cap = soc_max - max(soc[i + 1 : j + 1]) - 1e-11
+                    soc_cap = soc_max - max(soc[i + 1 : j + 1]) - soc_margin
                 else:
-                    soc_cap = min(soc[j + 1 : i + 1]) - soc_reserve_min - 1e-11
+                    soc_cap = min(soc[j + 1 : i + 1]) - soc_reserve_min - soc_margin
                 if soc_cap <= 1e-12:
                     continue
 
@@ -1498,15 +1584,17 @@ def _arbitrage_pass_block(
 
             avail_chg_kw = p_chg_max - p_chg[i]
             if peak_ceiling_kw is not None:
-                grid_headroom = peak_ceiling_kw - (net_load[i] + p_chg[i]) + ren_left[i]
+                grid_headroom = (
+                    peak_ceiling_kw - net_load[i] + surplus_ren[i] - p_chg[i]
+                )
                 avail_chg_kw = min(avail_chg_kw, grid_headroom)
             if avail_chg_kw <= 1e-12:
                 continue
 
             if i < j:
-                soc_cap = soc_max - max(soc[i + 1 : j + 1]) - 1e-11
+                soc_cap = soc_max - max(soc[i + 1 : j + 1]) - soc_margin
             else:
-                soc_cap = min(soc[j + 1 : i + 1]) - soc_reserve_min - 1e-11
+                soc_cap = min(soc[j + 1 : i + 1]) - soc_reserve_min - soc_margin
             if soc_cap <= 1e-12:
                 continue
 
@@ -1517,6 +1605,7 @@ def _arbitrage_pass_block(
             delta_chg_kw = delta_soc / (dt_hours * eta_chg)
             delta_dis_kw = delta_soc * eta_dis / dt_hours
             p_chg[i] += delta_chg_kw
+            ren_left[i] = max(0.0, ren_left[i] - delta_chg_kw)
             p_dis[j] += delta_dis_kw
             if i < j:
                 for k in range(i + 1, j + 1):
@@ -1541,6 +1630,7 @@ def _dispatch_ups_battery(
     if not ups_cfg["enabled"]:
         return ([0.0] * horizon, [0.0] * horizon, [0.0] * (horizon + 1))
 
+    capacity_kwh: float = ups_cfg["capacity_kwh"]
     soc_init: float = ups_cfg["soc_initial_kwh"]
     soc_reserve_min: float = ups_cfg["soc_reserve_min_kwh"]
     soc_max: float = ups_cfg["soc_max_kwh"]
@@ -1551,8 +1641,14 @@ def _dispatch_ups_battery(
     peak_target: float | None = ups_cfg["peak_shaving_target_kw"]
     cycle_deg: float = ups_cfg["cycle_degradation_eur_per_kwh"]
 
+    soc_scale = max(capacity_kwh, 1.0)
+    soc_margin = max(1e-11, 1e-11 * soc_scale)
+    soc_tol = max(1e-12, 1e-9 * soc_scale)
+
     flex_band = soc_max - soc_reserve_min
-    if flex_band <= 1e-12 or (p_chg_max <= 0.0 and p_dis_max <= 0.0):
+    if flex_band <= max(1e-12, 2.0 * soc_margin) or (
+        p_chg_max <= 0.0 and p_dis_max <= 0.0
+    ):
         return ([0.0] * horizon, [0.0] * horizon, [soc_init] * (horizon + 1))
 
     net_load = [max(0.0, p_dc_load_kw[t] - renewable_kw[t]) for t in range(horizon)]
@@ -1598,6 +1694,7 @@ def _dispatch_ups_battery(
                         eta_chg=eta_chg,
                         eta_dis=eta_dis,
                         dt_hours=dt_hours,
+                        soc_margin=soc_margin,
                     )
                     if not ok:
                         return False
@@ -1639,6 +1736,7 @@ def _dispatch_ups_battery(
                         eta_chg=eta_chg,
                         eta_dis=eta_dis,
                         dt_hours=dt_hours,
+                        soc_margin=soc_margin,
                     )
                     total_extra_energy_cost += b_extra
                     total_deg_cost += math.fsum(b_dis) * dt_hours * cycle_deg
@@ -1676,6 +1774,7 @@ def _dispatch_ups_battery(
                 eta_chg=eta_chg,
                 eta_dis=eta_dis,
                 dt_hours=dt_hours,
+                soc_margin=soc_margin,
             )
         else:
             b_chg = [0.0] * b_len
@@ -1698,6 +1797,7 @@ def _dispatch_ups_battery(
             dt_hours=dt_hours,
             cycle_deg=cycle_deg,
             peak_ceiling_kw=peak_ceiling,
+            soc_margin=soc_margin,
         )
 
         for idx in range(b_len):
@@ -1709,15 +1809,37 @@ def _dispatch_ups_battery(
                 - (b_dis[idx] * dt_hours) / eta_dis
             )
 
-    # Exact forward integration of SoC trajectory to guarantee zero accumulation drift
+    # Exact forward integration of SoC trajectory with sub-ULP boundary trimming
+    # on power so exact battery conservation AND reserve bounds hold at all scales.
     soc_all: list[float] = [soc_init]
     cur_soc = soc_init
     for t in range(horizon):
-        cur_soc = (
+        next_soc = (
             cur_soc
             + eta_chg * p_chg_all[t] * dt_hours
             - (p_dis_all[t] * dt_hours) / eta_dis
         )
+        if next_soc < soc_reserve_min and p_dis_all[t] > 0.0:
+            deficit = soc_reserve_min - next_soc
+            if deficit <= soc_tol:
+                trim_dis = min(p_dis_all[t], deficit * eta_dis / dt_hours)
+                p_dis_all[t] -= trim_dis
+                next_soc = (
+                    cur_soc
+                    + eta_chg * p_chg_all[t] * dt_hours
+                    - (p_dis_all[t] * dt_hours) / eta_dis
+                )
+        elif next_soc > soc_max and p_chg_all[t] > 0.0:
+            excess = next_soc - soc_max
+            if excess <= soc_tol:
+                trim_chg = min(p_chg_all[t], excess / (eta_chg * dt_hours))
+                p_chg_all[t] -= trim_chg
+                next_soc = (
+                    cur_soc
+                    + eta_chg * p_chg_all[t] * dt_hours
+                    - (p_dis_all[t] * dt_hours) / eta_dis
+                )
+        cur_soc = next_soc
         soc_all.append(cur_soc)
 
     return (p_chg_all, p_dis_all, soc_all)
@@ -1950,9 +2072,10 @@ def simulate_datacenter_flexibility(params: dict[str, Any]) -> dict[str, Any]:
         soc_min_obs = min(soc_series)
         soc_max_obs = max(soc_series)
 
+        soc_tol = max(1e-12, 1e-9 * max(float(ups_cfg["capacity_kwh"]), 1.0))
         autonomy_respected = all(
-            s >= soc_reserve_min_kwh - 1e-12 for s in soc_series
-        ) and all(s <= ups_cfg["soc_max_kwh"] + 1e-12 for s in soc_series)
+            s >= soc_reserve_min_kwh - soc_tol for s in soc_series
+        ) and all(s <= ups_cfg["soc_max_kwh"] + soc_tol for s in soc_series)
 
         soc_delta_actual = soc_final_kwh - soc_init_kwh
         soc_delta_expected = (

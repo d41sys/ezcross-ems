@@ -1179,3 +1179,286 @@ def test_validation_simulation_workloads_and_ups_boundaries() -> None:
                 },
             }
         )
+
+
+# ---------------------------------------------------------------------------
+# 6. Regression Tests for Verifier Findings (Scale, Neg+PV, PV Headroom, Tiny dT)
+# ---------------------------------------------------------------------------
+def test_large_scale_ups_100mwh_and_1gwh_autonomy_reconciled() -> None:
+    """Verify >= 100 MWh and 1,000 MWh UPS preserve reserve & reconciliation at scale."""
+    # 100 MWh UPS over 8,760h hourly steps
+    horizon_8760 = 8760
+    res_8760 = evaluate_datacenter_flexibility(
+        {
+            "base_it_kw": [10_000.0] * horizon_8760,
+            "ambient_temp_c": [14.0] * horizon_8760,
+            "electricity_price_eur_per_kwh": [
+                0.05 if (t % 24) < 8 else (0.30 if (t % 24) >= 16 else 0.15)
+                for t in range(horizon_8760)
+            ],
+            "dt_hours": 1.0,
+            "enable_waste_heat_recovery": False,
+            "ups": {
+                "capacity_kwh": 100_000.0,
+                "p_charge_max_kw": 25_000.0,
+                "p_discharge_max_kw": 25_000.0,
+                "autonomy_minutes": 15.0,
+            },
+        }
+    )
+    assert res_8760["all_reconciled"] is True
+    assert res_8760["flexible"]["autonomy_reserve_respected"] is True
+    assert res_8760["flexible"]["energy_reconciled"] is True
+    assert res_8760["flexible"]["e_ups_charged_kwh"] > 0.0
+
+    # 100 MWh UPS over 35,040 15-min steps
+    horizon_35040 = 35040
+    res_35040 = evaluate_datacenter_flexibility(
+        {
+            "base_it_kw": [10_000.0] * horizon_35040,
+            "ambient_temp_c": [14.0] * horizon_35040,
+            "electricity_price_eur_per_kwh": [
+                0.05 if (t % 96) < 32 else (0.30 if (t % 96) >= 64 else 0.15)
+                for t in range(horizon_35040)
+            ],
+            "dt_hours": 0.25,
+            "enable_waste_heat_recovery": False,
+            "ups": {
+                "capacity_kwh": 100_000.0,
+                "p_charge_max_kw": 25_000.0,
+                "p_discharge_max_kw": 25_000.0,
+                "autonomy_minutes": 15.0,
+            },
+        }
+    )
+    assert res_35040["all_reconciled"] is True
+    assert res_35040["flexible"]["autonomy_reserve_respected"] is True
+    assert res_35040["flexible"]["energy_reconciled"] is True
+
+    # 1,000 MWh UPS starting right at soc_reserve_min_kwh
+    cap_1gwh = 1_000_000.0
+    soc_min = 0.10 * cap_1gwh
+    autonomy = 50_000.0 * (15.0 / 60.0) / 0.95
+    reserve_floor = soc_min + autonomy
+    res_1gwh = simulate_datacenter_flexibility(
+        {
+            "base_it_kw": [50_000.0] * 24,
+            "ambient_temp_c": [15.0] * 24,
+            "electricity_price_eur_per_kwh": [0.04] * 8 + [0.15] * 8 + [0.35] * 8,
+            "enable_waste_heat_recovery": False,
+            "ups": {
+                "capacity_kwh": cap_1gwh,
+                "p_charge_max_kw": 100_000.0,
+                "p_discharge_max_kw": 100_000.0,
+                "eta_charge": 0.95,
+                "eta_discharge": 0.95,
+                "soc_min_fraction": 0.10,
+                "soc_max_fraction": 0.95,
+                "soc_initial_kwh": reserve_floor,
+                "autonomy_minutes": 15.0,
+            },
+        }
+    )
+    assert res_1gwh["autonomy_reserve_respected"] is True
+    assert res_1gwh["energy_reconciled"] is True
+    assert res_1gwh["e_ups_charged_kwh"] > 0.0
+    assert res_1gwh["soc_min_observed_kwh"] >= reserve_floor - 1e-6
+
+
+def test_negative_price_with_behind_the_meter_pv_arbitrage_monotonicity() -> None:
+    """Verify flexible scheduling accounts for behind-the-meter PV on negative prices."""
+    # Verifier reproduction: step 1 has -0.10 EUR/kWh but 500 kW PV absorbs the 50 kW
+    # job at 0 EUR/kWh, whereas step 0 has 0 PV and earns -0.05 EUR/kWh grid import.
+    params: dict[str, Any] = {
+        "base_it_kw": [50.0, 50.0],
+        "ambient_temp_c": [15.0, 15.0],
+        "electricity_price_eur_per_kwh": [-0.05, -0.10],
+        "renewable_kw": [0.0, 500.0],
+        "enable_waste_heat_recovery": False,
+        "deferrable_workloads": [
+            {
+                "job_id": "neg-pv-job",
+                "release_step": 0,
+                "deadline_step": 2,
+                "energy_kwh": 50.0,
+                "p_max_kw": 50.0,
+            }
+        ],
+    }
+    eval_res = evaluate_datacenter_flexibility(params)
+    assert eval_res["all_reconciled"] is True
+    assert (
+        eval_res["flexible"]["electricity_cost_eur"]
+        <= eval_res["baseline"]["electricity_cost_eur"] + 1e-9
+    )
+    active_steps = {
+        s
+        for s, _ in eval_res["flexible"]["job_schedules"]["neg-pv-job"]["active_steps"]
+    }
+    assert active_steps == {0}
+
+    # Case where exhausting small PV headroom into deeper negative price IS optimal
+    # vs a later smaller remainder that should switch to non-PV negative step.
+    params_mixed: dict[str, Any] = {
+        "base_it_kw": [50.0, 50.0, 50.0],
+        "ambient_temp_c": [10.0, 10.0, 10.0],
+        "electricity_price_eur_per_kwh": [-0.05, -0.20, -0.06],
+        # Step 1 base DC load ~57.36 kW; renewable 80 kW leaves ~22.64 kW PV surplus.
+        # Placing 100 kW IT (~114.7 kW DC) at step 1 imports ~92 kW at -0.20 EUR/kWh
+        # (avg ~ -0.184/kWh_IT), strictly beating step 2 (-0.06) and step 0 (-0.05).
+        # The remaining 20 kW job energy goes to step 2 (-0.06), beating step 0 (-0.05).
+        "renewable_kw": [0.0, 80.0, 0.0],
+        "enable_waste_heat_recovery": False,
+        "deferrable_workloads": [
+            {
+                "job_id": "mixed-neg-pv",
+                "release_step": 0,
+                "deadline_step": 3,
+                "energy_kwh": 120.0,
+                "p_max_kw": 100.0,
+            }
+        ],
+    }
+    mixed_eval = evaluate_datacenter_flexibility(params_mixed)
+    assert mixed_eval["all_reconciled"] is True
+    assert (
+        mixed_eval["flexible"]["electricity_cost_eur"]
+        < mixed_eval["baseline"]["electricity_cost_eur"]
+    )
+    mixed_alloc = dict(
+        mixed_eval["flexible"]["job_schedules"]["mixed-neg-pv"]["active_steps"]
+    )
+    assert _is_close(mixed_alloc.get(1, 0.0), 100.0)
+    assert _is_close(mixed_alloc.get(2, 0.0), 20.0)
+
+    # Window where every slot has negative price + surplus PV (no convex tranches)
+    all_neg_pv = evaluate_datacenter_flexibility(
+        {
+            "base_it_kw": [50.0, 50.0],
+            "ambient_temp_c": [12.0, 12.0],
+            "electricity_price_eur_per_kwh": [-0.05, -0.15],
+            "renewable_kw": [200.0, 70.0],
+            "enable_waste_heat_recovery": False,
+            "deferrable_workloads": [
+                {
+                    "job_id": "all-neg-pv",
+                    "release_step": 0,
+                    "deadline_step": 2,
+                    "energy_kwh": 60.0,
+                    "p_max_kw": 60.0,
+                }
+            ],
+        }
+    )
+    assert all_neg_pv["all_reconciled"] is True
+    assert (
+        all_neg_pv["flexible"]["electricity_cost_eur"]
+        < all_neg_pv["baseline"]["electricity_cost_eur"]
+    )
+    assert {
+        s
+        for s, _ in all_neg_pv["flexible"]["job_schedules"]["all-neg-pv"][
+            "active_steps"
+        ]
+    } == {1}
+
+
+def test_ups_peak_shaving_and_arbitrage_pv_headroom_no_double_counting() -> None:
+    """Verify UPS peak shaving and arbitrage do not double-count PV charging."""
+    # Verifier reproduction (idealized 100% path/UPS so target 40 kW is feasible):
+    # step 0 has ~100 kW PV surplus; shaving steps 1 & 2 from 100 -> 40 kW requires
+    # 120 kW total charge at step 0 (100 kW PV + 20 kW grid <= 40 kW target).
+    ideal_res = simulate_datacenter_flexibility(
+        {
+            "base_it_kw": [100.0, 100.0, 100.0],
+            "ambient_temp_c": [10.0, 10.0, 10.0],
+            "electricity_price_eur_per_kwh": [0.10, 0.10, 0.10],
+            "renewable_kw": [200.0, 0.0, 0.0],
+            "eta_ups_path": 1.0,
+            "cop_free_cooling": 1e6,
+            "enable_waste_heat_recovery": False,
+            "ups": {
+                "capacity_kwh": 1000.0,
+                "p_charge_max_kw": 300.0,
+                "p_discharge_max_kw": 300.0,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+                "autonomy_minutes": 15.0,
+                "soc_initial_kwh": 500.0,
+                "peak_shaving_target_kw": 40.0,
+            },
+        }
+    )
+    assert ideal_res["autonomy_reserve_respected"] is True
+    assert ideal_res["energy_reconciled"] is True
+    assert _is_close(ideal_res["peak_grid_import_kw"], 40.0, scale=100.0)
+
+    # Realistic 0.94 UPS path / 0.95 battery / air cooling: exact physical equilibrium
+    # equalizes grid import across all 3 steps (no double-counting PV headroom).
+    res = simulate_datacenter_flexibility(
+        {
+            "base_it_kw": [100.0, 100.0, 100.0],
+            "ambient_temp_c": [15.0, 15.0, 15.0],
+            "electricity_price_eur_per_kwh": [0.10, 0.10, 0.10],
+            "renewable_kw": [200.0, 0.0, 0.0],
+            "enable_waste_heat_recovery": False,
+            "ups": {
+                "capacity_kwh": 1000.0,
+                "p_charge_max_kw": 300.0,
+                "p_discharge_max_kw": 300.0,
+                "autonomy_minutes": 15.0,
+                "soc_initial_kwh": 500.0,
+                "peak_shaving_target_kw": 40.0,
+            },
+        }
+    )
+    assert res["autonomy_reserve_respected"] is True
+    assert res["energy_reconciled"] is True
+    p_dc = res["kpis"]["p_dc_load_kw_series"][0]
+    surplus0 = 200.0 - p_dc
+    eta_rt = 0.95 * 0.95
+    expected_eq_peak = (2.0 * p_dc / eta_rt - surplus0) / (1.0 + 2.0 / eta_rt)
+    assert _is_close(res["peak_grid_import_kw"], expected_eq_peak, scale=100.0)
+
+    # Also verify grid arbitrage under peak_ceiling_kw uses full PV+grid headroom
+    arb_res = simulate_datacenter_flexibility(
+        {
+            "base_it_kw": [100.0, 100.0, 100.0],
+            "ambient_temp_c": [15.0, 15.0, 15.0],
+            "electricity_price_eur_per_kwh": [0.05, 0.40, 0.40],
+            "renewable_kw": [150.0, 0.0, 0.0],
+            "demand_charge_eur_per_kw": 5.0,
+            "enable_waste_heat_recovery": False,
+            "ups": {
+                "capacity_kwh": 1000.0,
+                "p_charge_max_kw": 300.0,
+                "p_discharge_max_kw": 300.0,
+                "autonomy_minutes": 15.0,
+                "soc_initial_kwh": 500.0,
+            },
+        }
+    )
+    assert arb_res["autonomy_reserve_respected"] is True
+    assert arb_res["energy_reconciled"] is True
+    assert arb_res["p_ups_charge_kw_series"][0] > 0.0
+    assert arb_res["p_ups_discharge_kw_series"][1] > 0.0
+
+
+def test_carnot_hp_cop_tiny_temperature_lift_no_zero_division() -> None:
+    """Verify tiny positive t_dh_supply_c - t_capture_c clamps cleanly to hp_cop_max."""
+    for tiny_lift in (1e-14, 1e-300):
+        res = compute_datacenter_kpis(
+            {
+                "it_load_kw": [200.0, 200.0],
+                "ambient_temp_c": [15.0, 15.0],
+                "cooling_type": "air",
+                "t_capture_c": 0.0,
+                "t_dh_supply_c": tiny_lift,
+                "hp_cop_max": 10.0,
+            }
+        )
+        assert res["hp_boost_active"] is True
+        assert res["hp_cop"] == 10.0
+        assert res["thermal_reconciled"] is True
+        assert res["electrical_reconciled"] is True
+        assert math.isfinite(res["pue"]) and res["pue"] >= 1.0
