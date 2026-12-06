@@ -1922,6 +1922,9 @@ def evaluate_feeder_study(
     peak_tx_step: int | None = None
     peak_slack_kva = 0.0
     peak_loss_kw = 0.0
+    total_iterations = 0
+    converged_steps = 0
+    max_iterations_used = 0
 
     timeseries_out: list[dict[str, Any]] = []
     prev_voltages: list[complex] | None = None
@@ -1929,18 +1932,33 @@ def evaluate_feeder_study(
     p_step = list(base_p)
     q_step = list(base_q)
     pv_step: list[float] = [0.0] * n
+    gross_step: list[float] = [0.0] * n
+    pv_val_step: list[float] = [0.0] * n
+
+    # Pre-index profile arrays and branch constants outside the timestep loop
+    p_prof_arr: list[list[float] | None] = [p_profiles.get(i) for i in range(n)]
+    q_prof_arr: list[list[float] | None] = [q_profiles.get(i) for i in range(n)]
+    pv_prof_arr: list[list[float] | None] = [pv_profiles.get(i) for i in range(n)]
+    branch_ids = parsed["branch_ids"]
+    branch_loss_scale = [((3.0 * r_ohm[i]) / 1000.0) * dt for i in range(n)]
 
     for t in range(n_steps):
         for i in range(n):
-            p_gross = p_profiles[i][t] if i in p_profiles else base_p[i]
-            pv_val = pv_profiles[i][t] if i in pv_profiles else 0.0
-            p_step[i] = p_gross - pv_val
-            q_step[i] = q_profiles[i][t] if i in q_profiles else base_q[i]
+            p_arr = p_prof_arr[i]
+            p_gross = p_arr[t] if p_arr is not None else base_p[i]
+            pv_arr = pv_prof_arr[i]
+            pv_val = pv_arr[t] if pv_arr is not None else 0.0
+            q_arr = q_prof_arr[i]
+            p_net = p_gross - pv_val
+            gross_step[i] = p_gross
+            pv_val_step[i] = pv_val
+            p_step[i] = p_net
+            q_step[i] = q_arr[t] if q_arr is not None else base_q[i]
             if use_vv:
                 pv_step[i] = (
                     pv_val
-                    if i in pv_profiles
-                    else (max(0.0, -p_step[i]) if i > 0 else 0.0)
+                    if pv_arr is not None
+                    else (max(0.0, -p_net) if i > 0 else 0.0)
                 )
 
         kernel = _run_bfs_kernel(
@@ -1975,6 +1993,12 @@ def evaluate_feeder_study(
                     }
                 )
             continue
+
+        step_iters = kernel["iterations"]
+        total_iterations += step_iters
+        converged_steps += 1
+        if step_iters > max_iterations_used:
+            max_iterations_used = step_iters
 
         prev_voltages = kernel["voltages_ph"]
         voltages = kernel["voltages_ph"]
@@ -2024,13 +2048,13 @@ def evaluate_feeder_study(
             i_mag = math.sqrt(i_sq)
             if i_mag > branch_max_i[i]:
                 branch_max_i[i] = i_mag
-            branch_loss_steps[i].append(((3.0 * i_sq * r_ohm[i]) / 1000.0) * dt)
+            branch_loss_steps[i].append(i_sq * branch_loss_scale[i])
             lim = i_max_a[i]
             if lim is not None:
                 loading = (100.0 * i_mag) / lim
                 if peak_branch_loading_pct is None or loading > peak_branch_loading_pct:
                     peak_branch_loading_pct = loading
-                    peak_branch_id = parsed["branch_ids"][i]
+                    peak_branch_id = branch_ids[i]
                     peak_branch_step = t
                 if i_mag > lim:
                     branch_viol_steps[i] += 1
@@ -2059,19 +2083,14 @@ def evaluate_feeder_study(
         slack_import_kwh_steps.append(max(0.0, p_slack) * dt)
         slack_export_kwh_steps.append(max(0.0, -p_slack) * dt)
         net_load_kwh_steps.append(kernel["p_total_load_kw"] * dt)
-        gross_load_step = math.fsum(
-            p_profiles[i][t] if i in p_profiles else base_p[i] for i in range(n)
-        )
-        pv_gen_step = math.fsum(
-            pv_profiles[i][t] if i in pv_profiles else 0.0 for i in range(n)
-        )
-        gross_load_kwh_steps.append(gross_load_step * dt)
-        pv_gen_kwh_steps.append(pv_gen_step * dt)
+        gross_load_kwh_steps.append(math.fsum(gross_step) * dt)
+        pv_gen_kwh_steps.append(math.fsum(pv_val_step) * dt)
         loss_kwh_steps.append(p_loss * dt)
-        injected_step = math.fsum(
-            [max(0.0, p_slack)] + [max(0.0, -p_step[i]) for i in range(n)]
-        )
-        injected_kwh_steps.append(injected_step * dt)
+        injected_terms = [max(0.0, p_slack)]
+        for p_net in p_step:
+            if p_net < 0.0:
+                injected_terms.append(-p_net)
+        injected_kwh_steps.append(math.fsum(injected_terms) * dt)
         q_slack_kvarh_steps.append(kernel["q_slack_kvar"] * dt)
         q_load_kvarh_steps.append(kernel["q_total_load_kvar"] * dt)
         q_loss_kvarh_steps.append(kernel["q_total_loss_kvar"] * dt)
@@ -2165,6 +2184,10 @@ def evaluate_feeder_study(
         "horizon_hours": n_steps * dt,
         "all_converged": all_converged,
         "non_converged_steps": non_converged_steps,
+        "max_iterations_used": max_iterations_used,
+        "mean_iterations": (
+            total_iterations / converged_steps if converged_steps > 0 else 0.0
+        ),
         "slack_energy_kwh": slack_energy_kwh,
         "slack_import_kwh": slack_import_kwh,
         "slack_export_kwh": slack_export_kwh,
