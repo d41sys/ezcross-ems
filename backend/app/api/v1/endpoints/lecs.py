@@ -7,6 +7,7 @@ from app.core.deps import get_current_user
 from app.models.environment import Environment
 from app.models.lec import LEC
 from app.models.user import User
+from app.repositories.building import get_building
 from app.repositories.environment import get_environment
 from app.repositories.lec import (
     assign_building_to_lec,
@@ -138,7 +139,13 @@ async def add_building_to_lec_endpoint(
     current_user: User = Depends(get_current_user),
 ) -> LECResponse:
     lec = await _get_lec_or_404(db, lec_id, current_user.id)
-    await assign_building_to_lec(db, lec_id=lec.id, building_id=payload.building_id)
+    building = await get_building(db, payload.building_id)
+    if building is None or building.environment_id != lec.environment_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Building not found",
+        )
+    await assign_building_to_lec(db, lec_id=lec.id, building_id=building.id)
     await invalidate("project_summary")
     return await _lec_response(db, lec)
 

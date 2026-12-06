@@ -165,6 +165,11 @@ async def accept_invite(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Invite not found"
         )
+    if invite.email.strip().lower() != user_email.strip().lower():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This invite was issued for a different email address",
+        )
     if invite.status != InviteStatus.PENDING:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
