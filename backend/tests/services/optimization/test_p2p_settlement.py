@@ -127,7 +127,7 @@ class TestMatchP2PTransactions:
         assert len(transactions) >= 1  # At least one transaction matched
 
     def test_line_capacity_limits_transaction(self) -> None:
-        """Test line capacity constraints limit transaction volume."""
+        """Test cumulative line capacity constrains total P2P volume in a timestep."""
         lec_states = [
             LECEnergyState(
                 lec_id=1, net_energy_kWh=10.0, max_export_kW=2.0, max_import_kW=20.0
@@ -141,15 +141,12 @@ class TestMatchP2PTransactions:
             lec_states, price_import=0.25, price_export=0.10
         )
 
-        # Greedy matching iterates, each pass trades min(export_limit, need)
-        # Pass 1: 2.0 kWh, pass 2: 2.0 kWh, pass 3: 2.0 kWh, pass 4: 2.0 kWh
-        assert len(transactions) == 4
-        # Each individual transaction is capped by seller's max_export_kW = 2.0
-        for txn in transactions:
-            assert txn.energy_kWh <= 2.0 + 1e-4
-        # Total energy traded equals buyer's need (8.0 kWh)
+        # Cumulative export across all passes cannot exceed seller's max_export_kW = 2.0
+        assert len(transactions) == 1
+        assert transactions[0].energy_kWh == pytest.approx(2.0, abs=1e-9)
         total_energy = sum(txn.energy_kWh for txn in transactions)
-        assert total_energy == pytest.approx(8.0, abs=1e-4)
+        assert total_energy == pytest.approx(2.0, abs=1e-9)
+        assert total_energy <= 2.0 + 1e-9
 
     def test_transaction_price_is_between_import_export(self) -> None:
         """Test P2P price is between grid import and export prices."""
