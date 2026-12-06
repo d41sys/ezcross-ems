@@ -934,35 +934,39 @@ def _heap_pop(heap: list[tuple[float, int]]) -> tuple[float, int]:
 
 
 @dataclass(slots=True)
-class _TankPacket:
-    cost: float
-    qty: float
-    step_idx: int
-    kind: str  # "initial" | "sng_res" | "sng_grid" | "natgas"
+class _SlopeSegment:
+    """Active piecewise-linear derivative segment of Bellman value function V_t."""
+
+    slope: float
+    width: float
 
 
-def _run_linepack_sweep(
-    step_order: Sequence[int],
+def _solve_linepack_bellman_dp(
     tank_capacity_kwh: float,
-    initial_free_kwh: float,
+    x_init_kwh: float,
+    step_flow_cap_kwh: float,
+    enforce_terminal: bool,
     gas_prices: Sequence[float],
     elec_prices: Sequence[float],
     natgas_displaceable_kwh: list[float],
-    res_rem_kwh: list[float],
-    elec_cap_rem_kwh: list[float],
-    sab_h2_rem_kwh: list[float],
-    lp_charge_flow_rem: list[float],
-    lp_discharge_flow_rem: list[float],
+    res_rem_kwh: Sequence[float],
+    elec_cap_rem_kwh: Sequence[float],
+    sab_h2_rem_kwh: Sequence[float],
     eta_elec: float,
     eta_sab: float,
     co2_cost_per_kwh_ch4: float,
     heat_credit_per_kwh_ch4: float,
     comp_kwh_per_kwh_th: float,
 ) -> tuple[list[float], list[float], list[float], list[float]]:
-    """Exact O(T log T) lossless 1D linepack sweep (forward or backward).
+    """Solve exact Stage-2 linepack arbitrage via O(T log T) 1D convex Bellman DP.
 
-    Returns per-step committed transfers:
-    ``(sng_res_to_lp, sng_grid_to_lp, natgas_to_lp, lp_discharge)``.
+    Maintains the piecewise-linear derivative V_t'(x) on [0, C] with two lazy
+    binary heaps (Slope Trick / infimal convolution), propagates exact dual
+    shadow prices backward via boundary-slope clamping, and recovers an exact
+    KKT-optimal primal trajectory via O(T) forward-backward interval propagation.
+
+    Mutates ``natgas_displaceable_kwh`` in place by subtracting committed
+    discharges. Returns ``(sng_res_to_lp, sng_grid_to_lp, natgas_to_lp, lp_discharge)``.
     """
     n = len(gas_prices)
     sng_res_to_lp = [0.0] * n
@@ -970,96 +974,27 @@ def _run_linepack_sweep(
     natgas_to_lp = [0.0] * n
     lp_discharge = [0.0] * n
 
-    if tank_capacity_kwh <= _EPS:
+    if tank_capacity_kwh <= _EPS or step_flow_cap_kwh <= _EPS:
         return sng_res_to_lp, sng_grid_to_lp, natgas_to_lp, lp_discharge
 
     eta_p2sng = eta_elec * eta_sab
-    min_heap: list[tuple[float, int]] = []
-    max_heap: list[tuple[float, int]] = []
-    packets: dict[int, _TankPacket] = {}
-    next_pid = 0
-    tank_qty = 0.0
 
-    def _add_packet(cost: float, qty: float, step_idx: int, kind: str) -> None:
-        nonlocal next_pid, tank_qty
-        if qty <= _EPS:
-            return
-        pid = next_pid
-        next_pid += 1
-        packets[pid] = _TankPacket(cost=cost, qty=qty, step_idx=step_idx, kind=kind)
-        _heap_push(min_heap, (cost, pid))
-        if kind != "initial":
-            _heap_push(max_heap, (-cost, pid))
-        tank_qty += qty
+    # 1. Build per-step convex piecewise-linear stage cost f_t(u_t) on [-D_t, U_t]
+    step_d: list[float] = [0.0] * n
+    step_f_segs: list[list[tuple[float, float]]] = []
+    step_ch_tranches: list[list[tuple[float, float, str]]] = []
 
-    def _peek_min() -> int | None:
-        while min_heap:
-            pid = min_heap[0][1]
-            pkt = packets.get(pid)
-            if pkt is not None and pkt.qty > _EPS:
-                return pid
-            _heap_pop(min_heap)
-        return None
-
-    def _peek_max_evictable() -> int | None:
-        while max_heap:
-            pid = max_heap[0][1]
-            pkt = packets.get(pid)
-            if pkt is not None and pkt.qty > _EPS and pkt.kind != "initial":
-                return pid
-            _heap_pop(max_heap)
-        return None
-
-    if initial_free_kwh > _EPS:
-        _add_packet(0.0, min(initial_free_kwh, tank_capacity_kwh), -1, "initial")
-
-    for t in step_order:
+    for t in range(n):
         g_price = gas_prices[t]
         e_price = elec_prices[t]
         comp_cost = comp_kwh_per_kwh_th * e_price
 
-        # 1. Discharge cheapest stored packets if profitable vs gas_price[t]
-        dis_room = min(natgas_displaceable_kwh[t], lp_discharge_flow_rem[t])
-        discharged_here = 0.0
-        while dis_room > _EPS:
-            min_pid = _peek_min()
-            if min_pid is None:
-                break
-            pkt = packets[min_pid]
-            if pkt.cost >= g_price - _EPS:
-                break
-            take = dis_room if dis_room < pkt.qty else pkt.qty
-            pkt.qty -= take
-            tank_qty -= take
-            if pkt.qty <= _EPS:
-                del packets[min_pid]
-            dis_room -= take
-            discharged_here += take
-            if pkt.kind == "sng_res":
-                sng_res_to_lp[pkt.step_idx] += take
-            elif pkt.kind == "sng_grid":
-                sng_grid_to_lp[pkt.step_idx] += take
-            elif pkt.kind == "natgas":
-                natgas_to_lp[pkt.step_idx] += take
+        d_t = min(natgas_displaceable_kwh[t], step_flow_cap_kwh)
+        if d_t < _EPS:
+            d_t = 0.0
+        step_d[t] = d_t
 
-        if discharged_here > _EPS:
-            lp_discharge[t] = discharged_here
-            natgas_displaceable_kwh[t] = max(
-                0.0, natgas_displaceable_kwh[t] - discharged_here
-            )
-            lp_discharge_flow_rem[t] = max(
-                0.0, lp_discharge_flow_rem[t] - discharged_here
-            )
-            # Prevent simultaneous charge and discharge at the same timestep
-            lp_charge_flow_rem[t] = 0.0
-            continue
-
-        # 2. Tentatively charge linepack with cheapest available supply tranches at t
-        ch_flow_room = lp_charge_flow_rem[t]
-        if ch_flow_room <= _EPS:
-            continue
-
-        tranches: list[tuple[float, float, str]] = []
+        raw_tranches: list[tuple[float, float, str]] = []
         sng_cap_max = min(sab_h2_rem_kwh[t] * eta_sab, elec_cap_rem_kwh[t] * eta_p2sng)
         if sng_cap_max > _EPS and eta_p2sng > 0.0:
             if e_price >= 0.0:
@@ -1069,7 +1004,7 @@ def _run_linepack_sweep(
                     c_sng_res = math.fsum(
                         (co2_cost_per_kwh_ch4, -heat_credit_per_kwh_ch4, comp_cost)
                     )
-                    tranches.append((c_sng_res, res_sng_cap, "sng_res"))
+                    raw_tranches.append((c_sng_res, res_sng_cap, "sng_res"))
                 if grid_sng_cap > _EPS:
                     c_sng_grid = math.fsum(
                         (
@@ -1079,7 +1014,7 @@ def _run_linepack_sweep(
                             comp_cost,
                         )
                     )
-                    tranches.append((c_sng_grid, grid_sng_cap, "sng_grid"))
+                    raw_tranches.append((c_sng_grid, grid_sng_cap, "sng_grid"))
             else:
                 c_sng_grid = math.fsum(
                     (
@@ -1089,59 +1024,218 @@ def _run_linepack_sweep(
                         comp_cost,
                     )
                 )
-                tranches.append((c_sng_grid, sng_cap_max, "sng_grid"))
+                raw_tranches.append((c_sng_grid, sng_cap_max, "sng_grid"))
 
         c_natgas_ch = math.fsum((g_price, comp_cost))
-        tranches.append((c_natgas_ch, ch_flow_room, "natgas"))
-        tranches.sort(key=lambda item: item[0])
+        raw_tranches.append((c_natgas_ch, step_flow_cap_kwh, "natgas"))
+        raw_tranches.sort(key=lambda item: item[0])
 
-        pushed_at_t = 0.0
-        for c_ch, cap_ch, kind in tranches:
-            avail = min(cap_ch, ch_flow_room - pushed_at_t)
-            if avail <= _EPS:
+        # Truncate ascending charge tranches to step_flow_cap_kwh and ensure
+        # convexity at u_t = 0 whenever d_t > 0 (prevents non-physical recycle)
+        capped_tranches: list[tuple[float, float, str]] = []
+        rem_cap = step_flow_cap_kwh
+        for c_tr, w_tr, kind in raw_tranches:
+            if rem_cap <= _EPS:
+                break
+            take = w_tr if w_tr < rem_cap else rem_cap
+            if take > _EPS:
+                c_dp = g_price if (d_t > 0.0 and c_tr < g_price) else c_tr
+                capped_tranches.append((c_dp, take, kind))
+                rem_cap -= take
+        step_ch_tranches.append(capped_tranches)
+
+        f_segs: list[tuple[float, float]] = []
+        if d_t > 0.0:
+            f_segs.append((g_price, d_t))
+        for c_dp, w_tr, _ in capped_tranches:
+            f_segs.append((c_dp, w_tr))
+        step_f_segs.append(f_segs)
+
+    # 2. Forward Bellman DP via two lazy binary heaps on [0, tank_capacity_kwh]
+    min_heap: list[tuple[float, int]] = []
+    max_heap: list[tuple[float, int]] = []
+    segs: dict[int, _SlopeSegment] = {}
+    next_pid = 0
+
+    def _add_seg(slope: float, width: float) -> None:
+        nonlocal next_pid
+        if width <= _EPS:
+            return
+        pid = next_pid
+        next_pid += 1
+        segs[pid] = _SlopeSegment(slope=slope, width=width)
+        _heap_push(min_heap, (slope, pid))
+        _heap_push(max_heap, (-slope, pid))
+
+    def _trim_left(need: float) -> float:
+        last_slope = -math.inf
+        rem = need
+        while rem > _EPS and min_heap:
+            _, pid = min_heap[0]
+            seg = segs.get(pid)
+            if seg is None or seg.width <= _EPS:
+                _heap_pop(min_heap)
                 continue
+            last_slope = seg.slope
+            if seg.width <= rem:
+                rem -= seg.width
+                del segs[pid]
+                _heap_pop(min_heap)
+            else:
+                seg.width -= rem
+                rem = 0.0
+        return last_slope
 
-            # Fill empty tank headroom first
-            headroom = max(0.0, tank_capacity_kwh - tank_qty)
-            if headroom > _EPS:
-                fill = avail if avail < headroom else headroom
-                _add_packet(c_ch, fill, t, kind)
-                avail -= fill
-                pushed_at_t += fill
+    def _trim_right(need: float) -> float:
+        last_slope = math.inf
+        rem = need
+        while rem > _EPS and max_heap:
+            _, pid = max_heap[0]
+            seg = segs.get(pid)
+            if seg is None or seg.width <= _EPS:
+                _heap_pop(max_heap)
+                continue
+            last_slope = seg.slope
+            if seg.width <= rem:
+                rem -= seg.width
+                del segs[pid]
+                _heap_pop(max_heap)
+            else:
+                seg.width -= rem
+                rem = 0.0
+        return last_slope
 
-            # Evict strictly more expensive uncommitted packets if tank is full
-            while avail > _EPS:
-                max_pid = _peek_max_evictable()
-                if max_pid is None:
-                    break
-                worst = packets[max_pid]
-                if worst.cost <= c_ch + _EPS:
-                    break
-                swap = avail if avail < worst.qty else worst.qty
-                worst.qty -= swap
-                tank_qty -= swap
-                if worst.qty <= _EPS:
-                    del packets[max_pid]
-                _add_packet(c_ch, swap, t, kind)
-                avail -= swap
-                pushed_at_t += swap
+    dom_l = x_init_kwh
+    dom_r = x_init_kwh
+    p_low: list[float] = [-math.inf] * n
+    p_high: list[float] = [math.inf] * n
 
-    # Deduct committed charge resources so any subsequent pass respects all bounds
     for t in range(n):
-        res_sng = sng_res_to_lp[t]
-        grid_sng = sng_grid_to_lp[t]
-        ng_lp = natgas_to_lp[t]
-        tot_sng = math.fsum((res_sng, grid_sng))
-        tot_ch = math.fsum((tot_sng, ng_lp))
-        if tot_ch > _EPS:
-            lp_charge_flow_rem[t] = max(0.0, lp_charge_flow_rem[t] - tot_ch)
-            lp_discharge_flow_rem[t] = 0.0
-            if tot_sng > _EPS and eta_p2sng > 0.0:
-                res_rem_kwh[t] = max(0.0, res_rem_kwh[t] - res_sng / eta_p2sng)
-                elec_cap_rem_kwh[t] = max(
-                    0.0, elec_cap_rem_kwh[t] - tot_sng / eta_p2sng
-                )
-                sab_h2_rem_kwh[t] = max(0.0, sab_h2_rem_kwh[t] - tot_sng / eta_sab)
+        d_t = step_d[t]
+        f_segs = step_f_segs[t]
+        u_max_t = math.fsum(w for _, w in f_segs) - d_t
+        for slope, w in f_segs:
+            _add_seg(slope, w)
+        dom_l -= d_t
+        dom_r += u_max_t
+        if dom_l < -_EPS:
+            p_low[t] = _trim_left(-dom_l)
+            dom_l = 0.0
+        elif dom_l < 0.0:
+            dom_l = 0.0
+        if dom_r > tank_capacity_kwh + _EPS:
+            p_high[t] = _trim_right(dom_r - tank_capacity_kwh)
+            dom_r = tank_capacity_kwh
+        elif dom_r > tank_capacity_kwh:
+            dom_r = tank_capacity_kwh
+
+    # 3. Terminal shadow price & exact backward dual shadow-price clamping
+    surviving = sorted(
+        (seg.slope, seg.width) for seg in segs.values() if seg.width > _EPS
+    )
+    lam: list[float] = [0.0] * n
+    if enforce_terminal:
+        if not surviving:
+            lam_term = 0.0
+        elif x_init_kwh <= dom_l + _EPS:
+            lam_term = surviving[0][0]
+        else:
+            pos = dom_l
+            lam_term = surviving[-1][0]
+            for slope, w in surviving:
+                if pos + w >= x_init_kwh - _EPS:
+                    lam_term = slope
+                    break
+                pos += w
+        lam[n - 1] = min(p_high[n - 1], max(p_low[n - 1], lam_term))
+    else:
+        lam[n - 1] = min(p_high[n - 1], max(p_low[n - 1], 0.0))
+
+    for t in range(n - 2, -1, -1):
+        lam[t] = min(p_high[t], max(p_low[t], lam[t + 1]))
+
+    # 4. Exact KKT step & state intervals + O(T) forward-backward primal recovery
+    kkt_tol = 1e-11
+    u_lo: list[float] = [0.0] * n
+    u_hi: list[float] = [0.0] * n
+    for t in range(n):
+        d_t = step_d[t]
+        f_segs = step_f_segs[t]
+        lt = lam[t]
+        w_strict = math.fsum(w for slope, w in f_segs if slope < lt - kkt_tol)
+        w_le = math.fsum(w for slope, w in f_segs if slope <= lt + kkt_tol)
+        u_lo[t] = -d_t + w_strict
+        u_hi[t] = -d_t + w_le
+
+    x_lo: list[float] = [0.0] * (n + 1)
+    x_hi: list[float] = [tank_capacity_kwh] * (n + 1)
+    x_lo[0] = x_init_kwh
+    x_hi[0] = x_init_kwh
+    for t in range(1, n):
+        if lam[t - 1] < lam[t] - kkt_tol:
+            x_lo[t] = tank_capacity_kwh
+            x_hi[t] = tank_capacity_kwh
+        elif lam[t - 1] > lam[t] + kkt_tol:
+            x_lo[t] = 0.0
+            x_hi[t] = 0.0
+    if enforce_terminal:
+        x_lo[n] = x_init_kwh
+        x_hi[n] = x_init_kwh
+    else:
+        if lam[n - 1] > kkt_tol:
+            x_lo[n] = 0.0
+            x_hi[n] = 0.0
+        elif lam[n - 1] < -kkt_tol:
+            x_lo[n] = tank_capacity_kwh
+            x_hi[n] = tank_capacity_kwh
+
+    reach_lo: list[float] = [0.0] * (n + 1)
+    reach_hi: list[float] = [tank_capacity_kwh] * (n + 1)
+    reach_lo[0] = x_init_kwh
+    reach_hi[0] = x_init_kwh
+    for t in range(n):
+        nxt_lo = max(x_lo[t + 1], reach_lo[t] + u_lo[t])
+        nxt_hi = min(x_hi[t + 1], reach_hi[t] + u_hi[t])
+        if nxt_lo > nxt_hi:
+            mid = 0.5 * (nxt_lo + nxt_hi)
+            mid = min(tank_capacity_kwh, max(0.0, mid))
+            nxt_lo = mid
+            nxt_hi = mid
+        reach_lo[t + 1] = nxt_lo
+        reach_hi[t + 1] = nxt_hi
+
+    x_opt: list[float] = [0.0] * (n + 1)
+    x_opt[n] = x_init_kwh if enforce_terminal else reach_lo[n]
+    for t in range(n - 1, -1, -1):
+        cand_lo = max(reach_lo[t], x_opt[t + 1] - u_hi[t])
+        cand_hi = min(reach_hi[t], x_opt[t + 1] - u_lo[t])
+        if cand_lo > cand_hi:
+            picked = 0.5 * (cand_lo + cand_hi)
+        else:
+            picked = 0.5 * (cand_lo + cand_hi)
+        x_opt[t] = min(tank_capacity_kwh, max(0.0, picked))
+    x_opt[0] = x_init_kwh
+
+    # 5. Decode net inventory delta u_t = x[t+1] - x[t] into physical flows
+    for t in range(n):
+        u_t = x_opt[t + 1] - x_opt[t]
+        if u_t < -_EPS:
+            dis = min(-u_t, step_d[t])
+            lp_discharge[t] = dis
+            natgas_displaceable_kwh[t] = max(0.0, natgas_displaceable_kwh[t] - dis)
+        elif u_t > _EPS:
+            rem = u_t
+            for _, w_tr, kind in step_ch_tranches[t]:
+                if rem <= _EPS:
+                    break
+                take = rem if rem < w_tr else w_tr
+                if kind == "sng_res":
+                    sng_res_to_lp[t] += take
+                elif kind == "sng_grid":
+                    sng_grid_to_lp[t] += take
+                else:
+                    natgas_to_lp[t] += take
+                rem -= take
 
     return sng_res_to_lp, sng_grid_to_lp, natgas_to_lp, lp_discharge
 
@@ -1561,7 +1655,7 @@ def calculate_power_to_gas_blending(params: Mapping[str, Any]) -> dict[str, Any]
 
         natgas_to_demand_kwh[t] = natgas_rem_t
 
-    # 7. Stage 2 — Pipeline Linepack Storage Arbitrage (exact O(T log T) sweeps)
+    # 7. Stage 2 — Exact O(T log T) 1D Convex Bellman DP Linepack Arbitrage
     sng_to_lp_kwh = [0.0] * n_steps
     natgas_to_lp_kwh = [0.0] * n_steps
     lp_discharge_kwh = [0.0] * n_steps
@@ -1572,93 +1666,36 @@ def calculate_power_to_gas_blending(params: Mapping[str, Any]) -> dict[str, Any]
             if lp_max_flow_kw is None
             else min(lp_usable_kwh, lp_max_flow_kw * dt_hours)
         )
-        lp_ch_rem = [step_flow_cap] * n_steps
-        lp_dis_rem = [step_flow_cap] * n_steps
-
         # Only enable Sabatier linepack charging if SNG is grid-compliant
         sab_rem_for_lp = list(sab_h2_rem_kwh) if sng_ok else [0.0] * n_steps
 
-        if enforce_terminal_lp:
-            # Pass 1: forward pack-then-discharge within [E_init, E_max]
-            c_up = lp_max_kwh - lp_init_kwh
-            r1_res, r1_grid, r1_ng, r1_dis = _run_linepack_sweep(
-                step_order=range(n_steps),
-                tank_capacity_kwh=c_up,
-                initial_free_kwh=0.0,
-                gas_prices=gas_prices,
-                elec_prices=elec_prices,
-                natgas_displaceable_kwh=natgas_to_demand_kwh,
-                res_rem_kwh=res_rem_kwh,
-                elec_cap_rem_kwh=elec_cap_rem_kwh,
-                sab_h2_rem_kwh=sab_rem_for_lp,
-                lp_charge_flow_rem=lp_ch_rem,
-                lp_discharge_flow_rem=lp_dis_rem,
-                eta_elec=eta_elec,
-                eta_sab=eta_sab,
-                co2_cost_per_kwh_ch4=co2_cost_per_kwh_ch4,
-                heat_credit_per_kwh_ch4=heat_credit_per_kwh_ch4,
-                comp_kwh_per_kwh_th=comp_kwh_per_kwh_th,
-            )
-            # Pass 2: backward draw-then-refill within [E_min, E_init]
-            c_down = lp_init_kwh - lp_min_kwh
-            r2_res, r2_grid, r2_ng, r2_dis = _run_linepack_sweep(
-                step_order=range(n_steps - 1, -1, -1),
-                tank_capacity_kwh=c_down,
-                initial_free_kwh=0.0,
-                gas_prices=gas_prices,
-                elec_prices=elec_prices,
-                natgas_displaceable_kwh=natgas_to_demand_kwh,
-                res_rem_kwh=res_rem_kwh,
-                elec_cap_rem_kwh=elec_cap_rem_kwh,
-                sab_h2_rem_kwh=sab_rem_for_lp,
-                lp_charge_flow_rem=lp_ch_rem,
-                lp_discharge_flow_rem=lp_dis_rem,
-                eta_elec=eta_elec,
-                eta_sab=eta_sab,
-                co2_cost_per_kwh_ch4=co2_cost_per_kwh_ch4,
-                heat_credit_per_kwh_ch4=heat_credit_per_kwh_ch4,
-                comp_kwh_per_kwh_th=comp_kwh_per_kwh_th,
-            )
-            for t in range(n_steps):
-                res_sng_t = math.fsum((r1_res[t], r2_res[t]))
-                grid_sng_t = math.fsum((r1_grid[t], r2_grid[t]))
-                sng_to_lp_kwh[t] = math.fsum((res_sng_t, grid_sng_t))
-                natgas_to_lp_kwh[t] = math.fsum((r1_ng[t], r2_ng[t]))
-                lp_discharge_kwh[t] = math.fsum((r1_dis[t], r2_dis[t]))
-                if res_sng_t > _EPS:
-                    elec_res_used_kwh[t] += res_sng_t / eta_p2sng
-                if grid_sng_t > _EPS:
-                    elec_grid_elec_kwh[t] += grid_sng_t / eta_p2sng
-        else:
-            # Free terminal inventory: seed full tank [E_min, E_max] with E_init - E_min
-            r1_res, r1_grid, r1_ng, r1_dis = _run_linepack_sweep(
-                step_order=range(n_steps),
-                tank_capacity_kwh=lp_usable_kwh,
-                initial_free_kwh=lp_init_kwh - lp_min_kwh,
-                gas_prices=gas_prices,
-                elec_prices=elec_prices,
-                natgas_displaceable_kwh=natgas_to_demand_kwh,
-                res_rem_kwh=res_rem_kwh,
-                elec_cap_rem_kwh=elec_cap_rem_kwh,
-                sab_h2_rem_kwh=sab_rem_for_lp,
-                lp_charge_flow_rem=lp_ch_rem,
-                lp_discharge_flow_rem=lp_dis_rem,
-                eta_elec=eta_elec,
-                eta_sab=eta_sab,
-                co2_cost_per_kwh_ch4=co2_cost_per_kwh_ch4,
-                heat_credit_per_kwh_ch4=heat_credit_per_kwh_ch4,
-                comp_kwh_per_kwh_th=comp_kwh_per_kwh_th,
-            )
-            for t in range(n_steps):
-                res_sng_t = r1_res[t]
-                grid_sng_t = r1_grid[t]
-                sng_to_lp_kwh[t] = math.fsum((res_sng_t, grid_sng_t))
-                natgas_to_lp_kwh[t] = r1_ng[t]
-                lp_discharge_kwh[t] = r1_dis[t]
-                if res_sng_t > _EPS:
-                    elec_res_used_kwh[t] += res_sng_t / eta_p2sng
-                if grid_sng_t > _EPS:
-                    elec_grid_elec_kwh[t] += grid_sng_t / eta_p2sng
+        dp_res, dp_grid, dp_ng, dp_dis = _solve_linepack_bellman_dp(
+            tank_capacity_kwh=lp_usable_kwh,
+            x_init_kwh=lp_init_kwh - lp_min_kwh,
+            step_flow_cap_kwh=step_flow_cap,
+            enforce_terminal=enforce_terminal_lp,
+            gas_prices=gas_prices,
+            elec_prices=elec_prices,
+            natgas_displaceable_kwh=natgas_to_demand_kwh,
+            res_rem_kwh=res_rem_kwh,
+            elec_cap_rem_kwh=elec_cap_rem_kwh,
+            sab_h2_rem_kwh=sab_rem_for_lp,
+            eta_elec=eta_elec,
+            eta_sab=eta_sab,
+            co2_cost_per_kwh_ch4=co2_cost_per_kwh_ch4,
+            heat_credit_per_kwh_ch4=heat_credit_per_kwh_ch4,
+            comp_kwh_per_kwh_th=comp_kwh_per_kwh_th,
+        )
+        for t in range(n_steps):
+            res_sng_t = dp_res[t]
+            grid_sng_t = dp_grid[t]
+            sng_to_lp_kwh[t] = math.fsum((res_sng_t, grid_sng_t))
+            natgas_to_lp_kwh[t] = dp_ng[t]
+            lp_discharge_kwh[t] = dp_dis[t]
+            if res_sng_t > _EPS:
+                elec_res_used_kwh[t] += res_sng_t / eta_p2sng
+            if grid_sng_t > _EPS:
+                elec_grid_elec_kwh[t] += grid_sng_t / eta_p2sng
 
     # 8. Exact per-timestep accounting, ISO 6976 verification, and mass/energy balances
     sng_produced_kwh: list[float] = []

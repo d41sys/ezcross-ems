@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from scipy.optimize import linprog  # type: ignore[import-untyped]
 
 from app.services.calculations import power_to_gas_blending as p2g
 from app.services.calculations.power_to_gas_blending import (
@@ -532,6 +533,233 @@ def test_dispatch_base_gas_flow_nm3_and_curtailed_res_priority_and_edge_cases() 
         zero_el["kpis"]["baseline_gas_only_cost_eur"], rel=1e-12
     )
     assert zero_el["kpis"]["total_p2g_gas_kwh_th"] == 0.0
+
+
+def _solve_stage2_highs_lp_oracle(params: dict[str, Any]) -> tuple[float, float]:
+    """Independent SciPy HiGHS Stage-2 LP oracle returning (dp_cost, lp_cost)."""
+    p_s1 = dict(params)
+    p_s1["pipe_geometric_volume_m3"] = 0.0
+    p_s1.pop("pipe_diameter_m", None)
+    p_s1.pop("pipe_length_m", None)
+    s1 = calculate_power_to_gas_blending(p_s1)
+    full = calculate_power_to_gas_blending(params)
+
+    meta = full["metadata"]
+    cap = float(meta["linepack_usable_kwh"])
+    x0 = float(meta["linepack_init_kwh"]) - float(meta["linepack_min_kwh"])
+    dt = float(meta["dt_hours"])
+    n = int(meta["n_steps"])
+    dp_cost = float(full["kpis"]["total_net_cost_eur"])
+    if cap <= 1e-12:
+        return dp_cost, dp_cost
+
+    lp_max_flow_kw = params.get("linepack_max_flow_kw_th")
+    flow_cap = cap if lp_max_flow_kw is None else min(cap, float(lp_max_flow_kw) * dt)
+    elec_prices: list[float] = list(params["elec_price_eur_per_kwh"])
+    raw_gp = params["gas_price_eur_per_kwh_th"]
+    gas_prices = (
+        [float(raw_gp)] * n
+        if isinstance(raw_gp, (int, float))
+        else [float(x) for x in raw_gp]
+    )
+    curt_kw: list[float] = (
+        [0.0] * n
+        if params.get("curtailed_res_kw") is None
+        else [float(x) for x in params["curtailed_res_kw"]]
+    )
+    p_elec = float(params.get("p_elec_max_kw", 0.0))
+    eta_elec = float(params.get("eta_elec_lhv", 0.68))
+    p_sab = float(params.get("p_sabatier_h2_max_kw", 0.0))
+    sab_conv = float(params.get("sabatier_conversion_efficiency", 1.0))
+    eta_heat = float(params.get("eta_heat_recovery", 0.80))
+    co2_p = float(params.get("co2_price_eur_per_t", 50.0))
+    h_cr = float(params.get("heat_credit_eur_per_kwh_th", 0.04))
+    comp_kwh = float(params.get("compression_kwh_per_kwh_th", 0.01))
+    enforce = bool(params.get("enforce_terminal_linepack", True))
+
+    eta_sab = p2g._ETA_SABATIER_THERMO_MAX * sab_conv
+    eta_p2sng = eta_elec * eta_sab
+    co2_c = p2g._CO2_TONNES_PER_KWH_CH4_LHV * co2_p
+    heat_c = p2g._EXOTHERMIC_KWH_PER_KWH_CH4_LHV * eta_heat * h_cr
+
+    s1_ts = s1["timeseries"]
+    ng_dem: list[float] = s1_ts["natgas_import_kwh_th"]
+    res_rem = [
+        max(0.0, curt_kw[t] * dt - float(s1_ts["curtailed_res_used_kw"][t]) * dt)
+        for t in range(n)
+    ]
+    el_rem = [
+        max(0.0, p_elec * dt - float(s1_ts["electrolyser_power_kw"][t]) * dt)
+        for t in range(n)
+    ]
+    sab_rem = [
+        max(0.0, p_sab * dt - float(s1_ts["sng_produced_kwh_lhv"][t]) / eta_sab)
+        for t in range(n)
+    ]
+
+    c_obj: list[float] = []
+    bounds: list[tuple[float, float]] = []
+    step_ch_vars: list[list[int]] = [[] for _ in range(n)]
+    step_dis_var: list[int | None] = [None] * n
+
+    for t in range(n):
+        g = gas_prices[t]
+        e = elec_prices[t]
+        cc = comp_kwh * e
+        d_t = min(ng_dem[t], flow_cap)
+        if d_t > 1e-12:
+            step_dis_var[t] = len(c_obj)
+            c_obj.append(-g)
+            bounds.append((0.0, d_t))
+
+        sng_cap = min(sab_rem[t] * eta_sab, el_rem[t] * eta_p2sng)
+        tranches: list[tuple[float, float]] = []
+        if sng_cap > 1e-12:
+            if e >= 0.0:
+                rc = min(res_rem[t] * eta_p2sng, sng_cap)
+                gc = max(0.0, sng_cap - rc)
+                if rc > 1e-12:
+                    tranches.append((co2_c - heat_c + cc, rc))
+                if gc > 1e-12:
+                    tranches.append((e / eta_p2sng + co2_c - heat_c + cc, gc))
+            else:
+                tranches.append((e / eta_p2sng + co2_c - heat_c + cc, sng_cap))
+        tranches.append((g + cc, flow_cap))
+        tranches.sort(key=lambda item: item[0])
+
+        rem_f = flow_cap
+        for c_tr, w_tr in tranches:
+            if rem_f <= 1e-12:
+                break
+            take = min(w_tr, rem_f)
+            c_eff = max(c_tr, g) if d_t > 1e-12 else c_tr
+            step_ch_vars[t].append(len(c_obj))
+            c_obj.append(c_eff)
+            bounds.append((0.0, take))
+            rem_f -= take
+
+    x_start = len(c_obj)
+    for k in range(1, n + 1):
+        c_obj.append(0.0)
+        bounds.append((x0, x0) if (k == n and enforce) else (0.0, cap))
+
+    a_eq = [[0.0] * len(c_obj) for _ in range(n)]
+    b_eq = [0.0] * n
+    for t in range(n):
+        a_eq[t][x_start + t] = 1.0
+        if t == 0:
+            b_eq[t] = x0
+        else:
+            a_eq[t][x_start + t - 1] = -1.0
+        dis_idx = step_dis_var[t]
+        if dis_idx is not None:
+            a_eq[t][dis_idx] = 1.0
+        for vi in step_ch_vars[t]:
+            a_eq[t][vi] = -1.0
+
+    lp_res = linprog(c_obj, A_eq=a_eq, b_eq=b_eq, bounds=bounds, method="highs")
+    assert lp_res.success, f"HiGHS LP failed: {lp_res.message}"
+    lp_cost = float(s1["kpis"]["total_net_cost_eur"]) + float(lp_res.fun)
+    return dp_cost, lp_cost
+
+
+def test_linepack_3step_reproducers_match_exact_lp_optimum() -> None:
+    # Reproducer 1 (pure gas arbitrage): gas_prices=[0.04, 0.05, 0.12], demand=[0, 1000, 1000]
+    repro_1_capped: dict[str, Any] = {
+        "elec_price_eur_per_kwh": [0.10, 0.10, 0.10],
+        "gas_demand_kw_th": [0.0, 1_000.0, 1_000.0],
+        "gas_price_eur_per_kwh_th": [0.04, 0.05, 0.12],
+        "p_elec_max_kw": 0.0,
+        "pipe_geometric_volume_m3": 5.0,
+        "p_min_bar": 20.0,
+        "p_max_bar": 40.0,
+        "p_init_bar": 20.0,
+        "compression_kwh_per_kwh_th": 0.0,
+        "linepack_max_flow_kw_th": 1_000.0,
+        "enforce_terminal_linepack": True,
+    }
+    dp_1, lp_1 = _solve_stage2_highs_lp_oracle(repro_1_capped)
+    assert dp_1 == pytest.approx(90.0, abs=1e-9)
+    assert abs(dp_1 - lp_1) < 1e-9
+
+    # Unbounded flow variant with usable ~ 1013.9 kWh (even better than 90.00 EUR!)
+    repro_1_free = dict(repro_1_capped)
+    repro_1_free.pop("linepack_max_flow_kw_th")
+    dp_1f, lp_1f = _solve_stage2_highs_lp_oracle(repro_1_free)
+    assert dp_1f < 90.0
+    assert abs(dp_1f - lp_1f) < 1e-9
+
+    # Reproducer 2 (negative-EPEX P2G Sabatier -> linepack -> peak displacement)
+    repro_2: dict[str, Any] = {
+        "elec_price_eur_per_kwh": [-0.02, 0.20, 0.20],
+        "gas_demand_kw_th": [0.0, 1_000.0, 1_000.0],
+        "gas_price_eur_per_kwh_th": [0.10, 0.05, 0.12],
+        "p_elec_max_kw": 5_000.0,
+        "eta_elec_lhv": 0.70,
+        "p_sabatier_h2_max_kw": 5_000.0,
+        "co2_price_eur_per_t": 40.0,
+        "heat_credit_eur_per_kwh_th": 0.04,
+        "pipe_geometric_volume_m3": 5.0,
+        "p_min_bar": 20.0,
+        "p_max_bar": 40.0,
+        "p_init_bar": 20.0,
+        "compression_kwh_per_kwh_th": 0.0,
+        "enforce_terminal_linepack": True,
+    }
+    dp_2, lp_2 = _solve_stage2_highs_lp_oracle(repro_2)
+    assert abs(dp_2 - lp_2) < 1e-9
+
+
+def test_linepack_highs_lp_optimality_90_randomized_trials() -> None:
+    rng = random.Random(265_02)
+    max_gap = 0.0
+    for trial in range(90):
+        n = rng.randint(4, 32)
+        dt = rng.choice((0.25, 0.5, 1.0))
+        p_min = rng.uniform(10.0, 30.0)
+        p_max = p_min + rng.uniform(5.0, 35.0)
+        comp = 0.0 if trial < 45 else rng.uniform(0.0, 0.025)
+        params: dict[str, Any] = {
+            "elec_price_eur_per_kwh": [rng.uniform(-0.08, 0.22) for _ in range(n)],
+            "gas_demand_kw_th": [
+                0.0 if rng.random() < 0.15 else rng.uniform(200.0, 15_000.0)
+                for _ in range(n)
+            ],
+            "gas_price_eur_per_kwh_th": [rng.uniform(0.02, 0.14) for _ in range(n)],
+            "curtailed_res_kw": [
+                0.0 if rng.random() < 0.4 else rng.uniform(0.0, 8_000.0)
+                for _ in range(n)
+            ],
+            "dt_hours": dt,
+            "grid_spec": rng.choice(("H_gas", "L_gas")),
+            "reference_condition": rng.choice(("25_0", "15_15")),
+            "h2_max_vol_fraction": rng.uniform(0.0, 0.20),
+            "p_elec_max_kw": rng.uniform(0.0, 20_000.0),
+            "eta_elec_lhv": rng.uniform(0.50, 0.85),
+            "p_sabatier_h2_max_kw": rng.uniform(0.0, 15_000.0),
+            "sabatier_conversion_efficiency": rng.uniform(0.80, 1.0),
+            "eta_heat_recovery": rng.uniform(0.0, 0.95),
+            "co2_price_eur_per_t": rng.uniform(0.0, 150.0),
+            "heat_credit_eur_per_kwh_th": rng.uniform(0.0, 0.08),
+            "pipe_geometric_volume_m3": rng.uniform(50.0, 3_000.0),
+            "p_min_bar": p_min,
+            "p_max_bar": p_max,
+            "p_init_bar": rng.uniform(p_min, p_max),
+            "compression_kwh_per_kwh_th": comp,
+            "linepack_max_flow_kw_th": (
+                None if rng.random() < 0.5 else rng.uniform(100.0, 20_000.0)
+            ),
+            "enforce_terminal_linepack": rng.choice((True, False)),
+        }
+        dp_cost, lp_cost = _solve_stage2_highs_lp_oracle(params)
+        # DP must never exceed the convex Stage-2 LP optimum; for comp == 0 exact equality holds
+        gap = dp_cost - lp_cost
+        assert gap < 1e-8, f"Trial {trial}: DP exceeded HiGHS LP by {gap:.3e} EUR"
+        if comp == 0.0:
+            assert abs(gap) < 1e-8, f"Trial {trial}: |DP - LP| = {abs(gap):.3e} EUR"
+        if gap > max_gap:
+            max_gap = gap
+    assert max_gap < 1e-8
 
 
 # ---------------------------------------------------------------------------
