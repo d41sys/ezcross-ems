@@ -662,6 +662,42 @@ class TestBiogasGasometerAndCHP:
         for ce in res["flexible"]["timeseries"]["chp_elec_kw"]:
             assert ce == 0.0 or ce >= 40.0 - 1e-6
 
+    def test_biogas_chp_min_load_never_liquidates_initial_gasometer_stock(self) -> None:
+        # Round-2 verifier 4-step repro: rounding up to b_min must never end below g_target_end
+        payload = _base_payload(
+            horizon=4,
+            step_hours=1.0,
+            demand=[0.0] * 4,
+            prices=[0.30, 0.30, 0.30, 0.10],
+            export_price_eur_per_kwh=[0.01] * 4,
+            allow_grid_export=True,
+            aux_load_kw=[60.0, 60.0, 60.0, 10.0],
+            biogas={
+                "inflow_nm3_per_h": [20.0] * 4,
+                "gasometer_capacity_nm3": 600.0,
+                "g_min_nm3": 50.0,
+                "g_max_nm3": 550.0,
+                "g_init_nm3": 300.0,
+                "chp_p_elec_max_kw": 200.0,
+                "chp_p_elec_min_kw": 100.0,
+                "chp_var_om_eur_per_kwh": 0.02,
+            },
+        )
+        res = simulate_water_pumping_flexibility(payload)
+        g_base_end = res["baseline"]["summary"]["gasometer_end_nm3"]
+        g_flex_end = res["flexible"]["summary"]["gasometer_end_nm3"]
+        g_target_end = min(300.0, g_base_end)
+        g_tol = _scaled_tol(600.0)
+        assert g_flex_end >= g_target_end - g_tol
+        assert res["kpis"]["cost_dominant"] is True
+        for ce in res["flexible"]["timeseries"]["chp_elec_kw"]:
+            assert ce == 0.0 or ce >= 100.0 - 1e-6
+        fl = res["flexible"]["timeseries"]["biogas_flared_nm3_per_h"]
+        gv = res["flexible"]["timeseries"]["gasometer_volume_nm3"]
+        for t_idx, flare_rate in enumerate(fl):
+            if flare_rate > 1e-9:
+                assert gv[t_idx + 1] == pytest.approx(550.0, abs=g_tol)
+
 
 # ---------------------------------------------------------------------------
 # 5. >= 150 Randomized Adversarial Dominance & Conservation Fuzz Trials
@@ -940,6 +976,68 @@ class TestRandomizedFuzzDominanceAndConservation:
                 assert not flex_viols
             assert res["kpis"]["fire_reserve_respected"] is True
             assert res["kpis"]["cost_dominant"] is True
+
+    def test_150_randomized_chp_p_min_terminal_stock_and_causal_flare_fuzz(
+        self,
+    ) -> None:
+        rng = random.Random(22103)
+        for trial in range(150):
+            horizon = rng.choice([4, 8, 12, 24, 36])
+            step_hours = rng.choice([0.25, 0.5, 1.0])
+            prices = [rng.uniform(-0.10, 0.45) for _ in range(horizon)]
+            export_prices = [rng.uniform(-0.05, 0.15) for _ in range(horizon)]
+            allow_export = rng.random() < 0.7
+            demand = [rng.uniform(0.0, 120.0) for _ in range(horizon)]
+            aux = [rng.uniform(0.0, 140.0) for _ in range(horizon)]
+
+            g_cap = rng.uniform(250.0, 2000.0)
+            g_min = rng.uniform(0.0, 0.2) * g_cap
+            g_max = rng.uniform(g_min + 100.0, g_cap)
+            g_init = rng.uniform(g_min, g_max)
+            p_chp_max = rng.uniform(80.0, 250.0)
+            p_chp_min = rng.uniform(0.2, 0.65) * p_chp_max
+            inflow = [rng.uniform(0.0, 75.0) for _ in range(horizon)]
+
+            payload = _base_payload(
+                horizon=horizon,
+                step_hours=step_hours,
+                demand=demand,
+                prices=prices,
+                export_price_eur_per_kwh=export_prices,
+                allow_grid_export=allow_export,
+                aux_load_kw=aux,
+                demand_charge_eur_per_kw=rng.choice([0.0, 15.0]),
+                biogas={
+                    "inflow_nm3_per_h": inflow,
+                    "gasometer_capacity_nm3": g_cap,
+                    "g_min_nm3": g_min,
+                    "g_max_nm3": g_max,
+                    "g_init_nm3": g_init,
+                    "biogas_lhv_kwh_per_nm3": rng.uniform(5.5, 6.5),
+                    "chp_eta_elec": rng.uniform(0.35, 0.42),
+                    "chp_eta_th": rng.uniform(0.38, 0.45),
+                    "chp_p_elec_max_kw": p_chp_max,
+                    "chp_p_elec_min_kw": p_chp_min,
+                    "chp_var_om_eur_per_kwh": rng.uniform(0.0, 0.03),
+                },
+            )
+            res = simulate_water_pumping_flexibility(payload)
+            g_tol = _scaled_tol(max(g_cap, 1.0))
+            g_base_end = res["baseline"]["summary"]["gasometer_end_nm3"]
+            g_flex_end = res["flexible"]["summary"]["gasometer_end_nm3"]
+            g_target_end = max(g_min, min(g_init, g_base_end))
+            assert g_flex_end >= g_target_end - g_tol, (
+                f"trial {trial}: g_flex_end={g_flex_end} < g_target_end={g_target_end}"
+            )
+            assert res["kpis"]["cost_dominant"] is True
+            assert res["flexible"]["summary"]["biogas_conservation_error_nm3"] <= g_tol
+            fl = res["flexible"]["timeseries"]["biogas_flared_nm3_per_h"]
+            gv = res["flexible"]["timeseries"]["gasometer_volume_nm3"]
+            for t_idx, flare_rate in enumerate(fl):
+                if flare_rate > 1e-9:
+                    assert gv[t_idx + 1] == pytest.approx(g_max, abs=g_tol)
+            for ce in res["flexible"]["timeseries"]["chp_elec_kw"]:
+                assert ce == 0.0 or ce >= p_chp_min - 1e-6
 
 
 # ---------------------------------------------------------------------------

@@ -1999,6 +1999,15 @@ def _project_biogas_b_min(
     b_max = biogas.b_chp_max_nm3_per_h
     inflow = biogas.inflow_nm3_per_h
 
+    # Backward suffix floor so gasometer can always recover to g_target_end by step n
+    g_req_min: list[float] = [g_min] * (n + 1)
+    g_req_min[n] = g_target_end
+    for t in range(n - 1, -1, -1):
+        g_req_min[t] = max(g_min, g_req_min[t + 1] - inflow[t] * dt)
+
+    g_tol = _scaled_tol(
+        max(biogas.gasometer_capacity_nm3, 1.0), rel=1e-11, abs_tol=1e-12
+    )
     b_chp_out: list[float] = [0.0] * n
     b_flare_out: list[float] = [0.0] * n
     g = g_init
@@ -2006,10 +2015,8 @@ def _project_biogas_b_min(
     comp = 0.0
 
     for t in range(n):
-        max_avail = max(0.0, inflow[t] + (g - g_min) / dt)
-        # Keep terminal gasometer >= g_target_end at the final step
-        if t == n - 1:
-            max_avail = min(max_avail, max(0.0, inflow[t] + (g - g_target_end) / dt))
+        floor_next = g_req_min[t + 1]
+        max_avail = max(0.0, inflow[t] + (g - floor_next) / dt)
         b_cap = min(b_max, max_avail)
         if b_export_cap is not None:
             b_cap = min(b_cap, b_export_cap[t])
@@ -2029,7 +2036,7 @@ def _project_biogas_b_min(
             else (dg - s_try) + running
         )
         g_next = g_init + (s_try + c_try)
-        if g_next < g_min:
+        if g_next < floor_next - g_tol:
             bc = 0.0
             dg = inflow[t] * dt
             s_try = running + dg
@@ -2285,7 +2292,9 @@ def _run_flexible_dispatch(
     else:
         g_target_end = 0.0
 
-    def _feasibility_metrics(ev: _ScheduleEvaluation) -> tuple[float, int, float]:
+    def _feasibility_metrics(
+        ev: _ScheduleEvaluation,
+    ) -> tuple[float, int, float, float]:
         imp_excess = 0.0
         if inp.grid_import_limit_kw is not None:
             lim = inp.grid_import_limit_kw
@@ -2302,7 +2311,18 @@ def _run_flexible_dispatch(
             for q_val in ev.pump_flow_m3_per_h:
                 if 1e-12 < q_val < q_min_val - q_tol:
                     q_min_viol += 1
-        return (imp_excess, q_min_viol, ev.unmet_water_m3)
+        v_end_tol = _scaled_tol(max(res.capacity_m3, 1.0))
+        v_term_def = (
+            v_target_end - ev.reservoir_volume_m3[-1]
+            if ev.reservoir_volume_m3[-1] < v_target_end - v_end_tol
+            else 0.0
+        )
+        g_term_def = 0.0
+        if inp.biogas is not None:
+            g_end_tol = _scaled_tol(max(inp.biogas.gasometer_capacity_nm3, 1.0))
+            if ev.gasometer_volume_nm3[-1] < g_target_end - g_end_tol:
+                g_term_def = g_target_end - ev.gasometer_volume_nm3[-1]
+        return (imp_excess, q_min_viol, ev.unmet_water_m3, v_term_def + g_term_def)
 
     def _try_candidate(
         q_cand: list[float],
@@ -2311,8 +2331,8 @@ def _run_flexible_dispatch(
         current_best: _ScheduleEvaluation,
     ) -> _ScheduleEvaluation:
         cand = _evaluate_schedule(inp, q_cand, q_served_flex, bc_cand, bf_cand)
-        c_imp, c_qviol, c_unmet = _feasibility_metrics(cand)
-        b_imp, b_qviol, b_unmet = _feasibility_metrics(current_best)
+        c_imp, c_qviol, c_unmet, c_term = _feasibility_metrics(cand)
+        b_imp, b_qviol, b_unmet, b_term = _feasibility_metrics(current_best)
 
         # Lexicographic priority:
         # 1. grid_import_limit_kw excess
@@ -2330,10 +2350,15 @@ def _run_flexible_dispatch(
             return cand
         if c_unmet > b_unmet + 1e-9:
             return current_best
-        # 4. Exact total cost (energy + demand charge)
+        # 4. Terminal reservoir & gasometer stock fairness (never liquidate initial stock)
+        if c_term < b_term - 1e-9:
+            return cand
+        if c_term > b_term + 1e-9:
+            return current_best
+        # 5. Exact total cost (energy + demand charge)
         if cand.total_cost_eur < current_best.total_cost_eur - 1e-12:
             return cand
-        # 5. Tie-breakers: lower flaring, then lower peak grid import
+        # 6. Tie-breakers: lower flaring, then lower peak grid import
         if abs(cand.total_cost_eur - current_best.total_cost_eur) <= 1e-12:
             if cand.biogas_flared_nm3 < current_best.biogas_flared_nm3 - 1e-9:
                 return cand
