@@ -1,6 +1,47 @@
+from __future__ import annotations
+
+import os
+
 from celery import Celery  # type: ignore[import-untyped]
 
 from app.core.config import settings
+
+DEFAULT_TASK_SOFT_TIME_LIMIT = 1800  # 30 minutes
+DEFAULT_TASK_TIME_LIMIT = 2100  # 35 minutes
+_DEFAULT_HARD_LIMIT_BUFFER = 300  # 5 minutes after soft limit
+
+
+def _parse_positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    value = int(raw)
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer, got {value}")
+    return value
+
+
+def resolve_task_time_limits() -> tuple[int, int]:
+    """Resolve soft and hard Celery task time limits from env or safe defaults."""
+    soft_limit = _parse_positive_int_env(
+        "CELERY_TASK_SOFT_TIME_LIMIT",
+        DEFAULT_TASK_SOFT_TIME_LIMIT,
+    )
+    hard_env_set = bool(os.getenv("CELERY_TASK_TIME_LIMIT", "").strip())
+    default_hard = max(DEFAULT_TASK_TIME_LIMIT, soft_limit + _DEFAULT_HARD_LIMIT_BUFFER)
+    hard_limit = _parse_positive_int_env(
+        "CELERY_TASK_TIME_LIMIT",
+        default_hard if not hard_env_set else DEFAULT_TASK_TIME_LIMIT,
+    )
+    if hard_limit <= soft_limit:
+        raise ValueError(
+            "CELERY_TASK_TIME_LIMIT must be greater than CELERY_TASK_SOFT_TIME_LIMIT "
+            f"(got hard={hard_limit}, soft={soft_limit})"
+        )
+    return soft_limit, hard_limit
+
+
+TASK_SOFT_TIME_LIMIT, TASK_TIME_LIMIT = resolve_task_time_limits()
 
 celery_app = Celery(
     "digires",
@@ -23,6 +64,12 @@ celery_app.conf.update(
     accept_content=["json"],
     task_track_started=True,
     result_expires=3600,
+    # Worker reliability guardrails for long-running 8,760-step workloads.
+    task_acks_late=True,
+    task_reject_on_worker_lost=True,
+    worker_prefetch_multiplier=1,
+    task_soft_time_limit=TASK_SOFT_TIME_LIMIT,
+    task_time_limit=TASK_TIME_LIMIT,
     # Beat schedule: dispatch due experiment schedules every 5 minutes.
     beat_schedule={
         "dispatch-due-experiment-schedules": {

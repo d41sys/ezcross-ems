@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.tasks.async_bridge import run_async_task
+from app.tasks.async_bridge import run_async_task, truncate_error_message
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -29,21 +29,30 @@ def execute_environment_run_task(self: Any, run_id: int) -> dict[str, Any]:
         {"status": "COMPLETED", "run_id": 7}
         {"status": "FAILED",    "run_id": 7, "error": "..."}
 
-    Database-level status is managed by run_environment_run() itself.
+    If an unhandled exception (including ``SoftTimeLimitExceeded``) escapes
+    before :func:`run_environment_run` records a terminal status, a best-effort
+    idempotent fallback marks the database row ``FAILED`` without overwriting
+    already-terminal records.
     """
     from app.core.database import AsyncSessionLocal
+    from app.models.enums import SimulationStatus
+    from app.repositories.environment_run import (
+        get_environment_run,
+        update_environment_run_status,
+    )
     from app.services.environment_run_runner import run_environment_run
 
-    self.update_state(
-        state="PROGRESS",
-        meta={"percent": 0, "step": "starting", "run_id": run_id},
-    )
+    terminal_statuses = frozenset({SimulationStatus.COMPLETED, SimulationStatus.FAILED})
 
     async def _run() -> None:
         async with AsyncSessionLocal() as db:
             await run_environment_run(run_id, db)
 
     try:
+        self.update_state(
+            state="PROGRESS",
+            meta={"percent": 0, "step": "starting", "run_id": run_id},
+        )
         self.update_state(
             state="PROGRESS",
             meta={"percent": 10, "step": "running", "run_id": run_id},
@@ -53,9 +62,37 @@ def execute_environment_run_task(self: Any, run_id: int) -> dict[str, Any]:
         return {"status": "COMPLETED", "run_id": run_id}
 
     except Exception as exc:
-        logger.exception("EnvironmentRun task failed: run_id=%d error=%s", run_id, exc)
+        error_message = str(exc) or type(exc).__name__
+        db_error_message = truncate_error_message(error_message)
+        logger.exception(
+            "EnvironmentRun task failed: run_id=%d error=%s",
+            run_id,
+            error_message,
+        )
+
+        async def _mark_failed() -> None:
+            async with AsyncSessionLocal() as db:
+                env_run = await get_environment_run(db, run_id)
+                if env_run is None or env_run.status in terminal_statuses:
+                    return
+                await update_environment_run_status(
+                    db,
+                    env_run,
+                    status=SimulationStatus.FAILED,
+                    error_message=db_error_message,
+                )
+
+        try:
+            run_async_task(_mark_failed)
+        except Exception:
+            logger.exception(
+                "EnvironmentRun task failed to persist FAILED fallback status: "
+                "run_id=%d",
+                run_id,
+            )
+
         return {
             "status": "FAILED",
             "run_id": run_id,
-            "error": str(exc),
+            "error": error_message,
         }

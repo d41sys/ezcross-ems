@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from app.tasks.async_bridge import run_async_task
+from app.tasks.async_bridge import run_async_task, truncate_error_message
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -28,16 +28,20 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
         {"status": "COMPLETED", "simulation_id": 42}
         {"status": "FAILED",    "simulation_id": 42, "error": "..."}
 
-    Database-level status is set by :func:`run_simulation` itself, so
-    failures recorded here are redundant but harmless (belt-and-suspenders).
+    If an unhandled exception (including ``SoftTimeLimitExceeded``) escapes
+    before :func:`run_simulation` records a terminal status, a best-effort
+    idempotent fallback marks the database row ``FAILED`` without overwriting
+    already-terminal records.
     """
     from app.core.database import AsyncSessionLocal
+    from app.models.enums import SimulationStatus
+    from app.repositories.simulation import (
+        get_simulation,
+        update_simulation_status,
+    )
     from app.services.simulation_runner import run_simulation
 
-    self.update_state(
-        state="PROGRESS",
-        meta={"percent": 0, "step": "starting", "simulation_id": simulation_id},
-    )
+    terminal_statuses = frozenset({SimulationStatus.COMPLETED, SimulationStatus.FAILED})
 
     async def _run() -> None:
         # AsyncSessionLocal is an async_sessionmaker — works as async ctx manager
@@ -47,6 +51,10 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
     try:
         self.update_state(
             state="PROGRESS",
+            meta={"percent": 0, "step": "starting", "simulation_id": simulation_id},
+        )
+        self.update_state(
+            state="PROGRESS",
             meta={"percent": 10, "step": "running", "simulation_id": simulation_id},
         )
         run_async_task(_run)
@@ -54,11 +62,37 @@ def run_simulation_task(self: Any, simulation_id: int) -> dict[str, Any]:
         return {"status": "COMPLETED", "simulation_id": simulation_id}
 
     except Exception as exc:
+        error_message = str(exc) or type(exc).__name__
+        db_error_message = truncate_error_message(error_message)
         logger.exception(
-            "Simulation task failed: simulation_id=%d error=%s", simulation_id, exc
+            "Simulation task failed: simulation_id=%d error=%s",
+            simulation_id,
+            error_message,
         )
+
+        async def _mark_failed() -> None:
+            async with AsyncSessionLocal() as db:
+                sim = await get_simulation(db, simulation_id)
+                if sim is None or sim.status in terminal_statuses:
+                    return
+                await update_simulation_status(
+                    db,
+                    sim,
+                    SimulationStatus.FAILED,
+                    error_message=db_error_message,
+                )
+
+        try:
+            run_async_task(_mark_failed)
+        except Exception:
+            logger.exception(
+                "Simulation task failed to persist FAILED fallback status: "
+                "simulation_id=%d",
+                simulation_id,
+            )
+
         return {
             "status": "FAILED",
             "simulation_id": simulation_id,
-            "error": str(exc),
+            "error": error_message,
         }
