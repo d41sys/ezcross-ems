@@ -840,6 +840,44 @@ class TestSimulateWindFarmYield:
         assert curt_all["capacity_factor_pct"] == 0.0
         assert curt_all["all_reconciled"] is True
 
+    def test_pressures_series_with_scalar_temperature_k_exact_density(self) -> None:
+        res_k = wt.simulate_wind_farm_yield(
+            {
+                "wind_speeds_m_s": [8.0, 10.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {
+                    "pressures_pa": [101_325.0, 101_325.0],
+                    "temperature_k": 253.15,
+                    "regulation_type": "pitch_regulated",
+                },
+                "include_timeseries": True,
+            }
+        )
+        res_c = wt.simulate_wind_farm_yield(
+            {
+                "wind_speeds_m_s": [8.0, 10.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {
+                    "pressures_pa": [101_325.0, 101_325.0],
+                    "temperature_c": -20.0,
+                    "regulation_type": "pitch_regulated",
+                },
+                "include_timeseries": True,
+            }
+        )
+        expected_rho = 101_325.0 / (287.058 * 253.15)
+        expected_ws_factor = (expected_rho / 1.225) ** (1.0 / 3.0)
+        assert math.isclose(res_k["air_density_kg_m3"], expected_rho, rel_tol=1e-12)
+        assert math.isclose(
+            res_k["effective_wind_speeds_m_s"][0],
+            8.0 * expected_ws_factor,
+            rel_tol=1e-12,
+        )
+        assert math.isclose(
+            res_k["net_energy_kwh"], res_c["net_energy_kwh"], rel_tol=1e-12
+        )
+        assert res_k["all_reconciled"] is True
+
     @pytest.mark.parametrize(
         "bad_payload",
         [
@@ -916,7 +954,54 @@ class TestSimulateWindFarmYield:
             {
                 "wind_speeds_m_s": [8.0],
                 "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {"temperatures_c": [15.0], "temperature_k": 288.15},
+            },
+            {
+                "wind_speeds_m_s": [8.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {"temperatures_c": [15.0], "pressure_pa": -100.0},
+            },
+            {
+                "wind_speeds_m_s": [8.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {"temperatures_c": [15.0], "altitude_m": 20_000.0},
+            },
+            {
+                "wind_speeds_m_s": [8.0],
+                "power_curve": REALISTIC_2MW_CURVE,
                 "air_density": {"pressures_pa": [101_325.0], "pressure_pa": 101_325.0},
+            },
+            {
+                "wind_speeds_m_s": [8.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {"pressures_pa": [101_325.0], "temperature_k": -100.0},
+            },
+            {
+                "wind_speeds_m_s": [8.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {
+                    "pressures_pa": [101_325.0],
+                    "temperature_k": float("nan"),
+                },
+            },
+            {
+                "wind_speeds_m_s": [8.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {"pressures_pa": [101_325.0], "temperature_k": 0.0},
+            },
+            {
+                "wind_speeds_m_s": [8.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {"pressures_pa": [101_325.0], "temperature_c": -273.15},
+            },
+            {
+                "wind_speeds_m_s": [8.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "air_density": {
+                    "pressures_pa": [101_325.0],
+                    "temperature_c": 15.0,
+                    "temperature_k": 288.15,
+                },
             },
             {
                 "wind_speeds_m_s": [8.0],

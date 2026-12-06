@@ -601,11 +601,33 @@ def _resolve_air_density_step_factors(
             raise ValueError(
                 "air_density.temperatures_c length must match wind_speeds_m_s"
             )
+        temps_k: list[float] = []
+        for idx, t_c in enumerate(temps_c):
+            t_k = t_c + KELVIN_OFFSET
+            if t_k <= 0.0:
+                raise ValueError(
+                    f"air_density.temperatures_c[{idx}] must be above absolute zero"
+                )
+            temps_k.append(t_k)
     else:
-        scalar_temp = _require_finite_float(
-            air_cfg.get("temperature_c", 15.0), "air_density.temperature_c"
-        )
-        temps_c = [scalar_temp] * step_count
+        if "temperature_c" in air_cfg and "temperature_k" in air_cfg:
+            raise ValueError(
+                "air_density cannot combine 'temperature_c' and 'temperature_k'"
+            )
+        if "temperature_k" in air_cfg:
+            scalar_t_k = _require_positive_float(
+                air_cfg["temperature_k"], "air_density.temperature_k"
+            )
+        else:
+            scalar_temp_c = _require_finite_float(
+                air_cfg.get("temperature_c", 15.0), "air_density.temperature_c"
+            )
+            scalar_t_k = scalar_temp_c + KELVIN_OFFSET
+            if scalar_t_k <= 0.0:
+                raise ValueError(
+                    "air_density.temperature_c must be above absolute zero (-273.15 C)"
+                )
+        temps_k = [scalar_t_k] * step_count
 
     if has_press_series:
         pressures_pa = _require_float_sequence(
@@ -628,12 +650,7 @@ def _resolve_air_density_step_factors(
     p_factors: list[float] = []
     densities: list[float] = []
     for idx in range(step_count):
-        t_k = temps_c[idx] + KELVIN_OFFSET
-        if t_k <= 0.0:
-            raise ValueError(
-                f"air_density.temperatures_c[{idx}] must be above absolute zero"
-            )
-        rho_t = pressures_pa[idx] / (DRY_AIR_GAS_CONSTANT_J_KG_K * t_k)
+        rho_t = pressures_pa[idx] / (DRY_AIR_GAS_CONSTANT_J_KG_K * temps_k[idx])
         ratio = rho_t / rho_0
         densities.append(rho_t)
         if raw_reg == "pitch_regulated":
