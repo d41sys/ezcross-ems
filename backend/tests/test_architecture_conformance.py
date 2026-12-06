@@ -77,6 +77,19 @@ ALLOWED_TYPE_CHECKING_CYCLES: frozenset[frozenset[str]] = frozenset(
     }
 )
 
+# Frozen ratchet allowlist for legacy repositories importing Pydantic DTOs from
+# app.schemas (ADR 0019 baseline debt; zero new repositories may add imports).
+ALLOWED_REPOSITORY_SCHEMA_IMPORTERS: frozenset[str] = frozenset(
+    {
+        "backend/app/repositories/algorithm_comparison.py",
+        "backend/app/repositories/dataset_repository.py",
+        "backend/app/repositories/lec.py",
+        "backend/app/repositories/reference_repository.py",
+        "backend/app/repositories/simulation.py",
+        "backend/app/repositories/strategy.py",
+    }
+)
+
 CORE_LAYER_ORDER: dict[str, int] = {
     "api": 3,
     "services": 2,
@@ -420,6 +433,22 @@ def test_repositories_do_not_import_services_or_api() -> None:
     )
     assert not violations, "repositories/ imported services/ or api/:\n" + "\n".join(
         violations
+    )
+
+
+def test_repository_schema_imports_bounded_by_ratchet_allowlist() -> None:
+    """Repositories importing app.schemas DTOs must stay within the 6-file baseline."""
+    index = _load_backend_import_index()
+    importers = {
+        rec.source_path
+        for rec in index.imports
+        if _matches_prefix(rec.source_module, ("app.repositories",))
+        and _matches_prefix(rec.target, ("app.schemas",))
+    }
+    unexpected = sorted(importers - ALLOWED_REPOSITORY_SCHEMA_IMPORTERS)
+    assert not unexpected, (
+        "New repositories imported app.schemas beyond ADR 0019 baseline:\n"
+        + "\n".join(unexpected)
     )
 
 
