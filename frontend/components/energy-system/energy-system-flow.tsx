@@ -91,6 +91,8 @@ interface EnergySystemFlowProps {
   onToggleResultsOverlay?: (next: boolean) => void
   /** Incrementing trigger allowing an external toolbar to run the schematic auto-layout. */
   autoLayoutTrigger?: number
+  /** Monotonic version counter incremented when external state (e.g. Undo/Redo) should override cached node positions. */
+  positionSyncVersion?: number
   /** Show the built-in schematic toolbar (Auto layout + Results overlay). Set `false` when an external FloatingCanvasToolbar owns these controls. */
   showToolbar?: boolean
   lecs?: FlowLec[]
@@ -148,6 +150,7 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   defaultShowResultsOverlay = false,
   onToggleResultsOverlay,
   autoLayoutTrigger,
+  positionSyncVersion,
   showToolbar = true,
   lecs = EMPTY_LECS,
   activeLecId: controlledActiveLecId = null,
@@ -199,6 +202,7 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   )
   const latestNodesRef = useRef<EnergyFlowNode[]>(nodes)
   const latestEdgesRef = useRef<EnergyFlowEdge[]>(edges)
+  const lastAppliedSyncVersionRef = useRef<number | undefined>(positionSyncVersion)
 
   const effectiveDiagramResults = useMemo<SchematicRunResults | null>(() => {
     if (diagramResults !== undefined) return diagramResults
@@ -319,11 +323,19 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     const isLayoutReset =
       Object.keys(gridCanvasState.buildingNodePositions).length === 0 &&
       Object.keys(gridCanvasState.nodePositions).length === 0
+    const shouldForcePositionSync =
+      positionSyncVersion !== undefined &&
+      positionSyncVersion !== lastAppliedSyncVersionRef.current
+    if (shouldForcePositionSync) {
+      lastAppliedSyncVersionRef.current = positionSyncVersion
+    }
     setNodes((currentNodes) =>
-      isLayoutReset ? nextNodes : mergeGridCanvasNodeUpdates(currentNodes, nextNodes),
+      isLayoutReset || shouldForcePositionSync
+        ? nextNodes
+        : mergeGridCanvasNodeUpdates(currentNodes, nextNodes),
     )
     setEdges(buildGridCanvasEdges(buildings, gridCanvasState.customEdges, gridCanvasState.deletedEdgeIds))
-  }, [assets, buildings, gridCanvasState, onOpenBuilding, onToggleBuildingExpanded, selectedNodeId, setEdges, setNodes])
+  }, [assets, buildings, gridCanvasState, onOpenBuilding, onToggleBuildingExpanded, positionSyncVersion, selectedNodeId, setEdges, setNodes])
 
   useEffect(() => {
     setNodes((currentNodes) => {

@@ -1,6 +1,6 @@
 'use client'
 
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState, use } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useState, use } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useSession } from 'next-auth/react'
 import dynamic from 'next/dynamic'
@@ -54,7 +54,7 @@ import { useEnvironmentData } from './hooks/use-environment-data'
 import { useCanvasHistory } from './hooks/use-canvas-history'
 import { useEnvironmentAutosave } from './hooks/use-environment-autosave'
 import { useEditorKeyboardShortcuts } from './hooks/use-editor-keyboard-shortcuts'
-import { useGridCanvas } from './hooks/use-grid-canvas'
+import { snapshotGridPositions, useGridCanvas } from './hooks/use-grid-canvas'
 import { useEnvironmentMutations } from './hooks/use-environment-mutations'
 import { useSpatialTemplates } from './hooks/use-spatial-templates'
 import { useSimulationRun } from './hooks/use-simulation-run'
@@ -123,6 +123,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [mapSearchOpen, setMapSearchOpen] = useState(false)
   const [showResultsOverlay, setShowResultsOverlay] = useState(false)
   const [autoLayoutTrigger, setAutoLayoutTrigger] = useState(0)
+  const [positionSyncVersion, setPositionSyncVersion] = useState(0)
 
   const requestEditorAction = useCallback((action: () => void) => {
     if (buildingEditorDirty) setPendingEditorAction(() => action)
@@ -297,52 +298,44 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     startRunPolling,
   })
 
-  const gridUndoStackRef = useRef<Array<Record<string, { x: number; y: number }>>>([])
-  const gridRedoStackRef = useRef<Array<Record<string, { x: number; y: number }>>>([])
-
   const handleAutoLayoutTrigger = useCallback(() => {
     setAutoLayoutTrigger((count) => count + 1)
   }, [])
 
   const handleAutoLayoutApplied = useCallback(
     (positions: Record<string, { x: number; y: number }>) => {
-      if (gridCanvasState) {
-        const snapshot: Record<string, { x: number; y: number }> = {
-          ...gridCanvasState.nodePositions,
-        }
-        for (const [bldgId, pos] of Object.entries(gridCanvasState.buildingNodePositions)) {
-          const key = bldgId.startsWith('building-') ? bldgId : `building-${bldgId}`
-          snapshot[key] = pos
-        }
-        gridUndoStackRef.current.push(snapshot)
-        gridRedoStackRef.current = []
+      const before = gridCanvasState ? snapshotGridPositions(gridCanvasState) : {}
+      const after: Record<string, { x: number; y: number }> = {}
+      for (const [nodeId, pos] of Object.entries(positions)) {
+        after[nodeId] = { x: pos.x, y: pos.y }
       }
-      grid.handleApplyAutoLayout(positions)
-      commitConfigUpdate((prev) => ({
-        ...prev,
-        nodePositions: positions,
-      }))
+      grid.handleApplyAutoLayout(after)
+      commitConfigUpdate(
+        (prev) => ({
+          ...prev,
+          nodePositions: after,
+        }),
+        { gridPositions: { before, after } },
+      )
     },
     [commitConfigUpdate, grid, gridCanvasState],
   )
 
   const handleSchematicUndo = useCallback(() => {
-    handleUndo()
-    const previousPositions = gridUndoStackRef.current.pop()
-    if (previousPositions && gridCanvasState) {
-      gridRedoStackRef.current.push({ ...gridCanvasState.nodePositions })
-      grid.handleNodePositionChange(previousPositions)
+    const restoredPositions = handleUndo()
+    if (restoredPositions !== null) {
+      grid.handleNodePositionChange(restoredPositions)
+      setPositionSyncVersion((version) => version + 1)
     }
-  }, [grid, gridCanvasState, handleUndo])
+  }, [grid, handleUndo])
 
   const handleSchematicRedo = useCallback(() => {
-    handleRedo()
-    const nextPositions = gridRedoStackRef.current.pop()
-    if (nextPositions && gridCanvasState) {
-      gridUndoStackRef.current.push({ ...gridCanvasState.nodePositions })
-      grid.handleNodePositionChange(nextPositions)
+    const restoredPositions = handleRedo()
+    if (restoredPositions !== null) {
+      grid.handleNodePositionChange(restoredPositions)
+      setPositionSyncVersion((version) => version + 1)
     }
-  }, [grid, gridCanvasState, handleRedo])
+  }, [grid, handleRedo])
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useEditorKeyboardShortcuts({
@@ -641,6 +634,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 showResultsOverlay={showResultsOverlay}
                 onToggleResultsOverlay={setShowResultsOverlay}
                 autoLayoutTrigger={autoLayoutTrigger}
+                positionSyncVersion={positionSyncVersion}
                 showToolbar={false}
                 lecs={lecs}
                 activeLecId={activeLecId}

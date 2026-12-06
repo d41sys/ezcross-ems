@@ -54,6 +54,38 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+function maxFinite(values: readonly number[] | undefined): number | null {
+  if (!values || values.length === 0) return null
+  let max = -Infinity
+  let found = false
+  for (let i = 0; i < values.length; i += 1) {
+    const v = values[i]
+    if (Number.isFinite(v)) {
+      if (!found || v > max) {
+        max = v
+        found = true
+      }
+    }
+  }
+  return found ? max : null
+}
+
+function maxAbsFinite(values: readonly number[] | undefined): number | null {
+  if (!values || values.length === 0) return null
+  let max = 0
+  let found = false
+  for (let i = 0; i < values.length; i += 1) {
+    const v = Math.abs(values[i])
+    if (Number.isFinite(v)) {
+      if (!found || v > max) {
+        max = v
+        found = true
+      }
+    }
+  }
+  return found ? max : null
+}
+
 function formatPowerKw(kw: number): string {
   const abs = Math.abs(kw)
   if (abs >= 1000) {
@@ -337,16 +369,12 @@ export function buildSchematicRunResultsFromRun(
     return null
   }
 
-  const pvPeak = latestRun?.series?.pv?.length
-    ? Math.max(...latestRun.series.pv)
-    : (liveSnapshot?.pvGenerationKw ?? null)
-  const demandPeak = latestRun?.series?.demand?.length
-    ? Math.max(...latestRun.series.demand)
-    : (liveSnapshot?.buildingDemandKw ?? null)
+  const pvPeak = maxFinite(latestRun?.series?.pv) ?? liveSnapshot?.pvGenerationKw ?? null
+  const demandPeak = maxFinite(latestRun?.series?.demand) ?? liveSnapshot?.buildingDemandKw ?? null
   const importSeries = latestRun?.series?.grid_import ?? []
   const exportSeries = latestRun?.series?.grid_export ?? []
   const netGridSeries = importSeries.map((imp, idx) => imp - (exportSeries[idx] ?? 0))
-  const gridPeak = netGridSeries.length > 0 ? Math.max(...netGridSeries.map((v) => Math.abs(v))) : null
+  const gridPeak = maxAbsFinite(netGridSeries)
   const latestGridKw = netGridSeries.length > 0 ? (netGridSeries.at(-1) ?? 0) : null
   const socPct =
     latestRun?.series?.soc?.length

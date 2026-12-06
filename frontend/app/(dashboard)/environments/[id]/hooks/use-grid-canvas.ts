@@ -26,6 +26,24 @@ interface GridCanvasArgs {
 const DEFAULT_GRID_SCALE_METERS = 10
 
 /**
+ * Normalizes and merges `buildingNodePositions` and `nodePositions` into a single
+ * node-ID-keyed position map for undo/redo snapshots without mutating canvas state.
+ */
+export function snapshotGridPositions(
+  state: Pick<GridCanvasState, 'buildingNodePositions' | 'nodePositions'>,
+): Record<string, XYPosition> {
+  const snapshot: Record<string, XYPosition> = {}
+  for (const [bldgId, pos] of Object.entries(state.buildingNodePositions)) {
+    const key = bldgId.startsWith('building-') ? bldgId : `building-${bldgId}`
+    snapshot[key] = { x: pos.x, y: pos.y }
+  }
+  for (const [nodeId, pos] of Object.entries(state.nodePositions)) {
+    snapshot[nodeId] = { x: pos.x, y: pos.y }
+  }
+  return snapshot
+}
+
+/**
  * All grid-canvas mutations: node positions/sizes, custom edges, node deletion
  * flags, nearby-connection helpers, layout reset, and node drops. Building
  * connection side-effects (marking on-grid) are handled here too.

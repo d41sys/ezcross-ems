@@ -1,7 +1,18 @@
 'use client'
 
 import { useCallback, useRef, useState } from 'react'
+import type { XYPosition } from '@xyflow/react'
 import type { SystemConfig } from '@/components/energy-system/energy-system-flow'
+
+export interface HistoryGridPositionsTransition {
+  before: Record<string, XYPosition>
+  after: Record<string, XYPosition>
+}
+
+interface HistoryEntry {
+  config: SystemConfig
+  gridPositions?: HistoryGridPositionsTransition
+}
 
 export interface CanvasHistory {
   config: SystemConfig | null
@@ -9,10 +20,12 @@ export interface CanvasHistory {
   /** Apply an immutable update to config, pushing the previous value onto the undo stack. */
   commitConfigUpdate: (
     updater: (prev: SystemConfig) => SystemConfig,
-    options?: { skipHistory?: boolean },
+    options?: { skipHistory?: boolean; gridPositions?: HistoryGridPositionsTransition },
   ) => void
-  handleUndo: () => void
-  handleRedo: () => void
+  /** Undoes the latest history entry and returns any associated grid position snapshot to restore. */
+  handleUndo: () => Record<string, XYPosition> | null
+  /** Redoes the latest undone entry and returns any associated grid position snapshot to restore. */
+  handleRedo: () => Record<string, XYPosition> | null
   canUndo: boolean
   canRedo: boolean
   /** Replace config and clear both history stacks (used on load / import). */
@@ -20,16 +33,14 @@ export interface CanvasHistory {
 }
 
 /**
- * Owns the editor `SystemConfig` plus its undo/redo stacks.
- *
- * History is tracked with refs (mutation-free snapshots) and surfaced through a
- * version counter so callers re-render when the stacks change.
+ * Owns the editor `SystemConfig` plus its undo/redo stacks (including optional
+ * synchronized schematic grid-position snapshots attached to layout steps).
  */
 export function useCanvasHistory(initialConfig: SystemConfig | null): CanvasHistory {
-  const [config, setConfig] = useState<SystemConfig | null>(initialConfig)
-  const undoStackRef = useRef<SystemConfig[]>([])
-  const redoStackRef = useRef<SystemConfig[]>([])
-  const applyingHistoryRef = useRef(false)
+  const [config, setConfigState] = useState<SystemConfig | null>(initialConfig)
+  const currentConfigRef = useRef<SystemConfig | null>(initialConfig)
+  const undoStackRef = useRef<HistoryEntry[]>([])
+  const redoStackRef = useRef<HistoryEntry[]>([])
   // Stack depths mirrored into state so `canUndo`/`canRedo` stay render-safe.
   const [stackSizes, setStackSizes] = useState({ undo: 0, redo: 0 })
 
@@ -37,57 +48,76 @@ export function useCanvasHistory(initialConfig: SystemConfig | null): CanvasHist
     setStackSizes({ undo: undoStackRef.current.length, redo: redoStackRef.current.length })
   }, [])
 
+  const setConfig: React.Dispatch<React.SetStateAction<SystemConfig | null>> = useCallback(
+    (action) => {
+      const next =
+        typeof action === 'function' ? action(currentConfigRef.current) : action
+      currentConfigRef.current = next
+      setConfigState(next)
+    },
+    [],
+  )
+
   const commitConfigUpdate = useCallback(
-    (updater: (prev: SystemConfig) => SystemConfig, options?: { skipHistory?: boolean }) => {
-      setConfig((prev) => {
-        if (!prev) return prev
-        const next = updater(prev)
-        if (JSON.stringify(next) === JSON.stringify(prev)) return prev
-        if (!options?.skipHistory && !applyingHistoryRef.current) {
-          undoStackRef.current.push(prev)
-          redoStackRef.current = []
-        }
-        return next
-      })
+    (
+      updater: (prev: SystemConfig) => SystemConfig,
+      options?: { skipHistory?: boolean; gridPositions?: HistoryGridPositionsTransition },
+    ) => {
+      const prev = currentConfigRef.current
+      if (!prev) return
+      const next = updater(prev)
+      if (!options?.gridPositions && JSON.stringify(next) === JSON.stringify(prev)) {
+        return
+      }
+      if (!options?.skipHistory) {
+        undoStackRef.current.push({
+          config: prev,
+          ...(options?.gridPositions ? { gridPositions: options.gridPositions } : {}),
+        })
+        redoStackRef.current = []
+      }
+      currentConfigRef.current = next
+      setConfigState(next)
       syncStackSizes()
     },
     [syncStackSizes],
   )
 
-  const handleUndo = useCallback(() => {
-    setConfig((current) => {
-      if (undoStackRef.current.length === 0 || !current) return current
-      const previous = undoStackRef.current.pop()
-      if (!previous) return current
-      redoStackRef.current.push(current)
-      applyingHistoryRef.current = true
-      queueMicrotask(() => {
-        applyingHistoryRef.current = false
-      })
-      return previous
+  const handleUndo = useCallback((): Record<string, XYPosition> | null => {
+    const current = currentConfigRef.current
+    if (undoStackRef.current.length === 0 || !current) return null
+    const entry = undoStackRef.current.pop()
+    if (!entry) return null
+    redoStackRef.current.push({
+      config: current,
+      ...(entry.gridPositions ? { gridPositions: entry.gridPositions } : {}),
     })
+    currentConfigRef.current = entry.config
+    setConfigState(entry.config)
     syncStackSizes()
+    return entry.gridPositions ? entry.gridPositions.before : null
   }, [syncStackSizes])
 
-  const handleRedo = useCallback(() => {
-    setConfig((current) => {
-      if (redoStackRef.current.length === 0 || !current) return current
-      const next = redoStackRef.current.pop()
-      if (!next) return current
-      undoStackRef.current.push(current)
-      applyingHistoryRef.current = true
-      queueMicrotask(() => {
-        applyingHistoryRef.current = false
-      })
-      return next
+  const handleRedo = useCallback((): Record<string, XYPosition> | null => {
+    const current = currentConfigRef.current
+    if (redoStackRef.current.length === 0 || !current) return null
+    const entry = redoStackRef.current.pop()
+    if (!entry) return null
+    undoStackRef.current.push({
+      config: current,
+      ...(entry.gridPositions ? { gridPositions: entry.gridPositions } : {}),
     })
+    currentConfigRef.current = entry.config
+    setConfigState(entry.config)
     syncStackSizes()
+    return entry.gridPositions ? entry.gridPositions.after : null
   }, [syncStackSizes])
 
   const resetHistory = useCallback((next: SystemConfig | null) => {
     undoStackRef.current = []
     redoStackRef.current = []
-    setConfig(next)
+    currentConfigRef.current = next
+    setConfigState(next)
     syncStackSizes()
   }, [syncStackSizes])
 

@@ -1,5 +1,5 @@
 import React from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Connection, XYPosition } from '@xyflow/react'
 
@@ -21,7 +21,9 @@ import {
   type NodeResultOverlay,
   type SchematicRunResults,
 } from '@/components/energy-system/diagram-results-overlay'
-import type { EnergyFlowEdge, EnergyFlowNode } from '@/components/energy-system/flow-types'
+import type { EnergyFlowEdge, EnergyFlowNode, SystemConfig } from '@/components/energy-system/flow-types'
+import { useCanvasHistory } from '@/app/(dashboard)/environments/[id]/hooks/use-canvas-history'
+import { snapshotGridPositions } from '@/app/(dashboard)/environments/[id]/hooks/use-grid-canvas'
 import { CURRENT_GRID_CANVAS_LAYOUT_VERSION, type GridCanvasState } from '@/lib/environment-metadata'
 import type { Asset, Building } from '@/lib/api'
 
@@ -825,5 +827,202 @@ describe('EnergySystemFlow schematic integration', () => {
     expect(screen.queryByTestId('node-overlay-building-1')).not.toBeInTheDocument()
     expect(screen.queryByTestId('edge-overlay-e-gridSource-mvBus')).not.toBeInTheDocument()
     expect(screen.getByTestId('flow-node-building-1')).toHaveTextContent('Innova Office')
+  })
+
+  it('visibly restores non-empty node positions on Undo and re-applies auto-layout positions on Redo via positionSyncVersion', () => {
+    const initialState = makeGridCanvasState({
+      nodePositions: {
+        gridSource: { x: 420, y: 310 },
+        mvBus: { x: 480, y: 390 },
+      },
+      buildingNodePositions: {
+        'building-1': { x: 550, y: 520 },
+      },
+    })
+
+    let autoLayoutPositions: Record<string, XYPosition> = {}
+    const onAutoLayout = vi.fn((positions: Record<string, XYPosition>) => {
+      autoLayoutPositions = positions
+    })
+
+    const { rerender } = render(
+      <EnergySystemFlow
+        buildings={sampleBuildings}
+        assets={sampleAssets}
+        gridCanvasState={initialState}
+        selectedNodeId={null}
+        positionSyncVersion={0}
+        onNodeSelect={vi.fn()}
+        onAutoLayout={onAutoLayout}
+        onOpenBuilding={vi.fn()}
+        onToggleBuildingExpanded={vi.fn()}
+      />,
+    )
+
+    // Starts at the persisted non-empty coordinates
+    expect(screen.getByTestId('flow-node-gridSource')).toHaveAttribute('data-x', '420')
+    expect(screen.getByTestId('flow-node-gridSource')).toHaveAttribute('data-y', '310')
+    expect(screen.getByTestId('flow-node-building-1')).toHaveAttribute('data-x', '550')
+    expect(screen.getByTestId('flow-node-building-1')).toHaveAttribute('data-y', '520')
+
+    // Click Auto layout — moves nodes visually
+    fireEvent.click(screen.getByRole('button', { name: /auto layout/i }))
+    expect(onAutoLayout).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('flow-node-gridSource')).toHaveAttribute('data-x', String(autoLayoutPositions.gridSource.x))
+    expect(screen.getByTestId('flow-node-building-1')).toHaveAttribute('data-x', String(autoLayoutPositions['building-1'].x))
+
+    const autoLayoutState = makeGridCanvasState({
+      nodePositions: autoLayoutPositions,
+      buildingNodePositions: {
+        '1': autoLayoutPositions['building-1'],
+        '2': autoLayoutPositions['building-2'],
+      },
+    })
+
+    // Simulate Undo: restore prior non-empty positions and bump positionSyncVersion -> 1
+    const restoredSnapshot = snapshotGridPositions(initialState)
+    const undoneState = makeGridCanvasState({
+      nodePositions: restoredSnapshot,
+      buildingNodePositions: {
+        '1': restoredSnapshot['building-1'],
+      },
+    })
+    rerender(
+      <EnergySystemFlow
+        buildings={sampleBuildings}
+        assets={sampleAssets}
+        gridCanvasState={undoneState}
+        selectedNodeId={null}
+        positionSyncVersion={1}
+        onNodeSelect={vi.fn()}
+        onAutoLayout={onAutoLayout}
+        onOpenBuilding={vi.fn()}
+        onToggleBuildingExpanded={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByTestId('flow-node-gridSource')).toHaveAttribute('data-x', '420')
+    expect(screen.getByTestId('flow-node-gridSource')).toHaveAttribute('data-y', '310')
+    expect(screen.getByTestId('flow-node-mvBus')).toHaveAttribute('data-x', '480')
+    expect(screen.getByTestId('flow-node-building-1')).toHaveAttribute('data-x', '550')
+    expect(screen.getByTestId('flow-node-building-1')).toHaveAttribute('data-y', '520')
+
+    // Simulate Redo: restore auto-layout positions and bump positionSyncVersion -> 2
+    rerender(
+      <EnergySystemFlow
+        buildings={sampleBuildings}
+        assets={sampleAssets}
+        gridCanvasState={autoLayoutState}
+        selectedNodeId={null}
+        positionSyncVersion={2}
+        onNodeSelect={vi.fn()}
+        onAutoLayout={onAutoLayout}
+        onOpenBuilding={vi.fn()}
+        onToggleBuildingExpanded={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByTestId('flow-node-gridSource')).toHaveAttribute('data-x', String(autoLayoutPositions.gridSource.x))
+    expect(screen.getByTestId('flow-node-gridSource')).toHaveAttribute('data-y', String(autoLayoutPositions.gridSource.y))
+    expect(screen.getByTestId('flow-node-building-1')).toHaveAttribute('data-x', String(autoLayoutPositions['building-1'].x))
+    expect(screen.getByTestId('flow-node-building-1')).toHaveAttribute('data-y', String(autoLayoutPositions['building-1'].y))
+  })
+})
+
+// ── 5. Auto-layout undo/redo history synchronization tests ───────────────────
+
+describe('schematic auto-layout undo/redo history synchronization', () => {
+  const baseConfig: SystemConfig = {
+    hasPv: false,
+    hasBess: false,
+    hasHeatPump: false,
+    hasBoiler: false,
+    heat_demand_kw: 30,
+    elec_demand_kw: 50,
+    nodeStates: {},
+    nodePositions: {},
+  }
+
+  it('snapshotGridPositions merges both buildingNodePositions and nodePositions consistently', () => {
+    const merged = snapshotGridPositions({
+      buildingNodePositions: {
+        '1': { x: 100, y: 200 },
+        'building-2': { x: 300, y: 400 },
+      },
+      nodePositions: {
+        gridSource: { x: 10, y: 20 },
+        'building-1': { x: 150, y: 250 },
+      },
+    })
+
+    expect(merged).toEqual({
+      'building-1': { x: 150, y: 250 },
+      'building-2': { x: 300, y: 400 },
+      gridSource: { x: 10, y: 20 },
+    })
+  })
+
+  it('keeps grid position snapshots synchronized with useCanvasHistory across unrelated config edits', () => {
+    const priorPositions: Record<string, XYPosition> = {
+      gridSource: { x: 420, y: 310 },
+      'building-1': { x: 550, y: 520 },
+    }
+    const autoLayoutPositions: Record<string, XYPosition> = {
+      gridSource: { x: 0, y: 60 },
+      'building-1': { x: 480, y: 40 },
+    }
+
+    const { result } = renderHook(() => useCanvasHistory(baseConfig))
+
+    // 1. Push auto-layout step with synchronized before/after grid positions
+    act(() => {
+      result.current.commitConfigUpdate(
+        (prev) => ({ ...prev, nodePositions: autoLayoutPositions }),
+        { gridPositions: { before: priorPositions, after: autoLayoutPositions } },
+      )
+    })
+
+    // 2. Push an unrelated config edit (should NOT carry a grid position snapshot)
+    act(() => {
+      result.current.commitConfigUpdate((prev) => ({ ...prev, hasPv: true }))
+    })
+    expect(result.current.config?.hasPv).toBe(true)
+
+    // 3. First Undo reverts ONLY the unrelated config edit and returns null for grid positions
+    let undoneGrid: Record<string, XYPosition> | null = {}
+    act(() => {
+      undoneGrid = result.current.handleUndo()
+    })
+    expect(undoneGrid).toBeNull()
+    expect(result.current.config?.hasPv).toBe(false)
+
+    // 4. Second Undo reverts the auto-layout entry and returns the exact prior positions
+    act(() => {
+      undoneGrid = result.current.handleUndo()
+    })
+    expect(undoneGrid).toEqual(priorPositions)
+
+    // 5. Redo re-applies the auto-layout entry and returns the auto-layout positions
+    let redoneGrid: Record<string, XYPosition> | null = null
+    act(() => {
+      redoneGrid = result.current.handleRedo()
+    })
+    expect(redoneGrid).toEqual(autoLayoutPositions)
+
+    // 6. Undo back to prior positions, then push a new unrelated edit -> clears redo stack cleanly
+    act(() => {
+      result.current.handleUndo()
+    })
+    expect(result.current.canRedo).toBe(true)
+
+    act(() => {
+      result.current.commitConfigUpdate((prev) => ({ ...prev, hasBess: true }))
+    })
+    expect(result.current.canRedo).toBe(false)
+
+    act(() => {
+      redoneGrid = result.current.handleRedo()
+    })
+    expect(redoneGrid).toBeNull()
   })
 })
