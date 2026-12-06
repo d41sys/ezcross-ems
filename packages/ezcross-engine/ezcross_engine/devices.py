@@ -23,7 +23,33 @@ from abc import ABC, abstractmethod
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+
+
+def _reject_bool(value: object) -> object:
+    if isinstance(value, bool) or type(value).__name__ in ("bool", "bool_"):
+        raise ValueError("Boolean value is not allowed for a numeric field")
+    return value
+
+
+PositiveFloat = Annotated[
+    float, BeforeValidator(_reject_bool), Field(gt=0.0, allow_inf_nan=False)
+]
+NonNegativeFloat = Annotated[
+    float, BeforeValidator(_reject_bool), Field(ge=0.0, allow_inf_nan=False)
+]
+EfficiencyFloat = Annotated[
+    float, BeforeValidator(_reject_bool), Field(gt=0.0, le=1.0, allow_inf_nan=False)
+]
+UnitFraction = Annotated[
+    float, BeforeValidator(_reject_bool), Field(ge=0.0, le=1.0, allow_inf_nan=False)
+]
+TiltDeg = Annotated[
+    float, BeforeValidator(_reject_bool), Field(ge=0.0, le=90.0, allow_inf_nan=False)
+]
+AzimuthDeg = Annotated[
+    float, BeforeValidator(_reject_bool), Field(ge=0.0, lt=360.0, allow_inf_nan=False)
+]
 
 
 # ── Enum ─────────────────────────────────────────────────────────────────────
@@ -72,9 +98,6 @@ class ElectricDevice(Device, ABC):
     """Base for devices that produce or consume electricity."""
 
 
-PositiveFloat = Annotated[float, Field(gt=0)]
-
-
 class SolarPV(ElectricDevice):
     """Photovoltaic system.
 
@@ -83,21 +106,25 @@ class SolarPV(ElectricDevice):
 
     device_type: DeviceType = DeviceType.SOLAR_PV
 
-    nominal_kw: PositiveFloat = Field(
-        description="Nameplate DC capacity (kWp)."
+    nominal_kw: PositiveFloat = Field(description="Nameplate DC capacity (kWp).")
+    tilt_deg: TiltDeg = Field(default=30.0, description="Panel tilt angle (degrees).")
+    azimuth_deg: AzimuthDeg = Field(
+        default=180.0, description="Panel azimuth (0=N, 180=S)."
     )
-    tilt_deg: float = Field(
-        default=30.0, ge=0.0, le=90.0, description="Panel tilt angle (degrees)."
+    efficiency: EfficiencyFloat = Field(
+        default=0.20, description="Panel efficiency (0–1)."
     )
-    azimuth_deg: float = Field(
-        default=180.0, ge=0.0, lt=360.0, description="Panel azimuth (0=N, 180=S)."
+    inverter_efficiency: EfficiencyFloat = Field(
+        default=0.97, description="Inverter efficiency (0–1)."
     )
-    efficiency: float = Field(
-        default=0.20, gt=0.0, le=1.0, description="Panel efficiency (0–1)."
-    )
-    inverter_efficiency: float = Field(
-        default=0.97, gt=0.0, le=1.0, description="Inverter efficiency (0–1)."
-    )
+
+    @model_validator(mode="after")
+    def _validate_device_type(self) -> SolarPV:
+        if self.device_type != DeviceType.SOLAR_PV:
+            raise ValueError(
+                f"SolarPV device_type must be SOLAR_PV, got {self.device_type}"
+            )
+        return self
 
     @property
     def peak_power_kw(self) -> float:
@@ -118,15 +145,23 @@ class EVCharger(ElectricDevice):
     device_type: DeviceType = DeviceType.EV_CHARGER
 
     max_charge_kw: PositiveFloat = Field(description="Maximum AC charging power (kW).")
-    max_discharge_kw: float = Field(
-        default=0.0, ge=0.0, description="V2G discharge power (kW); 0 = unidirectional."
+    max_discharge_kw: NonNegativeFloat = Field(
+        default=0.0, description="V2G discharge power (kW); 0 = unidirectional."
     )
-    charge_efficiency: float = Field(default=0.92, gt=0.0, le=1.0)
-    discharge_efficiency: float = Field(default=0.92, gt=0.0, le=1.0)
+    charge_efficiency: EfficiencyFloat = Field(default=0.92)
+    discharge_efficiency: EfficiencyFloat = Field(default=0.92)
+
+    @model_validator(mode="after")
+    def _validate_device_type(self) -> EVCharger:
+        if self.device_type != DeviceType.EV_CHARGER:
+            raise ValueError(
+                f"EVCharger device_type must be EV_CHARGER, got {self.device_type}"
+            )
+        return self
 
     @property
     def peak_power_kw(self) -> float:
-        return self.max_charge_kw
+        return max(self.max_charge_kw, self.max_discharge_kw)
 
     @property
     def is_v2g(self) -> bool:
@@ -147,11 +182,24 @@ class StorageDevice(Device, ABC):
     """Base for devices that store energy."""
 
     capacity_kwh: PositiveFloat = Field(description="Usable storage capacity (kWh).")
-    soc_min: float = Field(default=0.10, ge=0.0, le=1.0, description="Min SoC (0–1).")
-    soc_max: float = Field(default=0.90, ge=0.0, le=1.0, description="Max SoC (0–1).")
-    soc_initial: float = Field(
-        default=0.50, ge=0.0, le=1.0, description="Initial SoC at horizon start (0–1)."
+    soc_min: UnitFraction = Field(default=0.10, description="Min SoC (0–1).")
+    soc_max: UnitFraction = Field(default=0.90, description="Max SoC (0–1).")
+    soc_initial: UnitFraction = Field(
+        default=0.50, description="Initial SoC at horizon start (0–1)."
     )
+
+    @model_validator(mode="after")
+    def _validate_soc_bounds(self) -> StorageDevice:
+        if self.soc_min > self.soc_max:
+            raise ValueError(
+                f"soc_min ({self.soc_min}) must be <= soc_max ({self.soc_max})"
+            )
+        if not (self.soc_min <= self.soc_initial <= self.soc_max):
+            raise ValueError(
+                f"soc_initial ({self.soc_initial}) must be within "
+                f"[soc_min={self.soc_min}, soc_max={self.soc_max}]"
+            )
+        return self
 
     @property
     def usable_kwh(self) -> float:
@@ -164,16 +212,26 @@ class Battery(StorageDevice):
     device_type: DeviceType = DeviceType.BATTERY
 
     max_charge_kw: PositiveFloat = Field(description="Maximum charging power (kW).")
-    max_discharge_kw: PositiveFloat = Field(description="Maximum discharging power (kW).")
-    charge_efficiency: float = Field(default=0.95, gt=0.0, le=1.0)
-    discharge_efficiency: float = Field(default=0.95, gt=0.0, le=1.0)
-    max_cycles_per_day: float = Field(
-        default=1.0, gt=0.0, description="Calendar degradation limit (cycles/day)."
+    max_discharge_kw: PositiveFloat = Field(
+        description="Maximum discharging power (kW)."
     )
-    ramp_kw_per_hour: float | None = Field(
+    charge_efficiency: EfficiencyFloat = Field(default=0.95)
+    discharge_efficiency: EfficiencyFloat = Field(default=0.95)
+    max_cycles_per_day: PositiveFloat = Field(
+        default=1.0, description="Calendar degradation limit (cycles/day)."
+    )
+    ramp_kw_per_hour: PositiveFloat | None = Field(
         default=None,
         description="Maximum power ramp rate (kW/h). None = unconstrained.",
     )
+
+    @model_validator(mode="after")
+    def _validate_device_type(self) -> Battery:
+        if self.device_type != DeviceType.BATTERY:
+            raise ValueError(
+                f"Battery device_type must be BATTERY, got {self.device_type}"
+            )
+        return self
 
     @property
     def peak_power_kw(self) -> float:
@@ -200,9 +258,8 @@ class Battery(StorageDevice):
 class ThermalDevice(Device, ABC):
     """Base for heating/cooling devices."""
 
-    cop: float = Field(
+    cop: PositiveFloat = Field(
         default=3.5,
-        gt=0.0,
         description="Coefficient of Performance (thermal output / electrical input).",
     )
 
@@ -219,6 +276,14 @@ class HeatPump(ThermalDevice):
         default=True,
         description="True if the unit can switch between heating and cooling modes.",
     )
+
+    @model_validator(mode="after")
+    def _validate_device_type(self) -> HeatPump:
+        if self.device_type != DeviceType.HEAT_PUMP:
+            raise ValueError(
+                f"HeatPump device_type must be HEAT_PUMP, got {self.device_type}"
+            )
+        return self
 
     @property
     def peak_power_kw(self) -> float:
@@ -244,6 +309,16 @@ class Boiler(ThermalDevice):
 
     max_thermal_kw: PositiveFloat = Field(description="Maximum thermal output (kW).")
     fuel: str = Field(default="gas", description="Fuel type: gas | h2 | biomass.")
+
+    @model_validator(mode="after")
+    def _validate_boiler(self) -> Boiler:
+        if self.device_type != DeviceType.BOILER:
+            raise ValueError(
+                f"Boiler device_type must be BOILER, got {self.device_type}"
+            )
+        if not self.fuel.strip():
+            raise ValueError("Boiler fuel must be a non-empty string")
+        return self
 
     @property
     def peak_power_kw(self) -> float:

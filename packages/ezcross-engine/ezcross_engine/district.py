@@ -15,20 +15,51 @@ engine.py or directly via ``OptimizationAlgorithm.solve(district, forecast)``.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ezcross_engine.building import Building
-from ezcross_engine.data import CarbonIntensity, ForecastBundle, PricingSchedule, WeatherData
-from ezcross_engine.devices import Battery
+from ezcross_engine.data import (
+    CarbonIntensity,
+    ForecastBundle,
+    PricingSchedule,
+    WeatherData,
+)
+from ezcross_engine.devices import Battery, PositiveFloat
+from ezcross_engine.timeseries import PositiveInt
 
 # Default tariffs used by the step() reward when no forecast prices are given.
 _DEFAULT_IMPORT_PRICE = 0.25
 _DEFAULT_EXPORT_PRICE = 0.08
+_SOC_BOUND_TOL = 1e-9
 
 
 # ── Pure physics helpers (no mutation) ───────────────────────────────────────
+
+
+def _require_finite_float(value: object, *, name: str) -> float:
+    if isinstance(value, bool) or type(value).__name__ in ("bool", "bool_"):
+        raise ValueError(f"{name} must be a finite float, not bool")
+    if not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite float, got {type(value).__name__}")
+    num = float(value)
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return num
+
+
+def _require_non_negative_int(value: object, *, name: str) -> int:
+    if (
+        isinstance(value, bool)
+        or type(value).__name__ in ("bool", "bool_")
+        or not isinstance(value, int)
+    ):
+        raise ValueError(f"{name} must be a non-negative int")
+    if value < 0:
+        raise ValueError(f"{name} must be >= 0, got {value}")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +75,8 @@ class _BuildingStep:
 
 def _profile_at(values: tuple[float, ...], hour: int) -> float:
     """Return ``values[hour]`` clamped to the available range (0.0 if empty)."""
+    if isinstance(hour, bool) or not isinstance(hour, int):
+        raise ValueError("hour must be an integer")
     if not values:
         return 0.0
     index = min(max(0, hour), len(values) - 1)
@@ -77,46 +110,52 @@ def _step_building(
     battery's power limits and to the SoC headroom available this step. Net
     load (kW) is ``demand - pv + charge - discharge`` (positive = grid import).
     """
+    dt = _require_finite_float(dt_hours, name="dt_hours")
+    if dt <= 0.0:
+        raise ValueError(f"dt_hours must be positive, got {dt}")
+    demand = _require_finite_float(demand_kw, name="demand_kw")
+    pv = _require_finite_float(pv_kw, name="pv_kw")
+    setpoint = _require_finite_float(setpoint_kw, name="setpoint_kw")
+    soc = _require_finite_float(soc_kwh, name="soc_kwh")
+
     if battery is None:
         return _BuildingStep(
-            net_kw=demand_kw - pv_kw,
+            net_kw=demand - pv,
             charge_kw=0.0,
             discharge_kw=0.0,
-            soc_kwh=soc_kwh,
+            soc_kwh=soc,
             throughput_kwh=0.0,
         )
 
     soc_floor = battery.capacity_kwh * battery.soc_min
     soc_ceiling = battery.capacity_kwh * battery.soc_max
+    if soc < soc_floor - _SOC_BOUND_TOL or soc > soc_ceiling + _SOC_BOUND_TOL:
+        raise ValueError(
+            f"soc_kwh ({soc}) is outside allowed battery bounds "
+            f"[{soc_floor}, {soc_ceiling}]"
+        )
+    soc = max(soc_floor, min(soc_ceiling, soc))
 
     charge_kw = 0.0
     discharge_kw = 0.0
-    new_soc = soc_kwh
+    new_soc = soc
 
-    if setpoint_kw > 0.0:
-        room_kwh = max(0.0, soc_ceiling - soc_kwh)
+    if setpoint > 0.0:
+        room_kwh = max(0.0, soc_ceiling - soc)
         # Energy stored = charge_kw * dt * efficiency, so cap by room/efficiency.
-        max_by_room_kw = (
-            room_kwh / (dt_hours * battery.charge_efficiency)
-            if dt_hours > 0.0 and battery.charge_efficiency > 0.0
-            else 0.0
-        )
-        charge_kw = min(setpoint_kw, battery.max_charge_kw, max_by_room_kw)
-        new_soc = soc_kwh + charge_kw * dt_hours * battery.charge_efficiency
-    elif setpoint_kw < 0.0:
-        available_kwh = max(0.0, soc_kwh - soc_floor)
+        max_by_room_kw = room_kwh / (dt * battery.charge_efficiency)
+        charge_kw = min(setpoint, battery.max_charge_kw, max_by_room_kw)
+        new_soc = soc + charge_kw * dt * battery.charge_efficiency
+    elif setpoint < 0.0:
+        available_kwh = max(0.0, soc - soc_floor)
         # Energy delivered = discharge_kw * dt / efficiency, so cap accordingly.
-        max_by_avail_kw = (
-            available_kwh * battery.discharge_efficiency / dt_hours
-            if dt_hours > 0.0
-            else 0.0
-        )
-        discharge_kw = min(-setpoint_kw, battery.max_discharge_kw, max_by_avail_kw)
-        new_soc = soc_kwh - discharge_kw * dt_hours / battery.discharge_efficiency
+        max_by_avail_kw = available_kwh * battery.discharge_efficiency / dt
+        discharge_kw = min(-setpoint, battery.max_discharge_kw, max_by_avail_kw)
+        new_soc = soc - discharge_kw * dt / battery.discharge_efficiency
 
     new_soc = max(soc_floor, min(soc_ceiling, new_soc))
-    net_kw = demand_kw - pv_kw + charge_kw - discharge_kw
-    throughput_kwh = (charge_kw + discharge_kw) * dt_hours
+    net_kw = demand - pv + charge_kw - discharge_kw
+    throughput_kwh = (charge_kw + discharge_kw) * dt
     return _BuildingStep(
         net_kw=net_kw,
         charge_kw=charge_kw,
@@ -185,20 +224,40 @@ class District(BaseModel):
     name: str = Field(default="district")
     buildings: tuple[Building, ...] = Field(min_length=1)
 
-    grid_limit_kw: float = Field(
-        default=1_000.0, gt=0.0, description="Grid connection limit (kW)."
+    grid_limit_kw: PositiveFloat = Field(
+        default=1_000.0, description="Grid connection limit (kW)."
     )
-    transformer_limit_kw: float | None = Field(
+    transformer_limit_kw: PositiveFloat | None = Field(
         default=None,
         description="Transformer capacity (kW). None = unconstrained.",
     )
-    horizon_hours: int = Field(default=24, gt=0)
-    timestep_minutes: int = Field(default=60, gt=0)
+    horizon_hours: PositiveInt = Field(default=24)
+    timestep_minutes: PositiveInt = Field(default=60)
 
     # Shared district-level data (optional; algorithms may use or ignore)
     weather: WeatherData | None = Field(default=None)
     pricing: PricingSchedule | None = Field(default=None)
     carbon: CarbonIntensity | None = Field(default=None)
+
+    @model_validator(mode="after")
+    def _validate_district(self) -> District:
+        if not self.name.strip():
+            raise ValueError("District name must be a non-empty string")
+        seen_names: set[str] = set()
+        expected_len = self.buildings[0].horizon_hours
+        for building in self.buildings:
+            if building.name in seen_names:
+                raise ValueError(
+                    f"Duplicate building name {building.name!r} "
+                    f"in district {self.name!r}"
+                )
+            seen_names.add(building.name)
+            if building.horizon_hours != expected_len:
+                raise ValueError(
+                    f"Building {building.name!r} profile length "
+                    f"({building.horizon_hours}) != expected length ({expected_len})"
+                )
+        return self
 
     # ── Derived properties ────────────────────────────────────────────────────
 
@@ -208,11 +267,11 @@ class District(BaseModel):
 
     @property
     def total_pv_kw(self) -> float:
-        return sum(b.total_pv_kw for b in self.buildings)
+        return math.fsum(b.total_pv_kw for b in self.buildings)
 
     @property
     def total_storage_kwh(self) -> float:
-        return sum(b.total_storage_kwh for b in self.buildings)
+        return math.fsum(b.total_storage_kwh for b in self.buildings)
 
     @property
     def net_load(self) -> tuple[float, ...]:
@@ -220,10 +279,8 @@ class District(BaseModel):
 
         Computed as the hour-wise sum of each building's ``net_load``.
         """
-        if not self.buildings:
-            return tuple(0.0 for _ in range(self.horizon_hours))
         loads = [b.net_load for b in self.buildings]
-        return tuple(sum(row) for row in zip(*loads))
+        return tuple(math.fsum(row) for row in zip(*loads, strict=True))
 
     @property
     def peak_net_load_kw(self) -> float:
@@ -285,24 +342,45 @@ class District(BaseModel):
             Net grid import (kW), default reward, per-building breakdown, the
             updated ``soc_state``, and the ``terminated`` flag.
         """
+        step_hour = _require_non_negative_int(hour, name="hour")
+        for action_key, action_val in actions.items():
+            _require_finite_float(action_val, name=f"actions[{action_key!r}]")
+        for soc_key, soc_val in soc_state.items():
+            _require_finite_float(soc_val, name=f"soc_state[{soc_key!r}]")
+
         dt_hours = self.timestep_minutes / 60.0
         new_soc: dict[str, float] = dict(soc_state)
         per_building: dict[str, dict[str, float]] = {}
 
         building_net_kw: list[float] = []
-        total_throughput_kwh = 0.0
+        throughputs_kwh: list[float] = []
 
         for building in self.buildings:
-            demand_kw = _profile_at(building.energy_profile.values, hour)
+            demand_kw = _profile_at(building.energy_profile.values, step_hour)
             pv_kw = (
-                _profile_at(building.pv_generation.values, hour)
+                _profile_at(building.pv_generation.values, step_hour)
                 if building.pv_generation is not None
                 else 0.0
             )
-            setpoint_kw = float(actions.get(building.name, 0.0))
+            setpoint_kw = _require_finite_float(
+                actions.get(building.name, 0.0),
+                name=f"actions[{building.name!r}]",
+            )
+            if building.name in soc_state:
+                current_soc = _require_finite_float(
+                    soc_state[building.name],
+                    name=f"soc_state[{building.name!r}]",
+                )
+            elif building.battery is not None:
+                current_soc = (
+                    building.battery.capacity_kwh * building.battery.soc_initial
+                )
+            else:
+                current_soc = 0.0
+
             outcome = _step_building(
                 battery=building.battery,
-                soc_kwh=soc_state.get(building.name, 0.0),
+                soc_kwh=current_soc,
                 setpoint_kw=setpoint_kw,
                 demand_kw=demand_kw,
                 pv_kw=pv_kw,
@@ -311,7 +389,7 @@ class District(BaseModel):
             if building.battery is not None:
                 new_soc[building.name] = outcome.soc_kwh
             building_net_kw.append(outcome.net_kw)
-            total_throughput_kwh += outcome.throughput_kwh
+            throughputs_kwh.append(outcome.throughput_kwh)
             per_building[building.name] = {
                 "net_kw": outcome.net_kw,
                 "charge_kw": outcome.charge_kw,
@@ -319,7 +397,8 @@ class District(BaseModel):
                 "soc_kwh": outcome.soc_kwh,
             }
 
-        district_net_kw = sum(building_net_kw)
+        district_net_kw = math.fsum(building_net_kw)
+        total_throughput_kwh = math.fsum(throughputs_kwh)
         import_kw = min(max(0.0, district_net_kw), self.grid_limit_kw)
         export_kw = min(max(0.0, -district_net_kw), self.grid_limit_kw)
         unmet_kw = max(0.0, district_net_kw - import_kw)
@@ -332,10 +411,10 @@ class District(BaseModel):
                 max(import_kw, export_kw) - self.transformer_limit_kw,
             )
 
-        price, export_price = _prices_at(forecast, hour)
+        price, export_price = _prices_at(forecast, step_hour)
         reward = export_kw * export_price * dt_hours - import_kw * price * dt_hours
 
-        terminated = hour >= self.horizon_hours - 1
+        terminated = step_hour >= self.horizon_hours - 1
         return StepResult(
             net_import_kw=import_kw - export_kw,
             reward=reward,
