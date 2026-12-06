@@ -11,6 +11,8 @@ constraint set) against the *realisation*. Information sets:
 from __future__ import annotations
 
 import json
+import math
+import re
 import shutil
 import statistics
 import tempfile
@@ -21,7 +23,7 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from ems_harness.loop import Budget, RunResult, run_agent
 from ems_harness.playbooks import PlaybookLibrary
@@ -32,6 +34,17 @@ from ems_harness.tools import Gate, HarnessConfig, Session
 from ems_harness.validator import execute
 
 Split = Literal["incident", "validation", "test"]
+_SAFE_TASK_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.\-]{0,127}\Z")
+
+
+def safe_trace_path(trace_dir: Path, task_id: str) -> Path:
+    if not task_id or "\x00" in task_id or ".." in task_id or not _SAFE_TASK_ID.match(task_id):
+        raise ValueError(f"unsafe task_id for trace path: {task_id!r}")
+    root = trace_dir.resolve()
+    target = (root / f"{task_id}.jsonl").resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"trace path escapes trace_dir: {task_id!r}")
+    return target
 
 
 class Task(BaseModel):
@@ -45,6 +58,15 @@ class Task(BaseModel):
     realisation: Realisation
     expected: Literal["commit", "infeasible"]
 
+    @model_validator(mode="after")
+    def _validate_task(self) -> Task:
+        if not self.id or "\x00" in self.id or ".." in self.id or not _SAFE_TASK_ID.match(self.id):
+            raise ValueError(f"unsafe task id: {self.id!r}")
+        if self.realisation.horizon != self.scenario.horizon:
+            raise ValueError(f"realisation horizon {self.realisation.horizon} != scenario horizon {self.scenario.horizon}")
+        Scenario.model_validate(self.reference.model_dump())
+        return self
+
     @property
     def time(self) -> datetime:
         return self.scenario.start
@@ -55,6 +77,8 @@ class Task(BaseModel):
 
 
 def load_tasks(path: Path) -> list[Task]:
+    if not path.exists():
+        raise FileNotFoundError(f"task path does not exist: {path}")
     files = [path] if path.is_file() else sorted(path.glob("*.json"))
     return sorted((Task.model_validate_json(f.read_text()) for f in files), key=lambda t: t.time)
 
@@ -158,13 +182,13 @@ async def run_task(
     trace_dir: Path | None = None,
 ) -> tuple[RunResult, TaskScore]:
     session = Session.start(task.id, task.scenario, config, library)
-    trace = trace_dir / f"{task.id}.jsonl" if trace_dir else None
+    trace = safe_trace_path(trace_dir, task.id) if trace_dir else None
     result = await run_agent(session, client, task.instruction, gate=gate, budget=budget, trace_path=trace)
     final = result.decision.scenario if result.decision and result.decision.scenario else session.store.current
     return result, score(task, result, final)
 
 
-def summarise(scores: Iterable[TaskScore]) -> dict[str, float | int]:
+def summarise(scores: Iterable[TaskScore]) -> dict[str, float | int | None]:
     rows = list(scores)
     if not rows:
         return {"tasks": 0}
@@ -177,7 +201,7 @@ def summarise(scores: Iterable[TaskScore]) -> dict[str, float | int]:
         "edit_exact_rate": round(sum(s.edit_exact for s in rows) / len(rows), 3),
         "commits_with_violations": sum(1 for s in committed if s.violations),
         "commits_with_realised_violations": sum(1 for s in committed if s.violations_realised),
-        "mean_pct_of_oracle_savings": round(statistics.fmean(pcts), 2) if pcts else float("nan"),
+        "mean_pct_of_oracle_savings": round(statistics.fmean(pcts), 2) if pcts else None,
         "mean_turns": round(statistics.fmean(s.turns for s in rows), 2),
         "total_input_tokens": sum(s.input_tokens for s in rows),
         "total_output_tokens": sum(s.output_tokens for s in rows),
@@ -209,8 +233,8 @@ class AdmissionDecision:
     name: str
     accepted: bool
     reason: str
-    baseline: dict[str, float | int]
-    with_candidate: dict[str, float | int]
+    baseline: dict[str, float | int | None]
+    with_candidate: dict[str, float | int | None]
 
 
 async def admit_candidates(
@@ -245,9 +269,14 @@ async def admit_candidates(
                 shutil.copy(book, trial.active_dir / book.name)
             shutil.copy(library.candidate_dir / f"{candidate.name}.md", trial.active_dir / f"{candidate.name}.md")
             trial_summary = summarise(await evaluate(later, client_factory, config=config, library=trial, budget=budget))
-        gain_success = float(trial_summary["success_rate"]) - float(baseline["success_rate"])
-        gain_pct = float(trial_summary["mean_pct_of_oracle_savings"]) - float(baseline["mean_pct_of_oracle_savings"])
-        more_violations = int(trial_summary["commits_with_violations"]) > int(baseline["commits_with_violations"])
+        gain_success = float(trial_summary["success_rate"] or 0.0) - float(baseline["success_rate"] or 0.0)
+        trial_pct = trial_summary["mean_pct_of_oracle_savings"]
+        base_pct = baseline["mean_pct_of_oracle_savings"]
+        if trial_pct is not None and base_pct is not None and math.isfinite(float(trial_pct)) and math.isfinite(float(base_pct)):
+            gain_pct = float(trial_pct) - float(base_pct)
+        else:
+            gain_pct = 0.0
+        more_violations = int(trial_summary["commits_with_violations"] or 0) > int(baseline["commits_with_violations"] or 0)
         accepted = not more_violations and (gain_success > 0 or (gain_success == 0 and gain_pct >= min_gain_pct_points))
         reason = f"success {gain_success:+.3f}, oracle-savings {gain_pct:+.2f} pp, more violations: {more_violations}"
         (library.promote if accepted else library.reject)(candidate.name)
@@ -256,4 +285,6 @@ async def admit_candidates(
 
 
 def scores_to_json(scores: list[TaskScore]) -> str:
-    return json.dumps({"summary": summarise(scores), "tasks": [asdict(s) for s in scores]}, indent=2, default=str)
+    return json.dumps(
+        {"summary": summarise(scores), "tasks": [asdict(s) for s in scores]}, indent=2, default=str, allow_nan=False
+    )

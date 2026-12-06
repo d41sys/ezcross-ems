@@ -6,6 +6,7 @@ available on demand through ``read_artifact`` in bounded slices.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -16,6 +17,13 @@ from ems_harness.solver import Dispatch
 
 MAX_SLICE = 96
 _BIND_TOL = 1e-3
+_SAFE_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}\Z")
+
+
+def validate_artifact_id(value: str, field_name: str = "run_id") -> str:
+    if not value or "\x00" in value or ".." in value or not _SAFE_ID.match(value):
+        raise ValueError(f"unsafe {field_name}: {value!r}")
+    return value
 
 
 @dataclass(frozen=True)
@@ -32,14 +40,17 @@ class ArtifactStore:
     runs: dict[str, RunArtifact] = field(default_factory=dict)
 
     def put(self, branch: str, scenario: Scenario, dispatch: Dispatch) -> RunArtifact:
+        validate_artifact_id(branch, "branch")
         run = RunArtifact(f"run-{len(self.runs) + 1}", branch, scenario.tag, scenario, dispatch)
         self.runs[run.run_id] = run
         return run
 
     def get(self, run_id: str) -> RunArtifact | None:
+        validate_artifact_id(run_id, "run_id")
         return self.runs.get(run_id)
 
     def latest(self, branch: str) -> RunArtifact | None:
+        validate_artifact_id(branch, "branch")
         return next((r for r in reversed(self.runs.values()) if r.branch == branch), None)
 
 
@@ -108,6 +119,8 @@ def run_summary(run: RunArtifact) -> dict[str, object]:
 def read_slice(run: RunArtifact, field_name: str, start: int, end: int) -> dict[str, object]:
     if field_name not in run.dispatch.series:
         raise KeyError(f"field must be one of {sorted(run.dispatch.series)}")
+    if start < 0 or start >= run.scenario.horizon or end <= start:
+        raise ValueError(f"invalid slice window [{start}, {end}) for horizon {run.scenario.horizon}")
     end = min(end, start + MAX_SLICE, run.scenario.horizon)
     values = run.dispatch.series[field_name][start:end]
     return {

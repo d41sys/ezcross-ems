@@ -7,11 +7,15 @@ rejected with a structured :class:`EditError` the model can act on.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
 from ems_harness.scenario import Constraint, ConstraintKind, Scenario
+
+_SAFE_BRANCH = re.compile(r"\A[a-z0-9_\-]{1,32}\Z")
+_SAFE_CONSTRAINT_ID = re.compile(r"\A[a-z0-9][a-z0-9_.\-]{0,63}\Z")
 
 
 class EditError(Exception):
@@ -39,7 +43,9 @@ class ScenarioStore:
     _agent_seq: int = 0
 
     def __post_init__(self) -> None:
-        self.branches.setdefault("main", [self.base])
+        if not _SAFE_BRANCH.match(self.active):
+            raise EditError("invalid_branch", f"invalid branch name {self.active!r}", "use 1-32 chars of [a-z0-9_-]")
+        self.branches.setdefault(self.active, [self.base])
 
     @property
     def current(self) -> Scenario:
@@ -59,6 +65,8 @@ class ScenarioStore:
         return scenario
 
     def _require(self, constraint_id: str, tag: str) -> Constraint:
+        if not constraint_id or "\x00" in constraint_id or ".." in constraint_id or not _SAFE_CONSTRAINT_ID.match(constraint_id):
+            raise EditError("invalid_constraint_id", f"unsafe constraint id {constraint_id!r}", "call read_scenario")
         found = self.current.constraint(constraint_id)
         if found is None:
             raise EditError("unknown_constraint", f"no constraint {constraint_id!r}", "call read_scenario")
@@ -95,15 +103,25 @@ class ScenarioStore:
             updates["end"] = end
         if not updates:
             raise EditError("empty_edit", "nothing to change", "pass value, start or end")
-        new = Constraint.model_validate({**old.model_dump(), **updates})
+        try:
+            new = Constraint.model_validate({**old.model_dump(), **updates})
+        except ValidationError as exc:
+            raise EditError("invalid_scenario", str(exc.errors()[0]["msg"])) from exc
         constraints = tuple(new if c.id == constraint_id else c for c in self.current.constraints)
         self._commit(constraints)
         return new
 
     def add(self, kind: ConstraintKind, value: float, start: int, end: int | None, note: str) -> Constraint:
-        self._agent_seq += 1
-        new = Constraint(id=f"agent.{kind}.{self._agent_seq}", kind=kind, value=value, start=start, end=end, note=note)
+        existing_ids = {c.id for c in self.current.constraints}
+        seq = self._agent_seq + 1
+        while f"agent.{kind}.{seq}" in existing_ids:
+            seq += 1
+        try:
+            new = Constraint(id=f"agent.{kind}.{seq}", kind=kind, value=value, start=start, end=end, note=note)
+        except ValidationError as exc:
+            raise EditError("invalid_scenario", str(exc.errors()[0]["msg"])) from exc
         self._commit((*self.current.constraints, new))
+        self._agent_seq = seq
         return new
 
     def remove(self, constraint_id: str, tag: str) -> None:
@@ -111,12 +129,16 @@ class ScenarioStore:
         self._commit(tuple(c for c in self.current.constraints if c.id != constraint_id))
 
     def fork(self, name: str) -> None:
+        if not name or "\x00" in name or not _SAFE_BRANCH.match(name):
+            raise EditError("invalid_branch", f"invalid branch name {name!r}", "use 1-32 chars of [a-z0-9_-]")
         if name in self.branches:
-            raise EditError("branch_exists", f"branch {name!r} exists", "use switch_branch")
+            raise EditError("branch_exists", f"branch {name!r} exists", "use branch op='switch'")
         self.branches[name] = [self.current]
         self.active = name
 
     def switch(self, name: str) -> None:
+        if not name or "\x00" in name or not _SAFE_BRANCH.match(name):
+            raise EditError("invalid_branch", f"invalid branch name {name!r}", "use 1-32 chars of [a-z0-9_-]")
         if name not in self.branches:
             raise EditError("unknown_branch", f"no branch {name!r}", f"branches: {sorted(self.branches)}")
         self.active = name

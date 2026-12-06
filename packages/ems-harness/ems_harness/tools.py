@@ -9,12 +9,13 @@ repair them; large data stays in artifacts. Exactly two tools end a task:
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from ems_harness.advisor import Advisor
 from ems_harness.artifacts import ArtifactStore, read_slice, run_summary
@@ -112,6 +113,12 @@ class EditConstraint(BaseModel):
     start: str | None = Field(default=None, description="new window start (HH:MM)")
     end: str | None = Field(default=None, description="new window end, exclusive (HH:MM or 24:00)")
 
+    @model_validator(mode="after")
+    def _check_finite(self) -> EditConstraint:
+        if self.value is not None and not math.isfinite(self.value):
+            raise ValueError("value must be finite")
+        return self
+
 
 class AddConstraint(BaseModel):
     kind: ConstraintKind
@@ -119,6 +126,12 @@ class AddConstraint(BaseModel):
     start: str = "00:00"
     end: str = "24:00"
     note: str = Field(default="", description="why: source of the instruction or event")
+
+    @model_validator(mode="after")
+    def _check_finite(self) -> AddConstraint:
+        if not math.isfinite(self.value):
+            raise ValueError("value must be finite")
+        return self
 
 
 class RemoveConstraint(BaseModel):
@@ -156,6 +169,12 @@ class ProposePlaybook(BaseModel):
     title: str
     when: str = Field(description="trigger: the situation this procedure applies to")
     procedure: str = Field(description="numbered steps, generic (no task-specific numbers)")
+
+    @model_validator(mode="after")
+    def _check_non_empty(self) -> ProposePlaybook:
+        if not self.title.strip() or not self.when.strip() or not self.procedure.strip():
+            raise ValueError("title, when, and procedure must be non-empty")
+        return self
 
 
 # ── Handlers ──────────────────────────────────────────────────────────────────
@@ -231,8 +250,8 @@ def h_read_series(s: Session, a: ReadSeries) -> ToolResult:
 
 def h_edit_constraint(s: Session, a: EditConstraint) -> ToolResult:
     sc = s.store.current
-    start = sc.parse_time(a.start) if a.start else None
-    end = sc.parse_time(a.end) if a.end else None
+    start = sc.parse_time(a.start) if a.start is not None else None
+    end = sc.parse_time(a.end) if a.end is not None else None
     new = s.store.edit(a.id, a.tag, value=a.value, start=start, end=end)
     return _ok({"updated": f"{new.id}#{new.tag}", "scenario": f"#{s.store.current.tag}"})
 
@@ -415,17 +434,26 @@ def toolset(session: Session) -> list[ToolSpec]:
     return [t for t in TOOLS if not t.needs_library or session.library is not None]
 
 
+def _reject_non_finite(token: str) -> Any:
+    raise ValueError(f"non-finite JSON constant {token!r} is not allowed")
+
+
 def dispatch_tool(session: Session, gate: Gate, name: str, raw_arguments: str) -> ToolResult:
     spec = next((t for t in toolset(session) if t.name == name), None)
     if spec is None:
         return _err("unknown_tool", f"no tool {name!r}")
     try:
-        args = json.loads(raw_arguments or "{}")
+        args = json.loads(raw_arguments or "{}", parse_constant=_reject_non_finite)
+        if not isinstance(args, dict):
+            return _err("invalid_arguments", "arguments must be a JSON object", "fix the arguments to match the schema")
         parsed = spec.model.model_validate(args)
-    except (json.JSONDecodeError, ValidationError) as exc:
+    except (json.JSONDecodeError, ValidationError, ValueError) as exc:
         detail = exc.errors()[0] if isinstance(exc, ValidationError) else {"msg": str(exc)}
         return _err("invalid_arguments", json.dumps(detail, default=str)[:300], "fix the arguments to match the schema")
-    denied = gate.check(spec, args)
+    try:
+        denied = gate.check(spec, args)
+    except Exception as exc:  # noqa: BLE001
+        return _err("tool_error", f"gate error ({type(exc).__name__}): {exc}")
     if denied:
         return _err("denied", denied)
     try:
@@ -434,6 +462,8 @@ def dispatch_tool(session: Session, gate: Gate, name: str, raw_arguments: str) -
         return ToolResult(json.dumps(exc.as_dict()), ok=False)
     except (ValueError, KeyError) as exc:
         return _err("bad_request", str(exc).strip("'\""))
+    except Exception as exc:  # noqa: BLE001
+        return _err("tool_error", f"{type(exc).__name__}: {exc}")
 
 
 __all__ = ["SERIES_FIELDS", "TOOLS", "Decision", "Gate", "HarnessConfig", "Session", "ToolResult", "dispatch_tool", "toolset"]

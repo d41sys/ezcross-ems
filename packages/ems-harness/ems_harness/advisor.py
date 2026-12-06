@@ -30,16 +30,21 @@ class Advisor:
         if d.status != "optimal":
             return []
         notes: list[str] = []
-        if previous is not None and previous.dispatch.status == "optimal" and previous.dispatch.objective_eur is not None:
-            delta = (d.objective_eur or 0.0) - previous.dispatch.objective_eur
+        if (
+            previous is not None
+            and previous.dispatch.status == "optimal"
+            and previous.dispatch.objective_eur is not None
+            and d.objective_eur is not None
+        ):
+            delta = d.objective_eur - previous.dispatch.objective_eur
             notes.append(f"Forecast cost {d.objective_eur:.2f} EUR ({delta:+.2f} vs {previous.run_id}).")
         curtailed = float(d.series["curtail_kw"].sum() * run.scenario.dt_hours)
         if curtailed > 0.5:
             notes.append(f"{curtailed:.1f} kWh PV curtailed to respect export limits.")
-        return notes[: self.max_lines]
+        return notes[: max(self.max_lines, 0)]
 
     def after_validation(self, scenario: Scenario, execution: Execution) -> list[str]:
         if execution.ok:
             return []
-        groups = summarise_violations(scenario, execution.violations, limit=self.max_lines)
+        groups = summarise_violations(scenario, execution.violations, limit=max(self.max_lines, 0))
         return [f"Violates {g['constraint']} ({g['kind']}) {g['window']}, max {g['max_amount']}." for g in groups]

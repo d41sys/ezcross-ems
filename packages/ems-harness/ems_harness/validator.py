@@ -44,11 +44,28 @@ class Execution:
 
 def execute(scenario: Scenario, series: Series, charge_kw: np.ndarray, discharge_kw: np.ndarray) -> Execution:
     h = scenario.horizon
+    if series.horizon != h:
+        raise ValueError(f"series horizon {series.horizon} != scenario horizon {h}")
     dt = scenario.dt_hours
     bat = scenario.battery
     lim = resolve_limits(scenario)
     charge = np.asarray(charge_kw, dtype=float)
     discharge = np.asarray(discharge_kw, dtype=float)
+    if charge.shape != (h,) or discharge.shape != (h,):
+        raise ValueError(f"charge_kw and discharge_kw must have shape ({h},)")
+    if not (np.all(np.isfinite(charge)) and np.all(np.isfinite(discharge))):
+        raise ValueError("charge_kw and discharge_kw must contain only finite values")
+    demand = np.asarray(series.demand_kw, dtype=float)
+    pv = np.asarray(series.pv_kw, dtype=float)
+    import_price = np.asarray(series.import_price, dtype=float)
+    export_price = np.asarray(series.export_price, dtype=float)
+    if not (
+        np.all(np.isfinite(demand))
+        and np.all(np.isfinite(pv))
+        and np.all(np.isfinite(import_price))
+        and np.all(np.isfinite(export_price))
+    ):
+        raise ValueError("series must contain only finite values")
     violations: list[Violation] = []
 
     def first(name: str, t: int) -> str:
@@ -60,6 +77,14 @@ def execute(scenario: Scenario, series: Series, charge_kw: np.ndarray, discharge
     for t in range(h):
         level += bat.charge_efficiency * dt * charge[t] - dt * discharge[t] / bat.discharge_efficiency
         soc[t] = level
+        if charge[t] < -_TOL:
+            violations.append(Violation(first("charge_max_kw", t), "charge_min_kw", t, -charge[t]))
+        if discharge[t] < -_TOL:
+            violations.append(Violation(first("discharge_max_kw", t), "discharge_min_kw", t, -discharge[t]))
+        if charge[t] > _TOL and discharge[t] > _TOL:
+            violations.append(
+                Violation("battery.mutual_exclusion", "simultaneous_charge_discharge", t, min(charge[t], discharge[t]))
+            )
         if charge[t] > lim.charge_max_kw[t] + _TOL:
             violations.append(Violation(first("charge_max_kw", t), "charge_max_kw", t, charge[t] - lim.charge_max_kw[t]))
         if discharge[t] > lim.discharge_max_kw[t] + _TOL:
@@ -71,14 +96,18 @@ def execute(scenario: Scenario, series: Series, charge_kw: np.ndarray, discharge
         if soc[t] > lim.soc_max_kwh[t] + _TOL:
             violations.append(Violation(first("soc_max_kwh", t), "soc_max_kwh", t, soc[t] - lim.soc_max_kwh[t]))
     if soc[-1] < lim.terminal_soc_min_kwh - _TOL:
-        terminal_id = next((c.id for c in scenario.constraints if c.kind == "terminal_soc_min_frac"), "terminal")
+        terminal_id = (
+            lim.terminal_soc_min_sources[0]
+            if lim.terminal_soc_min_sources
+            else next((c.id for c in scenario.constraints if c.kind == "terminal_soc_min_frac"), "terminal")
+        )
         violations.append(Violation(terminal_id, "terminal_soc_min_kwh", h - 1, lim.terminal_soc_min_kwh - soc[-1]))
 
-    net = np.asarray(series.demand_kw) - np.asarray(series.pv_kw) + charge - discharge
+    net = demand - pv + charge - discharge
     grid_import = np.clip(net, 0.0, None)
     surplus = np.clip(-net, 0.0, None)
     # The site controller curtails PV first to respect the export limit.
-    curtail = np.minimum(np.clip(surplus - lim.export_cap_kw, 0.0, None), np.asarray(series.pv_kw))
+    curtail = np.minimum(np.clip(surplus - lim.export_cap_kw, 0.0, None), np.clip(pv, 0.0, None))
     grid_export = surplus - curtail
     for t in range(h):
         if grid_import[t] > lim.import_cap_kw[t] + _TOL:
@@ -86,28 +115,32 @@ def execute(scenario: Scenario, series: Series, charge_kw: np.ndarray, discharge
         if grid_export[t] > lim.export_cap_kw[t] + _TOL:
             violations.append(Violation(first("export_cap_kw", t), "export_cap_kw", t, grid_export[t] - lim.export_cap_kw[t]))
 
-    cost = float(dt * (np.dot(series.import_price, grid_import) - np.dot(series.export_price, grid_export)))
+    cost = float(dt * (np.dot(import_price, grid_import) - np.dot(export_price, grid_export)))
     return Execution(soc, grid_import, grid_export, curtail, round(cost, 4), tuple(violations))
 
 
 def summarise_violations(scenario: Scenario, violations: tuple[Violation, ...], limit: int = 8) -> list[dict[str, object]]:
     """Group consecutive violations of the same constraint into time windows."""
+    if limit <= 0:
+        return []
     groups: list[dict[str, object]] = []
+    open_by_key: dict[tuple[str, str], dict[str, object]] = {}
     for v in violations:
-        last = groups[-1] if groups else None
-        if last and last["constraint"] == v.constraint_id and last["kind"] == v.kind and last["_end"] == v.step - 1:
-            last["_end"] = v.step
-            last["max_amount"] = max(float(last["max_amount"]), round(v.amount, 3))  # type: ignore[arg-type]
+        key = (v.constraint_id, v.kind)
+        prev = open_by_key.get(key)
+        if prev is not None and prev["_end"] == v.step - 1:
+            prev["_end"] = v.step
+            prev["max_amount"] = max(float(prev["max_amount"]), round(v.amount, 3))  # type: ignore[arg-type]
         else:
-            groups.append(
-                {
-                    "constraint": v.constraint_id,
-                    "kind": v.kind,
-                    "_start": v.step,
-                    "_end": v.step,
-                    "max_amount": round(v.amount, 3),
-                }
-            )
+            group: dict[str, object] = {
+                "constraint": v.constraint_id,
+                "kind": v.kind,
+                "_start": v.step,
+                "_end": v.step,
+                "max_amount": round(v.amount, 3),
+            }
+            groups.append(group)
+            open_by_key[key] = group
     out = []
     for g in groups[:limit]:
         start, end = int(g.pop("_start")), int(g.pop("_end"))  # type: ignore[call-overload]

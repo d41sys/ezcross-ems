@@ -22,6 +22,7 @@ class Limits:
     terminal_soc_min_kwh: float
     # step -> ids of constraints that set the binding value at that step
     sources: dict[str, list[list[str]]]
+    terminal_soc_min_sources: tuple[str, ...] = ()
 
 
 def resolve_limits(scenario: Scenario) -> Limits:
@@ -37,6 +38,7 @@ def resolve_limits(scenario: Scenario) -> Limits:
     }
     sources: dict[str, list[list[str]]] = {name: [[] for _ in range(h)] for name in arrays}
     terminal = 0.0
+    terminal_sources: list[str] = []
 
     def tighten(name: str, step: int, value: float, cid: str, upper: bool) -> None:
         current = arrays[name][step]
@@ -48,7 +50,12 @@ def resolve_limits(scenario: Scenario) -> Limits:
 
     for c in scenario.constraints:
         if c.kind == "terminal_soc_min_frac":
-            terminal = max(terminal, c.value * cap)
+            target = c.value * cap
+            if target > terminal:
+                terminal = target
+                terminal_sources = [c.id]
+            elif target == terminal and target > 0.0:
+                terminal_sources.append(c.id)
             continue
         for t in c.window(h):
             if c.kind == "import_cap_kw":
@@ -63,4 +70,9 @@ def resolve_limits(scenario: Scenario) -> Limits:
                 tighten("charge_max_kw", t, 0.0, c.id, upper=True)
                 tighten("discharge_max_kw", t, 0.0, c.id, upper=True)
 
-    return Limits(terminal_soc_min_kwh=terminal, sources=sources, **arrays)
+    return Limits(
+        terminal_soc_min_kwh=terminal,
+        sources=sources,
+        terminal_soc_min_sources=tuple(terminal_sources),
+        **arrays,
+    )

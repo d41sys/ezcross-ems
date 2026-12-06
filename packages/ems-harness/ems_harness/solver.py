@@ -7,6 +7,7 @@ on the realisation). Charge and discharge are mutually exclusive per step.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -41,25 +42,40 @@ class Dispatch:
 
 
 def solve_dispatch(scenario: Scenario, series: Series, time_limit_s: float = 30.0) -> Dispatch:
+    if not math.isfinite(time_limit_s) or time_limit_s <= 0:
+        return Dispatch("error", "time_limit_s must be positive and finite")
     h = scenario.horizon
     if series.horizon != h:
         return Dispatch("error", f"series horizon {series.horizon} != scenario horizon {h}")
     dt = scenario.dt_hours
     bat = scenario.battery
     lim = resolve_limits(scenario)
-    demand = np.asarray(series.demand_kw)
-    pv = np.asarray(series.pv_kw)
+    demand = np.asarray(series.demand_kw, dtype=float)
+    pv = np.asarray(series.pv_kw, dtype=float)
+    import_price = np.asarray(series.import_price, dtype=float)
+    export_price = np.asarray(series.export_price, dtype=float)
+    if not (
+        np.all(np.isfinite(demand))
+        and np.all(np.isfinite(pv))
+        and np.all(np.isfinite(import_price))
+        and np.all(np.isfinite(export_price))
+    ):
+        return Dispatch("error", "series contains non-finite values")
 
     def ix(var: int, t: int) -> int:
         return var * h + t
 
-    n = _N_VARS * h
+    # Add grid direction binaries only on steps where export_price >= import_price
+    # so the solver cannot simultaneously import and export on a single grid meter.
+    inverted_steps = [t for t in range(h) if export_price[t] >= import_price[t] - 1e-9]
+    n_base = _N_VARS * h
+    n = n_base + len(inverted_steps)
     c = np.zeros(n)
     lower = np.zeros(n)
     upper = np.zeros(n)
     for t in range(h):
-        c[ix(_GI, t)] = dt * series.import_price[t]
-        c[ix(_GE, t)] = -dt * series.export_price[t]
+        c[ix(_GI, t)] = dt * import_price[t]
+        c[ix(_GE, t)] = -dt * export_price[t]
         c[ix(_C, t)] = _EPS
         c[ix(_D, t)] = _EPS
         c[ix(_PC, t)] = _EPS
@@ -71,13 +87,16 @@ def solve_dispatch(scenario: Scenario, series: Series, time_limit_s: float = 30.
         upper[ix(_SOC, t)] = lim.soc_max_kwh[t]
         upper[ix(_PC, t)] = max(pv[t], 0.0)
         upper[ix(_B, t)] = 1.0
+    for k in range(len(inverted_steps)):
+        upper[n_base + k] = 1.0
     lower[ix(_SOC, h - 1)] = max(lower[ix(_SOC, h - 1)], lim.terminal_soc_min_kwh)
     if np.any(lower > upper + 1e-9):
         return Dispatch("infeasible", "state-of-charge bounds conflict (min above max)")
 
-    a = lil_matrix((4 * h, n))
-    lb = np.zeros(4 * h)
-    ub = np.zeros(4 * h)
+    n_rows = 4 * h + 2 * len(inverted_steps)
+    a = lil_matrix((n_rows, n))
+    lb = np.zeros(n_rows)
+    ub = np.zeros(n_rows)
     soc0 = bat.initial_soc_frac * bat.capacity_kwh
     for t in range(h):
         r = t  # energy balance: gi - ge - c + d - pc = demand - pv
@@ -96,9 +115,21 @@ def solve_dispatch(scenario: Scenario, series: Series, time_limit_s: float = 30.
         r = 3 * h + t  # d <= Dmax * (1 - b)
         a[r, ix(_D, t)], a[r, ix(_B, t)] = 1, lim.discharge_max_kw[t]
         lb[r], ub[r] = -np.inf, lim.discharge_max_kw[t]
+    for k, t in enumerate(inverted_steps):
+        bg = n_base + k
+        gi_max = min(lim.import_cap_kw[t], max(demand[t], 0.0) + lim.charge_max_kw[t])
+        ge_max = min(lim.export_cap_kw[t], max(pv[t], 0.0) + lim.discharge_max_kw[t])
+        r1 = 4 * h + 2 * k  # gi <= gi_max * bg
+        a[r1, ix(_GI, t)], a[r1, bg] = 1, -gi_max
+        lb[r1], ub[r1] = -np.inf, 0.0
+        r2 = r1 + 1  # ge <= ge_max * (1 - bg)
+        a[r2, ix(_GE, t)], a[r2, bg] = 1, ge_max
+        lb[r2], ub[r2] = -np.inf, ge_max
 
     integrality = np.zeros(n, dtype=int)
     integrality[_B * h : (_B + 1) * h] = 1
+    if inverted_steps:
+        integrality[n_base:] = 1
     result = milp(
         c=c,
         integrality=integrality,
@@ -108,7 +139,7 @@ def solve_dispatch(scenario: Scenario, series: Series, time_limit_s: float = 30.
     )
     if result.status == 2:
         return Dispatch("infeasible", "no schedule satisfies all constraints")
-    if result.x is None:
+    if result.status != 0 or result.x is None:
         return Dispatch("error", f"HiGHS status {result.status}: {result.message}")
 
     x = np.asarray(result.x)
@@ -124,5 +155,5 @@ def solve_dispatch(scenario: Scenario, series: Series, time_limit_s: float = 30.
         "soc_kwh": block(_SOC),
         "curtail_kw": block(_PC),
     }
-    cost = float(dt * (np.dot(series.import_price, out["grid_import_kw"]) - np.dot(series.export_price, out["grid_export_kw"])))
+    cost = float(dt * (np.dot(import_price, out["grid_import_kw"]) - np.dot(export_price, out["grid_export_kw"])))
     return Dispatch("optimal", "", round(cost, 4), out)
