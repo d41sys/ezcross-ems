@@ -18,6 +18,8 @@ Rules format:
 from __future__ import annotations
 
 import logging
+import math
+import numbers
 from collections.abc import Callable
 from typing import Any
 
@@ -37,6 +39,111 @@ FEATURE_NAMES = [
     "grid_price_threshold",
 ]
 
+_VALID_FEATURE_NAMES = frozenset(FEATURE_NAMES)
+
+_DEFAULT_STATE_BOUNDS: dict[str, tuple[float, float]] = {
+    "price": (0.0, 1.0),
+    "soc": (0.0, 1.0),
+    "pv_generation": (0.0, 20.0),
+    "demand": (0.0, 50.0),
+    "grid_price_threshold": (0.1, 0.5),
+}
+
+
+def _validate_positive_int(value: Any, name: str) -> int:
+    """Validate that value is a non-boolean integer >= 1."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be an integer >= 1, got {value!r}")
+    return value
+
+
+def _validate_finite_float(value: Any, name: str) -> float:
+    """Validate that value is a finite non-boolean real number."""
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{name} must be a finite number, got {type(value).__name__}")
+    fval = float(value)
+    if not math.isfinite(fval):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return fval
+
+
+def _validate_state_bounds(
+    state_bounds: dict[str, tuple[float, float]],
+) -> dict[str, tuple[float, float]]:
+    """Validate state_bounds maps known feature names to finite (low, high) pairs."""
+    if not isinstance(state_bounds, dict) or not state_bounds:
+        raise ValueError("state_bounds must be a non-empty dictionary")
+
+    validated: dict[str, tuple[float, float]] = {}
+    for feature_name, bounds in state_bounds.items():
+        if (
+            not isinstance(feature_name, str)
+            or feature_name not in _VALID_FEATURE_NAMES
+        ):
+            raise ValueError(
+                f"Unknown feature in state_bounds: {feature_name!r}; "
+                f"expected one of {FEATURE_NAMES}"
+            )
+        if (
+            isinstance(bounds, (str, bytes))
+            or not isinstance(bounds, (tuple, list))
+            or len(bounds) != 2
+        ):
+            raise ValueError(
+                f"state_bounds[{feature_name!r}] must be a (low, high) pair"
+            )
+        low = _validate_finite_float(bounds[0], f"state_bounds[{feature_name!r}][0]")
+        high = _validate_finite_float(bounds[1], f"state_bounds[{feature_name!r}][1]")
+        if low >= high:
+            raise ValueError(
+                f"state_bounds[{feature_name!r}] requires low < high, "
+                f"got ({low}, {high})"
+            )
+        if not math.isfinite(high - low):
+            raise ValueError(
+                f"state_bounds[{feature_name!r}] span overflows finite float"
+            )
+        validated[feature_name] = (low, high)
+    return validated
+
+
+def _validate_rules(rules: Any) -> list[dict[str, Any]]:
+    """Validate externally supplied rule dicts before formatting."""
+    if not isinstance(rules, list):
+        raise ValueError("rules must be a list of rule dicts")
+
+    validated: list[dict[str, Any]] = []
+    for idx, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            raise ValueError(f"rules[{idx}] must be a dict")
+        for key in ("conditions", "action", "confidence", "samples"):
+            if key not in rule:
+                raise ValueError(f"rules[{idx}] is missing required key {key!r}")
+        conditions = rule["conditions"]
+        if not isinstance(conditions, list):
+            raise ValueError(f"rules[{idx}]['conditions'] must be a list")
+        for c_idx, cond in enumerate(conditions):
+            if not isinstance(cond, dict):
+                raise ValueError(f"rules[{idx}]['conditions'][{c_idx}] must be a dict")
+            for c_key in ("feature", "operator", "value"):
+                if c_key not in cond:
+                    raise ValueError(
+                        f"rules[{idx}]['conditions'][{c_idx}] missing key {c_key!r}"
+                    )
+            _validate_finite_float(
+                cond["value"], f"rules[{idx}]['conditions'][{c_idx}]['value']"
+            )
+        if not isinstance(rule["action"], str):
+            raise ValueError(f"rules[{idx}]['action'] must be a string")
+        _validate_finite_float(rule["confidence"], f"rules[{idx}]['confidence']")
+        samples = rule["samples"]
+        if isinstance(samples, bool) or not isinstance(samples, int) or samples < 0:
+            raise ValueError(
+                f"rules[{idx}]['samples'] must be an integer >= 0, got {samples!r}"
+            )
+        validated.append(rule)
+    return validated
+
 
 class RuleExtractor:
     """Extract interpretable rules from trained RL policies.
@@ -50,11 +157,15 @@ class RuleExtractor:
 
         Args:
             max_depth: Maximum tree depth for readability (default 5)
+
+        Raises:
+            ValueError: If max_depth is not an integer >= 1.
         """
-        self.max_depth = max_depth
+        self.max_depth = _validate_positive_int(max_depth, "max_depth")
         self._tree: Any = None
         self._fidelity_score = 0.0
         self._action_labels = {0: "idle", 1: "charge", 2: "discharge"}
+        self._feature_names: list[str] = list(FEATURE_NAMES)
 
     def fit_from_policy(
         self,
@@ -70,8 +181,22 @@ class RuleExtractor:
             state_bounds: Dictionary of feature name -> (min, max) bounds
 
         Returns:
-            Fidelity score (R² between tree and policy)
+            Fidelity score (agreement ratio between tree and policy)
+
+        Raises:
+            ValueError: If policy_fn is not callable, n_samples < 1,
+                state_bounds is malformed, or policy_fn returns non-integer actions.
         """
+        if not callable(policy_fn):
+            raise ValueError("policy_fn must be callable")
+        validated_samples = _validate_positive_int(n_samples, "n_samples")
+
+        validated_bounds = (
+            dict(_DEFAULT_STATE_BOUNDS)
+            if state_bounds is None
+            else _validate_state_bounds(state_bounds)
+        )
+
         try:
             from sklearn.tree import (
                 DecisionTreeClassifier,
@@ -82,43 +207,46 @@ class RuleExtractor:
                 "Install with: pip install scikit-learn"
             )
 
-        # Default bounds for energy system features
-        if state_bounds is None:
-            state_bounds = {
-                "price": (0.0, 1.0),
-                "soc": (0.0, 1.0),
-                "pv_generation": (0.0, 20.0),
-                "demand": (0.0, 50.0),
-                "grid_price_threshold": (0.1, 0.5),
-            }
-
         # Generate random samples
         X = np.random.uniform(
-            low=[bounds[0] for bounds in state_bounds.values()],
-            high=[bounds[1] for bounds in state_bounds.values()],
-            size=(n_samples, len(state_bounds)),
+            low=[bounds[0] for bounds in validated_bounds.values()],
+            high=[bounds[1] for bounds in validated_bounds.values()],
+            size=(validated_samples, len(validated_bounds)),
         )
 
-        # Get policy actions
-        y = np.array([policy_fn(x) for x in X])
+        # Get and validate policy actions
+        actions: list[int] = []
+        for x in X:
+            action = policy_fn(x)
+            if isinstance(action, bool) or not isinstance(action, (int, np.integer)):
+                raise ValueError(
+                    "policy_fn must return an integer action, "
+                    f"got {type(action).__name__}"
+                )
+            actions.append(int(action))
+        y = np.array(actions, dtype=int)
 
         # Fit decision tree
-        self._tree = DecisionTreeClassifier(
+        tree = DecisionTreeClassifier(
             max_depth=self.max_depth,
             random_state=42,
             min_samples_leaf=50,
         )
-        self._tree.fit(X, y)
+        tree.fit(X, y)
 
         # Calculate fidelity score
-        y_pred = self._tree.predict(X)
-        self._fidelity_score = np.mean(y_pred == y)
+        y_pred = tree.predict(X)
+        fidelity = float(np.mean(y_pred == y))
+
+        self._tree = tree
+        self._feature_names = list(validated_bounds.keys())
+        self._fidelity_score = fidelity
 
         logger.info(
             "Rule extraction complete: max_depth=%d fidelity=%.3f samples=%d",
             self.max_depth,
             self._fidelity_score,
-            n_samples,
+            validated_samples,
         )
 
         return self._fidelity_score
@@ -146,18 +274,21 @@ class RuleExtractor:
             # Check if leaf node
             if tree.children_left[node_id] == tree.children_right[node_id]:
                 # Leaf node - get predicted action
-                leaf_samples = tree.n_node_samples[node_id]
+                leaf_samples = int(tree.n_node_samples[node_id])
                 action_idx = int(np.argmax(tree.value[node_id]))
                 action = self._action_labels.get(action_idx, "unknown")
+                confidence = (
+                    float(tree.value[node_id][0][action_idx] / leaf_samples)
+                    if leaf_samples > 0
+                    else 0.0
+                )
 
                 rules.append(
                     {
                         "conditions": conditions.copy(),
                         "action": action,
-                        "samples": int(leaf_samples),
-                        "confidence": float(
-                            tree.value[node_id][0][action_idx] / leaf_samples
-                        ),
+                        "samples": leaf_samples,
+                        "confidence": confidence,
                     }
                 )
                 return
@@ -166,8 +297,8 @@ class RuleExtractor:
             feature_idx = tree.feature[node_id]
             threshold = tree.threshold[node_id]
             feature_name = (
-                FEATURE_NAMES[feature_idx]
-                if feature_idx < len(FEATURE_NAMES)
+                self._feature_names[feature_idx]
+                if 0 <= feature_idx < len(self._feature_names)
                 else f"feature_{feature_idx}"
             )
 
@@ -209,6 +340,8 @@ class RuleExtractor:
         """
         if rules is None:
             rules = self.extract_rules()
+        else:
+            rules = _validate_rules(rules)
 
         lines = []
         lines.append(f"Extracted {len(rules)} rules from RL policy")
@@ -254,7 +387,7 @@ class RuleExtractor:
 
         return {
             name: float(importance)
-            for name, importance in zip(FEATURE_NAMES, importances, strict=False)
+            for name, importance in zip(self._feature_names, importances, strict=False)
         }
 
     @property
