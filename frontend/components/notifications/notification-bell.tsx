@@ -152,7 +152,7 @@ function NotificationItem({ notification, onMarkRead, onNavigate }: Notification
         />
       )}
 
-      <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/item:opacity-100 group-hover/item:opacity-100">
+      <div className="pointer-events-none absolute top-2 right-2 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/item:pointer-events-auto group-focus-within/item:opacity-100 group-hover/item:pointer-events-auto group-hover/item:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
         {isUnread && (
           <Tooltip>
             <TooltipTrigger asChild>

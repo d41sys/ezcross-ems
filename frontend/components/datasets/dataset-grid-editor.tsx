@@ -179,7 +179,7 @@ export function DatasetGridEditor({
       <DialogContent
         ref={focusTrapRef}
         size="2xl"
-        className="h-[calc(100dvh-2.5rem)] max-h-[880px] flex-col gap-0 overflow-hidden p-0"
+        className="h-[calc(100dvh-2.5rem)] max-h-[880px] flex-col gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
       >
         <DialogHeader className="shrink-0 gap-1.5 border-b border-(--border-subtle) p-6">
           <Text variant="eyebrow" tone="muted">
@@ -214,7 +214,6 @@ export function DatasetGridEditor({
                     id="edit-dataset-name"
                     label="Name"
                     aria-label="Dataset name"
-                    inputSize="sm"
                     value={name}
                     error={nameError ?? undefined}
                     onChange={(e) => {
@@ -222,14 +221,15 @@ export function DatasetGridEditor({
                       setNameError(null)
                     }}
                     placeholder="Dataset name"
+                    className="h-8 rounded-[7px] text-xs"
                   />
                   <Field className="gap-1.5">
-                    <FieldLabel htmlFor="edit-dataset-category">Category</FieldLabel>
+                    <FieldLabel htmlFor="edit-dataset-category" className="text-xs font-medium text-(--text-soft)">Category</FieldLabel>
                     <Select value={category} onValueChange={(v) => setCategory(v as DatasetCategory)}>
                       <SelectTrigger
                         id="edit-dataset-category"
                         aria-label="Dataset category"
-                        className="h-9 px-2.5 text-xs"
+                        className="h-8 rounded-[7px] px-2.5 text-xs"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -375,17 +375,17 @@ export function DatasetGridEditor({
           </section>
         </div>
 
-        <DialogFooter className="shrink-0 items-center gap-2 border-t border-(--border-subtle) px-6 py-4">
+        <DialogFooter className="flex-row shrink-0 items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
           {savedFeedback && (
-            <Text role="status" size="sm" tone="success" className="sm:mr-auto">
+            <Text role="status" size="xs" tone="success" className="mr-auto">
               Metadata updated successfully.
             </Text>
           )}
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="outline" size="sm" onClick={onClose} className="h-8 rounded-[7px] px-3 text-xs">
             Close
           </Button>
           {!readOnly && (
-            <Button type="button" onClick={() => void handleSave()} loading={saving} disabled={!dirty}>
+            <Button type="button" size="sm" onClick={() => void handleSave()} loading={saving} disabled={!dirty} className="h-8 rounded-[7px] px-3.5 text-xs">
               Save changes
             </Button>
           )}

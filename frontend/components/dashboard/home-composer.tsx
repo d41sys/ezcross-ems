@@ -730,7 +730,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 <span className="font-medium">Drop files to attach to this prompt</span>
               ) : listening ? (
                 <>
-                  <span className="size-2 shrink-0 animate-pulse rounded-full bg-(--interactive-primary-bg)" aria-hidden="true" />
+                  <span className="size-2 shrink-0 motion-safe:animate-pulse rounded-full bg-(--interactive-primary-bg)" aria-hidden="true" />
                   <span className="font-medium">Listening… speak your prompt</span>
                 </>
               ) : (

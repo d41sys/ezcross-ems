@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { X } from '@/components/ui/solar-icons'
+import { AlertTriangle, X } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
 import { Button } from './button'
@@ -194,21 +194,37 @@ export function ConfirmDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* 448px: wide enough that a one-line description stays on two lines, narrow enough to read as a prompt. */}
-      <DialogContent size="sm" className={cn('max-w-md', className)} onKeyDown={handleKeyDown}>
-        {/* Rhythm: 6px inside a group, 16px between groups, 20px between header/body/footer. */}
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="text-xs">
-            {description ?? 'Review the item below before confirming this action.'}
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent
+        size="sm"
+        className={cn(
+          'max-w-md gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none',
+          className,
+        )}
+        onKeyDown={handleKeyDown}
+      >
+        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
+          {isDestructive ? (
+            <span
+              aria-hidden="true"
+              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--danger-border) bg-(--danger-surface) text-(--danger-foreground)"
+            >
+              <AlertTriangle className="size-4" />
+            </span>
+          ) : null}
+          <DialogHeader className="gap-0.5 pr-0">
+            <DialogTitle className="text-base leading-tight">{title}</DialogTitle>
+            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
+              {description ?? 'Review the item below before confirming this action.'}
+            </DialogDescription>
+          </DialogHeader>
+        </div>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3.5 px-5 py-4">
           {itemName && (
             // Outlined, on the dialog surface: the item is named, not a second panel.
-            <div className="flex flex-col gap-1 rounded-md border border-(--border-subtle) px-3 py-2.5">
+            <div className="flex flex-col gap-0.5 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/50 px-3 py-2.5">
               <Text as="span" tone="muted" className="text-eyebrow-sm leading-normal">{itemKind}</Text>
-              <Text as="span" size="sm" weight="semibold" leading="normal" truncate>{itemName}</Text>
+              <Text as="span" size="xs" weight="semibold" leading="normal" truncate>{itemName}</Text>
             </div>
           )}
 
@@ -224,7 +240,7 @@ export function ConfirmDialog({
 
           {confirmWord && (
             <Field className="gap-1.5">
-              <FieldLabel htmlFor={confirmInputId} className="font-normal text-(--text-soft)">
+              <FieldLabel htmlFor={confirmInputId} className="text-xs font-normal text-(--text-soft)">
                 Type <Text as="span" weight="semibold" className="font-mono">{confirmWord}</Text> to confirm
               </FieldLabel>
               <Input
@@ -233,12 +249,13 @@ export function ConfirmDialog({
                 onChange={(e) => setTypedWord(e.target.value)}
                 placeholder={confirmWord}
                 autoComplete="off"
+                className="h-8 rounded-[7px] text-xs"
               />
             </Field>
           )}
         </div>
 
-        <DialogFooter>
+        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
           <Button
             type="button"
             variant="outline"
@@ -246,6 +263,7 @@ export function ConfirmDialog({
             aria-label={cancelLabel}
             disabled={confirmLoading}
             onClick={() => onOpenChange(false)}
+            className="h-8 rounded-[7px] px-3"
           >
             <Text as="span" size="xs">{cancelLabel}</Text>
             <Kbd>Esc</Kbd>
@@ -257,6 +275,7 @@ export function ConfirmDialog({
             aria-label={resolvedConfirmLabel}
             disabled={isConfirmDisabled}
             onClick={onConfirm}
+            className="h-8 rounded-[7px] px-3.5"
           >
             <Text as="span" size="xs">{confirmLoading ? 'Processing…' : resolvedConfirmLabel}</Text>
             <KbdGroup>⌘ Enter</KbdGroup>
