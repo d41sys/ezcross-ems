@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type ChangeEvent } from 'react'
-import { FileText, X } from '@/components/ui/solar-icons'
+import { FileText, UploadCloud, X } from '@/components/ui/solar-icons'
 import {
   Alert,
   Button,
@@ -124,18 +124,29 @@ export function DatasetUploadDialog({
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) handleClose() }}>
-      <DialogContent ref={focusTrapRef} size="lg" className="gap-5">
-        <DialogHeader>
-          <Text variant="eyebrow" tone="muted">Dataset</Text>
-          <DialogTitle>Upload dataset</DialogTitle>
-          <DialogDescription>
-            Import a CSV file to use in forecasting experiments.
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent
+        ref={focusTrapRef}
+        size="lg"
+        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
+      >
+        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+          >
+            <UploadCloud className="size-4" />
+          </span>
+          <DialogHeader className="gap-0.5 pr-0">
+            <DialogTitle className="text-base leading-tight">Upload dataset</DialogTitle>
+            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
+              Import a CSV file to use in forecasting experiments.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
 
-        <DialogBody className="space-y-4">
+        <DialogBody className="m-0 space-y-4 px-5 py-4">
           {errorMsg && (
-            <Alert variant="danger" description={errorMsg} />
+            <Alert variant="danger" size="compact" description={errorMsg} />
           )}
 
           <div>
@@ -165,12 +176,12 @@ export function DatasetUploadDialog({
 
           <Collapse open={Boolean(file)} innerClassName="-m-1 p-1">
             {file && (
-            <div className="flex items-center gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-(--surface-default)">
-                <FileText className="size-4 text-(--text-soft)" aria-hidden="true" />
+            <div className="flex items-center gap-3 rounded-[9px] border border-(--border-subtle) bg-(--surface-subtle)/60 px-3.5 py-2.5">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-bg)">
+                <FileText className="size-4 text-(--accent-text)" aria-hidden="true" />
               </div>
               <div className="min-w-0 flex-1">
-                <Text size="sm" weight="semibold" tone="default" truncate>
+                <Text size="xs" weight="semibold" tone="default" truncate>
                   {file.name}
                 </Text>
                 <Text mono variant="caption" tone="muted">
@@ -193,7 +204,7 @@ export function DatasetUploadDialog({
             </div>
             )}
 
-            <div className="flex flex-col gap-4 pt-5">
+            <div className="flex flex-col gap-3.5 pt-4">
               <Input
                 id="upload-name"
                 type="text"
@@ -201,17 +212,18 @@ export function DatasetUploadDialog({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Dataset name"
+                className="h-8 rounded-[7px] text-xs"
               />
 
               <div className="flex flex-col gap-1.5">
-                <FieldLabel htmlFor="upload-category">Category</FieldLabel>
+                <FieldLabel htmlFor="upload-category" className="text-xs font-medium text-(--text-soft)">Category</FieldLabel>
                 <Select value={category} onValueChange={(v) => setCategory(v as DatasetCategory)}>
-                  <SelectTrigger id="upload-category">
+                  <SelectTrigger id="upload-category" className="h-8 rounded-[7px] text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {CATEGORIES.map((cat) => (
-                      <SelectItem key={cat} value={cat}>
+                      <SelectItem key={cat} value={cat} className="text-xs">
                         {cat}
                       </SelectItem>
                     ))}
@@ -227,7 +239,7 @@ export function DatasetUploadDialog({
                 onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setDescription(e.target.value)}
                 placeholder="Short description of this dataset"
                 rows={2}
-                className="resize-none"
+                className="resize-none rounded-[7px] text-xs"
               />
             </div>
           </Collapse>
@@ -238,23 +250,25 @@ export function DatasetUploadDialog({
           )}
         </DialogBody>
 
-        <DialogFooter className="mt-2">
+        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
           <Button
             type="button"
-            variant="secondary"
-            shape="pill"
+            variant="outline"
+            size="sm"
             disabled={uploading}
             onClick={handleClose}
+            className="h-8 rounded-[7px] px-3 text-xs"
           >
             Cancel
           </Button>
           <Button
             type="button"
             variant="default"
-            shape="pill"
+            size="sm"
             disabled={!file || !name.trim() || uploading}
             loading={uploading}
             onClick={() => void handleUpload()}
+            className="h-8 rounded-[7px] px-3.5 text-xs"
           >
             {uploading ? 'Uploading…' : 'Upload'}
           </Button>

@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from '@/components/ui/solar-icons'
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -122,6 +123,26 @@ function CreateReferenceDialog({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
+  function resetFields() {
+    setName('')
+    setRefType('PAPER')
+    setUrl('')
+    setAuthors('')
+    setYear('')
+    setDoi('')
+    setDescription('')
+    setTagsInput('')
+    setFile(null)
+    setError('')
+    setLoading(false)
+  }
+
+  function handleCloseDialog() {
+    if (loading) return
+    resetFields()
+    onClose()
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!name.trim()) {
@@ -148,6 +169,7 @@ function CreateReferenceDialog({
       if (file) fd.append('file', file)
 
       const result = await createLibraryReference(token, workspaceId, fd)
+      resetFields()
       onCreated(result)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create reference')
@@ -156,55 +178,76 @@ function CreateReferenceDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <DialogContent size="sm">
-        <DialogHeader>
-          <Text variant="eyebrow" tone="muted">
-            Knowledge base
-          </Text>
-          <DialogTitle>Add reference</DialogTitle>
-          <DialogDescription>
-            Add research papers, technical reports, links, or documentation.
-          </DialogDescription>
-        </DialogHeader>
+    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && handleCloseDialog()}>
+      <DialogContent
+        size="md"
+        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
+      >
+        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+          >
+            <BookOpen className="size-4" />
+          </span>
+          <DialogHeader className="gap-0.5 pr-0">
+            <DialogTitle className="text-base leading-tight">Add reference</DialogTitle>
+            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
+              Add research papers, technical reports, links, or documentation.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
 
         <form id="create-reference-form" onSubmit={handleSubmit}>
-          <DialogBody className="flex flex-col gap-4">
-            <Input
-              label="Name"
-              required
-              placeholder="e.g. EN 15232 — Building automation"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              error={error && !name.trim() ? error : undefined}
-            />
+          <DialogBody className="m-0 flex max-h-[calc(100dvh-15rem)] flex-col gap-3.5 px-5 py-4">
+            <div className="grid gap-3 sm:grid-cols-[1.5fr_1fr]">
+              <Input
+                label="Name"
+                required
+                placeholder="e.g. EN 15232 — Building automation"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                error={error && !name.trim() ? error : undefined}
+                className="h-8 rounded-[7px] text-xs"
+              />
 
-            <div className="flex flex-col gap-1.5">
-              <FieldLabel htmlFor="reference-type-select">Type *</FieldLabel>
-              <Select
-                value={refType}
-                onValueChange={(v) => setRefType(v as ReferenceType)}
-              >
-                <SelectTrigger id="reference-type-select" aria-label="Reference type">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {REF_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>
-                      {REF_LABEL[t]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="flex flex-col gap-1.5">
+                <FieldLabel htmlFor="reference-type-select" className="text-xs font-medium text-(--text-soft)">Type *</FieldLabel>
+                <Select
+                  value={refType}
+                  onValueChange={(v) => setRefType(v as ReferenceType)}
+                >
+                  <SelectTrigger id="reference-type-select" aria-label="Reference type" className="h-8 rounded-[7px] text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {REF_TYPES.map((t) => (
+                      <SelectItem key={t} value={t} className="text-xs">
+                        {REF_LABEL[t]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
-            <Input
-              label="URL"
-              type="url"
-              placeholder="https://…"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-            />
+            <div className="grid gap-3 sm:grid-cols-[1.5fr_1fr]">
+              <Input
+                label="URL"
+                type="url"
+                placeholder="https://…"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                className="h-8 rounded-[7px] text-xs"
+              />
+              <Input
+                label="DOI"
+                placeholder="10.xxxx/…"
+                value={doi}
+                onChange={(e) => setDoi(e.target.value)}
+                className="h-8 rounded-[7px] font-mono text-xs"
+              />
+            </div>
 
             <div className="grid grid-cols-2 gap-3">
               <Input
@@ -212,6 +255,7 @@ function CreateReferenceDialog({
                 placeholder="Smith et al."
                 value={authors}
                 onChange={(e) => setAuthors(e.target.value)}
+                className="h-8 rounded-[7px] text-xs"
               />
               <Input
                 label="Year"
@@ -221,15 +265,9 @@ function CreateReferenceDialog({
                 placeholder="2024"
                 value={year}
                 onChange={(e) => setYear(e.target.value)}
+                className="h-8 rounded-[7px] font-mono text-xs tabular-nums"
               />
             </div>
-
-            <Input
-              label="DOI"
-              placeholder="10.xxxx/…"
-              value={doi}
-              onChange={(e) => setDoi(e.target.value)}
-            />
 
             <Textarea
               label="Description"
@@ -237,6 +275,7 @@ function CreateReferenceDialog({
               placeholder="Short summary or notes…"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+              className="resize-none rounded-[7px] text-xs"
             />
 
             <Input
@@ -244,10 +283,11 @@ function CreateReferenceDialog({
               placeholder="e.g. standard, HVAC, dynamic-tariffs"
               value={tagsInput}
               onChange={(e) => setTagsInput(e.target.value)}
+              className="h-8 rounded-[7px] text-xs"
             />
 
             <div className="flex flex-col gap-1.5">
-              <FieldLabel>PDF / Attachment (optional)</FieldLabel>
+              <FieldLabel className="text-xs font-medium text-(--text-soft)">PDF / Attachment (optional)</FieldLabel>
               <div className="flex items-center gap-2">
                 <FileUpload
                   variant="button"
@@ -265,9 +305,10 @@ function CreateReferenceDialog({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon"
+                    size="icon-sm"
                     onClick={() => setFile(null)}
                     aria-label="Remove file"
+                    className="size-7 rounded-[6px]"
                   >
                     <X className="size-3.5" aria-hidden="true" />
                   </Button>
@@ -276,18 +317,18 @@ function CreateReferenceDialog({
             </div>
 
             {error && name.trim() && (
-              <Text size="sm" tone="danger" role="alert">
-                {error}
-              </Text>
+              <Alert variant="danger" size="compact" role="alert" description={error} />
             )}
           </DialogBody>
 
-          <DialogFooter className="mt-4">
+          <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
             <Button
               type="button"
               variant="outline"
-              onClick={onClose}
+              size="sm"
+              onClick={handleCloseDialog}
               disabled={loading}
+              className="h-8 rounded-[7px] px-3 text-xs"
             >
               Cancel
             </Button>
@@ -295,9 +336,11 @@ function CreateReferenceDialog({
               type="submit"
               loading={loading}
               variant="default"
+              size="sm"
               aria-label="Save reference"
+              className="h-8 gap-1.5 rounded-[7px] px-3.5 text-xs [&_svg]:size-3.5"
             >
-              <Plus data-icon="inline-start" aria-hidden="true" />
+              {loading ? null : <Plus data-icon="inline-start" aria-hidden="true" />}
               Add reference
             </Button>
           </DialogFooter>

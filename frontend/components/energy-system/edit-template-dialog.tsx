@@ -6,6 +6,7 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -14,11 +15,8 @@ import {
   FieldLabel,
   Form,
   Input,
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
+  ToggleGroup,
+  ToggleGroupItem,
 } from '@/components/ui'
 import type { SpatialTemplate } from '@/types/environment-metadata'
 
@@ -51,27 +49,40 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
 
   return (
     <Dialog open onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <DialogContent size="sm">
-        <Form
-          onSubmit={async () => {
-            const trimmed = name.trim()
-            if (!trimmed) return
-            setIsPending(true)
-            try {
-              onSave(template.id, trimmed, category)
-            } finally {
-              setIsPending(false)
-            }
-          }}
-        >
-          <DialogHeader>
-            <div className="flex items-center gap-2">
-              <BookTemplate size={16} className="text-(--text-soft)" />
-              <DialogTitle>Edit template</DialogTitle>
-            </div>
+      <DialogContent
+        size="sm"
+        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
+      >
+        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+          >
+            <BookTemplate className="size-4" />
+          </span>
+          <DialogHeader className="gap-0.5 pr-0">
+            <DialogTitle className="text-base leading-tight">Edit template</DialogTitle>
+            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
+              Rename or recategorize this reusable canvas template.
+            </DialogDescription>
           </DialogHeader>
+        </div>
 
-          <DialogBody className="space-y-4 py-4">
+        <DialogBody className="m-0 px-5 py-4">
+          <Form
+            id="edit-template-form"
+            className="gap-3.5"
+            onSubmit={async () => {
+              const trimmed = name.trim()
+              if (!trimmed) return
+              setIsPending(true)
+              try {
+                onSave(template.id, trimmed, category)
+              } finally {
+                setIsPending(false)
+              }
+            }}
+          >
             <Input
               id="edit-template-name"
               label="Template name"
@@ -81,36 +92,39 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
               autoFocus
               required
               minLength={1}
+              className="h-8 rounded-[7px] text-xs"
             />
-            <Field>
-              <FieldLabel htmlFor="edit-template-category">Group</FieldLabel>
-              <Select
+            <Field className="gap-1.5">
+              <FieldLabel className="text-xs font-medium text-(--text-soft)">Group</FieldLabel>
+              <ToggleGroup
+                type="single"
+                size="sm"
+                equalWidth
                 value={category}
-                onValueChange={(val) => setCategory(val as 'building' | 'layout')}
+                onValueChange={(val) => {
+                  if (val) setCategory(val as 'building' | 'layout')
+                }}
+                aria-label="Template group"
+                className="h-8 w-full"
               >
-                <SelectTrigger id="edit-template-category" className="w-full">
-                  <SelectValue placeholder="Select group" />
-                </SelectTrigger>
-                <SelectContent>
-                  {CATEGORIES.map((cat) => (
-                    <SelectItem key={cat.value} value={cat.value}>
-                      {cat.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                {CATEGORIES.map((cat) => (
+                  <ToggleGroupItem key={cat.value} value={cat.value} className="text-xs">
+                    {cat.label}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
             </Field>
-          </DialogBody>
+          </Form>
+        </DialogBody>
 
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" size="sm" disabled={isPending || !name.trim()} aria-live="polite">
-              {isPending ? 'Saving…' : 'Save'}
-            </Button>
-          </DialogFooter>
-        </Form>
+        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} className="h-8 rounded-[7px] px-3 text-xs">
+            Cancel
+          </Button>
+          <Button type="submit" form="edit-template-form" size="sm" disabled={isPending || !name.trim()} aria-live="polite" className="h-8 rounded-[7px] px-3.5 text-xs">
+            {isPending ? 'Saving…' : 'Save'}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

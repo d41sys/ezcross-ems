@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { CheckCircle } from '@/components/ui/solar-icons'
+import { CheckCircle, ShieldCheck } from '@/components/ui/solar-icons'
 import {
   Alert,
   AlertDescription,
@@ -73,15 +73,36 @@ export function AIDecisionOverride({
         {rationale && <AlertDescription>{rationale}</AlertDescription>}
       </Alert>
 
-      <Dialog open={isOpen} onOpenChange={setIsOpen}>
-        <DialogContent size="md">
-          <DialogHeader>
-            <DialogTitle>Override AI recommendation</DialogTitle>
-            <DialogDescription>EU AI Act Article 14 — Human oversight</DialogDescription>
-          </DialogHeader>
+      <Dialog
+        open={isOpen}
+        onOpenChange={(next) => {
+          if (!isSubmitting) {
+            setIsOpen(next)
+            if (!next) setReason('')
+          }
+        }}
+      >
+        <DialogContent
+          size="md"
+          className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
+        >
+          <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
+            <span
+              aria-hidden="true"
+              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+            >
+              <ShieldCheck className="size-4" />
+            </span>
+            <DialogHeader className="gap-0.5 pr-0">
+              <DialogTitle className="text-base leading-tight">Override AI recommendation</DialogTitle>
+              <DialogDescription className="text-xs leading-normal text-(--text-muted)">
+                EU AI Act Article 14 — Human oversight
+              </DialogDescription>
+            </DialogHeader>
+          </div>
 
-          <DialogBody className="flex flex-col gap-4">
-            <Alert variant="warning">
+          <DialogBody className="m-0 flex flex-col gap-3.5 px-5 py-4">
+            <Alert variant="warning" size="compact">
               <AlertTitle>AI recommendation: {algorithmRecommendation}</AlertTitle>
               {rationale && <AlertDescription>Rationale: {rationale}</AlertDescription>}
             </Alert>
@@ -94,17 +115,17 @@ export function AIDecisionOverride({
               placeholder="Explain why you are overriding the AI recommendation. This will be recorded in the audit log."
               rows={4}
               required
-              className="resize-none"
+              className="resize-none rounded-[7px] text-xs"
             />
           </DialogBody>
 
-          <DialogFooter>
+          <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
             <DialogClose asChild>
-              <Button variant="outline" disabled={isSubmitting}>
+              <Button variant="outline" size="sm" disabled={isSubmitting} className="h-8 rounded-[7px] px-3 text-xs">
                 Cancel
               </Button>
             </DialogClose>
-            <Button onClick={handleOverride} disabled={!reason.trim()} loading={isSubmitting}>
+            <Button onClick={handleOverride} size="sm" disabled={!reason.trim()} loading={isSubmitting} className="h-8 gap-1.5 rounded-[7px] px-3.5 text-xs [&_svg]:size-3.5">
               {isSubmitting ? (
                 'Recording override…'
               ) : (
