@@ -1960,7 +1960,7 @@ def optimize_electrolyser_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         lo_bound = max(cand_lo, tube_a[t + 1])
         hi_bound = min(cand_hi, tube_b[t + 1])
         if lo_bound <= hi_bound:
-            s_next = lo_bound
+            s_next = hi_bound if grid_prices[t] < 0.0 else lo_bound
         else:
             s_next = min(max(0.5 * (lo_bound + hi_bound), rec_lo[t + 1]), rec_hi[t + 1])
 
@@ -2092,33 +2092,35 @@ def _compute_naive_grid_only_schedule(
     s_min: float,
     s_max: float,
     s_init: float,
+    s_term_min: float,
+    s_term_max: float,
     grid_prices: list[float],
     var_cost: float,
     ov_deg_cost: float,
 ) -> dict[str, Any]:
     """Compute naive grid-only immediate-refill baseline (no PV, no tariff arbitrage).
 
-    At each step, attempts to restore storage toward initial/target inventory by
-    producing immediate refueling demand + buffer deficit up to electrolyser/grid caps.
+    Enforces ``[s_term_min, s_term_max]`` via an exact backward reachable envelope
+    ``[s_floor[t], s_ceil[t]]``, respects ``grid_cap_kw`` and ``el_min_frac``, and
+    tracks exact per-step unserved demand so baseline comparisons remain physically
+    feasible and apples-to-apples against the optimal dispatch engine.
     """
     n_steps = len(demand_kg)
-    h2_prod: list[float] = []
-    h2_nom: list[float] = []
-    h2_ov: list[float] = []
-    grid_kwh: list[float] = []
-    elec_cost_parts: list[float] = []
-    var_cost_parts: list[float] = []
-    deg_cost_parts: list[float] = []
-
     sec_nom = el_sec_nom + comp_sec
     sec_ov = el_sec_ov + comp_sec
-    s_curr = s_init
-    target_soc = s_init
+
+    # Precompute per-step grid-only production limits consistent with dispatch rules
+    m_lo_list: list[float] = []
+    m_hi_list: list[float] = []
+    max_nom_list: list[float] = []
+    sec_ov_eff_list: list[float] = []
+    gamma_list: list[float] = []
+    d_tilde_list: list[float] = []
 
     for t in range(n_steps):
         dt = dt_series[t]
-        gamma_t = retention_per_h**dt
-        d_tilde = demand_kg[t] / eta_dis
+        gamma_list.append(retention_per_h**dt)
+        d_tilde_list.append(demand_kg[t] / eta_dis)
 
         max_el_kwh = el_max_kw * dt
         m_nom_cap = (max_el_kwh * ov_thresh) / el_sec_nom
@@ -2126,31 +2128,88 @@ def _compute_naive_grid_only_schedule(
         m_total_cap = m_nom_cap + m_ov_cap
         m_min = m_total_cap * el_min_frac
 
-        # Cap production by grid import limit if present
+        sec_ov_eff = sec_ov if grid_prices[t] >= 0.0 else sec_nom
         g_cap_kwh = math.inf if grid_cap_kw is None else grid_cap_kw * dt
         max_by_grid_nom = min(m_nom_cap, g_cap_kwh / sec_nom)
         rem_g = max(0.0, g_cap_kwh - max_by_grid_nom * sec_nom)
-        max_by_grid_ov = min(m_ov_cap, rem_g / sec_ov)
+        max_by_grid_ov = min(m_ov_cap, rem_g / sec_ov_eff)
         m_cap_eff = max_by_grid_nom + max_by_grid_ov
 
-        # Desired production: cover step demand + restore buffer to target_soc
+        m_lo_list.append(m_min)
+        m_hi_list.append(max(m_cap_eff, m_min))
+        max_nom_list.append(min(m_nom_cap, max(max_by_grid_nom, min(m_min, m_nom_cap))))
+        sec_ov_eff_list.append(sec_ov_eff)
+
+    # Exact backward reachable envelope [s_floor[t], s_ceil[t]] for [s_term_min, s_term_max]
+    s_floor: list[float] = [s_min] * (n_steps + 1)
+    s_ceil: list[float] = [s_max] * (n_steps + 1)
+    s_floor[n_steps] = s_term_min
+    s_ceil[n_steps] = s_term_max
+
+    for t in range(n_steps - 1, -1, -1):
+        gamma_t = gamma_list[t]
+        d_tilde_t = d_tilde_list[t]
+        req_lo = (s_floor[t + 1] - eta_chg * m_hi_list[t]) / gamma_t
+        req_hi = (s_ceil[t + 1] + d_tilde_t - eta_chg * m_lo_list[t]) / gamma_t
+        fl = min(s_max, max(s_min, req_lo))
+        cl = min(s_max, max(s_min, req_hi))
+        if fl > cl:
+            fl = cl
+        s_floor[t] = fl
+        s_ceil[t] = cl
+
+    h2_prod: list[float] = []
+    h2_nom: list[float] = []
+    h2_ov: list[float] = []
+    unserved_kg: list[float] = []
+    grid_kwh: list[float] = []
+    elec_cost_parts: list[float] = []
+    var_cost_parts: list[float] = []
+    deg_cost_parts: list[float] = []
+
+    s_curr = s_init
+    # Maintain initial buffer (or raise to s_term_min / clamp to s_term_max when requested)
+    target_soc = min(s_term_max, max(s_init, s_term_min))
+
+    for t in range(n_steps):
+        gamma_t = gamma_list[t]
+        d_tilde = d_tilde_list[t]
+        m_lo = m_lo_list[t]
+        m_hi = m_hi_list[t]
+        max_by_grid_nom = max_nom_list[t]
+        sec_ov_eff = sec_ov_eff_list[t]
+
+        fl_next = s_floor[t + 1]
+        cl_next = s_ceil[t + 1]
+        step_target = min(max(target_soc, fl_next), cl_next)
+
         s_after_disp = gamma_t * s_curr - d_tilde
-        needed_injection = max(0.0, target_soc - s_after_disp)
-        max_injection = max(0.0, s_max - s_after_disp)
-        m_desired = min(needed_injection, max_injection) / eta_chg
-        m_prod_t = min(max(m_desired, m_min), m_cap_eff)
-        # Ensure storage does not overflow s_max unless m_min forces it
-        m_headroom = max(0.0, (s_max - max(s_min, s_after_disp)) / eta_chg)
-        m_prod_t = min(m_prod_t, max(m_min, m_headroom))
+        # Desired production to cover immediate demand and maintain step_target
+        m_desired = max(0.0, step_target - s_after_disp) / eta_chg
+        # Upper limit on production so s_{t+1} stays <= cl_next (serving full demand)
+        m_max_for_ceil = max(0.0, (cl_next - s_after_disp) / eta_chg)
+        # Lower limit on production so s_{t+1} stays >= fl_next (even before shedding demand)
+        m_min_for_floor = max(0.0, (fl_next - gamma_t * s_curr) / eta_chg)
+
+        m_upper = min(m_hi, max(m_lo, m_max_for_ceil))
+        m_lower = min(m_upper, max(m_lo, m_min_for_floor))
+        m_prod_t = min(max(m_desired, m_lower), m_upper)
+
+        # Compute actual withdrawal respecting fl_next (and s_min)
+        s_after_prod = gamma_t * s_curr + eta_chg * m_prod_t
+        max_withdraw = max(0.0, s_after_prod - fl_next)
+        actual_withdraw = min(d_tilde, max_withdraw)
+        u_t = max(0.0, demand_kg[t] - actual_withdraw * eta_dis)
+        s_curr = min(max(s_after_prod - actual_withdraw, s_min), s_max)
 
         m_nom_t = min(m_prod_t, max_by_grid_nom)
         m_ov_t = max(0.0, m_prod_t - m_nom_t)
-        e_grid_t = m_nom_t * sec_nom + m_ov_t * sec_ov
+        e_grid_t = m_nom_t * sec_nom + m_ov_t * sec_ov_eff
 
-        s_curr = min(max(s_after_disp + eta_chg * m_prod_t, s_min), s_max)
         h2_prod.append(m_prod_t)
         h2_nom.append(m_nom_t)
         h2_ov.append(m_ov_t)
+        unserved_kg.append(u_t)
         grid_kwh.append(e_grid_t)
         elec_cost_parts.append(e_grid_t * grid_prices[t])
         var_cost_parts.append(m_prod_t * var_cost)
@@ -2160,21 +2219,26 @@ def _compute_naive_grid_only_schedule(
         "h2_produced_kg": h2_prod,
         "h2_produced_nominal_kg": h2_nom,
         "h2_produced_overload_kg": h2_ov,
+        "unserved_h2_kg": unserved_kg,
         "grid_import_kwh": grid_kwh,
         "electricity_cost_eur": math.fsum(elec_cost_parts),
         "variable_cost_eur": math.fsum(var_cost_parts),
         "overload_degradation_cost_eur": math.fsum(deg_cost_parts),
+        "final_storage_kg": s_curr,
     }
 
 
 def _evaluate_lcoh_and_emissions(
     *,
     dispensed_h2_kg: float,
+    unserved_h2_kg: float,
+    shortage_penalty_eur_per_kg: float,
     h2_produced_kg: float,
     electrolyser_elec_kwh: list[float],
     compression_kwh: list[float],
     precooling_kwh: list[float],
     pv_available_kwh: list[float],
+    grid_import_cap_kwh: list[float] | None,
     pv_prices: list[float],
     grid_prices: list[float],
     grid_ef_series: list[float],
@@ -2186,11 +2250,19 @@ def _evaluate_lcoh_and_emissions(
     horizon_capex_eur: float,
     horizon_fixed_om_eur: float,
 ) -> dict[str, Any]:
-    """Compute exact LCOH component breakdown and EU RFNBO carbon intensity."""
+    """Compute exact LCOH component breakdown, shortage penalty, and RFNBO intensity.
+
+    Allocates production electricity (electrolyser + compression) first using the
+    exact same PV/Grid merit order and ``grid_import_cap_kwh`` as the dispatch LP,
+    ensuring exact parity with ``optimize_electrolyser_dispatch``, then allocates
+    pre-cooling chiller demand against remaining PV/Grid headroom.
+    """
     n_steps = len(electrolyser_elec_kwh)
     el_cost_parts: list[float] = []
     comp_cost_parts: list[float] = []
     precool_cost_parts: list[float] = []
+    prod_grid_kwh_parts: list[float] = []
+    prod_pv_kwh_parts: list[float] = []
     grid_total_kwh_parts: list[float] = []
     pv_total_kwh_parts: list[float] = []
     co2_kg_parts: list[float] = []
@@ -2198,28 +2270,65 @@ def _evaluate_lcoh_and_emissions(
     for t in range(n_steps):
         e_el = electrolyser_elec_kwh[t]
         e_comp = compression_kwh[t]
+        e_prod = e_el + e_comp
         e_pc = precooling_kwh[t]
-        total_e = e_el + e_comp + e_pc
-        if total_e <= 0.0:
+        if e_prod <= 0.0 and e_pc <= 0.0:
             continue
 
         pv_cap = pv_available_kwh[t]
+        g_cap = math.inf if grid_import_cap_kwh is None else grid_import_cap_kwh[t]
         p_pv = pv_prices[t]
         p_grid = grid_prices[t]
-        # Allocate PV vs Grid by merit order (matches dispatch economics)
-        if p_pv <= p_grid:
-            pv_used = min(total_e, pv_cap)
-            grid_used = total_e - pv_used
+
+        # Layer 1: Production electricity (electrolyser + compression) matching dispatch LP
+        if e_prod > 0.0:
+            if p_pv <= p_grid:
+                pv_prod = min(e_prod, pv_cap)
+                grid_prod = e_prod - pv_prod
+                prod_cost = pv_prod * p_pv + grid_prod * p_grid
+            else:
+                grid_prod_capped = min(e_prod, g_cap)
+                pv_prod = min(e_prod - grid_prod_capped, pv_cap)
+                grid_prod_overflow = max(0.0, e_prod - grid_prod_capped - pv_prod)
+                grid_prod = grid_prod_capped + grid_prod_overflow
+                prod_cost = (
+                    pv_prod * p_pv
+                    + grid_prod_capped * p_grid
+                    + grid_prod_overflow * max(p_grid, p_pv, 0.0)
+                )
+            el_cost_parts.append(prod_cost * (e_el / e_prod))
+            comp_cost_parts.append(prod_cost * (e_comp / e_prod))
         else:
-            grid_used = total_e
-            pv_used = 0.0
+            pv_prod = 0.0
+            grid_prod = 0.0
 
-        step_elec_cost = pv_used * p_pv + grid_used * p_grid
-        blended_price = step_elec_cost / total_e
-        el_cost_parts.append(e_el * blended_price)
-        comp_cost_parts.append(e_comp * blended_price)
-        precool_cost_parts.append(e_pc * blended_price)
+        # Layer 2: Pre-cooling electricity on remaining PV / grid headroom
+        rem_pv = max(0.0, pv_cap - pv_prod)
+        rem_grid = max(0.0, g_cap - grid_prod)
+        if e_pc > 0.0:
+            if p_pv <= p_grid:
+                pv_pc = min(e_pc, rem_pv)
+                grid_pc = e_pc - pv_pc
+                precool_cost_parts.append(pv_pc * p_pv + grid_pc * p_grid)
+            else:
+                grid_pc_capped = min(e_pc, rem_grid)
+                pv_pc = min(e_pc - grid_pc_capped, rem_pv)
+                grid_pc_overflow = max(0.0, e_pc - grid_pc_capped - pv_pc)
+                grid_pc = grid_pc_capped + grid_pc_overflow
+                overflow_price = max(p_grid, p_pv, 0.0)
+                precool_cost_parts.append(
+                    pv_pc * p_pv
+                    + grid_pc_capped * p_grid
+                    + grid_pc_overflow * overflow_price
+                )
+        else:
+            pv_pc = 0.0
+            grid_pc = 0.0
 
+        pv_used = pv_prod + pv_pc
+        grid_used = grid_prod + grid_pc
+        prod_pv_kwh_parts.append(pv_prod)
+        prod_grid_kwh_parts.append(grid_prod)
         pv_total_kwh_parts.append(pv_used)
         grid_total_kwh_parts.append(grid_used)
         co2_kg_parts.append(grid_used * grid_ef_series[t] + pv_used * pv_ef)
@@ -2231,8 +2340,9 @@ def _evaluate_lcoh_and_emissions(
         h2_produced_kg * (water_liters_per_kg / 1_000.0) * water_cost_eur_per_m3
     )
     var_om_cost = h2_produced_kg * variable_om_eur_per_kg + overload_deg_cost_eur
+    shortage_cost = unserved_h2_kg * shortage_penalty_eur_per_kg
 
-    total_annualized_cost = math.fsum(
+    total_station_cost = math.fsum(
         [
             el_elec_cost,
             comp_elec_cost,
@@ -2243,9 +2353,12 @@ def _evaluate_lcoh_and_emissions(
             var_om_cost,
         ]
     )
+    total_system_cost = total_station_cost + shortage_cost
     total_co2_kg = math.fsum(co2_kg_parts)
     total_grid_kwh = math.fsum(grid_total_kwh_parts)
     total_pv_kwh = math.fsum(pv_total_kwh_parts)
+    prod_grid_kwh = math.fsum(prod_grid_kwh_parts)
+    prod_pv_kwh = math.fsum(prod_pv_kwh_parts)
 
     if dispensed_h2_kg > 0.0:
         lcoh_el = el_elec_cost / dispensed_h2_kg
@@ -2275,7 +2388,9 @@ def _evaluate_lcoh_and_emissions(
         ghg_savings_pct = 0.0
 
     return {
-        "total_cost_eur": total_annualized_cost,
+        "total_cost_eur": total_system_cost,
+        "total_station_cost_eur": total_station_cost,
+        "shortage_cost_eur": shortage_cost,
         "electrolyser_electricity_cost_eur": el_elec_cost,
         "compression_electricity_cost_eur": comp_elec_cost,
         "precooling_electricity_cost_eur": precool_elec_cost,
@@ -2291,6 +2406,8 @@ def _evaluate_lcoh_and_emissions(
         "lcoh_fixed_om_eur_per_kg": lcoh_fom,
         "lcoh_variable_om_eur_per_kg": lcoh_vom,
         "lcoh_total_eur_per_kg": lcoh_total,
+        "production_grid_import_kwh": prod_grid_kwh,
+        "production_pv_self_consumed_kwh": prod_pv_kwh,
         "total_grid_import_kwh": total_grid_kwh,
         "total_pv_self_consumed_kwh": total_pv_kwh,
         "total_co2e_kg": total_co2_kg,
@@ -2553,8 +2670,8 @@ def calculate_hydrogen_refueling_station(params: Mapping[str, Any]) -> dict[str,
     init_usable_kg = math.fsum(init_usable_parts)
     avg_comp_sec = math.fsum(weighted_sec_parts) / total_usable_cap_kg
 
-    # Terminal storage bounds (default: keep terminal inventory >= initial usable mass
-    # when feasible, or caller-specified storage_terminal_min_kg / max_kg)
+    # Terminal storage bounds (default: unconstrained [0.0, total_usable_cap_kg],
+    # or caller-specified storage_terminal_min_kg / storage_terminal_max_kg)
     term_min_raw = cfg.get("storage_terminal_min_kg")
     term_max_raw = cfg.get("storage_terminal_max_kg")
     s_term_min = (
@@ -2663,6 +2780,8 @@ def calculate_hydrogen_refueling_station(params: Mapping[str, Any]) -> dict[str,
         s_min=0.0,
         s_max=total_usable_cap_kg,
         s_init=init_usable_kg,
+        s_term_min=s_term_min,
+        s_term_max=s_term_max,
         grid_prices=grid_prices,
         var_cost=water_var_cost_per_kg,
         ov_deg_cost=ov_deg_cost,
@@ -2679,24 +2798,40 @@ def calculate_hydrogen_refueling_station(params: Mapping[str, Any]) -> dict[str,
     horizon_fixed_om_eur = total_capex_eur * fixed_om_frac * horizon_fraction
 
     pv_avail_kwh = [pv_kw[t] * dt_series[t] for t in range(n_steps)]
+    grid_cap_kwh_series: list[float] | None = (
+        None
+        if grid_cap_kw is None
+        else [grid_cap_kw * dt_series[t] for t in range(n_steps)]
+    )
     opt_el_kwh = [
         dispatch_res["h2_produced_nominal_kg"][t] * el_sec_nom
-        + dispatch_res["h2_produced_overload_kg"][t] * el_sec_ov
+        + dispatch_res["h2_produced_overload_kg"][t]
+        * (el_sec_ov if min(grid_prices[t], pv_prices[t]) >= 0.0 else el_sec_nom)
         for t in range(n_steps)
+    ]
+    opt_comp_kwh = [
+        dispatch_res["h2_produced_kg"][t] * avg_comp_sec for t in range(n_steps)
     ]
     base_el_kwh = [
         naive_sched["h2_produced_nominal_kg"][t] * el_sec_nom
-        + naive_sched["h2_produced_overload_kg"][t] * el_sec_ov
+        + naive_sched["h2_produced_overload_kg"][t]
+        * (el_sec_ov if grid_prices[t] >= 0.0 else el_sec_nom)
         for t in range(n_steps)
+    ]
+    base_comp_kwh = [
+        naive_sched["h2_produced_kg"][t] * avg_comp_sec for t in range(n_steps)
     ]
 
     opt_econ = _evaluate_lcoh_and_emissions(
         dispensed_h2_kg=cascade_opt["summary"]["total_dispensed_kg"],
+        unserved_h2_kg=dispatch_res["summary"]["total_unserved_h2_kg"],
+        shortage_penalty_eur_per_kg=shortage_penalty,
         h2_produced_kg=dispatch_res["summary"]["total_h2_produced_kg"],
         electrolyser_elec_kwh=opt_el_kwh,
-        compression_kwh=cascade_opt["compression_kwh"],
+        compression_kwh=opt_comp_kwh,
         precooling_kwh=cascade_opt["precooling_kwh"],
         pv_available_kwh=pv_avail_kwh,
+        grid_import_cap_kwh=grid_cap_kwh_series,
         pv_prices=pv_prices,
         grid_prices=grid_prices,
         grid_ef_series=grid_ef_series,
@@ -2710,11 +2845,14 @@ def calculate_hydrogen_refueling_station(params: Mapping[str, Any]) -> dict[str,
     )
     base_econ = _evaluate_lcoh_and_emissions(
         dispensed_h2_kg=cascade_base["summary"]["total_dispensed_kg"],
+        unserved_h2_kg=math.fsum(naive_sched["unserved_h2_kg"]),
+        shortage_penalty_eur_per_kg=shortage_penalty,
         h2_produced_kg=math.fsum(naive_sched["h2_produced_kg"]),
         electrolyser_elec_kwh=base_el_kwh,
-        compression_kwh=cascade_base["compression_kwh"],
+        compression_kwh=base_comp_kwh,
         precooling_kwh=cascade_base["precooling_kwh"],
         pv_available_kwh=[0.0] * n_steps,
+        grid_import_cap_kwh=grid_cap_kwh_series,
         pv_prices=pv_prices,
         grid_prices=grid_prices,
         grid_ef_series=grid_ef_series,
@@ -2805,6 +2943,8 @@ def calculate_hydrogen_refueling_station(params: Mapping[str, Any]) -> dict[str,
         "baseline_grid_only": {
             "economics": base_econ,
             "cascade_summary": cascade_base["summary"],
+            "final_storage_kg": naive_sched["final_storage_kg"],
+            "dispatch_unserved_h2_kg": math.fsum(naive_sched["unserved_h2_kg"]),
         },
         "baseline_delta": {
             "cost_savings_eur": cost_savings_eur,

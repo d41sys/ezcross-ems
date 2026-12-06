@@ -845,6 +845,266 @@ def test_afir_and_rfnbo_non_compliance_and_zero_discount_rate() -> None:
     assert res_zero["compliance"]["rfnbo_compliant"] is False
 
 
+def test_r1_defect1_baseline_terminal_bounds_tight_grid_caps_and_min_load() -> None:
+    """Regression tests for R1 Defect 1: terminal bounds (1A), tight grid caps (1B), m_min."""
+    # Repro 1A: terminal storage floor 820 kg, no PV, flat price (both with/without overload spread)
+    for sec_ov in (56.0, 52.0):
+        res_1a = calculate_hydrogen_refueling_station(
+            {
+                "h35_demand_kg": [10.0] * 12,
+                "h70_demand_kg": [15.0] * 12,
+                "electricity_price_eur_per_kwh": [0.12] * 12,
+                "pv_generation_kw": [0.0] * 12,
+                "electrolyser_sec_nominal_kwh_per_kg": 52.0,
+                "electrolyser_sec_overload_kwh_per_kg": sec_ov,
+                "storage_terminal_min_kg": 820.0,
+            }
+        )
+        assert res_1a["baseline_grid_only"]["final_storage_kg"] >= 820.0 - 1e-6
+        assert (
+            res_1a["economics"]["total_cost_eur"]
+            <= res_1a["baseline_grid_only"]["economics"]["total_cost_eur"] + 1e-6
+        )
+        assert res_1a["baseline_delta"]["cost_savings_eur"] >= -1e-6
+
+    # Terminal storage ceiling under negative electricity prices prevents disallowed harvesting
+    res_ceil = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [5.0] * 6,
+            "h70_demand_kg": [5.0] * 6,
+            "electricity_price_eur_per_kwh": [-0.08] * 6,
+            "pv_generation_kw": [0.0] * 6,
+            "storage_terminal_max_kg": 600.0,
+        }
+    )
+    assert res_ceil["baseline_grid_only"]["final_storage_kg"] <= 600.0 + 1e-6
+    assert res_ceil["baseline_delta"]["cost_savings_eur"] >= -1e-6
+
+    # Repro 1B: tight grid cap (2,500 kW) + demand burst from low 10% initial fill
+    low_banks = [
+        {
+            "name": "lp",
+            "min_pressure_bar": 50.0,
+            "max_pressure_bar": 300.0,
+            "volume_m3": 20.0,
+            "initial_fill_fraction": 0.1,
+        },
+        {
+            "name": "mp",
+            "min_pressure_bar": 100.0,
+            "max_pressure_bar": 500.0,
+            "volume_m3": 14.0,
+            "initial_fill_fraction": 0.1,
+        },
+        {
+            "name": "hp",
+            "min_pressure_bar": 200.0,
+            "max_pressure_bar": 900.0,
+            "volume_m3": 10.0,
+            "initial_fill_fraction": 0.1,
+        },
+    ]
+    res_1b = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [0.0] * 4 + [40.0] * 4,
+            "h70_demand_kg": [0.0] * 4 + [60.0] * 4,
+            "electricity_price_eur_per_kwh": [0.10] * 8,
+            "grid_import_cap_kw": 2_500.0,
+            "cascade_banks": low_banks,
+        }
+    )
+    assert res_1b["baseline_grid_only"]["economics"]["shortage_cost_eur"] > 0.0
+    assert (
+        res_1b["economics"]["shortage_cost_eur"]
+        < res_1b["baseline_grid_only"]["economics"]["shortage_cost_eur"]
+    )
+    assert (
+        res_1b["economics"]["total_cost_eur"]
+        < res_1b["baseline_grid_only"]["economics"]["total_cost_eur"]
+    )
+    assert res_1b["baseline_delta"]["cost_savings_eur"] > 0.0
+
+    # Minimum load consistency: baseline must never undercut optimizer via sub-m_min output
+    res_mmin = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [0.0, 0.0],
+            "h70_demand_kg": [0.0, 0.0],
+            "electricity_price_eur_per_kwh": [0.10, 0.10],
+            "pv_generation_kw": [3_000.0, 3_000.0],
+            "pv_opportunity_price_eur_per_kwh": 0.20,
+            "electrolyser_max_power_kw": 3_000.0,
+            "electrolyser_min_load_fraction": 0.4,
+            "grid_import_cap_kw": 500.0,
+        }
+    )
+    assert res_mmin["baseline_delta"]["cost_savings_eur"] >= -1e-6
+
+
+def test_r1_defect2_grid_cap_enforced_under_negative_price_and_pv_parity() -> None:
+    """Regression test for R1 Defect 2: grid_import_cap_kw enforced when p_grid < p_pv."""
+    res = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [10.0, 10.0],
+            "h70_demand_kg": [20.0, 20.0],
+            "electricity_price_eur_per_kwh": [-0.10, 0.30],
+            "pv_generation_kw": [3_000.0, 0.0],
+            "pv_opportunity_price_eur_per_kwh": 0.01,
+            "grid_import_cap_kw": 500.0,
+            "storage_terminal_min_kg": 621.69,
+            "grid_emission_factor_kg_co2e_per_kwh": 0.40,
+        }
+    )
+    disp = res["dispatch"]
+    econ = res["economics"]
+
+    # Production grid import respects the 500 kW cap and matches dispatch exactly
+    assert disp["grid_import_kwh"][0] <= 500.0 + 1e-9
+    assert math.isclose(
+        econ["production_grid_import_kwh"],
+        disp["summary"]["total_grid_import_kwh"],
+        abs_tol=1e-9,
+    )
+    assert math.isclose(
+        econ["production_pv_self_consumed_kwh"],
+        disp["summary"]["total_pv_used_kwh"],
+        abs_tol=1e-9,
+    )
+    assert econ["total_pv_self_consumed_kwh"] >= 2_547.0
+    assert (
+        abs(
+            disp["electricity_cost_eur"]
+            - (
+                econ["electrolyser_electricity_cost_eur"]
+                + econ["compression_electricity_cost_eur"]
+            )
+        )
+        < 1e-9
+    )
+    # CO2e reflects actual grid kWh only (PV emission factor is 0.0)
+    assert math.isclose(
+        econ["total_co2e_kg"], econ["total_grid_import_kwh"] * 0.40, rel_tol=1e-12
+    )
+
+
+def test_r1_defect3_negative_price_overload_billing_parity() -> None:
+    """Regression test for R1 Defect 3: dispatch vs economics overload billing parity."""
+    res = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [15.0, 15.0, 15.0, 15.0],
+            "h70_demand_kg": [25.0, 25.0, 25.0, 25.0],
+            "electricity_price_eur_per_kwh": [-0.10, -0.10, 0.20, 0.20],
+            "electrolyser_sec_nominal_kwh_per_kg": 50.0,
+            "electrolyser_sec_overload_kwh_per_kg": 60.0,
+            "overload_threshold_fraction": 0.5,
+        }
+    )
+    disp = res["dispatch"]
+    econ = res["economics"]
+    assert disp["summary"]["total_h2_overload_kg"] > 0.0
+    assert (
+        abs(
+            disp["electricity_cost_eur"]
+            - (
+                econ["electrolyser_electricity_cost_eur"]
+                + econ["compression_electricity_cost_eur"]
+            )
+        )
+        < 1e-9
+    )
+
+
+def test_randomized_dispatch_economics_parity_and_baseline_dominance() -> None:
+    """Randomized invariant suite: dispatch==economics parity and opt_cost <= base_cost."""
+    rng = random.Random(289_2026)
+    checked = 0
+    for trial in range(120):
+        n_steps = rng.randint(2, 16)
+        flat = (trial % 5) == 0
+        flat_p = rng.choice([-0.05, 0.0, 0.08, 0.18])
+        prices = (
+            [flat_p] * n_steps
+            if flat
+            else [rng.uniform(-0.10, 0.35) for _ in range(n_steps)]
+        )
+        pv = (
+            [0.0] * n_steps
+            if (trial % 4) == 0
+            else [
+                rng.uniform(0.0, 3_000.0) if rng.random() > 0.3 else 0.0
+                for _ in range(n_steps)
+            ]
+        )
+        s_term_min = rng.choice([None, 200.0, 600.0, 820.0])
+        s_term_max = rng.choice([None, 900.0])
+        if (
+            s_term_min is not None
+            and s_term_max is not None
+            and s_term_min > s_term_max
+        ):
+            s_term_max = None
+
+        payload: dict[str, Any] = {
+            "h35_demand_kg": [rng.uniform(0.0, 25.0) for _ in range(n_steps)],
+            "h70_demand_kg": [rng.uniform(0.0, 35.0) for _ in range(n_steps)],
+            "electricity_price_eur_per_kwh": prices,
+            "pv_generation_kw": pv,
+            "pv_opportunity_price_eur_per_kwh": rng.choice([0.0, 0.01, 0.05]),
+            "electrolyser_max_power_kw": rng.uniform(2_000.0, 4_000.0),
+            "electrolyser_min_load_fraction": rng.choice([0.0, 0.05]),
+            "electrolyser_sec_nominal_kwh_per_kg": 50.0,
+            "electrolyser_sec_overload_kwh_per_kg": rng.choice([50.0, 56.0, 62.0]),
+            "overload_threshold_fraction": rng.choice([0.5, 0.75]),
+            "grid_import_cap_kw": rng.choice([None, 1_500.0, 2_500.0, 4_000.0]),
+            "storage_terminal_min_kg": s_term_min,
+            "storage_terminal_max_kg": s_term_max,
+        }
+        try:
+            res = calculate_hydrogen_refueling_station(payload)
+        except ValueError:
+            continue
+        checked += 1
+
+        disp = res["dispatch"]
+        econ = res["economics"]
+        base_econ = res["baseline_grid_only"]["economics"]
+
+        # Exact electricity cost, grid import, PV, and total dispatch parity
+        econ_prod_elec = (
+            econ["electrolyser_electricity_cost_eur"]
+            + econ["compression_electricity_cost_eur"]
+        )
+        assert abs(disp["electricity_cost_eur"] - econ_prod_elec) < 1e-9
+        assert (
+            abs(
+                disp["summary"]["total_grid_import_kwh"]
+                - econ["production_grid_import_kwh"]
+            )
+            < 1e-9
+        )
+        assert (
+            abs(
+                disp["summary"]["total_pv_used_kwh"]
+                - econ["production_pv_self_consumed_kwh"]
+            )
+            < 1e-9
+        )
+        econ_dispatch_total = math.fsum(
+            [
+                econ_prod_elec,
+                econ["water_cost_eur"],
+                econ["variable_om_cost_eur"],
+                econ["shortage_cost_eur"],
+            ]
+        )
+        assert abs(disp["total_cost_eur"] - econ_dispatch_total) < 1e-9
+
+        # Optimized station never costs more than feasible grid-only baseline
+        assert econ["total_cost_eur"] <= base_econ["total_cost_eur"] + 1e-6
+        assert res["baseline_delta"]["cost_savings_eur"] >= -1e-6
+
+    assert checked >= 100
+
+
 # ---------------------------------------------------------------------------
 # 5. Long-Horizon 8,760h & 35,040-Step (15-min MTU) Zero-Drift Stress Tests
 # ---------------------------------------------------------------------------
