@@ -24,7 +24,10 @@ import type {
 	AgentOptions,
 	AgentState,
 	AgentTool,
+	ApprovalHandler,
+	CoreApprovalPolicy,
 	QueueMode,
+	ToolApprovalAuditRecord,
 } from "./types.ts";
 
 export class AgentBusyError extends Error {
@@ -111,6 +114,9 @@ export class Agent {
 	#followUpQueue: PendingMessageQueue;
 	#activeRun?: ActiveRun;
 	#beforeModelCall?: AgentOptions["beforeModelCall"];
+	#approvalPolicy?: CoreApprovalPolicy;
+	#requestApproval?: ApprovalHandler;
+	#onApprovalDecision?: (record: ToolApprovalAuditRecord) => void;
 
 	convertToLlm: (messages: AgentMessage[]) => Message[] | Promise<Message[]>;
 	transformContext?: (messages: AgentMessage[], signal?: AbortSignal) => Promise<AgentMessage[]>;
@@ -149,6 +155,9 @@ export class Agent {
 		this.syncContextBeforeModelCall = options.syncContextBeforeModelCall;
 		this.getModel = options.getModel;
 		this.#beforeModelCall = options.beforeModelCall;
+		this.#approvalPolicy = options.approvalPolicy;
+		this.#requestApproval = options.requestApproval;
+		this.#onApprovalDecision = options.onApprovalDecision;
 		this.sessionId = options.sessionId;
 		this.#steeringQueue = new PendingMessageQueue(options.steeringMode ?? "one-at-a-time");
 		this.#followUpQueue = new PendingMessageQueue(options.followUpMode ?? "one-at-a-time");
@@ -160,6 +169,30 @@ export class Agent {
 
 	setBeforeModelCall(fn: AgentOptions["beforeModelCall"]): void {
 		this.#beforeModelCall = fn;
+	}
+
+	get approvalPolicy(): CoreApprovalPolicy | undefined {
+		return this.#approvalPolicy;
+	}
+
+	setApprovalPolicy(policy: CoreApprovalPolicy | undefined): void {
+		this.#approvalPolicy = policy;
+	}
+
+	get requestApproval(): ApprovalHandler | undefined {
+		return this.#requestApproval;
+	}
+
+	setApprovalHandler(handler: ApprovalHandler | undefined): void {
+		this.#requestApproval = handler;
+	}
+
+	get onApprovalDecision(): ((record: ToolApprovalAuditRecord) => void) | undefined {
+		return this.#onApprovalDecision;
+	}
+
+	setOnApprovalDecision(fn: ((record: ToolApprovalAuditRecord) => void) | undefined): void {
+		this.#onApprovalDecision = fn;
 	}
 
 	setSteeringMode(mode: QueueMode): void {
@@ -388,6 +421,9 @@ export class Agent {
 			beforeToolCall: this.beforeToolCall,
 			afterToolCall: this.afterToolCall,
 			beforeModelCall: this.#beforeModelCall,
+			approvalPolicy: this.#approvalPolicy,
+			requestApproval: this.#requestApproval,
+			onApprovalDecision: this.#onApprovalDecision,
 			onTurnEnd: this.onTurnEnd,
 			transformToolCallArguments: this.transformToolCallArguments,
 			syncContextBeforeModelCall: async (context, signal) => {

@@ -1,4 +1,5 @@
 export * from "./types.ts";
+export * from "./approval-policy.ts";
 export {
 	agentLoop,
 	agentLoopContinue,

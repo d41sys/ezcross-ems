@@ -24,6 +24,12 @@ import {
 	type ToolResultMessage,
 	validateToolArguments,
 } from "@ezcross/ezc-ai";
+import {
+	MISSING_APPROVAL_HANDLER_REASON,
+	resolveToolApproval,
+	type ToolApprovalAuditRecord,
+	type ToolApprovalRequest,
+} from "./approval-policy.ts";
 import type {
 	AgentContext,
 	AgentEvent,
@@ -42,11 +48,64 @@ export const STREAM_INTERRUPTED_AFTER_CONTENT_STOP_DETAIL = "stream_interrupted_
 
 export type AgentEventSink = (event: AgentEvent) => Promise<void> | void;
 
+function isHardAbort(signal: AbortSignal | undefined): boolean {
+	return Boolean(signal?.aborted && signal.reason !== TERMINAL_TOOL_RESULT_ABORT_REASON);
+}
+
+async function awaitWithAbort<T>(
+	work: () => Promise<T> | T,
+	signal: AbortSignal | undefined,
+	options?: { deferAbortToMicrotask?: boolean },
+): Promise<{ aborted: true } | { aborted: false; value: T }> {
+	if (isHardAbort(signal)) {
+		return { aborted: true };
+	}
+	const workPromise = Promise.resolve(work());
+	if (!signal) {
+		return { aborted: false, value: await workPromise };
+	}
+	const wrappedPromise = workPromise.then((value) => ({ aborted: false as const, value }));
+	const { promise: abortPromise, resolve: resolveAbort } = Promise.withResolvers<{ aborted: true }>();
+	const onAbort = () => {
+		if (!isHardAbort(signal)) return;
+		if (options?.deferAbortToMicrotask) {
+			queueMicrotask(() => resolveAbort({ aborted: true }));
+		} else {
+			resolveAbort({ aborted: true });
+		}
+	};
+	signal.addEventListener("abort", onAbort, { once: true });
+	if (isHardAbort(signal)) {
+		signal.removeEventListener("abort", onAbort);
+		workPromise.catch(() => {});
+		wrappedPromise.catch(() => {});
+		return { aborted: true };
+	}
+	try {
+		return await Promise.race([wrappedPromise, abortPromise]);
+	} finally {
+		signal.removeEventListener("abort", onAbort);
+		workPromise.catch(() => {});
+	}
+}
+
+function recordApprovalDecision(
+	config: AgentLoopConfig,
+	record: ToolApprovalAuditRecord,
+): void {
+	if (!config.onApprovalDecision) return;
+	try {
+		config.onApprovalDecision(record);
+	} catch {
+		// Audit observer failures must never bypass approval enforcement.
+	}
+}
+
 async function drainQueue(
 	fn: ((signal?: AbortSignal) => Promise<AgentMessage[]>) | undefined,
 	signal?: AbortSignal,
 ): Promise<AgentMessage[]> {
-	if (!fn) return [];
+	if (!fn || isHardAbort(signal)) return [];
 	return (await fn(signal)) ?? [];
 }
 
@@ -328,9 +387,9 @@ async function runLoop(
 						newMessages.push(result);
 					}
 					await emitTurnEnd(currentContext, message, batch.messages, config, signal, emit, {
-						willContinue: !batch.terminate,
+						willContinue: !batch.terminate && !signal?.aborted,
 					});
-					if (batch.terminate) {
+					if (batch.terminate || signal?.aborted) {
 						await emit({ type: "agent_end", messages: newMessages });
 						return;
 					}
@@ -388,9 +447,17 @@ async function runLoop(
 			}
 
 			pendingMessages = await drainQueue(config.getSteeringMessages, signal);
+			if (isHardAbort(signal)) {
+				await emit({ type: "agent_end", messages: newMessages });
+				return;
+			}
 		}
 
 		const followUps = await drainQueue(config.getFollowUpMessages, signal);
+		if (isHardAbort(signal)) {
+			await emit({ type: "agent_end", messages: newMessages });
+			return;
+		}
 		if (followUps.length > 0) {
 			pendingMessages = followUps;
 			continue;
@@ -474,12 +541,30 @@ async function prepareProviderCall(
 		tools: context.tools,
 	};
 	if (config.transformProviderContext) {
-		providerContext = await config.transformProviderContext(providerContext, model);
+		try {
+			providerContext = await config.transformProviderContext(providerContext, model);
+		} catch (err) {
+			return {
+				kind: "error",
+				message: createErrorAssistant(
+					model,
+					signal?.aborted ? "aborted" : "error",
+					err instanceof Error ? err.message : String(err),
+				),
+			};
+		}
+	}
+
+	if (isHardAbort(signal)) {
+		return { kind: "stop", message: createErrorAssistant(model, "aborted", abortReasonText(signal)) };
 	}
 
 	if (config.beforeModelCall) {
 		try {
 			const gate = await config.beforeModelCall(providerContext, signal);
+			if (isHardAbort(signal)) {
+				return { kind: "stop", message: createErrorAssistant(model, "aborted", abortReasonText(signal)) };
+			}
 			if (gate && gate.stop) {
 				return {
 					kind: "stop",
@@ -489,7 +574,11 @@ async function prepareProviderCall(
 		} catch (err) {
 			return {
 				kind: "error",
-				message: createErrorAssistant(model, "error", err instanceof Error ? err.message : String(err)),
+				message: createErrorAssistant(
+					model,
+					signal?.aborted ? "aborted" : "error",
+					err instanceof Error ? err.message : String(err),
+				),
 			};
 		}
 	}
@@ -512,6 +601,7 @@ async function nextStreamEvent<T>(
 		return await Promise.race([nextPromise, abortPromise]);
 	} finally {
 		signal.removeEventListener("abort", onAbort);
+		nextPromise.catch(() => {});
 	}
 }
 
@@ -540,16 +630,51 @@ async function streamAssistantResponse(
 		return msg;
 	}
 
-	const resolvedApiKey = config.getApiKey ? await config.getApiKey(model) : undefined;
+	let resolvedApiKey: string | undefined;
+	if (config.getApiKey) {
+		try {
+			const keyOutcome = await awaitWithAbort(() => config.getApiKey!(model), signal);
+			if (keyOutcome.aborted || isHardAbort(signal)) {
+				const msg = createErrorAssistant(model, "aborted", abortReasonText(signal));
+				await emit({ type: "message_start", message: msg });
+				await emit({ type: "message_end", message: msg });
+				context.messages.push(msg);
+				return msg;
+			}
+			resolvedApiKey = keyOutcome.value;
+		} catch (err) {
+			const msg = createErrorAssistant(
+				model,
+				signal?.aborted ? "aborted" : "error",
+				signal?.aborted ? abortReasonText(signal) : err instanceof Error ? err.message : String(err),
+			);
+			await emit({ type: "message_start", message: msg });
+			await emit({ type: "message_end", message: msg });
+			context.messages.push(msg);
+			return msg;
+		}
+	}
 
 	let response;
 	try {
-		response = await streamFunction(model, providerContext, {
-			...config,
-			apiKey: typeof resolvedApiKey === "string" ? resolvedApiKey : undefined,
+		const streamOutcome = await awaitWithAbort(
+			() =>
+				streamFunction(model, providerContext, {
+					...config,
+					apiKey: typeof resolvedApiKey === "string" ? resolvedApiKey : undefined,
+					signal,
+					sessionId: config.sessionId,
+				}),
 			signal,
-			sessionId: config.sessionId,
-		});
+		);
+		if (streamOutcome.aborted || isHardAbort(signal)) {
+			const msg = createErrorAssistant(model, "aborted", abortReasonText(signal));
+			await emit({ type: "message_start", message: msg });
+			await emit({ type: "message_end", message: msg });
+			context.messages.push(msg);
+			return msg;
+		}
+		response = streamOutcome.value;
 	} catch (err) {
 		if (signal?.aborted) {
 			const msg = createErrorAssistant(model, "aborted", abortReasonText(signal));
@@ -670,7 +795,16 @@ async function streamAssistantResponse(
 	if (!sawTerminal) {
 		let finalMessage: AssistantMessage;
 		try {
-			finalMessage = await response.result();
+			const resultOutcome = await awaitWithAbort(() => response.result(), signal);
+			if (resultOutcome.aborted) {
+				finalMessage = createErrorAssistant(model, "aborted", abortReasonText(signal));
+				if (partialMessage) {
+					finalMessage.content = finalizePartialContent(partialMessage);
+					finalMessage.usage = partialMessage.usage;
+				}
+			} else {
+				finalMessage = resultOutcome.value;
+			}
 		} catch {
 			finalMessage =
 				partialMessage ??
@@ -812,10 +946,43 @@ async function executeToolCalls(
 	const total = toolCalls.length;
 
 	for (let index = 0; index < toolCalls.length; index++) {
-		if (signal?.aborted && signal.reason !== TERMINAL_TOOL_RESULT_ABORT_REASON) {
-			break;
-		}
 		const toolCall = toolCalls[index]!;
+		if (isHardAbort(signal)) {
+			// Tool calls remaining after an abort must NEVER execute, but emit paired
+			// aborted tool results so the transcript remains balanced for future turns.
+			terminate = true;
+			const reason = abortReasonText(signal);
+			const result: AgentToolResult = {
+				content: [{ type: "text", text: `Tool call "${toolCall.name}" was not executed: ${reason}` }],
+				details: { aborted: true, notExecuted: true },
+			};
+			await emit({
+				type: "tool_execution_start",
+				toolCallId: toolCall.id,
+				toolName: toolCall.name,
+				args: toolCall.arguments,
+			});
+			await emit({
+				type: "tool_execution_end",
+				toolCallId: toolCall.id,
+				toolName: toolCall.name,
+				result,
+				isError: true,
+			});
+			const toolResultMessage: ToolResultMessage = {
+				role: "toolResult",
+				toolCallId: toolCall.id,
+				toolName: toolCall.name,
+				content: result.content,
+				details: result.details,
+				isError: true,
+				timestamp: Date.now(),
+			};
+			await emit({ type: "message_start", message: toolResultMessage });
+			await emit({ type: "message_end", message: toolResultMessage });
+			messages.push(toolResultMessage);
+			continue;
+		}
 		const batchCtx: ToolCallContext = {
 			toolCallId: toolCall.id,
 			toolName: toolCall.name,
@@ -826,11 +993,9 @@ async function executeToolCalls(
 		const prepared = await prepareToolCall(currentContext, assistantMessage, toolCall, config, signal);
 
 		const startArgs =
-			prepared.kind === "prepared"
+			prepared.kind === "prepared" || prepared.kind === "blocked" || prepared.kind === "aborted"
 				? prepared.args
-				: prepared.kind === "blocked"
-					? prepared.args
-					: toolCall.arguments;
+				: toolCall.arguments;
 
 		await emit({
 			type: "tool_execution_start",
@@ -845,9 +1010,16 @@ async function executeToolCalls(
 			finalized = { result: prepared.result, isError: prepared.isError };
 		} else if (prepared.kind === "blocked") {
 			finalized = { result: prepared.result, isError: true };
+		} else if (prepared.kind === "aborted") {
+			finalized = { result: prepared.result, isError: true };
+			terminate = true;
 		} else {
-			finalized = await executePrepared(prepared, signal, emit, batchCtx);
-			if (config.afterToolCall) {
+			const executed = await executePrepared(prepared, signal, emit, batchCtx);
+			finalized = { result: executed.result, isError: executed.isError };
+			if (executed.aborted || isHardAbort(signal)) {
+				terminate = true;
+			}
+			if (config.afterToolCall && !executed.aborted) {
 				try {
 					const after = await config.afterToolCall(
 						{
@@ -912,7 +1084,8 @@ async function executeToolCalls(
 type Prepared =
 	| { kind: "prepared"; toolCall: AgentToolCall; tool: AgentTool; args: Record<string, unknown> }
 	| { kind: "immediate"; result: AgentToolResult; isError: boolean }
-	| { kind: "blocked"; result: AgentToolResult; args: Record<string, unknown> };
+	| { kind: "blocked"; result: AgentToolResult; args: Record<string, unknown> }
+	| { kind: "aborted"; result: AgentToolResult; args: Record<string, unknown> };
 
 async function prepareToolCall(
 	currentContext: AgentContext,
@@ -921,6 +1094,14 @@ async function prepareToolCall(
 	config: AgentLoopConfig,
 	signal: AbortSignal | undefined,
 ): Promise<Prepared> {
+	if (isHardAbort(signal)) {
+		return {
+			kind: "aborted",
+			result: createErrorToolResult(`Tool call "${toolCall.name}" was not executed: ${abortReasonText(signal)}`),
+			args: toolCall.arguments,
+		};
+	}
+
 	const tools = currentContext.tools ?? [];
 	const tool = tools.find((t) => t.name === toolCall.name);
 	if (!tool) {
@@ -942,24 +1123,30 @@ async function prepareToolCall(
 		let validatedArgs = validateToolArguments(tool, argsSource) as Record<string, unknown>;
 
 		if (config.beforeToolCall) {
-			const beforeResult = await config.beforeToolCall(
-				{
-					assistantMessage,
-					toolCall,
-					args: validatedArgs,
-					tool,
-					context: currentContext,
-				},
+			const beforeOutcome = await awaitWithAbort(
+				() =>
+					config.beforeToolCall!(
+						{
+							assistantMessage,
+							toolCall,
+							args: validatedArgs,
+							tool,
+							context: currentContext,
+						},
+						signal,
+					),
 				signal,
 			);
 
-			if (signal?.aborted && signal.reason !== TERMINAL_TOOL_RESULT_ABORT_REASON) {
+			if (beforeOutcome.aborted || isHardAbort(signal)) {
 				return {
-					kind: "immediate",
-					result: createErrorToolResult("Operation aborted"),
-					isError: true,
+					kind: "aborted",
+					result: createErrorToolResult(`Operation aborted: ${abortReasonText(signal)}`),
+					args: validatedArgs,
 				};
 			}
+
+			const beforeResult = beforeOutcome.value;
 
 			if (beforeResult?.block) {
 				return {
@@ -988,6 +1175,205 @@ async function prepareToolCall(
 			}
 		}
 
+		// Core-owned approval policy gate: evaluated on canonical tool name + final validated args only.
+		// Never reads untrusted flags on the AgentTool definition.
+		if (config.approvalPolicy) {
+			const policyArgs = Object.freeze({ ...validatedArgs });
+			const resolution = resolveToolApproval(config.approvalPolicy, toolCall.name, policyArgs);
+			switch (resolution.mode) {
+				case "allow":
+					recordApprovalDecision(config, {
+						toolCallId: toolCall.id,
+						toolName: toolCall.name,
+						args: policyArgs,
+						policyMode: "allow",
+						outcome: "allowed_by_policy",
+						approved: true,
+						reason: resolution.reason,
+						decidedBy: "core-policy",
+						timestamp: Date.now(),
+					});
+					break;
+				case "deny": {
+					const reason =
+						resolution.reason ?? `Tool "${toolCall.name}" is denied by agent core approval policy`;
+					recordApprovalDecision(config, {
+						toolCallId: toolCall.id,
+						toolName: toolCall.name,
+						args: policyArgs,
+						policyMode: "deny",
+						outcome: "denied_by_policy",
+						approved: false,
+						reason,
+						decidedBy: "core-policy",
+						timestamp: Date.now(),
+					});
+					return {
+						kind: "blocked",
+						result: createErrorToolResult(reason),
+						args: validatedArgs,
+					};
+				}
+				case "ask": {
+					if (isHardAbort(signal)) {
+						const reason = abortReasonText(signal);
+						recordApprovalDecision(config, {
+							toolCallId: toolCall.id,
+							toolName: toolCall.name,
+							args: policyArgs,
+							policyMode: "ask",
+							outcome: "aborted",
+							approved: false,
+							reason,
+							timestamp: Date.now(),
+						});
+						return {
+							kind: "aborted",
+							result: createErrorToolResult(`Tool call "${toolCall.name}" was not executed: ${reason}`),
+							args: validatedArgs,
+						};
+					}
+					if (!config.requestApproval) {
+						recordApprovalDecision(config, {
+							toolCallId: toolCall.id,
+							toolName: toolCall.name,
+							args: policyArgs,
+							policyMode: "ask",
+							outcome: "missing_handler",
+							approved: false,
+							reason: MISSING_APPROVAL_HANDLER_REASON,
+							decidedBy: "core-policy",
+							timestamp: Date.now(),
+						});
+						return {
+							kind: "blocked",
+							result: createErrorToolResult(MISSING_APPROVAL_HANDLER_REASON),
+							args: validatedArgs,
+						};
+					}
+
+					const req: ToolApprovalRequest = {
+						toolCallId: toolCall.id,
+						toolName: toolCall.name,
+						args: policyArgs,
+						mode: "ask",
+						reason: resolution.reason,
+						sessionId: config.sessionId,
+					};
+
+					let decisionOutcome;
+					try {
+						decisionOutcome = await awaitWithAbort(() => config.requestApproval!(req, signal), signal);
+					} catch (err) {
+						if (isHardAbort(signal)) {
+							const reason = abortReasonText(signal);
+							recordApprovalDecision(config, {
+								toolCallId: toolCall.id,
+								toolName: toolCall.name,
+								args: policyArgs,
+								policyMode: "ask",
+								outcome: "aborted",
+								approved: false,
+								reason,
+								timestamp: Date.now(),
+							});
+							return {
+								kind: "aborted",
+								result: createErrorToolResult(`Tool call "${toolCall.name}" was not executed: ${reason}`),
+								args: validatedArgs,
+							};
+						}
+						const errMsg = err instanceof Error ? err.message : String(err);
+						recordApprovalDecision(config, {
+							toolCallId: toolCall.id,
+							toolName: toolCall.name,
+							args: policyArgs,
+							policyMode: "ask",
+							outcome: "handler_error",
+							approved: false,
+							reason: errMsg,
+							timestamp: Date.now(),
+						});
+						return {
+							kind: "blocked",
+							result: createErrorToolResult(
+								`Approval handler failed for tool "${toolCall.name}": ${errMsg}`,
+							),
+							args: validatedArgs,
+						};
+					}
+
+					if (decisionOutcome.aborted || isHardAbort(signal)) {
+						const reason = abortReasonText(signal);
+						recordApprovalDecision(config, {
+							toolCallId: toolCall.id,
+							toolName: toolCall.name,
+							args: policyArgs,
+							policyMode: "ask",
+							outcome: "aborted",
+							approved: false,
+							reason,
+							timestamp: Date.now(),
+						});
+						return {
+							kind: "aborted",
+							result: createErrorToolResult(`Tool call "${toolCall.name}" was not executed: ${reason}`),
+							args: validatedArgs,
+						};
+					}
+
+					const decision = decisionOutcome.value;
+					if (decision && decision.approved === true) {
+						recordApprovalDecision(config, {
+							toolCallId: toolCall.id,
+							toolName: toolCall.name,
+							args: policyArgs,
+							policyMode: "ask",
+							outcome: "approved",
+							approved: true,
+							reason: decision.reason,
+							decidedBy: decision.decidedBy,
+							timestamp: Date.now(),
+						});
+						break;
+					}
+
+					const denialReason =
+						decision?.reason && decision.reason.trim().length > 0
+							? decision.reason
+							: `Tool "${toolCall.name}" was denied by approval handler`;
+					recordApprovalDecision(config, {
+						toolCallId: toolCall.id,
+						toolName: toolCall.name,
+						args: policyArgs,
+						policyMode: "ask",
+						outcome: "denied",
+						approved: false,
+						reason: denialReason,
+						decidedBy: decision?.decidedBy,
+						timestamp: Date.now(),
+					});
+					return {
+						kind: "blocked",
+						result: createErrorToolResult(denialReason),
+						args: validatedArgs,
+					};
+				}
+				default: {
+					const _exhaustive: never = resolution.mode;
+					return _exhaustive;
+				}
+			}
+		}
+
+		if (isHardAbort(signal)) {
+			return {
+				kind: "aborted",
+				result: createErrorToolResult(`Tool call "${toolCall.name}" was not executed: ${abortReasonText(signal)}`),
+				args: validatedArgs,
+			};
+		}
+
 		return { kind: "prepared", toolCall, tool, args: validatedArgs };
 	} catch (error) {
 		return {
@@ -1003,28 +1389,54 @@ async function executePrepared(
 	signal: AbortSignal | undefined,
 	emit: AgentEventSink,
 	batchCtx: ToolCallContext,
-): Promise<{ result: AgentToolResult; isError: boolean }> {
+): Promise<{ result: AgentToolResult; isError: boolean; aborted: boolean }> {
+	if (isHardAbort(signal)) {
+		return {
+			result: createErrorToolResult(`Tool call "${prepared.toolCall.name}" was not executed: ${abortReasonText(signal)}`),
+			isError: true,
+			aborted: true,
+		};
+	}
+
+	let settled = false;
 	try {
-		const result = await prepared.tool.execute(
-			prepared.toolCall.id,
-			prepared.args as never,
+		const outcome = await awaitWithAbort(
+			() =>
+				prepared.tool.execute(
+					prepared.toolCall.id,
+					prepared.args as never,
+					signal,
+					(partialResult) => {
+						if (settled || isHardAbort(signal)) return;
+						void emit({
+							type: "tool_execution_update",
+							toolCallId: prepared.toolCall.id,
+							toolName: prepared.toolCall.name,
+							args: prepared.args,
+							partialResult,
+						});
+					},
+					{ toolCall: batchCtx },
+				),
 			signal,
-			(partialResult) => {
-				void emit({
-					type: "tool_execution_update",
-					toolCallId: prepared.toolCall.id,
-					toolName: prepared.toolCall.name,
-					args: prepared.args,
-					partialResult,
-				});
-			},
-			{ toolCall: batchCtx },
+			{ deferAbortToMicrotask: true },
 		);
-		return { result, isError: result.isError === true };
+		if (outcome.aborted) {
+			return {
+				result: createErrorToolResult(abortReasonText(signal)),
+				isError: true,
+				aborted: true,
+			};
+		}
+		const result = outcome.value;
+		return { result, isError: result.isError === true, aborted: false };
 	} catch (error) {
 		return {
 			result: createErrorToolResult(error instanceof Error ? error.message : String(error)),
 			isError: true,
+			aborted: isHardAbort(signal),
 		};
+	} finally {
+		settled = true;
 	}
 }
