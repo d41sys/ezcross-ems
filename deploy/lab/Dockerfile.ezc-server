@@ -1,0 +1,22 @@
+# Lab server image for the Bun ezc-server AI agent WebSocket host.
+# Build context: repository root.
+# Dependencies are installed at image build time so the container starts cleanly
+# on the air-gapped `lab_internal` network without runtime registry access.
+
+FROM oven/bun:1.4-alpine
+
+WORKDIR /app/harness
+
+COPY harness/package.json harness/bun.lock harness/tsconfig.base.json harness/tsconfig.json ./
+COPY harness/packages ./packages
+
+RUN bun install --frozen-lockfile \
+    && addgroup -S ezc \
+    && adduser -S -u 10001 ezc -G ezc \
+    && mkdir -p /data/ezc-sessions \
+    && chown -R ezc:ezc /app/harness /data/ezc-sessions
+
+USER ezc
+EXPOSE 8787
+
+CMD ["bun", "run", "--filter", "@ezcross/ezc-server", "start"]

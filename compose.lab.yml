@@ -195,12 +195,11 @@ services:
       - lab_internal
 
   ezc-server:
-    image: oven/bun:1.4-alpine
+    build:
+      context: .
+      dockerfile: deploy/lab/Dockerfile.ezc-server
     restart: unless-stopped
-    working_dir: /app/harness
-    command: ["sh", "-c", "bun install --frozen-lockfile && exec bun run --filter @ezcross/ezc-server start"]
     volumes:
-      - ./harness:/app/harness
       - lab_ezc_sessions:/data/ezc-sessions
     environment:
       NODE_ENV: production
@@ -232,7 +231,7 @@ services:
       - lab_internal
 
   oauth2-proxy:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.8.1
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.8.1-alpine
     restart: unless-stopped
     environment:
       OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180

@@ -144,6 +144,17 @@ require_secret() {
     fi
 }
 
+require_url_safe_secret() {
+    local var_name="$1"
+    local min_len="$2"
+    local value
+    require_secret "$var_name" "$min_len"
+    value="$(get_env_value "$var_name")"
+    if [[ -n "$value" ]] && [[ "$value" == *[/@:?\#]* ]]; then
+        ERRORS+=("${var_name}: must not contain URL delimiter characters (/, @, :, ?, #); generate a URL-safe value with 'openssl rand -hex 24'")
+    fi
+}
+
 require_nonempty() {
     local var_name="$1"
     local value
@@ -154,8 +165,8 @@ require_nonempty() {
 }
 
 # Validate every mandatory secret fail-closed.
-require_secret "POSTGRES_PASSWORD" 12
-require_secret "REDIS_PASSWORD" 12
+require_url_safe_secret "POSTGRES_PASSWORD" 12
+require_url_safe_secret "REDIS_PASSWORD" 12
 require_secret "SECRET_KEY" 32
 require_secret "NEXTAUTH_SECRET" 32
 require_secret "OAUTH2_PROXY_COOKIE_SECRET" 16
@@ -170,8 +181,15 @@ require_nonempty "CORS_ORIGINS"
 require_nonempty "OAUTH2_PROXY_EMAIL_DOMAINS"
 
 EMAIL_DOMAINS_VAL="$(get_env_value "OAUTH2_PROXY_EMAIL_DOMAINS")"
-if [[ "${EMAIL_DOMAINS_VAL}" == "*" ]]; then
-    ERRORS+=("OAUTH2_PROXY_EMAIL_DOMAINS: wildcard '*' is not permitted on a lab server; list allowed institutional domains (e.g. tue.nl)")
+if [[ -n "${EMAIL_DOMAINS_VAL}" ]]; then
+    IFS=',' read -r -a _email_domain_items <<< "${EMAIL_DOMAINS_VAL}"
+    for _domain_raw in "${_email_domain_items[@]}"; do
+        _domain_trimmed="$(trim_whitespace "${_domain_raw}")"
+        if [[ "${_domain_trimmed}" == "*" ]]; then
+            ERRORS+=("OAUTH2_PROXY_EMAIL_DOMAINS: wildcard '*' is not permitted on a lab server; list allowed institutional domains (e.g. tue.nl)")
+            break
+        fi
+    done
 fi
 
 LAB_PUBLIC_URL_VAL="$(get_env_value "LAB_PUBLIC_URL")"

@@ -240,7 +240,9 @@ def test_nginx_enforces_auth_request_on_all_application_routes() -> None:
     root_block = _extract_nginx_block(https_server, "location /")
     assert "error_page 401 = @oauth2_signin;" in root_block
     signin_block = _extract_nginx_block(https_server, "location @oauth2_signin")
-    assert "/oauth2/start" in signin_block
+    assert "/oauth2/start?rd=$request_uri" in signin_block
+    # Vanilla nginx:1.27-alpine rejects unknown variable $escaped_request_uri.
+    assert "$escaped_request_uri" not in conf
 
     api_block = _extract_nginx_block(https_server, "location /api/")
     assert "error_page 401 = @oauth2_unauthorized_json;" in api_block
@@ -341,6 +343,70 @@ def test_start_lab_script_accepts_valid_env_in_check_mode(tmp_path: Path) -> Non
     assert "compose.lab.yml" in res.stdout
 
 
+def test_compose_lab_runtime_container_readiness() -> None:
+    compose = _load_compose()
+    services: dict[str, Any] = compose["services"]
+
+    # oauth2-proxy must use an -alpine tag so the wget healthcheck binary exists.
+    oauth_image = str(services["oauth2-proxy"].get("image", ""))
+    assert oauth_image.endswith("-alpine"), (
+        f"oauth2-proxy image must use an '-alpine' tag for wget healthcheck, got {oauth_image!r}"
+    )
+
+    # ezc-server must pre-install dependencies via Dockerfile (never runtime bun install on lab_internal).
+    ezc = services["ezc-server"]
+    ezc_build = ezc.get("build")
+    assert isinstance(ezc_build, dict), "ezc-server must use a build: Dockerfile"
+    ezc_dockerfile = REPO_ROOT / str(ezc_build.get("dockerfile", ""))
+    assert ezc_dockerfile.is_file(), f"Missing ezc-server Dockerfile: {ezc_dockerfile}"
+    assert "bun install --frozen-lockfile" in ezc_dockerfile.read_text(encoding="utf-8")
+    assert "bun install" not in str(ezc.get("command", ""))
+    ezc_volumes = [str(v) for v in ezc.get("volumes", [])]
+    assert not any("./harness" in v for v in ezc_volumes), (
+        "ezc-server must not bind-mount ./harness at runtime"
+    )
+
+
+def test_start_lab_script_rejects_url_delimiters_and_mixed_wildcard_domains(
+    tmp_path: Path,
+) -> None:
+    # 1. Database/Redis passwords containing URL delimiters (/, @, :, ?, #) must be rejected.
+    bad_pw_env = tmp_path / ".env.lab.badpw"
+    bad_pw_contents = (
+        _valid_lab_env_contents()
+        .replace("super-strong-pg-pass-2026", "abc12345/def67890")
+        .replace("super-strong-redis-pass-2026", "xyz12345@uvw67890")
+    )
+    bad_pw_env.write_text(bad_pw_contents + "\n", encoding="utf-8")
+
+    res_pw = subprocess.run(
+        [str(START_LAB_PATH), "--check", "--env-file", str(bad_pw_env)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_pw.returncode != 0
+    assert "POSTGRES_PASSWORD" in res_pw.stderr
+    assert "REDIS_PASSWORD" in res_pw.stderr
+
+    # 2. Wildcard '*' anywhere in comma-separated OAUTH2_PROXY_EMAIL_DOMAINS must be rejected.
+    bad_domains_env = tmp_path / ".env.lab.wildcard"
+    bad_domains_contents = _valid_lab_env_contents().replace(
+        "OAUTH2_PROXY_EMAIL_DOMAINS=tue.nl",
+        "OAUTH2_PROXY_EMAIL_DOMAINS=tue.nl,*",
+    )
+    bad_domains_env.write_text(bad_domains_contents + "\n", encoding="utf-8")
+
+    res_domains = subprocess.run(
+        [str(START_LAB_PATH), "--check", "--env-file", str(bad_domains_env)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_domains.returncode != 0
+    assert "OAUTH2_PROXY_EMAIL_DOMAINS" in res_domains.stderr
+
+
 def test_makefile_and_runbook_document_one_command_startup() -> None:
     makefile = MAKEFILE_PATH.read_text(encoding="utf-8")
     for target in ("lab-up:", "lab-down:", "lab-check:", "lab-logs:"):
@@ -352,3 +418,9 @@ def test_makefile_and_runbook_document_one_command_startup() -> None:
     assert "deploy/lab/.env.lab" in runbook
     assert "oauth2-proxy" in runbook
     assert "ADR 0010" in runbook
+    assert "openssl rand -hex 24" in runbook
+    assert "openssl rand -base64 24" not in runbook
+
+    env_example = ENV_EXAMPLE_PATH.read_text(encoding="utf-8")
+    assert "openssl rand -hex 24" in env_example
+    assert "openssl rand -base64 24" not in env_example

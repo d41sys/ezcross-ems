@@ -43,6 +43,7 @@ flowchart LR
 - **Header spoofing protection:** Every proxied location overwrites `X-Auth-Request-User`, `X-Auth-Request-Email`, and `X-Auth-Request-Groups` from the internal `/oauth2/auth` subrequest and clears `X-Auth-Request-Preferred-Username`, `X-Forwarded-User`, and `X-Forwarded-Email`.
 - **Streaming support:** `/api/` disables proxy buffering (`proxy_buffering off;`) for long-lived Server-Sent Events (SSE) progress streams, and `/agent/` upgrades WebSocket connections with 1-hour idle timeouts.
 - **Defense in depth:** After passing the lab sign-in gateway, application-level JWT authentication and workspace ownership checks remain active inside FastAPI and `ezc-server` (`EZC_DEV_REDEEM=0`, `NODE_ENV=production`).
+- **Air-gapped internal tier (`lab_internal`):** Because `lab_internal` is marked `internal: true`, application containers cannot initiate direct outbound internet connections. Outbound external LLM or weather API calls (such as Anthropic, OpenAI, or Open-Meteo) require either on-premises/local endpoints (for example a campus Ollama instance via `EZC_LOCAL_BASE_URL`) or an explicit egress proxy attached to the host/lab network.
 
 ## Prerequisites
 
@@ -71,11 +72,11 @@ chmod 600 deploy/lab/certs/privkey.pem
    chmod 600 deploy/lab/.env.lab
    ```
 
-2. Generate strong secrets for every required variable (never reuse local dev defaults):
+2. Generate strong secrets for every required variable (never reuse local dev defaults; use hex for database/Redis passwords so URL delimiters such as `/` or `@` never break `DATABASE_URL` or `REDIS_URL`):
 
    ```bash
-   openssl rand -base64 24   # POSTGRES_PASSWORD
-   openssl rand -base64 24   # REDIS_PASSWORD
+   openssl rand -hex 24      # POSTGRES_PASSWORD (URL-safe)
+   openssl rand -hex 24      # REDIS_PASSWORD (URL-safe)
    openssl rand -hex 32      # SECRET_KEY
    openssl rand -hex 32      # NEXTAUTH_SECRET
    openssl rand -hex 32      # EZC_SERVER_SECRET
