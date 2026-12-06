@@ -24,7 +24,7 @@ const MULTILINE_CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 const INLINE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/g;
 // Trailing incomplete escape sequence or lone CR at the end of a streaming chunk.
 const TRAILING_PARTIAL_ESC_RE =
-	/(?:\x1b(?:\][^\x07\x1b]*|\[[0-?]*[ -/]*|[PX^_](?:[^\x1b]|\x1b(?!\\))*)?|\x9b[0-?]*[ -/]*|\x9d[^\x07\x9c]*|\r)$/;
+	/(?:\x1b(?:\](?:[^\x07\x1b]|\x1b(?!\\))*|\[[0-?]*[ -/]*|[PX^_](?:[^\x1b]|\x1b(?!\\))*)?|\x9b[0-?]*[ -/]*|\x9d[^\x07\x9c]*|\r)$/;
 
 function isHighSurrogate(code: number): boolean {
 	return code >= 0xd800 && code <= 0xdbff;
@@ -194,12 +194,7 @@ export function createSessionRenderer(options: RenderOptions): SessionRenderer {
 		let ready = combined;
 		if (match) {
 			const tail = match[0];
-			// Complete 2-char ESC or complete CSI/OSC/DCS sequences are NOT partial; only hold incomplete ones.
-			const isComplete =
-				/^(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][\s\S]*?\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|\x9b[0-?]*[ -/]*[@-~]|\x9d[^\x07\x9c]*(?:\x07|\x9c))$/.test(
-					tail,
-				);
-			if (!isComplete && tail.length <= MAX_PENDING_ESC) {
+			if (tail.length <= MAX_PENDING_ESC) {
 				pendingEsc = tail;
 				ready = combined.slice(0, match.index);
 			}

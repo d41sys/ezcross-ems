@@ -924,4 +924,45 @@ describe("render.ts hardening", () => {
 		).not.toThrow();
 		expect(textOut).toBe("");
 	});
+
+	it("createSessionRenderer buffers 2-byte escape introducers and ST terminators split across streaming chunks", () => {
+		const streamChunks = (chunks: readonly string[]): string => {
+			let out = "";
+			const renderer = createSessionRenderer({ stdout: t => void (out += t) });
+			for (const delta of chunks) {
+				renderer.handle({
+					type: "message_update",
+					message: {} as never,
+					assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta, partial: {} as never },
+				} as unknown as AgentSessionEvent);
+			}
+			renderer.handle({
+				type: "message_end",
+				message: { role: "assistant", content: [{ type: "text", text: "Hello  world" }] } as never,
+			} as unknown as AgentSessionEvent);
+			return out;
+		};
+
+		const splitCases: ReadonlyArray<readonly string[]> = [
+			["Hello \x1b]", "52;c;c2VjcmV0\x07 world"],
+			["Hello \x1b", "]", "52;c;c2VjcmV0\x07 world"],
+			["Hello \x1b[", "31m world"],
+			["Hello \x1bP", "secret\x1b\\ world"],
+			["Hello \x1bX", "secret\x1b\\ world"],
+			["Hello \x1b^", "secret\x1b\\ world"],
+			["Hello \x1b_", "secret\x1b\\ world"],
+			["Hello \x1bPsecret\x1b", "\\ world"],
+			["Hello \x1b]8;;https://evil.test\x1b", "\\ world"],
+			["Hello \x1b", "P", "secret\x1b", "\\ world"],
+		];
+
+		for (const chunks of splitCases) {
+			const rendered = streamChunks(chunks);
+			expect(rendered).toBe("Hello  world\n");
+			expect(rendered).not.toContain("\x1b");
+			expect(rendered).not.toContain("secret");
+			expect(rendered).not.toContain("c2VjcmV0");
+			expect(rendered).not.toContain("evil.test");
+		}
+	});
 });
