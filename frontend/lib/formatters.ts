@@ -5,10 +5,28 @@
 
 export type DateFormatStyle = 'short' | 'medium' | 'long'
 
+function normalizeZero(v: number): number {
+  return v === 0 ? 0 : v
+}
+
+function sanitizeDigits(digits: number | undefined): number | undefined {
+  if (digits === undefined || !Number.isFinite(digits)) return undefined
+  return Math.min(20, Math.max(0, Math.trunc(digits)))
+}
+
 function toDate(d: Date | string | number): Date | null {
-  if (d instanceof Date) return isNaN(d.getTime()) ? null : d
-  const parsed = new Date(d)
-  return isNaN(parsed.getTime()) ? null : parsed
+  if (d instanceof Date) return Number.isFinite(d.getTime()) ? d : null
+  if (typeof d === 'number') {
+    if (!Number.isFinite(d)) return null
+    const parsed = new Date(d)
+    return Number.isFinite(parsed.getTime()) ? parsed : null
+  }
+  if (typeof d === 'string') {
+    if (d.trim() === '') return null
+    const parsed = new Date(d)
+    return Number.isFinite(parsed.getTime()) ? parsed : null
+  }
+  return null
 }
 
 /**
@@ -88,8 +106,11 @@ export function formatRelativeTime(
   const date = toDate(d)
   if (!date) return '—'
 
-  const nowMs = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.now()
+  const nowMs = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : NaN
+  if (!Number.isFinite(nowMs)) return '—'
+
   const diffMs = nowMs - date.getTime()
+  if (!Number.isFinite(diffMs)) return '—'
 
   // Future or less than 10 seconds ago
   if (diffMs < 10_000) return 'Just now'
@@ -117,7 +138,7 @@ export function formatRelativeTime(
  * Format a duration in seconds (e.g. "42s", "1h 05m", "3m 12s").
  */
 export function formatDuration(seconds: number | null | undefined): string {
-  if (seconds == null || isNaN(seconds)) return '—'
+  if (seconds == null || !Number.isFinite(seconds)) return '—'
   if (seconds <= 0) return '0s'
   // Sub-second work (tool calls, short reasoning) would otherwise round to "0s".
   if (seconds < 0.9995) return `${Math.max(1, Math.round(seconds * 1000))} ms`
@@ -144,63 +165,73 @@ export function formatNumber(
   v: number | null | undefined,
   digits?: number,
 ): string {
-  if (v == null || isNaN(v)) return '—'
-  if (digits !== undefined) {
-    return v.toLocaleString('en-GB', {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
+  if (v == null || !Number.isFinite(v)) return '—'
+  const safeDigits = sanitizeDigits(digits)
+  let normalized = normalizeZero(v)
+  if (safeDigits !== undefined) {
+    if (normalized < 0 && Number(normalized.toFixed(safeDigits)) === 0) {
+      normalized = 0
+    }
+    return normalized.toLocaleString('en-GB', {
+      minimumFractionDigits: safeDigits,
+      maximumFractionDigits: safeDigits,
     })
   }
-  return v.toLocaleString('en-GB')
+  if (normalized < 0 && Number(normalized.toFixed(3)) === 0) {
+    normalized = 0
+  }
+  return normalized.toLocaleString('en-GB')
 }
 
 /**
  * Format power value given in kW with automatic scaling to W, kW, or MW.
  */
 export function formatPower(kw: number | null | undefined): string {
-  if (kw == null || isNaN(kw)) return '—'
-  const abs = Math.abs(kw)
+  if (kw == null || !Number.isFinite(kw)) return '—'
+  const normalized = normalizeZero(kw)
+  const abs = Math.abs(normalized)
 
   if (abs === 0) return '0 kW'
 
-  if (abs < 1) {
-    const w = kw * 1000
-    return `${formatNumber(Math.round(w))} W`
+  if (abs < 1 && Math.round(abs * 1000) < 1000) {
+    const w = normalizeZero(Math.round(normalized * 1000))
+    return `${formatNumber(w)} W`
   }
 
   if (abs >= 1000) {
-    const mw = kw / 1000
+    const mw = normalized / 1000
     const digits = Math.abs(mw) >= 10 ? 1 : 2
     return `${formatNumber(mw, digits)} MW`
   }
 
   const digits = abs >= 100 ? 0 : 1
-  return `${formatNumber(kw, digits)} kW`
+  return `${formatNumber(normalized, digits)} kW`
 }
 
 /**
  * Format energy value given in kWh with automatic scaling to kWh, MWh, or GWh.
  */
 export function formatEnergy(kwh: number | null | undefined): string {
-  if (kwh == null || isNaN(kwh)) return '—'
-  const abs = Math.abs(kwh)
+  if (kwh == null || !Number.isFinite(kwh)) return '—'
+  const normalized = normalizeZero(kwh)
+  const abs = Math.abs(normalized)
 
   if (abs === 0) return '0 kWh'
 
   if (abs >= 1_000_000) {
-    const gwh = kwh / 1_000_000
+    const gwh = normalized / 1_000_000
     const digits = Math.abs(gwh) >= 10 ? 1 : 2
     return `${formatNumber(gwh, digits)} GWh`
   }
 
   if (abs >= 1_000) {
-    const mwh = kwh / 1_000
+    const mwh = normalized / 1_000
     const digits = Math.abs(mwh) >= 10 ? 1 : 2
     return `${formatNumber(mwh, digits)} MWh`
   }
 
   const digits = abs >= 100 ? 0 : 1
-  return `${formatNumber(kwh, digits)} kWh`
+  return `${formatNumber(normalized, digits)} kWh`
 }
 
 /**
@@ -210,8 +241,9 @@ export function formatPercent(
   v: number | null | undefined,
   digits: number = 0,
 ): string {
-  if (v == null || isNaN(v)) return '—'
-  return `${formatNumber(v, digits)}%`
+  if (v == null || !Number.isFinite(v)) return '—'
+  const safeDigits = sanitizeDigits(digits) ?? 0
+  return `${formatNumber(normalizeZero(v), safeDigits)}%`
 }
 
 /**
@@ -221,15 +253,19 @@ export function formatCurrency(
   v: number | null | undefined,
   currency: string = 'EUR',
 ): string {
-  if (v == null || isNaN(v)) return '—'
+  if (v == null || !Number.isFinite(v)) return '—'
+  let normalized = normalizeZero(v)
+  if (normalized < 0 && Number(normalized.toFixed(2)) === 0) {
+    normalized = 0
+  }
   try {
     return new Intl.NumberFormat('en-GB', {
       style: 'currency',
       currency,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
-    }).format(v)
+    }).format(normalized)
   } catch {
-    return `${formatNumber(v, 2)} ${currency}`
+    return `${formatNumber(normalized, 2)} ${currency}`
   }
 }
