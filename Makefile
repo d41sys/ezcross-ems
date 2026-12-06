@@ -1,10 +1,14 @@
-.PHONY: help dev-up dev-down backend-install frontend-install lint test build dep-graph-fe dep-graph-be bundle-analyze dead-code worker
+.PHONY: help dev-up dev-down lab-up lab-down lab-check lab-logs backend-install frontend-install lint test build dep-graph-fe dep-graph-be bundle-analyze dead-code worker
 
 help:
 	@echo "DigiRES — common development targets"
 	@echo ""
 	@echo "  make dev-up            Start postgres + redis (kiri compose)"
 	@echo "  make dev-down          Stop dev containers"
+	@echo "  make lab-up            Start full lab server stack behind sign-in gateway"
+	@echo "  make lab-down          Stop lab server containers (keeps lab volumes)"
+	@echo "  make lab-check         Validate deploy/lab/.env.lab without starting containers"
+	@echo "  make lab-logs          Follow lab server container logs"
 	@echo "  make backend-install   Install backend dependencies (including dev)"
 	@echo "  make frontend-install  Install frontend dependencies"
 	@echo "  make lint              Run ruff + eslint"
@@ -21,6 +25,18 @@ dev-up:
 
 dev-down:
 	kiri compose down
+
+lab-up:
+	./deploy/lab/start-lab.sh
+
+lab-check:
+	./deploy/lab/start-lab.sh --check
+
+lab-down:
+	docker compose -f compose.lab.yml --env-file deploy/lab/.env.lab down
+
+lab-logs:
+	docker compose -f compose.lab.yml --env-file deploy/lab/.env.lab logs -f
 
 backend-install:
 	cd backend && pip install -e ".[dev]" && pip install "redis[asyncio]>=5.0" "slowapi>=0.1.9" "reportlab>=4.0"
