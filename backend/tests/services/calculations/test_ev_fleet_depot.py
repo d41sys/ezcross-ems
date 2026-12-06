@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import math
+import random
 from pathlib import Path
 from typing import Any
 
@@ -771,6 +772,145 @@ def test_empty_depot_sessions() -> None:
     assert res["site_cap_respected"] is True
     assert res["peak_fleet_load_kw"] == 0.0
     assert res["peak_total_site_load_kw"] == pytest.approx(20.0)
+
+
+def test_price_v2g_partial_planned_step_preserves_tou_and_peak_target() -> None:
+    """Regression: Phase D must not hijack partial planned steps when zero shortfall."""
+    study = evaluate_ev_fleet_depot(
+        {
+            "horizon_steps": 2,
+            "timestep_hours": 1.0,
+            "p_site_max_kw": 100.0,
+            "base_load_kw": [40.0, 0.0],
+            "price_eur_per_kwh": [0.30, 0.05],
+            "peak_shaving_target_kw": 45.0,
+            "strategy": "price_v2g",
+            "v2g_enabled": False,
+            "sessions": [
+                _make_session(
+                    "partial-step-ev",
+                    arrival_step=0,
+                    departure_step=2,
+                    battery_capacity_kwh=50.0,
+                    arrival_soc=0.50,
+                    target_soc=0.80,
+                    p_charge_max_kw=10.0,
+                    p_v2g_max_kw=0.0,
+                    eta_charge=1.0,
+                    eta_discharge=1.0,
+                )
+            ],
+        }
+    )
+
+    smart = study["smart"]
+    base = study["baseline"]
+    assert smart["energy_reconciled"] is True
+    assert smart["site_cap_respected"] is True
+    assert smart["departure_fulfillment_rate"] == 1.0
+    assert smart["p_fleet_net_kw"] == pytest.approx([5.0, 10.0], abs=1e-9)
+    assert smart["net_charging_cost_eur"] == pytest.approx(2.00, abs=1e-9)
+    assert smart["peak_total_site_load_kw"] == pytest.approx(45.0, abs=1e-9)
+    assert base["net_charging_cost_eur"] == pytest.approx(3.25, abs=1e-9)
+    assert base["peak_total_site_load_kw"] == pytest.approx(50.0, abs=1e-9)
+    assert study["cost_savings_eur"] == pytest.approx(1.25, abs=1e-9)
+    assert study["peak_reduction_kw"] == pytest.approx(5.0, abs=1e-9)
+
+
+def test_price_v2g_four_step_arbitrage_strictly_beats_v1g() -> None:
+    """Regression: V2G partial recharge at t=1 must not displace cheap t=3 energy."""
+    base_cfg: dict[str, Any] = {
+        "horizon_steps": 4,
+        "timestep_hours": 1.0,
+        "p_site_max_kw": 100.0,
+        "base_load_kw": 0.0,
+        "price_eur_per_kwh": [0.50, 0.40, 0.05, 0.05],
+        "strategy": "price_v2g",
+        "sessions": [
+            _make_session(
+                "arb-4step-ev",
+                arrival_step=0,
+                departure_step=4,
+                battery_capacity_kwh=60.0,
+                arrival_soc=0.30,
+                target_soc=0.60,
+                min_soc=0.10,
+                v2g_min_soc=0.25,
+                p_charge_max_kw=10.0,
+                p_v2g_max_kw=10.0,
+                eta_charge=0.92,
+                eta_discharge=0.92,
+            )
+        ],
+    }
+
+    v1g = simulate_ev_fleet_depot({**base_cfg, "v2g_enabled": False})
+    v2g = simulate_ev_fleet_depot({**base_cfg, "v2g_enabled": True})
+
+    assert v1g["energy_reconciled"] is True
+    assert v2g["energy_reconciled"] is True
+    assert v2g["site_cap_respected"] is True
+    assert v2g["v2g_floor_respected"] is True
+    assert v1g["departure_fulfillment_rate"] == 1.0
+    assert v2g["departure_fulfillment_rate"] == 1.0
+    assert v2g["total_v2g_discharge_kwh"] > 0.0
+    assert v1g["net_charging_cost_eur"] == pytest.approx(18.0 / 0.92 * 0.05, abs=1e-6)
+    assert v2g["net_charging_cost_eur"] < v1g["net_charging_cost_eur"] - 0.20
+
+
+def test_randomized_uncongested_v2g_never_costs_more_than_v1g() -> None:
+    """Invariant: across 50 randomized uncongested depots, V2G net_cost <= V1G net_cost."""
+    rng = random.Random(186)
+    for trial in range(50):
+        horizon = rng.randint(4, 16)
+        dt = rng.choice([0.5, 1.0])
+        prices = [round(rng.uniform(0.04, 0.55), 3) for _ in range(horizon)]
+        n_ev = rng.randint(1, 4)
+        sessions: list[dict[str, Any]] = []
+        for idx in range(n_ev):
+            arr = rng.randint(0, max(0, horizon - 3))
+            dep = rng.randint(arr + 2, horizon)
+            v2g_min = round(rng.uniform(0.15, 0.30), 2)
+            arr_soc = round(rng.uniform(v2g_min, 0.70), 2)
+            tgt_soc = round(rng.uniform(max(arr_soc, 0.45), 0.95), 2)
+            sessions.append(
+                _make_session(
+                    f"t{trial}-ev{idx}",
+                    arrival_step=arr,
+                    departure_step=dep,
+                    battery_capacity_kwh=round(rng.uniform(40.0, 90.0), 1),
+                    arrival_soc=arr_soc,
+                    target_soc=tgt_soc,
+                    min_soc=0.10,
+                    v2g_min_soc=v2g_min,
+                    p_charge_max_kw=round(rng.uniform(7.4, 22.0), 1),
+                    p_v2g_max_kw=round(rng.uniform(5.0, 15.0), 1),
+                    eta_charge=round(rng.uniform(0.88, 0.96), 2),
+                    eta_discharge=round(rng.uniform(0.88, 0.96), 2),
+                )
+            )
+
+        base_cfg: dict[str, Any] = {
+            "horizon_steps": horizon,
+            "timestep_hours": dt,
+            "p_site_max_kw": 500.0,
+            "base_load_kw": 0.0,
+            "price_eur_per_kwh": prices,
+            "strategy": "price_v2g",
+            "sessions": sessions,
+        }
+        v1g = simulate_ev_fleet_depot({**base_cfg, "v2g_enabled": False})
+        v2g = simulate_ev_fleet_depot({**base_cfg, "v2g_enabled": True})
+
+        assert v1g["energy_reconciled"] is True
+        assert v2g["energy_reconciled"] is True
+        assert v2g["site_cap_respected"] is True
+        assert v2g["v2g_floor_respected"] is True
+        assert (
+            v2g["departure_fulfillment_rate"]
+            >= v1g["departure_fulfillment_rate"] - 1e-9
+        )
+        assert v2g["net_charging_cost_eur"] <= v1g["net_charging_cost_eur"] + 1e-6
 
 
 # ---------------------------------------------------------------------------

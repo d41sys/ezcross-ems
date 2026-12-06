@@ -1374,10 +1374,11 @@ def simulate_ev_fleet_depot(params: dict[str, Any]) -> dict[str, Any]:
                         step_chg[idx] = already + p_add
                         rem_kw = max(0.0, rem_kw - p_add)
 
-                # Phase D: Catch-up charging if taper/congestion left any shortfall on a
-                # planned charging step or last-chance steps.
+                # Phase D: Catch-up charging ONLY when an actual energy shortfall
+                # remains relative to future planned net energy (never displace
+                # cheaper or lower-load future planned steps).
                 if rem_kw > 1e-12:
-                    catchup: list[tuple[float, int, str, int]] = []
+                    catchup: list[tuple[float, int, str, int, float]] = []
                     for idx in active:
                         if idx in step_dis:
                             continue
@@ -1395,15 +1396,14 @@ def simulate_ev_fleet_depot(params: dict[str, Any]) -> dict[str, Any]:
                         )
                         if already >= p_taper - 1e-12:
                             continue
-                        # Check if this step is already a planned charge step or if
-                        # future planned charge is insufficient for remaining deficit.
-                        rem_grid_needed = (
-                            (target_i - soc_i) * s["battery_capacity_kwh"]
-                        ) / s["eta_charge"] - already * timestep_hours
-                        if rem_grid_needed <= 1e-12:
+                        eta_c = s["eta_charge"]
+                        eta_d = s["eta_discharge"]
+                        rem_batt_needed = (target_i - soc_i) * s[
+                            "battery_capacity_kwh"
+                        ] - already * timestep_hours * eta_c
+                        if rem_batt_needed <= 1e-12:
                             continue
-                        is_planned_step = planned_chg[idx].get(t, 0.0) > 1e-12
-                        future_planned_kwh = (
+                        future_planned_chg_kwh = (
                             math.fsum(
                                 p_val
                                 for t_f, p_val in planned_chg[idx].items()
@@ -1411,17 +1411,29 @@ def simulate_ev_fleet_depot(params: dict[str, Any]) -> dict[str, Any]:
                             )
                             * timestep_hours
                         )
-                        if (
-                            is_planned_step
-                            or future_planned_kwh < rem_grid_needed - 1e-9
-                        ):
+                        future_planned_dis_kwh = (
+                            math.fsum(
+                                p_val
+                                for t_f, p_val in planned_dis[idx].items()
+                                if t_f > t
+                            )
+                            * timestep_hours
+                        )
+                        future_net_batt_kwh = (
+                            future_planned_chg_kwh * eta_c
+                            - future_planned_dis_kwh / eta_d
+                        )
+                        shortfall_grid_kwh = (
+                            rem_batt_needed - future_net_batt_kwh
+                        ) / eta_c
+                        if shortfall_grid_kwh > 1e-9:
                             rem_steps = s["departure_step"] - t
                             min_steps = _min_steps_to_target_exact(
                                 soc_i,
                                 target_i,
                                 s["battery_capacity_kwh"],
                                 s["p_charge_max_kw"],
-                                s["eta_charge"],
+                                eta_c,
                                 s["cc_cv_knee_soc"],
                                 s["cv_end_power_fraction"],
                                 timestep_hours,
@@ -1432,11 +1444,12 @@ def simulate_ev_fleet_depot(params: dict[str, Any]) -> dict[str, Any]:
                                     s["departure_step"],
                                     s["session_id"],
                                     idx,
+                                    shortfall_grid_kwh / timestep_hours,
                                 )
                             )
 
                     catchup.sort()
-                    for _, _, _, idx in catchup:
+                    for _, _, _, idx, shortfall_kw in catchup:
                         if rem_kw <= 1e-12:
                             break
                         s = sessions[idx]
@@ -1450,7 +1463,11 @@ def simulate_ev_fleet_depot(params: dict[str, Any]) -> dict[str, Any]:
                         p_need = (
                             (s["target_soc"] - socs[idx]) * s["battery_capacity_kwh"]
                         ) / (s["eta_charge"] * timestep_hours)
-                        p_add = min(max(0.0, min(p_taper, p_need) - already), rem_kw)
+                        p_add = min(
+                            max(0.0, min(p_taper, p_need) - already),
+                            shortfall_kw,
+                            rem_kw,
+                        )
                         if p_add > 1e-12:
                             step_chg[idx] = already + p_add
                             rem_kw = max(0.0, rem_kw - p_add)
