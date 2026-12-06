@@ -2175,8 +2175,9 @@ def _asap_session_profile(
     required_ac_kwh: float,
     p_charge_max_kw: float,
     dt_hours: Sequence[float],
+    slot_caps: Sequence[float] | None = None,
 ) -> tuple[list[float], float]:
-    """Uncoordinated plug-and-charge (ASAP at full p_charge_max_kw upon arrival)."""
+    """Uncoordinated plug-and-charge (ASAP up to min(p_charge_max_kw, slot_cap))."""
     width = t_dep - t_arr
     powers = [0.0] * width
     rem = required_ac_kwh
@@ -2184,7 +2185,10 @@ def _asap_session_profile(
         if rem <= 1e-15:
             break
         dt = dt_hours[t_arr + offset]
-        max_e = p_charge_max_kw * dt
+        cap_kw = p_charge_max_kw
+        if slot_caps is not None:
+            cap_kw = min(cap_kw, max(0.0, slot_caps[offset]))
+        max_e = cap_kw * dt
         if max_e <= 0.0:
             continue
         take_e = min(rem, max_e)
@@ -2447,6 +2451,138 @@ def _evaluate_load_cost(
     return math.fsum((math.fsum(e_terms), peak_charge * peak, extra_cost_eur))
 
 
+def _build_session_metrics(
+    unidir_sessions: Sequence[_ShiftableSession],
+    unidir_profiles: Sequence[list[float]],
+    unidir_deliv_ac: Sequence[float],
+    v2g_sessions: Sequence[_V2GSession],
+    v2g_charge_profiles: Sequence[list[float]],
+    v2g_discharge_profiles: Sequence[list[float]],
+    v2g_net_profiles: Sequence[list[float]],
+    v2g_deliv_batt: Sequence[float],
+    dt_hours: Sequence[float],
+) -> dict[str, Any]:
+    """Compute per-session summaries, utilization, unserved energy, and diesel savings."""
+    ac_actual_kwh_terms: list[float] = []
+    ac_rated_kwh_terms: list[float] = []
+    egse_actual_kwh_terms: list[float] = []
+    egse_rated_kwh_terms: list[float] = []
+    unserved_aircraft_terms: list[float] = []
+    unserved_egse_terms: list[float] = []
+    diesel_l_terms: list[float] = []
+    session_summaries: list[dict[str, Any]] = []
+
+    for s, prof, deliv_ac in zip(
+        unidir_sessions, unidir_profiles, unidir_deliv_ac, strict=True
+    ):
+        window_h = math.fsum(dt_hours[s.t_arr : s.t_dep])
+        rated_e = s.p_charge_max_kw * window_h
+        deliv_batt = min(s.required_batt_kwh, deliv_ac * s.charge_efficiency)
+        unserved = max(0.0, s.required_batt_kwh - deliv_batt)
+        if unserved <= _FEAS_TOL:
+            unserved = 0.0
+        if s.category == "aircraft":
+            ac_actual_kwh_terms.append(deliv_ac)
+            ac_rated_kwh_terms.append(rated_e)
+            unserved_aircraft_terms.append(unserved)
+        else:
+            egse_actual_kwh_terms.append(deliv_ac)
+            egse_rated_kwh_terms.append(rated_e)
+            unserved_egse_terms.append(unserved)
+            diesel_l_terms.append(deliv_batt * s.diesel_equiv_l_per_kwh)
+        session_summaries.append(
+            {
+                "session_id": s.session_id,
+                "category": s.category,
+                "equipment_type": s.equipment_type,
+                "t_arr": s.t_arr,
+                "t_dep": s.t_dep,
+                "required_energy_kwh": s.required_batt_kwh,
+                "delivered_energy_kwh": deliv_batt,
+                "unserved_energy_kwh": unserved,
+                "v2g_enabled": False,
+                "power_kw": list(prof),
+            }
+        )
+
+    for v, ch_p, dis_p, net_p, deliv_batt in zip(
+        v2g_sessions,
+        v2g_charge_profiles,
+        v2g_discharge_profiles,
+        v2g_net_profiles,
+        v2g_deliv_batt,
+        strict=True,
+    ):
+        window_h = math.fsum(dt_hours[v.t_arr : v.t_dep])
+        rated_e = v.p_charge_max_kw * window_h
+        ch_ac = math.fsum(c * dt_hours[v.t_arr + idx] for idx, c in enumerate(ch_p))
+        dis_ac = math.fsum(
+            dis * dt_hours[v.t_arr + idx] for idx, dis in enumerate(dis_p)
+        )
+        req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
+        clamped_deliv = min(req_batt, max(0.0, deliv_batt))
+        unserved = max(0.0, req_batt - clamped_deliv)
+        if unserved <= _FEAS_TOL:
+            unserved = 0.0
+        egse_actual_kwh_terms.append(math.fsum((ch_ac, dis_ac)))
+        egse_rated_kwh_terms.append(rated_e)
+        unserved_egse_terms.append(unserved)
+        diesel_l_terms.append(clamped_deliv * v.diesel_equiv_l_per_kwh)
+        session_summaries.append(
+            {
+                "session_id": v.session_id,
+                "category": "egse",
+                "equipment_type": v.equipment_type,
+                "t_arr": v.t_arr,
+                "t_dep": v.t_dep,
+                "required_energy_kwh": req_batt,
+                "delivered_energy_kwh": clamped_deliv,
+                "unserved_energy_kwh": unserved,
+                "v2g_enabled": True,
+                "power_kw": list(net_p),
+                "charge_kw": list(ch_p),
+                "discharge_kw": list(dis_p),
+            }
+        )
+
+    ac_actual_kwh = math.fsum(ac_actual_kwh_terms)
+    ac_rated_kwh = math.fsum(ac_rated_kwh_terms)
+    egse_actual_kwh = math.fsum(egse_actual_kwh_terms)
+    egse_rated_kwh = math.fsum(egse_rated_kwh_terms)
+    total_actual_kwh = math.fsum((ac_actual_kwh, egse_actual_kwh))
+    total_rated_kwh = math.fsum((ac_rated_kwh, egse_rated_kwh))
+
+    ac_util_pct = (
+        min(100.0, 100.0 * ac_actual_kwh / ac_rated_kwh) if ac_rated_kwh > 0.0 else 0.0
+    )
+    egse_util_pct = (
+        min(100.0, 100.0 * egse_actual_kwh / egse_rated_kwh)
+        if egse_rated_kwh > 0.0
+        else 0.0
+    )
+    overall_util_pct = (
+        min(100.0, 100.0 * total_actual_kwh / total_rated_kwh)
+        if total_rated_kwh > 0.0
+        else 0.0
+    )
+
+    unserved_aircraft = math.fsum(unserved_aircraft_terms)
+    unserved_egse = math.fsum(unserved_egse_terms)
+    unserved_total = math.fsum((unserved_aircraft, unserved_egse))
+    avoided_diesel_liters = math.fsum(diesel_l_terms)
+
+    return {
+        "sessions": session_summaries,
+        "unserved_aircraft_energy_kwh": unserved_aircraft,
+        "unserved_egse_energy_kwh": unserved_egse,
+        "unserved_turnaround_energy_kwh": unserved_total,
+        "aircraft_charger_utilization_pct": ac_util_pct,
+        "egse_charger_utilization_pct": egse_util_pct,
+        "overall_charger_utilization_pct": overall_util_pct,
+        "avoided_diesel_gse_liters": avoided_diesel_liters,
+    }
+
+
 def _schedule_sessions_core(
     base_net_load: Sequence[float],
     import_prices: Sequence[float],
@@ -2479,6 +2615,7 @@ def _schedule_sessions_core(
 
     base_v2g_profiles: list[list[float]] = []
     base_v2g_delivered_ac: list[float] = []
+    base_v2g_delivered_batt: list[float] = []
     for v in v2g_sessions:
         req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
         req_ac = req_batt / v.charge_efficiency
@@ -2487,6 +2624,7 @@ def _schedule_sessions_core(
         )
         base_v2g_profiles.append(prof)
         base_v2g_delivered_ac.append(deliv_ac)
+        base_v2g_delivered_batt.append(min(req_batt, deliv_ac * v.charge_efficiency))
         for offset, kw in enumerate(prof):
             base_egse_kw[v.t_arr + offset] = math.fsum(
                 (base_egse_kw[v.t_arr + offset], kw)
@@ -2577,8 +2715,6 @@ def _schedule_sessions_core(
             prev_obj = cur_obj
 
     # Verify aggregate unserved energy on unidirectional sessions
-    unserved_aircraft_terms: list[float] = []
-    unserved_egse_terms: list[float] = []
     for s, deliv_ac in zip(unidir_sessions, flex_unidir_deliv_ac, strict=True):
         deliv_batt = min(s.required_batt_kwh, deliv_ac * s.charge_efficiency)
         shortfall = max(0.0, s.required_batt_kwh - deliv_batt)
@@ -2589,18 +2725,15 @@ def _schedule_sessions_core(
                 f"Session {s.session_id} deadline infeasible under aggregate feeder limits: "
                 f"unserved {shortfall:.4f} kWh"
             )
-        if s.category == "aircraft":
-            unserved_aircraft_terms.append(shortfall)
-        else:
-            unserved_egse_terms.append(shortfall)
 
     # 3) Coordinated V2G sessions via exact Slope Trick DP on each session window
     flex_v2g_net_profiles: list[list[float]] = []
     flex_v2g_charge_profiles: list[list[float]] = []
     flex_v2g_discharge_profiles: list[list[float]] = []
+    flex_v2g_delivered_batt: list[float] = []
     v2g_deg_cost_terms: list[float] = []
 
-    for v_idx, v in enumerate(v2g_sessions):
+    for v in v2g_sessions:
         a = v.t_arr
         d = v.t_dep
         other_peak = 0.0
@@ -2648,22 +2781,29 @@ def _schedule_sessions_core(
             sub_imp_lim,
             sub_exp_lim,
         )
+        req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
         if not v_sol.feasible:
             if not allow_unserved_energy:
                 raise ValueError(
                     f"V2G eGSE session {v.session_id} infeasible under feeder/target constraints"
                 )
-            # Fall back to ASAP charge profile and track unserved energy
-            asap_p = base_v2g_profiles[v_idx]
-            req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
-            deliv_batt = min(
-                req_batt, base_v2g_delivered_ac[v_idx] * v.charge_efficiency
+            # Fall back to feeder-capped ASAP charge profile and track actual delivered energy
+            slot_caps: list[float] | None = None
+            if feeder_imp_limits is not None:
+                slot_caps = [
+                    max(0.0, feeder_imp_limits[a + offset] - agg_load[a + offset])
+                    for offset in range(w)
+                ]
+            req_ac = req_batt / v.charge_efficiency
+            fb_p, fb_deliv_ac = _asap_session_profile(
+                a, d, req_ac, v.p_charge_max_kw, dt_hours, slot_caps=slot_caps
             )
-            unserved_egse_terms.append(max(0.0, req_batt - deliv_batt))
-            flex_v2g_net_profiles.append(list(asap_p))
-            flex_v2g_charge_profiles.append(list(asap_p))
+            deliv_batt = min(req_batt, fb_deliv_ac * v.charge_efficiency)
+            flex_v2g_delivered_batt.append(deliv_batt)
+            flex_v2g_net_profiles.append(fb_p)
+            flex_v2g_charge_profiles.append(list(fb_p))
             flex_v2g_discharge_profiles.append([0.0] * w)
-            for offset, kw in enumerate(asap_p):
+            for offset, kw in enumerate(fb_p):
                 agg_load[a + offset] = math.fsum((agg_load[a + offset], kw))
         else:
             net_p = [
@@ -2672,6 +2812,7 @@ def _schedule_sessions_core(
                     v_sol.bess_charge_kw, v_sol.bess_discharge_kw, strict=True
                 )
             ]
+            flex_v2g_delivered_batt.append(req_batt)
             flex_v2g_net_profiles.append(net_p)
             flex_v2g_charge_profiles.append(v_sol.bess_charge_kw)
             flex_v2g_discharge_profiles.append(v_sol.bess_discharge_kw)
@@ -2727,106 +2868,32 @@ def _schedule_sessions_core(
         flex_v2g_discharge_profiles = [
             [0.0] * (v.t_dep - v.t_arr) for v in v2g_sessions
         ]
+        flex_v2g_delivered_batt = list(base_v2g_delivered_batt)
         v2g_deg_cost = 0.0
 
-    # Charger utilization & avoided diesel GSE calculations
-    ac_actual_kwh_terms: list[float] = []
-    ac_rated_kwh_terms: list[float] = []
-    egse_actual_kwh_terms: list[float] = []
-    egse_rated_kwh_terms: list[float] = []
-    diesel_l_terms: list[float] = []
-    session_summaries: list[dict[str, Any]] = []
-
-    for s, prof, deliv_ac in zip(
-        unidir_sessions, flex_unidir_profiles, flex_unidir_deliv_ac, strict=True
-    ):
-        window_h = math.fsum(dt_hours[s.t_arr : s.t_dep])
-        rated_e = s.p_charge_max_kw * window_h
-        deliv_batt = min(s.required_batt_kwh, deliv_ac * s.charge_efficiency)
-        unserved = max(0.0, s.required_batt_kwh - deliv_batt)
-        if unserved <= _FEAS_TOL:
-            unserved = 0.0
-        if s.category == "aircraft":
-            ac_actual_kwh_terms.append(deliv_ac)
-            ac_rated_kwh_terms.append(rated_e)
-        else:
-            egse_actual_kwh_terms.append(deliv_ac)
-            egse_rated_kwh_terms.append(rated_e)
-            diesel_l_terms.append(deliv_batt * s.diesel_equiv_l_per_kwh)
-        session_summaries.append(
-            {
-                "session_id": s.session_id,
-                "category": s.category,
-                "equipment_type": s.equipment_type,
-                "t_arr": s.t_arr,
-                "t_dep": s.t_dep,
-                "required_energy_kwh": s.required_batt_kwh,
-                "delivered_energy_kwh": deliv_batt,
-                "unserved_energy_kwh": unserved,
-                "v2g_enabled": False,
-                "power_kw": prof,
-            }
-        )
-
-    for v, ch_p, dis_p, net_p in zip(
+    # Build consistent per-session summaries & KPIs for both flexible and baseline schedules
+    flex_metrics = _build_session_metrics(
+        unidir_sessions,
+        flex_unidir_profiles,
+        flex_unidir_deliv_ac,
         v2g_sessions,
         flex_v2g_charge_profiles,
         flex_v2g_discharge_profiles,
         flex_v2g_net_profiles,
-        strict=True,
-    ):
-        window_h = math.fsum(dt_hours[v.t_arr : v.t_dep])
-        rated_e = v.p_charge_max_kw * window_h
-        ch_ac = math.fsum(c * dt_hours[v.t_arr + idx] for idx, c in enumerate(ch_p))
-        dis_ac = math.fsum(
-            dis * dt_hours[v.t_arr + idx] for idx, dis in enumerate(dis_p)
-        )
-        req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
-        egse_actual_kwh_terms.append(math.fsum((ch_ac, dis_ac)))
-        egse_rated_kwh_terms.append(rated_e)
-        diesel_l_terms.append(req_batt * v.diesel_equiv_l_per_kwh)
-        session_summaries.append(
-            {
-                "session_id": v.session_id,
-                "category": "egse",
-                "equipment_type": v.equipment_type,
-                "t_arr": v.t_arr,
-                "t_dep": v.t_dep,
-                "required_energy_kwh": req_batt,
-                "delivered_energy_kwh": req_batt,
-                "unserved_energy_kwh": 0.0,
-                "v2g_enabled": True,
-                "power_kw": net_p,
-                "charge_kw": ch_p,
-                "discharge_kw": dis_p,
-            }
-        )
-
-    ac_actual_kwh = math.fsum(ac_actual_kwh_terms)
-    ac_rated_kwh = math.fsum(ac_rated_kwh_terms)
-    egse_actual_kwh = math.fsum(egse_actual_kwh_terms)
-    egse_rated_kwh = math.fsum(egse_rated_kwh_terms)
-    total_actual_kwh = math.fsum((ac_actual_kwh, egse_actual_kwh))
-    total_rated_kwh = math.fsum((ac_rated_kwh, egse_rated_kwh))
-
-    ac_util_pct = (
-        min(100.0, 100.0 * ac_actual_kwh / ac_rated_kwh) if ac_rated_kwh > 0.0 else 0.0
+        flex_v2g_delivered_batt,
+        dt_hours,
     )
-    egse_util_pct = (
-        min(100.0, 100.0 * egse_actual_kwh / egse_rated_kwh)
-        if egse_rated_kwh > 0.0
-        else 0.0
+    base_metrics = _build_session_metrics(
+        unidir_sessions,
+        base_unidir_profiles,
+        base_unidir_delivered_ac,
+        v2g_sessions,
+        base_v2g_profiles,
+        [[0.0] * (v.t_dep - v.t_arr) for v in v2g_sessions],
+        base_v2g_profiles,
+        base_v2g_delivered_batt,
+        dt_hours,
     )
-    overall_util_pct = (
-        min(100.0, 100.0 * total_actual_kwh / total_rated_kwh)
-        if total_rated_kwh > 0.0
-        else 0.0
-    )
-
-    unserved_aircraft = math.fsum(unserved_aircraft_terms)
-    unserved_egse = math.fsum(unserved_egse_terms)
-    unserved_total = math.fsum((unserved_aircraft, unserved_egse))
-    avoided_diesel_liters = math.fsum(diesel_l_terms)
 
     return {
         "baseline_aircraft_charge_kw": base_aircraft_kw,
@@ -2836,14 +2903,38 @@ def _schedule_sessions_core(
         "flexible_egse_kw": flex_egse_kw,
         "flexible_total_net_load_kw": flex_total_net_load,
         "v2g_degradation_cost_eur": v2g_deg_cost,
-        "unserved_aircraft_energy_kwh": unserved_aircraft,
-        "unserved_egse_energy_kwh": unserved_egse,
-        "unserved_turnaround_energy_kwh": unserved_total,
-        "aircraft_charger_utilization_pct": ac_util_pct,
-        "egse_charger_utilization_pct": egse_util_pct,
-        "overall_charger_utilization_pct": overall_util_pct,
-        "avoided_diesel_gse_liters": avoided_diesel_liters,
-        "sessions": session_summaries,
+        "unserved_aircraft_energy_kwh": flex_metrics["unserved_aircraft_energy_kwh"],
+        "unserved_egse_energy_kwh": flex_metrics["unserved_egse_energy_kwh"],
+        "unserved_turnaround_energy_kwh": flex_metrics[
+            "unserved_turnaround_energy_kwh"
+        ],
+        "aircraft_charger_utilization_pct": flex_metrics[
+            "aircraft_charger_utilization_pct"
+        ],
+        "egse_charger_utilization_pct": flex_metrics["egse_charger_utilization_pct"],
+        "overall_charger_utilization_pct": flex_metrics[
+            "overall_charger_utilization_pct"
+        ],
+        "avoided_diesel_gse_liters": flex_metrics["avoided_diesel_gse_liters"],
+        "sessions": flex_metrics["sessions"],
+        "baseline_unserved_aircraft_energy_kwh": base_metrics[
+            "unserved_aircraft_energy_kwh"
+        ],
+        "baseline_unserved_egse_energy_kwh": base_metrics["unserved_egse_energy_kwh"],
+        "baseline_unserved_turnaround_energy_kwh": base_metrics[
+            "unserved_turnaround_energy_kwh"
+        ],
+        "baseline_aircraft_charger_utilization_pct": base_metrics[
+            "aircraft_charger_utilization_pct"
+        ],
+        "baseline_egse_charger_utilization_pct": base_metrics[
+            "egse_charger_utilization_pct"
+        ],
+        "baseline_overall_charger_utilization_pct": base_metrics[
+            "overall_charger_utilization_pct"
+        ],
+        "baseline_avoided_diesel_gse_liters": base_metrics["avoided_diesel_gse_liters"],
+        "baseline_sessions": base_metrics["sessions"],
     }
 
 
@@ -2939,10 +3030,10 @@ def _evaluate_idle_bess_baseline(
     bess_cfg: _BessConfig,
     feeder_imp: Sequence[float] | None,
     feeder_exp: Sequence[float] | None,
-) -> tuple[bool, bool, float, dict[str, Any]]:
+) -> tuple[bool, bool, bool, float, dict[str, Any]]:
     """Evaluate idle-BESS baseline and check both feeder and terminal-SoC feasibility.
 
-    Returns (idle_fully_feasible, feeder_feasible, max_feeder_violation_kw, summary_dict).
+    Returns (idle_fully_feasible, feeder_feasible, soc_feasible, max_feeder_violation_kw, summary_dict).
     """
     horizon = len(net_load)
     g_imp_list: list[float] = []
@@ -2992,6 +3083,7 @@ def _evaluate_idle_bess_baseline(
     return (
         feeder_ok and soc_ok,
         feeder_ok,
+        soc_ok,
         max_violation,
         {
             "grid_import_kw": g_imp_list,
@@ -3004,6 +3096,83 @@ def _evaluate_idle_bess_baseline(
             "bess_mode": "idle",
         },
     )
+
+
+def _solve_baseline_bess_with_min_feeder_slack(
+    net_load: Sequence[float],
+    import_prices: Sequence[float],
+    export_prices: Sequence[float],
+    dt_hours: Sequence[float],
+    gammas: Sequence[float],
+    bess_cfg: _BessConfig,
+    feeder_imp: Sequence[float] | None,
+    feeder_exp: Sequence[float] | None,
+) -> tuple[_SinglePassSolution, float]:
+    """Solve baseline BESS with minimum uniform feeder-cap slack to meet SoC constraints."""
+    max_imp_excess = 0.0
+    if feeder_imp is not None:
+        for nl, lim in zip(net_load, feeder_imp, strict=True):
+            need = nl + bess_cfg.p_charge_max_kw - lim
+            if need > max_imp_excess:
+                max_imp_excess = need
+    max_exp_excess = 0.0
+    if feeder_exp is not None:
+        for nl, lim in zip(net_load, feeder_exp, strict=True):
+            need = -nl + bess_cfg.p_discharge_max_kw - lim
+            if need > max_exp_excess:
+                max_exp_excess = need
+
+    lo = 0.0
+    hi = max(max_imp_excess, max_exp_excess) + 1.0
+    for _ in range(56):
+        if hi - lo <= 1e-12 * max(1.0, hi):
+            break
+        mid = 0.5 * (lo + hi)
+        imp_try = [lim + mid for lim in feeder_imp] if feeder_imp is not None else None
+        exp_try = [lim + mid for lim in feeder_exp] if feeder_exp is not None else None
+        if _check_bess_feasibility(
+            net_load, dt_hours, gammas, bess_cfg, imp_try, exp_try, peak_cap_kw=None
+        ):
+            hi = mid
+        else:
+            lo = mid
+
+    slack = hi
+    rel_imp = [lim + slack for lim in feeder_imp] if feeder_imp is not None else None
+    rel_exp = [lim + slack for lim in feeder_exp] if feeder_exp is not None else None
+    sol, _ = _solve_bess_with_peak_charge(
+        net_load,
+        import_prices,
+        export_prices,
+        dt_hours,
+        gammas,
+        bess_cfg,
+        rel_imp,
+        rel_exp,
+    )
+    if not sol.feasible:
+        sol, _ = _solve_bess_with_peak_charge(
+            net_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            gammas,
+            bess_cfg,
+            None,
+            None,
+        )
+
+    max_viol = 0.0
+    if sol.feasible:
+        if feeder_imp is not None:
+            for g, lim in zip(sol.grid_import_kw, feeder_imp, strict=True):
+                if g > lim:
+                    max_viol = max(max_viol, g - lim)
+        if feeder_exp is not None:
+            for g, lim in zip(sol.grid_export_kw, feeder_exp, strict=True):
+                if g > lim:
+                    max_viol = max(max_viol, g - lim)
+    return sol, max_viol
 
 
 def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -3234,6 +3403,14 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
         chosen_ac_kw = list(sched["baseline_aircraft_charge_kw"])
         chosen_egse_kw = list(sched["baseline_egse_kw"])
         chosen_v2g_deg = 0.0
+        chosen_sessions = sched["baseline_sessions"]
+        chosen_unserved_turnaround = sched["baseline_unserved_turnaround_energy_kwh"]
+        chosen_unserved_aircraft = sched["baseline_unserved_aircraft_energy_kwh"]
+        chosen_unserved_egse = sched["baseline_unserved_egse_energy_kwh"]
+        chosen_ac_util = sched["baseline_aircraft_charger_utilization_pct"]
+        chosen_egse_util = sched["baseline_egse_charger_utilization_pct"]
+        chosen_overall_util = sched["baseline_overall_charger_utilization_pct"]
+        chosen_avoided_diesel_liters = sched["baseline_avoided_diesel_gse_liters"]
     else:
         chosen_sol = flex_bess_sol
         chosen_peak_iters = flex_peak_iters
@@ -3241,9 +3418,17 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
         chosen_ac_kw = list(sched["flexible_aircraft_charge_kw"])
         chosen_egse_kw = list(sched["flexible_egse_kw"])
         chosen_v2g_deg = v2g_deg_cost
+        chosen_sessions = sched["sessions"]
+        chosen_unserved_turnaround = sched["unserved_turnaround_energy_kwh"]
+        chosen_unserved_aircraft = sched["unserved_aircraft_energy_kwh"]
+        chosen_unserved_egse = sched["unserved_egse_energy_kwh"]
+        chosen_ac_util = sched["aircraft_charger_utilization_pct"]
+        chosen_egse_util = sched["egse_charger_utilization_pct"]
+        chosen_overall_util = sched["overall_charger_utilization_pct"]
+        chosen_avoided_diesel_liters = sched["avoided_diesel_gse_liters"]
 
     # 4) Baseline evaluation with strict feasibility semantics
-    idle_fully_ok, idle_feeder_ok, max_feeder_viol, idle_summary = (
+    idle_fully_ok, idle_feeder_ok, idle_soc_ok, max_feeder_viol, idle_summary = (
         _evaluate_idle_bess_baseline(
             baseline_net_load,
             import_prices,
@@ -3259,6 +3444,7 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
     if idle_fully_ok:
         baseline_summary = idle_summary
         baseline_feeder_feasible = True
+        baseline_soc_feasible = True
         baseline_max_violation = 0.0
     elif base_bess_sol.feasible:
         # Tight feeder cap or self-discharge terminal SoC makes idle BESS infeasible:
@@ -3275,12 +3461,47 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
             "bess_mode": "feasibility_constrained",
         }
         baseline_feeder_feasible = True
+        baseline_soc_feasible = True
         baseline_max_violation = 0.0
+    elif not idle_soc_ok:
+        # Uncoordinated ASAP leaves insufficient feeder headroom for BESS to satisfy
+        # mandatory SoC/terminal-SoC constraints: relax feeder limits minimally so the
+        # baseline still pays for mandatory BESS recharge while reporting exact feeder violation.
+        rel_sol, rel_viol = _solve_baseline_bess_with_min_feeder_slack(
+            baseline_net_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            gammas,
+            bess_cfg,
+            feeder_imp,
+            feeder_exp,
+        )
+        if rel_sol.feasible:
+            baseline_summary = {
+                "grid_import_kw": rel_sol.grid_import_kw,
+                "grid_export_kw": rel_sol.grid_export_kw,
+                "peak_import_kw": rel_sol.peak_import_kw,
+                "energy_cost_eur": rel_sol.energy_cost_eur,
+                "degradation_cost_eur": rel_sol.degradation_cost_eur,
+                "peak_demand_cost_eur": rel_sol.peak_demand_cost_eur,
+                "total_cost_eur": rel_sol.objective_eur,
+                "bess_mode": "feeder_relaxed_soc_feasible",
+            }
+            baseline_feeder_feasible = rel_viol <= _FEAS_TOL
+            baseline_soc_feasible = True
+            baseline_max_violation = 0.0 if baseline_feeder_feasible else rel_viol
+        else:
+            baseline_summary = idle_summary
+            baseline_feeder_feasible = idle_feeder_ok
+            baseline_soc_feasible = False
+            baseline_max_violation = max_feeder_viol
     else:
-        # Uncoordinated ASAP load blows feeder cap even with BESS while coordinated
-        # smart charging + BESS keeps the feeder feasible.
+        # Uncoordinated ASAP load blows feeder cap even with BESS while idle BESS
+        # already satisfies SoC/terminal-SoC bounds.
         baseline_summary = idle_summary
         baseline_feeder_feasible = idle_feeder_ok
+        baseline_soc_feasible = True
         baseline_max_violation = max_feeder_viol
 
     # 5) Aggregate KPIs, emissions, energy balance, and resilience metrics
@@ -3314,7 +3535,7 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
 
     avoided_apu_fuel_kg: float = apron["avoided_apu_jet_fuel_kg"]
     avoided_apu_co2_kg: float = apron["avoided_apu_co2_kg"]
-    avoided_diesel_liters: float = sched["avoided_diesel_gse_liters"]
+    avoided_diesel_liters: float = chosen_avoided_diesel_liters
     avoided_diesel_co2_kg = avoided_diesel_liters * diesel_ef
     avoided_fossil_co2_kg = math.fsum((avoided_apu_co2_kg, avoided_diesel_co2_kg))
     net_avoided_co2_kg = avoided_fossil_co2_kg - flex_grid_co2_kg
@@ -3398,6 +3619,8 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
             "grid_co2_kg": base_grid_co2_kg,
             "bess_mode": baseline_summary["bess_mode"],
             "feeder_feasible": baseline_feeder_feasible,
+            "soc_feasible": baseline_soc_feasible,
+            "feasible": baseline_feeder_feasible and baseline_soc_feasible,
             "max_feeder_violation_kw": baseline_max_violation,
         },
         "flexible": {
@@ -3423,7 +3646,7 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
                 "renormalization_count": chosen_sol.renormalization_count,
                 "peak_search_iterations": chosen_peak_iters,
             },
-            "charging_sessions": sched["sessions"],
+            "charging_sessions": chosen_sessions,
         },
         "kpis": {
             "total_opex_savings_eur": opex_savings_eur,
@@ -3440,14 +3663,12 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
             "flexible_grid_co2_kg": flex_grid_co2_kg,
             "grid_co2_reduction_kg": grid_co2_reduction_kg,
             "net_avoided_co2_kg": net_avoided_co2_kg,
-            "unserved_turnaround_energy_kwh": sched["unserved_turnaround_energy_kwh"],
-            "unserved_aircraft_energy_kwh": sched["unserved_aircraft_energy_kwh"],
-            "unserved_egse_energy_kwh": sched["unserved_egse_energy_kwh"],
-            "aircraft_charger_utilization_pct": sched[
-                "aircraft_charger_utilization_pct"
-            ],
-            "egse_charger_utilization_pct": sched["egse_charger_utilization_pct"],
-            "overall_charger_utilization_pct": sched["overall_charger_utilization_pct"],
+            "unserved_turnaround_energy_kwh": chosen_unserved_turnaround,
+            "unserved_aircraft_energy_kwh": chosen_unserved_aircraft,
+            "unserved_egse_energy_kwh": chosen_unserved_egse,
+            "aircraft_charger_utilization_pct": chosen_ac_util,
+            "egse_charger_utilization_pct": chosen_egse_util,
+            "overall_charger_utilization_pct": chosen_overall_util,
             "pv_self_consumption_pct": pv_self_consumption_pct,
             "microgrid_self_sufficiency_pct": self_sufficiency_pct,
             "bess_equivalent_full_cycles": bess_efc,

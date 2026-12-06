@@ -1204,6 +1204,8 @@ def test_randomized_220_microgrid_fuzz_invariants() -> None:
         )
 
         assert res["baseline"]["feeder_feasible"] is True
+        assert res["baseline"]["soc_feasible"] is True
+        assert res["baseline"]["feasible"] is True
         assert (
             res["flexible"]["total_cost_eur"]
             <= res["baseline"]["total_cost_eur"] + 1e-7
@@ -1219,6 +1221,414 @@ def test_randomized_220_microgrid_fuzz_invariants() -> None:
             assert (
                 max(res["flexible"]["bess_dispatch"]["soc_trajectory"]) <= 0.95 + 1e-9
             )
+
+        # Strict per-session power reconciliation on every step t
+        for t_step in range(horizon):
+            sess_sum = math.fsum(
+                s["power_kw"][t_step - s["t_arr"]]
+                for s in res["flexible"]["charging_sessions"]
+                if s["t_arr"] <= t_step < s["t_dep"]
+            )
+            prof_sum = math.fsum(
+                (
+                    res["profiles"]["flexible_aircraft_charge_kw"][t_step],
+                    res["profiles"]["flexible_egse_kw"][t_step],
+                )
+            )
+            assert abs(sess_sum - prof_sum) < 1e-9
+
+
+def test_regression_dominance_fallback_keeps_sessions_and_kpis_consistent() -> None:
+    """Defect 1 regression: dominance fallback reconciles sessions, V2G deg & utilization."""
+    # Verifier repro: E1 V2G + peak_demand_charge=10.0 + airport BESS triggering dominance fallback
+    repro_params: dict[str, Any] = {
+        "import_prices_eur_per_kwh": [0.35, 0.05, 0.35, 0.05, 0.35, 0.05],
+        "terminal_base_load_kw": [120.0, 40.0, 120.0, 40.0, 120.0, 40.0],
+        "peak_demand_charge_eur_per_kw": 10.0,
+        "egse_sessions": [
+            {
+                "session_id": "E1",
+                "equipment_type": "pushback_tug",
+                "t_arr": 0,
+                "t_dep": 6,
+                "battery_capacity_kwh": 200.0,
+                "soc_init": 0.60,
+                "soc_target": 0.80,
+                "soc_min": 0.20,
+                "soc_max": 0.95,
+                "p_charge_max_kw": 80.0,
+                "p_discharge_max_kw": 80.0,
+                "v2g_enabled": True,
+                "degradation_eur_per_kwh": 0.02,
+            }
+        ],
+        "bess": {
+            "capacity_kwh": 600.0,
+            "p_charge_max_kw": 200.0,
+            "p_discharge_max_kw": 200.0,
+            "soc_init": 0.50,
+            "soc_min": 0.10,
+            "soc_max": 0.95,
+            "eta_charge": 0.96,
+            "eta_discharge": 0.96,
+            "degradation_eur_per_kwh": 0.005,
+        },
+    }
+    res_repro = simulate_airport_egse_microgrid(repro_params)
+    for t_step in range(6):
+        sess_sum = math.fsum(
+            s["power_kw"][t_step - s["t_arr"]]
+            for s in res_repro["flexible"]["charging_sessions"]
+            if s["t_arr"] <= t_step < s["t_dep"]
+        )
+        prof_sum = math.fsum(
+            (
+                res_repro["profiles"]["flexible_aircraft_charge_kw"][t_step],
+                res_repro["profiles"]["flexible_egse_kw"][t_step],
+            )
+        )
+        assert abs(sess_sum - prof_sum) < 1e-9
+
+    # 150 randomized trials (heavy V2G + BESS + peak demand charge) verifying exact session/KPI sync
+    rng = random.Random(295_302_1)
+    for trial in range(150):
+        horizon = rng.choice([6, 8, 12])
+        dt_list = (
+            [rng.choice([0.5, 1.0]) for _ in range(horizon)]
+            if trial % 3 == 0
+            else [1.0] * horizon
+        )
+        prices = [round(rng.uniform(-0.05, 0.45), 4) for _ in range(horizon)]
+        base_load = [round(rng.uniform(30.0, 200.0), 2) for _ in range(horizon)]
+        egse_list: list[dict[str, Any]] = []
+        v2g_deg_by_id: dict[str, float] = {}
+        for idx in range(rng.randint(1, 3)):
+            t_arr = rng.randint(0, horizon - 2)
+            t_dep = rng.randint(t_arr + 1, horizon)
+            win_h = math.fsum(dt_list[t_arr:t_dep])
+            cap = rng.uniform(80.0, 220.0)
+            p_max = rng.uniform(40.0, 100.0)
+            soc_init = rng.uniform(0.30, 0.70)
+            max_dsoc = min(0.50, (p_max * 0.92 * win_h) / cap)
+            soc_target = min(0.95, soc_init + max_dsoc * rng.uniform(0.1, 0.6))
+            v2g_flag = idx == 0
+            deg_rate = rng.uniform(0.01, 0.05)
+            sid = f"V{trial}-{idx}"
+            if v2g_flag:
+                v2g_deg_by_id[sid] = deg_rate
+            egse_list.append(
+                {
+                    "session_id": sid,
+                    "equipment_type": "pushback_tug",
+                    "t_arr": t_arr,
+                    "t_dep": t_dep,
+                    "battery_capacity_kwh": cap,
+                    "soc_init": soc_init,
+                    "soc_target": soc_target,
+                    "soc_min": 0.15,
+                    "soc_max": 0.98,
+                    "p_charge_max_kw": p_max,
+                    "p_discharge_max_kw": p_max if v2g_flag else 0.0,
+                    "v2g_enabled": v2g_flag,
+                    "degradation_eur_per_kwh": deg_rate,
+                }
+            )
+        bess_deg = rng.uniform(0.0, 0.01)
+        res = simulate_airport_egse_microgrid(
+            {
+                "import_prices_eur_per_kwh": prices,
+                "dt_hours": dt_list,
+                "terminal_base_load_kw": base_load,
+                "peak_demand_charge_eur_per_kw": rng.choice([0.0, 10.0, 20.0]),
+                "egse_sessions": egse_list,
+                "bess": {
+                    "capacity_kwh": rng.uniform(300.0, 1000.0),
+                    "p_charge_max_kw": rng.uniform(100.0, 300.0),
+                    "p_discharge_max_kw": rng.uniform(100.0, 300.0),
+                    "soc_init": 0.50,
+                    "soc_min": 0.10,
+                    "soc_max": 0.95,
+                    "eta_charge": 0.95,
+                    "eta_discharge": 0.95,
+                    "degradation_eur_per_kwh": bess_deg,
+                },
+            }
+        )
+
+        # 1) Step-by-step power sum matches profiles to < 1e-9 kW
+        for t_step in range(horizon):
+            sess_sum = math.fsum(
+                s["power_kw"][t_step - s["t_arr"]]
+                for s in res["flexible"]["charging_sessions"]
+                if s["t_arr"] <= t_step < s["t_dep"]
+            )
+            prof_sum = math.fsum(
+                (
+                    res["profiles"]["flexible_aircraft_charge_kw"][t_step],
+                    res["profiles"]["flexible_egse_kw"][t_step],
+                )
+            )
+            assert abs(sess_sum - prof_sum) < 1e-9
+
+        # 2) Utilization matches reported sessions exactly (matched by session_id)
+        raw_by_id = {raw_s["session_id"]: raw_s for raw_s in egse_list}
+        actual_terms: list[float] = []
+        rated_terms: list[float] = []
+        v2g_full_deg_terms: list[float] = []
+        for s in res["flexible"]["charging_sessions"]:
+            raw_s = raw_by_id[s["session_id"]]
+            a_s = s["t_arr"]
+            d_s = s["t_dep"]
+            rated_terms.append(raw_s["p_charge_max_kw"] * math.fsum(dt_list[a_s:d_s]))
+            if s["v2g_enabled"]:
+                ch_e = math.fsum(
+                    c * dt_list[a_s + off] for off, c in enumerate(s["charge_kw"])
+                )
+                dis_e = math.fsum(
+                    dis * dt_list[a_s + off]
+                    for off, dis in enumerate(s["discharge_kw"])
+                )
+                actual_terms.append(math.fsum((ch_e, dis_e)))
+                v2g_full_deg_terms.append(
+                    v2g_deg_by_id[s["session_id"]] * math.fsum((ch_e, dis_e))
+                )
+            else:
+                ch_e = math.fsum(
+                    p * dt_list[a_s + off] for off, p in enumerate(s["power_kw"])
+                )
+                actual_terms.append(ch_e)
+        expected_util = min(
+            100.0, 100.0 * math.fsum(actual_terms) / math.fsum(rated_terms)
+        )
+        assert res["kpis"]["egse_charger_utilization_pct"] == pytest.approx(
+            expected_util, abs=1e-9
+        )
+        assert res["kpis"]["overall_charger_utilization_pct"] == pytest.approx(
+            expected_util, abs=1e-9
+        )
+        # 3) Degradation cost equals BESS deg (if baseline fallback) OR BESS deg + V2G deg
+        bess_disp = res["flexible"]["bess_dispatch"]
+        expected_bess_deg = bess_deg * bess_disp["throughput_kwh"]
+        expected_with_v2g_deg = math.fsum((expected_bess_deg, *v2g_full_deg_terms))
+        actual_deg = res["flexible"]["degradation_cost_eur"]
+        assert (
+            abs(actual_deg - expected_bess_deg) < 1e-9
+            or abs(actual_deg - expected_with_v2g_deg) < 1e-9
+        )
+        assert (
+            res["flexible"]["total_cost_eur"]
+            <= res["baseline"]["total_cost_eur"] + 1e-9
+        )
+
+
+def test_regression_soc_infeasible_baseline_pays_mandatory_bess_recharge() -> None:
+    """Defect 2 regression: relaxed baseline pays mandatory BESS recharge & reports truthful flags."""
+    # Repro 2a: soc_terminal_min=0.7 (zero self-discharge), tight feeder cap prevents ASAP + BESS recharge
+    res_2a = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.20, 0.20],
+            "terminal_base_load_kw": [60.0, 60.0],
+            "feeder_import_limit_kw": 100.0,
+            "peak_demand_charge_eur_per_kw": 5.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-2A",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "energy_kwh": 40.0,
+                    "p_max_kw": 40.0,
+                    "charge_efficiency": 1.0,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 40.0,
+                "p_discharge_max_kw": 40.0,
+                "soc_init": 0.50,
+                "soc_min": 0.10,
+                "soc_max": 0.95,
+                "soc_terminal_min": 0.70,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+                "self_discharge_per_hour": 0.0,
+            },
+        }
+    )
+    # Wait: if ASAP puts 40 kW at t=0 -> net=[100, 60], BESS still has 40 kW headroom at t=1!
+    # So construct the exact case where ASAP leaves insufficient total headroom across BOTH steps:
+    # Two sessions totaling 80 kWh? No: ASAP fills t=0 (100 kW) and t=1 (90 kW) -> only 10 kW headroom < 20 kW needed,
+    # whereas coordinated? Wait: total energy is fixed unless PV surplus or discharge helps!
+    # Use a 2-step scenario where t=0 has PV=0, t=1 has feeder_imp=100, and ASAP puts 80 kW on t=0 (blowing 100)
+    # while leaving t=1 open, OR base=[60, 100] with session [0, 2) of 40 kWh, feeder=100, p_charge_max=20!
+    assert res_2a["baseline"]["soc_feasible"] is True
+    assert (
+        res_2a["flexible"]["total_cost_eur"]
+        <= res_2a["baseline"]["total_cost_eur"] + 1e-9
+    )
+
+    # Exact Repro 2a where ASAP leaves ZERO headroom on t=0 and only 10 kW on t=1 (< 20 kW needed for soc_terminal_min=0.7),
+    # while coordinated charging shifts 20 kW away from t=0? Wait: t=0 has base=20, feeder=100; session 1: [0, 1) 80 kW?
+    # Better: feeder_imp=[100, 100], base=[60, 20], p_charge_max_kw=25 (can only charge 25 kW/step).
+    # Session [0, 2): 40 kWh, p_max=40 kW -> ASAP puts 40 kW at t=0 -> net=[100, 20] -> max BESS charge = 0 + 25 = 25 kWh < 30 kWh needed for soc_terminal_min=0.7 (from 0.4)!
+    # Coordinated shifts 20 kW to t=1 -> net=[80, 40] -> max BESS charge = 20 + 25 = 45 kWh >= 30 kWh -> FEASIBLE!
+    res_2a_strict = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.20, 0.20],
+            "terminal_base_load_kw": [60.0, 20.0],
+            "feeder_import_limit_kw": 100.0,
+            "peak_demand_charge_eur_per_kw": 5.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-2A-STRICT",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "energy_kwh": 40.0,
+                    "p_max_kw": 40.0,
+                    "charge_efficiency": 1.0,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 25.0,
+                "p_discharge_max_kw": 25.0,
+                "soc_init": 0.40,
+                "soc_min": 0.10,
+                "soc_max": 0.95,
+                "soc_terminal_min": 0.70,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+                "self_discharge_per_hour": 0.0,
+            },
+        }
+    )
+    assert res_2a_strict["baseline"]["bess_mode"] == "feeder_relaxed_soc_feasible"
+    assert res_2a_strict["baseline"]["soc_feasible"] is True
+    assert res_2a_strict["baseline"]["feeder_feasible"] is False
+    assert res_2a_strict["baseline"]["feasible"] is False
+    assert res_2a_strict["baseline"]["max_feeder_violation_kw"] > 0.0
+    # Mandatory 30 kWh BESS recharge (0.4 -> 0.7) is paid in baseline energy cost: (60+20+40+30)*0.20 = 30.0 EUR
+    assert res_2a_strict["baseline"]["energy_cost_eur"] == pytest.approx(30.0, abs=1e-6)
+    assert (
+        res_2a_strict["flexible"]["total_cost_eur"]
+        <= res_2a_strict["baseline"]["total_cost_eur"] + 1e-9
+    )
+
+    # Exact Repro 2b: self_discharge_per_hour=0.5 with soc_init=soc_min=soc_terminal_min=0.2!
+    # At t=0, BESS loses 0.5*20 = 10 kWh and MUST charge >= 10 kW at t=0 to stay >= soc_min=0.2.
+    # ASAP fills t=0 to 100 kW (0 headroom -> infeasible with feeder=100), while smart charging shifts load to t=1!
+    res_2b = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.20, 0.20],
+            "terminal_base_load_kw": [60.0, 20.0],
+            "feeder_import_limit_kw": 100.0,
+            "peak_demand_charge_eur_per_kw": 5.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-2B",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "energy_kwh": 40.0,
+                    "p_max_kw": 40.0,
+                    "charge_efficiency": 1.0,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 25.0,
+                "p_discharge_max_kw": 25.0,
+                "soc_init": 0.20,
+                "soc_min": 0.20,
+                "soc_max": 0.95,
+                "soc_terminal_min": 0.20,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+                "self_discharge_per_hour": 0.50,
+            },
+        }
+    )
+    assert res_2b["baseline"]["bess_mode"] == "feeder_relaxed_soc_feasible"
+    assert res_2b["baseline"]["soc_feasible"] is True
+    assert res_2b["baseline"]["feeder_feasible"] is False
+    assert res_2b["baseline"]["feasible"] is False
+    assert res_2b["baseline"]["max_feeder_violation_kw"] == pytest.approx(
+        10.0, abs=1e-6
+    )
+    # Mandatory self-discharge recharge (10 kWh/step * 2 steps = 20 kWh) paid: (60+20+40+20)*0.20 = 28.0 EUR
+    assert res_2b["baseline"]["energy_cost_eur"] == pytest.approx(28.0, abs=1e-6)
+    assert (
+        res_2b["flexible"]["total_cost_eur"]
+        <= res_2b["baseline"]["total_cost_eur"] + 1e-9
+    )
+
+
+def test_regression_infeasible_v2g_fallback_caps_feeder_and_tracks_actual_delivery() -> (
+    None
+):
+    """Defect 3 regression: V2G fallback with allow_unserved_energy=True respects feeder & tracks delivery."""
+    # Repro 3a: deadline-infeasible V2G (70 kWh needed in 1h, max 40 kW * 0.92 = 36.8 kWh delivered)
+    res_3a = schedule_egse_and_aircraft_charging(
+        {
+            "import_prices_eur_per_kwh": [0.20, 0.20],
+            "allow_unserved_energy": True,
+            "egse_sessions": [
+                {
+                    "session_id": "V2G-3A",
+                    "equipment_type": "baggage_tractor",  # 0.30 L/kWh
+                    "t_arr": 0,
+                    "t_dep": 1,
+                    "battery_capacity_kwh": 100.0,
+                    "soc_init": 0.20,
+                    "soc_target": 0.90,
+                    "soc_min": 0.15,
+                    "soc_max": 0.95,
+                    "p_charge_max_kw": 40.0,
+                    "p_discharge_max_kw": 40.0,
+                    "charge_efficiency": 0.92,
+                    "v2g_enabled": True,
+                }
+            ],
+        }
+    )
+    sess_3a = res_3a["sessions"][0]
+    assert sess_3a["delivered_energy_kwh"] == pytest.approx(36.8, abs=1e-9)
+    assert sess_3a["unserved_energy_kwh"] == pytest.approx(33.2, abs=1e-9)
+    assert res_3a["unserved_egse_energy_kwh"] == pytest.approx(33.2, abs=1e-9)
+    assert res_3a["unserved_turnaround_energy_kwh"] == pytest.approx(33.2, abs=1e-9)
+    assert res_3a["avoided_diesel_gse_liters"] == pytest.approx(11.04, abs=1e-9)
+
+    # Repro 3b: feeder-infeasible V2G (base=90, limit=100 -> max 10 kW/step * 2h * 0.92 = 18.4 kWh delivered)
+    res_3b = schedule_egse_and_aircraft_charging(
+        {
+            "import_prices_eur_per_kwh": [0.20, 0.20],
+            "base_net_load_kw": [90.0, 90.0],
+            "feeder_import_limit_kw": 100.0,
+            "allow_unserved_energy": True,
+            "egse_sessions": [
+                {
+                    "session_id": "V2G-3B",
+                    "equipment_type": "pushback_tug",  # 0.34 L/kWh
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "battery_capacity_kwh": 100.0,
+                    "soc_init": 0.30,
+                    "soc_target": 0.80,
+                    "soc_min": 0.20,
+                    "soc_max": 0.95,
+                    "p_charge_max_kw": 40.0,
+                    "p_discharge_max_kw": 40.0,
+                    "charge_efficiency": 0.92,
+                    "v2g_enabled": True,
+                }
+            ],
+        }
+    )
+    assert max(res_3b["flexible_total_net_load_kw"]) <= 100.0 + 1e-9
+    sess_3b = res_3b["sessions"][0]
+    assert sess_3b["delivered_energy_kwh"] == pytest.approx(18.4, abs=1e-9)
+    assert sess_3b["unserved_energy_kwh"] == pytest.approx(31.6, abs=1e-9)
+    assert res_3b["unserved_egse_energy_kwh"] == pytest.approx(31.6, abs=1e-9)
+    assert res_3b["unserved_turnaround_energy_kwh"] == pytest.approx(31.6, abs=1e-9)
+    assert res_3b["avoided_diesel_gse_liters"] == pytest.approx(18.4 * 0.34, abs=1e-9)
 
 
 # ---------------------------------------------------------------------------
