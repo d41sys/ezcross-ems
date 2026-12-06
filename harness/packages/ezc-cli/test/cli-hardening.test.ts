@@ -1,0 +1,927 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AuthStorage, type FetchLike, type Model } from "@ezcross/ezc-ai";
+import type { AgentSessionEvent } from "@ezcross/ezc-harness";
+import {
+	BOOLEAN_FLAGS,
+	flagBool,
+	flagNumber,
+	flagString,
+	parseArgv,
+	parseModelRef,
+} from "../src/args.ts";
+import {
+	redactSensitiveText,
+	resolveBackendToken,
+	stripControlAndAnsi,
+	validateAuthToken,
+	validateHttpBaseUrl,
+} from "../src/backend-auth.ts";
+import { COMMAND_NAMES, COMMANDS, getCommandHelp, isSubcommand, rootHelp } from "../src/cli-commands.ts";
+import { createIo } from "../src/io.ts";
+import { runLoginCommand, runLogoutCommand } from "../src/login.ts";
+import { renderModelsTable, resolveModelOrExit, runModelsCommand } from "../src/models-cmd.ts";
+import {
+	compactArgs,
+	createSessionRenderer,
+	safeJsonStringify,
+	sanitizeInlineText,
+	sanitizeTerminalText,
+	truncateSafe,
+} from "../src/render.ts";
+
+function captureIo(overrides: Parameters<typeof createIo>[0] = {}) {
+	let stdout = "";
+	let stderr = "";
+	const io = createIo({
+		...overrides,
+		stdout: text => {
+			stdout += text;
+		},
+		stderr: text => {
+			stderr += text;
+		},
+	});
+	return {
+		io,
+		get stdout() {
+			return stdout;
+		},
+		get stderr() {
+			return stderr;
+		},
+	};
+}
+
+function makeJwt(header: unknown, payload: unknown, sig = "sig123"): string {
+	const enc = (value: unknown) => Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+	return `${enc(header)}.${enc(payload)}.${sig}`;
+}
+
+describe("args.ts hardening", () => {
+	it("protects BOOLEAN_FLAGS and parsed.flags against prototype keys and pollution", () => {
+		expect(Object.getPrototypeOf(BOOLEAN_FLAGS)).toBeNull();
+		expect(Object.isFrozen(BOOLEAN_FLAGS)).toBe(true);
+		expect(BOOLEAN_FLAGS["constructor"]).toBeUndefined();
+		expect(BOOLEAN_FLAGS["toString"]).toBeUndefined();
+		expect(BOOLEAN_FLAGS["__proto__"]).toBeUndefined();
+
+		const parsed = parseArgv([
+			"--__proto__=polluted",
+			"--constructor=evil",
+			"--prototype=evil",
+			"--toString",
+			"val",
+			"run",
+		]);
+		expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+		expect(Object.getPrototypeOf(parsed.flags)).toBeNull();
+		expect(parsed.flags["__proto__"]).toBeUndefined();
+		expect(parsed.flags["constructor"]).toBeUndefined();
+		expect(parsed.flags["prototype"]).toBeUndefined();
+		// `--toString` is not a boolean flag, so it consumes `val` rather than leaking `val` as command.
+		expect(flagString(parsed.flags, "toString")).toBe("val");
+		expect(parsed.command).toBe("run");
+	});
+
+	it("ignores empty flag names (--=val) and malformed triple-dash flags (---bad)", () => {
+		const parsed = parseArgv(["run", "--=ignored", "---bad", "kept", "--model", "anthropic/claude-sonnet-4-5"]);
+		expect(Object.hasOwn(parsed.flags, "")).toBe(false);
+		expect(Object.hasOwn(parsed.flags, "-bad")).toBe(false);
+		expect(parsed.command).toBe("run");
+		expect(parsed.positionals).toEqual(["kept"]);
+		expect(flagString(parsed.flags, "model")).toBe("anthropic/claude-sonnet-4-5");
+	});
+
+	it("handles missing flag values, duplicate flags, empty values, and -- end-of-options", () => {
+		const missingAtEnd = parseArgv(["run", "--model"]);
+		expect(flagString(missingAtEnd.flags, "model")).toBeUndefined();
+		expect(flagBool(missingAtEnd.flags, "model")).toBe(true);
+
+		const missingBeforeFlag = parseArgv(["run", "--model", "--prompt", "hello"]);
+		expect(flagString(missingBeforeFlag.flags, "model")).toBeUndefined();
+		expect(flagString(missingBeforeFlag.flags, "prompt")).toBe("hello");
+
+		const dupThenBare = parseArgv(["run", "--model", "anthropic/a", "--model"]);
+		expect(flagString(dupThenBare.flags, "model")).toBeUndefined();
+
+		const dupLastWins = parseArgv(["run", "--model", "anthropic/a", "--model", "openai/gpt-4.1"]);
+		expect(flagString(dupLastWins.flags, "model")).toBe("openai/gpt-4.1");
+
+		const emptyVal = parseArgv(["run", "--model="]);
+		expect(flagString(emptyVal.flags, "model")).toBe("");
+
+		const afterSep = parseArgv(["run", "--model", "anthropic/a", "--", "--prompt", "not-a-flag", "--yes"]);
+		expect(afterSep.command).toBe("run");
+		expect(flagString(afterSep.flags, "model")).toBe("anthropic/a");
+		expect(flagString(afterSep.flags, "prompt")).toBeUndefined();
+		expect(flagBool(afterSep.flags, "yes")).toBe(false);
+		expect(afterSep.positionals).toEqual(["--prompt", "not-a-flag", "--yes"]);
+
+		const leadingSep = parseArgv(["--", "run", "--help"]);
+		expect(leadingSep.command).toBeUndefined();
+		expect(leadingSep.positionals).toEqual(["run", "--help"]);
+		expect(flagBool(leadingSep.flags, "help")).toBe(false);
+	});
+
+	it("flagString and flagBool ignore prototype properties on plain objects", () => {
+		const plain = {} as Record<string, string | true>;
+		expect(flagString(plain, "toString")).toBeUndefined();
+		expect(flagString(plain, "constructor")).toBeUndefined();
+		expect(flagBool(plain, "toString")).toBe(false);
+		expect(flagBool(plain, "constructor")).toBe(false);
+		expect(flagBool({ yes: "TRUE" }, "yes")).toBe(true);
+		expect(flagBool({ yes: " 1 " }, "yes")).toBe(true);
+		expect(flagBool({ yes: "false" }, "yes")).toBe(false);
+		expect(flagBool({ yes: "0" }, "yes")).toBe(false);
+	});
+
+	it("flagNumber enforces strict finite numeric parsing and bounds", () => {
+		const plain = {} as Record<string, string | true>;
+		expect(flagNumber(plain, "max-turns")).toBeUndefined();
+		expect(flagNumber(plain, "toString")).toBeUndefined();
+
+		expect(flagNumber(parseArgv(["--max-turns", "12"]).flags, "max-turns", { min: 1, max: 100, integer: true })).toBe(12);
+		expect(flagNumber(parseArgv(["--temp=0.5"]).flags, "temp", { min: 0, max: 2 })).toBe(0.5);
+
+		expect(() => flagNumber(parseArgv(["--max-turns"]).flags, "max-turns")).toThrow(/requires a numeric value/);
+		for (const bad of ["", "   ", "NaN", "Infinity", "-Infinity", "10abc", "0x10", "1e999", "1_000"]) {
+			expect(() => flagNumber({ "max-turns": bad }, "max-turns")).toThrow(/finite number/);
+		}
+		expect(() => flagNumber({ "max-turns": "2.5" }, "max-turns", { integer: true })).toThrow(/integer/);
+		expect(() => flagNumber({ "max-turns": "-1" }, "max-turns", { min: 0 })).toThrow(/>= 0/);
+		expect(() => flagNumber({ "max-turns": "500" }, "max-turns", { max: 100 })).toThrow(/<= 100/);
+	});
+
+	it("parseModelRef rejects whitespace, control characters, and ANSI escapes while preserving multi-slash ids", () => {
+		expect(parseModelRef("local/hf.co/org/model:q4")).toEqual({
+			provider: "local",
+			id: "hf.co/org/model:q4",
+		});
+
+		for (const bad of [
+			"",
+			"/",
+			" / ",
+			"anthropic/",
+			"/claude",
+			"anthropic/   ",
+			"  anthropic/claude",
+			"anthropic/claude  ",
+			"anth ropic/claude",
+			"anthropic/claude\r\nX-Inject: 1",
+			"anthropic/claude\x00null",
+		]) {
+			expect(() => parseModelRef(bad)).toThrow(/Invalid model ref/);
+		}
+
+		let thrown = "";
+		try {
+			parseModelRef("anthropic/claude\x1b[31mRED\x1b[0m");
+		} catch (error) {
+			thrown = error instanceof Error ? error.message : String(error);
+		}
+		expect(thrown).not.toContain("\x1b");
+		expect(thrown).toContain("Invalid model ref");
+	});
+});
+
+describe("backend-auth.ts hardening", () => {
+	it("validateHttpBaseUrl accepts http(s), trims slashes, and blocks bad schemes/creds/queries/control chars", () => {
+		expect(validateHttpBaseUrl("http://localhost:8000/api/v1///")).toBe("http://localhost:8000/api/v1");
+		expect(validateHttpBaseUrl("  https://ems.example.org/api/v1/  ")).toBe("https://ems.example.org/api/v1");
+		expect(validateHttpBaseUrl("http://127.0.0.1:8000/")).toBe("http://127.0.0.1:8000");
+
+		for (const bad of [
+			"",
+			"   ",
+			"not-a-url",
+			"file:///etc/passwd",
+			"javascript:alert(1)",
+			"ftp://example.com/api",
+			"data:text/plain,hi",
+			"http://localhost:8000/api?foo=bar",
+			"http://localhost:8000/api#frag",
+			"http://localhost:8000\r\nX-Evil: 1",
+			"http://localhost:8000/api with space",
+		]) {
+			expect(() => validateHttpBaseUrl(bad)).toThrow();
+		}
+
+		// Embedded credentials rejected without leaking the secret password.
+		let credErr = "";
+		try {
+			validateHttpBaseUrl("https://admin:super-secret-pass@ems.example.org/api/v1");
+		} catch (error) {
+			credErr = error instanceof Error ? error.message : String(error);
+		}
+		expect(credErr).toContain("embedded credentials");
+		expect(credErr).not.toContain("super-secret-pass");
+	});
+
+	it("validateAuthToken handles opaque tokens, valid JWTs, expired/malformed JWTs, and header injection", () => {
+		const fixedNow = 1_700_000_000_000;
+		expect(validateAuthToken("jwt-test", { nowMs: fixedNow })).toBe("jwt-test");
+		expect(validateAuthToken("  from-login  ", { nowMs: fixedNow })).toBe("from-login");
+
+		const validJwt = makeJwt({ alg: "HS256", typ: "JWT" }, { sub: "u1", exp: Math.floor(fixedNow / 1000) + 300 });
+		expect(validateAuthToken(validJwt, { nowMs: fixedNow })).toBe(validJwt);
+
+		const expiredJwt = makeJwt({ alg: "HS256", typ: "JWT" }, { sub: "u1", exp: Math.floor(fixedNow / 1000) - 1 });
+		expect(() => validateAuthToken(expiredJwt, { nowMs: fixedNow })).toThrow(/expired/);
+
+		const badExpJwt = makeJwt({ alg: "HS256" }, { exp: "tomorrow" });
+		expect(() => validateAuthToken(badExpJwt, { nowMs: fixedNow })).toThrow(/malformed JWT exp/);
+
+		const badPayloadJwt = `${Buffer.from('{"alg":"HS256"}').toString("base64url")}.not-valid-json!.sig`;
+		expect(() => validateAuthToken(badPayloadJwt, { nowMs: fixedNow })).toThrow(/malformed JWT payload/);
+
+		const truncatedJwt = `${Buffer.from('{"alg":"HS256"}').toString("base64url")}.${Buffer.from('{"sub":"1"}').toString("base64url")}`;
+		expect(() => validateAuthToken(truncatedJwt, { nowMs: fixedNow })).toThrow(/truncated JWT/);
+
+		const badHeaderJwt = "eyJnot_valid_json.eyJzdWIiOiIxIn0.sig";
+		expect(() => validateAuthToken(badHeaderJwt, { nowMs: fixedNow })).toThrow(/malformed JWT header/);
+
+		// Header / CRLF / whitespace injection must fail without echoing the secret token.
+		for (const bad of ["secretval\r\nX-Inject: 1", "secretval\nnext", "secretval with space", "secretval\x00null", "", "   "]) {
+			let msg = "";
+			try {
+				validateAuthToken(bad, { nowMs: fixedNow });
+			} catch (error) {
+				msg = error instanceof Error ? error.message : String(error);
+			}
+			expect(msg).not.toBe("");
+			expect(msg).not.toContain("X-Inject");
+			expect(msg).not.toContain("secretval");
+		}
+	});
+
+	it("redactSensitiveText strips ANSI/control chars and scrubs passwords, Bearer, JWTs, API keys, and URL creds", () => {
+		const jwt = makeJwt({ alg: "HS256" }, { sub: "u1" });
+		const raw = [
+			"\x1b[31mError\x1b[0m",
+			"password=my-secret-pw",
+			'{"password":"short","access_token":"tok123"}',
+			"Authorization: Bearer super-bearer-tok",
+			`token ${jwt}`,
+			"key sk-ant-api03-abcdef123456",
+			"url https://alice:urlpass99@host.local/v1",
+			"echo my-secret-pw",
+		].join("\n");
+		const safe = redactSensitiveText(raw, ["my-secret-pw"]);
+		expect(safe).not.toContain("\x1b");
+		expect(safe).not.toContain("\n");
+		expect(safe).not.toContain("my-secret-pw");
+		expect(safe).not.toContain("short");
+		expect(safe).not.toContain("tok123");
+		expect(safe).not.toContain("super-bearer-tok");
+		expect(safe).not.toContain(jwt);
+		expect(safe).not.toContain("sk-ant-api03-abcdef123456");
+		expect(safe).not.toContain("urlpass99");
+		expect(safe).toContain("[REDACTED]");
+	});
+
+	it("resolveBackendToken rejects invalid backend URLs even when EZCROSS_TOKEN is set", async () => {
+		await expect(
+			resolveBackendToken({
+				backendUrl: "file:///etc/passwd",
+				env: { EZCROSS_TOKEN: "jwt-test" },
+			}),
+		).rejects.toThrow(/http or https/);
+	});
+
+	it("resolveBackendToken redacts passwords/tokens from error bodies and handles non-JSON/truncated/malformed 200 bodies", async () => {
+		const secretPass = "VerySecretPass!42";
+		const leakedJwt = makeJwt({ alg: "HS256" }, { sub: "u1" });
+		const failFetch: FetchLike = async () =>
+			new Response(
+				`\x1b[31m<html>500 failed for ${secretPass} Bearer tok999 ${leakedJwt}</html>\x1b[0m`,
+				{ status: 500, statusText: "Internal Server Error" },
+			);
+
+		let err500 = "";
+		try {
+			await resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1///",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: secretPass },
+				fetch: failFetch,
+			});
+		} catch (error) {
+			err500 = error instanceof Error ? error.message : String(error);
+		}
+		expect(err500).toContain("Backend login failed (500)");
+		expect(err500).not.toContain(secretPass);
+		expect(err500).not.toContain("tok999");
+		expect(err500).not.toContain(leakedJwt);
+		expect(err500).not.toContain("\x1b");
+
+		// Non-JSON / HTML / truncated / empty / primitive / array 200 responses
+		for (const body of ["", "<html>ok</html>", '{"access_token":', "null", "[]", "123", '{"access_token":42}', '{"access_token":"   "}']) {
+			const bad200: FetchLike = async () => new Response(body, { status: 200 });
+			await expect(
+				resolveBackendToken({
+					backendUrl: "http://localhost:8000/api/v1",
+					env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+					fetch: bad200,
+				}),
+			).rejects.toThrow(/invalid JSON|missing access_token/);
+		}
+
+		// Server returning CRLF-injected or expired access_token
+		const crlfFetch: FetchLike = async () => Response.json({ access_token: "good\r\nX-Inject: bad" });
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				fetch: crlfFetch,
+			}),
+		).rejects.toThrow(/whitespace or control/);
+
+		const fixedNow = 1_700_000_000_000;
+		const expiredServerToken = makeJwt({ alg: "HS256" }, { exp: Math.floor(fixedNow / 1000) - 60 });
+		const expiredFetch: FetchLike = async () => Response.json({ access_token: expiredServerToken });
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				fetch: expiredFetch,
+				now: () => fixedNow,
+			}),
+		).rejects.toThrow(/expired/);
+	});
+
+	it("resolveBackendToken handles network failures, pre-aborted AbortSignal, and control chars in email", async () => {
+		const secretPass = "NetErrSecret!99";
+		const netFailFetch: FetchLike = async () => {
+			throw new Error(`ECONNREFUSED for password=${secretPass}`);
+		};
+		let netMsg = "";
+		try {
+			await resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: secretPass },
+				fetch: netFailFetch,
+			});
+		} catch (error) {
+			netMsg = error instanceof Error ? error.message : String(error);
+		}
+		expect(netMsg).toContain("Backend login request failed");
+		expect(netMsg).not.toContain(secretPass);
+
+		const ac = new AbortController();
+		ac.abort();
+		const abortFetch: FetchLike = async (_url, init) => {
+			if (init?.signal?.aborted) throw new Error("aborted");
+			return Response.json({ access_token: "never" });
+		};
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				fetch: abortFetch,
+				signal: ac.signal,
+			}),
+		).rejects.toThrow(/aborted/);
+
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "bad\r\n@example.com", EZCROSS_PASSWORD: "pw" },
+			}),
+		).rejects.toThrow(/Invalid EZCROSS_EMAIL/);
+
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				timeoutMs: Number.NaN,
+			}),
+		).rejects.toThrow(/timeoutMs/);
+	});
+
+	it("stripControlAndAnsi removes C0/C1/CSI/OSC sequences cleanly", () => {
+		expect(stripControlAndAnsi("ok\x1b[31mred\x1b[0m\x1b]52;c;abc\x07\r\nline2")).toBe("okred line2");
+	});
+});
+
+describe("cli-commands.ts hardening", () => {
+	it("uses null-prototype frozen COMMAND_NAMES and rejects prototype/malformed command names", () => {
+		expect(Object.getPrototypeOf(COMMAND_NAMES)).toBeNull();
+		expect(Object.isFrozen(COMMAND_NAMES)).toBe(true);
+		expect(Object.isFrozen(COMMANDS)).toBe(true);
+		expect(Object.isFrozen(COMMANDS[0])).toBe(true);
+
+		for (const protoKey of ["constructor", "__proto__", "toString", "valueOf", "hasOwnProperty", "prototype"]) {
+			expect(COMMAND_NAMES[protoKey]).toBeUndefined();
+			expect(protoKey in COMMAND_NAMES).toBe(false);
+			expect(isSubcommand(protoKey)).toBe(false);
+			expect(getCommandHelp(protoKey)).toBeUndefined();
+		}
+
+		for (const bad of ["", "   ", "/login", "/quit", " login ", "LOGIN", "login\n", undefined]) {
+			expect(isSubcommand(bad)).toBe(false);
+			expect(getCommandHelp(bad)).toBeUndefined();
+		}
+
+		for (const valid of ["login", "logout", "models", "chat", "run", "eval"]) {
+			expect(isSubcommand(valid)).toBe(true);
+			expect(getCommandHelp(valid)?.name).toBe(valid);
+		}
+		expect(rootHelp()).toContain("ezc <command> [options]");
+	});
+});
+
+describe("login.ts hardening", () => {
+	let home: string;
+
+	beforeEach(() => {
+		home = mkdtempSync(join(tmpdir(), "ezc-login-harden-"));
+	});
+
+	afterEach(() => {
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	it("rejects prototype/ANSI-injected providers cleanly without terminal escape leakage", async () => {
+		const auth = new AuthStorage({ home, platform: "linux", env: {} });
+		for (const bad of ["constructor", "__proto__", "toString", "\x1b[31mFAKE\x1b[0m\r\nInjected"]) {
+			const cap = captureIo();
+			const code = await runLoginCommand({ provider: bad, apiKey: "sk-valid-key", auth, io: cap.io });
+			expect(code).toBe(1);
+			expect(cap.stderr).toContain("Unknown provider");
+			expect(cap.stderr).not.toContain("\x1b");
+			expect(cap.stderr.trim().split("\n")).toHaveLength(1);
+		}
+	});
+
+	it("fails immediately on explicit empty --api-key without invoking readHidden", async () => {
+		const auth = new AuthStorage({ home, platform: "linux", env: {} });
+		let prompted = false;
+		const cap = captureIo({
+			readHidden: async () => {
+				prompted = true;
+				return "sk-should-not-read";
+			},
+		});
+		const code = await runLoginCommand({ provider: "anthropic", apiKey: "   ", auth, io: cap.io });
+		expect(code).toBe(1);
+		expect(prompted).toBe(false);
+		expect(cap.stderr).toContain("empty API key");
+	});
+
+	it("catches readHidden errors (e.g. Ctrl-C Interrupted) without unhandled rejection", async () => {
+		const auth = new AuthStorage({ home, platform: "linux", env: {} });
+		const cap = captureIo({
+			readHidden: async () => {
+				throw new Error("Interrupted");
+			},
+		});
+		const code = await runLoginCommand({ provider: "anthropic", auth, io: cap.io });
+		expect(code).toBe(1);
+		expect(cap.stderr).toContain("Login failed: Interrupted");
+	});
+
+	it("rejects API keys with whitespace, CRLF, NUL, or ANSI without echoing the key", async () => {
+		const auth = new AuthStorage({ home, platform: "linux", env: {} });
+		for (const badKey of ["sk-test\r\nX-Evil: 1", "sk-test with space", "sk-test\x00null", "sk-test\x1b[31m"]) {
+			const cap = captureIo();
+			const code = await runLoginCommand({ provider: "anthropic", apiKey: badKey, auth, io: cap.io });
+			expect(code).toBe(1);
+			expect(cap.stderr).toContain("whitespace or control characters");
+			expect(cap.stderr).not.toContain("sk-test");
+			expect(cap.stderr).not.toContain("\x1b");
+		}
+	});
+
+	it("redacts API key and ANSI escapes when auth.setApiKey or deleteApiKey throws", async () => {
+		const secretKey = "sk-ant-super-secret-987654";
+		const auth = new AuthStorage({
+			home,
+			platform: "darwin",
+			env: {},
+			runCommand: async () => ({
+				exitCode: 1,
+				stdout: "",
+				stderr: `\x1b[31msecurity failed with -w ${secretKey}\x1b[0m`,
+			}),
+		});
+		const cap = captureIo();
+		const code = await runLoginCommand({ provider: "anthropic", apiKey: secretKey, auth, io: cap.io });
+		expect(code).toBe(1);
+		expect(cap.stderr).toContain("Login failed:");
+		expect(cap.stderr).not.toContain(secretKey);
+		expect(cap.stderr).not.toContain("\x1b");
+		expect(cap.stderr).toContain("[REDACTED]");
+
+		const failingLogoutAuth = new AuthStorage({
+			home,
+			platform: "darwin",
+			env: {},
+			runCommand: async () => {
+				throw new Error(`\x1b[31mkeychain err Bearer leaked-tok-123\x1b[0m`);
+			},
+		});
+		const capOut = captureIo();
+		const logoutCode = await runLogoutCommand({ provider: "anthropic", auth: failingLogoutAuth, io: capOut.io });
+		expect(logoutCode).toBe(1);
+		expect(capOut.stderr).not.toContain("leaked-tok-123");
+		expect(capOut.stderr).not.toContain("\x1b");
+	});
+
+	it("persists credentials with mode 0600 and refuses loose-permission auth.json without leaking the key", async () => {
+		const auth = new AuthStorage({ home, platform: "linux", env: {} });
+		const cap1 = captureIo();
+		const ok = await runLoginCommand({ provider: "anthropic", apiKey: "sk-good-0600", auth, io: cap1.io });
+		expect(ok).toBe(0);
+		expect(statSync(auth.authPath).mode & 0o777).toBe(0o600);
+
+		// Widen permissions to 0644 and verify login refuses cleanly without leaking the new key.
+		chmodSync(auth.authPath, 0o644);
+		const cap2 = captureIo();
+		const rejected = await runLoginCommand({
+			provider: "anthropic",
+			apiKey: "sk-new-secret-key-xyz",
+			auth,
+			io: cap2.io,
+		});
+		expect(rejected).toBe(1);
+		expect(cap2.stderr).toContain("chmod 600");
+		expect(cap2.stderr).not.toContain("sk-new-secret-key-xyz");
+	});
+});
+
+describe("models-cmd.ts hardening", () => {
+	let home: string;
+
+	beforeEach(() => {
+		home = mkdtempSync(join(tmpdir(), "ezc-models-harden-"));
+	});
+
+	afterEach(() => {
+		rmSync(home, { recursive: true, force: true });
+	});
+
+	it("renderModelsTable handles empty/malformed models, non-finite numbers, ANSI ids, and auth errors", async () => {
+		let resolveCalls = 0;
+		const throwingAuth = {
+			resolveApiKey: async () => {
+				resolveCalls += 1;
+				throw new Error("keychain boom sk-ant-leaked-secret");
+			},
+		} as unknown as AuthStorage;
+
+		const emptyLines = await renderModelsTable([], throwingAuth);
+		expect(emptyLines).toHaveLength(2);
+
+		const malformedModels = [
+			null as unknown as Model,
+			{
+				id: "evil\x1b[31m-id\x1b]52;c;abc\x07\nforged-row",
+				name: "evil",
+				api: "anthropic-messages",
+				provider: "anthropic",
+				baseUrl: "https://api.anthropic.com",
+				reasoning: false,
+				input: ["text"],
+				cost: { input: Number.NaN, output: Number.POSITIVE_INFINITY, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: Number.NaN,
+				maxTokens: -50,
+			},
+			{
+				id: "second-model",
+				name: "second",
+				api: "anthropic-messages",
+				provider: "anthropic",
+				baseUrl: "https://api.anthropic.com",
+				reasoning: false,
+				input: ["text"],
+				cost: undefined as unknown as Model["cost"],
+				contextWindow: Number.POSITIVE_INFINITY,
+				maxTokens: 0,
+			},
+		] as unknown as Model[];
+
+		const lines = await renderModelsTable(malformedModels, throwingAuth);
+		const rendered = lines.join("\n");
+		// Provider lookup cached once across both anthropic models.
+		expect(resolveCalls).toBe(1);
+		expect(rendered).not.toContain("\x1b");
+		expect(rendered).not.toContain("NaN");
+		expect(rendered).not.toContain("Infinity");
+		expect(rendered).not.toContain("sk-ant-leaked-secret");
+		expect(rendered).toContain("in n/a out n/a");
+		expect(rendered).toContain("key: error");
+		// Header + separator + 2 valid rows (null skipped, embedded newline collapsed so no forged row).
+		expect(lines).toHaveLength(4);
+	});
+
+	it("runModelsCommand rejects empty/whitespace/ANSI providers and invalid EZC_LOCAL_BASE_URL without leaking creds", async () => {
+		const auth = new AuthStorage({ home, platform: "linux", env: {} });
+
+		for (const badProvider of ["", "   ", "constructor", "\x1b[31mbad\x1b[0m\nline"]) {
+			const cap = captureIo();
+			const code = await runModelsCommand({ provider: badProvider, auth, io: cap.io });
+			expect(code).toBe(1);
+			expect(cap.stderr).toContain("Unknown provider");
+			expect(cap.stderr).not.toContain("\x1b");
+		}
+
+		// Explicit `ezc models local` with bad scheme or embedded credentials must fail without calling fetch.
+		let fetched = false;
+		const neverFetch: FetchLike = async () => {
+			fetched = true;
+			return Response.json({ data: [] });
+		};
+		const capBadLocal = captureIo();
+		const badCode = await runModelsCommand({
+			provider: "local",
+			auth,
+			io: capBadLocal.io,
+			env: { EZC_LOCAL_BASE_URL: "https://user:topsecret99@localhost:11434/v1" },
+			fetch: neverFetch,
+		});
+		expect(badCode).toBe(1);
+		expect(fetched).toBe(false);
+		expect(capBadLocal.stderr).toContain("embedded credentials");
+		expect(capBadLocal.stderr).not.toContain("topsecret99");
+
+		// Listing all providers with credential-bearing EZC_LOCAL_BASE_URL never leaks password.
+		const capAll = captureIo();
+		const allCode = await runModelsCommand({
+			auth,
+			io: capAll.io,
+			env: { EZC_LOCAL_BASE_URL: "https://user:topsecret99@localhost:11434/v1" },
+			fetch: neverFetch,
+		});
+		expect(allCode).toBe(0);
+		expect(fetched).toBe(false);
+		expect(capAll.stdout).not.toContain("topsecret99");
+		expect(capAll.stdout).toContain("invalid EZC_LOCAL_BASE_URL");
+	});
+
+	it("resolveModelOrExit handles prototype providers without crashing and validates resolved API keys", async () => {
+		const auth = new AuthStorage({ home, platform: "linux", env: {} });
+		for (const protoRef of ["constructor/foo", "toString/bar", "__proto__/baz", "valueOf/qux"]) {
+			const cap = captureIo();
+			const res = await resolveModelOrExit(protoRef, auth, cap.io);
+			expect(res).toEqual({ exitCode: 1 });
+			expect(cap.stderr).toContain("Unknown model");
+		}
+
+		// Stored key with CRLF injection is rejected with exit 2 and never echoed.
+		const dir = join(home, ".ezcross-agent");
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		writeFileSync(
+			join(dir, "auth.json"),
+			JSON.stringify({ anthropic: { type: "api_key", key: "sk-bad\r\nX-Inject: 1" } }),
+			{ mode: 0o600 },
+		);
+		const capBadKey = captureIo();
+		const badKeyRes = await resolveModelOrExit("anthropic/claude-sonnet-4-5", auth, capBadKey.io);
+		expect(badKeyRes).toEqual({ exitCode: 2 });
+		expect(capBadKey.stderr).toContain("Invalid API key");
+		expect(capBadKey.stderr).not.toContain("sk-bad");
+		expect(capBadKey.stderr).not.toContain("X-Inject");
+
+		// Throwing auth.resolveApiKey returns exit 2 and redacts leaked secrets.
+		const throwAuth = {
+			resolveApiKey: async () => {
+				throw new Error("boom sk-ant-leaked-999");
+			},
+		} as unknown as AuthStorage;
+		const capThrow = captureIo();
+		const throwRes = await resolveModelOrExit("anthropic/claude-sonnet-4-5", throwAuth, capThrow.io);
+		expect(throwRes).toEqual({ exitCode: 2 });
+		expect(capThrow.stderr).not.toContain("sk-ant-leaked-999");
+
+		// Local server with ANSI-injected model IDs sanitizes stderr list.
+		const evilServer: FetchLike = async () =>
+			Response.json({ data: [{ id: "qwen\x1b[31m-evil\x1b[0m" }] });
+		const capLocal = captureIo();
+		const localRes = await resolveModelOrExit("local/missing", auth, capLocal.io, {
+			env: { EZC_LOCAL_BASE_URL: "http://localhost:11434/v1" },
+			fetch: evilServer,
+		});
+		expect(localRes).toEqual({ exitCode: 1 });
+		expect(capLocal.stderr).toContain("Available: qwen-evil");
+		expect(capLocal.stderr).not.toContain("\x1b");
+	});
+});
+
+describe("render.ts hardening", () => {
+	const traceDir = mkdtempSync(join(tmpdir(), "ezc-render-harden-"));
+	afterAll(() => rmSync(traceDir, { recursive: true, force: true }));
+
+	it("truncateSafe never splits UTF-16 surrogate pairs", () => {
+		// 116 ASCII 'a' + 1 emoji (2 UTF-16 code units at indices 116..117) + 'zzzz'
+		const emoji = "🔋";
+		const str = `${"a".repeat(116)}${emoji}zzzz`;
+		const truncated = truncateSafe(str, 120);
+		expect(truncated.length).toBeLessThanOrEqual(120);
+		expect(truncated).toBe(`${"a".repeat(116)}...`);
+		// Verify no lone surrogate exists anywhere in the output.
+		for (let i = 0; i < truncated.length; i++) {
+			const code = truncated.charCodeAt(i);
+			expect(code < 0xd800 || code > 0xdfff).toBe(true);
+		}
+
+		expect(truncateSafe(`${emoji}abc`, 1)).toBe("");
+		expect(truncateSafe("abc", 0)).toBe("");
+		expect(truncateSafe("short", 10)).toBe("short");
+	});
+
+	it("sanitizeTerminalText and sanitizeInlineText strip ANSI CSI, OSC 52/8, DCS, C1, and control chars", () => {
+		const attack = [
+			"ok",
+			"\x1b[2J\x1b[H",
+			"\x1b]52;c;Y2xpcGJvYXJk\x07",
+			"\x1b]8;;https://evil.test\x1b\\click\x1b]8;;\x1b\\",
+			"\x1bP+q544e\x1b\\",
+			"\x9b31mC1\x9b0m",
+			"\x00\x07\x08\x7f",
+			"line1\r\nline2\tcol\roverwrite",
+		].join("");
+
+		const multi = sanitizeTerminalText(attack);
+		expect(multi).not.toContain("\x1b");
+		expect(multi).not.toContain("\x9b");
+		expect(multi).not.toContain("\x07");
+		expect(multi).not.toContain("\r");
+		expect(multi).not.toContain("Y2xpcGJvYXJk");
+		expect(multi).toContain("ok");
+		expect(multi).toContain("click");
+		expect(multi).toContain("line1\nline2\tcoloverwrite");
+
+		const inline = sanitizeInlineText("a\x1b[31mred\x1b[0m\r\nb\tc\x00d");
+		expect(inline).toBe("ared b cd");
+	});
+
+	it("safeJsonStringify and compactArgs handle circular, null-prototype, BigInt, throwing getters/toJSON, and depth", () => {
+		const circ: Record<string, unknown> = { a: 1 };
+		circ.self = circ;
+		expect(safeJsonStringify(circ)).toBe('{"a":1,"self":"[Circular]"}');
+
+		// Previously threw uncaught TypeError in `catch { return String(args); }`!
+		const nullProtoCirc = Object.create(null) as Record<string, unknown>;
+		nullProtoCirc.self = nullProtoCirc;
+		expect(compactArgs(nullProtoCirc)).toBe('{"self":"[Circular]"}');
+
+		// Shared non-circular references must NOT be marked [Circular].
+		const shared = { x: 42 };
+		expect(safeJsonStringify({ a: shared, b: shared })).toBe('{"a":{"x":42},"b":{"x":42}}');
+
+		// BigInt, NaN, Infinity
+		expect(safeJsonStringify({ big: 9007199254740993n, nan: Number.NaN, inf: Number.POSITIVE_INFINITY })).toBe(
+			'{"big":"9007199254740993","nan":null,"inf":null}',
+		);
+
+		// Throwing getter and throwing toJSON
+		const badGetter = {};
+		Object.defineProperty(badGetter, "boom", {
+			enumerable: true,
+			get() {
+				throw new Error("getter boom");
+			},
+		});
+		expect(safeJsonStringify(badGetter)).toBe('{"boom":"[Unserializable]"}');
+
+		const badToJson = {
+			toJSON() {
+				throw new Error("toJSON boom");
+			},
+			toString() {
+				throw new Error("toString boom");
+			},
+		};
+		expect(compactArgs(badToJson)).toBe('"[Unserializable]"');
+		expect(compactArgs(undefined)).toBe("undefined");
+
+		// Deep nesting capped cleanly without stack overflow.
+		let deep: Record<string, unknown> = { leaf: true };
+		for (let i = 0; i < 80; i++) deep = { next: deep };
+		expect(safeJsonStringify(deep)).toContain("[MaxDepth]");
+	});
+
+	it("createSessionRenderer strips split streaming ANSI/OSC sequences, sanitizes tool events, and guards non-finite pending", () => {
+		let out = "";
+		let err = "";
+		const traceFile = join(traceDir, "trace.jsonl");
+		const renderer = createSessionRenderer({
+			stdout: t => {
+				out += t;
+			},
+			stderr: t => {
+				err += t;
+			},
+			traceFile,
+		});
+
+		const deltaEvent = (delta: string) =>
+			({
+				type: "message_update",
+				message: {} as never,
+				assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta, partial: {} as never },
+			}) as unknown as AgentSessionEvent;
+
+		// Split CSI across 3 chunks, split OSC 52 across 2 chunks, split DCS across 2 chunks.
+		renderer.handle(deltaEvent("Hello \x1b"));
+		renderer.handle(deltaEvent("[31"));
+		renderer.handle(deltaEvent("mworld\x1b[0m \x1b]52;c;"));
+		renderer.handle(deltaEvent("c2VjcmV0\x07safe \x1bPfoo"));
+		renderer.handle(deltaEvent("bar\x1b\\end"));
+		renderer.handle({
+			type: "message_end",
+			message: {
+				role: "assistant",
+				content: [{ type: "text", text: "Hello world safe end" }],
+			} as never,
+		} as unknown as AgentSessionEvent);
+
+		expect(out).toBe("Hello world safe end\n");
+		expect(out).not.toContain("\x1b");
+		expect(out).not.toContain("c2VjcmV0");
+
+		// Circular null-prototype tool args + ANSI toolName + circular approval input + non-finite audit_status
+		out = "";
+		const evilArgs = Object.create(null) as Record<string, unknown>;
+		evilArgs.self = evilArgs;
+		evilArgs.note = "\x1b[31mspoof\nforged";
+		renderer.handle({
+			type: "tool_execution_start",
+			toolCallId: "tc1",
+			toolName: "run_\x1b[31mtool\nfake",
+			args: evilArgs,
+		} as unknown as AgentSessionEvent);
+		renderer.handle({
+			type: "tool_approval_requested",
+			requestId: "r1",
+			toolCallId: "tc1",
+			toolName: "write_\x1b]52;c;abc\x07tool",
+			level: "prompt\r\nFAKE",
+			input: evilArgs,
+		} as unknown as AgentSessionEvent);
+		renderer.handle({
+			type: "audit_status",
+			sessionId: "s1",
+			state: "degraded",
+			pending: Number.NaN,
+			lastError: "502 \x1b[31mBad Gateway\nExtra",
+		} as unknown as AgentSessionEvent);
+		renderer.handle({
+			type: "audit_status",
+			sessionId: "s1",
+			state: "degraded",
+			pending: -3,
+		} as unknown as AgentSessionEvent);
+
+		expect(out).not.toContain("\x1b");
+		expect(out).toContain("→ run_tool fake ");
+		expect(out).toContain('"[Circular]"');
+		expect(out).toContain("? approve write_tool (prompt FAKE) ");
+		expect(err).toContain("[audit copy degraded, unknown entries pending: 502 Bad Gateway Extra]\n");
+		expect(err).toContain("[audit copy degraded, unknown entries pending]\n");
+		expect(err).not.toContain("NaN");
+		expect(err).not.toContain("-3");
+
+		// Trace file exists, has 0600 permissions, and every line is valid JSON.
+		expect(statSync(traceFile).mode & 0o777).toBe(0o600);
+		const traceLines = readFileSync(traceFile, "utf8").trim().split("\n");
+		expect(traceLines.length).toBeGreaterThanOrEqual(10);
+		for (const line of traceLines) {
+			expect(() => JSON.parse(line)).not.toThrow();
+		}
+	});
+
+	it("createSessionRenderer --json mode handles circular/BigInt events and malformed message_end safely", () => {
+		let out = "";
+		const renderer = createSessionRenderer({
+			stdout: t => {
+				out += t;
+			},
+			json: true,
+		});
+		const circ: Record<string, unknown> = { n: 42n };
+		circ.self = circ;
+		renderer.handle({
+			type: "tool_execution_start",
+			toolCallId: "tc1",
+			toolName: "t",
+			args: circ,
+		} as unknown as AgentSessionEvent);
+		const parsed = JSON.parse(out.trim()) as { args: { n: string; self: string } };
+		expect(parsed.args).toEqual({ n: "42", self: "[Circular]" });
+
+		// Non-json malformed message_end (non-array content) must not crash.
+		let textOut = "";
+		const textRenderer = createSessionRenderer({ stdout: t => void (textOut += t) });
+		expect(() =>
+			textRenderer.handle({
+				type: "message_end",
+				message: { role: "assistant", content: null as never } as never,
+			} as unknown as AgentSessionEvent),
+		).not.toThrow();
+		expect(textOut).toBe("");
+	});
+});
