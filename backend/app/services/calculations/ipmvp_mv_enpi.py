@@ -465,6 +465,7 @@ class _SortedPrefixStats:
         "mean_y",
         "ss_tot",
         "temps",
+        "energies",
         "p_t",
         "p_t2",
         "p_yc",
@@ -476,9 +477,11 @@ class _SortedPrefixStats:
         self.mean_y = math.fsum(energy) / self.n
         paired = sorted(zip(temps, energy), key=lambda pair: pair[0])
         sorted_t = [pair[0] for pair in paired]
-        centered_y = [pair[1] - self.mean_y for pair in paired]
+        sorted_e = [pair[1] for pair in paired]
+        centered_y = [val - self.mean_y for val in sorted_e]
         self.ss_tot = math.fsum(yc * yc for yc in centered_y)
         self.temps = sorted_t
+        self.energies = sorted_e
         self.p_t = [0.0, *_running_fsum(sorted_t)]
         self.p_t2 = [0.0, *_running_fsum([t * t for t in sorted_t])]
         self.p_yc = [0.0, *_running_fsum(centered_y)]
@@ -600,7 +603,7 @@ def _build_default_candidate_grid(
     temps: Sequence[float],
     grid_step_c: float,
     max_points: int,
-) -> list[float]:
+) -> tuple[list[float], float]:
     t_min = min(temps)
     t_max = max(temps)
     span = t_max - t_min
@@ -609,11 +612,13 @@ def _build_default_candidate_grid(
             "Design matrix is singular or collinear (constant baseline temperature)"
         )
 
-    step = max(grid_step_c, span / float(max_points))
-    start_k = math.floor(t_min / step) + 1
-    end_k = math.ceil(t_max / step) - 1
+    effective_step = max(grid_step_c, span / float(max_points))
+    start_k = math.floor(t_min / effective_step) + 1
+    end_k = math.ceil(t_max / effective_step) - 1
     candidates = [
-        k * step for k in range(start_k, end_k + 1) if t_min < k * step < t_max
+        k * effective_step
+        for k in range(start_k, end_k + 1)
+        if t_min < k * effective_step < t_max
     ]
 
     if len(candidates) < 3:
@@ -622,7 +627,12 @@ def _build_default_candidate_grid(
             0.5 * (unique_t[i] + unique_t[i + 1]) for i in range(len(unique_t) - 1)
         ]
         candidates = sorted(set(candidates) | set(midpoints))
-    return candidates
+        if len(candidates) >= 2:
+            max_gap = max(
+                candidates[i + 1] - candidates[i] for i in range(len(candidates) - 1)
+            )
+            effective_step = max(effective_step, max_gap)
+    return candidates, effective_step
 
 
 def _golden_section_refine_1d(
@@ -684,6 +694,98 @@ def _build_design_columns(
         [max(0.0, t_bh - t) for t in temps],
         [max(0.0, t - t_bc) for t in temps],
     ]
+
+
+def _line_intersection_at_level(
+    xs: Sequence[float],
+    ys: Sequence[float],
+    level: float,
+    lo: float,
+    hi: float,
+) -> float | None:
+    """Fit ``y = a + s * x`` and return ``x`` where ``y == level`` if inside ``[lo, hi]``."""
+    if len(xs) < 2:
+        return None
+    try:
+        beta, _, _, _ = _fit_ols_direct([[1.0] * len(xs), list(xs)], ys)
+    except ValueError:
+        return None
+    slope = beta[1]
+    if abs(slope) <= _SINGULAR_PIVOT_TOL:
+        return None
+    x_star = (level - beta[0]) / slope
+    return x_star if lo <= x_star <= hi else None
+
+
+def _polish_3p_change_point(
+    model_type: str,
+    stats: _SortedPrefixStats,
+    cand_temp: float,
+) -> float | None:
+    """Closed-form intersection polish for an active 3P temperature partition."""
+    if model_type == "3P_H":
+        m = _bisect_left(stats.temps, cand_temp)
+        if m < 2 or m >= stats.n:
+            return None
+        beta_0 = math.fsum(stats.energies[m:]) / float(stats.n - m)
+        return _line_intersection_at_level(
+            stats.temps[:m],
+            stats.energies[:m],
+            beta_0,
+            stats.temps[m - 1],
+            stats.temps[m],
+        )
+
+    m = _bisect_right(stats.temps, cand_temp)
+    if m < 1 or stats.n - m < 2:
+        return None
+    beta_0 = math.fsum(stats.energies[:m]) / float(m)
+    return _line_intersection_at_level(
+        stats.temps[m:], stats.energies[m:], beta_0, stats.temps[m - 1], stats.temps[m]
+    )
+
+
+def _polish_5p_change_points(
+    stats: _SortedPrefixStats,
+    cand_bh: float,
+    cand_bc: float,
+    fixed_t_bh: float | None,
+    fixed_t_bc: float | None,
+) -> tuple[float, float] | None:
+    """Closed-form intersection polish for an active 5P temperature partition."""
+    m_h = _bisect_left(stats.temps, cand_bh)
+    m_c = _bisect_right(stats.temps, cand_bc)
+    if m_h >= m_c:
+        return None
+    beta_0 = math.fsum(stats.energies[m_h:m_c]) / float(m_c - m_h)
+
+    pol_bh = cand_bh
+    if fixed_t_bh is None and m_h >= 2:
+        exact_bh = _line_intersection_at_level(
+            stats.temps[:m_h],
+            stats.energies[:m_h],
+            beta_0,
+            stats.temps[m_h - 1],
+            stats.temps[m_h],
+        )
+        if exact_bh is not None:
+            pol_bh = exact_bh
+
+    pol_bc = cand_bc
+    if fixed_t_bc is None and stats.n - m_c >= 2:
+        exact_bc = _line_intersection_at_level(
+            stats.temps[m_c:],
+            stats.energies[m_c:],
+            beta_0,
+            stats.temps[m_c - 1],
+            stats.temps[m_c],
+        )
+        if exact_bc is not None:
+            pol_bc = exact_bc
+
+    if pol_bh <= pol_bc and (pol_bh != cand_bh or pol_bc != cand_bc):
+        return pol_bh, pol_bc
+    return None
 
 
 def _select_best_3p_change_point(
@@ -750,19 +852,26 @@ def _select_best_3p_change_point(
             return r[0]
 
         refined = _golden_section_refine_1d(lo, hi, _obj)
+        probe_temps = [refined] if refined is not None else []
         if refined is not None:
+            polished = _polish_3p_change_point(model_type, stats, refined)
+            if polished is not None:
+                probe_temps.append(polished)
+
+        for probe in probe_temps:
             cols = _build_design_columns(
                 model_type,
                 temps,
-                refined if model_type == "3P_H" else None,
-                refined if model_type == "3P_C" else None,
+                probe if model_type == "3P_H" else None,
+                probe if model_type == "3P_C" else None,
             )
             try:
-                _, _, _, refined_sse = _fit_ols_direct(cols, energy)
+                _, _, _, probe_sse = _fit_ols_direct(cols, energy)
             except ValueError:
-                refined_sse = math.inf
-            if refined_sse < best_sse:
-                best_temp = refined
+                continue
+            if probe_sse < best_sse:
+                best_sse = probe_sse
+                best_temp = probe
 
     return best_temp
 
@@ -864,13 +973,22 @@ def _select_best_5p_change_points(
             if abs(cur_bh - prev_bh) + abs(cur_bc - prev_bc) <= 1e-10:
                 break
 
-        cols = _build_design_columns("5P", temps, cur_bh, cur_bc)
-        try:
-            _, _, _, refined_sse = _fit_ols_direct(cols, energy)
-        except ValueError:
-            refined_sse = math.inf
-        if refined_sse < best_sse:
-            best_bh, best_bc = cur_bh, cur_bc
+        probe_pairs: list[tuple[float, float]] = [(cur_bh, cur_bc)]
+        polished_pair = _polish_5p_change_points(
+            stats, cur_bh, cur_bc, fixed_t_bh, fixed_t_bc
+        )
+        if polished_pair is not None:
+            probe_pairs.append(polished_pair)
+
+        for probe_bh, probe_bc in probe_pairs:
+            cols = _build_design_columns("5P", temps, probe_bh, probe_bc)
+            try:
+                _, _, _, probe_sse = _fit_ols_direct(cols, energy)
+            except ValueError:
+                continue
+            if probe_sse < best_sse:
+                best_sse = probe_sse
+                best_bh, best_bc = probe_bh, probe_bc
 
     return best_bh, best_bc
 
@@ -944,41 +1062,64 @@ def _predict_baseline_series(
 def _detect_sustained_drifts(
     avoided_energy_kwh: Sequence[float],
     cusum_kwh: Sequence[float],
+    adjusted_baseline_kwh: Sequence[float],
+    reporting_energy_kwh: Sequence[float],
     min_consecutive_steps: int,
     anomaly_threshold_kwh: float,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Detect contiguous negative-drift (excess consumption) and positive-drift runs."""
+    """Detect contiguous negative-drift (excess consumption) and positive-drift runs.
+
+    Per-step avoided-energy values within scaled floating-point zero tolerance
+    (``_scaled_isclose`` against the local energy scale) are treated as zero so
+    numerical roundoff on zero-drift series never triggers false drift events.
+    """
     negative_anomalies: list[dict[str, Any]] = []
     positive_events: list[dict[str, Any]] = []
 
     n = len(avoided_energy_kwh)
+    signs: list[int] = []
+    for idx in range(n):
+        val = avoided_energy_kwh[idx]
+        step_scale = max(
+            abs(adjusted_baseline_kwh[idx]),
+            abs(reporting_energy_kwh[idx]),
+            1.0,
+        )
+        if _scaled_isclose(val, 0.0, scale=step_scale):
+            signs.append(0)
+        elif val < 0.0:
+            signs.append(-1)
+        else:
+            signs.append(1)
+
     idx = 0
     while idx < n:
-        val = avoided_energy_kwh[idx]
-        if val == 0.0:
+        sign = signs[idx]
+        if sign == 0:
             idx += 1
             continue
 
-        is_negative = val < 0.0
         start = idx
-        while idx < n and (
-            (avoided_energy_kwh[idx] < 0.0)
-            if is_negative
-            else (avoided_energy_kwh[idx] > 0.0)
-        ):
+        while idx < n and signs[idx] == sign:
             idx += 1
         end = idx - 1
         length = end - start + 1
 
         run_avoided = math.fsum(avoided_energy_kwh[start : end + 1])
         magnitude = abs(run_avoided)
+        run_scale = max(
+            math.fsum(abs(adjusted_baseline_kwh[k]) for k in range(start, end + 1)),
+            math.fsum(abs(reporting_energy_kwh[k]) for k in range(start, end + 1)),
+            1.0,
+        )
         exceeds_threshold = (
-            magnitude > anomaly_threshold_kwh
+            not _scaled_isclose(magnitude, 0.0, scale=run_scale)
             if anomaly_threshold_kwh == 0.0
             else magnitude >= anomaly_threshold_kwh
         )
 
         if length >= min_consecutive_steps and exceeds_threshold:
+            is_negative = sign < 0
             event: dict[str, Any] = {
                 "direction": "negative_drift" if is_negative else "positive_drift",
                 "start_index": start,
@@ -1082,12 +1223,14 @@ def evaluate_ashrae14_fit(payload: dict[str, Any]) -> dict[str, Any]:
     ss_res = math.fsum(r * r for r in residuals)
     ss_tot = math.fsum((a - mean_actual) ** 2 for a in actual)
 
-    if ss_tot == 0.0:
-        r_squared = 1.0 if ss_res == 0.0 else 0.0
+    rmse = math.sqrt(ss_res / df)
+    std_actual = math.sqrt(ss_tot / n)
+    if _scaled_isclose(
+        std_actual, 0.0, scale=mean_actual, rel_tol=1e-12, abs_tol_base=1e-12
+    ):
+        r_squared = 1.0 if _scaled_isclose(rmse, 0.0, scale=mean_actual) else 0.0
     else:
         r_squared = 1.0 - (ss_res / ss_tot)
-
-    rmse = math.sqrt(ss_res / df)
     cv_rmse_pct = 100.0 * rmse / mean_actual
     bias_sum = math.fsum(residuals)
     nmbe_pct = 100.0 * bias_sum / (df * mean_actual)
@@ -1268,17 +1411,32 @@ def fit_ipmvp_baseline_model(payload: dict[str, Any]) -> dict[str, Any]:
             candidates = sorted(
                 set(_require_float_sequence(raw_cands, "candidate_temps_c"))
             )
+            refine_step_c = step_c
         else:
             max_pts = 60 if model_type == "5P" else 200
-            candidates = _build_default_candidate_grid(temps, step_c, max_pts)
+            candidates, refine_step_c = _build_default_candidate_grid(
+                temps, step_c, max_pts
+            )
 
         if model_type == "3P_H":
             t_bh = _select_best_3p_change_point(
-                "3P_H", temps, energy, stats, candidates, allow_refinement, step_c
+                "3P_H",
+                temps,
+                energy,
+                stats,
+                candidates,
+                allow_refinement,
+                refine_step_c,
             )
         elif model_type == "3P_C":
             t_bc = _select_best_3p_change_point(
-                "3P_C", temps, energy, stats, candidates, allow_refinement, step_c
+                "3P_C",
+                temps,
+                energy,
+                stats,
+                candidates,
+                allow_refinement,
+                refine_step_c,
             )
         else:
             t_bh, t_bc = _select_best_5p_change_points(
@@ -1289,7 +1447,7 @@ def fit_ipmvp_baseline_model(payload: dict[str, Any]) -> dict[str, Any]:
                 fixed_t_bc,
                 candidates,
                 allow_refinement,
-                step_c,
+                refine_step_c,
             )
 
     columns = _build_design_columns(model_type, temps, t_bh, t_bc)
@@ -1431,6 +1589,8 @@ def evaluate_ipmvp_savings_and_cusum(payload: dict[str, Any]) -> dict[str, Any]:
     negative_anomalies, positive_events = _detect_sustained_drifts(
         avoided_energy_kwh=avoided_energy_kwh,
         cusum_kwh=cusum_kwh,
+        adjusted_baseline_kwh=adjusted_baseline_kwh,
+        reporting_energy_kwh=reporting_energy_kwh,
         min_consecutive_steps=min_consecutive_steps,
         anomaly_threshold_kwh=anomaly_threshold_kwh,
     )

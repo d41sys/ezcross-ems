@@ -812,6 +812,175 @@ def test_mv_study_with_explicit_t_stat_and_non_verified_negative_savings() -> No
     assert study_3ph["baseline_model"]["balance_temp_heat_c"] == 18.0
 
 
+def test_zero_drift_identical_baseline_reporting_has_no_false_anomalies() -> None:
+    """Regression: ULP / refinement dust on identical zero-drift series must not trigger drift flags."""
+    cases: list[tuple[str, list[float], list[float], dict[str, Any]]] = [
+        (
+            "2P",
+            [0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0],
+            [250.0 + 12.5 * t for t in [0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0]],
+            {},
+        ),
+        (
+            "3P_H",
+            [-2.0, 2.0, 5.0, 8.0, 11.0, 14.0, 16.0, 19.0, 22.0, 26.0, 30.0],
+            [
+                180.0 + 15.0 * max(0.0, 15.5 - t)
+                for t in [-2.0, 2.0, 5.0, 8.0, 11.0, 14.0, 16.0, 19.0, 22.0, 26.0, 30.0]
+            ],
+            {"balance_temp_heat_c": 15.5},
+        ),
+        (
+            "3P_H",
+            [0.0, 3.0, 6.0, 9.0, 12.0, 14.0, 17.0, 20.0, 24.0, 28.0],
+            [
+                120.0 + 9.5 * max(0.0, 15.32 - t)
+                for t in [0.0, 3.0, 6.0, 9.0, 12.0, 14.0, 17.0, 20.0, 24.0, 28.0]
+            ],
+            {},
+        ),
+        (
+            "3P_C",
+            [5.0, 9.0, 13.0, 17.0, 20.0, 22.0, 25.0, 28.0, 32.0, 36.0],
+            [
+                210.0 + 18.0 * max(0.0, t - 21.37)
+                for t in [5.0, 9.0, 13.0, 17.0, 20.0, 22.0, 25.0, 28.0, 32.0, 36.0]
+            ],
+            {},
+        ),
+        (
+            "5P",
+            [
+                -4.0,
+                0.0,
+                4.0,
+                8.0,
+                11.0,
+                14.0,
+                16.0,
+                18.0,
+                20.0,
+                22.0,
+                25.0,
+                28.0,
+                32.0,
+                35.0,
+            ],
+            [
+                300.0 + 14.0 * max(0.0, 12.4 - t) + 20.0 * max(0.0, t - 22.6)
+                for t in [
+                    -4.0,
+                    0.0,
+                    4.0,
+                    8.0,
+                    11.0,
+                    14.0,
+                    16.0,
+                    18.0,
+                    20.0,
+                    22.0,
+                    25.0,
+                    28.0,
+                    32.0,
+                    35.0,
+                ]
+            ],
+            {},
+        ),
+    ]
+
+    for model_type, temps, energy, extra in cases:
+        study = evaluate_ipmvp_mv_study(
+            {
+                "baseline_temp_c": temps,
+                "baseline_energy_kwh": energy,
+                "reporting_temp_c": temps,
+                "reporting_energy_kwh": energy,
+                "model_type": model_type,
+                **extra,
+            }
+        )
+        sav = study["reporting_savings"]
+        assert sav["anomaly_detected"] is False, (
+            f"False anomaly for {model_type} {extra}"
+        )
+        assert sav["anomalies"] == []
+        assert sav["sustained_positive_drift_detected"] is False
+        assert sav["positive_drift_events"] == []
+        assert sav["reconciliation"]["all_reconciled"] is True
+
+
+def test_flat_constant_baseload_returns_r_squared_one() -> None:
+    """Regression: constant noiseless baseload must yield r_squared == 1.0 despite OLS ULP dust."""
+    temps = [0.0, 5.0, 10.0, 20.0, 25.0, 30.0]
+    flat_energy = [100.0] * 6
+
+    fit_2p = fit_ipmvp_baseline_model(
+        {
+            "baseline_temp_c": temps,
+            "baseline_energy_kwh": flat_energy,
+            "model_type": "2P",
+        }
+    )
+    assert fit_2p["ashrae14_fit"]["r_squared"] == 1.0
+    assert fit_2p["ashrae14_fit"]["ashrae14_compliant"] is True
+
+    fit_3ph_explicit = fit_ipmvp_baseline_model(
+        {
+            "baseline_temp_c": temps,
+            "baseline_energy_kwh": flat_energy,
+            "model_type": "3P_H",
+            "balance_temp_heat_c": 15.0,
+        }
+    )
+    assert fit_3ph_explicit["ashrae14_fit"]["r_squared"] == 1.0
+
+    fit_3ph_searched = fit_ipmvp_baseline_model(
+        {
+            "baseline_temp_c": temps,
+            "baseline_energy_kwh": flat_energy,
+            "model_type": "3P_H",
+        }
+    )
+    assert fit_3ph_searched["ashrae14_fit"]["r_squared"] == 1.0
+
+
+def test_fine_grid_step_on_wide_span_uses_clamped_effective_step_bracket() -> None:
+    """Regression: fine grid_step_c < span/max_points must bracket with effective_step, not raw grid_step_c."""
+    temps = [float(t) for t in range(-5, 36, 3)]  # 40 °C span (-5..34 °C)
+    true_tbh = 15.37
+    energy_3ph = [180.0 + 15.0 * max(0.0, true_tbh - t) for t in temps]
+
+    fit_3ph = fit_ipmvp_baseline_model(
+        {
+            "baseline_temp_c": temps,
+            "baseline_energy_kwh": energy_3ph,
+            "model_type": "3P_H",
+            "grid_step_c": 0.05,
+        }
+    )
+    assert fit_3ph["balance_temp_heat_c"] == pytest.approx(true_tbh, abs=1e-9)
+    assert fit_3ph["ashrae14_fit"]["r_squared"] >= 0.9999999999
+
+    true_5p_bh = 12.37
+    true_5p_bc = 23.63
+    energy_5p = [
+        300.0 + 14.0 * max(0.0, true_5p_bh - t) + 20.0 * max(0.0, t - true_5p_bc)
+        for t in temps
+    ]
+    fit_5p = fit_ipmvp_baseline_model(
+        {
+            "baseline_temp_c": temps,
+            "baseline_energy_kwh": energy_5p,
+            "model_type": "5P",
+            "grid_step_c": 0.05,
+        }
+    )
+    assert fit_5p["balance_temp_heat_c"] == pytest.approx(true_5p_bh, abs=1e-9)
+    assert fit_5p["balance_temp_cool_c"] == pytest.approx(true_5p_bc, abs=1e-9)
+    assert fit_5p["ashrae14_fit"]["r_squared"] >= 0.9999999999
+
+
 # ---------------------------------------------------------------------------
 # Strict validation, singularity, collinearity, and precedence-bug guards
 # ---------------------------------------------------------------------------
