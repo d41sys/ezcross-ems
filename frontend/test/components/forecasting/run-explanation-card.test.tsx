@@ -15,9 +15,10 @@ vi.mock('@/lib/api/experiment-explanations', () => ({
 
 const mockReplace = vi.fn()
 const mockPush = vi.fn()
+let currentSearchParams = new URLSearchParams()
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: mockReplace, push: mockPush }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => currentSearchParams,
 }))
 
 const mockUseExperimentRun = vi.fn()
@@ -32,7 +33,22 @@ vi.mock('@/components/forecasting/forecast-results-view', () => ({
 }))
 
 vi.mock('@/components/explanation-lab/explanation-lab', () => ({
-  ExplanationLab: () => <div data-testid="explanation-lab">Explanation lab</div>,
+  ExplanationLab: ({
+    artifacts,
+    onGenerate,
+  }: {
+    artifacts: ExplanationArtifact[]
+    onGenerate?: () => Promise<void>
+  }) => (
+    <div data-testid="explanation-lab">
+      <span data-testid="lab-versions">
+        {artifacts.length === 0 ? 'empty' : artifacts.map((a) => `v${a.version}`).join(',')}
+      </span>
+      <button type="button" onClick={() => void onGenerate?.()}>
+        Lab generate
+      </button>
+    </div>
+  ),
 }))
 
 vi.mock('@/lib/api/forecast-tasks', () => ({
@@ -232,6 +248,7 @@ describe('RunExplanationCard', () => {
 describe('ForecastRunView explanation integration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    currentSearchParams = new URLSearchParams()
     mockListExplanations.mockResolvedValue([makeArtifact()])
     mockGetExplanationBlock.mockImplementation((artifactId: number, blockId: string) => {
       if (blockId === 'driver_ranking') return Promise.resolve(makeDriverBlock(artifactId))
@@ -261,6 +278,7 @@ describe('ForecastRunView explanation integration', () => {
       },
       drift: null,
       explanations: [makeArtifact()],
+      setExplanations: vi.fn(),
       error: null,
       setError: vi.fn(),
       reloading: false,
@@ -278,5 +296,69 @@ describe('ForecastRunView explanation integration', () => {
     expect(await screen.findByText('Run explanation')).toBeInTheDocument()
     expect(await screen.findByText('Temperature 2m')).toBeInTheDocument()
     expect(screen.getByText('0.874')).toBeInTheDocument()
+  })
+
+  it('does not shadow ExplanationLab updates after RunExplanationCard loads empty or v1 artifacts', async () => {
+    const user = userEvent.setup()
+    let runArtifacts: ExplanationArtifact[] = []
+    const setExplanations = vi.fn((next: ExplanationArtifact[]) => {
+      runArtifacts = next
+    })
+    const generateExplanations = vi.fn(async () => {
+      runArtifacts = [makeArtifact({ id: 202, version: 2 }), makeArtifact({ id: 101, version: 1 })]
+    })
+
+    const makeRunState = () => ({
+      token: 'test-token',
+      experiment: {
+        id: 42,
+        name: 'Forecast Run 42',
+        service: 'forecasting',
+        status: 'completed',
+        algorithmIds: ['tide'],
+        kpiIds: ['mae'],
+        covariateColumns: ['temperature_2m'],
+        forecastHorizonDays: 1,
+        createdAt: '2026-12-06T06:00:00Z',
+        completedAt: '2026-12-06T06:01:00Z',
+        durationSec: 60,
+        logs: [],
+      },
+      results: {
+        forecastRows: [],
+        metrics: { mae: 1.25 },
+      },
+      drift: null,
+      explanations: runArtifacts,
+      setExplanations,
+      error: null,
+      setError: vi.fn(),
+      reloading: false,
+      reload: vi.fn(),
+      generatingExplanation: false,
+      explanationError: null,
+      generateExplanations,
+    })
+
+    // 1. Overview mounts with empty explanations -> RunExplanationCard syncs [] via run.setExplanations
+    mockListExplanations.mockResolvedValueOnce([])
+    mockUseExperimentRun.mockImplementation(makeRunState)
+    const { rerender } = render(<ForecastRunView runId={42} />)
+
+    expect(await screen.findByRole('button', { name: /generate explanation/i })).toBeInTheDocument()
+    expect(setExplanations).toHaveBeenCalledWith([])
+
+    // 2. Switch to Explanation lab tab and click Generate -> updates run.explanations to [v2, v1]
+    currentSearchParams = new URLSearchParams('view=explanation')
+    rerender(<ForecastRunView runId={42} />)
+    expect(screen.getByTestId('lab-versions')).toHaveTextContent('empty')
+
+    await user.click(screen.getByRole('button', { name: 'Lab generate' }))
+    expect(generateExplanations).toHaveBeenCalledTimes(1)
+
+    // 3. Re-render with updated hook state -> ExplanationLab & tab badge immediately show v2,v1 (not stuck on [])
+    rerender(<ForecastRunView runId={42} />)
+    expect(screen.getByTestId('lab-versions')).toHaveTextContent('v2,v1')
+    expect(screen.getByRole('tab', { name: /explanation lab/i })).toHaveTextContent('2')
   })
 })

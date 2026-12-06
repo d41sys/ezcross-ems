@@ -21,6 +21,7 @@ export interface ExperimentRun {
   results: ExperimentResults | null
   drift: DriftReport | null
   explanations: ExplanationArtifact[]
+  setExplanations: (explanations: ExplanationArtifact[]) => void
   error: string | null
   setError: (error: string | null) => void
   reloading: boolean
@@ -154,6 +155,7 @@ export function useExperimentRun(id: number, forecastTaskId?: number): Experimen
     results: fetchedResults ?? experiment?.results ?? null,
     drift,
     explanations,
+    setExplanations,
     error,
     setError,
     reloading,

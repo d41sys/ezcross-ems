@@ -20,7 +20,6 @@ import { ExplanationLab } from '@/components/explanation-lab/explanation-lab'
 import { exportExperimentResults } from '@/lib/api/experiments'
 import { getForecastTask, runForecastTask, type ForecastTask, type ForecastType } from '@/lib/api/forecast-tasks'
 import { formatDateTime, formatDuration } from '@/lib/formatters'
-import type { ExplanationArtifact } from '@/types/explanation-artifact'
 import { ForecastResultsView } from '../forecast-results-view'
 import { FORECAST_TYPE_LABELS, FORECAST_UNITS } from '../forecast-options'
 import { RunExplanationCard } from './run-explanation-card'
@@ -45,8 +44,6 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
   const { experiment, results, token } = run
   const [task, setTask] = useState<ForecastTask | null>(null)
   const [retrying, setRetrying] = useState(false)
-  const [syncedExplanations, setSyncedExplanations] = useState<ExplanationArtifact[] | null>(null)
-  const explanations = syncedExplanations ?? run.explanations
   const view = searchParams.get('view') === 'explanation' ? 'explanation' : 'result'
 
   useEffect(() => {
@@ -151,7 +148,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
                   <TabsTrigger value="explanation" className="gap-1.5">
                     <Sparkles className="size-4" aria-hidden="true" />
                     Explanation lab
-                    {explanations.length > 0 && <Badge size="xs">{explanations.length}</Badge>}
+                    {run.explanations.length > 0 && <Badge size="xs">{run.explanations.length}</Badge>}
                   </TabsTrigger>
                 </TabsList>
               </Tabs>
@@ -212,7 +209,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
                 experimentId={experiment.id}
                 token={token}
                 unit={unit}
-                onArtifactsUpdated={setSyncedExplanations}
+                onArtifactsUpdated={run.setExplanations}
                 onOpenLab={() => switchView('explanation')}
                 className="xl:sticky xl:top-3"
               />
@@ -220,7 +217,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
           ) : (
             <div role="tabpanel" aria-label="Explanation lab">
               <ExplanationLab
-                artifacts={explanations}
+                artifacts={run.explanations}
                 experimentId={experiment.id}
                 onGenerate={run.generateExplanations}
                 generating={run.generatingExplanation}
