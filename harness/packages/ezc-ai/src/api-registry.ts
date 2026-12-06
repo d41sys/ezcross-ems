@@ -10,7 +10,10 @@
 import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOptions, StreamOptions } from "./types.ts";
 
 /** API ids served by adapters shipped in this package; extensions may not claim them. */
-export const BUILTIN_APIS: Readonly<Record<Api, true>> = { "anthropic-messages": true, "openai-chat": true };
+export const BUILTIN_APIS: Readonly<Record<Api, true>> = Object.freeze({
+	"anthropic-messages": true,
+	"openai-chat": true,
+});
 
 export type CustomStreamFn = (model: Model, context: Context, options?: StreamOptions) => AssistantMessageEventStream;
 export type CustomStreamSimpleFn = (
@@ -25,7 +28,7 @@ export interface RegisteredCustomApi {
 	sourceId?: string;
 }
 
-const customApis = new Map<Api, RegisteredCustomApi>();
+const customApis = new Map<Api, Readonly<RegisteredCustomApi>>();
 
 export function registerCustomApi(
 	api: Api,
@@ -33,19 +36,24 @@ export function registerCustomApi(
 	sourceId?: string,
 	stream?: CustomStreamFn,
 ): void {
-	if (BUILTIN_APIS[api]) {
+	if (typeof api !== "string" || api.trim() === "") {
+		throw new Error("Cannot register custom API: api name must be a non-empty string.");
+	}
+	if (Object.hasOwn(BUILTIN_APIS, api)) {
 		throw new Error(`Cannot register custom API "${api}": the name is reserved for a built-in adapter.`);
 	}
-	customApis.set(api, {
+	const entry: RegisteredCustomApi = {
 		streamSimple,
 		// Without a dedicated full-options entry, the simple entry serves both.
 		stream: stream ?? ((m, ctx, opts) => streamSimple(m, ctx, opts as SimpleStreamOptions)),
 		sourceId,
-	});
+	};
+	customApis.set(api, Object.freeze(entry));
 }
 
 export function getCustomApi(api: Api): RegisteredCustomApi | undefined {
-	return customApis.get(api);
+	const entry = customApis.get(api);
+	return entry ? { ...entry } : undefined;
 }
 
 export function unregisterCustomApis(sourceId: string): void {

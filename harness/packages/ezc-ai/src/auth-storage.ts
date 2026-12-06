@@ -8,7 +8,8 @@
  * no subscription OAuth flows are implemented (see `OAuthProvider`).
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, type Stats, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { getEnvApiKey } from "./env-api-key.ts";
@@ -75,6 +76,21 @@ interface AuthFileEntry {
 
 type AuthFile = Record<Provider, AuthFileEntry>;
 
+const FORBIDDEN_PROVIDER_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isValidProviderKey(provider: string): boolean {
+	return typeof provider === "string" && provider.trim() !== "" && !FORBIDDEN_PROVIDER_KEYS.has(provider);
+}
+
+function lstatOrNull(path: string): Stats | undefined {
+	try {
+		return lstatSync(path);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
+	}
+}
+
 export const bunCommandRunner: CommandRunner = async (argv) => {
 	const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
 	const [stdout, stderr, exitCode] = await Promise.all([
@@ -106,17 +122,27 @@ export class AuthStorage {
 
 	/** Like `getApiKey`, also reporting which layer supplied the key. */
 	async resolveApiKey(provider: Provider, explicitKey?: string): Promise<ResolvedApiKey | undefined> {
-		if (explicitKey) return { key: explicitKey, source: "option" };
+		const trimmedExplicit = typeof explicitKey === "string" ? explicitKey.trim() : "";
+		if (trimmedExplicit) return { key: trimmedExplicit, source: "option" };
+		if (!isValidProviderKey(provider)) return undefined;
 		const fromEnv = getEnvApiKey(provider, this.#env);
 		if (fromEnv) return { key: fromEnv, source: "env" };
 		const fromKeychain = await this.#readKeychain(provider);
 		if (fromKeychain) return { key: fromKeychain, source: "keychain" };
-		const fromFile = this.#readFile()?.[provider]?.key;
+		const fileData = this.#readFile();
+		const fromFile = fileData && Object.hasOwn(fileData, provider) ? fileData[provider]?.key : undefined;
 		return fromFile ? { key: fromFile, source: "file" } : undefined;
 	}
 
-	/** Persist a key: Keychain on macOS, otherwise `auth.json` (mode 0600). */
+	/** Persist a key: Keychain on macOS, otherwise `auth.json` (mode 0600, atomic write). */
 	async setApiKey(provider: Provider, key: string): Promise<ApiKeySource> {
+		if (!isValidProviderKey(provider)) {
+			throw new Error(`Invalid provider name "${provider}".`);
+		}
+		const trimmedKey = typeof key === "string" ? key.trim() : "";
+		if (!trimmedKey) {
+			throw new Error(`API key for "${provider}" must not be empty.`);
+		}
 		if (this.#platform === "darwin") {
 			const result = await this.#run([
 				"security",
@@ -127,26 +153,32 @@ export class AuthStorage {
 				"-a",
 				provider,
 				"-w",
-				key,
+				trimmedKey,
 			]);
 			if (result.exitCode !== 0) {
 				throw new Error(`Keychain write failed for ${provider}: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
 			}
 			return "keychain";
 		}
-		if (existsSync(this.authPath) && (statSync(this.authPath).mode & 0o077) !== 0) {
+		const existing = lstatOrNull(this.authPath);
+		if (existing?.isSymbolicLink()) {
+			throw new Error(`Refusing to write ${this.authPath}: symlinks are not allowed.`);
+		}
+		if (existing && !existing.isFile()) {
+			throw new Error(`Refusing to write ${this.authPath}: target is not a regular file.`);
+		}
+		if (existing && (existing.mode & 0o077) !== 0) {
 			throw new Error(`Refusing to write ${this.authPath}: group/other can access it; run chmod 600 first.`);
 		}
-		const data = this.#readFile() ?? {};
-		data[provider] = { type: "api_key", key };
-		mkdirSync(dirname(this.authPath), { recursive: true, mode: 0o700 });
-		writeFileSync(this.authPath, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-		chmodSync(this.authPath, 0o600);
+		const data = this.#readFile() ?? (Object.create(null) as AuthFile);
+		data[provider] = { type: "api_key", key: trimmedKey };
+		this.#writeFileAtomic(data);
 		return "file";
 	}
 
 	/** Remove a stored key from Keychain (macOS) and/or auth.json. Returns the layers cleared. */
 	async deleteApiKey(provider: Provider): Promise<ApiKeySource[]> {
+		if (!isValidProviderKey(provider)) return [];
 		const cleared: ApiKeySource[] = [];
 		if (this.#platform === "darwin") {
 			const result = await this.#run([
@@ -160,19 +192,35 @@ export class AuthStorage {
 			if (result.exitCode === 0) cleared.push("keychain");
 		}
 		const data = this.#readFile();
-		if (data?.[provider]) {
+		if (data && Object.hasOwn(data, provider)) {
 			delete data[provider];
 			if (Object.keys(data).length === 0) {
-				if (existsSync(this.authPath)) unlinkSync(this.authPath);
+				const existing = lstatOrNull(this.authPath);
+				if (existing?.isFile()) unlinkSync(this.authPath);
 			} else {
-				writeFileSync(this.authPath, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-				chmodSync(this.authPath, 0o600);
+				this.#writeFileAtomic(data);
 			}
 			cleared.push("file");
 		}
 		return cleared;
 	}
 
+	#writeFileAtomic(data: AuthFile): void {
+		const dir = dirname(this.authPath);
+		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		chmodSync(dir, 0o700);
+		const tmpPath = join(dir, `.auth.json.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+		try {
+			writeFileSync(tmpPath, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+			chmodSync(tmpPath, 0o600);
+			renameSync(tmpPath, this.authPath);
+		} catch (error) {
+			try {
+				unlinkSync(tmpPath);
+			} catch {}
+			throw error;
+		}
+	}
 
 	async #readKeychain(provider: Provider): Promise<string | undefined> {
 		if (this.#platform !== "darwin") return undefined;
@@ -195,19 +243,40 @@ export class AuthStorage {
 	}
 
 	#readFile(): AuthFile | undefined {
-		if (!existsSync(this.authPath)) return undefined;
-		const mode = statSync(this.authPath).mode & 0o777;
+		const stat = lstatOrNull(this.authPath);
+		if (!stat) return undefined;
+		if (stat.isSymbolicLink() || !stat.isFile()) {
+			this.#warn(`Ignoring ${this.authPath}: refusing to read non-regular file or symlink.`);
+			return undefined;
+		}
+		const mode = stat.mode & 0o777;
 		if ((mode & 0o077) !== 0) {
 			this.#warn(
 				`Ignoring ${this.authPath}: permissions ${mode.toString(8)} allow group/other access; run chmod 600.`,
 			);
 			return undefined;
 		}
+		let parsed: unknown;
 		try {
-			return JSON.parse(readFileSync(this.authPath, "utf8")) as AuthFile;
+			parsed = JSON.parse(readFileSync(this.authPath, "utf8"));
 		} catch (error) {
 			this.#warn(`Ignoring ${this.authPath}: ${(error as Error).message}`);
 			return undefined;
 		}
+		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+			this.#warn(`Ignoring ${this.authPath}: expected a JSON object at top level.`);
+			return undefined;
+		}
+		const clean = Object.create(null) as AuthFile;
+		for (const [key, value] of Object.entries(parsed)) {
+			if (!isValidProviderKey(key)) continue;
+			if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+			const entry = value as { type?: unknown; key?: unknown };
+			if (entry.type !== "api_key" || typeof entry.key !== "string") continue;
+			const trimmed = entry.key.trim();
+			if (!trimmed) continue;
+			clean[key] = { type: "api_key", key: trimmed };
+		}
+		return clean;
 	}
 }

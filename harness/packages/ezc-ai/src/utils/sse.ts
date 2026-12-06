@@ -30,15 +30,35 @@ function parseFrame(frame: string): ServerSentEvent | undefined {
 }
 
 /** Yield SSE frames as they complete; chunk boundaries may fall anywhere. */
-export async function* readServerSentEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<ServerSentEvent> {
+export async function* readServerSentEvents(
+	body: ReadableStream<Uint8Array>,
+	signal?: AbortSignal,
+): AsyncGenerator<ServerSentEvent> {
 	const decoder = new TextDecoder();
 	const reader = body.getReader();
+	const onAbort = () => {
+		void reader.cancel(signal?.reason).catch(() => undefined);
+	};
+	if (signal?.aborted) {
+		await reader.cancel(signal.reason).catch(() => undefined);
+		reader.releaseLock();
+		throw signal.reason ?? new Error("Request was aborted");
+	}
+	signal?.addEventListener("abort", onAbort, { once: true });
 	let buffer = "";
 	try {
 		while (true) {
+			if (signal?.aborted) throw signal.reason ?? new Error("Request was aborted");
 			const chunk = await reader.read();
+			if (signal?.aborted) throw signal.reason ?? new Error("Request was aborted");
 			const done = chunk.done;
 			buffer += done ? decoder.decode() : decoder.decode(chunk.value, { stream: true });
+			// Defer a trailing '\r' until the next chunk so a split '\r\n' never becomes '\n\n'.
+			let trailingCR = false;
+			if (!done && buffer.endsWith("\r")) {
+				buffer = buffer.slice(0, -1);
+				trailingCR = true;
+			}
 			buffer = buffer.replace(/\r\n?/g, "\n");
 			let boundary = buffer.indexOf("\n\n");
 			while (boundary !== -1) {
@@ -47,11 +67,13 @@ export async function* readServerSentEvents(body: ReadableStream<Uint8Array>): A
 				if (parsed) yield parsed;
 				boundary = buffer.indexOf("\n\n");
 			}
+			if (trailingCR) buffer += "\r";
 			if (done) break;
 		}
 		const tail = parseFrame(buffer);
 		if (tail) yield { ...tail, trailing: true };
 	} finally {
+		signal?.removeEventListener("abort", onAbort);
 		reader.releaseLock();
 	}
 }

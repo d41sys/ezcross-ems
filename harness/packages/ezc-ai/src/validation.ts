@@ -25,13 +25,30 @@ function requiredKeys(schema: TSchema): string[] {
 	return Array.isArray(required) ? required : [];
 }
 
+const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function safeCopyRecord(input: Record<string, unknown>): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(input)) {
+		if (FORBIDDEN_ARG_KEYS.has(k)) continue;
+		out[k] = v;
+	}
+	return out;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 function coercePrimitive(value: unknown, schema: TSchema): unknown {
 	const kind = schema[Kind];
 	if (kind === "Number" || kind === "Integer") {
-		if (typeof value === "string" && value.trim() !== "" && !Number.isNaN(Number(value))) {
+		if (typeof value === "string" && value.trim() !== "") {
 			const n = Number(value);
-			if (kind === "Integer") return Math.trunc(n);
-			return n;
+			if (Number.isFinite(n)) {
+				if (kind === "Integer") return Number.isInteger(n) ? n : value;
+				return n;
+			}
 		}
 	}
 	if (kind === "Boolean") {
@@ -42,15 +59,15 @@ function coercePrimitive(value: unknown, schema: TSchema): unknown {
 }
 
 function coerceObject(args: unknown, schema: TSchema): unknown {
-	if (args === null || typeof args !== "object" || Array.isArray(args)) return args;
+	if (!isPlainRecord(args)) return args;
 	const props = schemaProperties(schema);
-	if (!props) return args;
+	const out = safeCopyRecord(args);
+	if (!props) return out;
 
-	const out: Record<string, unknown> = { ...(args as Record<string, unknown>) };
 	const required = new Set(requiredKeys(schema));
 
 	for (const [key, propSchema] of Object.entries(props)) {
-		if (!(key in out)) continue;
+		if (FORBIDDEN_ARG_KEYS.has(key) || !Object.hasOwn(out, key)) continue;
 		const value = out[key];
 		// null on optional → omit
 		if (value === null && !required.has(key)) {
@@ -62,9 +79,20 @@ function coerceObject(args: unknown, schema: TSchema): unknown {
 		}
 		out[key] = coercePrimitive(value, propSchema);
 		const nestedProps = schemaProperties(propSchema);
-		if (nestedProps && out[key] !== null && typeof out[key] === "object" && !Array.isArray(out[key])) {
+		if (nestedProps && isPlainRecord(out[key])) {
 			out[key] = coerceObject(out[key], propSchema);
 		}
+	}
+	return out;
+}
+
+function toNullProto(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(toNullProto);
+	if (!isPlainRecord(value)) return value;
+	const out = Object.create(null) as Record<string, unknown>;
+	for (const [k, v] of Object.entries(value)) {
+		if (FORBIDDEN_ARG_KEYS.has(k)) continue;
+		out[k] = toNullProto(v);
 	}
 	return out;
 }
@@ -72,35 +100,41 @@ function coerceObject(args: unknown, schema: TSchema): unknown {
 /**
  * Validate tool call arguments against the tool schema.
  * Applies coercion: `"24"` → `24`, `null` on optional → omitted.
- * @throws Error when validation fails or arguments carry a parse-error sentinel.
+ * @throws Error when validation fails, arguments are non-object, or carry a parse-error sentinel.
  */
 export function validateToolArguments(tool: Tool, toolCall: ToolCall): ToolCall["arguments"] {
-	const originalArgs = toolCall.arguments;
-	if (originalArgs && typeof originalArgs === "object" && "__parseError" in originalArgs) {
-		const parseError = (originalArgs as { __parseError?: unknown }).__parseError;
-		const rawJson = String((originalArgs as { __rawJson?: unknown }).__rawJson ?? "");
+	const originalArgs: unknown = toolCall.arguments;
+	if (isPlainRecord(originalArgs) && Object.hasOwn(originalArgs, "__parseError")) {
+		const parseError = originalArgs.__parseError;
+		const rawJson = String(originalArgs.__rawJson ?? "");
 		throw new Error(
 			`Validation failed for tool "${toolCall.name}": Tool call arguments are not valid JSON.\nParse Error: ${parseError}\nRaw JSON:\n${rawJson}`,
 		);
 	}
 
-	const schema = tool.parameters;
-	if (!isTypeBoxSchema(schema)) {
-		// Plain JSON-schema-ish object: return args as-is after optional null strip.
-		if (originalArgs && typeof originalArgs === "object" && !Array.isArray(originalArgs)) {
-			const out = { ...(originalArgs as Record<string, unknown>) };
-			for (const [k, v] of Object.entries(out)) {
-				if (v === null) delete out[k];
-			}
-			return out;
-		}
-		return (originalArgs ?? {}) as ToolCall["arguments"];
+	if (originalArgs !== undefined && !isPlainRecord(originalArgs)) {
+		throw new Error(
+			`Validation failed for tool "${toolCall.name}": Tool call arguments must be a JSON object.`,
+		);
 	}
 
-	let normalized = coerceObject(originalArgs ?? {}, schema);
+	const argsRecord: Record<string, unknown> = originalArgs ?? {};
+	const schema = tool.parameters;
+	if (!isTypeBoxSchema(schema)) {
+		// Plain JSON-schema-ish object: return safe copy after optional null strip.
+		const out = safeCopyRecord(argsRecord);
+		for (const [k, v] of Object.entries(out)) {
+			if (v === null) delete out[k];
+		}
+		return out;
+	}
 
-	if (!Value.Check(schema, normalized)) {
-		const errors = [...Value.Errors(schema, normalized)].map((e) => `${e.path}: ${e.message}`);
+	const normalized = coerceObject(argsRecord, schema);
+	// Check against a null-prototype tree so Object.prototype keys (e.g. toString) never leak into schema checks.
+	const checkTarget = toNullProto(normalized);
+
+	if (!Value.Check(schema, checkTarget)) {
+		const errors = [...Value.Errors(schema, checkTarget)].map((e) => `${e.path}: ${e.message}`);
 		throw new Error(
 			`Validation failed for tool "${toolCall.name}": ${errors.join("; ") || "arguments do not match schema"}`,
 		);
