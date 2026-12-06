@@ -39,13 +39,19 @@ export interface NumberToken {
 	candidates: NumberCandidate[];
 }
 
-// Grouped form first (1,234 / 1.234.567 / 12.345,67), then plain decimals. `(?<!\w)` skips `v2`, `M1`, `a3f9`.
-const NUMBER = /(?<!\w)(\d{1,3}(?:[,.'’\u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?:[eE]([-+]?\d+))?(\s?%)?/g;
+// Grouped forms first (consistent thousand separator per number: US `1,234.5`, EU `1.234,5`, Swiss `1'234.5`, NBSP `1\u202f234,5`),
+// then plain decimals. `(?<!\w)` skips `v2`, `M1`, `a3f9`. Supports ASCII `-`/`+` and Unicode minus `−` in exponents.
+const NUMBER =
+	/(?<!\w)(\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d{1,3}(?:\.\d{3})+(?!\d)(?:,\d+)?|\d{1,3}(?:['’]\d{3})+(?!\d)(?:[.,]\d+)?|\d{1,3}(?:[\u00a0\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?)(?:[eE]([-+\u2212]?\d+))?([ \t\u00a0\u202f]?%)?/g;
 const LIST_MARKER = /^[ \t]*(?:[-*+][ \t]+)?\d+[.)][ \t]+/gm;
+
+function parseNumber(digits: string, exponent: number): number {
+	return exponent === 0 ? Number(digits) : Number(`${digits}e${exponent}`);
+}
 
 function candidatesOf(mantissa: string, exponent: number): NumberCandidate[] {
 	const finish = (digits: string, decimals: number): NumberCandidate => ({
-		value: Number(digits) * 10 ** exponent,
+		value: parseNumber(digits, exponent),
 		decimals: Math.max(0, decimals - exponent),
 	});
 	const other = /['’\u00a0\u202f]/.test(mantissa);
@@ -54,10 +60,12 @@ function candidatesOf(mantissa: string, exponent: number): NumberCandidate[] {
 	const hasComma = plain.includes(",");
 	if (!hasDot && !hasComma) return [finish(plain, 0)];
 	if (hasDot && hasComma) {
-		const decimalMark = plain.lastIndexOf(".") > plain.lastIndexOf(",") ? "." : ",";
-		const thousandMark = decimalMark === "." ? "," : ".";
-		const [whole = "", fraction = ""] = plain.split(decimalMark);
-		return [finish(`${whole.split(thousandMark).join("")}.${fraction}`, fraction.length)];
+		const lastDot = plain.lastIndexOf(".");
+		const lastComma = plain.lastIndexOf(",");
+		const decimalIndex = lastDot > lastComma ? lastDot : lastComma;
+		const whole = plain.slice(0, decimalIndex).replace(/[.,]/g, "");
+		const fraction = plain.slice(decimalIndex + 1);
+		return [finish(`${whole}.${fraction}`, fraction.length)];
 	}
 	const mark = hasDot ? "." : ",";
 	const parts = plain.split(mark);
@@ -71,9 +79,11 @@ function candidatesOf(mantissa: string, exponent: number): NumberCandidate[] {
 
 /** Numbers in prose, in order of appearance. */
 export function extractNumbers(text: string): NumberToken[] {
+	if (typeof text !== "string" || text.length === 0) return [];
 	const tokens: NumberToken[] = [];
 	for (const match of text.replace(LIST_MARKER, " ").matchAll(NUMBER)) {
-		const exponent = match[2] === undefined ? 0 : Number(match[2]);
+		const rawExponent = match[2];
+		const exponent = rawExponent === undefined ? 0 : Number(rawExponent.replace("\u2212", "-"));
 		tokens.push({ text: match[0].trim(), percent: match[3] !== undefined, candidates: candidatesOf(match[1]!, exponent) });
 	}
 	return tokens;
@@ -81,34 +91,69 @@ export function extractNumbers(text: string): NumberToken[] {
 
 /** Plain integers in prose ("2 models", list numbers) that are not worth checking. */
 export function isTrivial(token: NumberToken, ignoreUpTo: number): boolean {
-	return !token.percent && token.candidates.every(c => c.decimals === 0 && Math.abs(c.value) <= ignoreUpTo);
+	if (typeof ignoreUpTo !== "number" || !Number.isFinite(ignoreUpTo) || ignoreUpTo < 0) return false;
+	return (
+		!token.percent &&
+		token.candidates.length > 0 &&
+		token.candidates.every(c => Number.isFinite(c.value) && c.decimals === 0 && Math.abs(c.value) <= ignoreUpTo)
+	);
+}
+
+function collectValuesInternal(value: unknown, into: number[], seen: Set<object>): void {
+	if (typeof value === "number") {
+		if (Number.isFinite(value)) into.push(Math.abs(value));
+	} else if (typeof value === "bigint") {
+		const num = Math.abs(Number(value));
+		if (Number.isFinite(num)) into.push(num);
+	} else if (typeof value === "string") {
+		for (const token of extractNumbers(value)) {
+			for (const c of token.candidates) {
+				if (Number.isFinite(c.value)) into.push(Math.abs(c.value));
+			}
+		}
+	} else if (value !== null && typeof value === "object") {
+		if (seen.has(value)) return;
+		seen.add(value);
+		if (Array.isArray(value)) {
+			for (const item of value) collectValuesInternal(item, into, seen);
+		} else {
+			for (const key of Object.keys(value)) {
+				let item: unknown;
+				try {
+					item = (value as Record<string, unknown>)[key];
+				} catch {
+					continue;
+				}
+				collectValuesInternal(item, into, seen);
+			}
+		}
+	}
 }
 
 /** Magnitudes of every number in a tool result: JSON numbers, and numbers inside its strings. */
 export function collectValues(value: unknown, into: number[] = []): number[] {
-	if (typeof value === "number") {
-		if (Number.isFinite(value)) into.push(Math.abs(value));
-	} else if (typeof value === "string") {
-		for (const token of extractNumbers(value)) for (const c of token.candidates) into.push(Math.abs(c.value));
-	} else if (Array.isArray(value)) {
-		for (const item of value) collectValues(item, into);
-	} else if (value !== null && typeof value === "object") {
-		for (const item of Object.values(value)) collectValues(item, into);
-	}
+	collectValuesInternal(value, into, new Set<object>());
 	return into;
 }
 
 function within(shown: number, actual: number, decimals: number): boolean {
-	const halfUnit = 0.5 * 10 ** -decimals;
-	return Math.abs(shown - actual) <= halfUnit + 1e-9 * Math.max(1, Math.abs(actual));
+	if (!Number.isFinite(shown) || !Number.isFinite(actual)) return false;
+	const safeDecimals = Number.isFinite(decimals) ? Math.max(0, decimals) : 0;
+	const halfUnit = 0.5 * 10 ** -safeDecimals;
+	const tolerance = halfUnit + 1e-11 * Math.max(halfUnit, Math.abs(shown), Math.abs(actual));
+	return Math.abs(shown - actual) <= tolerance;
 }
 
 /** Does any known value support this written number (rules 1 to 4 in the file header)? */
 export function isSupported(token: NumberToken, known: readonly number[]): boolean {
+	if (!Array.isArray(known) || known.length === 0) return false;
 	return token.candidates.some(candidate => {
+		if (!Number.isFinite(candidate.value)) return false;
 		const shown = Math.abs(candidate.value);
-		return known.some(
-			actual => within(shown, actual, candidate.decimals) || (token.percent && within(shown / 100, actual, candidate.decimals + 2)),
-		);
+		return known.some(actual => {
+			if (!Number.isFinite(actual)) return false;
+			const magnitude = Math.abs(actual);
+			return within(shown, magnitude, candidate.decimals) || (token.percent && within(shown / 100, magnitude, candidate.decimals + 2));
+		});
 	});
 }

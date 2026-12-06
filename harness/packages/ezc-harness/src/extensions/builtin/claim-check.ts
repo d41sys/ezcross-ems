@@ -56,33 +56,58 @@ export interface ClaimCheckOptions {
 	onUnsupported?: (report: ClaimCheckReport) => void;
 }
 
+function normalizeIgnoreSmallIntegers(value: number | undefined): number {
+	if (value === undefined) return 10;
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return 0;
+	return Math.floor(value);
+}
+
+function normalizeMaxAttempts(value: number | undefined): number {
+	if (value === undefined) return 2;
+	if (typeof value !== "number" || !Number.isFinite(value)) return 2;
+	return Math.max(0, Math.floor(value));
+}
+
 /** Text of an assistant message that ends the turn without tool calls; undefined for intermediate turns. */
 export function finalAnswerText(message: AssistantMessage): string | undefined {
+	if (!message || !Array.isArray(message.content)) return undefined;
 	if (message.stopReason === "aborted" || message.stopReason === "error") return undefined;
-	if (message.content.some(block => block.type === "toolCall")) return undefined;
-	const text = message.content.map(block => (block.type === "text" ? block.text : "")).join("\n");
+	if (message.content.some(block => block && block.type === "toolCall")) return undefined;
+	const text = message.content.map(block => (block && block.type === "text" && typeof block.text === "string" ? block.text : "")).join("\n");
 	return text.trim() === "" ? undefined : text;
 }
 
 /** Numbers in `answer` that none of the `known` values supports; `checked` counts the non-trivial ones. */
 export function checkClaims(answer: string, known: readonly number[], ignoreUpTo: number): { checked: number; unsupported: UnsupportedNumber[] } {
-	const tokens = extractNumbers(answer).filter(token => !isTrivial(token, ignoreUpTo));
+	if (typeof answer !== "string" || answer.length === 0) return { checked: 0, unsupported: [] };
+	const safeIgnoreUpTo = normalizeIgnoreSmallIntegers(ignoreUpTo);
+	const safeKnown = Array.isArray(known) ? known : [];
+	const tokens = extractNumbers(answer).filter(token => !isTrivial(token, safeIgnoreUpTo));
 	const unsupported = tokens
-		.filter(token => !isSupported(token, known))
-		.map((token): UnsupportedNumber => ({ text: token.text, value: token.candidates[0]!.value }));
+		.filter(token => !isSupported(token, safeKnown))
+		.map((token): UnsupportedNumber => ({ text: token.text, value: token.candidates[0]?.value ?? Number.NaN }));
 	return { checked: tokens.length, unsupported };
 }
 
 /** Numbers a tool result puts on the record: the typed envelope, else the text the model saw. */
-function toolResultValues(details: unknown, content: ReadonlyArray<{ type: string; text?: string }>, into: number[]): void {
+function toolResultValues(details: unknown, content: ReadonlyArray<{ type: string; text?: string }> | undefined, into: number[]): void {
 	if (details !== undefined && details !== null) collectValues(details, into);
-	else for (const block of content) if (block.type === "text") collectValues(block.text, into);
+	else if (Array.isArray(content)) {
+		for (const block of content) {
+			if (block && block.type === "text" && typeof block.text === "string") collectValues(block.text, into);
+		}
+	}
 }
 
 /** Numbers a person wrote; steers the harness injects are synthetic and give no license. */
 function userMessageValues(message: AgentMessage, into: number[]): void {
-	if (message.role !== "user" || message.synthetic) return;
-	const text = typeof message.content === "string" ? message.content : message.content.map(b => (b.type === "text" ? b.text : "")).join("\n");
+	if (!message || message.role !== "user" || message.synthetic) return;
+	if (typeof message.content === "string") {
+		collectValues(message.content, into);
+		return;
+	}
+	if (!Array.isArray(message.content)) return;
+	const text = message.content.map(b => (b && b.type === "text" && typeof b.text === "string" ? b.text : "")).join("\n");
 	collectValues(text, into);
 }
 
@@ -112,11 +137,13 @@ export interface TranscriptClaimCheck {
  * scope live). Nothing to check yields `answers: []`, which callers report as n/a, not as clean.
  */
 export function claimCheckTranscript(messages: readonly AgentMessage[], options: { ignoreSmallIntegers?: number } = {}): TranscriptClaimCheck {
-	const ignoreUpTo = options.ignoreSmallIntegers ?? 10;
+	const ignoreUpTo = normalizeIgnoreSmallIntegers(options?.ignoreSmallIntegers);
+	const safeMessages = Array.isArray(messages) ? messages : [];
 	let toolValues: number[] = [];
 	const userValues: number[] = [];
 	const answers: TranscriptClaimReport[] = [];
-	messages.forEach((message, messageIndex) => {
+	safeMessages.forEach((message, messageIndex) => {
+		if (!message) return;
 		if (message.role === "user") {
 			if (!message.synthetic) toolValues = [];
 			userMessageValues(message, userValues);
@@ -143,9 +170,9 @@ export function claimCorrectionText(unsupported: readonly UnsupportedNumber[]): 
 }
 
 export function claimCheckExtension(options: ClaimCheckOptions = {}): ExtensionFactory {
-	const mode = options.mode ?? "warn";
-	const maxAttempts = options.maxAttempts ?? 2;
-	const ignoreUpTo = options.ignoreSmallIntegers ?? 10;
+	const mode: ClaimCheckMode = options?.mode === "block" ? "block" : "warn";
+	const maxAttempts = normalizeMaxAttempts(options?.maxAttempts);
+	const ignoreUpTo = normalizeIgnoreSmallIntegers(options?.ignoreSmallIntegers);
 	return pi => {
 		let toolValues: number[] = [];
 		let userValues: number[] = [];
@@ -157,7 +184,9 @@ export function claimCheckExtension(options: ClaimCheckOptions = {}): ExtensionF
 
 		pi.on("context", event => {
 			const values: number[] = [];
-			for (const message of event.messages) userMessageValues(message, values);
+			if (Array.isArray(event?.messages)) {
+				for (const message of event.messages) userMessageValues(message, values);
+			}
 			userValues = values;
 		});
 
@@ -168,7 +197,7 @@ export function claimCheckExtension(options: ClaimCheckOptions = {}): ExtensionF
 			if (unsupported.length === 0) return;
 			const report: ClaimCheckReport = { turnIndex: event.turnIndex, mode, checked, unsupported };
 			pi.appendEntry(CLAIM_UNSUPPORTED_ENTRY, report);
-			options.onUnsupported?.(report);
+			options?.onUnsupported?.(report);
 			if (mode !== "block") return;
 			if (attempts >= maxAttempts) {
 				pi.appendEntry(CLAIM_UNRESOLVED_ENTRY, { ...report, attempts });
