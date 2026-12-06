@@ -1251,6 +1251,7 @@ class _StepCostModel:
     # tag in ('curt', 'exp', 'imp', 'short')
     bus_segments: tuple[tuple[float, float, str], ...]
     u_min: float
+    u_max: float
     base_bus_cost: float
 
 
@@ -1280,6 +1281,7 @@ class _DispatchInputs:
     retention_factor: float
     degradation_cost_eur_per_kwh: float
     include_timeseries: bool
+    allow_shortage: bool = True
 
 
 @dataclass(slots=True)
@@ -1347,6 +1349,7 @@ def _build_step_cost_model(
     eta_d: float,
     deg_c: float,
     deg_d: float,
+    allow_shortage: bool = True,
 ) -> _StepCostModel:
     """Build exact convex piecewise-linear single-step cost g_t(z) in O(1)."""
     raw_bus: list[tuple[float, float, str]] = []
@@ -1356,13 +1359,15 @@ def _build_step_cost_model(
         raw_bus.append((export_price, export_cap_kwh, "exp"))
     if grid_cap_kwh > 0.0:
         raw_bus.append((spot_price, grid_cap_kwh, "imp"))
-    if demand_kwh > 0.0:
+    if allow_shortage and demand_kwh > 0.0:
         raw_bus.append((voll, demand_kwh, "short"))
     raw_bus.sort(key=lambda item: item[0])
     bus_segments = tuple(raw_bus)
 
     u_min = -(demand_kwh + export_cap_kwh)
-    u_max = grid_cap_kwh + pv_kwh
+    u_max = (
+        grid_cap_kwh + pv_kwh if allow_shortage else grid_cap_kwh + pv_kwh - demand_kwh
+    )
     base_bus_cost = curt_cost * pv_kwh - export_price * export_cap_kwh
 
     a_cap = charge_cap_kwh
@@ -1408,10 +1413,15 @@ def _build_step_cost_model(
     z_max_raw = eta_c * a_cap
     z_min = max(z_min_raw, inv_u_hi(u_min))
     z_max = min(z_max_raw, inv_u_lo(u_max))
+    if z_min > z_max + 1e-12:
+        raise ValueError(
+            "Infeasible BESS step: discharge capacity cannot cover net demand "
+            "without unserved charging energy"
+        )
     if z_min > z_max:
-        # u = 0 is always inside [u_min, u_max], so z = 0 is always feasible
-        z_min = 0.0
-        z_max = 0.0
+        mid_z = 0.5 * (z_min + z_max)
+        z_min = mid_z
+        z_max = mid_z
 
     def eval_g_at(z: float) -> float:
         b_lo = max(0.0, -eta_d * z)
@@ -1456,6 +1466,7 @@ def _build_step_cost_model(
             u_dump=u_dump,
             bus_segments=bus_segments,
             u_min=u_min,
+            u_max=u_max,
             base_bus_cost=base_bus_cost,
         )
 
@@ -1505,10 +1516,15 @@ def _build_step_cost_model(
                 )
                 slope = eta_d * (phi_p - deg_d) if zm < 0.0 else (phi_p + deg_c) / eta_c
         elif u_dump >= uhi_eff:
-            _, phi_p = _eval_phi_and_slope(
-                min(u_max, max(u_min, uhi_eff)), u_min, base_bus_cost, bus_segments
-            )
-            slope = (phi_p + deg_c) / eta_c if zm < z_sat else eta_d * (phi_p - deg_d)
+            if uhi > u_max:
+                slope = tau_slope
+            else:
+                _, phi_p = _eval_phi_and_slope(
+                    min(u_max, max(u_min, uhi)), u_min, base_bus_cost, bus_segments
+                )
+                slope = (
+                    (phi_p + deg_c) / eta_c if zm < z_sat else eta_d * (phi_p - deg_d)
+                )
         else:
             slope = tau_slope
 
@@ -1545,6 +1561,7 @@ def _build_step_cost_model(
         u_dump=u_dump,
         bus_segments=bus_segments,
         u_min=u_min,
+        u_max=u_max,
         base_bus_cost=base_bus_cost,
     )
 
@@ -1579,7 +1596,7 @@ def _recover_step_flows(
 
     b_lo = max(0.0, -eta_d * z)
     b_hi = min(b_cap, eta_d * (eta_c * a_cap - z))
-    u_max = model.grid_cap_kwh + model.pv_kwh
+    u_max = model.u_max
     if theta > 1e-15:
         b_lo = max(b_lo, (model.u_min - z / eta_c) / theta)
         b_hi = min(b_hi, (u_max - z / eta_c) / theta)
@@ -1659,185 +1676,236 @@ def _solve_fixed_cap_slope_trick(
                 eta_d=inp.discharge_efficiency,
                 deg_c=deg_half,
                 deg_d=deg_half,
+                allow_shortage=inp.allow_shortage,
             )
         )
 
-    # Two-heap double-ended priority queue with lazy deletion and renormalization
-    dom_lo = e_0
-    dom_hi = e_0
-    width_scale = 1.0
-    slope_scale = 1.0
+    feas_tol = 1e-14 * max(1.0, e_cap)
     renorm_count = 0
-
-    raw_width: list[float] = []
-    raw_slope: list[float] = []
-    min_heap: list[tuple[float, int]] = []
-    max_heap: list[tuple[float, int]] = []
-
-    left_cut_slope: list[float] = [-math.inf] * horizon
-    right_cut_slope: list[float] = [math.inf] * horizon
-
-    for t in range(horizon):
-        # 1. Standby loss scaling with periodic renormalization
-        if gamma < 1.0:
-            dom_lo *= gamma
-            dom_hi *= gamma
-            width_scale *= gamma
-            slope_scale /= gamma
-            if width_scale < _RENORM_LOW or width_scale > _RENORM_HIGH:
-                renorm_count += 1
-                new_min: list[tuple[float, int]] = []
-                new_max: list[tuple[float, int]] = []
-                for sid, rw in enumerate(raw_width):
-                    if rw > 0.0:
-                        true_w = rw * width_scale
-                        true_s = raw_slope[sid] * slope_scale
-                        raw_width[sid] = true_w
-                        raw_slope[sid] = true_s
-                        new_min.append((true_s, sid))
-                        new_max.append((-true_s, sid))
-                heapq.heapify(new_min)
-                heapq.heapify(new_max)
-                min_heap = new_min
-                max_heap = new_max
-                width_scale = 1.0
-                slope_scale = 1.0
-
-        # 2. Infimal convolution with g_t(z)
-        m = models[t]
-        dom_lo += m.z_min
-        dom_hi += m.z_max
-        inv_ws = 1.0 / width_scale
-        inv_ss = 1.0 / slope_scale
-        for slope, width in m.segments:
-            if width <= 0.0:
-                continue
-            sid = len(raw_width)
-            rs = slope * inv_ss
-            raw_width.append(width * inv_ws)
-            raw_slope.append(rs)
-            heapq.heappush(min_heap, (rs, sid))
-            heapq.heappush(max_heap, (-rs, sid))
-
-        # 3. Clamp domain to [box_lo, box_hi]
-        box_lo = e_t_min if t == horizon - 1 else e_min
-        box_hi = e_t_max if t == horizon - 1 else e_max
-
-        if dom_lo > box_hi + 1e-8 or dom_hi < box_lo - 1e-8:
-            raise ValueError(
-                f"Infeasible BESS trajectory at step {t}: reachable "
-                f"[{dom_lo:.6f}, {dom_hi:.6f}] kWh does not intersect "
-                f"[{box_lo:.6f}, {box_hi:.6f}] kWh"
-            )
-
-        if dom_lo < box_lo:
-            need_raw = (box_lo - dom_lo) * inv_ws
-            last_s = -math.inf
-            while need_raw > 1e-15 and min_heap:
-                rs, sid = min_heap[0]
-                rw = raw_width[sid]
-                if rw <= 0.0:
-                    heapq.heappop(min_heap)
-                    continue
-                last_s = rs * slope_scale
-                if rw <= need_raw:
-                    raw_width[sid] = 0.0
-                    heapq.heappop(min_heap)
-                    need_raw -= rw
-                else:
-                    raw_width[sid] = rw - need_raw
-                    need_raw = 0.0
-            dom_lo = box_lo
-            left_cut_slope[t] = last_s
-
-        if dom_hi > box_hi:
-            need_raw = (dom_hi - box_hi) * inv_ws
-            last_s = math.inf
-            while need_raw > 1e-15 and max_heap:
-                neg_rs, sid = max_heap[0]
-                rw = raw_width[sid]
-                if rw <= 0.0:
-                    heapq.heappop(max_heap)
-                    continue
-                last_s = (-neg_rs) * slope_scale
-                if rw <= need_raw:
-                    raw_width[sid] = 0.0
-                    heapq.heappop(max_heap)
-                    need_raw -= rw
-                else:
-                    raw_width[sid] = rw - need_raw
-                    need_raw = 0.0
-            dom_hi = box_hi
-            right_cut_slope[t] = last_s
-
-        if dom_lo > dom_hi:
-            mid = min(box_hi, max(box_lo, 0.5 * (dom_lo + dom_hi)))
-            dom_lo = mid
-            dom_hi = mid
-
-    # 4. Exact O(T) backward dual recovery
     mu = [0.0] * horizon
-    cs_box_lo = [0.0] * (horizon + 1)
-    cs_box_hi = [0.0] * (horizon + 1)
-    cs_box_lo[0] = e_0
-    cs_box_hi[0] = e_0
-
-    nu = 0.0
-    for t in range(horizon - 1, -1, -1):
-        box_lo = e_t_min if t == horizon - 1 else e_min
-        box_hi = e_t_max if t == horizon - 1 else e_max
-        lo_s = left_cut_slope[t]
-        hi_s = right_cut_slope[t]
-        mu_t = nu
-        if mu_t < lo_s:
-            mu_t = lo_s
-        if mu_t > hi_s:
-            mu_t = hi_s
-        mu[t] = mu_t
-        dual_tol = 1e-11 * max(1.0, abs(mu_t))
-        if nu < mu_t - dual_tol:
-            cs_box_lo[t + 1] = box_lo
-            cs_box_hi[t + 1] = box_lo
-        elif nu > mu_t + dual_tol:
-            cs_box_lo[t + 1] = box_hi
-            cs_box_hi[t + 1] = box_hi
-        else:
-            cs_box_lo[t + 1] = box_lo
-            cs_box_hi[t + 1] = box_hi
-        nu = gamma * mu_t
-
-    # 5. Exact O(T) primal forward-reachability & backward-selection pass
-    z_lo_list = [0.0] * horizon
-    z_hi_list = [0.0] * horizon
-    reach_lo = [0.0] * (horizon + 1)
-    reach_hi = [0.0] * (horizon + 1)
-    reach_lo[0] = e_0
-    reach_hi[0] = e_0
-
-    for t in range(horizon):
-        zlo, zhi = _subdifferential_z_interval(models[t], mu[t])
-        z_lo_list[t] = zlo
-        z_hi_list[t] = zhi
-        rlo = max(cs_box_lo[t + 1], gamma * reach_lo[t] + zlo)
-        rhi = min(cs_box_hi[t + 1], gamma * reach_hi[t] + zhi)
-        if rlo > rhi:
-            mid = min(cs_box_hi[t + 1], max(cs_box_lo[t + 1], 0.5 * (rlo + rhi)))
-            rlo = mid
-            rhi = mid
-        reach_lo[t + 1] = rlo
-        reach_hi[t + 1] = rhi
-
     soc_kwh = [0.0] * (horizon + 1)
-    soc_kwh[horizon] = 0.5 * (reach_lo[horizon] + reach_hi[horizon])
-    for t in range(horizon - 1, -1, -1):
-        e_next = soc_kwh[t + 1]
-        cand_lo = max(reach_lo[t], (e_next - z_hi_list[t]) / gamma)
-        cand_hi = min(reach_hi[t], (e_next - z_lo_list[t]) / gamma)
-        if cand_lo > cand_hi:
-            soc_kwh[t] = min(reach_hi[t], max(reach_lo[t], 0.5 * (cand_lo + cand_hi)))
-        else:
-            soc_kwh[t] = 0.5 * (cand_lo + cand_hi)
     soc_kwh[0] = e_0
+
+    if gamma <= 1e-100:
+        # Exact decoupled step dynamics when retention factor underflows to ~0:
+        # E_{t+1} = gamma * E_t + z_t with z_t in [m.z_min, m.z_max] and E_{t+1} in [box_lo, box_hi].
+        for t in range(horizon):
+            m = models[t]
+            box_lo = e_t_min if t == horizon - 1 else e_min
+            box_hi = e_t_max if t == horizon - 1 else e_max
+            base_e = gamma * soc_kwh[t]
+            z_lo_f = max(m.z_min, box_lo - base_e)
+            z_hi_f = min(m.z_max, box_hi - base_e)
+            if z_lo_f > z_hi_f + feas_tol:
+                raise ValueError(
+                    f"Infeasible BESS trajectory at step {t}: reachable "
+                    f"[{base_e + m.z_min:.6f}, {base_e + m.z_max:.6f}] kWh does not "
+                    f"intersect [{box_lo:.6f}, {box_hi:.6f}] kWh"
+                )
+            if z_lo_f > z_hi_f:
+                z_lo_f = 0.5 * (z_lo_f + z_hi_f)
+                z_hi_f = z_lo_f
+            # Minimize convex piecewise-linear g_t(z) on [z_lo_f, z_hi_f]
+            z_pos = m.z_min
+            z_opt = z_lo_f
+            mu_t = 0.0
+            for slope, width in m.segments:
+                z_next = z_pos + width
+                if z_next <= z_lo_f:
+                    z_pos = z_next
+                    continue
+                if z_pos >= z_hi_f:
+                    break
+                seg_lo = max(z_pos, z_lo_f)
+                seg_hi = min(z_next, z_hi_f)
+                if slope < 0.0:
+                    z_opt = seg_hi
+                    mu_t = slope
+                else:
+                    if z_opt <= seg_lo + 1e-15:
+                        mu_t = slope if z_opt <= z_lo_f + 1e-15 else 0.0
+                    else:
+                        mu_t = 0.0
+                    break
+                z_pos = z_next
+            soc_kwh[t + 1] = min(box_hi, max(box_lo, base_e + z_opt))
+            mu[t] = mu_t
+    else:
+        # Two-heap double-ended priority queue with lazy deletion and renormalization
+        dom_lo = e_0
+        dom_hi = e_0
+        width_scale = 1.0
+        slope_scale = 1.0
+
+        raw_width: list[float] = []
+        raw_slope: list[float] = []
+        min_heap: list[tuple[float, int]] = []
+        max_heap: list[tuple[float, int]] = []
+
+        left_cut_slope: list[float] = [-math.inf] * horizon
+        right_cut_slope: list[float] = [math.inf] * horizon
+
+        for t in range(horizon):
+            # 1. Standby loss scaling with periodic renormalization
+            if gamma < 1.0:
+                dom_lo *= gamma
+                dom_hi *= gamma
+                width_scale *= gamma
+                slope_scale /= gamma
+                if width_scale < _RENORM_LOW or width_scale > _RENORM_HIGH:
+                    renorm_count += 1
+                    new_min: list[tuple[float, int]] = []
+                    new_max: list[tuple[float, int]] = []
+                    for sid, rw in enumerate(raw_width):
+                        if rw > 0.0:
+                            true_w = rw * width_scale
+                            true_s = raw_slope[sid] * slope_scale
+                            raw_width[sid] = true_w
+                            raw_slope[sid] = true_s
+                            new_min.append((true_s, sid))
+                            new_max.append((-true_s, sid))
+                    heapq.heapify(new_min)
+                    heapq.heapify(new_max)
+                    min_heap = new_min
+                    max_heap = new_max
+                    width_scale = 1.0
+                    slope_scale = 1.0
+
+            # 2. Infimal convolution with g_t(z)
+            m = models[t]
+            dom_lo += m.z_min
+            dom_hi += m.z_max
+            inv_ws = 1.0 / width_scale
+            inv_ss = 1.0 / slope_scale
+            for slope, width in m.segments:
+                if width <= 0.0:
+                    continue
+                sid = len(raw_width)
+                rs = slope * inv_ss
+                raw_width.append(width * inv_ws)
+                raw_slope.append(rs)
+                heapq.heappush(min_heap, (rs, sid))
+                heapq.heappush(max_heap, (-rs, sid))
+
+            # 3. Clamp domain to [box_lo, box_hi]
+            box_lo = e_t_min if t == horizon - 1 else e_min
+            box_hi = e_t_max if t == horizon - 1 else e_max
+
+            if dom_lo > box_hi + feas_tol or dom_hi < box_lo - feas_tol:
+                raise ValueError(
+                    f"Infeasible BESS trajectory at step {t}: reachable "
+                    f"[{dom_lo:.6f}, {dom_hi:.6f}] kWh does not intersect "
+                    f"[{box_lo:.6f}, {box_hi:.6f}] kWh"
+                )
+
+            if dom_lo < box_lo:
+                need_raw = (box_lo - dom_lo) * inv_ws
+                last_s = -math.inf
+                while need_raw > 1e-15 and min_heap:
+                    rs, sid = min_heap[0]
+                    rw = raw_width[sid]
+                    if rw <= 0.0:
+                        heapq.heappop(min_heap)
+                        continue
+                    last_s = rs * slope_scale
+                    if rw <= need_raw:
+                        raw_width[sid] = 0.0
+                        heapq.heappop(min_heap)
+                        need_raw -= rw
+                    else:
+                        raw_width[sid] = rw - need_raw
+                        need_raw = 0.0
+                dom_lo = box_lo
+                left_cut_slope[t] = last_s
+
+            if dom_hi > box_hi:
+                need_raw = (dom_hi - box_hi) * inv_ws
+                last_s = math.inf
+                while need_raw > 1e-15 and max_heap:
+                    neg_rs, sid = max_heap[0]
+                    rw = raw_width[sid]
+                    if rw <= 0.0:
+                        heapq.heappop(max_heap)
+                        continue
+                    last_s = (-neg_rs) * slope_scale
+                    if rw <= need_raw:
+                        raw_width[sid] = 0.0
+                        heapq.heappop(max_heap)
+                        need_raw -= rw
+                    else:
+                        raw_width[sid] = rw - need_raw
+                        need_raw = 0.0
+                dom_hi = box_hi
+                right_cut_slope[t] = last_s
+
+            if dom_lo > dom_hi:
+                mid = min(box_hi, max(box_lo, 0.5 * (dom_lo + dom_hi)))
+                dom_lo = mid
+                dom_hi = mid
+
+        # 4. Exact O(T) backward dual recovery
+        cs_box_lo = [0.0] * (horizon + 1)
+        cs_box_hi = [0.0] * (horizon + 1)
+        cs_box_lo[0] = e_0
+        cs_box_hi[0] = e_0
+
+        nu = 0.0
+        for t in range(horizon - 1, -1, -1):
+            box_lo = e_t_min if t == horizon - 1 else e_min
+            box_hi = e_t_max if t == horizon - 1 else e_max
+            lo_s = left_cut_slope[t]
+            hi_s = right_cut_slope[t]
+            mu_t = nu
+            if mu_t < lo_s:
+                mu_t = lo_s
+            if mu_t > hi_s:
+                mu_t = hi_s
+            mu[t] = mu_t
+            dual_tol = 1e-11 * max(1.0, abs(mu_t))
+            if nu < mu_t - dual_tol:
+                cs_box_lo[t + 1] = box_lo
+                cs_box_hi[t + 1] = box_lo
+            elif nu > mu_t + dual_tol:
+                cs_box_lo[t + 1] = box_hi
+                cs_box_hi[t + 1] = box_hi
+            else:
+                cs_box_lo[t + 1] = box_lo
+                cs_box_hi[t + 1] = box_hi
+            nu = gamma * mu_t
+
+        # 5. Exact O(T) primal forward-reachability & backward-selection pass
+        z_lo_list = [0.0] * horizon
+        z_hi_list = [0.0] * horizon
+        reach_lo = [0.0] * (horizon + 1)
+        reach_hi = [0.0] * (horizon + 1)
+        reach_lo[0] = e_0
+        reach_hi[0] = e_0
+
+        for t in range(horizon):
+            zlo, zhi = _subdifferential_z_interval(models[t], mu[t])
+            z_lo_list[t] = zlo
+            z_hi_list[t] = zhi
+            rlo = max(cs_box_lo[t + 1], gamma * reach_lo[t] + zlo)
+            rhi = min(cs_box_hi[t + 1], gamma * reach_hi[t] + zhi)
+            if rlo > rhi:
+                mid = min(cs_box_hi[t + 1], max(cs_box_lo[t + 1], 0.5 * (rlo + rhi)))
+                rlo = mid
+                rhi = mid
+            reach_lo[t + 1] = rlo
+            reach_hi[t + 1] = rhi
+
+        soc_kwh[horizon] = 0.5 * (reach_lo[horizon] + reach_hi[horizon])
+        for t in range(horizon - 1, -1, -1):
+            e_next = soc_kwh[t + 1]
+            cand_lo = max(reach_lo[t], (e_next - z_hi_list[t]) / gamma)
+            cand_hi = min(reach_hi[t], (e_next - z_lo_list[t]) / gamma)
+            if cand_lo > cand_hi:
+                soc_kwh[t] = min(
+                    reach_hi[t], max(reach_lo[t], 0.5 * (cand_lo + cand_hi))
+                )
+            else:
+                soc_kwh[t] = 0.5 * (cand_lo + cand_hi)
+        soc_kwh[0] = e_0
 
     # 6. Recover per-step physical flows and exact fsum cost breakdown
     grid_imp_kw = [0.0] * horizon
@@ -1964,9 +2032,21 @@ def _solve_dispatch_with_peak_charge(
     # Maintain sorted evaluated points (p, phi(p)) for exact cutting-plane lower bounds
     pts: list[tuple[float, float]] = []
 
+    res_tol_soc = 1e-12 * max(1.0, inp.bess_capacity_kwh)
+    res_tol_p = 1e-12 * max(1.0, p_hi)
+
+    def _try_solve(p_cap: float) -> _SolvedDispatch:
+        sol = _solve_fixed_cap_slope_trick(inp, peak_cap_override_kw=p_cap)
+        if (
+            sol.max_soc_balance_residual_kwh > res_tol_soc
+            or sol.max_power_balance_residual_kw > res_tol_p
+        ):
+            raise ValueError("Infeasible peak cap: balance residual exceeded tolerance")
+        return sol
+
     def evaluate(p_cap: float) -> tuple[float, _SolvedDispatch]:
         nonlocal best_sol, best_phi, evals
-        sol = _solve_fixed_cap_slope_trick(inp, peak_cap_override_kw=p_cap)
+        sol = _try_solve(p_cap)
         evals += 1
         phi = sol.operational_cost_eur + c_peak * p_cap
         # True cost uses actual achieved peak <= p_cap
@@ -1980,24 +2060,30 @@ def _solve_dispatch_with_peak_charge(
 
     pts.append((p_hi, best_phi))
 
-    # Find lowest feasible peak cap (0.0 may be infeasible if terminal SoC requires import)
+    # Find lowest feasible peak cap (0.0 may be infeasible if terminal SoC or
+    # zero-shortage constraints require grid import)
     p_lo = 0.0
     try:
         evaluate(0.0)
     except ValueError:
-        # Binary-search minimum feasible P_cap in (0, p_hi]
+        # Exact 60-step binary search for minimum feasible P_cap in (0, p_hi]
         lo_f = 0.0
         hi_f = p_hi
-        for _ in range(45):
+        for _ in range(60):
+            if hi_f - lo_f <= 1e-13 * max(1.0, p_hi):
+                break
             mid_f = 0.5 * (lo_f + hi_f)
             try:
-                evaluate(mid_f)
+                _try_solve(mid_f)
+                evals += 1
                 hi_f = mid_f
             except ValueError:
                 lo_f = mid_f
         p_lo = hi_f
+        if p_hi - p_lo > 1e-13 * max(1.0, p_hi):
+            evaluate(p_lo)
 
-    if p_hi - p_lo <= 1e-12:
+    if p_hi - p_lo <= 1e-13 * max(1.0, p_hi):
         return best_sol, evals
 
     inv_phi_gold = 0.5 * (math.sqrt(5.0) - 1.0)
@@ -2007,7 +2093,7 @@ def _solve_dispatch_with_peak_charge(
     m = a + (1.0 - inv_phi_gold) * (b - a)
     evaluate(m)
 
-    for _ in range(70):
+    for _ in range(80):
         # Find index of current best evaluated point
         best_idx = 0
         for idx in range(1, len(pts)):
@@ -2018,29 +2104,39 @@ def _solve_dispatch_with_peak_charge(
         # Update tight bracket [left_p, right_p] around best_idx
         left_p = pts[best_idx - 1][0] if best_idx > 0 else p_best
         right_p = pts[best_idx + 1][0] if best_idx + 1 < len(pts) else p_best
-        if right_p - left_p <= 1e-11 * max(1.0, p_hi):
+        if right_p - left_p <= 1e-13 * max(1.0, p_hi):
             break
 
         # Try exact piecewise-linear secant lower-bound intersection if 2 points exist on each side
         cand_p: float | None = None
+        bracket_span = right_p - left_p
         if best_idx >= 2 and best_idx + 2 < len(pts):
             p0, f0 = pts[best_idx - 2]
             p1, f1 = pts[best_idx - 1]
             p2, f2 = pts[best_idx + 1]
             p3, f3 = pts[best_idx + 2]
-            if p1 - p0 > 1e-13 and p3 - p2 > 1e-13:
-                s_left = (f1 - f0) / (p1 - p0)
-                s_right = (f3 - f2) / (p3 - p2)
+            d_left = p1 - p0
+            d_right = p3 - p2
+            if d_left > 1e-9 * max(1.0, p_hi) and d_right > 1e-9 * max(1.0, p_hi):
+                s_left = (f1 - f0) / d_left
+                s_right = (f3 - f2) / d_right
                 if s_left < -1e-15 and s_right > 1e-15:
                     # Intersection of left and right lower-bound lines
                     p_int = ((f2 - s_right * p2) - (f1 - s_left * p1)) / (
                         s_left - s_right
                     )
                     lb_val = f1 + s_left * (p_int - p1)
-                    if phi_best - lb_val <= 1e-11 * max(1.0, abs(phi_best)):
+                    well_conditioned = (
+                        d_left >= 0.05 * bracket_span
+                        and d_right >= 0.05 * bracket_span
+                        and lb_val <= phi_best + 1e-12 * max(1.0, abs(phi_best))
+                    )
+                    if well_conditioned and (
+                        phi_best - lb_val <= 1e-13 * max(1.0, abs(phi_best))
+                    ):
                         break
-                    if left_p + 1e-12 < p_int < right_p - 1e-12 and (
-                        abs(p_int - p_best) > 1e-12 * max(1.0, p_hi)
+                    if left_p + 1e-13 < p_int < right_p - 1e-13 and (
+                        abs(p_int - p_best) > 1e-13 * max(1.0, p_hi)
                     ):
                         cand_p = p_int
 
@@ -2050,7 +2146,7 @@ def _solve_dispatch_with_peak_charge(
             p1, f1 = p_best, phi_best
             p2, f2 = pts[best_idx + 1]
             p3, f3 = pts[best_idx + 2]
-            if p1 - p0 > 1e-13 and p3 - p2 > 1e-13:
+            if p1 - p0 > 1e-9 * max(1.0, p_hi) and p3 - p2 > 1e-9 * max(1.0, p_hi):
                 s_left = (f1 - f0) / (p1 - p0)
                 s_right = (f3 - f2) / (p3 - p2)
                 if s_left < -1e-15 and s_right > 1e-15:
@@ -2059,7 +2155,7 @@ def _solve_dispatch_with_peak_charge(
                     )
                     lb_val = f1 + s_left * (p_int - p1)
                     if p1 + 1e-12 < p_int < p2 - 1e-12 and (
-                        phi_best - lb_val > 1e-11 * max(1.0, abs(phi_best))
+                        phi_best - lb_val > 1e-12 * max(1.0, abs(phi_best))
                     ):
                         cand_p = p_int
 
@@ -2068,7 +2164,7 @@ def _solve_dispatch_with_peak_charge(
             p1, f1 = pts[best_idx - 1]
             p2, f2 = p_best, phi_best
             p3, f3 = pts[best_idx + 1]
-            if p1 - p0 > 1e-13 and p3 - p2 > 1e-13:
+            if p1 - p0 > 1e-9 * max(1.0, p_hi) and p3 - p2 > 1e-9 * max(1.0, p_hi):
                 s_left = (f1 - f0) / (p1 - p0)
                 s_right = (f3 - f2) / (p3 - p2)
                 if s_left < -1e-15 and s_right > 1e-15:
@@ -2077,9 +2173,13 @@ def _solve_dispatch_with_peak_charge(
                     )
                     lb_val = f1 + s_left * (p_int - p1)
                     if p1 + 1e-12 < p_int < p2 - 1e-12 and (
-                        phi_best - lb_val > 1e-11 * max(1.0, abs(phi_best))
+                        phi_best - lb_val > 1e-12 * max(1.0, abs(phi_best))
                     ):
                         cand_p = p_int
+
+        dup_tol = 1e-13 * max(1.0, p_hi)
+        if cand_p is not None and any(abs(cand_p - p_ex) <= dup_tol for p_ex, _ in pts):
+            cand_p = None
 
         if cand_p is None:
             # Golden-section step into the wider side of [left_p, p_best, right_p]
@@ -2090,8 +2190,8 @@ def _solve_dispatch_with_peak_charge(
             else:
                 cand_p = p_best - (1.0 - inv_phi_gold) * left_span
 
-        # Avoid duplicate evaluation
-        if any(abs(cand_p - p_ex) <= 1e-13 * max(1.0, p_hi) for p_ex, _ in pts):
+        # Only terminate on duplicate after golden-section fallback cannot shrink bracket
+        if any(abs(cand_p - p_ex) <= dup_tol for p_ex, _ in pts):
             break
         evaluate(cand_p)
 
@@ -2459,11 +2559,12 @@ def optimize_bess_booster_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _is_zero_shortage_feasible(
+def _zero_shortage_margin(
     *,
     demand_kw: Sequence[float],
     pv_kw: Sequence[float],
     grid_cap_kw: Sequence[float],
+    grid_export_cap_kw: float,
     dt_hours: float,
     e_cap_kwh: float,
     p_charge_kw: float,
@@ -2476,42 +2577,59 @@ def _is_zero_shortage_feasible(
     eta_c: float,
     eta_d: float,
     gamma: float,
-) -> bool:
-    """Exact O(T) necessary & sufficient feasibility oracle for zero unserved load."""
+) -> float:
+    """Exact concave O(T) feasibility margin M(e_cap) for zero unserved load.
+
+    M(e_cap) >= 0 iff a feasible zero-shortage BESS trajectory exists under the
+    given capacity, inverter limits, grid import/export limits, asymmetric
+    efficiencies (including simultaneous round-trip dissipation when eta_c*eta_d < 1),
+    standby retention gamma, and terminal SoC bounds.
+    """
     e_min = soc_min * e_cap_kwh
     e_max = soc_max * e_cap_kwh
     e_t_min = term_min * e_cap_kwh
     e_t_max = term_max * e_cap_kwh
     e_hi = init_soc * e_cap_kwh
     e_lo = init_soc * e_cap_kwh
-    tol = 1e-9 * max(1.0, e_cap_kwh)
+
+    a_cap = p_charge_kw * dt_hours
+    b_cap = p_discharge_kw * dt_hours
+    inv_eta_d = 1.0 / eta_d
+    min_margin = math.inf
 
     for d_kw, g_kw, cap_kw in zip(demand_kw, pv_kw, grid_cap_kw, strict=True):
         net_load = d_kw - g_kw
-        if net_load > cap_kw + 1e-12:
-            req_dis_kw = net_load - cap_kw
-            if req_dis_kw > p_discharge_kw + 1e-12:
-                return False
-            # Must discharge at least req_dis_kw
-            e_hi = gamma * e_hi - (req_dis_kw * dt_hours) / eta_d
-            max_dis_kw = min(p_discharge_kw, d_kw)
-            e_lo = max(e_min, gamma * e_lo - (max_dis_kw * dt_hours) / eta_d)
+        u_min_ns = -(d_kw + grid_export_cap_kw) * dt_hours
+        u_max_ns = (cap_kw - net_load) * dt_hours
+
+        if u_max_ns < 0.0:
+            req_dis_e = -u_max_ns
+            if req_dis_e > b_cap + 1e-12:
+                return -(req_dis_e - b_cap)
+            z_max = -req_dis_e * inv_eta_d
         else:
-            avail_ch_kw = min(p_charge_kw, cap_kw - net_load)
-            e_hi = min(e_max, gamma * e_hi + eta_c * avail_ch_kw * dt_hours)
-            max_dis_kw = min(p_discharge_kw, d_kw)
-            e_lo = max(e_min, gamma * e_lo - (max_dis_kw * dt_hours) / eta_d)
+            z_max = eta_c * min(a_cap, u_max_ns)
 
-        if e_hi < e_min - tol or e_lo > e_max + tol:
-            return False
-        if e_lo > e_hi + tol:
-            return False
-        if e_hi < e_min:
-            e_hi = e_min
-        if e_lo > e_max:
-            e_lo = e_max
+        # Exact minimum stored energy change z_min = min(eta_c*a - b/eta_d)
+        # over a in [0, a_cap], b in [0, b_cap], a - b >= u_min_ns.
+        a_for_full_dis = max(0.0, b_cap + u_min_ns)
+        if a_for_full_dis <= a_cap:
+            z_min = eta_c * a_for_full_dis - b_cap * inv_eta_d
+        else:
+            z_min = eta_c * a_cap - (a_cap - u_min_ns) * inv_eta_d
 
-    return e_hi >= e_t_min - tol and e_lo <= e_t_max + tol
+        # Concave e_hi recurrence & convex e_lo recurrence (no artificial clamping)
+        e_hi = min(e_max, gamma * e_hi + z_max)
+        e_lo = max(e_min, gamma * e_lo + z_min)
+
+        m_step = min(e_hi - e_min, e_max - e_lo, e_hi - e_lo)
+        if m_step < min_margin:
+            min_margin = m_step
+
+    m_term = min(e_hi - e_t_min, e_t_max - e_lo)
+    if m_term < min_margin:
+        min_margin = m_term
+    return min_margin
 
 
 def _compute_booster_economics(
@@ -2771,12 +2889,13 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
         p_ch = p_dis * ch_dis_ratio
         return p_ch, p_dis
 
-    def check_cap(e_cap: float) -> bool:
+    def margin_of_cap(e_cap: float) -> float:
         p_ch, p_dis = power_for_cap(e_cap)
-        return _is_zero_shortage_feasible(
+        return _zero_shortage_margin(
             demand_kw=base_inp.charging_demand_kw,
             pv_kw=base_inp.pv_generation_kw,
             grid_cap_kw=base_inp.grid_import_cap_kw,
+            grid_export_cap_kw=base_inp.grid_export_cap_kw,
             dt_hours=dt,
             e_cap_kwh=e_cap,
             p_charge_kw=p_ch,
@@ -2790,6 +2909,9 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
             eta_d=base_inp.discharge_efficiency,
             gamma=base_inp.retention_factor,
         )
+
+    def check_cap(e_cap: float) -> bool:
+        return margin_of_cap(e_cap) >= 0.0
 
     e_floor = min_discharge_kw / max_c_rate if max_c_rate is not None else 0.0
     if e_floor > max_cap_kwh:
@@ -2818,61 +2940,150 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
             "economics": econ,
         }
 
-    # Exponential bracketing
-    e_hi = max(
-        e_floor,
-        1.0,
-        total_deficit_kwh / (base_inp.discharge_efficiency * usable_frac),
-    )
-    e_hi = min(e_hi, max_cap_kwh)
-    iters = 0
-    while not check_cap(e_hi):
-        iters += 1
-        if e_hi >= max_cap_kwh - 1e-12:
-            econ = _compute_booster_economics(
-                bess_capacity_kwh=0.0,
-                bess_power_kw=0.0,
-                avoided_grid_upgrade_kw=0.0,
-                horizon_operational_savings_eur=0.0,
-                horizon_hours=float(horizon) * dt,
-                cfg=cfg,
-            )
-            return {
-                "feasible": False,
-                "infeasibility_reason": "insufficient_recharge_energy_or_cap",
-                "min_bess_power_kw": min_discharge_kw,
-                "min_bess_charge_power_kw": min_discharge_kw * ch_dis_ratio,
-                "min_bess_capacity_kwh": None,
-                "usable_bess_capacity_kwh": None,
-                "c_rate_at_peak": None,
-                "duration_hours": None,
-                "baseline_unserved_kwh": baseline_unserved_kwh,
-                "sized_unserved_kwh": baseline_unserved_kwh,
-                "avoided_grid_upgrade_kw": 0.0,
-                "binary_search_iterations": iters,
-                "dispatch_verification": None,
-                "economics": econ,
-            }
-        e_hi = min(max_cap_kwh, e_hi * 2.0)
-
-    e_lo = e_floor
-    if e_lo > 0.0 and check_cap(e_lo):
-        e_hi = e_lo
+    # Partition [e_floor, max_cap_kwh] at min_c_rate kink so margin_of_cap is
+    # strictly concave on each sub-interval. Maximize concave margin to locate
+    # ANY feasible point inside bounded feasible intervals (even when
+    # terminal_soc_min > initial_soc or self_discharge > 0 caps large capacities),
+    # then binary-search down to the exact minimum feasible capacity.
+    pieces: list[tuple[float, float]] = []
+    if min_c_rate is not None:
+        e_kink = min_discharge_kw / min_c_rate
+        if e_floor < e_kink < max_cap_kwh:
+            pieces.append((e_floor, e_kink))
+            pieces.append((e_kink, max_cap_kwh))
+        else:
+            pieces.append((e_floor, max_cap_kwh))
     else:
-        for _ in range(60):
-            if e_hi - e_lo <= tol_kwh:
-                break
-            mid = 0.5 * (e_lo + e_hi)
+        pieces.append((e_floor, max_cap_kwh))
+
+    iters = 0
+    found_bracket: tuple[float, float] | None = None
+    inv_phi = 0.5 * (math.sqrt(5.0) - 1.0)
+
+    for seg_lo, seg_hi in pieces:
+        iters += 1
+        m_lo = margin_of_cap(seg_lo)
+        if m_lo >= 0.0:
+            found_bracket = (seg_lo, seg_lo)
+            break
+
+        # Fast probe at natural single-step / total-deficit scales before golden search
+        probes = [
+            min(
+                seg_hi,
+                max(
+                    seg_lo,
+                    (min_discharge_kw * dt)
+                    / (base_inp.discharge_efficiency * usable_frac),
+                ),
+            ),
+            min(
+                seg_hi,
+                max(
+                    seg_lo,
+                    total_deficit_kwh / (base_inp.discharge_efficiency * usable_frac),
+                ),
+            ),
+            seg_hi,
+        ]
+        e_feas: float | None = None
+        for p_cand in probes:
+            if p_cand <= seg_lo:
+                continue
             iters += 1
-            if check_cap(mid):
-                e_hi = mid
+            if margin_of_cap(p_cand) >= 0.0:
+                e_feas = p_cand
+                break
+
+        if e_feas is None:
+            # Concave golden-section maximization of margin_of_cap on [seg_lo, seg_hi]
+            a_g = seg_lo
+            b_g = seg_hi
+            c_g = b_g - inv_phi * (b_g - a_g)
+            d_g = a_g + inv_phi * (b_g - a_g)
+            fc = margin_of_cap(c_g)
+            fd = margin_of_cap(d_g)
+            iters += 2
+            if fc >= 0.0:
+                e_feas = c_g
+            elif fd >= 0.0:
+                e_feas = d_g
             else:
-                e_lo = mid
+                for _ in range(90):
+                    if b_g - a_g <= tol_kwh * 0.25:
+                        break
+                    if fc < fd:
+                        a_g = c_g
+                        c_g = d_g
+                        fc = fd
+                        d_g = a_g + inv_phi * (b_g - a_g)
+                        fd = margin_of_cap(d_g)
+                        iters += 1
+                        if fd >= 0.0:
+                            e_feas = d_g
+                            break
+                    else:
+                        b_g = d_g
+                        d_g = c_g
+                        fd = fc
+                        c_g = b_g - inv_phi * (b_g - a_g)
+                        fc = margin_of_cap(c_g)
+                        iters += 1
+                        if fc >= 0.0:
+                            e_feas = c_g
+                            break
+                if e_feas is None:
+                    mid_g = 0.5 * (a_g + b_g)
+                    iters += 1
+                    if margin_of_cap(mid_g) >= -1e-11 * max(1.0, mid_g):
+                        e_feas = mid_g
+
+        if e_feas is not None:
+            found_bracket = (seg_lo, e_feas)
+            break
+
+    if found_bracket is None:
+        econ = _compute_booster_economics(
+            bess_capacity_kwh=0.0,
+            bess_power_kw=0.0,
+            avoided_grid_upgrade_kw=0.0,
+            horizon_operational_savings_eur=0.0,
+            horizon_hours=float(horizon) * dt,
+            cfg=cfg,
+        )
+        return {
+            "feasible": False,
+            "infeasibility_reason": "insufficient_recharge_energy_or_cap",
+            "min_bess_power_kw": min_discharge_kw,
+            "min_bess_charge_power_kw": min_discharge_kw * ch_dis_ratio,
+            "min_bess_capacity_kwh": None,
+            "usable_bess_capacity_kwh": None,
+            "c_rate_at_peak": None,
+            "duration_hours": None,
+            "baseline_unserved_kwh": baseline_unserved_kwh,
+            "sized_unserved_kwh": baseline_unserved_kwh,
+            "avoided_grid_upgrade_kw": 0.0,
+            "binary_search_iterations": iters,
+            "dispatch_verification": None,
+            "economics": econ,
+        }
+
+    e_lo, e_hi = found_bracket
+    for _ in range(60):
+        if e_hi - e_lo <= tol_kwh:
+            break
+        mid = 0.5 * (e_lo + e_hi)
+        iters += 1
+        if check_cap(mid):
+            e_hi = mid
+        else:
+            e_lo = mid
 
     sized_cap_kwh = e_hi
     sized_ch_kw, sized_dis_kw = power_for_cap(sized_cap_kwh)
 
-    # Verify with exact O(T log T) Slope Trick dispatch solver
+    # Verify with exact O(T log T) Slope Trick dispatch solver enforcing hard
+    # zero unserved charging energy (allow_shortage=False) even under high peak charges.
     sized_inp = _DispatchInputs(
         charging_demand_kw=base_inp.charging_demand_kw,
         pv_generation_kw=base_inp.pv_generation_kw,
@@ -2898,6 +3109,7 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
         retention_factor=base_inp.retention_factor,
         degradation_cost_eur_per_kwh=base_inp.degradation_cost_eur_per_kwh,
         include_timeseries=base_inp.include_timeseries,
+        allow_shortage=False,
     )
     opt_sol, peak_iters = _solve_dispatch_with_peak_charge(sized_inp)
     dispatch_report = _format_dispatch_output(sized_inp, opt_sol, base_sol, peak_iters)

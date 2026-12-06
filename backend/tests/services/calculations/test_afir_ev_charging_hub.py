@@ -1670,3 +1670,318 @@ def test_additional_edge_cases_and_coverage_paths() -> None:
             }
         )
         assert abs(res_neg["costs"]["total_cost_eur"] - lp_neg) < 1e-9
+
+
+# ---------------------------------------------------------------------------
+# 10. Independent Verifier R1 Regression Suite (All 4 Defects)
+# ---------------------------------------------------------------------------
+
+
+def test_r1_defect1_negative_price_upper_bus_cap_and_200_lp_trials() -> None:
+    """Regression for Defect 1: uhi > u_max boundary under extreme negative spot prices."""
+    repro: dict[str, Any] = {
+        "charging_demand_kw": [0.0, 0.0],
+        "spot_price_eur_per_kwh": [-0.80, -0.50],
+        "grid_import_cap_profile_kw": [100.0, 1000.0],
+        "bess_capacity_kwh": 1000.0,
+        "bess_power_kw": 500.0,
+        "soc_min_fraction": 0.10,
+        "soc_max_fraction": 0.90,
+        "initial_soc_fraction": 0.85,
+        "charge_efficiency": 0.80,
+        "discharge_efficiency": 0.80,
+        "degradation_cost_eur_per_kwh": 0.10,
+        "dt_hours": 1.0,
+    }
+    dp_res = optimize_bess_booster_dispatch(repro)
+    lp_cost = _solve_reference_lp(repro)
+    assert dp_res["costs"]["total_cost_eur"] == pytest.approx(lp_cost, abs=1e-9)
+    assert dp_res["costs"]["total_cost_eur"] == pytest.approx(-150.0, abs=1e-9)
+    assert dp_res["solver_diagnostics"]["max_power_balance_residual_kw"] < 1e-9
+    assert dp_res["solver_diagnostics"]["max_soc_balance_residual_kwh"] < 1e-9
+
+    # 200 randomized single-step & multi-step extreme negative-price trials vs HiGHS LP
+    rng = random.Random(299_1001)
+    for trial in range(200):
+        horizon = 1 if trial < 60 else rng.choice([2, 3, 5, 8, 12])
+        dt = rng.choice([0.25, 0.5, 1.0])
+        spot = [rng.uniform(-1.50, 0.30) for _ in range(horizon)]
+        demand = [
+            0.0 if rng.random() < 0.45 else rng.uniform(0.0, 600.0)
+            for _ in range(horizon)
+        ]
+        pv = [
+            0.0 if rng.random() < 0.50 else rng.uniform(0.0, 400.0)
+            for _ in range(horizon)
+        ]
+        grid_caps = [rng.uniform(20.0, 1200.0) for _ in range(horizon)]
+        export_cap = rng.choice([0.0, rng.uniform(50.0, 400.0)])
+        export_price = [rng.uniform(-0.50, 0.40) for _ in range(horizon)]
+        e_cap = rng.uniform(200.0, 2000.0)
+        p_ch = rng.uniform(100.0, 1000.0)
+        p_dis = rng.uniform(100.0, 1000.0)
+        soc_min = rng.uniform(0.0, 0.20)
+        soc_max = rng.uniform(max(soc_min + 0.15, 0.60), 1.0)
+        init_soc = rng.uniform(soc_min, soc_max)
+        eta_c = rng.uniform(0.70, 0.98)
+        eta_d = rng.uniform(0.70, 0.98)
+        deg = rng.choice([0.0, rng.uniform(0.0, 0.15)])
+        c_peak = 0.0 if trial % 4 != 0 else rng.uniform(0.5, 10.0)
+
+        p: dict[str, Any] = {
+            "charging_demand_kw": demand,
+            "pv_generation_kw": pv,
+            "spot_price_eur_per_kwh": spot,
+            "export_price_eur_per_kwh": export_price,
+            "dt_hours": dt,
+            "grid_import_cap_profile_kw": grid_caps,
+            "grid_export_cap_kw": export_cap,
+            "peak_demand_charge_eur_per_kw": c_peak,
+            "voll_eur_per_kwh": rng.uniform(2.0, 10.0),
+            "bess_capacity_kwh": e_cap,
+            "bess_charge_power_kw": p_ch,
+            "bess_discharge_power_kw": p_dis,
+            "soc_min_fraction": soc_min,
+            "soc_max_fraction": soc_max,
+            "initial_soc_fraction": init_soc,
+            "charge_efficiency": eta_c,
+            "discharge_efficiency": eta_d,
+            "degradation_cost_eur_per_kwh": deg,
+        }
+        dp_out = optimize_bess_booster_dispatch(p)
+        lp_out = _solve_reference_lp(p)
+        assert abs(dp_out["costs"]["total_cost_eur"] - lp_out) < 1e-9, (
+            f"Neg-price trial {trial}: DP={dp_out['costs']['total_cost_eur']:.12f} "
+            f"vs LP={lp_out:.12f}"
+        )
+        assert dp_out["solver_diagnostics"]["max_power_balance_residual_kw"] < 1e-9
+        assert dp_out["solver_diagnostics"]["max_soc_balance_residual_kwh"] < 1e-9
+
+
+def test_r1_defect2_extreme_decay_gamma_zero_and_subnormal_match_lp() -> None:
+    """Regression for Defect 2: exact decoupled dispatch when gamma underflows to 0 or ~1e-293."""
+    for dt_hours in (1200.0, 1000.0, 200.0):
+        for c_peak in (0.0, 8.0):
+            p: dict[str, Any] = {
+                "charging_demand_kw": [200.0, 500.0, 150.0, 400.0],
+                "pv_generation_kw": [0.0, 100.0, 250.0, 0.0],
+                "spot_price_eur_per_kwh": [0.15, 0.35, -0.20, 0.25],
+                "dt_hours": dt_hours,
+                "grid_import_cap_kw": 350.0,
+                "peak_demand_charge_eur_per_kw": c_peak,
+                "voll_eur_per_kwh": 6.0,
+                "bess_capacity_kwh": 1000.0,
+                "bess_power_kw": 300.0,
+                "soc_min_fraction": 0.10,
+                "soc_max_fraction": 0.90,
+                "initial_soc_fraction": 0.50,
+                "terminal_soc_min_fraction": 0.20,
+                "terminal_soc_max_fraction": 0.80,
+                "charge_efficiency": 0.92,
+                "discharge_efficiency": 0.90,
+                "self_discharge_rate_per_hour": 0.49,
+                "degradation_cost_eur_per_kwh": 0.02,
+            }
+            dp_res = optimize_bess_booster_dispatch(p)
+            lp_cost = _solve_reference_lp(p)
+            assert abs(dp_res["costs"]["total_cost_eur"] - lp_cost) < 1e-9, (
+                f"dt={dt_hours}, c_peak={c_peak}: DP={dp_res['costs']['total_cost_eur']} vs LP={lp_cost}"
+            )
+            assert dp_res["solver_diagnostics"]["max_power_balance_residual_kw"] < 1e-9
+            assert dp_res["solver_diagnostics"]["max_soc_balance_residual_kwh"] < 1e-9
+
+    # Infeasible decoupled step (cannot reach soc_min when gamma == 0 and charge power too small)
+    with pytest.raises(ValueError, match="Infeasible BESS trajectory"):
+        optimize_bess_booster_dispatch(
+            {
+                "charging_demand_kw": [0.0, 0.0],
+                "spot_price_eur_per_kwh": [0.20, 0.20],
+                "dt_hours": 1200.0,
+                "grid_import_cap_kw": 500.0,
+                "bess_capacity_kwh": 10000.0,
+                "bess_power_kw": 0.1,
+                "soc_min_fraction": 0.50,
+                "soc_max_fraction": 0.90,
+                "initial_soc_fraction": 0.60,
+                "self_discharge_rate_per_hour": 0.49,
+            }
+        )
+
+
+def test_r1_defect3_bounded_feasible_interval_and_export_dissipation() -> None:
+    """Regression for Defect 3a & 3b: bounded feasible [E_min, E_max] & export/dissipation."""
+    # 3a: Verifier repro — term_min > init_soc creates bounded feasible interval [375, 1000] kWh
+    # (starting at total_deficit / usable_frac = 3750 kWh overshoots the upper bound!)
+    demand_3a = [0.0, 800.0] * 10 + [0.0, 0.0]
+    p_3a: dict[str, Any] = {
+        "charging_demand_kw": demand_3a,
+        "spot_price_eur_per_kwh": [0.10] * len(demand_3a),
+        "dt_hours": 1.0,
+        "grid_import_cap_kw": 500.0,
+        "voll_eur_per_kwh": 10.0,
+        "soc_min_fraction": 0.10,
+        "soc_max_fraction": 0.90,
+        "initial_soc_fraction": 0.20,
+        "terminal_soc_min_fraction": 0.80,
+        "charge_efficiency": 1.0,
+        "discharge_efficiency": 1.0,
+    }
+    res_3a = size_bess_booster(p_3a)
+    assert res_3a["feasible"] is True
+    assert res_3a["min_bess_power_kw"] == pytest.approx(300.0, abs=1e-9)
+    assert res_3a["min_bess_capacity_kwh"] == pytest.approx(375.0, abs=1e-3)
+    assert res_3a["sized_unserved_kwh"] == pytest.approx(0.0, abs=1e-9)
+
+    # 3a with round-trip losses (eta=0.95) and asymmetric charge headroom (ratio=1.5):
+    # still a bounded feasible interval well below total_deficit / (eta_d * usable_frac)
+    res_3a_lossy = size_bess_booster(
+        {
+            **p_3a,
+            "charge_efficiency": 0.95,
+            "discharge_efficiency": 0.95,
+            "charge_to_discharge_power_ratio": 1.5,
+        }
+    )
+    assert res_3a_lossy["feasible"] is True
+    assert float(res_3a_lossy["min_bess_capacity_kwh"]) <= 500.0
+    assert res_3a_lossy["sized_unserved_kwh"] == pytest.approx(0.0, abs=1e-9)
+
+    # 3a genuinely infeasible when round-trip loss exceeds symmetric 300 kW recharge
+    res_3a_infeas = size_bess_booster(
+        {
+            **p_3a,
+            "charge_efficiency": 0.95,
+            "discharge_efficiency": 0.95,
+            "charge_to_discharge_power_ratio": 1.0,
+        }
+    )
+    assert res_3a_infeas["feasible"] is False
+
+    # 3b: Verifier repro — grid_export_cap_kw=500 allows discharging from init=0.80 to term_max=0.30
+    p_exp: dict[str, Any] = {
+        "charging_demand_kw": [600.0, 0.0, 0.0, 0.0],
+        "spot_price_eur_per_kwh": [0.25, 0.10, 0.10, 0.10],
+        "export_price_eur_per_kwh": [0.05, 0.05, 0.05, 0.05],
+        "dt_hours": 1.0,
+        "grid_import_cap_kw": 400.0,
+        "grid_export_cap_kw": 500.0,
+        "voll_eur_per_kwh": 8.0,
+        "soc_min_fraction": 0.10,
+        "soc_max_fraction": 0.90,
+        "initial_soc_fraction": 0.80,
+        "terminal_soc_min_fraction": 0.10,
+        "terminal_soc_max_fraction": 0.30,
+        "charge_efficiency": 0.95,
+        "discharge_efficiency": 0.95,
+    }
+    res_exp = size_bess_booster(p_exp)
+    assert res_exp["feasible"] is True
+    assert res_exp["sized_unserved_kwh"] == pytest.approx(0.0, abs=1e-9)
+    assert res_exp["dispatch_verification"] is not None
+    assert (
+        res_exp["dispatch_verification"]["energy_summary"]["terminal_soc_kwh"]
+        <= 0.30 * float(res_exp["min_bess_capacity_kwh"]) + 1e-6
+    )
+
+    # 3b (dissipation): even with grid_export_cap_kw=0 and zero late demand, eta_c*eta_d < 1
+    # allows discharging down to terminal_soc_max via round-trip dissipation
+    p_diss: dict[str, Any] = {
+        "charging_demand_kw": [600.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "spot_price_eur_per_kwh": [0.25] * 6,
+        "dt_hours": 1.0,
+        "grid_import_cap_kw": 400.0,
+        "grid_export_cap_kw": 0.0,
+        "voll_eur_per_kwh": 8.0,
+        "soc_min_fraction": 0.10,
+        "soc_max_fraction": 0.90,
+        "initial_soc_fraction": 0.85,
+        "terminal_soc_min_fraction": 0.10,
+        "terminal_soc_max_fraction": 0.30,
+        "charge_efficiency": 0.85,
+        "discharge_efficiency": 0.85,
+    }
+    res_diss = size_bess_booster(p_diss)
+    assert res_diss["feasible"] is True
+    assert res_diss["sized_unserved_kwh"] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_r1_defect4_tight_p_lo_and_100_peak_charge_sizing_trials() -> None:
+    """Regression for Defect 4a & 4b: tight p_lo LP parity & zero unserved under peak charge."""
+    # 4a: Terminal recharge forces minimum feasible peak grid import == 200.0 kW
+    # E_0 = 100, E_T_min = 860 over 4h with eta_c = 0.95 -> need 760 / 0.95 = 800 kWh import
+    # -> minimum uniform peak grid import = 800 / 4 = 200.0 kW exact!
+    p_4a: dict[str, Any] = {
+        "charging_demand_kw": [0.0, 0.0, 0.0, 0.0],
+        "spot_price_eur_per_kwh": [0.10, 0.10, 0.10, 0.10],
+        "dt_hours": 1.0,
+        "grid_import_cap_kw": 1000.0,
+        "peak_demand_charge_eur_per_kw": 200.0,
+        "voll_eur_per_kwh": 10.0,
+        "bess_capacity_kwh": 1000.0,
+        "bess_power_kw": 500.0,
+        "soc_min_fraction": 0.10,
+        "soc_max_fraction": 0.90,
+        "initial_soc_fraction": 0.10,
+        "terminal_soc_min_fraction": 0.86,
+        "terminal_soc_max_fraction": 0.90,
+        "charge_efficiency": 0.95,
+        "discharge_efficiency": 0.95,
+        "degradation_cost_eur_per_kwh": 0.0,
+    }
+    dp_4a = optimize_bess_booster_dispatch(p_4a)
+    lp_4a = _solve_reference_lp(p_4a)
+    assert lp_4a == pytest.approx(40080.0, abs=1e-9)
+    assert abs(dp_4a["costs"]["total_cost_eur"] - lp_4a) < 1e-9
+    assert dp_4a["energy_summary"]["peak_grid_import_kw"] == pytest.approx(
+        200.0, abs=1e-9
+    )
+    assert dp_4a["solver_diagnostics"]["max_soc_balance_residual_kwh"] < 1e-9
+    assert dp_4a["solver_diagnostics"]["max_power_balance_residual_kw"] < 1e-9
+
+    # 4b: 100 randomized size_bess_booster trials with peak_demand_charge in [1, 15]
+    # and voll in [5, 20] -> sized_unserved_kwh MUST be 0.0 whenever feasible!
+    rng = random.Random(299_4002)
+    feasible_count = 0
+    for trial in range(100):
+        horizon = rng.choice([8, 12, 16, 24])
+        dt = rng.choice([0.25, 0.5, 1.0])
+        grid_cap = rng.uniform(300.0, 700.0)
+        demand = [
+            rng.uniform(grid_cap + 50.0, grid_cap + 600.0)
+            if (t % 4 == 2)
+            else rng.uniform(0.0, grid_cap * 0.4)
+            for t in range(horizon)
+        ]
+        pv = [rng.uniform(0.0, 150.0) for _ in range(horizon)]
+        spot = [rng.uniform(-0.10, 0.45) for _ in range(horizon)]
+        c_peak = rng.uniform(1.0, 15.0)
+        voll = rng.uniform(5.0, 20.0)
+        sz = size_bess_booster(
+            {
+                "charging_demand_kw": demand,
+                "pv_generation_kw": pv,
+                "spot_price_eur_per_kwh": spot,
+                "dt_hours": dt,
+                "grid_import_cap_kw": grid_cap,
+                "peak_demand_charge_eur_per_kw": c_peak,
+                "voll_eur_per_kwh": voll,
+                "soc_min_fraction": 0.10,
+                "soc_max_fraction": 0.90,
+                "initial_soc_fraction": rng.uniform(0.25, 0.75),
+                "charge_efficiency": rng.uniform(0.88, 0.98),
+                "discharge_efficiency": rng.uniform(0.88, 0.98),
+                "degradation_cost_eur_per_kwh": rng.uniform(0.0, 0.04),
+                "include_timeseries": False,
+            }
+        )
+        if sz["feasible"]:
+            feasible_count += 1
+            assert sz["sized_unserved_kwh"] == pytest.approx(0.0, abs=1e-9), (
+                f"Trial {trial} (c_peak={c_peak:.2f}, voll={voll:.2f}, dt={dt}): "
+                f"sized_unserved_kwh={sz['sized_unserved_kwh']}"
+            )
+            assert sz["dispatch_verification"] is not None
+            diag = sz["dispatch_verification"]["solver_diagnostics"]
+            assert diag["max_power_balance_residual_kw"] < 1e-8
+            assert diag["max_soc_balance_residual_kwh"] < 1e-8
+    assert feasible_count >= 90
