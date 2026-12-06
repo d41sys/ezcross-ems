@@ -308,31 +308,16 @@ export function BuildingSimulationPanel({
     const element = panelRef.current
     if (!element || !onHeightChange) return
 
-    let lastHeight = -1
-    let frame: number | null = null
     const emitHeight = () => {
       const next = Math.round(element.offsetHeight || element.getBoundingClientRect().height)
-      if (next > 0 && Math.abs(next - lastHeight) >= 1) {
-        lastHeight = next
-        onHeightChange(next)
-      }
+      if (next > 0) onHeightChange(next)
     }
     emitHeight()
 
-    const observer = new ResizeObserver(() => {
-      if (frame !== null) cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        frame = null
-        emitHeight()
-      })
-    })
+    const observer = new ResizeObserver(emitHeight)
     observer.observe(element)
-
-    return () => {
-      if (frame !== null) cancelAnimationFrame(frame)
-      observer.disconnect()
-    }
-  }, [onHeightChange, visibleEntries.length, selectedRowIds.length, showCreateModal, showRunModal, isRunning])
+    return () => observer.disconnect()
+  }, [onHeightChange])
 
   function draftToRowFields(simulation: SimulationDraft, id: string, target: SimulationScope | undefined, base?: SimulationRow): SimulationRow {
     const row: SimulationRow = {
@@ -854,7 +839,9 @@ export function BuildingSimulationPanel({
                                   onClick={(event) => event.stopPropagation()}
                                   aria-label={`Compare run ${run.runId}`}
                                 />
-                              ) : null}
+                              ) : (
+                                <span aria-hidden="true" className="size-4 shrink-0" />
+                              )}
                               {row ? (
                                 <Button
                                   type="button"
@@ -863,8 +850,8 @@ export function BuildingSimulationPanel({
                                   className={cn(
                                     'size-6 shrink-0 rounded-[6px] text-(--text-muted) transition-[opacity,color,background-color] duration-150 hover:text-(--text-default) motion-reduce:transition-none [&_svg]:size-3.5',
                                     isSelected
-                                      ? 'opacity-100'
-                                      : 'opacity-0 group-hover/sim-row:opacity-100 group-focus-within/sim-row:opacity-100 [@media(hover:none)]:opacity-100',
+                                      ? 'pointer-events-auto opacity-100'
+                                      : 'pointer-events-none opacity-0 group-hover/sim-row:pointer-events-auto group-hover/sim-row:opacity-100 group-focus-within/sim-row:pointer-events-auto group-focus-within/sim-row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
                                   )}
                                   onClick={(event) => {
                                     event.stopPropagation()
@@ -887,6 +874,7 @@ export function BuildingSimulationPanel({
                                   event.stopPropagation()
                                   toggleExpansion(entry.key)
                                 }}
+                                aria-expanded={isExpanded}
                                 aria-label={`Toggle details for ${label}`}
                               >
                                 <ChevronRight

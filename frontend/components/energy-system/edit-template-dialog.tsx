@@ -35,7 +35,6 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
   const [name, setName] = useState(template?.name ?? '')
   const [category, setCategory] = useState<'building' | 'layout'>(template?.category ?? 'building')
   const [prevTemplate, setPrevTemplate] = useState(template)
-  const [isPending, setIsPending] = useState(false)
 
   if (prevTemplate !== template) {
     setPrevTemplate(template)
@@ -72,15 +71,10 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
           <Form
             id="edit-template-form"
             className="gap-3.5"
-            onSubmit={async () => {
+            onSubmit={() => {
               const trimmed = name.trim()
               if (!trimmed) return
-              setIsPending(true)
-              try {
-                onSave(template.id, trimmed, category)
-              } finally {
-                setIsPending(false)
-              }
+              onSave(template.id, trimmed, category)
             }}
           >
             <Input
@@ -121,8 +115,8 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
           <Button type="button" variant="outline" size="sm" onClick={onClose} className="h-8 rounded-[7px] px-3 text-xs">
             Cancel
           </Button>
-          <Button type="submit" form="edit-template-form" size="sm" disabled={isPending || !name.trim()} aria-live="polite" className="h-8 rounded-[7px] px-3.5 text-xs">
-            {isPending ? 'Saving…' : 'Save'}
+          <Button type="submit" form="edit-template-form" size="sm" disabled={!name.trim()} className="h-8 rounded-[7px] px-3.5 text-xs">
+            Save
           </Button>
         </DialogFooter>
       </DialogContent>

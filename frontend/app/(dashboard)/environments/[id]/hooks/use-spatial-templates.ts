@@ -131,28 +131,34 @@ export function useSpatialTemplates({
     async (template: SpatialTemplate) => {
       if (!env || !gridCanvasState) return
 
-      for (let i = 0; i < template.buildings.length; i++) {
-        const tb = template.buildings[i]
-        const newBuilding = await createBuilding(token, env.id, {
-          name: `${template.name} ${i + 1}`,
-          building_type: tb.building_type,
-          floor_area_m2: 100,
-          connected_to_network: true,
-        })
-        setBuildings((prev) => [...prev, newBuilding])
+      const created = await Promise.all(
+        template.buildings.map(async (tb, i) => {
+          const newBuilding = await createBuilding(token, env.id, {
+            name: `${template.name} ${i + 1}`,
+            building_type: tb.building_type,
+            floor_area_m2: 100,
+            connected_to_network: true,
+          })
+          return {
+            building: newBuilding,
+            position: {
+              x: APPLY_TEMPLATE_CENTER.x + tb.relative_position.x,
+              y: APPLY_TEMPLATE_CENTER.y + tb.relative_position.y,
+            },
+          }
+        }),
+      )
 
-        const position = {
-          x: APPLY_TEMPLATE_CENTER.x + tb.relative_position.x,
-          y: APPLY_TEMPLATE_CENTER.y + tb.relative_position.y,
-        }
-        commitGridCanvasUpdate((prev) => ({
-          ...prev,
-          buildingNodePositions: {
-            ...prev.buildingNodePositions,
-            [`building-${newBuilding.id}`]: position,
-          },
-        }))
-      }
+      setBuildings((prev) => [...prev, ...created.map((entry) => entry.building)])
+      commitGridCanvasUpdate((prev) => ({
+        ...prev,
+        buildingNodePositions: {
+          ...prev.buildingNodePositions,
+          ...Object.fromEntries(
+            created.map((entry) => [`building-${entry.building.id}`, entry.position]),
+          ),
+        },
+      }))
     },
     [commitGridCanvasUpdate, env, gridCanvasState, setBuildings, token],
   )

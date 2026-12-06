@@ -23,18 +23,14 @@ interface SaveTemplateDialogProps {
 
 export function SaveTemplateDialog({ open, onClose, onSave }: SaveTemplateDialogProps) {
   const [name, setName] = useState('')
-  const [isPending, setIsPending] = useState(false)
-  const [wasOpen, setWasOpen] = useState(open)
 
-  if (open && !wasOpen) {
-    setWasOpen(true)
+  function handleClose() {
     setName('')
-  } else if (!open && wasOpen) {
-    setWasOpen(false)
+    onClose()
   }
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !isPending && onClose()}>
+    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && handleClose()}>
       <DialogContent
         size="sm"
         className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
@@ -57,16 +53,11 @@ export function SaveTemplateDialog({ open, onClose, onSave }: SaveTemplateDialog
         <DialogBody className="m-0 px-5 py-4">
           <Form
             id="save-template-form"
-            onSubmit={async () => {
+            onSubmit={() => {
               const trimmed = name.trim()
               if (!trimmed) return
-              setIsPending(true)
-              try {
-                onSave(trimmed)
-                setName('')
-              } finally {
-                setIsPending(false)
-              }
+              onSave(trimmed)
+              setName('')
             }}
           >
             <Input
@@ -84,11 +75,11 @@ export function SaveTemplateDialog({ open, onClose, onSave }: SaveTemplateDialog
         </DialogBody>
 
         <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isPending} className="h-8 rounded-[7px] px-3 text-xs">
+          <Button type="button" variant="outline" size="sm" onClick={handleClose} className="h-8 rounded-[7px] px-3 text-xs">
             Cancel
           </Button>
-          <Button type="submit" form="save-template-form" size="sm" disabled={isPending || !name.trim()} aria-live="polite" className="h-8 rounded-[7px] px-3.5 text-xs">
-            {isPending ? 'Saving…' : 'Save'}
+          <Button type="submit" form="save-template-form" size="sm" disabled={!name.trim()} className="h-8 rounded-[7px] px-3.5 text-xs">
+            Save
           </Button>
         </DialogFooter>
       </DialogContent>

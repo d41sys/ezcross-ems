@@ -368,43 +368,50 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
                         <TableCell className="text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-0.5">
                             {task.latest_experiment_id ? (
-                              <Button asChild variant="ghost" size="icon-sm" className="size-6 rounded-[6px]" title="View results">
+                              <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="View results">
                                 <NextLink
                                   href={`/forecasting/${task.id}/result/${task.latest_experiment_id}`}
-                                  aria-label="View results"
+                                  aria-label={`View results for ${task.name}`}
                                 >
                                   <Eye className="size-3.5" aria-hidden="true" />
                                 </NextLink>
                               </Button>
                             ) : (
-                              <Button variant="ghost" size="icon-sm" className="size-6 rounded-[6px]" disabled title="No results yet" aria-label="View results">
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 rounded-[6px]"
+                                disabled
+                                title="No results yet"
+                                aria-label={`No results yet for ${task.name}`}
+                              >
                                 <Eye className="size-3.5" aria-hidden="true" />
                               </Button>
                             )}
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              className="size-6 rounded-[6px]"
+                              className="size-7 rounded-[6px]"
                               loading={runningTaskId === task.id}
                               disabled={!task.dataset_id}
                               onClick={() => handleRunNow(task)}
                               title="Run forecast now"
-                              aria-label="Run now"
+                              aria-label={`Run ${task.name} now`}
                             >
                               {runningTaskId !== task.id && <Play className="size-3.5 text-(--success-solid)" aria-hidden="true" />}
                             </Button>
-                            <Button asChild variant="ghost" size="icon-sm" className="size-6 rounded-[6px]" title="Edit configuration">
-                              <NextLink href={`/forecasting/${task.id}`} aria-label="Edit">
+                            <Button asChild variant="ghost" size="icon-sm" className="size-7 rounded-[6px]" title="Edit configuration">
+                              <NextLink href={`/forecasting/${task.id}`} aria-label={`Edit ${task.name}`}>
                                 <Edit2 className="size-3.5" aria-hidden="true" />
                               </NextLink>
                             </Button>
                             <Button
                               variant="ghost"
                               size="icon-sm"
-                              className="size-6 rounded-[6px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
+                              className="size-7 rounded-[6px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
                               onClick={() => setDeletingTask(task)}
                               title="Delete task"
-                              aria-label="Delete"
+                              aria-label={`Delete ${task.name}`}
                             >
                               <Trash2 className="size-3.5" aria-hidden="true" />
                             </Button>

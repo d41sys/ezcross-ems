@@ -89,7 +89,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           <>
             {loading && (
               <svg
-                className="animate-spin size-4 shrink-0 text-current"
+                className="animate-spin motion-reduce:animate-none size-4 shrink-0 text-current"
                 xmlns="http://www.w3.org/2000/svg"
                 fill="none"
                 viewBox="0 0 24 24"

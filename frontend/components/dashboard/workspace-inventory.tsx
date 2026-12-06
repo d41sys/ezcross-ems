@@ -317,7 +317,7 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
                   key={`${filter}:${page}`}
                   initial={reduceMotion ? false : { opacity: 0, y: 3 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
+                  exit={{ opacity: 0 }}
                   transition={reduceMotion ? { duration: 0 } : { duration: 0.12, ease: INVENTORY_EASE }}
                   className="[&_tr:last-child]:border-0"
                 >

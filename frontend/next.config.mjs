@@ -97,6 +97,9 @@ const nextConfig = {
     optimizePackageImports: [
       'lucide-react',
       'framer-motion',
+      '@solar-icons/react',
+      'echarts',
+      '@xyflow/react',
       '@radix-ui/react-dialog',
       '@radix-ui/react-dropdown-menu',
       '@radix-ui/react-select',

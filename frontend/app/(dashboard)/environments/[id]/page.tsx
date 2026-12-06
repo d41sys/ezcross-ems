@@ -21,10 +21,9 @@ import { BuildingDetailDialog } from '@/components/building-panel/building-detai
 import { useEnvironmentRun } from '@/hooks/use-environment-run'
 import { EnvLoadingBar } from '@/components/layout/env-loading-bar'
 import { buildSimulationDraftDefaults, buildSystemConfig, createDefaultNodeState } from '@/lib/environment-editor-config'
-import {
-  EnergySystemFlow,
-  type PlannerLiveSnapshot,
-  type SystemConfig,
+import type {
+  PlannerLiveSnapshot,
+  SystemConfig,
 } from '@/components/energy-system/energy-system-flow'
 import { EnvironmentEditorToolbar } from '@/components/energy-system/environment-editor-toolbar'
 import { CanvasViewToggle, type CanvasView } from '@/components/energy-system/canvas-view-toggle'
@@ -56,8 +55,9 @@ import { useEnvironmentMutations } from './hooks/use-environment-mutations'
 import { useSpatialTemplates } from './hooks/use-spatial-templates'
 import { useSimulationRun } from './hooks/use-simulation-run'
 
-// The map needs WebGL and is large: it loads in the browser, when its view first opens.
+// Both canvases pull heavy client-only libraries (MapLibre WebGL, React Flow): load on demand in the browser.
 const SiteMapView = dynamic(() => import('@/components/energy-system/site-map-view').then((m) => m.SiteMapView), { ssr: false })
+const EnergySystemFlow = dynamic(() => import('@/components/energy-system/energy-system-flow').then((m) => m.EnergySystemFlow), { ssr: false })
 
 interface NodeMenuState {
   nodeId: string
@@ -718,15 +718,15 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 />
               )}
 
-              <AnimatePresence initial={false}>
+              <AnimatePresence mode="wait" initial={false}>
                 {selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu && (
                   <motion.div
                     key={`properties-${selectedNodeId}`}
-                    className="absolute top-14 right-2.5 z-20 will-change-[transform,opacity]"
+                    className="absolute top-14 right-2.5 z-20"
                     initial={reduceMotion ? false : { opacity: 0, x: 14, scale: 0.99 }}
                     animate={{ opacity: 1, x: 0, scale: 1 }}
                     exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 10, scale: 0.99 }}
-                    transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   >
                     <PropertiesPanel
                       nodeId={selectedNodeId}
@@ -742,16 +742,16 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 )}
               </AnimatePresence>
 
-              <AnimatePresence initial={false}>
+              <AnimatePresence mode="wait" initial={false}>
                 {inspectedBuilding && !showSimulationPanel && (
                   <motion.aside
                     key={`building-inspector-${inspectedBuilding.id}`}
                     aria-label="Selection"
-                    className="absolute top-14 right-2.5 bottom-2.5 z-30 flex w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)] flex-col overflow-clip will-change-[transform,opacity]"
+                    className="absolute top-14 right-2.5 bottom-2.5 z-30 flex w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)] flex-col overflow-clip"
                     initial={reduceMotion ? false : { opacity: 0, x: 18, scale: 0.992 }}
                     animate={{ opacity: 1, x: 0, scale: 1 }}
                     exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 14, scale: 0.992 }}
-                    transition={reduceMotion ? { duration: 0 } : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   >
                     <BuildingDetailDialog
                       key={inspectedBuilding.id}
@@ -782,7 +782,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 {showSimulationPanel && (
                   <motion.div
                     key="simulation-panel"
-                    className="pointer-events-none absolute right-2.5 bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-50 will-change-[transform,opacity]"
+                    className="pointer-events-none absolute right-2.5 bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-50"
                     initial={reduceMotion ? false : { opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}

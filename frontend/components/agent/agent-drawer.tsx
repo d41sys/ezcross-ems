@@ -9,6 +9,7 @@ import {
   Button,
   CloseWorkbenchIcon,
   Collapse,
+  ConfirmDialog,
   HistoryWorkbenchIcon,
   MaximizeWorkbenchIcon,
   NewChatWorkbenchIcon,
@@ -187,6 +188,8 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
   const [conversations, setConversations] = useState<AgentConversation[]>([])
   const [loadingThreads, setLoadingThreads] = useState(false)
   const [mutatingThreadId, setMutatingThreadId] = useState<number | null>(null)
+  const [threadError, setThreadError] = useState<string | null>(null)
+  const [pendingDeleteConversation, setPendingDeleteConversation] = useState<AgentConversation | null>(null)
 
   const hasTurns =
     entries.some(e => e.type === 'message' && e.message.role !== 'toolResult') || stream !== null
@@ -198,11 +201,12 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       await Promise.resolve()
       if (cancelled) return
       setLoadingThreads(true)
+      setThreadError(null)
       try {
         const list = await listConversations(token, { includeArchived: true })
         if (!cancelled) setConversations(list)
-      } catch (err) {
-        if (!cancelled) console.error('Failed to list conversations', err)
+      } catch {
+        if (!cancelled) setThreadError('Could not load past conversations.')
       } finally {
         if (!cancelled) setLoadingThreads(false)
       }
@@ -220,14 +224,15 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     if (!token || mutatingThreadId !== null) return
     const nextArchived = conv.state !== 'archived'
     setMutatingThreadId(conv.id)
+    setThreadError(null)
     try {
       const updated = await updateConversation(conv.id, { archived: nextArchived }, token)
       setConversations(prev => prev.map(item => (item.id === conv.id ? updated : item)))
       if (nextArchived && conversation?.id === conv.id) {
         await newConversation()
       }
-    } catch (err) {
-      console.error('Failed to update conversation archive state', err)
+    } catch {
+      setThreadError(nextArchived ? 'Could not archive conversation.' : 'Could not restore conversation.')
     } finally {
       setMutatingThreadId(null)
     }
@@ -236,14 +241,16 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
   const handleDeleteConversation = async (conv: AgentConversation) => {
     if (!token || mutatingThreadId !== null) return
     setMutatingThreadId(conv.id)
+    setThreadError(null)
     try {
       await deleteConversation(conv.id, token)
       setConversations(prev => prev.filter(item => item.id !== conv.id))
+      setPendingDeleteConversation(null)
       if (conversation?.id === conv.id) {
         await newConversation()
       }
-    } catch (err) {
-      console.error('Failed to delete conversation', err)
+    } catch {
+      setThreadError('Could not delete conversation.')
     } finally {
       setMutatingThreadId(null)
     }
@@ -251,11 +258,12 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || pendingDeleteConversation !== null) return
       if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [close])
+  }, [close, pendingDeleteConversation])
 
   const state = conversation ? STATE_META[conversation.state] : null
   // A loaded conversation can hold inputs, a plan or a run before any message (seeded, or created by API).
@@ -436,6 +444,15 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
             ]}
           />
 
+          {threadError && (
+            <div
+              role="alert"
+              className="rounded-md border border-(--danger-border) bg-(--danger-surface) px-2.5 py-1.5 text-xs text-(--danger-foreground)"
+            >
+              {threadError}
+            </div>
+          )}
+
           <div className="relative isolate -mx-2 min-h-0 flex-1 overflow-y-auto">
             <SlidingHighlight items="[data-slot=conversation-row]" className="rounded-[6px] bg-(--surface-hover)" />
             {loadingThreads ? (
@@ -486,13 +503,13 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                           size="2xs"
                           mono
                           tone="muted"
-                          className="shrink-0 transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0"
+                          className="shrink-0 transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(hover:none)]:hidden"
                         >
                           {formatRelativeTime(conv.created_at)}
                         </Text>
                       </Button>
 
-                      <div className="pointer-events-none absolute right-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100">
+                      <div className="pointer-events-none absolute right-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                         <Button
                           type="button"
                           variant="ghost"
@@ -521,7 +538,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                           title="Delete conversation"
                           onClick={(e) => {
                             e.stopPropagation()
-                            void handleDeleteConversation(conv)
+                            setPendingDeleteConversation(conv)
                           }}
                           className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
                         >
@@ -601,6 +618,29 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       <div className={cn(fullView && 'mx-auto w-full max-w-3xl')}>
         <AgentComposer />
       </div>
+
+      <ConfirmDialog
+        open={pendingDeleteConversation !== null}
+        onOpenChange={(open) => {
+          if (!open && mutatingThreadId === null) setPendingDeleteConversation(null)
+        }}
+        title="Delete conversation"
+        description={
+          pendingDeleteConversation
+            ? `Permanently delete "${pendingDeleteConversation.title}" and its transcript? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete"
+        variant="destructive"
+        confirmLoading={
+          pendingDeleteConversation !== null && mutatingThreadId === pendingDeleteConversation.id
+        }
+        onConfirm={() => {
+          if (pendingDeleteConversation) {
+            void handleDeleteConversation(pendingDeleteConversation)
+          }
+        }}
+      />
     </div>
   )
 }

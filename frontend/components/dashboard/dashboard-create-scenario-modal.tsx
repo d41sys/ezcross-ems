@@ -182,8 +182,8 @@ export const BASE_SIMULATION_PARAMETERS: readonly SimulationParameter[] = [
 ] as const;
 
 export const ADVANCED_SIMULATION_PARAMETERS: readonly SimulationParameter[] = [
-  { kind: "input", key: "batteryRamp", label: "Battery ramp (kW/step)", layout: "row", unit: "kW" },
-  { kind: "input", key: "socInit", label: "Initial SoC (%)", layout: "row", unit: "%" },
+  { kind: "input", key: "batteryRamp", label: "Battery ramp (kW/step)", layout: "row" },
+  { kind: "input", key: "socInit", label: "Initial SoC (%)", layout: "row" },
   {
     kind: "select",
     key: "weatherStation",
@@ -201,6 +201,10 @@ const SIZING_KEYS: readonly SimulationInputParameterKey[] = [
   "batteryRate",
 ];
 
+const PARAM_BY_KEY = new Map(
+  [...BASE_SIMULATION_PARAMETERS, ...ADVANCED_SIMULATION_PARAMETERS].map((p) => [p.key, p] as const),
+);
+
 const SOC_AND_GRID_KEYS: readonly SimulationInputParameterKey[] = [
   "socMin",
   "socMax",
@@ -210,16 +214,17 @@ const SOC_AND_GRID_KEYS: readonly SimulationInputParameterKey[] = [
   "dischargeEff",
 ];
 
-const YEAR_OPTIONS = ["2025", "2024", "2023", "2022", "2021"] as const;
-const THERMAL_OPTIONS = ["No", "Yes"] as const;
-const RETROFIT_OPTIONS = ["Basecase", "Basic", "Advanced"] as const;
-const STATUS_OPTIONS = ["pending", "changed", "running", "completed", "failed"] as const;
+function selectOptionsFor(key: SimulationSelectParameterKey): readonly string[] {
+  const param = PARAM_BY_KEY.get(key);
+  return param?.kind === "select" ? param.options : [];
+}
 
-const PARAM_BY_KEY = new Map(
-  [...BASE_SIMULATION_PARAMETERS, ...ADVANCED_SIMULATION_PARAMETERS].map((p) => [p.key, p] as const),
-);
+const YEAR_OPTIONS = selectOptionsFor("year");
+const THERMAL_OPTIONS = selectOptionsFor("isThermal");
+const RETROFIT_OPTIONS = selectOptionsFor("retrofitPackage");
+const STATUS_OPTIONS = selectOptionsFor("status");
 
-function normalizeRetrofitPackage(raw: string | undefined): (typeof RETROFIT_OPTIONS)[number] {
+function normalizeRetrofitPackage(raw: string | undefined): string {
   const lowered = raw?.trim().toLowerCase();
   return RETROFIT_OPTIONS.find((opt) => opt.toLowerCase() === lowered) ?? "Basecase";
 }
@@ -258,7 +263,7 @@ function NumericField({
           {label}
         </FieldLabel>
         {readOnly ? (
-          <span className="shrink-0 font-mono text-[10px] text-(--text-muted)">fixed</span>
+          <span className="shrink-0 text-[11px] text-(--text-muted)">fixed</span>
         ) : null}
       </div>
       <InputGroup
@@ -274,13 +279,13 @@ function NumericField({
           inputMode="decimal"
           onChange={(event) => onChange(event.target.value)}
           className={cn(
-            "min-w-0 px-2.5 text-right font-mono text-xs tabular-nums",
+            "min-w-0 px-2.5 text-right text-xs tabular-nums",
             readOnly && "cursor-default text-(--text-muted)",
           )}
         />
         {unit ? (
           <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
-            <InputGroupText className="font-mono text-[11px] text-(--text-muted)">
+            <InputGroupText className="text-[11px] text-(--text-muted)">
               {unit}
             </InputGroupText>
           </InputGroupAddon>
@@ -408,7 +413,7 @@ export function DashboardCreateScenarioModal({
 
           <div
             aria-label="Live configuration summary"
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/60 px-3 py-1.5 font-mono text-[11px] tabular-nums text-(--text-soft)"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/60 px-3 py-1.5 text-[11px] tabular-nums text-(--text-soft)"
           >
             <span
               aria-hidden="true"
@@ -429,6 +434,15 @@ export function DashboardCreateScenarioModal({
         </div>
 
         {/* Scrollable body */}
+        <form
+          id="experiment-scenario-form"
+          className="flex min-h-0 flex-1 flex-col"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (target && target.value === "") return;
+            handleCreate();
+          }}
+        >
         <DialogBody className="m-0 flex max-h-[calc(100dvh-15rem)] flex-col gap-3.5 px-5 py-4">
           {/* Card 1: Scenario & target */}
           <section className="flex flex-col gap-3 rounded-[10px] border border-(--border-subtle) bg-(--surface-bg) p-3.5">
@@ -583,7 +597,7 @@ export function DashboardCreateScenarioModal({
                     >
                       Retrofit parameters
                     </FieldLabel>
-                    <span className="font-mono text-[10px] text-(--text-muted)">
+                    <span className="font-mono text-[11px] text-(--text-muted)">
                       REXT, RINT, UWIN, INFRATE
                     </span>
                   </div>
@@ -607,7 +621,7 @@ export function DashboardCreateScenarioModal({
                   PV &amp; battery sizing
                 </Text>
               </div>
-              <span className="rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 font-mono text-[11px] tabular-nums text-(--text-muted)">
+              <span className="rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] tabular-nums text-(--text-muted)">
                 {usableKwh} kWh usable
               </span>
             </div>
@@ -626,7 +640,7 @@ export function DashboardCreateScenarioModal({
                   State of charge &amp; grid
                 </Text>
               </div>
-              <span className="font-mono text-[11px] tabular-nums text-(--text-muted)">
+              <span className="text-[11px] tabular-nums text-(--text-muted)">
                 Window {Math.round(socMinPct)}% – {Math.round(socMaxPct)}%
               </span>
             </div>
@@ -646,7 +660,7 @@ export function DashboardCreateScenarioModal({
                   style={{ left: `${socLastPct}%` }}
                 />
               </div>
-              <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-(--text-muted)">
+              <div className="flex items-center justify-between text-[11px] tabular-nums text-(--text-muted)">
                 <span>0%</span>
                 <span>Target end {Math.round(socLastPct)}%</span>
                 <span>100%</span>
@@ -716,7 +730,10 @@ export function DashboardCreateScenarioModal({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => setDraft(DEFAULT_SIMULATION_DRAFT)}
+                onClick={() => {
+                  const base = initialDraft ?? DEFAULT_SIMULATION_DRAFT;
+                  setDraft({ ...base, retrofitPackage: normalizeRetrofitPackage(base.retrofitPackage) });
+                }}
                 className="h-7 gap-1.5 rounded-[7px] px-2 text-xs text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
               >
                 <RotateCcw aria-hidden="true" />
@@ -735,9 +752,8 @@ export function DashboardCreateScenarioModal({
               Cancel
             </Button>
             <Button
-              type="button"
+              type="submit"
               size="sm"
-              onClick={handleCreate}
               disabled={target ? target.value === "" : false}
               className="h-8 gap-1.5 rounded-[7px] px-3.5 text-xs [&_svg]:size-3.5"
             >
@@ -746,6 +762,7 @@ export function DashboardCreateScenarioModal({
             </Button>
           </div>
         </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

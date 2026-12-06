@@ -667,7 +667,7 @@ export function DashboardClient() {
         aria-hidden="true"
         data-testid="composer-blur-backdrop"
         onClick={() => setComposerActive(false)}
-        className={`absolute inset-0 z-20 bg-(--surface-canvas)/60 backdrop-blur-[6px] transition-opacity duration-[200ms] ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity] motion-reduce:transition-none ${
+        className={`absolute inset-0 z-20 bg-(--surface-canvas)/60 backdrop-blur-[6px] transition-opacity duration-[200ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
           composerActive ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}
       />

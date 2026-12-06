@@ -68,9 +68,9 @@ export function CreateLecDialog({
         transformer_capacity_kw: parseFloat(capacity) || 500,
       })
 
-      for (const buildingId of selectedBuildingIds) {
-        await addBuildingToLec(token, newLec.id, buildingId)
-      }
+      await Promise.all(
+        selectedBuildingIds.map((buildingId) => addBuildingToLec(token, newLec.id, buildingId)),
+      )
 
       setName('')
       setCapacity('500')

@@ -68,10 +68,9 @@ const DialogContent = React.forwardRef<HTMLDivElement, DialogContentProps>(
         <DialogPrimitive.Content
           ref={ref}
           aria-modal="true"
-          aria-roledescription="dialog"
           className={cn(
             // Fade and scale in place: the centring uses `translate`, so a slide here adds to it and the dialog flies in from a corner.
-            'fixed left-[50%] top-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-full translate-x-[-50%] translate-y-[-50%] flex-col gap-5 overflow-y-auto overscroll-contain rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-6 duration-150 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none',
+            'fixed left-[50%] top-[50%] z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col gap-5 overflow-y-auto overscroll-contain rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-6 duration-150 ease-out data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:zoom-in-[0.97] motion-reduce:animate-none',
             sizeClass,
             className
           )}
@@ -219,7 +218,7 @@ export function ConfirmDialog({
           </DialogHeader>
         </div>
 
-        <div className="flex flex-col gap-3.5 px-5 py-4">
+        <DialogBody className="m-0 flex flex-col gap-3.5 px-5 py-4">
           {itemName && (
             // Outlined, on the dialog surface: the item is named, not a second panel.
             <div className="flex flex-col gap-0.5 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/50 px-3 py-2.5">
@@ -253,7 +252,7 @@ export function ConfirmDialog({
               />
             </Field>
           )}
-        </div>
+        </DialogBody>
 
         <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
           <Button

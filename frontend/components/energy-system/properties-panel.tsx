@@ -195,7 +195,7 @@ export function PropertiesPanel({
     }
 
     updateScrollHint()
-    element.addEventListener('scroll', updateScrollHint)
+    element.addEventListener('scroll', updateScrollHint, { passive: true })
     window.addEventListener('resize', updateScrollHint)
 
     return () => {

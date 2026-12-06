@@ -55,8 +55,20 @@ const DesignSystemContext = createContext<DesignSystemContextValue>({
 
 function readStoredValue<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   if (typeof window === 'undefined') return fallback
-  const stored = localStorage.getItem(key)
-  return stored && allowed.includes(stored as T) ? (stored as T) : fallback
+  try {
+    const stored = localStorage.getItem(key)
+    return stored && allowed.includes(stored as T) ? (stored as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+function writeStoredValue(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Ignore storage quota or private-mode security errors
+  }
 }
 
 export function DesignSystemProvider({ children }: { children: ReactNode }) {
@@ -101,17 +113,17 @@ export function DesignSystemProvider({ children }: { children: ReactNode }) {
 
   const setSurfaceStyle = useCallback((next: SurfaceStyle) => {
     setSurfaceStyleState(next)
-    localStorage.setItem(STORAGE_KEYS.surfaceStyle, next)
+    writeStoredValue(STORAGE_KEYS.surfaceStyle, next)
   }, [])
 
   const setInteractionStyle = useCallback((next: InteractionStyle) => {
     setInteractionStyleState(next)
-    localStorage.setItem(STORAGE_KEYS.interactionStyle, next)
+    writeStoredValue(STORAGE_KEYS.interactionStyle, next)
   }, [])
 
   const setMotionLevel = useCallback((next: MotionLevel) => {
     setMotionLevelState(next)
-    localStorage.setItem(STORAGE_KEYS.motionLevel, next)
+    writeStoredValue(STORAGE_KEYS.motionLevel, next)
   }, [])
 
   const value = useMemo(

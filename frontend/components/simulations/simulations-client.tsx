@@ -65,30 +65,34 @@ export function SimulationsClient({ envId, simulationId }: { envId: number; simu
           { token },
         )
 
-        const flat: FlatSimulation[] = []
-        for (const scenario of scenariosResponse) {
-          try {
-            const strategies = await apiFetch<Strategy[]>(
-              `/scenarios/${scenario.id}/strategies`,
-              { token },
-            )
-            for (const strat of strategies) {
-              const stratSims = await apiFetch<Simulation[]>(
-                `/strategies/${strat.id}/simulations`,
+        const perScenario = await Promise.all(
+          scenariosResponse.map(async (scenario): Promise<FlatSimulation[]> => {
+            try {
+              const strategies = await apiFetch<Strategy[]>(
+                `/scenarios/${scenario.id}/strategies`,
                 { token },
               )
-              for (const sim of stratSims) {
-                flat.push({
-                  ...sim,
-                  scenario_name: scenario.name,
-                  scenario_id: scenario.id,
-                })
-              }
+              const perStrategy = await Promise.all(
+                strategies.map(async (strat): Promise<FlatSimulation[]> => {
+                  const stratSims = await apiFetch<Simulation[]>(
+                    `/strategies/${strat.id}/simulations`,
+                    { token },
+                  )
+                  return stratSims.map((sim) => ({
+                    ...sim,
+                    scenario_name: scenario.name,
+                    scenario_id: scenario.id,
+                  }))
+                }),
+              )
+              return perStrategy.flat()
+            } catch {
+              // skip scenarios with no strategies
+              return []
             }
-          } catch {
-            // skip scenarios with no strategies
-          }
-        }
+          }),
+        )
+        const flat = perScenario.flat()
 
         if (cancelled) return
         setScenarios(scenariosResponse)

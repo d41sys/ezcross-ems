@@ -115,7 +115,7 @@ function FadeSwap({ swapKey, children }: { swapKey: string; children: ReactNode 
         key={swapKey}
         initial={reduceMotion ? false : { opacity: 0, y: 3 }}
         animate={{ opacity: 1, y: 0 }}
-        exit={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
+        exit={{ opacity: 0 }}
         transition={reduceMotion ? { duration: 0 } : { duration: 0.12, ease: [0.22, 1, 0.36, 1] }}
       >
         {children}
@@ -702,7 +702,7 @@ function NodeHeader({ icon, kicker, title, meta }: { icon: ReactNode; kicker: st
 function SummaryStrip({ items }: { items: { label: string; value: ReactNode; mono?: boolean }[] }) {
   return (
     <Card>
-      <dl className="grid auto-cols-fr grid-flow-col divide-x divide-(--border-subtle)">
+      <dl className="grid grid-cols-1 divide-y divide-(--border-subtle) sm:auto-cols-fr sm:grid-flow-col sm:divide-x sm:divide-y-0">
         {items.map((item) => (
           <div key={item.label} className="flex min-w-0 flex-col gap-1 px-4 py-3">
             <Text as="dt" variant="eyebrow" truncate>
@@ -755,7 +755,7 @@ function ConfigCard({
 /** Read-only facts in a label-over-value grid (two per row). */
 function FactGrid({ items }: { items: { label: string; value: ReactNode; mono?: boolean }[] }) {
   return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+    <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
       {items.map((item) => (
         <div key={item.label} className="flex min-w-0 flex-col gap-1">
           <Text as="dt" variant="eyebrow" truncate>
@@ -779,7 +779,7 @@ function EditableFields({
   const edits = useExperimentsV2((s) => s.edits)
   const setEdit = useExperimentsV2((s) => s.setEdit)
   return (
-    <div className="grid grid-cols-2 gap-x-4 gap-y-4">
+    <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
       {fields.map((f) => (
         <Input
           key={f.key}
@@ -1079,13 +1079,19 @@ function DataSourceTabs({ token, role = 'electric_demand' }: { token: string; ro
         <div className="flex flex-col gap-1.5">
           <FieldLabel htmlFor={`api-endpoint-${role}`}>API endpoint</FieldLabel>
           <div className="flex items-center gap-2">
-            <Input id={`api-endpoint-${role}`} placeholder="https://…" inputSize="sm" className="min-w-0 flex-1" />
-            <Button variant="outline" size="sm">
+            <Input
+              id={`api-endpoint-${role}`}
+              placeholder="https://…"
+              inputSize="sm"
+              className="min-w-0 flex-1"
+              disabled
+            />
+            <Button variant="outline" size="sm" disabled>
               Test connection
             </Button>
           </div>
           <Text variant="caption" leading="relaxed">
-            JSON or CSV time series, polled before each run.
+            External API polling is not wired yet — use Workspace or Forecast source.
           </Text>
         </div>
       </TabsContent>
@@ -1094,9 +1100,10 @@ function DataSourceTabs({ token, role = 'electric_demand' }: { token: string; ro
         <FileUpload
           variant="dropzone"
           accept=".csv,.parquet"
-          dropzoneLabel="Drop CSV or Parquet, or browse"
+          disabled
+          dropzoneLabel="File upload is not wired yet"
           inputLabel="Upload demand series"
-          hint="CSV or Parquet · hourly or 15-min time series"
+          hint="Use Workspace or Forecast source to configure this series"
         />
       </TabsContent>
 

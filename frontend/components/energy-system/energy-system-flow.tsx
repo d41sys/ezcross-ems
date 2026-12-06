@@ -104,12 +104,14 @@ export {
   resolveGuidedDropPosition,
 }
 
+const EMPTY_LECS: FlowLec[] = []
+
 export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   buildings,
   assets,
   gridCanvasState,
   selectedNodeId,
-  lecs = [],
+  lecs = EMPTY_LECS,
   activeLecId: controlledActiveLecId = null,
   hoveredLecId: controlledHoveredLecId = null,
   onNodeSelect,
@@ -165,15 +167,19 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     }))
   }, [lecs])
 
-  // Build a map of building ID → LEC color
-  const buildingLecColorMap = useMemo(() => {
-    const map: Record<number, string> = {}
+  // Build a map of building ID → LEC color and LEC ID → building ID set for O(1) lookups
+  const { buildingLecColorMap, lecBuildingSetById } = useMemo(() => {
+    const colorMap: Record<number, string> = {}
+    const buildingSets = new Map<number, Set<number>>()
     lecsWithColors.forEach((lec) => {
+      const set = new Set<number>()
       lec.building_ids.forEach((buildingId) => {
-        map[buildingId] = lec.color
+        colorMap[buildingId] = lec.color
+        set.add(buildingId)
       })
+      buildingSets.set(lec.id, set)
     })
-    return map
+    return { buildingLecColorMap: colorMap, lecBuildingSetById: buildingSets }
   }, [lecsWithColors])
 
 
@@ -183,6 +189,9 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
 
   // Apply LEC filter styling (hover glow, filter opacity)
   useEffect(() => {
+    const hoveredBuildings = hoveredLecId !== null ? lecBuildingSetById.get(hoveredLecId) : undefined
+    const activeBuildings = activeLecId !== null ? lecBuildingSetById.get(activeLecId) : undefined
+
     setNodes((prevNodes) =>
       prevNodes.map((node) => {
         if (!node.id.startsWith('building-')) return node
@@ -190,11 +199,8 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
         const buildingId = parseInt(node.id.replace('building-', ''), 10)
         const lecColor = buildingLecColorMap[buildingId]
 
-        // Find which LEC this building belongs to
-        const belongsToHovered = hoveredLecId !== null && lecColor &&
-          lecsWithColors.find(lec => lec.id === hoveredLecId)?.building_ids.includes(buildingId)
-        const belongsToActive = activeLecId !== null && lecColor &&
-          lecsWithColors.find(lec => lec.id === activeLecId)?.building_ids.includes(buildingId)
+        const belongsToHovered = Boolean(lecColor && hoveredBuildings?.has(buildingId))
+        const belongsToActive = Boolean(lecColor && activeBuildings?.has(buildingId))
 
         let style = node.style ?? {}
         let data = node.data
@@ -223,7 +229,7 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
         return { ...node, style, data }
       })
     )
-  }, [hoveredLecId, activeLecId, buildingLecColorMap, lecsWithColors, setNodes])
+  }, [hoveredLecId, activeLecId, buildingLecColorMap, lecBuildingSetById, setNodes])
 
   useEffect(() => {
     const nextNodes = buildGridCanvasNodes({
