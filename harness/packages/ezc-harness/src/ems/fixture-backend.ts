@@ -8,7 +8,20 @@
  * wants the pipeline to see is supplied as `nextRun` (or preloaded in `runs`).
  */
 
-import type { CatalogModel, Dataset, EdaProfile, ForecastRun, ForecastTask, ModelCatalog, PaperSearchResult, RegulationSearchResult } from "./backend.ts";
+import {
+	JOB_KINDS,
+	TERMINAL_JOB_STATUSES,
+	type CatalogModel,
+	type Dataset,
+	type EdaProfile,
+	type ForecastRun,
+	type ForecastTask,
+	type JobKind,
+	type JobRecord,
+	type ModelCatalog,
+	type PaperSearchResult,
+	type RegulationSearchResult,
+} from "./backend.ts";
 
 export const PROFILE: EdaProfile = {
 	row_count: 35_040,
@@ -142,6 +155,24 @@ export function fixtureDataset(overrides: Partial<Dataset> = {}): Dataset {
 	};
 }
 
+export function jobRecord(overrides: Partial<JobRecord> = {}): JobRecord {
+	return {
+		job_id: "job-1",
+		kind: "forecast",
+		status: "queued",
+		progress_pct: 0,
+		stage: "queued",
+		created_at: "2026-10-01T00:00:00Z",
+		updated_at: "2026-10-01T00:00:00Z",
+		completed_at: null,
+		cancellable: true,
+		poll_after_ms: 2000,
+		result: null,
+		error: null,
+		...overrides,
+	};
+}
+
 export interface FakeBackend {
 	baseUrl: string;
 	fetch: (input: string, init: RequestInit) => Promise<Response>;
@@ -168,11 +199,15 @@ export interface FakeBackend {
 	papers: PaperSearchResult | null;
 	/** Audit copy by session id, as the backend stores it. */
 	audit: Map<string, Array<{ seq: number; entry: unknown }>>;
+	/** Durable job records by job_id for `/jobs`, `/jobs/{id}`, `/jobs/{id}/cancel`. */
+	jobs: Map<string, JobRecord>;
 }
 
-/** In-memory `/api/v1` covering the endpoints the forecast tools call. */
+/** In-memory `/api/v1` covering the endpoints the EMS tools call. */
 export function fakeBackend(): FakeBackend {
 	const baseUrl = "http://backend.test/api/v1";
+	const jobByIdempotencyKey = new Map<string, string>();
+	let nextJobNumber = 1;
 	const state: FakeBackend = {
 		baseUrl,
 		requests: [],
@@ -184,6 +219,7 @@ export function fakeBackend(): FakeBackend {
 		regulation: { query: "", retriever: "hybrid+ce", articles: [], estimated_tokens: 0, answerable_score: null, answerable_threshold: null, answerable: null },
 		papers: { query: "", retriever: "hybrid+ce", estimated_tokens: 0, papers: [], also_matched: [] },
 		audit: new Map(),
+		jobs: new Map(),
 		fetch: async (input, init) => {
 			const url = new URL(input);
 			const path = url.pathname.slice("/api/v1".length);
@@ -271,6 +307,61 @@ export function fakeBackend(): FakeBackend {
 						duplicates: body.entries.length - accepted,
 						divergent: [],
 						last_seq: Math.max(...rows.map(e => e.seq)),
+					});
+				}
+			}
+			if (method === "POST" && path === "/jobs") {
+				const kind = body?.kind as JobKind | undefined;
+				if (!kind || !(JOB_KINDS as readonly string[]).includes(kind)) {
+					return json(422, { detail: `Invalid job kind: ${String(kind)}` });
+				}
+				const idempotencyKey = typeof body?.idempotency_key === "string" ? body.idempotency_key : undefined;
+				if (idempotencyKey) {
+					const existingId = jobByIdempotencyKey.get(idempotencyKey);
+					const existing = existingId ? state.jobs.get(existingId) : undefined;
+					if (existing) return json(202, existing);
+				}
+				const id = `job-${nextJobNumber++}`;
+				const created = jobRecord({ job_id: id, kind });
+				state.jobs.set(id, created);
+				if (idempotencyKey) jobByIdempotencyKey.set(idempotencyKey, id);
+				return json(202, created);
+			}
+			const jobMatch = /^\/jobs\/([^/]+)(\/cancel)?$/.exec(path);
+			if (jobMatch) {
+				const jobId = decodeURIComponent(jobMatch[1]!);
+				const job = state.jobs.get(jobId);
+				if (!job) return json(404, { detail: "Job not found" });
+				if (method === "GET" && !jobMatch[2]) return json(200, job);
+				if (method === "POST" && jobMatch[2] === "/cancel") {
+					if (TERMINAL_JOB_STATUSES.has(job.status)) {
+						return json(200, {
+							job_id: job.job_id,
+							status: job.status,
+							cancelled: job.status === "cancelled",
+							message: `Job is already in terminal state '${job.status}'.`,
+						});
+					}
+					if (job.status === "queued" || job.status === "pending") {
+						job.status = "cancelled";
+						job.stage = "cancelled";
+						job.cancellable = false;
+						job.updated_at = "2026-10-01T00:01:00Z";
+						return json(200, {
+							job_id: job.job_id,
+							status: "cancelled",
+							cancelled: true,
+							message: "Queued job revoked and cancelled.",
+						});
+					}
+					job.status = "cancel_requested";
+					job.stage = "cancel_requested";
+					job.updated_at = "2026-10-01T00:01:00Z";
+					return json(200, {
+						job_id: job.job_id,
+						status: "cancel_requested",
+						cancelled: false,
+						message: "Cancellation requested; running job will stop at next checkpoint.",
 					});
 				}
 			}

@@ -14,6 +14,34 @@ export interface PaperToolDeps {
 	backend: BackendClient;
 }
 
+const PaperHitSchema = Type.Object({
+	reference_id: Type.Integer(),
+	workspace_id: Type.Integer(),
+	title: Type.String(),
+	authors: Type.Union([Type.String(), Type.Null()]),
+	year: Type.Union([Type.Integer(), Type.Null()]),
+	doi: Type.Union([Type.String(), Type.Null()]),
+	url: Type.Union([Type.String(), Type.Null()]),
+	pages: Type.Union([Type.String(), Type.Null()]),
+	text: Type.String(),
+});
+
+const PaperMatchSchema = Type.Object({
+	reference_id: Type.Integer(),
+	workspace_id: Type.Integer(),
+	title: Type.String(),
+	authors: Type.Union([Type.String(), Type.Null()]),
+	year: Type.Union([Type.Integer(), Type.Null()]),
+	pages: Type.Union([Type.String(), Type.Null()]),
+});
+
+const SearchPapersOutputSchema = Type.Object({
+	query: Type.String(),
+	retriever: Type.Union([Type.String(), Type.Null()]),
+	papers: Type.Array(PaperHitSchema),
+	also_matched: Type.Array(PaperMatchSchema),
+});
+
 export function paperTools(deps: PaperToolDeps): EzcTool[] {
 	const searchPapers = defineTool({
 		name: "search_papers",
@@ -30,6 +58,7 @@ export function paperTools(deps: PaperToolDeps): EzcTool[] {
 			workspace_id: Type.Optional(Type.Integer({ description: "Search only this workspace's library (default: all of the user's workspaces)" })),
 			reference_id: Type.Optional(Type.Integer({ description: "Search inside this paper only: a `reference_id` from `also_matched`" })),
 		}),
+		outputSchema: SearchPapersOutputSchema,
 		level: "read",
 		replay: "safe",
 		run: async (params, signal) => {

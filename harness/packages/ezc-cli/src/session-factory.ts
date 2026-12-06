@@ -27,12 +27,13 @@ import {
 	claimCheckExtension,
 	createBackendAuditSink,
 	createBackendClient,
+	CURATED_SESSION_TOOL_LEVELS,
+	CURATED_SESSION_TOOL_MANIFEST,
+	curatedEmsTools,
 	type ExtensionFactory,
-	forecastTools,
 	type ForecastToolDeps,
+	LEVEL_POLICY,
 	loopGuardExtension,
-	paperTools,
-	regulationTools,
 	shortCircuitExtension,
 	toolResultEvictionExtension,
 	untrustedTextExtension,
@@ -83,7 +84,7 @@ export function builtinExtensions(options: { claimMode?: ClaimCheckMode } = {}):
 	return [
 		// Before approval: the approval card must show the acknowledged ids the run will really use.
 		acknowledgementsExtension(),
-		approvalExtension(),
+		approvalExtension(LEVEL_POLICY, CURATED_SESSION_TOOL_LEVELS),
 		loopGuardExtension(),
 		toolResultEvictionExtension(),
 		untrustedTextExtension(),
@@ -99,10 +100,10 @@ async function connectBackend(options: SessionFactoryOptions): Promise<BackendCl
 	return createBackendClient({ baseUrl: backendUrl, token, fetch: options.fetch });
 }
 
-/** Create or resume a session wired to forecast, EU-law and paper tools and built-in extensions. */
+/** Create or resume a session wired to the curated EMS toolset and built-in extensions. */
 export async function createCliSession(options: SessionFactoryOptions): Promise<AgentSession> {
 	const backend = options.backend ?? (await connectBackend(options));
-	const tools = [...forecastTools({ ...options.toolDeps, backend }), ...regulationTools({ backend }), ...paperTools({ backend })];
+	const tools = curatedEmsTools({ ...options.toolDeps, backend });
 	const streamFn: StreamFn =
 		options.streamFn ??
 		((model, context, streamOptions) =>
@@ -116,6 +117,7 @@ export async function createCliSession(options: SessionFactoryOptions): Promise<
 		streamFn,
 		systemPrompt: options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT,
 		tools,
+		expectedToolManifest: CURATED_SESSION_TOOL_MANIFEST,
 		extensions: builtinExtensions({ claimMode: options.claimMode }),
 		approver: options.approver,
 		asker: options.asker,

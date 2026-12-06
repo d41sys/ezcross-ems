@@ -35,6 +35,135 @@ const ForecastTypeParam = Type.Union(FORECAST_TYPES.map(value => Type.Literal(va
 	description: "What is forecast",
 });
 
+const PreflightIssueSchema = Type.Object({
+	id: Type.String(),
+	severity: Type.Union([Type.Literal("block"), Type.Literal("confirm"), Type.Literal("info")]),
+	message: Type.String(),
+	source: Type.String(),
+});
+
+const DatasetSummarySchema = Type.Object({
+	id: Type.Integer(),
+	name: Type.String(),
+	category: Type.String(),
+	rows: Type.Union([Type.Integer(), Type.Null()]),
+	column_count: Type.Union([Type.Integer(), Type.Null()]),
+	columns: Type.Union([Type.Array(Type.String()), Type.Null()]),
+	first_date: Type.Union([Type.String(), Type.Null()]),
+	last_date: Type.Union([Type.String(), Type.Null()]),
+});
+
+const TaskSummaryFields = {
+	id: Type.Integer(),
+	name: Type.String(),
+	forecast_type: ForecastTypeParam,
+	dataset_id: Type.Union([Type.Integer(), Type.Null()]),
+	target_column: Type.Union([Type.String(), Type.Null()]),
+	timestamp_column: Type.Union([Type.String(), Type.Null()]),
+	model_id: Type.String(),
+	covariates: Type.Array(Type.String()),
+	horizon_hours: Type.Number(),
+	test_range: Type.Union([Type.String(), Type.Null()]),
+	auto_candidates: Type.Union([Type.Array(Type.String()), Type.Null()]),
+	profiled: Type.Boolean(),
+	latest_experiment_id: Type.Union([Type.Integer(), Type.Null()]),
+};
+
+const TaskSummarySchema = Type.Object(TaskSummaryFields);
+
+const GateSafeWeatherSchema = Type.Object({
+	milestone: Type.String(),
+	gate: Type.String(),
+	timezone: Type.String(),
+	description: Type.String(),
+	weather_sources: Type.Array(Type.Object({ value: Type.String(), label: Type.String() })),
+	default_weather_source: Type.Union([Type.String(), Type.Null()]),
+});
+
+const ModelCatalogOutputSchema = Type.Object({
+	auto_candidates: Type.Array(Type.String()),
+	models: Type.Array(
+		Type.Object({
+			id: Type.String(),
+			name: Type.String(),
+			available: Type.Boolean(),
+			unavailable_reason: Type.Union([Type.String(), Type.Null()]),
+			required_covariates: Type.Array(Type.String()),
+			training_period: Type.Union([Type.Object({ start: Type.String(), end: Type.String() }), Type.Null()]),
+			resolution_minutes: Type.Union([Type.Number(), Type.Null()]),
+			native_horizon_steps: Type.Union([Type.Number(), Type.Null()]),
+			lookback_days: Type.Union([Type.Number(), Type.Null()]),
+			gate_safe_weather: Type.Optional(GateSafeWeatherSchema),
+		}),
+	),
+});
+
+const RunSummaryFields = {
+	experiment_id: Type.Integer(),
+	status: Type.String(),
+	progress_pct: Type.Union([Type.Number(), Type.Null()]),
+	requested_model: Type.String(),
+	model_used: Type.String(),
+	fallback_reason: Type.Union([Type.String(), Type.Null()]),
+	primary_metric: Type.Union([Type.String(), Type.Null()]),
+	metrics: Type.Union([Type.Record(Type.String(), Type.Number()), Type.Null()]),
+	horizon_hours: Type.Union([Type.Number(), Type.Null()]),
+	issue_lead_hours: Type.Union([Type.Number(), Type.Null()]),
+	validation_days: Type.Union([Type.Number(), Type.Null()]),
+	test_range: Type.Union([Type.String(), Type.Null()]),
+	weather_source: Type.Optional(Type.String()),
+	weather_source_label: Type.Optional(Type.String()),
+	weather_day_d: Type.Optional(Type.String()),
+	checkpoint: Type.Optional(Type.String()),
+	protocol_issue: Type.Optional(Type.String()),
+	error: Type.Union([Type.String(), Type.Null()]),
+	verdict: Type.Optional(Type.String()),
+	baseline_column: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	scored_rows: Type.Optional(Type.Integer()),
+	model_mae: Type.Optional(Type.Number()),
+	baseline_mae: Type.Optional(Type.Number()),
+	mae_delta: Type.Optional(Type.Number()),
+	mae_delta_pct: Type.Optional(Type.Number()),
+	mae_delta_ci95_low: Type.Optional(Type.Number()),
+	mae_delta_ci95_high: Type.Optional(Type.Number()),
+	mae_delta_ci_level_pct: Type.Optional(Type.Number()),
+	significant: Type.Optional(Type.Boolean()),
+};
+
+const RunSummarySchema = Type.Object(RunSummaryFields);
+
+const CreateTaskOutputSchema = Type.Object({
+	...TaskSummaryFields,
+	profile: Type.Object({
+		rows: Type.Integer(),
+		resolution: Type.String(),
+		first_timestamp: Type.Union([Type.String(), Type.Null()]),
+		last_timestamp: Type.Union([Type.String(), Type.Null()]),
+		missing_pct: Type.Number(),
+	}),
+});
+
+const UpdateTaskOutputSchema = Type.Object({
+	...TaskSummaryFields,
+	changed: Type.Array(Type.String()),
+});
+
+const RunForecastOutputSchema = Type.Object({
+	experiment_id: Type.Integer(),
+	status: Type.String(),
+	name: Type.String(),
+	info: Type.Array(PreflightIssueSchema),
+});
+
+const ForecastPipelineOutputSchema = Type.Object({
+	stage: Type.String(),
+	task_id: Type.Integer(),
+	action_taken: Type.Boolean(),
+	...RunSummaryFields,
+	verdict: Type.String(),
+	info: Type.Array(PreflightIssueSchema),
+});
+
 const ACTIVE_RUN_STATES = new Set(["queued", "pending", "running"]);
 /** `ExperimentStatus` in the backend: queued | running | completed | failed | cancelled. */
 const TERMINAL_RUN_STATES = new Set(["completed", "failed", "cancelled"]);
@@ -277,6 +406,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 		name: "list_datasets",
 		description: "List the user's datasets: id, name, category, row count, date range and up to 40 column names (no values).",
 		parameters: Type.Object({}),
+		outputSchema: Type.Array(DatasetSummarySchema),
 		level: "read",
 		replay: "safe",
 		run: async (_params, signal) => {
@@ -302,6 +432,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 		name: "list_forecast_tasks",
 		description: "List existing forecast tasks and their configuration.",
 		parameters: Type.Object({}),
+		outputSchema: Type.Array(TaskSummarySchema),
 		level: "read",
 		replay: "safe",
 		run: async (_params, signal) => ({
@@ -315,6 +446,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 		name: "model_catalog",
 		description: "Models for a forecast type: availability, required covariates, training period, step resolution and native horizon.",
 		parameters: Type.Object({ forecast_type: ForecastTypeParam }),
+		outputSchema: ModelCatalogOutputSchema,
 		level: "read",
 		replay: "safe",
 		run: async (params, signal) => {
@@ -350,6 +482,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 			task_id: Type.Integer(),
 			wait_seconds: Type.Optional(Type.Integer({ minimum: 0, maximum: 900, description: "Seconds to wait for a running run" })),
 		}),
+		outputSchema: Type.Array(RunSummarySchema),
 		level: "read",
 		replay: "safe",
 		run: async (params, signal) => {
@@ -389,6 +522,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 			auto_candidates: Type.Optional(Type.Array(Type.String(), { description: "Restrict the auto tournament" })),
 			...SiteParams,
 		}),
+		outputSchema: CreateTaskOutputSchema,
 		level: "write_task",
 		replay: "never",
 		run: async (params, signal) => {
@@ -458,6 +592,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 			auto_candidates: Type.Optional(Type.Array(Type.String(), { description: "Restrict the auto tournament" })),
 			...SiteParams,
 		}),
+		outputSchema: UpdateTaskOutputSchema,
 		level: "write_task",
 		replay: "never",
 		run: async (params, signal) => {
@@ -490,6 +625,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 				Type.Array(Type.String(), { description: "Set by the host from the user's Accept answers; anything you pass here is discarded" }),
 			),
 		}),
+		outputSchema: RunForecastOutputSchema,
 		level: "simulate",
 		replay: "never",
 		run: async (params, signal) => {
@@ -521,6 +657,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 				Type.Array(Type.String(), { description: "Set by the host from the user's Accept answers; anything you pass here is discarded" }),
 			),
 		}),
+		outputSchema: ForecastPipelineOutputSchema,
 		level: "simulate",
 		replay: "never",
 		run: async (params, signal) => {

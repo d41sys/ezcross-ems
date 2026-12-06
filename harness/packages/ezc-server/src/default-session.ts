@@ -19,10 +19,11 @@ import {
 	claimCheckExtension,
 	createBackendAuditSink,
 	createBackendClient,
-	forecastTools,
+	CURATED_SESSION_TOOL_LEVELS,
+	CURATED_SESSION_TOOL_MANIFEST,
+	curatedEmsTools,
+	LEVEL_POLICY,
 	loopGuardExtension,
-	paperTools,
-	regulationTools,
 	shortCircuitExtension,
 	toolResultEvictionExtension,
 	untrustedTextExtension,
@@ -51,7 +52,7 @@ export function createDefaultSessionFactory(options: DefaultSessionFactoryOption
 			serverSecret: options.serverSecret,
 			fetch: options.fetchImpl,
 		});
-		const tools = [...forecastTools({ backend }), ...regulationTools({ backend }), ...paperTools({ backend })];
+		const tools = curatedEmsTools({ backend });
 		const sessionOptions = {
 			model: ctx.model,
 			streamFn: ctx.streamFn,
@@ -63,10 +64,11 @@ export function createDefaultSessionFactory(options: DefaultSessionFactoryOption
 				`Authenticated user: ${ctx.identity.email}.`,
 			],
 			tools,
+			expectedToolManifest: CURATED_SESSION_TOOL_MANIFEST,
 			extensions: [
 				// Before approval: the approval card must show the acknowledged ids the run will really use.
 				acknowledgementsExtension(),
-				approvalExtension(),
+				approvalExtension(LEVEL_POLICY, CURATED_SESSION_TOOL_LEVELS),
 				loopGuardExtension(),
 				budgetExtension({ maxTurns: 40, maxTokens: 2_000_000 }),
 				toolResultEvictionExtension(),

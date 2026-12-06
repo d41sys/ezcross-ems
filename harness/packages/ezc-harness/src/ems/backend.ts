@@ -6,8 +6,50 @@
  * workspace checks apply; the harness never reads the database.
  */
 
+import { type TSchema, Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
+
 export type ForecastType = "electric_demand" | "pv_generation" | "market_price" | "heat_demand";
 export const FORECAST_TYPES: readonly ForecastType[] = ["electric_demand", "pv_generation", "market_price", "heat_demand"];
+
+export type JobKind = "forecast" | "simulation" | "experiment" | "comparison" | "environment_run" | "explanation";
+export const JOB_KINDS: readonly JobKind[] = ["forecast", "simulation", "experiment", "comparison", "environment_run", "explanation"];
+
+export type JobStatus = "queued" | "pending" | "running" | "completed" | "failed" | "cancel_requested" | "cancelled";
+export const JOB_STATUSES: readonly JobStatus[] = ["queued", "pending", "running", "completed", "failed", "cancel_requested", "cancelled"];
+export const TERMINAL_JOB_STATUSES: ReadonlySet<JobStatus> = new Set(["completed", "failed", "cancelled"]);
+
+export interface StartJobInput {
+	kind: JobKind;
+	target_id?: number;
+	environment_id?: number;
+	strategy_id?: number;
+	params?: Record<string, unknown>;
+	idempotency_key?: string;
+}
+
+export interface JobRecord {
+	job_id: string;
+	kind: JobKind;
+	status: JobStatus;
+	progress_pct: number | null;
+	stage: string | null;
+	created_at: string;
+	updated_at?: string | null;
+	completed_at?: string | null;
+	cancellable: boolean;
+	poll_after_ms?: number | null;
+	result?: Record<string, unknown> | null;
+	error?: string | null;
+}
+
+export interface JobCancelResult {
+	job_id: string;
+	status: JobStatus;
+	cancelled: boolean;
+	message: string;
+	running_children?: number | null;
+}
 
 export interface Dataset {
 	id: number;
@@ -222,6 +264,48 @@ export class BackendError extends Error {
 	}
 }
 
+export class BackendPayloadError extends Error {
+	constructor(
+		readonly endpoint: string,
+		readonly issues: readonly string[],
+	) {
+		super(`Invalid backend payload from ${endpoint}: ${issues.join("; ")}`);
+		this.name = "BackendPayloadError";
+	}
+}
+
+const JobKindWireSchema = Type.Union(JOB_KINDS.map(value => Type.Literal(value)));
+const JobStatusWireSchema = Type.Union(JOB_STATUSES.map(value => Type.Literal(value)));
+
+const JobRecordWireSchema = Type.Object({
+	job_id: Type.String({ minLength: 1 }),
+	kind: JobKindWireSchema,
+	status: JobStatusWireSchema,
+	progress_pct: Type.Union([Type.Number({ minimum: 0, maximum: 100 }), Type.Null()]),
+	stage: Type.Union([Type.String(), Type.Null()]),
+	created_at: Type.String({ minLength: 1 }),
+	updated_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	completed_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	cancellable: Type.Boolean(),
+	poll_after_ms: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
+	result: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()])),
+	error: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+});
+
+const JobCancelResultWireSchema = Type.Object({
+	job_id: Type.String({ minLength: 1 }),
+	status: JobStatusWireSchema,
+	cancelled: Type.Boolean(),
+	message: Type.String(),
+	running_children: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
+});
+
+function parsePayload<T>(endpoint: string, schema: TSchema, payload: unknown): T {
+	if (Value.Check(schema, payload)) return payload as T;
+	const issues = [...Value.Errors(schema, payload)].map(err => `${err.path || "/"}: ${err.message}`);
+	throw new BackendPayloadError(endpoint, issues.length > 0 ? issues : ["payload did not match schema"]);
+}
+
 /** `POST /agent/sessions/{id}/entries` result. */
 export interface AppendEntriesResult {
 	accepted: number;
@@ -278,6 +362,12 @@ export interface BackendClient {
 		signal?: AbortSignal,
 	): Promise<AppendEntriesResult>;
 	getSessionSummary(sessionId: string, signal?: AbortSignal): Promise<SessionSummary>;
+	/** `POST /jobs`: start an asynchronous backend job and return its durable handle. */
+	startJob(input: StartJobInput, signal?: AbortSignal): Promise<JobRecord>;
+	/** `GET /jobs/{id}`: poll current status, progress, result or error for a job. */
+	getJobStatus(jobId: string, signal?: AbortSignal): Promise<JobRecord>;
+	/** `POST /jobs/{id}/cancel`: request cooperative cancellation of a job. */
+	cancelJob(jobId: string, reason?: string, signal?: AbortSignal): Promise<JobCancelResult>;
 }
 
 /** Pull a readable message out of a FastAPI error body (`{detail: ...}`) or plain text. */
@@ -340,5 +430,20 @@ export function createBackendClient(options: BackendClientOptions): BackendClien
 				options.serverSecret ? { "x-ezc-server-secret": options.serverSecret } : undefined,
 			),
 		getSessionSummary: (sessionId, signal) => call("GET", `/agent/sessions/${encodeURIComponent(sessionId)}`, signal),
+		startJob: async (input, signal) => {
+			const payload = await call<unknown>("POST", "/jobs", signal, input);
+			return parsePayload<JobRecord>("POST /jobs", JobRecordWireSchema, payload);
+		},
+		getJobStatus: async (jobId, signal) => {
+			const encoded = encodeURIComponent(jobId);
+			const payload = await call<unknown>("GET", `/jobs/${encoded}`, signal);
+			return parsePayload<JobRecord>(`GET /jobs/${encoded}`, JobRecordWireSchema, payload);
+		},
+		cancelJob: async (jobId, reason, signal) => {
+			const encoded = encodeURIComponent(jobId);
+			const body = reason !== undefined ? { reason } : {};
+			const payload = await call<unknown>("POST", `/jobs/${encoded}/cancel`, signal, body);
+			return parsePayload<JobCancelResult>(`POST /jobs/${encoded}/cancel`, JobCancelResultWireSchema, payload);
+		},
 	};
 }

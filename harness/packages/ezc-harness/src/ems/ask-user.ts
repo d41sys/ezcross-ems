@@ -73,6 +73,23 @@ function failure(text: string, details: Partial<AskUserDetails> & { question: st
 	};
 }
 
+const AskUserOutputSchema = Type.Object({
+	question: Type.String(),
+	options: Type.Array(
+		Type.Object({
+			label: Type.String(),
+			description: Type.Optional(Type.String()),
+		}),
+	),
+	selected: Type.Union([Type.String(), Type.Null()]),
+	custom: Type.Optional(Type.String()),
+	confirm_issue_ids: Type.Optional(Type.Array(Type.String())),
+	accepted: Type.Optional(Type.Boolean()),
+	answered_by: Type.Optional(Type.String()),
+	cancelled: Type.Optional(Type.Literal(true)),
+	error: Type.Optional(Type.String()),
+});
+
 export function askUserTool(deps: AskUserDeps): EzcTool {
 	return {
 		name: "ask_user",
@@ -80,6 +97,7 @@ export function askUserTool(deps: AskUserDeps): EzcTool {
 		description:
 			"Ask the user ONE question and wait for the answer. Use it for a decision or a missing fact the tools cannot give you, and to get the user's agreement to pre-flight 'confirm' issues: pass their ids in confirm_issue_ids and the user is shown the issue texts with Accept / Don't accept (your options are ignored). Only the user's Accept acknowledges confirm issues; an `acknowledged` list you pass to run_forecast or forecast_pipeline is discarded. The user can always type free text instead of choosing. Never guess an answer: if the user cancelled, say so and do not proceed as if they had agreed.",
 		parameters: Parameters,
+		outputSchema: AskUserOutputSchema,
 		level: "read",
 		replay: "never",
 		async execute(toolCallId, rawParams, signal): Promise<AgentToolResult<AskUserDetails>> {
