@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 from typing import Any
 
 import pytest
@@ -1462,3 +1463,166 @@ def test_carnot_hp_cop_tiny_temperature_lift_no_zero_division() -> None:
         assert res["thermal_reconciled"] is True
         assert res["electrical_reconciled"] is True
         assert math.isfinite(res["pue"]) and res["pue"] >= 1.0
+
+
+def test_concave_neg_price_pv_two_step_counterexample_and_multi_job_barrier() -> None:
+    """Verify exact optimality on concave 2-step counterexample and multi-job barrier."""
+    # Verifier 2-step counterexample: step 0 (-0.10, 60 kW PV) vs step 1 (-0.05, 0 PV).
+    # Optimal is (100, 50) -> -7.28125 EUR (with air COP at 15 C), not (50, 100).
+    counterexample = evaluate_datacenter_flexibility(
+        {
+            "base_it_kw": [0.0, 0.0],
+            "ambient_temp_c": [15.0, 15.0],
+            "electricity_price_eur_per_kwh": [-0.10, -0.05],
+            "renewable_kw": [60.0, 0.0],
+            "eta_ups_path": 1.0,
+            "cop_free_cooling": 1e9,
+            "p_it_max_kw": 200.0,
+            "deferrable_workloads": [
+                {
+                    "job_id": "j1",
+                    "release_step": 0,
+                    "deadline_step": 2,
+                    "energy_kwh": 150.0,
+                    "p_max_kw": 100.0,
+                }
+            ],
+            "ups": {"enabled": False},
+            "enable_waste_heat_recovery": False,
+        }
+    )
+    assert counterexample["all_reconciled"] is True
+    assert (
+        counterexample["flexible"]["electricity_cost_eur"]
+        <= counterexample["baseline"]["electricity_cost_eur"] + 1e-9
+    )
+    alloc = dict(counterexample["flexible"]["job_schedules"]["j1"]["active_steps"])
+    assert _is_close(alloc.get(0, 0.0), 100.0)
+    assert _is_close(alloc.get(1, 0.0), 50.0)
+
+    # Multi-job concave barrier: two 50 kW jobs must collectively cross 60 kW PV
+    # at step 1 (-0.20) rather than sitting at step 0 (-0.05, 0 PV).
+    multi_barrier = evaluate_datacenter_flexibility(
+        {
+            "base_it_kw": [0.0, 0.0],
+            "ambient_temp_c": [10.0, 10.0],
+            "electricity_price_eur_per_kwh": [-0.05, -0.20],
+            "renewable_kw": [0.0, 60.0],
+            "eta_ups_path": 1.0,
+            "cop_free_cooling": 1e9,
+            "p_it_max_kw": 200.0,
+            "deferrable_workloads": [
+                {
+                    "job_id": "b1",
+                    "release_step": 0,
+                    "deadline_step": 2,
+                    "energy_kwh": 50.0,
+                    "p_max_kw": 50.0,
+                },
+                {
+                    "job_id": "b2",
+                    "release_step": 0,
+                    "deadline_step": 2,
+                    "energy_kwh": 50.0,
+                    "p_max_kw": 50.0,
+                },
+            ],
+            "ups": {"enabled": False},
+            "enable_waste_heat_recovery": False,
+        }
+    )
+    assert multi_barrier["all_reconciled"] is True
+    assert (
+        multi_barrier["flexible"]["electricity_cost_eur"]
+        < multi_barrier["baseline"]["electricity_cost_eur"]
+    )
+    assert _is_close(multi_barrier["flexible"]["p_it_total_kw_series"][1], 100.0)
+
+
+def test_deterministic_neg_price_pv_fuzz_flex_never_worse_than_asap() -> None:
+    """Verify FLEX <= ASAP and exact reconciliation across 200 single & multi-job trials."""
+    rng_single = random.Random(999)
+    for trial in range(100):
+        horizon = rng_single.randint(2, 8)
+        base_it = [rng_single.uniform(0.0, 60.0) for _ in range(horizon)]
+        temps = [rng_single.uniform(5.0, 30.0) for _ in range(horizon)]
+        prices = [rng_single.uniform(-0.25, 0.30) for _ in range(horizon)]
+        ren = [
+            rng_single.uniform(0.0, 250.0) if rng_single.random() < 0.7 else 0.0
+            for _ in range(horizon)
+        ]
+        r_step = rng_single.randint(0, horizon - 1)
+        d_step = rng_single.randint(r_step + 1, horizon)
+        p_max = rng_single.uniform(20.0, 120.0)
+        energy = rng_single.uniform(5.0, (d_step - r_step) * p_max)
+        res = evaluate_datacenter_flexibility(
+            {
+                "base_it_kw": base_it,
+                "ambient_temp_c": temps,
+                "electricity_price_eur_per_kwh": prices,
+                "renewable_kw": ren,
+                "p_it_max_kw": max(base_it) + p_max + 20.0,
+                "deferrable_workloads": [
+                    {
+                        "job_id": f"s-{trial}",
+                        "release_step": r_step,
+                        "deadline_step": d_step,
+                        "energy_kwh": energy,
+                        "p_max_kw": p_max,
+                    }
+                ],
+                "ups": {"enabled": False},
+                "enable_waste_heat_recovery": False,
+            }
+        )
+        assert res["all_reconciled"] is True
+        assert (
+            res["flexible"]["electricity_cost_eur"]
+            <= res["baseline"]["electricity_cost_eur"] + 1e-7
+        )
+
+    rng_multi = random.Random(42)
+    for trial in range(100):
+        horizon = rng_multi.randint(3, 10)
+        base_it = [rng_multi.uniform(10.0, 60.0) for _ in range(horizon)]
+        temps = [rng_multi.uniform(5.0, 30.0) for _ in range(horizon)]
+        prices = [rng_multi.uniform(-0.25, 0.30) for _ in range(horizon)]
+        ren = [
+            rng_multi.uniform(0.0, 250.0) if rng_multi.random() < 0.7 else 0.0
+            for _ in range(horizon)
+        ]
+        n_jobs = rng_multi.randint(2, 4)
+        jobs: list[dict[str, Any]] = []
+        total_pmax = 0.0
+        for j in range(n_jobs):
+            r_step = rng_multi.randint(0, horizon - 1)
+            d_step = rng_multi.randint(r_step + 1, horizon)
+            p_max = rng_multi.uniform(15.0, 80.0)
+            energy = rng_multi.uniform(5.0, (d_step - r_step) * p_max)
+            total_pmax += p_max
+            jobs.append(
+                {
+                    "job_id": f"m-{trial}-{j}",
+                    "release_step": r_step,
+                    "deadline_step": d_step,
+                    "energy_kwh": energy,
+                    "p_max_kw": p_max,
+                }
+            )
+        res = evaluate_datacenter_flexibility(
+            {
+                "base_it_kw": base_it,
+                "ambient_temp_c": temps,
+                "electricity_price_eur_per_kwh": prices,
+                "renewable_kw": ren,
+                "p_it_max_kw": max(base_it) + total_pmax,
+                "deferrable_workloads": jobs,
+                "ups": {"enabled": False},
+                "enable_waste_heat_recovery": False,
+            }
+        )
+        assert res["all_reconciled"] is True
+        assert (
+            res["flexible"]["electricity_cost_eur"]
+            <= res["baseline"]["electricity_cost_eur"] + 1e-7
+        )

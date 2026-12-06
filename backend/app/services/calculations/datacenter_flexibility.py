@@ -972,7 +972,245 @@ def _augment_workload_allocation(
     return rem_kw
 
 
-def _schedule_deferrable_workloads(
+def _step_var_cost(x_def: float, g_cost: float, ren_it: float) -> float:
+    """Exact variable grid+carbon cost rate (EUR/h) for deferrable IT power x_def."""
+    return g_cost * max(0.0, x_def - ren_it)
+
+
+def _total_schedule_var_cost(
+    job_alloc: list[dict[int, float]],
+    horizon: int,
+    grid_marginal_cost_per_kwh_it: list[float],
+    surplus_ren_it_kw: list[float],
+    dt_hours: float,
+) -> float:
+    """Compute exact variable grid+carbon cost (EUR) of a workload allocation."""
+    total_def = [0.0] * horizon
+    for alloc in job_alloc:
+        for step, kw in alloc.items():
+            if kw > 1e-12:
+                total_def[step] += kw
+    return (
+        math.fsum(
+            _step_var_cost(
+                total_def[t],
+                grid_marginal_cost_per_kwh_it[t],
+                surplus_ren_it_kw[t],
+            )
+            for t in range(horizon)
+        )
+        * dt_hours
+    )
+
+
+def _improve_concave_allocations(
+    jobs: list[dict[str, Any]],
+    job_alloc: list[dict[int, float]],
+    base_it_kw: list[float],
+    p_it_max_kw: float,
+    grid_marginal_cost_per_kwh_it: list[float],
+    surplus_ren_it_kw: list[float],
+    *,
+    max_passes: int = 8,
+) -> None:
+    """Bounded post-allocation local search for concave negative-price + PV steps.
+
+    Only invoked when at least one step has both ``g_cost < 0`` and behind-the-meter
+    PV surplus ``surplus_ren_it_kw[t] > 0``. Uses exact piecewise-linear breakpoints
+    for single-job pairwise swaps plus collective multi-job pushes across PV kinks.
+    """
+    horizon = len(base_it_kw)
+    total_def = [0.0] * horizon
+    for alloc in job_alloc:
+        for step, kw in alloc.items():
+            if kw > 1e-12:
+                total_def[step] += kw
+    free_headroom = [p_it_max_kw - base_it_kw[t] - total_def[t] for t in range(horizon)]
+
+    neg_pv_steps = [
+        t
+        for t in range(horizon)
+        if grid_marginal_cost_per_kwh_it[t] < 0.0 and surplus_ren_it_kw[t] > 1e-12
+    ]
+    if not neg_pv_steps:
+        return
+
+    # Precompute candidate destination steps per job (exact for windows <= 256 steps,
+    # bounded O(1) candidate subset for very long windows).
+    job_dests: list[list[int]] = []
+    for job in jobs:
+        r_step = int(job["release_step"])
+        d_step = int(job["deadline_step"])
+        if d_step - r_step <= 256:
+            job_dests.append(list(range(r_step, d_step)))
+        else:
+            win_neg_pv = [t for t in neg_pv_steps if r_step <= t < d_step]
+            by_price = sorted(
+                range(r_step, d_step),
+                key=lambda t: (grid_marginal_cost_per_kwh_it[t], t),
+            )[:64]
+            by_pv = sorted(
+                (t for t in range(r_step, d_step) if surplus_ren_it_kw[t] > 1e-12),
+                key=lambda t: (-surplus_ren_it_kw[t], t),
+            )[:64]
+            job_dests.append(sorted(set(win_neg_pv) | set(by_price) | set(by_pv)))
+
+    for _ in range(max_passes):
+        improved = False
+
+        # Pass A: Exact single-job pairwise swaps over piecewise-linear breakpoints
+        for j_idx, job in enumerate(jobs):
+            p_max_kw = float(job["p_max_kw"])
+            alloc = job_alloc[j_idx]
+            if not alloc:
+                continue
+            dests = job_dests[j_idx]
+            for _swap_iter in range(len(dests) * 2):
+                best_delta_c = -1e-12
+                best_move: tuple[int, int, float] | None = None
+                active_src = [b for b, kw in alloc.items() if kw > 1e-12]
+                for b in active_src:
+                    kw_b = alloc[b]
+                    g_b = grid_marginal_cost_per_kwh_it[b]
+                    h_b = surplus_ren_it_kw[b]
+                    xb = total_def[b]
+                    cost_b_old = _step_var_cost(xb, g_b, h_b)
+                    for a in dests:
+                        if a == b:
+                            continue
+                        cap_a = min(p_max_kw - alloc.get(a, 0.0), free_headroom[a])
+                        max_d = min(kw_b, cap_a)
+                        if max_d <= 1e-12:
+                            continue
+                        g_a = grid_marginal_cost_per_kwh_it[a]
+                        h_a = surplus_ren_it_kw[a]
+                        xa = total_def[a]
+                        old_pair = cost_b_old + _step_var_cost(xa, g_a, h_a)
+
+                        # Piecewise-linear optimum on [0, max_d] occurs at an endpoint
+                        # or an interior PV kink (xb - h_b or h_a - xa).
+                        candidates = [max_d]
+                        kink_b = xb - h_b
+                        if 1e-12 < kink_b < max_d - 1e-12:
+                            candidates.append(kink_b)
+                        kink_a = h_a - xa
+                        if 1e-12 < kink_a < max_d - 1e-12:
+                            candidates.append(kink_a)
+
+                        for d_val in candidates:
+                            new_pair = _step_var_cost(
+                                xb - d_val, g_b, h_b
+                            ) + _step_var_cost(xa + d_val, g_a, h_a)
+                            dc = new_pair - old_pair
+                            if dc < best_delta_c:
+                                best_delta_c = dc
+                                best_move = (b, a, d_val)
+
+                if best_move is None:
+                    break
+                b_pick, a_pick, d_pick = best_move
+                new_b = alloc[b_pick] - d_pick
+                if new_b <= 1e-12:
+                    alloc.pop(b_pick, None)
+                else:
+                    alloc[b_pick] = new_b
+                alloc[a_pick] = alloc.get(a_pick, 0.0) + d_pick
+                total_def[b_pick] -= d_pick
+                if total_def[b_pick] < 0.0:
+                    total_def[b_pick] = 0.0
+                total_def[a_pick] += d_pick
+                free_headroom[b_pick] += d_pick
+                free_headroom[a_pick] = max(0.0, free_headroom[a_pick] - d_pick)
+                improved = True
+
+        # Pass B: Collective multi-job push across PV barrier into each neg_pv step
+        for a in neg_pv_steps:
+            if free_headroom[a] <= 1e-12:
+                continue
+            g_a = grid_marginal_cost_per_kwh_it[a]
+            h_a = surplus_ren_it_kw[a]
+            # Gather eligible (job, source_step) moves into step a
+            moves: list[tuple[float, int, int, float]] = []
+            for j_idx, job in enumerate(jobs):
+                r_step = int(job["release_step"])
+                d_step = int(job["deadline_step"])
+                if not (r_step <= a < d_step):
+                    continue
+                p_max_kw = float(job["p_max_kw"])
+                alloc = job_alloc[j_idx]
+                job_room_a = p_max_kw - alloc.get(a, 0.0)
+                if job_room_a <= 1e-12:
+                    continue
+                for b, kw_b in alloc.items():
+                    if b == a or kw_b <= 1e-12:
+                        continue
+                    g_b = grid_marginal_cost_per_kwh_it[b]
+                    h_b = surplus_ren_it_kw[b]
+                    # Prefer draining steps with highest marginal cost first
+                    unit_save = g_b if total_def[b] > h_b + 1e-12 else 0.0
+                    moves.append((-unit_save, j_idx, b, kw_b))
+
+            if not moves:
+                continue
+            moves.sort(key=lambda item: (item[0], item[1], item[2]))
+
+            sim_total_a = total_def[a]
+            sim_free_a = free_headroom[a]
+            sim_job_room: dict[int, float] = {}
+            sim_src_def: dict[int, float] = {}
+            applied: list[tuple[int, int, float]] = []
+            cum_delta = 0.0
+            best_prefix_delta = -1e-12
+            best_prefix_len = 0
+
+            for _, j_idx, b, kw_b in moves:
+                if sim_free_a <= 1e-12:
+                    break
+                if j_idx not in sim_job_room:
+                    p_max_kw = float(jobs[j_idx]["p_max_kw"])
+                    sim_job_room[j_idx] = p_max_kw - job_alloc[j_idx].get(a, 0.0)
+                take = min(kw_b, sim_job_room[j_idx], sim_free_a)
+                if take <= 1e-12:
+                    continue
+                cur_b = sim_src_def.get(b, total_def[b])
+                g_b = grid_marginal_cost_per_kwh_it[b]
+                h_b = surplus_ren_it_kw[b]
+                old_c = _step_var_cost(sim_total_a, g_a, h_a) + _step_var_cost(
+                    cur_b, g_b, h_b
+                )
+                new_c = _step_var_cost(sim_total_a + take, g_a, h_a) + _step_var_cost(
+                    cur_b - take, g_b, h_b
+                )
+                cum_delta += new_c - old_c
+                sim_total_a += take
+                sim_free_a -= take
+                sim_job_room[j_idx] -= take
+                sim_src_def[b] = cur_b - take
+                applied.append((j_idx, b, take))
+                if cum_delta < best_prefix_delta:
+                    best_prefix_delta = cum_delta
+                    best_prefix_len = len(applied)
+
+            if best_prefix_len > 0:
+                for j_idx, b, take in applied[:best_prefix_len]:
+                    alloc = job_alloc[j_idx]
+                    new_b = alloc[b] - take
+                    if new_b <= 1e-12:
+                        alloc.pop(b, None)
+                    else:
+                        alloc[b] = new_b
+                    alloc[a] = alloc.get(a, 0.0) + take
+                    total_def[b] = max(0.0, total_def[b] - take)
+                    total_def[a] += take
+                    free_headroom[b] += take
+                    free_headroom[a] = max(0.0, free_headroom[a] - take)
+                improved = True
+
+        if not improved:
+            break
+
+
+def _build_raw_workload_allocation(
     jobs: list[dict[str, Any]],
     base_it_kw: list[float],
     p_it_max_kw: float,
@@ -980,11 +1218,8 @@ def _schedule_deferrable_workloads(
     grid_marginal_cost_per_kwh_it: list[float],
     surplus_ren_it_kw: list[float],
     mode: str,
-) -> tuple[list[float], dict[str, dict[str, Any]], float, float, bool, bool]:
-    horizon = len(base_it_kw)
-    if not jobs:
-        return ([0.0] * horizon, {}, 0.0, 0.0, True, True)
-
+) -> list[dict[int, float]]:
+    """Build initial feasible workload allocation for 'flexible' or 'asap' mode."""
     free_headroom_kw = [p_it_max_kw - b for b in base_it_kw]
     ren_headroom_kw = list(surplus_ren_it_kw)
     current_it_kw = list(base_it_kw)
@@ -1023,12 +1258,6 @@ def _schedule_deferrable_workloads(
                     current_it_kw[t] += take
                     rem_kw -= take
         else:
-            # Convex tranches:
-            # - For g_cost >= 0: behind-the-meter PV tranche at 0.0, then grid at g_cost
-            # - For g_cost < 0 with no PV headroom: pure grid import at g_cost
-            # Non-convex steps (g_cost < 0 with ren_headroom > 0) have cost 0.0 on the
-            # first ren_headroom_kw[t] kW and g_cost only on load exceeding PV headroom,
-            # so their exact average cost depends on current allocation size.
             convex_tranches: list[tuple[float, float, int, bool]] = []
             neg_pv_steps: list[int] = []
             for t in range(r_step, d_step):
@@ -1067,7 +1296,6 @@ def _schedule_deferrable_workloads(
                 conv_idx = 0
                 n_conv = len(convex_tranches)
                 while rem_kw > 1e-12:
-                    # Advance past exhausted convex tranches
                     best_conv: tuple[float, float, int, bool, float] | None = None
                     while conv_idx < n_conv:
                         c_val, _, c_t, c_is_ren = convex_tranches[conv_idx]
@@ -1081,7 +1309,6 @@ def _schedule_deferrable_workloads(
                         best_conv = (c_val, current_it_kw[c_t], c_t, c_is_ren, cap_t)
                         break
 
-                    # Evaluate exact average cost of each negative-price + PV step
                     best_neg: tuple[float, float, int, float] | None = None
                     for n_t in neg_pv_steps:
                         already = job_alloc[j_idx].get(n_t, 0.0)
@@ -1152,6 +1379,82 @@ def _schedule_deferrable_workloads(
                     f"SLA for workload {job['job_id']!r} "
                     f"({rem_kw * dt_hours:.6f} kWh unscheduled)."
                 )
+
+    return job_alloc
+
+
+def _schedule_deferrable_workloads(
+    jobs: list[dict[str, Any]],
+    base_it_kw: list[float],
+    p_it_max_kw: float,
+    dt_hours: float,
+    grid_marginal_cost_per_kwh_it: list[float],
+    surplus_ren_it_kw: list[float],
+    mode: str,
+) -> tuple[list[float], dict[str, dict[str, Any]], float, float, bool, bool]:
+    horizon = len(base_it_kw)
+    if not jobs:
+        return ([0.0] * horizon, {}, 0.0, 0.0, True, True)
+
+    job_alloc = _build_raw_workload_allocation(
+        jobs,
+        base_it_kw,
+        p_it_max_kw,
+        dt_hours,
+        grid_marginal_cost_per_kwh_it,
+        surplus_ren_it_kw,
+        mode,
+    )
+
+    if mode == "flexible":
+        has_neg_pv = any(
+            g < 0.0 and h > 1e-12
+            for g, h in zip(
+                grid_marginal_cost_per_kwh_it, surplus_ren_it_kw, strict=True
+            )
+        )
+        if has_neg_pv:
+            _improve_concave_allocations(
+                jobs,
+                job_alloc,
+                base_it_kw,
+                p_it_max_kw,
+                grid_marginal_cost_per_kwh_it,
+                surplus_ren_it_kw,
+            )
+            flex_cost = _total_schedule_var_cost(
+                job_alloc,
+                horizon,
+                grid_marginal_cost_per_kwh_it,
+                surplus_ren_it_kw,
+                dt_hours,
+            )
+            asap_alloc = _build_raw_workload_allocation(
+                jobs,
+                base_it_kw,
+                p_it_max_kw,
+                dt_hours,
+                grid_marginal_cost_per_kwh_it,
+                surplus_ren_it_kw,
+                "asap",
+            )
+            _improve_concave_allocations(
+                jobs,
+                asap_alloc,
+                base_it_kw,
+                p_it_max_kw,
+                grid_marginal_cost_per_kwh_it,
+                surplus_ren_it_kw,
+            )
+            asap_cost = _total_schedule_var_cost(
+                asap_alloc,
+                horizon,
+                grid_marginal_cost_per_kwh_it,
+                surplus_ren_it_kw,
+                dt_hours,
+            )
+            if asap_cost < flex_cost - 1e-12:
+                job_alloc = asap_alloc
 
     p_def_series = [0.0] * horizon
     job_schedules: dict[str, dict[str, Any]] = {}
