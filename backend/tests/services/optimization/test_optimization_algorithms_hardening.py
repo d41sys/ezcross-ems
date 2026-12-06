@@ -181,8 +181,12 @@ def _assert_physics_invariants(
     bat_kw = bat.capacity_kw if bat is not None else 0.0
 
     for h, d in enumerate(sol.dispatch):
-        pv_kw = inputs.pv_forecast_p50[h] / dt
-        dem_kw = inputs.demand_forecast[h] / dt
+        pv_kw = (
+            inputs.pv_forecast_p50[h] / dt if h < len(inputs.pv_forecast_p50) else 0.0
+        )
+        dem_kw = (
+            inputs.demand_forecast[h] / dt if h < len(inputs.demand_forecast) else 0.0
+        )
 
         # Non-negativity and upper bounds
         assert 0.0 <= d.pv_kw <= pv_kw + 1e-4
@@ -288,10 +292,15 @@ class TestSchemaHardening:
             TariffSchedule(import_prices=[0.10], export_prices=[bad])
 
     def test_tariff_schedule_lengths_and_negatives(self) -> None:
-        with pytest.raises(ValidationError):
-            TariffSchedule(import_prices=[], export_prices=[])
+        # Empty default TariffSchedule is allowed for backwards compatibility
+        empty_t = TariffSchedule()
+        assert empty_t.import_prices == []
+        assert empty_t.export_prices == []
+
         with pytest.raises(ValidationError):
             TariffSchedule(import_prices=[0.1, 0.2], export_prices=[0.05])
+        with pytest.raises(ValidationError):
+            TariffSchedule(import_prices=[0.1], export_prices=[])
         with pytest.raises(ValidationError):
             TariffSchedule(import_prices=[0.1], export_prices=[0.05], step_minutes=True)  # type: ignore[arg-type]
         with pytest.raises(ValidationError):
@@ -348,6 +357,51 @@ class TestSchemaHardening:
                     import_prices=[0.2] * 4, export_prices=[0.05] * 4, step_minutes=60
                 ),
             )
+
+        # Non-empty mismatched lengths are rejected
+        with pytest.raises(ValidationError):
+            _make_problem(horizon_hours=24, pv=[1.0] * 5)
+        with pytest.raises(ValidationError):
+            _make_problem(horizon_hours=2, demand=[1.0, 2.0, 3.0])
+        with pytest.raises(ValidationError):
+            _make_problem(
+                horizon_hours=24, import_prices=[0.1] * 5, export_prices=[0.05] * 5
+            )
+
+        # Backwards-compatible default/empty forecasts & tariffs succeed cleanly
+        default_inputs = ProblemInputs(
+            environment_id=0,
+            horizon_hours=24,
+            grid_limit_kw=100.0,
+        )
+        assert default_inputs.pv_forecast_p50 == []
+        assert default_inputs.demand_forecast == []
+        assert default_inputs.assets == []
+        assert default_inputs.tariffs.import_prices == []
+
+        # Empty forecasts with populated tariffs + battery (algorithm comparison API pattern)
+        reconstructed = ProblemInputs(
+            environment_id=0,
+            horizon_hours=24,
+            pv_forecast_p50=[],
+            demand_forecast=[],
+            assets=[_make_battery(asset_id=0, capacity_kw=5.0, capacity_kwh=10.0)],
+            tariffs=TariffSchedule(
+                import_prices=[0.25] * 24,
+                export_prices=[0.10] * 24,
+            ),
+            grid_limit_kw=100.0,
+        )
+        for sample in (default_inputs, reconstructed):
+            for solver in (
+                solve_milp,
+                solve_mpc,
+                solve_rule_based,
+                solve_hybrid_milp_reg,
+            ):
+                sol = solver(sample)
+                assert sol.status in ("optimal", "feasible", "fallback")
+                _assert_physics_invariants(sample, sol)
 
         # Islanded zero grid_limit_kw is valid
         islanded = _make_problem(horizon_hours=2, grid_limit_kw=0.0)

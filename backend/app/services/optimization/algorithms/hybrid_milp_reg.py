@@ -78,8 +78,16 @@ def _solve_no_battery_direct(
     curtailed_terms: list[float] = []
 
     for h in range(n_steps):
-        pv_kw = max(0.0, inputs.pv_forecast_p50[h] / dt_hours)
-        dem_kw = inputs.demand_forecast[h] / dt_hours
+        pv_kw = (
+            max(0.0, inputs.pv_forecast_p50[h] / dt_hours)
+            if h < len(inputs.pv_forecast_p50)
+            else 0.0
+        )
+        dem_kw = (
+            inputs.demand_forecast[h] / dt_hours
+            if h < len(inputs.demand_forecast)
+            else 0.0
+        )
         net = dem_kw - pv_kw
 
         if net >= 0.0:
@@ -300,10 +308,21 @@ def solve_hybrid_milp_reg(
     n_steps = inputs.horizon_steps
     dt_hours = float(inputs.step_minutes) / 60.0
     pv_kw_list = [
-        max(0.0, inputs.pv_forecast_p50[h] / dt_hours) for h in range(n_steps)
+        max(0.0, inputs.pv_forecast_p50[h] / dt_hours)
+        if h < len(inputs.pv_forecast_p50)
+        else 0.0
+        for h in range(n_steps)
     ]
-    dem_kw_list = [inputs.demand_forecast[h] / dt_hours for h in range(n_steps)]
-    prices = list(inputs.tariffs.import_prices[:n_steps])
+    dem_kw_list = [
+        inputs.demand_forecast[h] / dt_hours if h < len(inputs.demand_forecast) else 0.0
+        for h in range(n_steps)
+    ]
+    prices = [
+        inputs.tariffs.import_prices[h]
+        if h < len(inputs.tariffs.import_prices)
+        else 0.0
+        for h in range(n_steps)
+    ]
 
     cap_kwh = battery.capacity_kwh
     soc_min_frac = min(1.0, max(0.0, battery.soc_min_kwh / cap_kwh))

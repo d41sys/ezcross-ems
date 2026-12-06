@@ -154,11 +154,11 @@ class TariffSchedule(BaseModel):
     model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
     import_prices: list[float] = Field(
-        min_length=1,
+        default_factory=list,
         description="Import prices in EUR/kWh (hourly: 24/8760, or 15-min MTU: 96/35040)",
     )
     export_prices: list[float] = Field(
-        min_length=1,
+        default_factory=list,
         description="Export prices in EUR/kWh (hourly: 24/8760, or 15-min MTU: 96/35040)",
     )
     step_minutes: Literal[15, 60] = Field(
@@ -207,13 +207,15 @@ class ProblemInputs(BaseModel):
         description="Dispatch timestep cadence in minutes (15 for EU SDAC MTU or 60 hourly)",
     )
     pv_forecast_p50: list[float] = Field(
-        description="PV generation forecast P50 in kWh per timestep"
+        default_factory=list,
+        description="PV generation forecast P50 in kWh per timestep",
     )
     demand_forecast: list[float] = Field(
-        description="Total demand forecast in kWh per timestep"
+        default_factory=list,
+        description="Total demand forecast in kWh per timestep",
     )
-    assets: list[AssetSpec]
-    tariffs: TariffSchedule
+    assets: list[AssetSpec] = Field(default_factory=list)
+    tariffs: TariffSchedule = Field(default_factory=TariffSchedule)
     grid_limit_kw: float = Field(default=100.0, ge=0.0, allow_inf_nan=False)
 
     @field_validator("environment_id", "horizon_hours", "step_minutes", mode="before")
@@ -253,17 +255,17 @@ class ProblemInputs(BaseModel):
                 f"step_minutes ({self.step_minutes})"
             )
         expected = self.horizon_steps
-        if len(self.pv_forecast_p50) != expected:
+        if len(self.pv_forecast_p50) not in (0, expected):
             raise ValueError(
                 f"pv_forecast_p50 length ({len(self.pv_forecast_p50)}) must equal "
                 f"horizon_steps ({expected})"
             )
-        if len(self.demand_forecast) != expected:
+        if len(self.demand_forecast) not in (0, expected):
             raise ValueError(
                 f"demand_forecast length ({len(self.demand_forecast)}) must equal "
                 f"horizon_steps ({expected})"
             )
-        if len(self.tariffs.import_prices) != expected:
+        if len(self.tariffs.import_prices) not in (0, expected):
             raise ValueError(
                 f"tariffs length ({len(self.tariffs.import_prices)}) must equal "
                 f"horizon_steps ({expected})"
