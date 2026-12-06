@@ -7,27 +7,135 @@ Phase C.3 — Priority-based self-consumption strategy:
   4. Remainder settled via grid import / export.
 """
 
+from __future__ import annotations
+
+import math
 import time
 from typing import Any
 
-from app.services.optimization.kpi import compute_kpis
 from app.services.optimization.registry import OptimizationAlgorithm, registry
 from app.services.optimization.schemas import (
+    AggregateBattery,
     AssetSpec,
     HourlyDispatch,
+    OptimizationStatusStr,
     ProblemInputs,
     Solution,
+    aggregate_batteries,
+    compute_dispatch_kpis,
+    normalize_zero,
+    validate_initial_soc,
 )
 
 _BATTERY_TYPES = {"BATTERY"}
+_INFEASIBILITY_TOL = 1e-6
 
 
 def _find_battery(assets: list[AssetSpec]) -> AssetSpec | None:
-    """Return first BATTERY asset, or None if the project has no battery."""
+    """Return first active BATTERY asset, or None if the project has no active battery."""
     for asset in assets:
-        if asset.asset_type in _BATTERY_TYPES:
+        if (
+            asset.asset_type in _BATTERY_TYPES
+            and asset.capacity_kwh is not None
+            and asset.capacity_kwh > 0.0
+        ):
             return asset
     return None
+
+
+def _to_aggregate_battery(
+    battery: AggregateBattery | AssetSpec | None,
+) -> AggregateBattery | None:
+    """Normalize a single AssetSpec or AggregateBattery to AggregateBattery."""
+    if battery is None or isinstance(battery, AggregateBattery):
+        return battery
+    return aggregate_batteries([battery])
+
+
+def _rule_based_step(
+    hour: int,
+    pv_kw: float,
+    demand_kw: float,
+    soc_kwh: float,
+    battery: AggregateBattery | None,
+    grid_limit_kw: float,
+    dt_hours: float = 1.0,
+) -> tuple[HourlyDispatch, float, float, float]:
+    """Compute greedy dispatch for a single timestep.
+
+    Returns ``(dispatch, next_soc_kwh, unserved_demand_kw, curtailed_pv_kw)``
+    without mutating caller state.
+    """
+    pv = max(0.0, float(pv_kw))
+    demand = float(demand_kw)
+    glim = max(0.0, float(grid_limit_kw))
+
+    bat_charge_kw = 0.0
+    bat_discharge_kw = 0.0
+    new_soc = soc_kwh if battery is not None else 0.0
+
+    # Priority 1: PV covers demand directly (negative demand acts as extra surplus)
+    if demand >= 0.0:
+        pv_to_demand = min(pv, demand)
+        remaining_demand = max(0.0, demand - pv_to_demand)
+        excess_pv = max(0.0, pv - pv_to_demand)
+    else:
+        remaining_demand = 0.0
+        excess_pv = pv - demand
+
+    if battery is not None:
+        soc_min_kwh = battery.soc_min_kwh
+        soc_max_kwh = battery.soc_max_kwh
+        eta_c = battery.charge_efficiency
+        eta_d = battery.discharge_efficiency
+
+        # Priority 2: Excess PV → charge battery (accounts for charge efficiency)
+        if excess_pv > 0.0:
+            headroom_kwh = max(0.0, soc_max_kwh - soc_kwh)
+            max_charge_for_headroom = headroom_kwh / (eta_c * dt_hours)
+            bat_charge_kw = max(
+                0.0, min(battery.capacity_kw, excess_pv, max_charge_for_headroom)
+            )
+            new_soc = min(
+                soc_max_kwh,
+                max(soc_min_kwh, soc_kwh + bat_charge_kw * eta_c * dt_hours),
+            )
+            excess_pv = max(0.0, excess_pv - bat_charge_kw)
+
+        # Priority 3: Remaining demand → discharge battery
+        elif remaining_demand > 0.0:
+            available_kwh = max(0.0, soc_kwh - soc_min_kwh)
+            max_discharge_for_soc = available_kwh * eta_d / dt_hours
+            bat_discharge_kw = max(
+                0.0, min(battery.capacity_kw, remaining_demand, max_discharge_for_soc)
+            )
+            energy_from_bat = (bat_discharge_kw / eta_d) * dt_hours
+            new_soc = min(
+                soc_max_kwh,
+                max(soc_min_kwh, soc_kwh - energy_from_bat),
+            )
+            remaining_demand = max(0.0, remaining_demand - bat_discharge_kw)
+
+    # Priority 4: Grid balances the rest within connection limit
+    grid_import_kw = min(remaining_demand, glim)
+    grid_export_kw = min(excess_pv, glim)
+
+    unserved_demand_kw = max(0.0, remaining_demand - grid_import_kw)
+    curtailed_pv_kw = max(0.0, excess_pv - grid_export_kw)
+    # Dispatched PV includes direct self-consumption, battery charging, and grid export
+    # while excluding curtailed PV so Kirchhoff power balance holds.
+    dispatched_pv_kw = max(0.0, pv - curtailed_pv_kw)
+
+    dispatch = HourlyDispatch(
+        hour=hour,
+        pv_kw=normalize_zero(round(dispatched_pv_kw, 6)),
+        battery_charge_kw=normalize_zero(round(bat_charge_kw, 6)),
+        battery_discharge_kw=normalize_zero(round(bat_discharge_kw, 6)),
+        grid_import_kw=normalize_zero(round(grid_import_kw, 6)),
+        grid_export_kw=normalize_zero(round(grid_export_kw, 6)),
+        battery_soc=normalize_zero(round(max(0.0, new_soc), 6)),
+    )
+    return dispatch, normalize_zero(new_soc), unserved_demand_kw, curtailed_pv_kw
 
 
 def _rule_based_hour(
@@ -35,119 +143,95 @@ def _rule_based_hour(
     pv_kw: float,
     demand_kw: float,
     soc_kwh: float,
-    battery: AssetSpec | None,
+    battery: AggregateBattery | AssetSpec | None,
     grid_limit_kw: float,
 ) -> HourlyDispatch:
     """Compute greedy dispatch for a single hour.
 
     Returns a new HourlyDispatch — no mutation of caller state.
     """
-    bat_charge_kw = 0.0
-    bat_discharge_kw = 0.0
-    new_soc = soc_kwh
-
-    # Priority 1: PV covers demand directly
-    pv_to_demand = min(pv_kw, demand_kw)
-    remaining_demand = demand_kw - pv_to_demand
-    excess_pv = pv_kw - pv_to_demand
-
-    if battery is not None and battery.capacity_kwh is not None:
-        cap_kwh = battery.capacity_kwh
-        soc_min_kwh = battery.soc_min * cap_kwh
-        soc_max_kwh = battery.soc_max * cap_kwh
-
-        # Priority 2: Excess PV → charge battery
-        if excess_pv > 0.0:
-            headroom_kwh = soc_max_kwh - soc_kwh
-            max_charge_kw = min(battery.capacity_kw, excess_pv, headroom_kwh)
-            max_charge_kw = max(0.0, max_charge_kw)
-            bat_charge_kw = max_charge_kw
-            new_soc = soc_kwh + bat_charge_kw * battery.charge_efficiency
-            excess_pv = excess_pv - bat_charge_kw
-
-        # Priority 3: Remaining demand → discharge battery
-        if remaining_demand > 0.0:
-            available_kwh = new_soc - soc_min_kwh
-            max_discharge_kw = min(
-                battery.capacity_kw,
-                remaining_demand,
-                available_kwh * battery.discharge_efficiency,
-            )
-            max_discharge_kw = max(0.0, max_discharge_kw)
-            bat_discharge_kw = max_discharge_kw
-            # Energy drawn from battery accounting for efficiency
-            energy_from_bat = bat_discharge_kw / battery.discharge_efficiency
-            new_soc = new_soc - energy_from_bat
-            remaining_demand = remaining_demand - bat_discharge_kw
-
-    # Priority 4: Grid balances the rest
-    grid_import_kw = min(max(0.0, remaining_demand), grid_limit_kw)
-    grid_export_kw = min(max(0.0, excess_pv), grid_limit_kw)
-
-    return HourlyDispatch(
+    agg_bat = _to_aggregate_battery(battery)
+    disp, _, _, _ = _rule_based_step(
         hour=hour,
-        pv_kw=round(pv_to_demand + max(0.0, pv_kw - pv_to_demand - excess_pv), 6),
-        battery_charge_kw=round(bat_charge_kw, 6),
-        battery_discharge_kw=round(bat_discharge_kw, 6),
-        grid_import_kw=round(grid_import_kw, 6),
-        grid_export_kw=round(grid_export_kw, 6),
-        battery_soc=round(new_soc, 6),
+        pv_kw=pv_kw,
+        demand_kw=demand_kw,
+        soc_kwh=soc_kwh,
+        battery=agg_bat,
+        grid_limit_kw=grid_limit_kw,
+        dt_hours=1.0,
     )
+    return disp
 
 
-def solve_rule_based(inputs: ProblemInputs) -> Solution:
+def solve_rule_based(
+    inputs: ProblemInputs,
+    initial_soc: float | None = None,
+) -> Solution:
     """Pure-function entry point — run rule-based dispatch.
 
-    Exposed as a standalone function so the MPC algorithm can call it
+    Exposed as a standalone function so MILP/MPC/hybrid fallbacks can call it
     without going through the registry.
     """
     t0 = time.perf_counter()
 
-    battery = _find_battery(inputs.assets)
-    initial_soc = 0.0
-    if battery is not None and battery.capacity_kwh is not None:
-        initial_soc = battery.capacity_kwh * (battery.soc_min + battery.soc_max) / 2.0
+    battery = aggregate_batteries(inputs.assets)
+    soc_kwh = validate_initial_soc(initial_soc, battery)
+
+    n_steps = inputs.horizon_steps
+    dt_hours = float(inputs.step_minutes) / 60.0
 
     dispatch: list[HourlyDispatch] = []
-    soc_kwh = initial_soc
+    unserved_terms: list[float] = []
+    curtailed_terms: list[float] = []
 
-    for h in range(inputs.horizon_hours):
-        n_pv = len(inputs.pv_forecast_p50)
-        n_dem = len(inputs.demand_forecast)
-        pv_kw = inputs.pv_forecast_p50[h] if h < n_pv else 0.0
-        demand_kw = inputs.demand_forecast[h] if h < n_dem else 0.0
+    for h in range(n_steps):
+        pv_kwh = inputs.pv_forecast_p50[h] if h < len(inputs.pv_forecast_p50) else 0.0
+        dem_kwh = inputs.demand_forecast[h] if h < len(inputs.demand_forecast) else 0.0
+        pv_kw = pv_kwh / dt_hours
+        demand_kw = dem_kwh / dt_hours
 
-        disp = _rule_based_hour(
+        disp, next_soc, unserved_kw, curtailed_kw = _rule_based_step(
             hour=h,
             pv_kw=pv_kw,
             demand_kw=demand_kw,
             soc_kwh=soc_kwh,
             battery=battery,
             grid_limit_kw=inputs.grid_limit_kw,
+            dt_hours=dt_hours,
         )
         dispatch.append(disp)
-        # Update SoC for next hour based on this dispatch
-        if battery is not None and battery.capacity_kwh is not None:
-            delta_charge = disp.battery_charge_kw * battery.charge_efficiency
-            delta_discharge = (
-                disp.battery_discharge_kw / battery.discharge_efficiency
-                if battery.discharge_efficiency > 0.0
-                else 0.0
-            )
-            soc_kwh = soc_kwh + delta_charge - delta_discharge
-        else:
-            soc_kwh = 0.0
+        soc_kwh = next_soc
+        if unserved_kw > 0.0:
+            unserved_terms.append(unserved_kw * dt_hours)
+        if curtailed_kw > 0.0:
+            curtailed_terms.append(curtailed_kw * dt_hours)
 
-    kpis = compute_kpis(dispatch, inputs.tariffs, inputs.pv_forecast_p50)
-    solve_time = time.perf_counter() - t0
+    unserved_kwh = math.fsum(unserved_terms)
+    curtailed_kwh = math.fsum(curtailed_terms)
+    status: OptimizationStatusStr = (
+        "infeasible" if unserved_kwh > _INFEASIBILITY_TOL else "optimal"
+    )
+
+    kpis = compute_dispatch_kpis(
+        dispatch,
+        inputs.tariffs,
+        inputs.pv_forecast_p50,
+        step_minutes=inputs.step_minutes,
+    )
+    solve_time = max(0.0, time.perf_counter() - t0)
 
     return Solution(
         algorithm="rule_based",
-        status="optimal",
+        status=status,
         dispatch=dispatch,
         kpis=kpis,
-        solve_time_s=round(solve_time, 6),
-        metadata={"battery_found": battery is not None},
+        solve_time_s=normalize_zero(round(solve_time, 6)),
+        metadata={
+            "battery_found": battery is not None,
+            "battery_count": battery.battery_count if battery is not None else 0,
+            "unserved_demand_kwh": normalize_zero(round(unserved_kwh, 6)),
+            "curtailed_pv_kwh": normalize_zero(round(curtailed_kwh, 6)),
+        },
     )
 
 
