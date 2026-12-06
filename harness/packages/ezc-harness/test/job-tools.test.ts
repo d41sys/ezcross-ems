@@ -134,10 +134,10 @@ describe("job tools: fixture backend lifecycle", () => {
 		expect(cancelRunning.data).toMatchObject({ job_id: "job-run", status: "cancel_requested", cancelled: false });
 
 		// Completed job -> terminal unchanged
-		fb.jobs.set("job-done", jobRecord({ job_id: "job-done", kind: "comparison", status: "completed", progress_pct: 100, cancellable: false }));
+		fb.jobs.set("job-done", jobRecord({ job_id: "job-done", kind: "optimization", status: "completed", progress_pct: 100 }));
 		const cancelDone = await callTool(tools.cancel_job!, { job_id: "job-done" });
 		expect(cancelDone.outcome).toBe("ok");
-		expect(cancelDone.data).toMatchObject({ job_id: "job-done", status: "completed", cancelled: false });
+		expect(cancelDone.data).toMatchObject({ job_id: "job-done", status: "completed", cancelled: false, already_terminal: true });
 	});
 
 	it("surfaces 404 as infeasible and 500 as failed", async () => {
@@ -253,10 +253,12 @@ describe("job tools: mocked HTTP backend and strict payload validation", () => {
 				body: {
 					kind: "environment_run",
 					target_id: 5,
-					environment_id: 9,
-					strategy_id: 2,
-					params: { seed: 42 },
-					idempotency_key: "call-http-1",
+					payload: {
+						seed: 42,
+						environment_id: 9,
+						strategy_id: 2,
+						idempotency_key: "call-http-1",
+					},
 				},
 			},
 			{
@@ -272,6 +274,151 @@ describe("job tools: mocked HTTP backend and strict payload validation", () => {
 				body: { reason: "superseding run" },
 			},
 		]);
+	});
+
+	it("is wire-compatible with PR #102 JobStartRequest, JobResponse (finished_at, no cancellable), and JobCancelResponse", async () => {
+		const sentBodies: unknown[] = [];
+		const pr102Fetch = async (input: string, init: RequestInit): Promise<Response> => {
+			const path = new URL(input).pathname;
+			if (typeof init.body === "string") sentBodies.push(JSON.parse(init.body));
+
+			if (init.method === "POST" && path === "/api/v1/jobs") {
+				// Exact PR #102 JobResponse shape (no `cancellable`, uses `finished_at`).
+				return new Response(
+					JSON.stringify({
+						job_id: "pr102-job-1",
+						celery_task_id: "celery-abc-123",
+						kind: "optimization",
+						status: "queued",
+						trigger: "api",
+						user_id: 7,
+						workspace_id: 3,
+						target_id: 11,
+						schedule_id: null,
+						name: "Peak shaving run",
+						progress_pct: 0,
+						stage: "queued",
+						message: "Enqueued",
+						retry_count: 0,
+						parent_job_id: null,
+						payload: { horizon_hours: 24, environment_id: 4, strategy_id: 8, idempotency_key: "tc-pr102" },
+						result: null,
+						error: null,
+						created_at: "2026-12-06T04:00:00Z",
+						updated_at: "2026-12-06T04:00:00Z",
+						started_at: null,
+						finished_at: null,
+					}),
+					{ status: 202, headers: { "content-type": "application/json" } },
+				);
+			}
+			if (init.method === "GET" && path === "/api/v1/jobs/pr102-job-1") {
+				return new Response(
+					JSON.stringify({
+						job_id: "pr102-job-1",
+						celery_task_id: "celery-abc-123",
+						kind: "optimization",
+						status: "completed",
+						trigger: "api",
+						user_id: 7,
+						workspace_id: 3,
+						target_id: 11,
+						schedule_id: null,
+						name: "Peak shaving run",
+						progress_pct: 100,
+						stage: "completed",
+						message: "Done",
+						retry_count: 0,
+						parent_job_id: null,
+						payload: { horizon_hours: 24, environment_id: 4, strategy_id: 8, idempotency_key: "tc-pr102" },
+						result: { savings_eur: 312.4 },
+						error: null,
+						created_at: "2026-12-06T04:00:00Z",
+						updated_at: "2026-12-06T04:02:00Z",
+						started_at: "2026-12-06T04:00:05Z",
+						finished_at: "2026-12-06T04:02:00Z",
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				);
+			}
+			if (init.method === "POST" && path === "/api/v1/jobs/pr102-job-1/cancel") {
+				// Exact PR #102 JobCancelResponse shape.
+				return new Response(
+					JSON.stringify({
+						job_id: "pr102-job-1",
+						status: "completed",
+						cancelled: false,
+						already_terminal: true,
+						message: "Job is already in terminal state 'completed'.",
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				);
+			}
+			return new Response(JSON.stringify({ detail: "not found" }), { status: 404 });
+		};
+
+		const client = createBackendClient({ baseUrl: "http://backend.test/api/v1", token: "jwt-pr102", fetch: pr102Fetch });
+		const tools = Object.fromEntries(jobTools({ backend: client }).map(t => [t.name, t])) as Record<string, EzcTool>;
+
+		const started = await callTool(
+			tools.start_job!,
+			{
+				kind: "optimization",
+				workspace_id: 3,
+				target_id: 11,
+				name: "Peak shaving run",
+				environment_id: 4,
+				strategy_id: 8,
+				params: { horizon_hours: 24 },
+			},
+			"tc-pr102",
+		);
+		expect(started.outcome).toBe("ok");
+		expect(validateToolOutput(JobToolOutputSchema, started.data).valid).toBe(true);
+		expect(started.data).toMatchObject({
+			job_id: "pr102-job-1",
+			kind: "optimization",
+			status: "queued",
+			cancellable: true,
+			completed_at: null,
+			finished_at: null,
+		});
+		expect(sentBodies[0]).toEqual({
+			kind: "optimization",
+			workspace_id: 3,
+			target_id: 11,
+			name: "Peak shaving run",
+			payload: {
+				horizon_hours: 24,
+				environment_id: 4,
+				strategy_id: 8,
+				idempotency_key: "tc-pr102",
+			},
+		});
+
+		const polled = await callTool(tools.get_job_status!, { job_id: "pr102-job-1" });
+		expect(polled.outcome).toBe("ok");
+		expect(validateToolOutput(JobToolOutputSchema, polled.data).valid).toBe(true);
+		expect(polled.data).toMatchObject({
+			job_id: "pr102-job-1",
+			status: "completed",
+			cancellable: false,
+			started_at: "2026-12-06T04:00:05Z",
+			finished_at: "2026-12-06T04:02:00Z",
+			completed_at: "2026-12-06T04:02:00Z",
+			result: { savings_eur: 312.4 },
+		});
+
+		const cancelled = await callTool(tools.cancel_job!, { job_id: "pr102-job-1" });
+		expect(cancelled.outcome).toBe("ok");
+		expect(validateToolOutput(JobCancelToolOutputSchema, cancelled.data).valid).toBe(true);
+		expect(cancelled.data).toEqual({
+			job_id: "pr102-job-1",
+			status: "completed",
+			cancelled: false,
+			already_terminal: true,
+			message: "Job is already in terminal state 'completed'.",
+		});
 	});
 
 	it("rejects malformed job payloads at runtime instead of returning unchecked data", async () => {

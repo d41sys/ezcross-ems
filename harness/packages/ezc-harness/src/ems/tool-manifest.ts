@@ -80,7 +80,8 @@ export class ToolManifestDriftError extends Error {
 
 /** Deterministic canonical JSON serialization with sorted object keys and stripped `undefined` entries. */
 export function canonicalJson(value: unknown): string {
-	if (value === null || typeof value !== "object") return JSON.stringify(value);
+	if (value === undefined) return "null";
+	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
 	if (Array.isArray(value)) {
 		return `[${value.map(item => (item === undefined ? "null" : canonicalJson(item))).join(",")}]`;
 	}
@@ -218,8 +219,8 @@ export const CURATED_TOOL_MANIFEST: ToolManifest = {
 		{
 			name: "cancel_job",
 			inputSchemaHash: "ca8b87fb72c489ea9903f3743778eff0759f356f766ee7d8446b55b95f9b01e5",
-			outputSchemaHash: "75173615b84ad06b5ec24f75142cece86ea9902f6810882ac92ebbb7189e4311",
-			hash: "2db57be842da719f98f56cc4321b6e79b97b5d1f4cc98d8ecd6ed631ce74a3f5",
+			outputSchemaHash: "5c268d8824c95f5b7ce988ee5a9ad15cc2d6bc7d56975304dfec76cddeebd9aa",
+			hash: "8fc6e7d8ba7d262c6fd5bb96162a695f2a87bc5e3ce38e1d46a06715f3a7f279",
 		},
 		{
 			name: "create_forecast_task",
@@ -236,8 +237,8 @@ export const CURATED_TOOL_MANIFEST: ToolManifest = {
 		{
 			name: "get_job_status",
 			inputSchemaHash: "6ee7090bee9944cdd968ef1958c41db3ba1e05c881a82856638e277b4441b963",
-			outputSchemaHash: "157bad76fbeb080345e0b7f0fefb1c448bcab181717df5e820de6cb9e55b73d8",
-			hash: "8ff59d1cee4a193901e7d5a97b8c1bf6267f3ab869b3d036e00d9f16a98c53d8",
+			outputSchemaHash: "537b314655146b12f71e04f85f335894dc411d75e0dfa3275a632103de02e2df",
+			hash: "d123681e7f0f76a69a5a7609cbbb1889fa7ac9f774d15ddbeb98c5375235b0a4",
 		},
 		{
 			name: "get_runs",
@@ -283,9 +284,9 @@ export const CURATED_TOOL_MANIFEST: ToolManifest = {
 		},
 		{
 			name: "start_job",
-			inputSchemaHash: "0e2ba67751b87b68e54087eed52ca5ad449e5404555c2b29464e7ddc0c890b6c",
-			outputSchemaHash: "157bad76fbeb080345e0b7f0fefb1c448bcab181717df5e820de6cb9e55b73d8",
-			hash: "5cc8982a4766e732748f5b3f55720ac31f4dd2c2e824a37d698d0bb38394f886",
+			inputSchemaHash: "49beda7645e198e7d533903f1b8fdaa6a089e9d9203bd20c3ce1ac09abdcab70",
+			outputSchemaHash: "537b314655146b12f71e04f85f335894dc411d75e0dfa3275a632103de02e2df",
+			hash: "4c4151376658143e5263e61bf37518c840cb1e91b564551d9f79312d2549df3d",
 		},
 		{
 			name: "update_forecast_task",
@@ -294,7 +295,7 @@ export const CURATED_TOOL_MANIFEST: ToolManifest = {
 			hash: "2cf7edd086aa709a7f109ee12da24039008d17bc4c9c511a53f6712db2dae293",
 		},
 	],
-	fingerprint: "256048f0bff03285109f4be311fd0c4ad4324205f371cf54369451fdec669288",
+	fingerprint: "49b8c999388bed78d5cb9cc85a1f1adf2cd30ca2037a154a6cc98f91bb681686",
 };
 
 /** Pinned manifest for the 14 curated session tools (13 API tools + `ask_user`). */
@@ -309,7 +310,7 @@ export const CURATED_SESSION_TOOL_MANIFEST: ToolManifest = {
 		},
 		...CURATED_TOOL_MANIFEST.tools,
 	],
-	fingerprint: "a8f96d2acfeb3caf82c92133c658eb63b53bcf2a960a7c9e88e4c366d4fa7d40",
+	fingerprint: "dfda353f15fb9d18d6e45afa5c44cedfe0ca90e7e1f2dcb802703c9a5d7c9af8",
 };
 
 /** Extension that fails session startup if the registered tools drift from `expected`. */

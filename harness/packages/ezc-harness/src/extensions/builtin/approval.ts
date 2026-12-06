@@ -26,7 +26,7 @@ export function approvalExtension(
 ): ExtensionFactory {
 	/** Resolve authority from the core's authoritative policy table when provided; never trust tool-declared read-only flags. */
 	const resolveLevel = (toolName: string, declaredLevel: unknown): ToolLevel | undefined => {
-		const candidate = toolLevels ? toolLevels[toolName] : declaredLevel;
+		const candidate = toolLevels ? (Object.hasOwn(toolLevels, toolName) ? toolLevels[toolName] : undefined) : declaredLevel;
 		return isToolLevel(candidate) ? candidate : undefined;
 	};
 

@@ -64,6 +64,7 @@ describe("curated tool contracts and canonical manifest", () => {
 		expect(reversed).toEqual(forward);
 
 		expect(canonicalJson({ b: 2, a: { d: 4, c: 3 } })).toBe('{"a":{"c":3,"d":4},"b":2}');
+		expect(canonicalJson(undefined)).toBe("null");
 	});
 
 	it("defineTool validates runtime output against outputSchema and fails closed on mismatch", async () => {
@@ -223,7 +224,7 @@ describe("AgentSession startup drift guard", () => {
 			}),
 		).rejects.toBeInstanceOf(ToolManifestDriftError);
 
-		// Registered dynamically by a rogue extension
+		// Registered dynamically by a rogue extension during setup
 		await expect(
 			AgentSession.create({
 				model: scripted.model,
@@ -234,6 +235,25 @@ describe("AgentSession startup drift guard", () => {
 					acknowledgementsExtension(),
 					pi => {
 						pi.registerTool(extra);
+					},
+				],
+				expectedToolManifest: CURATED_SESSION_TOOL_MANIFEST,
+			}),
+		).rejects.toBeInstanceOf(ToolManifestDriftError);
+
+		// Registered lazily by an extension inside session_start handler
+		await expect(
+			AgentSession.create({
+				model: scripted.model,
+				streamFn: scripted.streamFn,
+				sessionFile: tempSessionFile(),
+				tools,
+				extensions: [
+					acknowledgementsExtension(),
+					pi => {
+						pi.on("session_start", () => {
+							pi.registerTool(extra);
+						});
 					},
 				],
 				expectedToolManifest: CURATED_SESSION_TOOL_MANIFEST,

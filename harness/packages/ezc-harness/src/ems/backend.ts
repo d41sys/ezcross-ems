@@ -12,8 +12,10 @@ import { Value } from "@sinclair/typebox/value";
 export type ForecastType = "electric_demand" | "pv_generation" | "market_price" | "heat_demand";
 export const FORECAST_TYPES: readonly ForecastType[] = ["electric_demand", "pv_generation", "market_price", "heat_demand"];
 
-export type JobKind = "forecast" | "simulation" | "experiment" | "comparison" | "environment_run" | "explanation";
-export const JOB_KINDS: readonly JobKind[] = ["forecast", "simulation", "experiment", "comparison", "environment_run", "explanation"];
+export type JobKind = "simulation" | "forecast" | "optimization" | "experiment" | "environment_run" | "scheduled";
+export const JOB_KINDS: readonly JobKind[] = ["simulation", "forecast", "optimization", "experiment", "environment_run", "scheduled"];
+
+export type JobTrigger = "api" | "schedule" | "retry";
 
 export type JobStatus = "queued" | "pending" | "running" | "completed" | "failed" | "cancel_requested" | "cancelled";
 export const JOB_STATUSES: readonly JobStatus[] = ["queued", "pending", "running", "completed", "failed", "cancel_requested", "cancelled"];
@@ -21,23 +23,41 @@ export const TERMINAL_JOB_STATUSES: ReadonlySet<JobStatus> = new Set(["completed
 
 export interface StartJobInput {
 	kind: JobKind;
+	workspace_id?: number;
 	target_id?: number;
+	schedule_id?: number;
+	trigger?: JobTrigger;
+	name?: string;
 	environment_id?: number;
 	strategy_id?: number;
 	params?: Record<string, unknown>;
+	payload?: Record<string, unknown>;
 	idempotency_key?: string;
 }
 
 export interface JobRecord {
 	job_id: string;
+	celery_task_id?: string | null;
 	kind: JobKind;
 	status: JobStatus;
+	trigger?: string | null;
+	user_id?: number | null;
+	workspace_id?: number | null;
+	target_id?: number | null;
+	schedule_id?: number | null;
+	name?: string | null;
 	progress_pct: number | null;
 	stage: string | null;
+	message?: string | null;
+	retry_count?: number | null;
+	parent_job_id?: string | null;
+	payload?: Record<string, unknown> | null;
 	created_at: string;
 	updated_at?: string | null;
+	started_at?: string | null;
+	finished_at?: string | null;
 	completed_at?: string | null;
-	cancellable: boolean;
+	cancellable?: boolean;
 	poll_after_ms?: number | null;
 	result?: Record<string, unknown> | null;
 	error?: string | null;
@@ -47,6 +67,7 @@ export interface JobCancelResult {
 	job_id: string;
 	status: JobStatus;
 	cancelled: boolean;
+	already_terminal?: boolean;
 	message: string;
 	running_children?: number | null;
 }
@@ -279,14 +300,27 @@ const JobStatusWireSchema = Type.Union(JOB_STATUSES.map(value => Type.Literal(va
 
 const JobRecordWireSchema = Type.Object({
 	job_id: Type.String({ minLength: 1 }),
+	celery_task_id: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	kind: JobKindWireSchema,
 	status: JobStatusWireSchema,
+	trigger: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	user_id: Type.Optional(Type.Union([Type.Integer(), Type.Null()])),
+	workspace_id: Type.Optional(Type.Union([Type.Integer(), Type.Null()])),
+	target_id: Type.Optional(Type.Union([Type.Integer(), Type.Null()])),
+	schedule_id: Type.Optional(Type.Union([Type.Integer(), Type.Null()])),
+	name: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	progress_pct: Type.Union([Type.Number({ minimum: 0, maximum: 100 }), Type.Null()]),
 	stage: Type.Union([Type.String(), Type.Null()]),
+	message: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	retry_count: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
+	parent_job_id: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	payload: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()])),
 	created_at: Type.String({ minLength: 1 }),
 	updated_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	started_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	finished_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	completed_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	cancellable: Type.Boolean(),
+	cancellable: Type.Optional(Type.Boolean()),
 	poll_after_ms: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
 	result: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()])),
 	error: Type.Optional(Type.Union([Type.String(), Type.Null()])),
@@ -296,6 +330,7 @@ const JobCancelResultWireSchema = Type.Object({
 	job_id: Type.String({ minLength: 1 }),
 	status: JobStatusWireSchema,
 	cancelled: Type.Boolean(),
+	already_terminal: Type.Optional(Type.Boolean()),
 	message: Type.String(),
 	running_children: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
 });
@@ -431,7 +466,23 @@ export function createBackendClient(options: BackendClientOptions): BackendClien
 			),
 		getSessionSummary: (sessionId, signal) => call("GET", `/agent/sessions/${encodeURIComponent(sessionId)}`, signal),
 		startJob: async (input, signal) => {
-			const payload = await call<unknown>("POST", "/jobs", signal, input);
+			const wirePayload: Record<string, unknown> = {
+				...(input.payload ?? {}),
+				...(input.params ?? {}),
+				...(input.environment_id !== undefined ? { environment_id: input.environment_id } : {}),
+				...(input.strategy_id !== undefined ? { strategy_id: input.strategy_id } : {}),
+				...(input.idempotency_key !== undefined ? { idempotency_key: input.idempotency_key } : {}),
+			};
+			const body: Record<string, unknown> = {
+				kind: input.kind,
+				...(input.workspace_id !== undefined ? { workspace_id: input.workspace_id } : {}),
+				...(input.target_id !== undefined ? { target_id: input.target_id } : {}),
+				...(input.schedule_id !== undefined ? { schedule_id: input.schedule_id } : {}),
+				...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
+				...(input.name !== undefined ? { name: input.name } : {}),
+				payload: wirePayload,
+			};
+			const payload = await call<unknown>("POST", "/jobs", signal, body);
 			return parsePayload<JobRecord>("POST /jobs", JobRecordWireSchema, payload);
 		},
 		getJobStatus: async (jobId, signal) => {

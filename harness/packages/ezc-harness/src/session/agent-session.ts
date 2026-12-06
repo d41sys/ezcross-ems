@@ -297,6 +297,9 @@ export class AgentSession {
 			assertToolManifestMatches(this.tools, this.#expectedToolManifest);
 		}
 		await this.#runner.notify("session_start", { type: "session_start", sessionId: this.sessionId }, this.#ctx);
+		if (this.#expectedToolManifest) {
+			assertToolManifestMatches(this.tools, this.#expectedToolManifest);
+		}
 	}
 
 	#addTool(tool: EzcTool): void {

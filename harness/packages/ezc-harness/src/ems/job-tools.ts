@@ -28,17 +28,23 @@ export const JobStatusSchema = Type.Union(JOB_STATUSES.map(value => Type.Literal
 
 export const StartJobInputSchema = Type.Object({
 	kind: JobKindSchema,
+	workspace_id: Type.Optional(
+		Type.Integer({ minimum: 1, description: "Workspace id owning the job when scoping explicitly" }),
+	),
 	target_id: Type.Optional(
 		Type.Integer({ minimum: 1, description: "Primary domain entity id (e.g. forecast task, experiment, or simulation id)" }),
+	),
+	name: Type.Optional(
+		Type.String({ minLength: 1, maxLength: 255, description: "Optional human-readable label for the job" }),
 	),
 	environment_id: Type.Optional(
 		Type.Integer({ minimum: 1, description: "Target energy environment id when starting an environment or simulation job" }),
 	),
 	strategy_id: Type.Optional(
-		Type.Integer({ minimum: 1, description: "Strategy id when running a strategy evaluation or comparison job" }),
+		Type.Integer({ minimum: 1, description: "Strategy id when running a strategy evaluation or optimization job" }),
 	),
 	params: Type.Optional(
-		Type.Record(Type.String(), Type.Unknown(), { description: "Optional additional job parameters forwarded to the backend" }),
+		Type.Record(Type.String(), Type.Unknown(), { description: "Optional additional job parameters forwarded inside the backend payload" }),
 	),
 });
 export type StartJobToolInput = Static<typeof StartJobInputSchema>;
@@ -62,8 +68,11 @@ export const JobToolOutputSchema = Type.Object({
 	stage: Type.Union([Type.String(), Type.Null()]),
 	created_at: Type.String({ minLength: 1 }),
 	updated_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	started_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	finished_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	completed_at: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	cancellable: Type.Boolean(),
+	message: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	poll_after_ms: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
 	result: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()])),
 	error: Type.Optional(Type.Union([Type.String(), Type.Null()])),
@@ -74,6 +83,7 @@ export const JobCancelToolOutputSchema = Type.Object({
 	job_id: Type.String({ minLength: 1 }),
 	status: JobStatusSchema,
 	cancelled: Type.Boolean(),
+	already_terminal: Type.Optional(Type.Boolean()),
 	message: Type.String(),
 	running_children: Type.Optional(Type.Union([Type.Integer({ minimum: 0 }), Type.Null()])),
 });
@@ -85,6 +95,7 @@ const JOB_UNITS: Record<string, string> = {
 };
 
 function toJobToolOutput(record: JobRecord): JobToolOutput {
+	const completedAt = record.completed_at ?? record.finished_at ?? null;
 	return {
 		job_id: record.job_id,
 		kind: record.kind,
@@ -93,8 +104,11 @@ function toJobToolOutput(record: JobRecord): JobToolOutput {
 		stage: record.stage,
 		created_at: record.created_at,
 		...(record.updated_at !== undefined ? { updated_at: record.updated_at } : {}),
-		...(record.completed_at !== undefined ? { completed_at: record.completed_at } : {}),
-		cancellable: record.cancellable,
+		...(record.started_at !== undefined ? { started_at: record.started_at } : {}),
+		...(record.finished_at !== undefined ? { finished_at: record.finished_at } : {}),
+		completed_at: completedAt,
+		cancellable: record.cancellable ?? !TERMINAL_JOB_STATUSES.has(record.status),
+		...(record.message !== undefined ? { message: record.message } : {}),
 		...(record.poll_after_ms !== undefined ? { poll_after_ms: record.poll_after_ms } : {}),
 		...(record.result !== undefined ? { result: record.result } : {}),
 		...(record.error !== undefined ? { error: record.error } : {}),
@@ -117,7 +131,7 @@ export function jobTools(deps: JobToolDeps): EzcTool[] {
 	const startJob = defineTool({
 		name: "start_job",
 		description:
-			"Start an asynchronous backend job (forecast, simulation, experiment, comparison, environment_run, or explanation) and return its durable job_id handle. Needs user approval. Poll progress with get_job_status and cancel with cancel_job.",
+			"Start an asynchronous backend job (simulation, forecast, optimization, experiment, environment_run, or scheduled) and return its durable job_id handle. Needs user approval. Poll progress with get_job_status and cancel with cancel_job.",
 		parameters: StartJobInputSchema,
 		outputSchema: JobToolOutputSchema,
 		level: "simulate",
@@ -127,7 +141,9 @@ export function jobTools(deps: JobToolDeps): EzcTool[] {
 				const record = await backend.startJob(
 					{
 						kind: params.kind,
+						...(params.workspace_id !== undefined ? { workspace_id: params.workspace_id } : {}),
 						...(params.target_id !== undefined ? { target_id: params.target_id } : {}),
+						...(params.name !== undefined ? { name: params.name } : {}),
 						...(params.environment_id !== undefined ? { environment_id: params.environment_id } : {}),
 						...(params.strategy_id !== undefined ? { strategy_id: params.strategy_id } : {}),
 						...(params.params !== undefined ? { params: params.params } : {}),
@@ -187,6 +203,7 @@ export function jobTools(deps: JobToolDeps): EzcTool[] {
 					job_id: result.job_id,
 					status: result.status,
 					cancelled: result.cancelled,
+					...(result.already_terminal !== undefined ? { already_terminal: result.already_terminal } : {}),
 					message: result.message,
 					...(result.running_children !== undefined ? { running_children: result.running_children } : {}),
 				};

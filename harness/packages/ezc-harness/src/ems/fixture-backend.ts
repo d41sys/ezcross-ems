@@ -158,15 +158,25 @@ export function fixtureDataset(overrides: Partial<Dataset> = {}): Dataset {
 export function jobRecord(overrides: Partial<JobRecord> = {}): JobRecord {
 	return {
 		job_id: "job-1",
+		celery_task_id: null,
 		kind: "forecast",
 		status: "queued",
+		trigger: "api",
+		user_id: 1,
+		workspace_id: 1,
+		target_id: null,
+		schedule_id: null,
+		name: null,
 		progress_pct: 0,
 		stage: "queued",
+		message: null,
+		retry_count: 0,
+		parent_job_id: null,
+		payload: {},
 		created_at: "2026-10-01T00:00:00Z",
 		updated_at: "2026-10-01T00:00:00Z",
-		completed_at: null,
-		cancellable: true,
-		poll_after_ms: 2000,
+		started_at: null,
+		finished_at: null,
 		result: null,
 		error: null,
 		...overrides,
@@ -315,14 +325,32 @@ export function fakeBackend(): FakeBackend {
 				if (!kind || !(JOB_KINDS as readonly string[]).includes(kind)) {
 					return json(422, { detail: `Invalid job kind: ${String(kind)}` });
 				}
-				const idempotencyKey = typeof body?.idempotency_key === "string" ? body.idempotency_key : undefined;
+				const payload =
+					body?.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+						? (body.payload as Record<string, unknown>)
+						: {};
+				const idempotencyKey =
+					typeof payload.idempotency_key === "string"
+						? payload.idempotency_key
+						: typeof body?.idempotency_key === "string"
+							? body.idempotency_key
+							: undefined;
 				if (idempotencyKey) {
 					const existingId = jobByIdempotencyKey.get(idempotencyKey);
 					const existing = existingId ? state.jobs.get(existingId) : undefined;
 					if (existing) return json(202, existing);
 				}
 				const id = `job-${nextJobNumber++}`;
-				const created = jobRecord({ job_id: id, kind });
+				const created = jobRecord({
+					job_id: id,
+					kind,
+					workspace_id: typeof body?.workspace_id === "number" ? body.workspace_id : 1,
+					target_id: typeof body?.target_id === "number" ? body.target_id : null,
+					schedule_id: typeof body?.schedule_id === "number" ? body.schedule_id : null,
+					trigger: typeof body?.trigger === "string" ? body.trigger : "api",
+					name: typeof body?.name === "string" ? body.name : null,
+					payload,
+				});
 				state.jobs.set(id, created);
 				if (idempotencyKey) jobByIdempotencyKey.set(idempotencyKey, id);
 				return json(202, created);
@@ -338,19 +366,21 @@ export function fakeBackend(): FakeBackend {
 						return json(200, {
 							job_id: job.job_id,
 							status: job.status,
-							cancelled: job.status === "cancelled",
+							cancelled: false,
+							already_terminal: true,
 							message: `Job is already in terminal state '${job.status}'.`,
 						});
 					}
 					if (job.status === "queued" || job.status === "pending") {
 						job.status = "cancelled";
 						job.stage = "cancelled";
-						job.cancellable = false;
 						job.updated_at = "2026-10-01T00:01:00Z";
+						job.finished_at = "2026-10-01T00:01:00Z";
 						return json(200, {
 							job_id: job.job_id,
 							status: "cancelled",
 							cancelled: true,
+							already_terminal: false,
 							message: "Queued job revoked and cancelled.",
 						});
 					}
@@ -361,6 +391,7 @@ export function fakeBackend(): FakeBackend {
 						job_id: job.job_id,
 						status: "cancel_requested",
 						cancelled: false,
+						already_terminal: false,
 						message: "Cancellation requested; running job will stop at next checkpoint.",
 					});
 				}
