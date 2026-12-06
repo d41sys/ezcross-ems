@@ -800,9 +800,13 @@ def _optimize_non_convex_regeneration(
     filled: dict[int, list[float]] = {}
     top_idx: dict[int, int] = {}
     donor_gen: dict[int, int] = {}
+    recv_gen: dict[int, int] = {}
     # Max-heap over each active donor's best withdrawal price:
     # (-eff_price, -step, step, k, gen) where k == -1 means full-eviction of step
     donor_heap: list[tuple[float, int, int, int, int]] = []
+    # Min-heap over each step's lowest unfilled frontier tranche:
+    # (price, step, step, k, gen)
+    recv_heap: list[tuple[float, int, int, int, int]] = []
 
     def _push_donor(t: int) -> None:
         gen = donor_gen.get(t, 0) + 1
@@ -822,12 +826,25 @@ def _optimize_non_convex_regeneration(
         else:
             heapq.heappush(donor_heap, (-p_top, -t, t, t_top, gen))
 
+    def _push_recv(t: int) -> None:
+        gen = recv_gen.get(t, 0) + 1
+        recv_gen[t] = gen
+        if step_max_regen[t] - regen_th_kw[t] <= 1e-12:
+            return
+        tr = step_tranches[t]
+        f_list = filled[t]
+        for k, (p_k, w_k) in enumerate(tr):
+            if w_k - f_list[k] > 1e-12:
+                heapq.heappush(recv_heap, (p_k, t, t, k, gen))
+                return
+
     for t in zero_opp_eligible:
         tr = step_tranches[t]
         f_list, t_top = _compute_tranche_fills(tr, regen_th_kw[t])
         filled[t] = f_list
         top_idx[t] = t_top
         _push_donor(t)
+        _push_recv(t)
 
     if not donor_heap:
         return
@@ -838,7 +855,7 @@ def _optimize_non_convex_regeneration(
         key=lambda t: (min(p for p, _w in step_tranches[t]), t),
     )
 
-    max_passes = min(len(candidates) + 2, 6)
+    max_passes = min(len(candidates) + 3, 8)
     for _pass_idx in range(max_passes):
         improved = False
 
@@ -891,8 +908,10 @@ def _optimize_non_convex_regeneration(
 
             # Pull only donors strictly more expensive than min_rem_price (up to rem_a)
             pulled: list[tuple[int, float]] = []
+            full_evict_donors: list[tuple[int, float]] = []
             touched_donors: set[int] = set()
             sim_gen: dict[int, int] = {}
+            sim_full_avail: dict[int, float] = {}
             cum_pulled = 0.0
             while donor_heap and cum_pulled < rem_a - 1e-12:
                 neg_p, _neg_b, b, k, gen = donor_heap[0]
@@ -908,8 +927,10 @@ def _optimize_non_convex_regeneration(
                 heapq.heappop(donor_heap)
                 touched_donors.add(b)
                 if k == -1:
-                    avail = regen_th_kw[b]
+                    avail = sim_full_avail.get(b, regen_th_kw[b])
                     pulled.append((b, avail))
+                    if regen_th_kw[b] <= rem_a + 1e-12:
+                        full_evict_donors.append((b, regen_th_kw[b]))
                     cum_pulled += avail
                     sim_gen[b] = -2  # exhausted for this lookahead
                 else:
@@ -919,10 +940,25 @@ def _optimize_non_convex_regeneration(
                     if k - 1 >= 0 and filled[b][k - 1] > 1e-12:
                         next_gen = -(k + 10)
                         sim_gen[b] = next_gen
-                        heapq.heappush(
-                            donor_heap,
-                            (-step_tranches[b][k - 1][0], -b, b, k - 1, next_gen),
+                        rem_x = math.fsum(filled[b][:k])
+                        p_next = step_tranches[b][k - 1][0]
+                        p_avg_rem = (
+                            (_step_cost_rate(b, rem_x) - _step_cost_rate(b, 0.0))
+                            / (rem_x * m_elec_normal)
+                            if rem_x > 1e-12
+                            else p_next
                         )
+                        if p_avg_rem > p_next + 1e-12:
+                            sim_full_avail[b] = rem_x
+                            heapq.heappush(
+                                donor_heap,
+                                (-p_avg_rem, -b, b, -1, next_gen),
+                            )
+                        else:
+                            heapq.heappush(
+                                donor_heap,
+                                (-p_next, -b, b, k - 1, next_gen),
+                            )
                     else:
                         sim_gen[b] = -2
 
@@ -1001,6 +1037,22 @@ def _optimize_non_convex_regeneration(
                     best_donor_draws[b] = best_donor_draws.get(b, 0.0) + take
                     rem_d -= take
 
+            # Also evaluate pure all-or-nothing eviction of any non-convex donor in pulled
+            # so a partial prefix mix cannot mask a strictly profitable full-donor swap.
+            for b_ev, x_ev in full_evict_donors:
+                d_ev = x_ev if x_ev <= rem_a else rem_a
+                if d_ev <= 1e-12:
+                    continue
+                dc_a_ev = _step_cost_rate(a, x_a + d_ev) - base_cost_a
+                dc_b_ev = _step_cost_rate(b_ev, regen_th_kw[b_ev]) - _step_cost_rate(
+                    b_ev, max(0.0, regen_th_kw[b_ev] - d_ev)
+                )
+                net_ev = dc_a_ev - dc_b_ev
+                if net_ev < best_net_dc - 1e-12:
+                    best_net_dc = net_ev
+                    best_delta = d_ev
+                    best_donor_draws = {b_ev: d_ev}
+
             if best_delta > 0.0:
                 improved = True
                 regen_th_kw[a] = min(step_max_regen[a], x_a + best_delta)
@@ -1008,6 +1060,7 @@ def _optimize_non_convex_regeneration(
                 filled[a] = f_a
                 top_idx[a] = top_a
                 _push_donor(a)
+                _push_recv(a)
 
                 for b in touched_donors:
                     d_b = best_donor_draws.get(b, 0.0)
@@ -1018,12 +1071,186 @@ def _optimize_non_convex_regeneration(
                         )
                         filled[b] = f_b
                         top_idx[b] = top_b
+                        _push_recv(b)
                     _push_donor(b)
             else:
                 for entry in saved_for_a:
                     heapq.heappush(donor_heap, entry)
                 for b in touched_donors:
                     _push_donor(b)
+
+        # Frontier rebalance sweep over ALL zero_opp_eligible receivers (incl. convex):
+        # reallocates any stranded expensive remainder to cheaper active frontiers.
+        blocked_donors: list[int] = []
+        while donor_heap and recv_heap:
+            # Find highest-priced valid donor
+            d_entry: tuple[float, int, int, int, int] | None = None
+            while donor_heap:
+                cand = donor_heap[0]
+                if cand[4] != donor_gen.get(cand[2], -1):
+                    heapq.heappop(donor_heap)
+                    continue
+                d_entry = cand
+                break
+            if d_entry is None:
+                break
+            neg_p_d, _neg_b, b, k_d, _g_d = d_entry
+            p_d = -neg_p_d
+
+            # Find lowest-priced valid receiver (excluding b)
+            saved_recv: list[tuple[float, int, int, int, int]] = []
+            r_entry: tuple[float, int, int, int, int] | None = None
+            while recv_heap:
+                rcand = recv_heap[0]
+                if rcand[4] != recv_gen.get(rcand[2], -1):
+                    heapq.heappop(recv_heap)
+                    continue
+                if rcand[2] == b:
+                    saved_recv.append(heapq.heappop(recv_heap))
+                    continue
+                r_entry = rcand
+                break
+            if r_entry is None:
+                for entry in saved_recv:
+                    heapq.heappush(recv_heap, entry)
+                heapq.heappop(donor_heap)
+                blocked_donors.append(b)
+                continue
+
+            p_r, _a_ord, a, k_r, _g_r = r_entry
+            if p_d <= p_r + 1e-12:
+                for entry in saved_recv:
+                    heapq.heappush(recv_heap, entry)
+                break
+
+            if k_d >= 0:
+                heapq.heappop(donor_heap)
+                heapq.heappop(recv_heap)
+                for entry in saved_recv:
+                    heapq.heappush(recv_heap, entry)
+                avail_d = filled[b][k_d]
+                avail_r = min(
+                    step_max_regen[a] - regen_th_kw[a],
+                    step_tranches[a][k_r][1] - filled[a][k_r],
+                )
+                delta = avail_d if avail_d <= avail_r else avail_r
+                if delta > 1e-12:
+                    improved = True
+                    regen_th_kw[b] = max(0.0, regen_th_kw[b] - delta)
+                    regen_th_kw[a] = min(step_max_regen[a], regen_th_kw[a] + delta)
+                    f_b, top_b = _compute_tranche_fills(
+                        step_tranches[b], regen_th_kw[b]
+                    )
+                    filled[b] = f_b
+                    top_idx[b] = top_b
+                    f_a, top_a = _compute_tranche_fills(
+                        step_tranches[a], regen_th_kw[a]
+                    )
+                    filled[a] = f_a
+                    top_idx[a] = top_a
+                    _push_donor(b)
+                    _push_recv(b)
+                    _push_donor(a)
+                    _push_recv(a)
+                else:
+                    blocked_donors.append(b)
+            else:
+                # Full-eviction non-convex donor b: pull cheaper receivers up to x_b
+                heapq.heappop(donor_heap)
+                x_b = regen_th_kw[b]
+                pulled_r: list[tuple[int, float]] = []
+                touched_r: set[int] = set()
+                sim_r_gen: dict[int, int] = {}
+                cum_r = 0.0
+                while recv_heap and cum_r < x_b - 1e-12:
+                    pr_i, _ord_i, ai, ki, gi = recv_heap[0]
+                    exp_gi = sim_r_gen.get(ai, recv_gen.get(ai, -1))
+                    if gi != exp_gi:
+                        heapq.heappop(recv_heap)
+                        continue
+                    if ai == b:
+                        saved_recv.append(heapq.heappop(recv_heap))
+                        continue
+                    if pr_i >= p_d - 1e-12:
+                        break
+                    heapq.heappop(recv_heap)
+                    touched_r.add(ai)
+                    avail_ri = step_tranches[ai][ki][1] - filled[ai][ki]
+                    if avail_ri > 1e-12:
+                        pulled_r.append((ai, avail_ri))
+                        cum_r += avail_ri
+                    nxt_k = ki + 1
+                    tr_ai = step_tranches[ai]
+                    if (
+                        nxt_k < len(tr_ai)
+                        and tr_ai[nxt_k][1] - filled[ai][nxt_k] > 1e-12
+                    ):
+                        ng = -(nxt_k + 10)
+                        sim_r_gen[ai] = ng
+                        heapq.heappush(recv_heap, (tr_ai[nxt_k][0], ai, ai, nxt_k, ng))
+                    else:
+                        sim_r_gen[ai] = -2
+
+                for entry in saved_recv:
+                    heapq.heappush(recv_heap, entry)
+
+                # Check exact cost of moving min(x_b, cum_r) from donor b to pulled receivers
+                move_d = x_b if x_b <= cum_r else cum_r
+                best_evict_d = 0.0
+                best_evict_adds: dict[int, float] = {}
+                if move_d > 1e-12:
+                    adds: dict[int, float] = {}
+                    rem_m = move_d
+                    for ai, avail_ri in pulled_r:
+                        if rem_m <= 1e-12:
+                            break
+                        take = rem_m if rem_m <= avail_ri else avail_ri
+                        adds[ai] = adds.get(ai, 0.0) + take
+                        rem_m -= take
+                    dc_donor = _step_cost_rate(b, x_b) - _step_cost_rate(
+                        b, max(0.0, x_b - move_d)
+                    )
+                    dc_recvs = math.fsum(
+                        _step_cost_rate(
+                            ai, min(step_max_regen[ai], regen_th_kw[ai] + add_i)
+                        )
+                        - _step_cost_rate(ai, regen_th_kw[ai])
+                        for ai, add_i in adds.items()
+                    )
+                    if dc_recvs - dc_donor < -1e-12:
+                        best_evict_d = move_d
+                        best_evict_adds = adds
+
+                if best_evict_d > 0.0:
+                    improved = True
+                    regen_th_kw[b] = max(0.0, x_b - best_evict_d)
+                    f_b, top_b = _compute_tranche_fills(
+                        step_tranches[b], regen_th_kw[b]
+                    )
+                    filled[b] = f_b
+                    top_idx[b] = top_b
+                    _push_donor(b)
+                    _push_recv(b)
+                    for ai in touched_r:
+                        add_i = best_evict_adds.get(ai, 0.0)
+                        if add_i > 0.0:
+                            regen_th_kw[ai] = min(
+                                step_max_regen[ai], regen_th_kw[ai] + add_i
+                            )
+                            f_ai, top_ai = _compute_tranche_fills(
+                                step_tranches[ai], regen_th_kw[ai]
+                            )
+                            filled[ai] = f_ai
+                            top_idx[ai] = top_ai
+                            _push_donor(ai)
+                        _push_recv(ai)
+                else:
+                    blocked_donors.append(b)
+                    for ai in touched_r:
+                        _push_recv(ai)
+
+        for b in blocked_donors:
+            _push_donor(b)
 
         if not improved:
             break
