@@ -52,6 +52,7 @@ from app.services.calculations.troef_lec_solver import (
     solve_lec_dispatch,
 )
 from app.services.local_engines import (
+    TERMINAL_STATUSES,
     CancellationToken,
     EngineDescriptor,
     EngineNotFoundError,
@@ -1069,3 +1070,217 @@ async def test_contract_validation_and_runner_edge_cases() -> None:
     reg = LocalEngineRegistry()
     with pytest.raises(EngineValidationError):
         reg.register(object())  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# 4. Concurrency race, callback visibility, subscriber isolation & submit()
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("outcome", "engine_cls", "request_obj"),
+    [
+        (
+            "completed",
+            LocalSimulationEngine,
+            EngineRunRequest(
+                capability="simulation",
+                algorithm="troef_building_year",
+                inputs=_sample_troef_inputs(hours=24),
+            ),
+        ),
+        (
+            "completed",
+            LocalOptimisationEngine,
+            EngineRunRequest(
+                capability="optimisation",
+                algorithm="troef_lec_dispatch",
+                inputs=_sample_lec_inputs(hours=24),
+            ),
+        ),
+        (
+            "completed",
+            LocalForecastingEngine,
+            EngineRunRequest(
+                capability="forecasting",
+                algorithm="pv_168h",
+                inputs={"capacity_kw": 10.0, "latitude": 52.0, "country": "NL"},
+            ),
+        ),
+        (
+            "cancelled",
+            LocalSimulationEngine,
+            EngineRunRequest(
+                capability="simulation",
+                algorithm="troef_building_year",
+                inputs=_sample_troef_inputs(hours=24),
+            ),
+        ),
+        (
+            "failed",
+            LocalSimulationEngine,
+            EngineRunRequest(
+                capability="simulation",
+                algorithm="troef_building_year",
+                inputs={"demand": [1.0, 2.0], "pv": [1.0]},
+            ),
+        ),
+    ],
+)
+async def test_polling_terminal_status_always_observes_non_none_result(
+    outcome: str,
+    engine_cls: type[LocalSimulationEngine]
+    | type[LocalOptimisationEngine]
+    | type[LocalForecastingEngine],
+    request_obj: EngineRunRequest,
+) -> None:
+    """Polling until status in TERMINAL_STATUSES never observes get_result() == None."""
+    runner = LocalEngineJobRunner()
+    engine = engine_cls()
+
+    async def _progress_cb(event: EngineProgressEvent) -> None:
+        if outcome == "cancelled" and event.stage == "validating":
+            runner.cancel(event.job_id, reason="Polling race cancel")
+        # Yield during callback delivery to widen any status/result race window.
+        await asyncio.sleep(0)
+
+    job_id = runner.submit(engine, request_obj, progress_cb=_progress_cb)
+
+    while runner.get_status(job_id) not in TERMINAL_STATUSES:
+        await asyncio.sleep(0)
+
+    terminal_status = runner.get_status(job_id)
+    observed_result = runner.get_result(job_id)
+    assert terminal_status == outcome
+    assert observed_result is not None
+    assert observed_result.status == outcome
+
+    waited = await runner.wait(job_id)
+    assert waited == observed_result
+
+
+@pytest.mark.parametrize("outcome", ["completed", "cancelled", "failed"])
+async def test_progress_callback_observes_committed_result_on_terminal_event(
+    outcome: str,
+) -> None:
+    """Inside progress_cb, a terminal event always sees committed get_result() and status."""
+    runner = LocalEngineJobRunner()
+    engine = LocalSimulationEngine()
+    terminal_observations: list[tuple[str, EngineRunResult | None, str, bool]] = []
+
+    if outcome == "failed":
+        request = EngineRunRequest(
+            capability="simulation",
+            algorithm="troef_building_year",
+            inputs={"demand": [1.0, 2.0], "pv": [1.0]},
+        )
+    else:
+        request = EngineRunRequest(
+            capability="simulation",
+            algorithm="troef_building_year",
+            inputs=_sample_troef_inputs(hours=24),
+        )
+
+    def _on_progress(event: EngineProgressEvent) -> None:
+        if outcome == "cancelled" and event.stage == "building_profiles":
+            runner.cancel(event.job_id, reason="Callback visibility cancel")
+        if event.status in TERMINAL_STATUSES:
+            res = runner.get_result(event.job_id)
+            status = runner.get_status(event.job_id)
+            late_cancel = runner.cancel(event.job_id, reason="late")
+            terminal_observations.append((event.status, res, status, late_cancel))
+
+    result = await runner.run_job(engine, request, progress_cb=_on_progress)
+
+    assert len(terminal_observations) == 1
+    seen_event_status, seen_result, seen_runner_status, late_cancel = (
+        terminal_observations[0]
+    )
+    assert seen_event_status == outcome
+    assert seen_runner_status == outcome
+    assert seen_result is not None
+    assert seen_result.status == outcome
+    assert seen_result == result
+    assert late_cancel is False
+
+
+@pytest.mark.parametrize("is_async_cb", [False, True])
+async def test_progress_callback_exceptions_never_corrupt_completed_job(
+    is_async_cb: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Subscriber raising mid-run AND on completed still finishes completed with intact outputs."""
+    runner = LocalEngineJobRunner()
+    engine = LocalSimulationEngine()
+    inputs = _sample_troef_inputs(hours=24)
+    seen_stages: list[str] = []
+
+    def _maybe_raise(event: EngineProgressEvent) -> None:
+        seen_stages.append(event.stage)
+        if event.stage in {"queued", "building_profiles", "completed"}:
+            raise RuntimeError(f"Disconnected SSE subscriber at {event.stage}")
+
+    async def _async_cb(event: EngineProgressEvent) -> None:
+        await asyncio.sleep(0)
+        _maybe_raise(event)
+
+    cb = _async_cb if is_async_cb else _maybe_raise
+
+    baseline = await runner.run_job(
+        engine,
+        EngineRunRequest(
+            capability="simulation",
+            algorithm="troef_building_year",
+            inputs=inputs,
+        ),
+    )
+
+    with caplog.at_level("WARNING", logger="app.services.local_engines.contract"):
+        result = await runner.run_job(
+            engine,
+            EngineRunRequest(
+                capability="simulation",
+                algorithm="troef_building_year",
+                inputs=inputs,
+            ),
+            progress_cb=cb,
+        )
+
+    assert result.status == "completed"
+    assert result.error is None
+    assert result.outputs == baseline.outputs
+    assert result.kpis == baseline.kpis
+    assert result.kpis and "sc" in result.kpis and "ss" in result.kpis
+    assert runner.get_status(result.job_id) == "completed"
+    assert runner.get_result(result.job_id) == result
+
+    recorded = runner.get_progress_events(result.job_id)
+    terminal_events = [e for e in recorded if e.status in TERMINAL_STATUSES]
+    assert len(terminal_events) == 1
+    assert terminal_events[0].status == "completed"
+    assert terminal_events[0].percent == 100.0
+    assert terminal_events[0].metrics_preview == result.kpis
+    assert all(e.status != "failed" for e in recorded)
+    assert "completed" in seen_stages
+    assert any("Progress callback failed" in rec.message for rec in caplog.records)
+
+
+def test_submit_outside_running_event_loop_leaves_jobs_unchanged() -> None:
+    """Calling submit() without a running event loop raises RuntimeError with no orphaned job."""
+    runner = LocalEngineJobRunner()
+    assert runner.list_jobs() == []
+
+    with pytest.raises(RuntimeError, match="no running event loop"):
+        runner.submit(
+            LocalSimulationEngine(),
+            EngineRunRequest(
+                job_id="orphan-check-job",
+                capability="simulation",
+                algorithm="troef_building_year",
+                inputs=_sample_troef_inputs(hours=24),
+            ),
+        )
+
+    assert runner.list_jobs() == []
+    with pytest.raises(EngineNotFoundError):
+        runner.get_status("orphan-check-job")

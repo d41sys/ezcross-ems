@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import math
 import threading
 import time
@@ -21,6 +22,8 @@ from datetime import UTC, datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+logger = logging.getLogger(__name__)
 
 EngineCapability = Literal["simulation", "optimisation", "forecasting"]
 EngineJobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
@@ -277,6 +280,27 @@ async def emit_progress(
     await asyncio.sleep(0)
 
 
+async def _notify_subscriber(
+    progress_cb: ProgressCallback | None,
+    event: EngineProgressEvent,
+) -> None:
+    """Invoke a progress subscriber safely, isolating and logging failures."""
+    if progress_cb is None:
+        return
+    try:
+        maybe = progress_cb(event)
+        if inspect.isawaitable(maybe):
+            await maybe
+    except Exception:
+        logger.warning(
+            "Progress callback failed for job %s (stage=%s, status=%s)",
+            event.job_id,
+            event.stage,
+            event.status,
+            exc_info=True,
+        )
+
+
 @dataclass
 class _JobRecord:
     """Internal mutable job state tracked by ``LocalEngineJobRunner``."""
@@ -309,6 +333,7 @@ class LocalEngineJobRunner:
         cancel_token: CancellationToken | None = None,
     ) -> str:
         """Schedule an engine job in the current event loop and return its ``job_id``."""
+        loop = asyncio.get_running_loop()
         descriptor = engine.describe()
         token = cancel_token if cancel_token is not None else CancellationToken()
 
@@ -328,11 +353,16 @@ class LocalEngineJobRunner:
         effective_request = request.model_copy(
             update={"job_id": job_id, "engine_id": descriptor.engine_id}
         )
-        task = asyncio.create_task(
-            self._execute_job(
-                engine, descriptor, effective_request, record, progress_cb
+        try:
+            task = loop.create_task(
+                self._execute_job(
+                    engine, descriptor, effective_request, record, progress_cb
+                )
             )
-        )
+        except Exception:
+            with self._lock:
+                self._jobs.pop(job_id, None)
+            raise
         with self._lock:
             record.task = task
         return job_id
@@ -425,12 +455,22 @@ class LocalEngineJobRunner:
         started_at = datetime.now(UTC)
         start_mono = time.monotonic()
 
+        deferred_terminal_events: dict[EngineJobStatus, EngineProgressEvent] = {}
+
         async def _record_and_forward(event: EngineProgressEvent) -> None:
             pct = float(event.percent)
             if not math.isfinite(pct):
                 raise ValueError("percent must be finite")
             clamped = min(100.0, max(0.0, pct))
+            if event.status in TERMINAL_STATUSES:
+                # Defer terminal publication until _execute_job atomically commits
+                # record.result and record.status under self._lock.
+                deferred_terminal_events[event.status] = event
+                return
+
             with self._lock:
+                if record.status in TERMINAL_STATUSES:
+                    return
                 monotonic_pct = max(record.progress_percent, clamped)
                 normalized = event.model_copy(
                     update={
@@ -441,38 +481,46 @@ class LocalEngineJobRunner:
                     }
                 )
                 record.progress_percent = monotonic_pct
-                if record.status not in TERMINAL_STATUSES:
-                    record.status = normalized.status
+                record.status = normalized.status
                 record.events.append(normalized)
 
-            if progress_cb is not None:
-                maybe = progress_cb(normalized)
-                if inspect.isawaitable(maybe):
-                    await maybe
+            await _notify_subscriber(progress_cb, normalized)
 
-        async def _emit_terminal_best_effort(
-            status: EngineJobStatus,
+        async def _commit_and_emit_terminal(
+            result: EngineRunResult,
             *,
             stage: str,
-            percent: float,
+            percent: float | None = None,
             message: str,
-        ) -> None:
-            try:
-                await _record_and_forward(
-                    EngineProgressEvent(
-                        job_id=job_id,
-                        engine_id=engine_id,
-                        capability=capability,
-                        stage=stage,
-                        percent=percent,
-                        status=status,
-                        message=message,
+            metrics_preview: dict[str, Any] | None = None,
+        ) -> EngineRunResult:
+            with self._lock:
+                if percent is None:
+                    target_pct = (
+                        100.0
+                        if result.status == "completed"
+                        else record.progress_percent
                     )
+                else:
+                    target_pct = min(100.0, max(0.0, float(percent)))
+                final_pct = max(record.progress_percent, target_pct)
+                terminal_event = EngineProgressEvent(
+                    job_id=job_id,
+                    engine_id=engine_id,
+                    capability=capability,
+                    stage=stage,
+                    percent=final_pct,
+                    status=result.status,
+                    message=message,
+                    metrics_preview=metrics_preview or {},
                 )
-            except Exception:
-                # Terminal transitions must still finalise job state even if a
-                # subscriber raises in its callback.
-                pass
+                record.progress_percent = final_pct
+                record.result = result
+                record.status = result.status
+                record.events.append(terminal_event)
+
+            await _notify_subscriber(progress_cb, terminal_event)
+            return result
 
         try:
             await _record_and_forward(
@@ -532,38 +580,46 @@ class LocalEngineJobRunner:
                 }
             )
 
-            with self._lock:
-                needs_terminal = not (
-                    record.events
-                    and record.events[-1].status == "completed"
-                    and record.events[-1].percent == 100.0
+            if final_result.status not in TERMINAL_STATUSES:
+                raise EngineValidationError(
+                    f"Engine '{engine_id}' returned non-terminal status "
+                    f"'{final_result.status}'"
                 )
 
-            if final_result.status == "completed" and needs_terminal:
-                await _emit_terminal_best_effort(
-                    "completed",
-                    stage="completed",
+            deferred = deferred_terminal_events.get(final_result.status)
+            if final_result.status == "completed":
+                return await _commit_and_emit_terminal(
+                    final_result,
+                    stage=deferred.stage if deferred is not None else "completed",
                     percent=100.0,
-                    message=f"Completed {request.algorithm}",
+                    message=(
+                        deferred.message
+                        if deferred is not None
+                        else f"Completed {request.algorithm}"
+                    ),
+                    metrics_preview=(
+                        deferred.metrics_preview if deferred is not None else {}
+                    ),
                 )
 
-            with self._lock:
-                record.status = final_result.status
-                record.result = final_result
-            return final_result
+            return await _commit_and_emit_terminal(
+                final_result,
+                stage=deferred.stage if deferred is not None else final_result.status,
+                percent=deferred.percent if deferred is not None else None,
+                message=(
+                    deferred.message
+                    if deferred is not None
+                    else (final_result.error or f"Job {final_result.status}")
+                ),
+                metrics_preview=(
+                    deferred.metrics_preview if deferred is not None else {}
+                ),
+            )
 
         except EngineCancelledError as exc:
             finished_at = datetime.now(UTC)
             duration_seconds = round(max(0.0, time.monotonic() - start_mono), 6)
             cancel_msg = str(exc) or "Job cancelled"
-            with self._lock:
-                current_pct = record.progress_percent
-            await _emit_terminal_best_effort(
-                "cancelled",
-                stage="cancelled",
-                percent=current_pct,
-                message=cancel_msg,
-            )
             cancelled_result = EngineRunResult(
                 job_id=job_id,
                 engine_id=engine_id,
@@ -575,23 +631,16 @@ class LocalEngineJobRunner:
                 finished_at=finished_at,
                 duration_seconds=duration_seconds,
             )
-            with self._lock:
-                record.status = "cancelled"
-                record.result = cancelled_result
-            return cancelled_result
+            return await _commit_and_emit_terminal(
+                cancelled_result,
+                stage="cancelled",
+                message=cancel_msg,
+            )
 
         except Exception as exc:
             finished_at = datetime.now(UTC)
             duration_seconds = round(max(0.0, time.monotonic() - start_mono), 6)
             error_msg = f"{type(exc).__name__}: {exc}"
-            with self._lock:
-                current_pct = record.progress_percent
-            await _emit_terminal_best_effort(
-                "failed",
-                stage="failed",
-                percent=current_pct,
-                message=error_msg,
-            )
             failed_result = EngineRunResult(
                 job_id=job_id,
                 engine_id=engine_id,
@@ -603,7 +652,8 @@ class LocalEngineJobRunner:
                 finished_at=finished_at,
                 duration_seconds=duration_seconds,
             )
-            with self._lock:
-                record.status = "failed"
-                record.result = failed_result
-            return failed_result
+            return await _commit_and_emit_terminal(
+                failed_result,
+                stage="failed",
+                message=error_msg,
+            )
