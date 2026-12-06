@@ -79,11 +79,14 @@ export function uploadEnvironmentFile(
   const formData = new FormData()
   formData.append('file', file)
 
-  return apiFetch<EnvironmentFileUploadResponse>(`/environments/${id}/files/${category}`, {
-    method: 'POST',
-    token,
-    body: formData,
-  })
+  return apiFetch<EnvironmentFileUploadResponse>(
+    `/environments/${id}/files/${encodeURIComponent(category)}`,
+    {
+      method: 'POST',
+      token,
+      body: formData,
+    },
+  )
 }
 
 // ─── Building types ─────────────────────────────────────────────────────────
