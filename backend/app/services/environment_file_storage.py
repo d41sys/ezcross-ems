@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import csv
+import io
+import os
+import tempfile
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import gettempdir
 from typing import Literal
 
@@ -13,8 +17,35 @@ from app.services.csv_parser import parse_demand_csv, parse_pv_generation_csv
 
 StoredUploadKind = Literal["demand", "production", "building-parameter"]
 
+_VALID_CATEGORIES: frozenset[str] = frozenset(
+    {"demand", "production", "building-parameter"}
+)
 _MAX_FILE_SIZE = 50 * 1024 * 1024
+_READ_CHUNK_SIZE = 64 * 1024
+_MAX_FILENAME_LENGTH = 255
 _STORAGE_ROOT = Path(gettempdir()) / "digires-environment-files"
+
+
+def _validate_environment_id(environment_id: object) -> int:
+    if (
+        isinstance(environment_id, bool)
+        or not isinstance(environment_id, int)
+        or environment_id <= 0
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid environment_id: must be a positive integer.",
+        )
+    return environment_id
+
+
+def _validate_category(category: object) -> StoredUploadKind:
+    if not isinstance(category, str) or category not in _VALID_CATEGORIES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported upload category: {category!r}.",
+        )
+    return category  # type: ignore[return-value]
 
 
 def _validate_csv_upload(file: UploadFile) -> None:
@@ -31,6 +62,187 @@ def _validate_csv_upload(file: UploadFile) -> None:
         )
 
 
+async def _read_upload_bounded(upload: UploadFile, max_bytes: int) -> bytes:
+    """Read upload payload in fixed chunks, aborting once ``max_bytes`` is exceeded."""
+    buf = bytearray()
+    while True:
+        try:
+            chunk = await upload.read(_READ_CHUNK_SIZE)
+        except TypeError:
+            chunk = await upload.read()
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > max_bytes:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="File too large. Maximum size is 50 MB.",
+                )
+            buf.extend(chunk)
+            break
+
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="File too large. Maximum size is 50 MB.",
+            )
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _sanitize_filename(raw_name: str | None, fallback: str) -> str:
+    """Return a safe single-component filename stripped of paths and control chars."""
+    if not raw_name:
+        return fallback
+
+    cleaned = "".join(ch for ch in raw_name if ord(ch) >= 0x20 and ord(ch) != 0x7F)
+    candidate = cleaned.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if candidate in {"", ".", ".."}:
+        return fallback
+
+    if len(candidate) > _MAX_FILENAME_LENGTH:
+        suffix = PurePosixPath(candidate).suffix
+        if suffix and len(suffix) < _MAX_FILENAME_LENGTH:
+            stem = candidate[: _MAX_FILENAME_LENGTH - len(suffix)]
+            candidate = f"{stem}{suffix}"
+        else:
+            candidate = candidate[:_MAX_FILENAME_LENGTH]
+        candidate = candidate.strip()
+
+    if candidate in {"", ".", ".."}:
+        return fallback
+    return candidate
+
+
+def _validate_building_parameter_csv(content: bytes) -> None:
+    """Validate that building-parameter uploads are non-empty, well-formed CSV."""
+    if b"\x00" in content:
+        raise ValueError("Building parameter CSV contains NUL bytes.")
+
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = content.decode("latin-1")
+
+    text = text.lstrip("\ufeff")
+    if not text.strip():
+        raise ValueError("Building parameter CSV is empty.")
+
+    first_line = next((line for line in text.splitlines() if line.strip()), "")
+    delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
+
+    try:
+        rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    except csv.Error as exc:
+        raise ValueError(f"Invalid building parameter CSV: {exc}") from exc
+
+    if not rows or not any(cell.strip() for cell in rows[0]):
+        raise ValueError("Building parameter CSV must have a non-empty header row.")
+
+    data_rows = [row for row in rows[1:] if any(cell.strip() for cell in row)]
+    if not data_rows:
+        raise ValueError(
+            "Building parameter CSV must contain at least one non-empty data row."
+        )
+
+
+def _reject_symlink(path: Path, label: str) -> None:
+    if path.is_symlink():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Refusing unsafe symlinked storage {label}.",
+        )
+
+
+def _ensure_private_directory(path: Path, label: str, *, parents: bool) -> None:
+    _reject_symlink(path, label)
+    if path.exists() and not path.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Storage {label} is not a directory.",
+        )
+    path.mkdir(parents=parents, exist_ok=True, mode=0o700)
+    _reject_symlink(path, label)
+    os.chmod(path, 0o700)
+
+
+def _verify_directory_nofollow(path: Path) -> None:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        dir_fd = os.open(path, flags)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Refusing unsafe storage directory.",
+        ) from exc
+    os.close(dir_fd)
+
+
+def _write_file_atomically(
+    *,
+    environment_id: int,
+    filename: str,
+    content: bytes,
+) -> Path:
+    """Safely write uploaded bytes into a 0o700 dir via 0o600 temp file + os.replace."""
+    _ensure_private_directory(_STORAGE_ROOT, "root", parents=True)
+    resolved_root = _STORAGE_ROOT.resolve()
+
+    target_dir = _STORAGE_ROOT / str(environment_id)
+    _ensure_private_directory(target_dir, "directory", parents=False)
+    _verify_directory_nofollow(target_dir)
+
+    resolved_dir = target_dir.resolve()
+    if resolved_dir == resolved_root or not resolved_dir.is_relative_to(resolved_root):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Storage directory escapes configured storage root.",
+        )
+
+    target_path = target_dir / filename
+    _reject_symlink(target_path, "file")
+    if target_path.exists() and target_path.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Storage target path is a directory.",
+        )
+
+    resolved_target = target_path.resolve()
+    if (
+        not resolved_target.is_relative_to(resolved_root)
+        or resolved_target.parent != resolved_dir
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Storage target path escapes configured storage root.",
+        )
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{filename}.",
+        suffix=".tmp",
+        dir=target_dir,
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        _reject_symlink(target_path, "file")
+        os.replace(tmp_path, target_path)
+    except Exception:
+        if fd >= 0:
+            os.close(fd)
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    return target_path
+
+
 async def store_environment_input_file(
     *,
     environment_id: int,
@@ -42,54 +254,69 @@ async def store_environment_input_file(
 
     Returns dict with keys: fileName, filePath, category, uploadedAt.
     """
+    validated_env_id = _validate_environment_id(environment_id)
+    validated_category = _validate_category(category)
     _validate_csv_upload(upload)
-    content = await upload.read()
 
+    content = await _read_upload_bounded(upload, _MAX_FILE_SIZE)
     if len(content) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file is empty.",
         )
 
-    if len(content) > _MAX_FILE_SIZE:
+    try:
+        if validated_category == "demand":
+            parse_demand_csv(content)
+            filename = f"{validated_env_id}_demand.csv"
+        elif validated_category == "production":
+            parse_pv_generation_csv(content)
+            filename = f"{validated_env_id}_production.csv"
+        else:
+            _validate_building_parameter_csv(content)
+            filename = f"{validated_env_id}_building_parameters.csv"
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File too large. Maximum size is 50 MB.",
-        )
+            detail=str(exc),
+        ) from exc
 
-    if category == "demand":
-        parse_demand_csv(content)
-        filename = f"{environment_id}_demand.csv"
-    elif category == "production":
-        parse_pv_generation_csv(content)
-        filename = f"{environment_id}_production.csv"
-    else:
-        filename = f"{environment_id}_building_parameters.csv"
-
-    target_dir = _STORAGE_ROOT / str(environment_id)
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / filename
-    target_path.write_bytes(content)
+    target_path = _write_file_atomically(
+        environment_id=validated_env_id,
+        filename=filename,
+        content=content,
+    )
 
     uploaded_at = datetime.now(UTC).isoformat()
+    safe_file_name = _sanitize_filename(upload.filename, filename)
     file_metadata = {
-        "fileName": upload.filename or filename,
+        "fileName": safe_file_name,
         "filePath": str(target_path),
-        "category": category,
+        "category": validated_category,
         "uploadedAt": uploaded_at,
     }
 
-    # Track in environment.metadata_.uploaded_files
-    environment = await get_environment(db, environment_id)
+    # Track in environment.metadata_.uploaded_files using fresh copies so
+    # SQLAlchemy JSONB change tracking always detects the update.
+    environment = await get_environment(db, validated_env_id)
     if environment:
-        metadata = environment.metadata_ or {}
-        uploaded_files = metadata.get("uploaded_files", [])
-
-        # Remove old file of same category if exists
-        uploaded_files = [f for f in uploaded_files if f.get("category") != category]
-
-        # Add new file
-        uploaded_files.append(file_metadata)
+        metadata: dict[str, object] = (
+            dict(environment.metadata_)
+            if isinstance(environment.metadata_, dict)
+            else {}
+        )
+        raw_uploaded = metadata.get("uploaded_files")
+        uploaded_files = (
+            [
+                dict(entry)
+                for entry in raw_uploaded
+                if isinstance(entry, dict)
+                and entry.get("category") != validated_category
+            ]
+            if isinstance(raw_uploaded, list)
+            else []
+        )
+        uploaded_files.append(dict(file_metadata))
         metadata["uploaded_files"] = uploaded_files
 
         await update_environment(db, environment, metadata=metadata)
