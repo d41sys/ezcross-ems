@@ -1,0 +1,86 @@
+{
+  "id": "01-valid-office-microgrid",
+  "description": "Valid commercial office microgrid inspired by Innova Office Den Haag (PV, BESS, EV chargers, grid, electricity demand).",
+  "site": {
+    "id": "innova-office",
+    "grid_export_limit_kw": 100.0,
+    "assets": [
+      {
+        "id": "grid-main",
+        "asset_type": "GRID",
+        "name": "Grid Connection",
+        "capacity_kw": 250.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "name": "Main Electrical Bus",
+        "carrier": "electricity"
+      },
+      {
+        "id": "pv-roof",
+        "asset_type": "SOLAR_PV",
+        "name": "Rooftop Solar PV",
+        "capacity_kw": 61.0,
+        "efficiency": 0.96,
+        "curtailment_allowed": true
+      },
+      {
+        "id": "bess-main",
+        "asset_type": "BATTERY",
+        "name": "Planned BESS",
+        "capacity_kw": 60.0,
+        "storage_kwh": 100.0,
+        "efficiency": 0.95,
+        "min_soc": 0.1,
+        "max_soc": 0.9,
+        "initial_soc": 0.5
+      },
+      {
+        "id": "ev-park",
+        "asset_type": "EV_CHARGER",
+        "name": "10x 22 kW EV Chargers",
+        "capacity_kw": 220.0,
+        "efficiency": 0.94
+      },
+      {
+        "id": "load-office",
+        "asset_type": "ELECTRICITY_DEMAND",
+        "name": "Office Base Electrical Load"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-main",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-pv-bus",
+        "source_id": "pv-roof",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bess-bus",
+        "source_id": "bess-main",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-ev",
+        "source_id": "bus-el",
+        "target_id": "ev-park",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-office",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": []
+}

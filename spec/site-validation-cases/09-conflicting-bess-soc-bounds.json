@@ -1,0 +1,84 @@
+{
+  "id": "09-conflicting-bess-soc-bounds",
+  "description": "Storage assets with inverted SoC bounds (min_soc > max_soc), initial_soc outside [min_soc, max_soc], or out-of-range SoC outside [0, 1].",
+  "site": {
+    "id": "soc-conflict-site",
+    "assets": [
+      {
+        "id": "grid-1",
+        "asset_type": "GRID",
+        "capacity_kw": 250.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "bess-inverted",
+        "asset_type": "BATTERY",
+        "capacity_kw": 50.0,
+        "storage_kwh": 100.0,
+        "efficiency": 0.95,
+        "min_soc": 0.85,
+        "max_soc": 0.2,
+        "initial_soc": 0.5
+      },
+      {
+        "id": "bess-initial-oob",
+        "asset_type": "BATTERY",
+        "capacity_kw": 50.0,
+        "storage_kwh": 100.0,
+        "efficiency": 0.95,
+        "min_soc": 0.1,
+        "max_soc": 0.9,
+        "initial_soc": 0.95
+      },
+      {
+        "id": "tes-range-oob",
+        "asset_type": "THERMAL_STORAGE",
+        "capacity_kw": 80.0,
+        "storage_kwh": 400.0,
+        "efficiency": 0.92,
+        "min_soc": -0.1,
+        "max_soc": 1.2,
+        "initial_soc": 0.5
+      },
+      {
+        "id": "load-el",
+        "asset_type": "ELECTRICITY_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-1",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-el",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "CONFLICTING_SOC_BOUNDS",
+      "severity": "error",
+      "target_id": "bess-initial-oob"
+    },
+    {
+      "code": "CONFLICTING_SOC_BOUNDS",
+      "severity": "error",
+      "target_id": "bess-inverted"
+    },
+    {
+      "code": "CONFLICTING_SOC_BOUNDS",
+      "severity": "error",
+      "target_id": "tes-range-oob"
+    }
+  ]
+}

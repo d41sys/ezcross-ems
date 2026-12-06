@@ -1,0 +1,48 @@
+{
+  "id": "08-heat-demand-without-heat-source",
+  "description": "Site with HEAT_DEMAND but zero heat supply assets (no HEAT_PUMP, BOILER, CHP, SOLAR_THERMAL, or THERMAL_STORAGE).",
+  "site": {
+    "id": "site-no-heat-supply",
+    "assets": [
+      {
+        "id": "grid-1",
+        "asset_type": "GRID",
+        "capacity_kw": 120.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "load-el",
+        "asset_type": "ELECTRICITY_DEMAND"
+      },
+      {
+        "id": "load-heat",
+        "asset_type": "HEAT_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-1",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-el",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "MISSING_HEAT_SUPPLY",
+      "severity": "error",
+      "target_id": "site-no-heat-supply"
+    }
+  ]
+}

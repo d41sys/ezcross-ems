@@ -1,0 +1,45 @@
+{
+  "id": "07-missing-grid-or-supply",
+  "description": "Site with electrical demand and EV charging loads but zero electrical supply assets (no GRID, SOLAR_PV, CHP, or BATTERY).",
+  "site": {
+    "id": "site-no-el-supply",
+    "assets": [
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "ev-1",
+        "asset_type": "EV_CHARGER",
+        "capacity_kw": 22.0,
+        "efficiency": 0.95
+      },
+      {
+        "id": "load-el",
+        "asset_type": "ELECTRICITY_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-bus-ev",
+        "source_id": "bus-el",
+        "target_id": "ev-1",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-el",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "MISSING_ELECTRIC_SUPPLY",
+      "severity": "error",
+      "target_id": "site-no-el-supply"
+    }
+  ]
+}

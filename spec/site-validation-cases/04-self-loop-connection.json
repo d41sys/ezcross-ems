@@ -1,0 +1,57 @@
+{
+  "id": "04-self-loop-connection",
+  "description": "Connection whose source_id equals target_id must be rejected as a self-loop.",
+  "site": {
+    "id": "self-loop-site",
+    "assets": [
+      {
+        "id": "grid-1",
+        "asset_type": "GRID",
+        "capacity_kw": 100.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "bess-1",
+        "asset_type": "BATTERY",
+        "capacity_kw": 50.0,
+        "storage_kwh": 100.0,
+        "efficiency": 0.95
+      },
+      {
+        "id": "load-1",
+        "asset_type": "ELECTRICITY_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-1",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-1",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bess-self",
+        "source_id": "bess-1",
+        "target_id": "bess-1",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "SELF_LOOP_CONNECTION",
+      "severity": "error",
+      "target_id": "conn-bess-self"
+    }
+  ]
+}

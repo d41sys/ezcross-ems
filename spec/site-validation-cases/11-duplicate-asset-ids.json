@@ -1,0 +1,60 @@
+{
+  "id": "11-duplicate-asset-ids",
+  "description": "Two assets sharing the same id must emit DUPLICATE_ASSET_ID.",
+  "site": {
+    "id": "duplicate-asset-site",
+    "assets": [
+      {
+        "id": "grid-1",
+        "asset_type": "GRID",
+        "capacity_kw": 200.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "pv-roof",
+        "asset_type": "SOLAR_PV",
+        "capacity_kw": 40.0
+      },
+      {
+        "id": "pv-roof",
+        "asset_type": "SOLAR_PV",
+        "capacity_kw": 35.0
+      },
+      {
+        "id": "load-el",
+        "asset_type": "ELECTRICITY_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-1",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-pv-bus",
+        "source_id": "pv-roof",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-el",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "DUPLICATE_ASSET_ID",
+      "severity": "error",
+      "target_id": "pv-roof"
+    }
+  ]
+}

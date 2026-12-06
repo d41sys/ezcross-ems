@@ -1,0 +1,61 @@
+{
+  "id": "06-dangling-connection-endpoint",
+  "description": "Connections referencing non-existent source_id or target_id assets must report DANGLING_CONNECTION.",
+  "site": {
+    "id": "dangling-site",
+    "assets": [
+      {
+        "id": "grid-1",
+        "asset_type": "GRID",
+        "capacity_kw": 100.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "load-el",
+        "asset_type": "ELECTRICITY_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-1",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-missing-target",
+        "source_id": "bus-el",
+        "target_id": "bess-ghost",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-missing-source",
+        "source_id": "pv-ghost",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "DANGLING_CONNECTION",
+      "severity": "error",
+      "target_id": "conn-missing-source"
+    },
+    {
+      "code": "DANGLING_CONNECTION",
+      "severity": "error",
+      "target_id": "conn-missing-target"
+    }
+  ]
+}

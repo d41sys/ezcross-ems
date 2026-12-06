@@ -1,0 +1,83 @@
+{
+  "id": "03-carrier-mismatch-pv-to-heat",
+  "description": "Connections with incompatible carriers: PV connected to heat demand, PV connected to heat-only bus, and unsupported carrier name.",
+  "site": {
+    "id": "carrier-mismatch-site",
+    "assets": [
+      {
+        "id": "grid-1",
+        "asset_type": "GRID",
+        "capacity_kw": 200.0
+      },
+      {
+        "id": "pv-1",
+        "asset_type": "SOLAR_PV",
+        "capacity_kw": 50.0
+      },
+      {
+        "id": "hp-1",
+        "asset_type": "HEAT_PUMP",
+        "capacity_kw": 40.0,
+        "cop": 3.5
+      },
+      {
+        "id": "bus-th",
+        "asset_type": "BUS",
+        "carrier": "heat"
+      },
+      {
+        "id": "heat-demand-1",
+        "asset_type": "HEAT_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-hp",
+        "source_id": "grid-1",
+        "target_id": "hp-1",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-hp-bus",
+        "source_id": "hp-1",
+        "target_id": "bus-th",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-pv-heat-demand",
+        "source_id": "pv-1",
+        "target_id": "heat-demand-1",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-pv-heat-bus",
+        "source_id": "pv-1",
+        "target_id": "bus-th",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-unknown-carrier",
+        "source_id": "grid-1",
+        "target_id": "pv-1",
+        "carrier": "hydrogen"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "CARRIER_MISMATCH",
+      "severity": "error",
+      "target_id": "conn-pv-heat-bus"
+    },
+    {
+      "code": "CARRIER_MISMATCH",
+      "severity": "error",
+      "target_id": "conn-pv-heat-demand"
+    },
+    {
+      "code": "CARRIER_MISMATCH",
+      "severity": "error",
+      "target_id": "conn-unknown-carrier"
+    }
+  ]
+}
