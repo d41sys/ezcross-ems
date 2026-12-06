@@ -134,11 +134,12 @@ function withSeries(theme: Omit<ChartTheme, 'series'>): ChartTheme {
   return { ...theme, series: SERIES_ORDER.map((key) => theme.status[key]) }
 }
 
-const FALLBACK: ChartTheme = withSeries({
+const FALLBACK: ChartTheme = Object.freeze({
   ...FALLBACK_BASE,
   isDark: false,
-  node: FALLBACK_NODE,
-  status: FALLBACK_STATUS,
+  node: Object.freeze({ ...FALLBACK_NODE }),
+  status: Object.freeze({ ...FALLBACK_STATUS }),
+  series: Object.freeze(SERIES_ORDER.map((key) => FALLBACK_STATUS[key])),
   monoFont: FALLBACK_MONO,
 })
 
@@ -167,18 +168,23 @@ function parseColor(input: string | undefined): Rgba | null {
   if (!fn) return null
   const [channelsPart, alphaPart] = fn[2].split('/')
   let parts = channelsPart.trim().split(/[\s,]+/).filter(Boolean)
+  const trimmedAlpha = alphaPart?.trim()
   if (fn[1] === 'color') {
     if (parts[0] !== 'srgb') return null
     parts = parts.slice(1)
     if (parts.length < 3) return null
-    const [r, g, b] = parts.map((p) => parseChannel(p, 1) * 255)
-    const a = alphaPart ? parseChannel(alphaPart.trim(), 1) : 1
-    return [r, g, b, a]
+    const [r, g, b] = parts.slice(0, 3).map((p) => parseChannel(p, 1) * 255)
+    const a = trimmedAlpha ? parseChannel(trimmedAlpha, 1) : 1
+    return [r, g, b, a].some((v) => !Number.isFinite(v)) ? null : [r, g, b, a]
   }
   if (parts.length < 3) return null
   const [r, g, b] = parts.slice(0, 3).map((p) => parseChannel(p, 255))
-  const a = alphaPart ? parseChannel(alphaPart.trim(), 1) : parts[3] ? parseChannel(parts[3], 1) : 1
-  return [r, g, b, a].some(Number.isNaN) ? null : [r, g, b, a]
+  const a = trimmedAlpha
+    ? parseChannel(trimmedAlpha, 1)
+    : parts[3] !== undefined
+      ? parseChannel(parts[3], 1)
+      : 1
+  return [r, g, b, a].some((v) => !Number.isFinite(v)) ? null : [r, g, b, a]
 }
 
 function formatColor([r, g, b, a]: Rgba): string {
@@ -189,6 +195,7 @@ function formatColor([r, g, b, a]: Rgba): string {
 
 /** `color` with its opacity multiplied by `alpha` (e.g. area fills, translucent bars). */
 export function withAlpha(color: string, alpha: number): string {
+  if (!Number.isFinite(alpha)) return color
   const rgba = parseColor(color)
   if (!rgba) return color
   return formatColor([rgba[0], rgba[1], rgba[2], rgba[3] * alpha])
@@ -196,17 +203,20 @@ export function withAlpha(color: string, alpha: number): string {
 
 /** Linear sRGB blend, equivalent to `color-mix(in srgb, a, b <amount>)`. */
 function mixColors(a: string, b: string, amount: number): string {
+  const safeAmount = Number.isFinite(amount) ? amount : 0.5
   const from = parseColor(a)
   const to = parseColor(b)
-  if (!from || !to) return amount < 0.5 ? a : b
-  const t = clamp(amount, 0, 1)
+  if (!from || !to) return safeAmount < 0.5 ? a : b
+  const t = clamp(safeAmount, 0, 1)
   return formatColor(from.map((v, i) => v + (to[i] - v) * t) as Rgba)
 }
 
 /** `steps` evenly spaced colours from `from` to `to` (inclusive). */
 export function colorRamp(from: string, to: string, steps: number): string[] {
-  if (steps <= 1) return [to]
-  return Array.from({ length: steps }, (_, i) => mixColors(from, to, i / (steps - 1)))
+  if (!Number.isFinite(steps)) return [to]
+  const count = Math.floor(steps)
+  if (count <= 1) return [to]
+  return Array.from({ length: count }, (_, i) => mixColors(from, to, i / (count - 1)))
 }
 
 /** Low → high ramp for sequential heatmaps: `--surface-subtle` (composited on the surface) to `--interactive-primary-bg`. */
@@ -220,38 +230,118 @@ export function sequentialRamp(theme: ChartTheme, steps = 5): string[] {
 
 /* ── Token resolution ─────────────────────────────────────────────────────── */
 
+const BASE_KEYS = Object.keys(BASE_TOKENS) as BaseKey[]
+const NODE_KEYS = Object.keys(NODE_TOKENS) as ChartNodeKey[]
+const STATUS_KEYS = Object.keys(STATUS_TOKENS) as ChartStatusKey[]
+
+function areChartThemesEqual(a: ChartTheme, b: ChartTheme): boolean {
+  if (a === b) return true
+  if (a.isDark !== b.isDark || a.monoFont !== b.monoFont) return false
+  if (a.series.length !== b.series.length) return false
+  for (let i = 0; i < a.series.length; i += 1) {
+    if (a.series[i] !== b.series[i]) return false
+  }
+  for (const key of BASE_KEYS) {
+    if (a[key] !== b[key]) return false
+  }
+  for (const key of NODE_KEYS) {
+    if (a.node[key] !== b.node[key]) return false
+  }
+  for (const key of STATUS_KEYS) {
+    if (a.status[key] !== b.status[key]) return false
+  }
+  return true
+}
+
+function getStyleResolver(): ((elt: Element) => CSSStyleDeclaration) | null {
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    return window.getComputedStyle.bind(window)
+  }
+  if (typeof globalThis.getComputedStyle === 'function') {
+    return globalThis.getComputedStyle.bind(globalThis)
+  }
+  return null
+}
+
 /** Resolve DS tokens (including `var()`/`color-mix()` chains) to canvas-safe colours. */
 export function resolveChartTheme(): ChartTheme {
-  if (typeof document === 'undefined') return FALLBACK
+  if (typeof document === 'undefined' || !document.documentElement) return FALLBACK
+
+  const computeStyle = getStyleResolver()
+  if (!computeStyle) return FALLBACK
+
   const root = document.documentElement
-  const isDark = root.classList.contains('dark')
-  const rootStyle = getComputedStyle(root)
-  const probe = document.createElement('span')
-  probe.style.display = 'none'
-  root.appendChild(probe)
+  const isDark = Boolean(root.classList?.contains?.('dark'))
 
-  const resolve = (token: string, fallback: string): string => {
-    probe.style.color = ''
-    probe.style.color = `var(${token})`
-    const computed = parseColor(getComputedStyle(probe).color)
-    if (computed) return formatColor(computed)
-    // Engines that cannot compute the probe still expose the raw declared value.
-    const raw = parseColor(rootStyle.getPropertyValue(token))
-    return raw ? formatColor(raw) : fallback
+  let rootStyle: CSSStyleDeclaration | null = null
+  try {
+    rootStyle = computeStyle(root)
+  } catch {
+    return FALLBACK
   }
-  const resolveAll = <K extends string>(tokens: Record<K, string>, fallback: Record<K, string>) =>
-    Object.fromEntries(
-      (Object.keys(tokens) as K[]).map((key) => [key, resolve(tokens[key], fallback[key])]),
-    ) as Record<K, string>
+  if (!rootStyle || typeof rootStyle.getPropertyValue !== 'function') return FALLBACK
 
-  const base = resolveAll(BASE_TOKENS, FALLBACK_BASE)
-  const node = resolveAll(NODE_TOKENS, FALLBACK_NODE)
-  const status = resolveAll(STATUS_TOKENS, FALLBACK_STATUS)
-  probe.remove()
+  let probe: HTMLSpanElement | null = null
+  try {
+    if (typeof document.createElement === 'function' && typeof root.appendChild === 'function') {
+      try {
+        const el = document.createElement('span')
+        el.style.display = 'none'
+        root.appendChild(el)
+        probe = el
+      } catch {
+        probe = null
+      }
+    }
 
-  const monoFont =
-    rootStyle.getPropertyValue('--font-figures').trim() || rootStyle.getPropertyValue('--font-mono').trim() || FALLBACK_MONO
-  return withSeries({ ...base, isDark, node, status, monoFont })
+    const resolve = (token: string, fallback: string): string => {
+      const declared = (rootStyle.getPropertyValue(token) ?? '').trim()
+      if (!declared) return fallback
+
+      const direct = parseColor(declared)
+      if (direct) return formatColor(direct)
+
+      if (
+        !declared.includes('var(') &&
+        typeof CSS !== 'undefined' &&
+        typeof CSS.supports === 'function' &&
+        !CSS.supports('color', declared)
+      ) {
+        return fallback
+      }
+
+      if (probe) {
+        try {
+          probe.style.color = ''
+          probe.style.color = `var(${token})`
+          const computed = parseColor(computeStyle(probe)?.color)
+          if (computed) return formatColor(computed)
+        } catch {
+          // Fall back cleanly if the engine cannot compute the probe style.
+        }
+      }
+
+      return fallback
+    }
+
+    const resolveAll = <K extends string>(tokens: Record<K, string>, fallback: Record<K, string>) =>
+      Object.fromEntries(
+        (Object.keys(tokens) as K[]).map((key) => [key, resolve(tokens[key], fallback[key])]),
+      ) as Record<K, string>
+
+    const base = resolveAll(BASE_TOKENS, FALLBACK_BASE)
+    const node = resolveAll(NODE_TOKENS, FALLBACK_NODE)
+    const status = resolveAll(STATUS_TOKENS, FALLBACK_STATUS)
+
+    const monoFont =
+      (rootStyle.getPropertyValue('--font-figures') ?? '').trim() ||
+      (rootStyle.getPropertyValue('--font-mono') ?? '').trim() ||
+      FALLBACK_MONO
+
+    return withSeries({ ...base, isDark, node, status, monoFont })
+  } finally {
+    probe?.remove?.()
+  }
 }
 
 /**
@@ -262,18 +352,53 @@ export function useChartTheme(): ChartTheme {
   const [theme, setTheme] = useState<ChartTheme>(() => resolveChartTheme())
 
   useEffect(() => {
+    if (typeof document === 'undefined' || !document.documentElement) return
+
+    let active = true
     const refresh = () => {
+      if (!active) return
       const next = resolveChartTheme()
-      setTheme((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next))
+      setTheme((prev) => (areChartThemesEqual(prev, next) ? prev : next))
     }
     refresh()
-    // next-themes and Storybook toggle the class on <html>; follow it.
-    const observer = new MutationObserver(refresh)
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'data-surface-style'],
-    })
-    return () => observer.disconnect()
+
+    let observer: MutationObserver | null = null
+    if (typeof MutationObserver !== 'undefined') {
+      // next-themes and Storybook toggle the class on <html>; follow it.
+      observer = new MutationObserver(refresh)
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'data-surface-style'],
+      })
+    }
+
+    let mediaQuery: MediaQueryList | null = null
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
+        if (mediaQuery) {
+          if (typeof mediaQuery.addEventListener === 'function') {
+            mediaQuery.addEventListener('change', refresh)
+          } else if (typeof mediaQuery.addListener === 'function') {
+            mediaQuery.addListener(refresh)
+          }
+        }
+      } catch {
+        mediaQuery = null
+      }
+    }
+
+    return () => {
+      active = false
+      observer?.disconnect()
+      if (mediaQuery) {
+        if (typeof mediaQuery.removeEventListener === 'function') {
+          mediaQuery.removeEventListener('change', refresh)
+        } else if (typeof mediaQuery.removeListener === 'function') {
+          mediaQuery.removeListener(refresh)
+        }
+      }
+    }
   }, [])
 
   return theme
