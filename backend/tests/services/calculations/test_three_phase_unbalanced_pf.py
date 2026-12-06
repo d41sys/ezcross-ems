@@ -51,9 +51,9 @@ def _make_lv_feeder_5bus(
                                                 \\--[L1-4: 110m]--> 4
     """
     loads = bus_loads or {}
-    buses = []
+    buses: list[dict[str, Any]] = []
     for bid in range(5):
-        b = {"bus_id": bid}
+        b: dict[str, Any] = {"bus_id": bid}
         b.update(loads.get(bid, {}))
         buses.append(b)
 
@@ -426,7 +426,7 @@ def test_single_bus_trivial_network() -> None:
 
 def test_multibus_branching_feeder_zip_shunt_and_reversed_branch_orientation() -> None:
     """Verify branching radial tree with reversed branch direction, ZIP loads, shunts, and slack load."""
-    net = {
+    net: dict[str, Any] = {
         "base_kv_ll": 0.4,
         "slack_bus_id": 0,
         "default_phase_ampacity_a": 120.0,
@@ -1318,9 +1318,9 @@ def test_exhaustive_edge_validation_and_error_paths() -> None:
     with pytest.raises(ValueError, match="finite"):
         compute_symmetrical_components(complex(math.nan, 0.0), 0.0, 0.0)
     with pytest.raises(ValueError, match="keys"):
-        compute_symmetrical_components({"foo": 1.0}, 0.0, 0.0)  # type: ignore[arg-type]
+        compute_symmetrical_components({"foo": 1.0}, 0.0, 0.0)
     with pytest.raises(ValueError, match="length 2"):
-        compute_symmetrical_components([1.0, 2.0, 3.0], 0.0, 0.0)  # type: ignore[arg-type]
+        compute_symmetrical_components([1.0, 2.0, 3.0], 0.0, 0.0)
     with pytest.raises(ValueError, match="valid complex"):
         compute_symmetrical_components(object(), 0.0, 0.0)  # type: ignore[arg-type]
 
@@ -1329,7 +1329,7 @@ def test_exhaustive_edge_validation_and_error_paths() -> None:
         kron_reduce_4x4([[0.1] * 4] * 3)
     with pytest.raises(ValueError, match="4 columns"):
         kron_reduce_4x4([[0.1] * 3] * 4)
-    with pytest.raises(ValueError, match="Kron-reduced diagonal"):
+    with pytest.raises(ValueError, match="not positive semidefinite"):
         kron_reduce_4x4(
             [
                 [-1.0, 0.0, 0.0, 0.0],
@@ -1668,3 +1668,122 @@ def test_timeseries_non_convergence_and_violation_counters() -> None:
     )
     assert opt_fail["baseline"]["converged"] is False
     assert opt_fail["comparison"]["en_50160_compliance_rescued"] is False
+
+
+def test_indefinite_impedance_matrices_rejected() -> None:
+    """Reject non-PSD explicit 3x3 z_abc_ohm, 4x4 z_4x4_ohm, and negative z_nn.real."""
+    # Indefinite 3x3 (positive diagonals, negative 2x2 principal minor -> negative line losses)
+    indef_2x2 = [
+        [0.1 + 0.1j, 0.5, 0.5],
+        [0.5, 0.1 + 0.1j, 0.5],
+        [0.5, 0.5, 0.1 + 0.1j],
+    ]
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        build_phase_impedance_matrix({"z_abc_ohm": indef_2x2})
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        solve_three_phase_power_flow(
+            {
+                "buses": [{"bus_id": 0}, {"bus_id": 1, "p_a_kw": 10.0}],
+                "branches": [{"from_bus": 0, "to_bus": 1, "z_abc_ohm": indef_2x2}],
+            }
+        )
+
+    # Indefinite 3x3 with positive 1x1 & 2x2 minors but negative 3x3 determinant
+    indef_3x3 = [
+        [1.0 + 0.1j, 0.8, 0.8],
+        [0.8, 1.0 + 0.1j, -0.8],
+        [0.8, -0.8, 1.0 + 0.1j],
+    ]
+    with pytest.raises(ValueError, match="3x3 principal minor"):
+        build_phase_impedance_matrix({"z_abc_ohm": indef_3x3})
+
+    # Indefinite 4x4 matrix (negative 2x2 minor)
+    indef_4x4 = [
+        [0.1 + 0.1j, 0.5, 0.5, 0.0],
+        [0.5, 0.1 + 0.1j, 0.5, 0.0],
+        [0.5, 0.5, 0.1 + 0.1j, 0.0],
+        [0.0, 0.0, 0.0, 0.5 + 0.2j],
+    ]
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        kron_reduce_4x4(indef_4x4)
+
+    # Indefinite 4x4 with ALL 1x1, 2x2, 3x3 principal minors > 0 but 4x4 det < 0:
+    # H = I - 0.4*(J - I): 2x2 = 0.84 > 0, 3x3 = 0.392 > 0, 4x4 = -0.5488 < 0
+    indef_4x4_det = [
+        [1.0 + 0.1j, -0.4, -0.4, -0.4],
+        [-0.4, 1.0 + 0.1j, -0.4, -0.4],
+        [-0.4, -0.4, 1.0 + 0.1j, -0.4],
+        [-0.4, -0.4, -0.4, 1.0 + 0.2j],
+    ]
+    with pytest.raises(ValueError, match="4x4 determinant"):
+        kron_reduce_4x4(indef_4x4_det)
+
+    # Negative neutral self-resistance z_nn.real < 0 (even when |z_nn| > 0)
+    neg_znn = [
+        [0.4 + 0.2j, 0.05 + 0.1j, 0.05 + 0.1j, 0.05 + 0.1j],
+        [0.05 + 0.1j, 0.4 + 0.2j, 0.05 + 0.1j, 0.05 + 0.1j],
+        [0.05 + 0.1j, 0.05 + 0.1j, 0.4 + 0.2j, 0.05 + 0.1j],
+        [0.05 + 0.1j, 0.05 + 0.1j, 0.05 + 0.1j, -0.2 + 0.3j],
+    ]
+    with pytest.raises(ValueError, match="neutral self-resistance"):
+        kron_reduce_4x4(neg_znn)
+
+
+def test_bess_per_inverter_dt_hours_mismatch_respects_soc_bounds() -> None:
+    """When per-inverter dt_hours differs from options.dt_hours, SoC clamping must use inv.dt_hours."""
+    net = _make_lv_feeder_5bus(
+        bus_loads={3: {"p_a_kw": 15.0, "p_b_kw": 3.0, "p_c_kw": 3.0}}
+    )
+    # Discharge case: options.dt_hours=1.0, inv.dt_hours=4.0
+    # Available discharge energy = (15 - 10) * 0.95 = 4.75 kWh -> max power over 4h = 1.1875 kW
+    out_dis = optimize_phase_balancing_dispatch(
+        net,
+        inverters=[
+            {
+                "inverter_id": "BESS-DIS",
+                "bus_id": 3,
+                "mode": "bess",
+                "s_max_phase_kva": 15.0,
+                "p_net_target_kw": 10.0,
+                "energy_capacity_kwh": 50.0,
+                "soc_init_kwh": 15.0,
+                "soc_min_kwh": 10.0,
+                "soc_max_kwh": 45.0,
+                "eta_charge": 0.95,
+                "eta_discharge": 0.95,
+                "dt_hours": 4.0,
+            }
+        ],
+        options={"dt_hours": 1.0},
+    )
+    d_dis = out_dis["dispatches"][0]
+    assert d_dis["p_net_kw"] == pytest.approx(5.0 * 0.95 / 4.0, rel=1e-10)
+    assert d_dis["soc_after_kwh"] >= 10.0 - 1e-12
+    assert d_dis["soc_after_kwh"] == pytest.approx(10.0, abs=1e-10)
+
+    # Charge case: options.dt_hours=1.0, inv.dt_hours=4.0
+    # Available headroom = (45 - 40) / 0.95 = 5.263157... kWh -> max charge power over 4h = 1.315789... kW
+    out_chg = optimize_phase_balancing_dispatch(
+        net,
+        inverters=[
+            {
+                "inverter_id": "BESS-CHG",
+                "bus_id": 3,
+                "mode": "bess",
+                "s_max_phase_kva": 15.0,
+                "p_net_target_kw": -10.0,
+                "energy_capacity_kwh": 50.0,
+                "soc_init_kwh": 40.0,
+                "soc_min_kwh": 10.0,
+                "soc_max_kwh": 45.0,
+                "eta_charge": 0.95,
+                "eta_discharge": 0.95,
+                "dt_hours": 4.0,
+            }
+        ],
+        options={"dt_hours": 1.0},
+    )
+    d_chg = out_chg["dispatches"][0]
+    assert d_chg["p_net_kw"] == pytest.approx(-(5.0 / (0.95 * 4.0)), rel=1e-10)
+    assert d_chg["soc_after_kwh"] <= 45.0 + 1e-12
+    assert d_chg["soc_after_kwh"] == pytest.approx(45.0, abs=1e-10)

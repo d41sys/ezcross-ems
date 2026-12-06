@@ -49,6 +49,7 @@ _ALPHA: complex = complex(-0.5, _SQRT3 / 2.0)  # exp(j * 120 deg)
 _ALPHA2: complex = complex(-0.5, -_SQRT3 / 2.0)  # exp(-j * 120 deg)
 _PHASES: tuple[str, str, str] = ("a", "b", "c")
 
+ComplexLike = complex | float | int | Mapping[str, Any] | Sequence[float | int]
 Complex3 = tuple[complex, complex, complex]
 Complex3x3 = tuple[Complex3, Complex3, Complex3]
 
@@ -177,9 +178,9 @@ def _balanced_slack_phasors(v_ln_mag: float) -> Complex3:
 # Fortescue Symmetrical Components & Impedance Matrix Builders
 # ---------------------------------------------------------------------------
 def compute_symmetrical_components(
-    v_a: complex | float | int,
-    v_b: complex | float | int,
-    v_c: complex | float | int,
+    v_a: ComplexLike,
+    v_b: ComplexLike,
+    v_c: ComplexLike,
     *,
     vuf_limit_pct: float = _DEFAULT_VUF_LIMIT_PCT,
 ) -> dict[str, Any]:
@@ -316,6 +317,90 @@ def sequence_to_phase_impedance(
     return (rows[0], rows[1], rows[2])
 
 
+def _det3_complex(
+    m: Sequence[Sequence[complex]],
+) -> complex:
+    """Exact 3x3 complex determinant using math.fsum."""
+    t0 = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+    t1 = -m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+    t2 = m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    return _csum((t0, t1, t2))
+
+
+def _validate_hermitian_active_loss_psd(
+    z_mat: Sequence[Sequence[complex]], name: str
+) -> None:
+    """Validate that Hermitian active-loss matrix H = 0.5 * (Z + Z^H) is PSD.
+
+    Checks all principal minors (1x1, 2x2, 3x3, and 4x4 when n == 4) so that
+    ``Re(I^H Z I) = I^H H I >= 0`` for all complex current vectors ``I``.
+    """
+    n = len(z_mat)
+    h: list[list[complex]] = [
+        [0.5 * (z_mat[i][j] + z_mat[j][i].conjugate()) for j in range(n)]
+        for i in range(n)
+    ]
+    scale = 1.0
+    for i in range(n):
+        for j in range(n):
+            mag = abs(h[i][j])
+            if mag > scale:
+                scale = mag
+
+    tol1 = 1e-12 * scale
+    for i in range(n):
+        if h[i][i].real < -tol1:
+            raise ValueError(
+                f"{name} active-loss matrix is not positive semidefinite: "
+                f"diagonal Re(Z[{i}][{i}]) = {h[i][i].real} < 0"
+            )
+
+    tol2 = 1e-12 * (scale**2)
+    for i in range(n):
+        for j in range(i + 1, n):
+            hij = h[i][j]
+            minor2 = math.fsum(
+                (
+                    h[i][i].real * h[j][j].real,
+                    -(hij.real * hij.real + hij.imag * hij.imag),
+                )
+            )
+            if minor2 < -tol2:
+                raise ValueError(
+                    f"{name} active-loss matrix is not positive semidefinite: "
+                    f"2x2 principal minor ({i}, {j}) = {minor2} < 0"
+                )
+
+    tol3 = 1e-12 * (scale**3)
+    for i in range(n):
+        for j in range(i + 1, n):
+            for k in range(j + 1, n):
+                idx = (i, j, k)
+                sub3 = [[h[r][c] for c in idx] for r in idx]
+                minor3 = _det3_complex(sub3).real
+                if minor3 < -tol3:
+                    raise ValueError(
+                        f"{name} active-loss matrix is not positive semidefinite: "
+                        f"3x3 principal minor {idx} = {minor3} < 0"
+                    )
+
+    if n == 4:
+        tol4 = 1e-12 * (scale**4)
+        terms4: list[float] = []
+        for col in range(4):
+            cols_rem = [c for c in range(4) if c != col]
+            sub3 = [[h[r][c] for c in cols_rem] for r in (1, 2, 3)]
+            cof = _det3_complex(sub3)
+            sign = 1.0 if col % 2 == 0 else -1.0
+            terms4.append((sign * h[0][col] * cof).real)
+        det4 = math.fsum(terms4)
+        if det4 < -tol4:
+            raise ValueError(
+                f"{name} active-loss matrix is not positive semidefinite: "
+                f"4x4 determinant = {det4} < 0"
+            )
+
+
 def kron_reduce_4x4(z_4x4: Sequence[Sequence[Any]]) -> Complex3x3:
     """Kron-reduce a 4x4 primitive phase+neutral impedance matrix (a, b, c, n) to 3x3 Z_abc.
 
@@ -344,6 +429,11 @@ def kron_reduce_4x4(z_4x4: Sequence[Sequence[Any]]) -> Complex3x3:
         raise ValueError(
             "z_4x4[3][3] (neutral self-impedance) must be non-zero for Kron reduction"
         )
+    if z_nn.real < 0.0:
+        raise ValueError(
+            f"z_4x4[3][3].real (neutral self-resistance) must be >= 0, got {z_nn.real}"
+        )
+    _validate_hermitian_active_loss_psd(mat, "z_4x4")
 
     reduced: list[Complex3] = []
     for i in range(3):
@@ -351,13 +441,10 @@ def kron_reduce_4x4(z_4x4: Sequence[Sequence[Any]]) -> Complex3x3:
         for j in range(3):
             entry = mat[i][j] - (mat[i][3] * mat[3][j]) / z_nn
             row_vals.append(entry)
-        if row_vals[i].real < -1e-12:
-            raise ValueError(
-                f"Kron-reduced diagonal resistance Z_abc[{i}][{i}].real must be >= 0, "
-                f"got {row_vals[i].real}"
-            )
         reduced.append((row_vals[0], row_vals[1], row_vals[2]))
-    return (reduced[0], reduced[1], reduced[2])
+    result: Complex3x3 = (reduced[0], reduced[1], reduced[2])
+    _validate_hermitian_active_loss_psd(result, "kron_reduced_z_abc")
+    return result
 
 
 def _parse_3x3_matrix(raw: Any, name: str, scale: float = 1.0) -> Complex3x3:
@@ -378,7 +465,9 @@ def _parse_3x3_matrix(raw: Any, name: str, scale: float = 1.0) -> Complex3x3:
                 f"{name}[{i}][{i}] diagonal resistance must be >= 0, got {parsed[i].real}"
             )
         rows.append((parsed[0], parsed[1], parsed[2]))
-    return (rows[0], rows[1], rows[2])
+    result: Complex3x3 = (rows[0], rows[1], rows[2])
+    _validate_hermitian_active_loss_psd(result, name)
+    return result
 
 
 def build_phase_impedance_matrix(branch: Mapping[str, Any]) -> Complex3x3:
@@ -1840,7 +1929,7 @@ def _optimize_dispatch_core(
     inverters: Sequence[_InverterSpec],
     soc_current: Sequence[float | None],
     p_net_targets: Sequence[float],
-    dt_hours: float,
+    dt_hours_per_inv: Sequence[float],
     baseline_res: _BFSResult,
     max_opt_iterations: int = _DEFAULT_OPT_MAX_ITERATIONS,
     opt_tolerance_kva: float = _DEFAULT_OPT_TOLERANCE_KVA,
@@ -1864,7 +1953,9 @@ def _optimize_dispatch_core(
         )
 
     p_net_clamped = [
-        _clamp_bess_net_power(inverters[m], p_net_targets[m], soc_current[m], dt_hours)
+        _clamp_bess_net_power(
+            inverters[m], p_net_targets[m], soc_current[m], dt_hours_per_inv[m]
+        )
         for m in range(n_inv)
     ]
 
@@ -2141,6 +2232,7 @@ def optimize_phase_balancing_dispatch(
 
     soc_before = [inv.soc_init_kwh for inv in inv_specs]
     p_net_targets = [inv.p_net_target_kw for inv in inv_specs]
+    inv_dt_hours = [inv.dt_hours for inv in inv_specs]
 
     balanced_bfs, disp_p, disp_q, p_net_used, opt_iters = _optimize_dispatch_core(
         compiled,
@@ -2149,7 +2241,7 @@ def optimize_phase_balancing_dispatch(
         inv_specs,
         soc_before,
         p_net_targets,
-        dt_hours,
+        inv_dt_hours,
         baseline_bfs,
         max_opt_iterations=max_opt_iters,
         opt_tolerance_kva=opt_tol,
@@ -2540,6 +2632,7 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
         if has_inverters:
             p_targets_t = [inv_p_net_profiles[m][t] for m in range(len(inv_specs))]
             soc_before_t = list(soc_cur)
+            step_dt_per_inv = [dt_hours] * len(inv_specs)
             bal_res, disp_p, disp_q, p_net_used, _ = _optimize_dispatch_core(
                 compiled,
                 step_p,
@@ -2547,7 +2640,7 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
                 inv_specs,
                 soc_before_t,
                 p_targets_t,
-                dt_hours,
+                step_dt_per_inv,
                 base_res,
                 max_opt_iterations=max_opt_iters,
                 opt_tolerance_kva=opt_tol,
