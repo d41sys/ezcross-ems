@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 import pytest
 from numpy.typing import NDArray
-from scipy.integrate import solve_ivp  # type: ignore[import-untyped]
+from scipy.integrate import quad, solve_ivp  # type: ignore[import-untyped]
 from scipy.optimize import linprog  # type: ignore[import-untyped]
 
 from app.services.calculations import substation_upgrade_deferral as mod
@@ -366,6 +366,262 @@ def test_iec_intra_step_hot_spot_overshoot_detected() -> None:
     )
     assert peak_cont > peak_end + 1.0
     assert abs(peak_cont - ref_peak) < 1e-3
+
+
+def _exact_quad_aging_and_odaf_peak(
+    load_factors: Sequence[float],
+    ambient_temps: Sequence[float],
+    dt_hours: float,
+    cooling_mode: CoolingMode,
+    insulation_type: InsulationType,
+    *,
+    tau_w_min_override: float | None = None,
+) -> tuple[float, list[float]]:
+    """Independent exact scipy.integrate.quad aging oracle + exact 2-exp ODAF step peaks."""
+    preset = IEC_COOLING_PRESETS[cooling_mode]
+    tau_w = preset.tau_w_min if tau_w_min_override is None else tau_w_min_override
+    tau_o_eff = preset.k11 * preset.tau_o_min
+    tau_1 = preset.k22 * tau_w
+    tau_2 = preset.tau_o_min / preset.k22
+    dt_min = dt_hours * 60.0
+    is_tu = insulation_type == "thermally_upgraded"
+
+    def ss(k_pu: float, theta_a: float) -> tuple[float, float, float]:
+        oil_ss = (
+            theta_a
+            + (
+                (
+                    (1.0 + k_pu * k_pu * preset.loss_ratio_r)
+                    / (1.0 + preset.loss_ratio_r)
+                )
+                ** preset.x
+            )
+            * preset.delta_theta_or_k
+        )
+        k_y = (k_pu**preset.y) if k_pu > 0.0 else 0.0
+        return (
+            oil_ss,
+            preset.k21 * k_y * preset.delta_theta_hr_k,
+            (preset.k21 - 1.0) * k_y * preset.delta_theta_hr_k,
+        )
+
+    th_o, h1, h2 = ss(load_factors[0], ambient_temps[0])
+    total_lol_terms: list[float] = []
+    step_peaks: list[float] = []
+
+    for k_pu, theta_a in zip(load_factors, ambient_temps, strict=True):
+        oil_u, h1_u, h2_u = ss(k_pu, theta_a)
+        d_o = th_o - oil_u
+        d_1 = h1 - h1_u
+        d_2 = h2 - h2_u
+        const_u = oil_u + h1_u - h2_u
+
+        def hs_at(
+            s: float,
+            _const_u: float = const_u,
+            _d_o: float = d_o,
+            _d_1: float = d_1,
+            _d_2: float = d_2,
+        ) -> float:
+            return (
+                _const_u
+                + _d_o * math.exp(-s / tau_o_eff)
+                + _d_1 * math.exp(-s / tau_1)
+                - _d_2 * math.exp(-s / tau_2)
+            )
+
+        def aging_integrand(s: float) -> float:
+            th_h = hs_at(s)
+            if is_tu:
+                return math.exp((15000.0 / 383.0) - (15000.0 / (th_h + 273.0))) / 60.0
+            return math.pow(2.0, (th_h - 98.0) / 6.0) / 60.0
+
+        val, _err = quad(
+            aging_integrand, 0.0, dt_min, epsabs=1e-14, epsrel=1e-13, limit=200
+        )
+        total_lol_terms.append(float(val))
+
+        hs_start = hs_at(0.0)
+        hs_end = hs_at(dt_min)
+        step_peak = max(hs_start, hs_end)
+        if d_2 == 0.0:
+            c_o = -d_o / tau_o_eff
+            c_1 = -d_1 / tau_1
+            if c_o * c_1 < 0.0 and tau_o_eff != tau_1:
+                t_star = math.log(-c_1 / c_o) / ((1.0 / tau_1) - (1.0 / tau_o_eff))
+                if 0.0 < t_star < dt_min:
+                    step_peak = max(step_peak, hs_at(t_star))
+        step_peaks.append(step_peak)
+
+        th_o = oil_u + d_o * math.exp(-dt_min / tau_o_eff)
+        h1 = h1_u + d_1 * math.exp(-dt_min / tau_1)
+        h2 = h2_u + d_2 * math.exp(-dt_min / tau_2)
+
+    return math.fsum(total_lol_terms), step_peaks
+
+
+@pytest.mark.parametrize("cooling_mode", ["ONAN", "ONAF", "OFAF", "ODAF"])
+@pytest.mark.parametrize(
+    "insulation_type", ["thermally_upgraded", "non_thermally_upgraded"]
+)
+def test_defect1_fast_winding_step_load_lol_matches_quad_to_1e_10(
+    cooling_mode: CoolingMode,
+    insulation_type: InsulationType,
+) -> None:
+    """Regression for Defect 1: K: 0.4 -> 1.8 step load must hit rel_lol_err < 1e-10 vs quad."""
+    load_factors = [0.4, 1.8, 1.8, 0.4]
+    ambient_temps = [25.0] * len(load_factors)
+    ref_lol, _ = _exact_quad_aging_and_odaf_peak(
+        load_factors=load_factors,
+        ambient_temps=ambient_temps,
+        dt_hours=1.0,
+        cooling_mode=cooling_mode,
+        insulation_type=insulation_type,
+    )
+    out = simulate_iec_60076_7_thermal(
+        {
+            "load_factor": load_factors,
+            "ambient_temp_c": ambient_temps,
+            "dt_hours": 1.0,
+            "cooling_mode": cooling_mode,
+            "insulation_type": insulation_type,
+            "steady_state_init": True,
+        }
+    )
+    calc_lol = float(out["summary"]["loss_of_life_hours"])
+    rel_err = abs(calc_lol - ref_lol) / max(1e-12, abs(ref_lol))
+    assert rel_err < 1e-10
+
+
+@pytest.mark.parametrize("cooling_mode", ["OFAF", "ODAF"])
+@pytest.mark.parametrize(
+    "insulation_type", ["thermally_upgraded", "non_thermally_upgraded"]
+)
+def test_defect1_cyclic_iec_table4_and_custom_tau_w_matches_quad_and_dop853(
+    cooling_mode: CoolingMode,
+    insulation_type: InsulationType,
+) -> None:
+    """Regression for Defect 1: cyclic Table 4 profile & fast custom tau_w_min=2.0 (< 1e-10)."""
+    cyclic_k = [0.5, 0.6, 1.5, 1.6, 0.4, 1.8, 0.3, 1.2] * 3
+    ambient = [25.0] * len(cyclic_k)
+    ref_lol_quad, _ = _exact_quad_aging_and_odaf_peak(
+        load_factors=cyclic_k,
+        ambient_temps=ambient,
+        dt_hours=1.0,
+        cooling_mode=cooling_mode,
+        insulation_type=insulation_type,
+    )
+    out_cyclic = simulate_iec_60076_7_thermal(
+        {
+            "load_factor": cyclic_k,
+            "ambient_temp_c": ambient,
+            "dt_hours": 1.0,
+            "cooling_mode": cooling_mode,
+            "insulation_type": insulation_type,
+            "steady_state_init": True,
+        }
+    )
+    rel_err_cyclic = abs(
+        float(out_cyclic["summary"]["loss_of_life_hours"]) - ref_lol_quad
+    ) / max(1e-12, abs(ref_lol_quad))
+    assert rel_err_cyclic < 1e-10
+
+    # Also verify against DOP853 on the same cyclic profile
+    init_st = out_cyclic["initial_state"]
+    _, _, _, _, ref_lol_dop, _ = _solve_iec_ode_dop853(
+        load_factors=cyclic_k,
+        ambient_temps=ambient,
+        dt_hours=1.0,
+        cooling_mode=cooling_mode,
+        insulation_type=insulation_type,
+        init_top_oil_c=float(init_st["top_oil_c"]),
+        init_delta_h1_k=float(init_st["delta_h1_k"]),
+        init_delta_h2_k=float(init_st["delta_h2_k"]),
+    )
+    rel_err_dop = abs(
+        float(out_cyclic["summary"]["loss_of_life_hours"]) - ref_lol_dop
+    ) / max(1e-12, abs(ref_lol_dop))
+    assert rel_err_dop < 1e-9
+
+    # Custom fast winding time constant tau_w_min = 2.0 min (and 0.5 min)
+    for custom_tau_w in (2.0, 0.5):
+        step_k = [0.4, 1.8, 0.4]
+        step_amb = [25.0, 25.0, 25.0]
+        ref_fast, _ = _exact_quad_aging_and_odaf_peak(
+            load_factors=step_k,
+            ambient_temps=step_amb,
+            dt_hours=1.0,
+            cooling_mode=cooling_mode,
+            insulation_type=insulation_type,
+            tau_w_min_override=custom_tau_w,
+        )
+        out_fast = simulate_iec_60076_7_thermal(
+            {
+                "load_factor": step_k,
+                "ambient_temp_c": step_amb,
+                "dt_hours": 1.0,
+                "cooling_mode": cooling_mode,
+                "insulation_type": insulation_type,
+                "tau_w_min": custom_tau_w,
+                "steady_state_init": True,
+            }
+        )
+        rel_fast = abs(
+            float(out_fast["summary"]["loss_of_life_hours"]) - ref_fast
+        ) / max(1e-12, abs(ref_fast))
+        assert rel_fast < 1e-10
+
+
+@pytest.mark.parametrize(
+    ("load_factors", "ambient_temps", "dt_hours", "tau_w_override"),
+    [
+        ([1.8, 0.2, 1.3], [20.0, 20.0, 20.0], 0.5, None),
+        ([1.9, 0.2, 1.1], [35.0, 20.0, 15.0], 1.0, None),
+        ([1.6, 0.1, 1.2], [25.0, 25.0, 25.0], 0.25, 3.0),
+    ],
+)
+def test_defect2_odaf_interior_hot_spot_peak_matches_exact_closed_form(
+    load_factors: list[float],
+    ambient_temps: list[float],
+    dt_hours: float,
+    tau_w_override: float | None,
+) -> None:
+    """Regression for Defect 2: ODAF (k21=1.0) cooling oil + heating winding interior peak (< 1e-11 C)."""
+    ref_lol, ref_peaks = _exact_quad_aging_and_odaf_peak(
+        load_factors=load_factors,
+        ambient_temps=ambient_temps,
+        dt_hours=dt_hours,
+        cooling_mode="ODAF",
+        insulation_type="thermally_upgraded",
+        tau_w_min_override=tau_w_override,
+    )
+    payload: dict[str, Any] = {
+        "load_factor": load_factors,
+        "ambient_temp_c": ambient_temps,
+        "dt_hours": dt_hours,
+        "cooling_mode": "ODAF",
+        "insulation_type": "thermally_upgraded",
+        "steady_state_init": True,
+    }
+    if tau_w_override is not None:
+        payload["tau_w_min"] = tau_w_override
+
+    out = simulate_iec_60076_7_thermal(payload)
+    ts = out["timeseries"]
+    calc_step2_peak = float(ts["hot_spot_peak_c"][2])
+    calc_step2_end = float(ts["hot_spot_c"][2])
+    calc_step1_end = float(ts["hot_spot_c"][1])
+
+    # Confirm step 2 truly exhibits a strict interior maximum above both endpoints
+    assert ref_peaks[2] > max(calc_step1_end, calc_step2_end) + 1e-2
+    assert abs(calc_step2_peak - ref_peaks[2]) < 1e-11
+    for step_idx, ref_p in enumerate(ref_peaks):
+        assert abs(float(ts["hot_spot_peak_c"][step_idx]) - ref_p) < 1e-11
+
+    rel_lol_err = abs(float(out["summary"]["loss_of_life_hours"]) - ref_lol) / max(
+        1e-12, abs(ref_lol)
+    )
+    assert rel_lol_err < 1e-10
 
 
 def test_iec_aging_rates_and_steady_state_consistency() -> None:

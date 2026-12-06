@@ -741,6 +741,135 @@ def _steady_state_iec(
     return theta_o_u, delta_h1_u, delta_h2_u
 
 
+def _gl6_subinterval_aging(
+    const_u: float,
+    d_o: float,
+    d_1: float,
+    d_2: float,
+    inv_o: float,
+    inv_1: float,
+    inv_2: float,
+    s_lo: float,
+    s_hi: float,
+    is_tu: bool,
+) -> tuple[float, float]:
+    """Evaluate 6-point Gauss-Legendre aging integral (hours) and hot-spot span on [s_lo, s_hi] (min)."""
+    width_min = s_hi - s_lo
+    width_hours = width_min / _MINUTES_PER_HOUR
+    hs_start = (
+        const_u
+        + d_o * math.exp(-s_lo * inv_o)
+        + d_1 * math.exp(-s_lo * inv_1)
+        - d_2 * math.exp(-s_lo * inv_2)
+    )
+    hs_end = (
+        const_u
+        + d_o * math.exp(-s_hi * inv_o)
+        + d_1 * math.exp(-s_hi * inv_1)
+        - d_2 * math.exp(-s_hi * inv_2)
+    )
+    hs_min = hs_start if hs_start <= hs_end else hs_end
+    hs_max = hs_start if hs_start >= hs_end else hs_end
+
+    terms: list[float] = []
+    for node, weight in zip(_GL6_NODES, _GL6_WEIGHTS, strict=True):
+        s = s_lo + node * width_min
+        hs = (
+            const_u
+            + d_o * math.exp(-s * inv_o)
+            + d_1 * math.exp(-s * inv_1)
+            - d_2 * math.exp(-s * inv_2)
+        )
+        if hs < hs_min:
+            hs_min = hs
+        if hs > hs_max:
+            hs_max = hs
+        terms.append(weight * _aging_rate_fast(hs, is_tu))
+    return width_hours * math.fsum(terms), hs_max - hs_min
+
+
+def _integrate_panel_aging_adaptive(
+    const_u: float,
+    d_o: float,
+    d_1: float,
+    d_2: float,
+    inv_o: float,
+    inv_1: float,
+    inv_2: float,
+    tau_1: float,
+    s_lo: float,
+    s_hi: float,
+    is_tu: bool,
+    coarse_val: float,
+    depth: int,
+) -> float:
+    """Adaptively bisect GL6 aging quadrature until span <= 4 C and rel err <= 1e-12."""
+    s_mid = 0.5 * (s_lo + s_hi)
+    i_left, span_left = _gl6_subinterval_aging(
+        const_u, d_o, d_1, d_2, inv_o, inv_1, inv_2, s_lo, s_mid, is_tu
+    )
+    i_right, span_right = _gl6_subinterval_aging(
+        const_u, d_o, d_1, d_2, inv_o, inv_1, inv_2, s_mid, s_hi, is_tu
+    )
+    i_fine = i_left + i_right
+    half_dt = s_mid - s_lo
+    max_span = span_left if span_left >= span_right else span_right
+    if depth >= 8 or (
+        abs(i_fine - coarse_val) <= 1e-12 * max(1e-15, abs(i_fine))
+        and max_span <= 4.0
+        and half_dt <= 0.5 * tau_1
+    ):
+        return i_fine
+
+    left_val = (
+        i_left
+        if (
+            span_left <= 4.0
+            and half_dt <= 0.5 * tau_1
+            and abs(i_fine - coarse_val) <= 1e-11 * max(1e-15, abs(i_fine))
+        )
+        else _integrate_panel_aging_adaptive(
+            const_u,
+            d_o,
+            d_1,
+            d_2,
+            inv_o,
+            inv_1,
+            inv_2,
+            tau_1,
+            s_lo,
+            s_mid,
+            is_tu,
+            i_left,
+            depth + 1,
+        )
+    )
+    right_val = (
+        i_right
+        if (
+            span_right <= 4.0
+            and half_dt <= 0.5 * tau_1
+            and abs(i_fine - coarse_val) <= 1e-11 * max(1e-15, abs(i_fine))
+        )
+        else _integrate_panel_aging_adaptive(
+            const_u,
+            d_o,
+            d_1,
+            d_2,
+            inv_o,
+            inv_1,
+            inv_2,
+            tau_1,
+            s_mid,
+            s_hi,
+            is_tu,
+            i_right,
+            depth + 1,
+        )
+    )
+    return left_val + right_val
+
+
 def _find_panel_peak_hot_spot(
     theta_o_0: float,
     d_o: float,
@@ -759,7 +888,7 @@ def _find_panel_peak_hot_spot(
     hs_start: float,
     hs_end: float,
 ) -> float:
-    """Find exact maximum of theta_h(s) on [0, dt_panel] via derivative root bracketing.
+    """Find exact maximum of theta_h(s) on [0, dt_panel] via closed-form / root bracketing.
 
     theta_h(s) = (theta_o_u + h1_u - h2_u)
                  + d_o * exp(-s / tau_o_eff)
@@ -767,6 +896,7 @@ def _find_panel_peak_hot_spot(
                  - d_2 * exp(-s / tau_2)
     where d_o = theta_o_0 - theta_o_u, d_1 = h1_0 - h1_u, d_2 = h2_0 - h2_u.
     """
+    _ = (theta_o_0, h1_0, h2_0)
     best = hs_start if hs_start >= hs_end else hs_end
     for val in gl_evals:
         if val > best:
@@ -781,9 +911,24 @@ def _find_panel_peak_hot_spot(
     inv_o = 1.0 / tau_o_eff
     inv_1 = 1.0 / tau_1
     inv_2 = 1.0 / tau_2
+    const_term = theta_o_u + h1_u - h2_u
 
-    # Check if derivative changes sign from positive to negative across GL nodes
-    sample_ts = (
+    # Exact closed-form stationary point for 2-exponential dynamics (e.g., ODAF where d_2 == 0)
+    if d_2 == 0.0:
+        if c_o * c_1 < 0.0 and abs(inv_1 - inv_o) > 1e-15:
+            t_star = math.log(-c_1 / c_o) / (inv_1 - inv_o)
+            if 0.0 < t_star < dt_panel:
+                hs_star = (
+                    const_term
+                    + d_o * math.exp(-t_star * inv_o)
+                    + d_1 * math.exp(-t_star * inv_1)
+                )
+                if hs_star > best:
+                    best = hs_star
+        return best
+
+    # General 3-exponential case: bracket sign changes across GL nodes + early tau_1 points
+    raw_ts: list[float] = [
         0.0,
         _GL6_NODES[0] * dt_panel,
         _GL6_NODES[1] * dt_panel,
@@ -792,20 +937,25 @@ def _find_panel_peak_hot_spot(
         _GL6_NODES[4] * dt_panel,
         _GL6_NODES[5] * dt_panel,
         dt_panel,
-    )
+    ]
+    if dt_panel > 2.0 * tau_1:
+        for mult in (0.5, 1.0, 2.0, 4.0):
+            t_cand = mult * tau_1
+            if 0.0 < t_cand < dt_panel:
+                raw_ts.append(t_cand)
+        raw_ts.sort()
     prev_t = 0.0
     prev_d = c_o + c_1 + c_2
-    const_term = theta_o_u + h1_u - h2_u
-    for cur_t in sample_ts[1:]:
+    for cur_t in raw_ts[1:]:
         cur_d = (
             c_o * math.exp(-cur_t * inv_o)
             + c_1 * math.exp(-cur_t * inv_1)
             + c_2 * math.exp(-cur_t * inv_2)
         )
-        if prev_d > 0.0 and cur_d < 0.0:
+        if prev_d >= 0.0 and cur_d <= 0.0 and (prev_d > 0.0 or cur_d < 0.0):
             lo = prev_t
             hi = cur_t
-            for _ in range(36):
+            for _ in range(52):
                 mid = 0.5 * (lo + hi)
                 mid_d = (
                     c_o * math.exp(-mid * inv_o)
@@ -841,6 +991,7 @@ def _run_iec_thermal_core(
     init_delta_h1_k: float,
     init_delta_h2_k: float,
     record_series: bool,
+    compute_aging: bool = True,
 ) -> tuple[
     _ThermalRunSummary,
     list[float],
@@ -850,25 +1001,36 @@ def _run_iec_thermal_core(
     list[float],
     list[float],
 ]:
-    """Exact exponential IEC 60076-7 Clause 8.2 solver with multi-panel GL6 aging quadrature."""
+    """Exact exponential IEC 60076-7 Clause 8.2 solver with adaptive GL6 aging quadrature."""
     dt_min = dt_hours * _MINUTES_PER_HOUR
-    n_panels = max(1, math.ceil(dt_min / _MAX_QUADRATURE_PANEL_MIN))
-    dt_panel = dt_min / n_panels
-    dt_panel_hours = dt_hours / n_panels
-
     tau_o_eff = params.k11 * params.tau_o_min
     tau_1 = params.k22 * params.tau_w_min
     tau_2 = params.tau_o_min / params.k22
+    inv_o = 1.0 / tau_o_eff
+    inv_1 = 1.0 / tau_1
+    inv_2 = 1.0 / tau_2
+
+    # When only thermal peak compliance is needed (e.g., during bisection), exact
+    # analytical exponential stepping needs just 1 panel per MTU with exact root-finding.
+    # When aging is computed, scale base panel width with tau_1 and adaptively bisect
+    # steep panels.
+    if compute_aging:
+        max_panel_min = min(_MAX_QUADRATURE_PANEL_MIN, max(0.5, 0.5 * tau_1))
+        n_panels = max(1, math.ceil(dt_min / max_panel_min))
+    else:
+        n_panels = 1
+    dt_panel = dt_min / n_panels
+    dt_panel_hours = dt_hours / n_panels
 
     # Exact exponential decay factors for one sub-panel
-    a_o_panel = -math.expm1(-dt_panel / tau_o_eff)
-    a_1_panel = -math.expm1(-dt_panel / tau_1)
-    a_2_panel = -math.expm1(-dt_panel / tau_2)
+    a_o_panel = -math.expm1(-dt_panel * inv_o)
+    a_1_panel = -math.expm1(-dt_panel * inv_1)
+    a_2_panel = -math.expm1(-dt_panel * inv_2)
 
     # Precomputed exponential decay factors at the 6 Gauss-Legendre nodes
-    gl_eo = tuple(math.exp(-(node * dt_panel) / tau_o_eff) for node in _GL6_NODES)
-    gl_e1 = tuple(math.exp(-(node * dt_panel) / tau_1) for node in _GL6_NODES)
-    gl_e2 = tuple(math.exp(-(node * dt_panel) / tau_2) for node in _GL6_NODES)
+    gl_eo = tuple(math.exp(-(node * dt_panel) * inv_o) for node in _GL6_NODES)
+    gl_e1 = tuple(math.exp(-(node * dt_panel) * inv_1) for node in _GL6_NODES)
+    gl_e2 = tuple(math.exp(-(node * dt_panel) * inv_2) for node in _GL6_NODES)
 
     is_tu = insulation_type == "thermally_upgraded"
     r_loss = params.loss_ratio_r
@@ -926,25 +1088,28 @@ def _run_iec_thermal_core(
             d_1 = h1 - h1_u
             d_2 = h2 - h2_u
 
-            # Evaluate hot-spot at the 6 Gauss-Legendre nodes
-            hs0 = const_u + d_o * eo0 + d_1 * e10 - d_2 * e20
-            hs1 = const_u + d_o * eo1 + d_1 * e11 - d_2 * e21
-            hs2 = const_u + d_o * eo2 + d_1 * e12 - d_2 * e22
-            hs3 = const_u + d_o * eo3 + d_1 * e13 - d_2 * e23
-            hs4 = const_u + d_o * eo4 + d_1 * e14 - d_2 * e24
-            hs5 = const_u + d_o * eo5 + d_1 * e15 - d_2 * e25
+            if compute_aging:
+                # Evaluate hot-spot at the 6 Gauss-Legendre nodes
+                hs0 = const_u + d_o * eo0 + d_1 * e10 - d_2 * e20
+                hs1 = const_u + d_o * eo1 + d_1 * e11 - d_2 * e21
+                hs2 = const_u + d_o * eo2 + d_1 * e12 - d_2 * e22
+                hs3 = const_u + d_o * eo3 + d_1 * e13 - d_2 * e23
+                hs4 = const_u + d_o * eo4 + d_1 * e14 - d_2 * e24
+                hs5 = const_u + d_o * eo5 + d_1 * e15 - d_2 * e25
 
-            panel_lol = dt_panel_hours * math.fsum(
-                (
-                    gl_w0 * _aging_rate_fast(hs0, is_tu),
-                    gl_w1 * _aging_rate_fast(hs1, is_tu),
-                    gl_w2 * _aging_rate_fast(hs2, is_tu),
-                    gl_w3 * _aging_rate_fast(hs3, is_tu),
-                    gl_w4 * _aging_rate_fast(hs4, is_tu),
-                    gl_w5 * _aging_rate_fast(hs5, is_tu),
+                panel_lol = dt_panel_hours * math.fsum(
+                    (
+                        gl_w0 * _aging_rate_fast(hs0, is_tu),
+                        gl_w1 * _aging_rate_fast(hs1, is_tu),
+                        gl_w2 * _aging_rate_fast(hs2, is_tu),
+                        gl_w3 * _aging_rate_fast(hs3, is_tu),
+                        gl_w4 * _aging_rate_fast(hs4, is_tu),
+                        gl_w5 * _aging_rate_fast(hs5, is_tu),
+                    )
                 )
-            )
-            step_lol_panels.append(panel_lol)
+            else:
+                hs0 = hs1 = hs2 = hs3 = hs4 = hs5 = hs_start
+                panel_lol = 0.0
 
             # Advance exact state to end of panel
             theta_o = theta_o + (theta_o_u - theta_o) * a_o_panel
@@ -955,16 +1120,45 @@ def _run_iec_thermal_core(
             if theta_o > peak_top_oil:
                 peak_top_oil = theta_o
 
-            # Check for exact continuous-time peak hot-spot within panel
+            # Track min/max hot-spot across panel for adaptive quadrature & peak check
             panel_peak = hs_start if hs_start >= hs_end else hs_end
-            for hs_val in (hs0, hs1, hs2, hs3, hs4, hs5):
-                if hs_val > panel_peak:
-                    panel_peak = hs_val
+            panel_min = hs_start if hs_start <= hs_end else hs_end
+            if compute_aging:
+                for hs_val in (hs0, hs1, hs2, hs3, hs4, hs5):
+                    if hs_val > panel_peak:
+                        panel_peak = hs_val
+                    if hs_val < panel_min:
+                        panel_min = hs_val
 
-            # Only invoke derivative root-finding when interior overshoot is possible
-            if k21 > 1.0 and (
-                panel_peak > max(hs_start, hs_end) or (d_1 < 0.0 and d_2 < 0.0)
-            ):
+                # Adaptively bisect panel aging integral whenever hot-spot swings steeply
+                # or panel width exceeds tau_1 / 2 (handles fast-winding custom tau_w_min).
+                if (panel_peak - panel_min) > 4.0 or dt_panel > 0.5 * tau_1:
+                    panel_lol = _integrate_panel_aging_adaptive(
+                        const_u=const_u,
+                        d_o=d_o,
+                        d_1=d_1,
+                        d_2=d_2,
+                        inv_o=inv_o,
+                        inv_1=inv_1,
+                        inv_2=inv_2,
+                        tau_1=tau_1,
+                        s_lo=0.0,
+                        s_hi=dt_panel,
+                        is_tu=is_tu,
+                        coarse_val=panel_lol,
+                        depth=0,
+                    )
+                step_lol_panels.append(panel_lol)
+
+            # Invoke exact peak root-finding whenever mixed-sign exponential derivatives
+            # can create an interior maximum (covers both k21 > 1 overshoot and ODAF
+            # where cooling oil d_o > 0 competes with heating winding d_1 < 0).
+            c_o = -d_o * inv_o
+            c_1 = -d_1 * inv_1
+            c_2 = d_2 * inv_2
+            has_pos_d = c_o > 0.0 or c_1 > 0.0 or c_2 > 0.0
+            has_neg_d = c_o < 0.0 or c_1 < 0.0 or c_2 < 0.0
+            if panel_peak > max(hs_start, hs_end) or (has_pos_d and has_neg_d):
                 panel_peak = _find_panel_peak_hot_spot(
                     theta_o_0=theta_o_u + d_o,
                     d_o=d_o,
@@ -987,24 +1181,25 @@ def _run_iec_thermal_core(
             if panel_peak > step_peak_hs:
                 step_peak_hs = panel_peak
 
-            # Weighted exceedance hours over quadrature nodes
-            weighted_hs = (
-                (gl_w0, hs0),
-                (gl_w1, hs1),
-                (gl_w2, hs2),
-                (gl_w3, hs3),
-                (gl_w4, hs4),
-                (gl_w5, hs5),
-            )
-            w_120 = math.fsum(w for w, h in weighted_hs if h > 120.0)
-            if w_120 > 0.0:
-                hours_120_terms.append(dt_panel_hours * w_120)
-            w_140 = math.fsum(w for w, h in weighted_hs if h > 140.0)
-            if w_140 > 0.0:
-                hours_140_terms.append(dt_panel_hours * w_140)
-            w_160 = math.fsum(w for w, h in weighted_hs if h > 160.0)
-            if w_160 > 0.0:
-                hours_160_terms.append(dt_panel_hours * w_160)
+            if compute_aging:
+                # Weighted exceedance hours over quadrature nodes
+                weighted_hs = (
+                    (gl_w0, hs0),
+                    (gl_w1, hs1),
+                    (gl_w2, hs2),
+                    (gl_w3, hs3),
+                    (gl_w4, hs4),
+                    (gl_w5, hs5),
+                )
+                w_120 = math.fsum(w for w, h in weighted_hs if h > 120.0)
+                if w_120 > 0.0:
+                    hours_120_terms.append(dt_panel_hours * w_120)
+                w_140 = math.fsum(w for w, h in weighted_hs if h > 140.0)
+                if w_140 > 0.0:
+                    hours_140_terms.append(dt_panel_hours * w_140)
+                w_160 = math.fsum(w for w, h in weighted_hs if h > 160.0)
+                if w_160 > 0.0:
+                    hours_160_terms.append(dt_panel_hours * w_160)
 
         step_lol = math.fsum(step_lol_panels)
         lol_terms.append(step_lol)
@@ -1468,6 +1663,7 @@ def _evaluate_fleet_thermal(
     limits: Mapping[str, float],
     *,
     is_emergency: bool,
+    compute_aging: bool = True,
 ) -> tuple[
     bool, float, float, float, list[tuple[_TransformerSpec, _ThermalRunSummary]]
 ]:
@@ -1510,6 +1706,7 @@ def _evaluate_fleet_thermal(
             init_delta_h1_k=init_h1,
             init_delta_h2_k=init_h2,
             record_series=False,
+            compute_aging=compute_aging,
         )
         per_unit.append((u, summary))
         if summary.peak_hot_spot_c > worst_hs:
@@ -1547,6 +1744,7 @@ def _all_contingencies_compliant(
             dt_hours,
             limits,
             is_emergency=is_emergency,
+            compute_aging=False,
         )
         if not ok:
             return False
