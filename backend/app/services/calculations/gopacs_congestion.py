@@ -818,6 +818,12 @@ def evaluate_flexible_connection_doe(payload: dict[str, Any]) -> dict[str, Any]:
 
         curt_imp = base_imp - deliv_imp
         curt_exp = base_exp - deliv_exp
+        if curt_imp <= _EPS:
+            deliv_imp = base_imp
+            curt_imp = 0.0
+        if curt_exp <= _EPS:
+            deliv_exp = base_exp
+            curt_exp = 0.0
 
         if base_imp > peak_base_imp_kw:
             peak_base_imp_kw = base_imp
@@ -828,7 +834,7 @@ def evaluate_flexible_connection_doe(payload: dict[str, Any]) -> dict[str, Any]:
         if deliv_exp > peak_deliv_exp_kw:
             peak_deliv_exp_kw = deliv_exp
 
-        step_curtailed = curt_imp > _EPS or curt_exp > _EPS
+        step_curtailed = curt_imp > 0.0 or curt_exp > 0.0
         if step_curtailed:
             curtailed_hours_before = curtailed_steps * timestep_hours
             curtailed_steps += 1
@@ -855,6 +861,8 @@ def evaluate_flexible_connection_doe(payload: dict[str, Any]) -> dict[str, Any]:
                     if deliv_imp < firm_entitled_imp
                     else 0.0
                 )
+                if firm_breach_imp <= _EPS:
+                    firm_breach_imp = 0.0
             else:
                 firm_breach_imp = 0.0
 
@@ -867,6 +875,8 @@ def evaluate_flexible_connection_doe(payload: dict[str, Any]) -> dict[str, Any]:
                     if deliv_exp < firm_entitled_exp
                     else 0.0
                 )
+                if firm_breach_exp <= _EPS:
+                    firm_breach_exp = 0.0
             else:
                 firm_breach_exp = 0.0
 

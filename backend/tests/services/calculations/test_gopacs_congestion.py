@@ -798,6 +798,55 @@ def test_doe_8760h_and_35040_15min_exact_conservation() -> None:
     assert res_35040["energy_reconciled"] is True
 
 
+def test_doe_ieee754_sub_eps_boundary_snapping_reconciles() -> None:
+    # 1000.1 + 1000.2 == 2000.3000000000002 (2.27e-13 above 2000.3 in IEEE-754).
+    # Without snapping sub-_EPS curtailment to 0.0, 8,760 or 35,040 steps would
+    # accumulate > 1e-9 kWh mismatch against voluntary+involuntary == 0.0.
+    res_imp_8760 = evaluate_flexible_connection_doe(
+        {
+            "baseline_net_kw": [1000.1 + 1000.2] * 8760,
+            "timestep_hours": 1.0,
+            "p_import_limit_kw": 2000.3,
+            "include_timeseries": False,
+        }
+    )
+    assert res_imp_8760["curtailed_steps"] == 0
+    assert res_imp_8760["total_curtailed_kwh"] == 0.0
+    assert res_imp_8760["curtailment_split_reconciled"] is True
+    assert res_imp_8760["energy_reconciled"] is True
+
+    res_exp_35040 = evaluate_flexible_connection_doe(
+        {
+            "baseline_net_kw": [-(1000.1 + 1000.2)] * 35040,
+            "timestep_hours": 0.25,
+            "p_export_limit_kw": 2000.3,
+            "include_timeseries": False,
+        }
+    )
+    assert res_exp_35040["curtailed_steps"] == 0
+    assert res_exp_35040["total_curtailed_kwh"] == 0.0
+    assert res_exp_35040["curtailment_split_reconciled"] is True
+    assert res_exp_35040["energy_reconciled"] is True
+
+    # Also verify IEEE-754 firm-capacity boundary does not trigger phantom Art. 13 breach
+    res_firm = evaluate_flexible_connection_doe(
+        {
+            "baseline_net_kw": [500.0, -500.0] + [0.0] * 18,
+            "timestep_hours": 1.0,
+            "p_import_limit_kw": 100.1 + 100.2,
+            "p_export_limit_kw": 100.1 + 100.2,
+            "p_firm_import_kw": 200.3,
+            "p_firm_export_kw": 200.3,
+            "non_firm_hour_budget_fraction": 0.15,
+            "art13_compensation_eur_per_mwh": 100.0,
+            "include_timeseries": False,
+        }
+    )
+    assert res_firm["involuntary_curtailed_kwh"] == 0.0
+    assert res_firm["art13_compensation_eur"] == 0.0
+    assert res_firm["energy_reconciled"] is True
+
+
 # ---------------------------------------------------------------------------
 # Unified DSO Congestion Management Study Tests
 # ---------------------------------------------------------------------------
