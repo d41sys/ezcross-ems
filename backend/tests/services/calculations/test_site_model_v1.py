@@ -623,6 +623,123 @@ def test_canonical_json_and_cross_language_golden_fingerprint() -> None:
     assert compute_site_model_fingerprint(reordered) == expected_digest
 
 
+def test_rfc8785_jcs_number_and_utf16_key_parity() -> None:
+    assert canonical_json(0.00001) == "0.00001"
+    assert canonical_json(0.00005) == "0.00005"
+    assert canonical_json(0.000001) == "0.000001"
+    assert canonical_json(1e-7) == "1e-7"
+    assert canonical_json(-1e-7) == "-1e-7"
+    assert canonical_json(1.23e-10) == "1.23e-10"
+    assert canonical_json(1e20) == "100000000000000000000"
+    assert canonical_json(1e21) == "1e+21"
+    assert canonical_json(10**21) == "1e+21"
+    assert canonical_json(-0.0) == "0"
+    assert canonical_json(1.0) == "1"
+    assert (
+        canonical_json({"🔋": 1, "￥": 2, "a": 3, "é": 4, "⚡": 5})
+        == '{"a":3,"é":4,"⚡":5,"🔋":1,"￥":2}'
+    )
+
+    jcs_model: dict[str, Any] = {
+        "schema_version": "1.0",
+        "site_id": "site-jcs-parity",
+        "name": "JCS Parity",
+        "country": "NL",
+        "grid_import_limit_kw": 1e21,
+        "grid_export_limit_kw": -0.0,
+        "assets": [
+            {
+                "id": "a1",
+                "asset_type": "SOLAR_PV",
+                "name": "PV",
+                "params": {
+                    "🔋": 1,
+                    "￥": 2,
+                    "a": 3,
+                    "é": 4,
+                    "⚡": 5,
+                    "f1": 0.00001,
+                    "f2": 0.00005,
+                    "f3": 0.000001,
+                    "f4": 1e-7,
+                    "f5": 1e21,
+                    "f6": 1.0,
+                },
+            }
+        ],
+        "connections": [],
+    }
+    assert (
+        compute_site_model_fingerprint(jcs_model)
+        == "3349a8f94664bdda22d77b546e2d34621b4352dbec4192b6a881dbf8e5e73a32"
+    )
+
+
+def test_v3_explicit_json_null_optional_fields_parity() -> None:
+    site_input = {
+        "site_id": "site-null-parity",
+        "name": "Null Parity Site",
+        "country": "NL",
+        "grid_import_limit_kw": 100.0,
+        "grid_export_limit_kw": 0.0,
+        "assets": [],
+        "connections": [],
+    }
+    null_v3: dict[str, Any] = {
+        "version": 1,
+        "layoutVersion": 3,
+        "buildingNodePositions": {"1": {"x": 10, "y": 20}},
+        "nodePositions": {"g": {"x": 0, "y": 0}},
+        "nodeSizes": {"g": {"width": 100, "height": None}},
+        "customEdges": [
+            {
+                "id": "e-null",
+                "source": "g",
+                "sourceHandle": "out",
+                "target": "b1",
+                "targetHandle": "in",
+                "distance_meters": None,
+                "label": None,
+                "cable_type": None,
+                "voltage_level": None,
+                "max_capacity_kw": None,
+                "waypoints": None,
+            }
+        ],
+        "deletedEdgeIds": [],
+        "deletedNodeIds": [],
+        "expandedBuildingId": None,
+        "selectedTool": "select",
+        "annotations": [
+            {
+                "id": "h1",
+                "type": "highlight",
+                "position": {"x": 1, "y": 2},
+                "size": {"width": 50, "height": 30},
+                "label": None,
+            },
+            {
+                "id": "a1",
+                "type": "arrow",
+                "source": "g",
+                "target": "b1",
+                "label": None,
+            },
+        ],
+        "grid_scale_meters": None,
+        "dismissed_suggestions": None,
+        "viewport": None,
+    }
+    doc = from_grid_canvas_state_v3(site_input, null_v3)
+    assert (
+        compute_site_model_fingerprint(doc["site_model"])
+        == "8417dde4719bab0b26670f6c91ac1173c2acc2488c9ea62c777c60667178a762"
+    )
+    assert "height" not in doc["layouts"]["views"]["schematic"]["nodeSizes"]["g"]
+    assert "viewport" not in doc["layouts"]["views"]["schematic"]
+    assert doc["site_model"]["connections"][0]["params"] == {}
+
+
 def test_backend_module_ast_stdlib_only_purity() -> None:
     module_path = (
         Path(__file__).resolve().parents[3]

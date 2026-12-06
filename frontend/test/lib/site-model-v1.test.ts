@@ -633,6 +633,137 @@ describe('site-model-v1', () => {
     expect(computeSiteModelFingerprint(reordered)).toBe(GOLDEN_BEFO_FINGERPRINT)
   })
 
+  it('matches Python RFC 8785 (JCS) canonical numbers, UTF-16 key ordering, and SHA-256 digest', () => {
+    expect(canonicalJson(0.00001)).toBe('0.00001')
+    expect(canonicalJson(0.00005)).toBe('0.00005')
+    expect(canonicalJson(0.000001)).toBe('0.000001')
+    expect(canonicalJson(1e-7)).toBe('1e-7')
+    expect(canonicalJson(-1e-7)).toBe('-1e-7')
+    expect(canonicalJson(1.23e-10)).toBe('1.23e-10')
+    expect(canonicalJson(1e20)).toBe('100000000000000000000')
+    expect(canonicalJson(1e21)).toBe('1e+21')
+    expect(canonicalJson(-0.0)).toBe('0')
+    expect(canonicalJson(1.0)).toBe('1')
+    expect(
+      canonicalJson({ '🔋': 1, '￥': 2, a: 3, é: 4, '⚡': 5 }),
+    ).toBe('{"a":3,"é":4,"⚡":5,"🔋":1,"￥":2}')
+
+    const jcsModel = createSiteModel({
+      site_id: 'site-jcs-parity',
+      name: 'JCS Parity',
+      country: 'NL',
+      grid_import_limit_kw: 1e21,
+      grid_export_limit_kw: -0,
+      assets: [
+        {
+          id: 'a1',
+          asset_type: 'SOLAR_PV',
+          name: 'PV',
+          params: {
+            '🔋': 1,
+            '￥': 2,
+            a: 3,
+            é: 4,
+            '⚡': 5,
+            f1: 0.00001,
+            f2: 0.00005,
+            f3: 0.000001,
+            f4: 1e-7,
+            f5: 1e21,
+            f6: 1.0,
+          },
+        },
+      ],
+      connections: [],
+    })
+    expect(computeSiteModelFingerprint(jcsModel)).toBe(
+      '3349a8f94664bdda22d77b546e2d34621b4352dbec4192b6a881dbf8e5e73a32',
+    )
+  })
+
+  it('accepts explicit JSON null optional fields in v3 payloads matching Python digest', () => {
+    const siteInput: SiteModelInput = {
+      site_id: 'site-null-parity',
+      name: 'Null Parity Site',
+      country: 'NL',
+      grid_import_limit_kw: 100,
+      grid_export_limit_kw: 0,
+      assets: [],
+      connections: [],
+    }
+    const nullV3 = {
+      version: 1,
+      layoutVersion: 3,
+      buildingNodePositions: { '1': { x: 10, y: 20 } },
+      nodePositions: { g: { x: 0, y: 0 } },
+      nodeSizes: { g: { width: 100, height: null } },
+      customEdges: [
+        {
+          id: 'e-null',
+          source: 'g',
+          sourceHandle: 'out',
+          target: 'b1',
+          targetHandle: 'in',
+          distance_meters: null,
+          label: null,
+          cable_type: null,
+          voltage_level: null,
+          max_capacity_kw: null,
+          waypoints: null,
+        },
+      ],
+      deletedEdgeIds: [],
+      deletedNodeIds: [],
+      expandedBuildingId: null,
+      selectedTool: 'select',
+      annotations: [
+        {
+          id: 'h1',
+          type: 'highlight',
+          position: { x: 1, y: 2 },
+          size: { width: 50, height: 30 },
+          label: null,
+        },
+        {
+          id: 'a1',
+          type: 'arrow',
+          source: 'g',
+          target: 'b1',
+          label: null,
+        },
+      ],
+      grid_scale_meters: null,
+      dismissed_suggestions: null,
+      viewport: null,
+    } as unknown as GridCanvasStateV3Input
+
+    const doc = fromGridCanvasStateV3(siteInput, nullV3)
+    expect(computeSiteModelFingerprint(doc.siteModel)).toBe(
+      '8417dde4719bab0b26670f6c91ac1173c2acc2488c9ea62c777c60667178a762',
+    )
+    expect('height' in (doc.layouts.views.schematic?.nodeSizes.g ?? {})).toBe(
+      false,
+    )
+    expect(doc.layouts.views.schematic?.viewport).toBeUndefined()
+    expect(doc.siteModel.connections[0].params).toEqual({})
+
+    // Also accept explicit null optional views / map fields
+    const layoutsWithNulls = validateViewLayouts({
+      schema_version: '1.0',
+      views: {
+        schematic: null,
+        map: {
+          nodeCoordinates: { g: { lat: 52.35, lon: 6.66 } },
+          edgeRoutes: null,
+          viewport: { zoom: 12, center: { lat: 52.35, lon: 6.66 }, pitch: null, bearing: null },
+        },
+      },
+    })
+    expect(layoutsWithNulls.views.schematic).toBeUndefined()
+    expect(layoutsWithNulls.views.map?.edgeRoutes).toBeUndefined()
+    expect(layoutsWithNulls.views.map?.viewport?.pitch).toBeUndefined()
+  })
+
   it('covers validation error branches, UTF-8 hashing, and schematic/map layout edge cases', () => {
     // UTF-8 multibyte hashing (2-byte, 3-byte, 4-byte code points)
     const unicodeModel = createSiteModel({

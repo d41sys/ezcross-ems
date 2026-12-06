@@ -592,12 +592,20 @@ def _validate_schematic_viewport(value: Any, label: str) -> dict[str, Any]:
 
 
 def _validate_schematic_layout(layout: dict[str, Any]) -> dict[str, Any]:
-    raw_node_positions = layout.get("nodePositions", {})
-    raw_building_positions = layout.get("buildingNodePositions", {})
-    raw_node_sizes = layout.get("nodeSizes", {})
-    raw_edge_waypoints = layout.get("edgeWaypoints", {})
-    raw_annotations = layout.get("annotations", [])
-    active_tool = layout.get("activeTool", "select")
+    raw_node_positions = (
+        {} if layout.get("nodePositions") is None else layout["nodePositions"]
+    )
+    raw_building_positions = (
+        {}
+        if layout.get("buildingNodePositions") is None
+        else layout["buildingNodePositions"]
+    )
+    raw_node_sizes = {} if layout.get("nodeSizes") is None else layout["nodeSizes"]
+    raw_edge_waypoints = (
+        {} if layout.get("edgeWaypoints") is None else layout["edgeWaypoints"]
+    )
+    raw_annotations = [] if layout.get("annotations") is None else layout["annotations"]
+    active_tool = "select" if layout.get("activeTool") is None else layout["activeTool"]
     if active_tool not in VALID_TOOLS:
         raise ValueError(f"schematic.activeTool invalid: {active_tool!r}")
 
@@ -638,8 +646,12 @@ def _validate_schematic_layout(layout: dict[str, Any]) -> dict[str, Any]:
         for idx, item in enumerate(raw_annotations)
     ]
 
-    deleted_edge_ids = layout.get("deletedEdgeIds", [])
-    deleted_node_ids = layout.get("deletedNodeIds", [])
+    deleted_edge_ids = (
+        [] if layout.get("deletedEdgeIds") is None else layout["deletedEdgeIds"]
+    )
+    deleted_node_ids = (
+        [] if layout.get("deletedNodeIds") is None else layout["deletedNodeIds"]
+    )
     if not isinstance(deleted_edge_ids, list) or not all(
         isinstance(item, str) for item in deleted_edge_ids
     ):
@@ -706,7 +718,9 @@ def _validate_schematic_layout(layout: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validate_map_layout(layout: dict[str, Any]) -> dict[str, Any]:
-    raw_coords = layout.get("nodeCoordinates", {})
+    raw_coords = (
+        {} if layout.get("nodeCoordinates") is None else layout["nodeCoordinates"]
+    )
     if not isinstance(raw_coords, dict):
         raise ValueError("map.nodeCoordinates must be a dict")
     node_coordinates = {
@@ -745,42 +759,88 @@ def _validate_map_layout(layout: dict[str, Any]) -> dict[str, Any]:
     return validated
 
 
-def _canonicalize_value(value: Any) -> Any:
-    if isinstance(value, bool) or value is None or isinstance(value, str):
-        return value
+def _format_jcs_float(value: float) -> str:
+    """Format a finite IEEE-754 float per RFC 8785 / ECMAScript Number::toString."""
+    if not math.isfinite(value):
+        raise ValueError(f"Cannot canonicalize non-finite float: {value!r}")
+    if value == 0.0:
+        return "0"
+
+    sign = "-" if value < 0.0 else ""
+    text = repr(abs(value))
+    if "e" in text or "E" in text:
+        mantissa, exp_str = text.lower().split("e", 1)
+        base_exp = int(exp_str)
+    else:
+        mantissa = text
+        base_exp = 0
+
+    if "." in mantissa:
+        int_part, frac_part = mantissa.split(".", 1)
+        raw_digits = int_part + frac_part
+        dec_pos = len(int_part) + base_exp
+    else:
+        raw_digits = mantissa
+        dec_pos = len(raw_digits) + base_exp
+
+    stripped_left = raw_digits.lstrip("0")
+    n = dec_pos - (len(raw_digits) - len(stripped_left))
+    digits = stripped_left.rstrip("0")
+    k = len(digits)
+
+    if k <= n <= 21:
+        body = digits + ("0" * (n - k))
+    elif 0 < n <= 21:
+        body = f"{digits[:n]}.{digits[n:]}"
+    elif -6 < n <= 0:
+        body = f"0.{'0' * (-n)}{digits}"
+    else:
+        exp = n - 1
+        exp_sign = "+" if exp >= 0 else "-"
+        if k == 1:
+            body = f"{digits}e{exp_sign}{abs(exp)}"
+        else:
+            body = f"{digits[0]}.{digits[1:]}e{exp_sign}{abs(exp)}"
+
+    return f"{sign}{body}"
+
+
+def _canonical_json_value(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
     if isinstance(value, int):
-        return value
+        if abs(value) >= 10**21:
+            return _format_jcs_float(float(value))
+        return str(value)
     if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError(f"Cannot canonicalize non-finite float: {value!r}")
-        if value == 0.0:
-            return 0
-        if value.is_integer():
-            return int(value)
-        return value
-    if isinstance(value, list):
-        return [_canonicalize_value(item) for item in value]
-    if isinstance(value, tuple):
-        return [_canonicalize_value(item) for item in value]
+        return _format_jcs_float(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ",".join(_canonical_json_value(item) for item in value) + "]"
     if isinstance(value, dict):
-        return {
-            str(key): _canonicalize_value(val)
-            for key, val in sorted(value.items(), key=lambda item: str(item[0]))
-        }
+        items = sorted(
+            ((str(key), val) for key, val in value.items()),
+            key=lambda kv: kv[0].encode("utf-16-be"),
+        )
+        return (
+            "{"
+            + ",".join(
+                f"{json.dumps(key, ensure_ascii=False)}:{_canonical_json_value(val)}"
+                for key, val in items
+            )
+            + "}"
+        )
     raise TypeError(
         f"Unsupported value type for canonical JSON: {type(value).__name__}"
     )
 
 
 def canonical_json(value: Any) -> str:
-    """Serialize any JSON-compatible structure into deterministic compact JSON."""
-    normalized = _canonicalize_value(value)
-    return json.dumps(
-        normalized,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
+    """Serialize any JSON-compatible structure into RFC 8785 (JCS) canonical JSON."""
+    return _canonical_json_value(value)
 
 
 def compute_site_model_fingerprint(model: dict[str, Any]) -> str:
@@ -1254,7 +1314,7 @@ def from_grid_canvas_state_v3(
                 f"{GRID_CANVAS_STATE_V3_LAYOUT_VERSION}, got {lv!r}"
             )
 
-    raw_version = state.get("version", 1)
+    raw_version = 1 if state.get("version") is None else state["version"]
     if isinstance(raw_version, bool) or raw_version not in (1, 2):
         raise ValueError(f"Unsupported grid_canvas_state version: {raw_version!r}")
     source_version: Literal[1, 2] = cast(Literal[1, 2], raw_version)
@@ -1267,11 +1327,14 @@ def from_grid_canvas_state_v3(
     if not isinstance(raw_tool, str) or raw_tool not in VALID_TOOLS:
         raise ValueError(f"Invalid grid_canvas_state tool: {raw_tool!r}")
 
-    existing_connections = copy.deepcopy(site_input.get("connections", []))
+    raw_existing_conns = (
+        [] if site_input.get("connections") is None else site_input["connections"]
+    )
+    existing_connections = copy.deepcopy(raw_existing_conns)
     if not isinstance(existing_connections, list):
         raise ValueError("site_input.connections must be a list")
 
-    raw_custom_edges = state.get("customEdges", [])
+    raw_custom_edges = [] if state.get("customEdges") is None else state["customEdges"]
     if not isinstance(raw_custom_edges, list):
         raise ValueError("grid_canvas_state.customEdges must be a list")
 

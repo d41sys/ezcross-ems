@@ -563,7 +563,7 @@ function validateNodeSize2D(value: unknown, label: string): NodeSize2D {
   const size: NodeSize2D = {
     width: requirePositiveNumber(value.width, `${label}.width`),
   }
-  if (value.height !== undefined) {
+  if (value.height != null) {
     size.height = requirePositiveNumber(value.height, `${label}.height`)
   }
   return size
@@ -615,7 +615,7 @@ function validateAnnotation(value: unknown, label: string): GridCanvasAnnotation
         height: requirePositiveNumber(value.size.height, `${label}.size.height`),
       },
     }
-    if (value.label !== undefined) {
+    if (value.label != null) {
       if (typeof value.label !== 'string') {
         throw new Error(`${label}.label must be a string`)
       }
@@ -636,7 +636,7 @@ function validateAnnotation(value: unknown, label: string): GridCanvasAnnotation
       source: value.source,
       target: value.target,
     }
-    if (value.label !== undefined) {
+    if (value.label != null) {
       if (typeof value.label !== 'string') {
         throw new Error(`${label}.label must be a string`)
       }
@@ -759,19 +759,19 @@ function validateSchematicLayout(raw: unknown): SchematicViewLayout {
     expandedBuildingId,
   }
 
-  if (raw.viewport !== undefined) {
+  if (raw.viewport != null) {
     layout.viewport = validateSchematicViewport(
       raw.viewport,
       'schematic.viewport',
     )
   }
-  if (raw.gridScaleMeters !== undefined) {
+  if (raw.gridScaleMeters != null) {
     layout.gridScaleMeters = requirePositiveNumber(
       raw.gridScaleMeters,
       'schematic.gridScaleMeters',
     )
   }
-  if (raw.dismissedSuggestions !== undefined) {
+  if (raw.dismissedSuggestions != null) {
     if (
       !Array.isArray(raw.dismissedSuggestions) ||
       !raw.dismissedSuggestions.every(
@@ -782,13 +782,13 @@ function validateSchematicLayout(raw: unknown): SchematicViewLayout {
     }
     layout.dismissedSuggestions = [...raw.dismissedSuggestions]
   }
-  if (raw.sourceVersion !== undefined) {
+  if (raw.sourceVersion != null) {
     if (raw.sourceVersion !== 1 && raw.sourceVersion !== 2) {
       throw new Error('schematic.sourceVersion must be 1 or 2')
     }
     layout.sourceVersion = raw.sourceVersion
   }
-  if (raw.sourceLayoutVersion !== undefined) {
+  if (raw.sourceLayoutVersion != null) {
     if (
       typeof raw.sourceLayoutVersion !== 'number' ||
       !Number.isInteger(raw.sourceLayoutVersion)
@@ -797,7 +797,7 @@ function validateSchematicLayout(raw: unknown): SchematicViewLayout {
     }
     layout.sourceLayoutVersion = raw.sourceLayoutVersion
   }
-  if (raw.preservedEdgeFields !== undefined) {
+  if (raw.preservedEdgeFields != null) {
     if (!isPlainRecord(raw.preservedEdgeFields)) {
       throw new Error('schematic.preservedEdgeFields must be an object')
     }
@@ -805,7 +805,7 @@ function validateSchematicLayout(raw: unknown): SchematicViewLayout {
       raw.preservedEdgeFields as Record<string, Record<string, unknown>>,
     )
   }
-  if (raw.preservedV3Fields !== undefined) {
+  if (raw.preservedV3Fields != null) {
     if (!isPlainRecord(raw.preservedV3Fields)) {
       throw new Error('schematic.preservedV3Fields must be an object')
     }
@@ -830,7 +830,7 @@ function validateMapLayout(raw: unknown): MapViewLayout {
 
   const layout: MapViewLayout = { nodeCoordinates }
 
-  if (raw.edgeRoutes !== undefined) {
+  if (raw.edgeRoutes != null) {
     if (!isPlainRecord(raw.edgeRoutes)) {
       throw new Error('map.edgeRoutes must be an object')
     }
@@ -846,7 +846,7 @@ function validateMapLayout(raw: unknown): MapViewLayout {
     layout.edgeRoutes = edgeRoutes
   }
 
-  if (raw.viewport !== undefined) {
+  if (raw.viewport != null) {
     if (!isPlainRecord(raw.viewport)) {
       throw new Error('map.viewport must be an object')
     }
@@ -854,10 +854,10 @@ function validateMapLayout(raw: unknown): MapViewLayout {
       zoom: requireNonNegativeNumber(raw.viewport.zoom, 'map.viewport.zoom'),
       center: validateGeoPoint(raw.viewport.center, 'map.viewport.center'),
     }
-    if (raw.viewport.pitch !== undefined) {
+    if (raw.viewport.pitch != null) {
       viewport.pitch = requireFiniteNumber(raw.viewport.pitch, 'map.viewport.pitch')
     }
-    if (raw.viewport.bearing !== undefined) {
+    if (raw.viewport.bearing != null) {
       viewport.bearing = requireFiniteNumber(
         raw.viewport.bearing,
         'map.viewport.bearing',
@@ -1058,14 +1058,14 @@ export function createSiteModel(input: SiteModelInput): SiteModelV1 {
 }
 
 export function createViewLayouts(input?: {
-  schematic?: Partial<SchematicViewLayout>
-  map?: Partial<MapViewLayout>
+  schematic?: Partial<SchematicViewLayout> | null
+  map?: Partial<MapViewLayout> | null
 }): ViewLayoutsV1 {
   const views: ViewLayoutsV1['views'] = {}
-  if (input?.schematic !== undefined) {
+  if (input?.schematic != null) {
     views.schematic = validateSchematicLayout(input.schematic)
   }
-  if (input?.map !== undefined) {
+  if (input?.map != null) {
     views.map = validateMapLayout(input.map)
   }
   return {
@@ -1383,10 +1383,10 @@ export function validateViewLayouts(layouts: unknown): ViewLayoutsV1 {
     throw new Error('layouts.views must be an object')
   }
   const views: ViewLayoutsV1['views'] = {}
-  if (layouts.views.schematic !== undefined) {
+  if (layouts.views.schematic != null) {
     views.schematic = validateSchematicLayout(layouts.views.schematic)
   }
-  if (layouts.views.map !== undefined) {
+  if (layouts.views.map != null) {
     views.map = validateMapLayout(layouts.views.map)
   }
   return {
@@ -1478,7 +1478,7 @@ export function fromGridCanvasStateV3(
     : {}
 
   if (
-    state.layoutVersion !== undefined &&
+    state.layoutVersion != null &&
     state.layoutVersion !== GRID_CANVAS_STATE_V3_LAYOUT_VERSION
   ) {
     throw new Error(
@@ -1494,9 +1494,7 @@ export function fromGridCanvasStateV3(
   }
   const sourceVersion: 1 | 2 = rawVersion
 
-  const rawTool =
-    state.selectedTool ??
-    (state.activeTool !== undefined ? state.activeTool : 'select')
+  const rawTool = state.selectedTool ?? state.activeTool ?? 'select'
   if (typeof rawTool !== 'string' || !VALID_TOOLS.has(rawTool)) {
     throw new Error(`Invalid grid_canvas_state tool: ${String(rawTool)}`)
   }
@@ -1536,25 +1534,25 @@ export function fromGridCanvasStateV3(
     }
 
     const params: Record<string, ParamValue> = {}
-    if (rawEdge.distance_meters !== undefined) {
+    if (rawEdge.distance_meters != null) {
       params.length_m = requireNonNegativeNumber(
         rawEdge.distance_meters,
         `customEdges[${idx}].distance_meters`,
       )
     }
-    if (rawEdge.max_capacity_kw !== undefined) {
+    if (rawEdge.max_capacity_kw != null) {
       params.rated_capacity_kw = requireNonNegativeNumber(
         rawEdge.max_capacity_kw,
         `customEdges[${idx}].max_capacity_kw`,
       )
     }
-    if (rawEdge.voltage_level !== undefined) {
+    if (rawEdge.voltage_level != null) {
       params.voltage_kv = requirePositiveNumber(
         rawEdge.voltage_level,
         `customEdges[${idx}].voltage_level`,
       )
     }
-    if (rawEdge.cable_type !== undefined) {
+    if (rawEdge.cable_type != null) {
       if (
         typeof rawEdge.cable_type !== 'string' ||
         !VALID_CABLE_TYPES.has(rawEdge.cable_type)
@@ -1566,7 +1564,7 @@ export function fromGridCanvasStateV3(
       params.cable_type = rawEdge.cable_type
     }
 
-    if (rawEdge.waypoints !== undefined) {
+    if (rawEdge.waypoints != null) {
       if (!Array.isArray(rawEdge.waypoints)) {
         throw new Error(`customEdges[${idx}].waypoints must be an array`)
       }
@@ -1594,7 +1592,7 @@ export function fromGridCanvasStateV3(
       target_terminal: targetHandle as string,
       params,
     }
-    if (rawEdge.label !== undefined) {
+    if (rawEdge.label != null) {
       if (typeof rawEdge.label !== 'string') {
         throw new Error(`customEdges[${idx}].label must be a string`)
       }
@@ -1632,13 +1630,13 @@ export function fromGridCanvasStateV3(
     sourceLayoutVersion: GRID_CANVAS_STATE_V3_LAYOUT_VERSION,
   }
 
-  if (state.grid_scale_meters !== undefined) {
+  if (state.grid_scale_meters != null) {
     schematicRaw.gridScaleMeters = state.grid_scale_meters
   }
-  if (state.dismissed_suggestions !== undefined) {
+  if (state.dismissed_suggestions != null) {
     schematicRaw.dismissedSuggestions = state.dismissed_suggestions
   }
-  if (state.viewport !== undefined) {
+  if (state.viewport != null) {
     schematicRaw.viewport = state.viewport
   }
   if (Object.keys(preservedEdgeFields).length > 0) {
@@ -1686,7 +1684,7 @@ export function toGridCanvasStateV3(
       if (typeof conn.params.length_m === 'number') {
         edge.distance_meters = conn.params.length_m
       }
-      if (conn.label !== undefined) {
+      if (conn.label != null) {
         edge.label = conn.label
       }
       if (
@@ -1735,16 +1733,16 @@ export function toGridCanvasStateV3(
     annotations: deepClone(schematic?.annotations ?? []),
   }
 
-  if (schematic?.gridScaleMeters !== undefined) {
+  if (schematic?.gridScaleMeters != null) {
     result.grid_scale_meters = schematic.gridScaleMeters
   }
-  if (schematic?.dismissedSuggestions !== undefined) {
+  if (schematic?.dismissedSuggestions != null) {
     result.dismissed_suggestions = [...schematic.dismissedSuggestions]
   }
-  if (schematic?.viewport !== undefined) {
+  if (schematic?.viewport != null) {
     result.viewport = deepClone(schematic.viewport)
   }
-  if (schematic?.preservedV3Fields !== undefined) {
+  if (schematic?.preservedV3Fields != null) {
     for (const [k, v] of Object.entries(schematic.preservedV3Fields)) {
       result[k] = deepClone(v)
     }
