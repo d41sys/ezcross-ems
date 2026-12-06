@@ -91,8 +91,6 @@ class _ParsedFeeder(TypedDict):
     z_ohm: list[complex]
     i_max_a: list[float | None]
     s_max_kva: list[float | None]
-    # Precomputed cumulative reactance from slack for Volt-Var damping
-    x_path_ohm: list[float]
 
 
 class _BFSKernelResult(TypedDict):
@@ -472,7 +470,6 @@ def _parse_feeder(feeder: dict[str, Any]) -> _ParsedFeeder:
     z_ohm_list: list[complex] = []
     i_max_list: list[float | None] = []
     s_max_list: list[float | None] = []
-    x_path_ohm: list[float] = []
 
     visited: set[str] = {slack_bus_id}
     parent_name: dict[str, str | None] = {slack_bus_id: None}
@@ -491,7 +488,6 @@ def _parse_feeder(feeder: dict[str, Any]) -> _ParsedFeeder:
     z_ohm_list.append(0.0j)
     i_max_list.append(None)
     s_max_list.append(None)
-    x_path_ohm.append(0.0)
 
     while queue:
         u_id = queue.popleft()
@@ -526,7 +522,6 @@ def _parse_feeder(feeder: dict[str, Any]) -> _ParsedFeeder:
             z_ohm_list.append(complex(r_val, x_val))
             i_max_list.append(meta["i_max_a"])
             s_max_list.append(meta["s_max_kva"])
-            x_path_ohm.append(x_path_ohm[u_idx] + x_val)
             queue.append(v_id)
 
     if len(visited) != n_buses:
@@ -570,7 +565,6 @@ def _parse_feeder(feeder: dict[str, Any]) -> _ParsedFeeder:
         z_ohm=z_ohm_list,
         i_max_a=i_max_list,
         s_max_kva=s_max_list,
-        x_path_ohm=x_path_ohm,
     )
 
 
@@ -638,10 +632,13 @@ def _run_bfs_kernel(
     i_br_im = [0.0] * n
     q_vv_kvar = [0.0] * n
 
-    # Precompute per-bus Volt-Var adaptive damping factors to prevent loop oscillation
+    # Precompute O(N) Gershgorin-stable coupled Volt-Var damping factor across the
+    # full radial tree: max_i sum_j (X_ij * droop_slope_j) / denom_scale bounds
+    # rho(M * S_Q), so uniform minimax alpha = 2 / (2 + 1.25 * max_coupled_gain)
+    # guarantees real-spectrum contraction without 2-cycle multi-PV oscillation.
     use_vv = volt_var_params is not None and pv_cap_kw is not None
-    vv_alpha: list[float] = [1.0] * n
-    if use_vv:
+    vv_alpha = 1.0
+    if use_vv and n > 1:
         assert volt_var_params is not None
         assert pv_cap_kw is not None
         denom_scale = (
@@ -651,12 +648,37 @@ def _run_bfs_kernel(
             volt_var_params["v2_pu"] - volt_var_params["v1_pu"],
             volt_var_params["v4_pu"] - volt_var_params["v3_pu"],
         )
+        droop_slope = [0.0] * n
+        q_ratio = volt_var_params["q_max_ratio"]
+        if q_ratio > 0.0:
+            for i in range(1, n):
+                cap = pv_cap_kw[i]
+                if cap > 0.0:
+                    droop_slope[i] = (q_ratio * cap) / dv_slope
+
+        # Backward sweep: aggregate downstream droop slopes on each branch
+        subtree_slope = [0.0] * n
+        for i in range(n - 1, 0, -1):
+            ch = children[i]
+            if not ch:
+                subtree_slope[i] = droop_slope[i]
+            else:
+                slope_terms = [droop_slope[i]]
+                for c in ch:
+                    slope_terms.append(subtree_slope[c])
+                subtree_slope[i] = math.fsum(slope_terms)
+
+        # Forward sweep: accumulate sum_j X_ij * droop_slope_j for every bus i
+        coupled_x_slope = [0.0] * n
+        max_coupled_gain = 0.0
         for i in range(1, n):
-            cap = pv_cap_kw[i]
-            if cap > 0.0 and volt_var_params["q_max_ratio"] > 0.0:
-                droop_slope = (volt_var_params["q_max_ratio"] * cap) / dv_slope
-                loop_gain = (parsed["x_path_ohm"][i] * droop_slope) / denom_scale
-                vv_alpha[i] = 1.0 / (1.0 + 1.15 * loop_gain)
+            coupled_x_slope[i] = (
+                coupled_x_slope[parent[i]] + x_ohm[i] * subtree_slope[i]
+            )
+            coupled_gain = coupled_x_slope[i] / denom_scale
+            if coupled_gain > max_coupled_gain:
+                max_coupled_gain = coupled_gain
+        vv_alpha = 2.0 / (2.0 + 1.25 * max_coupled_gain)
 
     # Trivial 1-bus feeder (slack only)
     if n == 1:
@@ -711,9 +733,7 @@ def _run_bfs_kernel(
                         max_q_err = q_diff
                     if abs(q_target) > max_q_scale:
                         max_q_scale = abs(q_target)
-                    q_vv_kvar[i] = q_vv_kvar[i] + vv_alpha[i] * (
-                        q_target - q_vv_kvar[i]
-                    )
+                    q_vv_kvar[i] = q_vv_kvar[i] + vv_alpha * (q_target - q_vv_kvar[i])
 
         # Backward sweep: leaves to children of slack
         for i in range(n - 1, 0, -1):

@@ -848,6 +848,92 @@ def test_volt_var_regions_and_pv_hosting_capacity_uplift() -> None:
     )
 
 
+def _expected_default_volt_var_q_kvar(v_pu: float, p_pv_kw: float) -> float:
+    q_max = 0.44 * p_pv_kw
+    if v_pu <= 0.92:
+        return -q_max
+    if v_pu < 0.98:
+        return -q_max * ((0.98 - v_pu) / (0.98 - 0.92))
+    if v_pu <= 1.02:
+        return 0.0
+    if v_pu < 1.08:
+        return q_max * ((v_pu - 1.02) / (1.08 - 1.02))
+    return q_max
+
+
+def _make_mv_multi_pv_chain(
+    n_pv_buses: int, r_ohm: float, x_ohm: float, pv_kw_per_bus: float
+) -> dict[str, Any]:
+    buses: list[dict[str, Any]] = [{"id": "B0", "is_slack": True}]
+    branches: list[dict[str, Any]] = []
+    for i in range(1, n_pv_buses + 1):
+        buses.append({"id": f"B{i}", "p_load_kw": -pv_kw_per_bus, "q_load_kvar": 0.0})
+        branches.append(
+            {
+                "id": f"L{i}",
+                "from_bus": f"B{i - 1}",
+                "to_bus": f"B{i}",
+                "r_ohm": r_ohm,
+                "x_ohm": x_ohm,
+            }
+        )
+    return {
+        "v_nom_kv": 10.0,
+        "v_slack_pu": 1.02,
+        "buses": buses,
+        "branches": branches,
+    }
+
+
+def test_multi_pv_mv_feeder_volt_var_coupled_convergence() -> None:
+    # 15-bus 10 kV feeder, 600 kW PV/bus (9 MW total): coupled reactive feedback
+    # must converge within default max_iterations=100 without 2-cycle oscillation.
+    feeder_15 = _make_mv_multi_pv_chain(15, r_ohm=0.20, x_ohm=0.35, pv_kw_per_bus=600.0)
+    res_15 = solve_radial_power_flow(feeder_15, volt_var_enabled=True)
+    assert res_15["converged"] is True
+    assert res_15["voltage_collapse"] is False
+    assert res_15["en50160_compliant"] is True
+    assert res_15["power_reconciled"] is True
+    assert res_15["v_max_observed_pu"] == pytest.approx(1.065907, abs=1e-5)
+    for i in range(1, 16):
+        bus_rec = res_15["buses"][f"B{i}"]
+        expected_q = _expected_default_volt_var_q_kvar(bus_rec["v_pu"], 600.0)
+        assert abs(bus_rec["q_volt_var_kvar"] - expected_q) < 1e-8
+
+    # 20-bus 10 kV feeder, 400 kW PV/bus (8 MW total)
+    feeder_20 = _make_mv_multi_pv_chain(20, r_ohm=0.15, x_ohm=0.25, pv_kw_per_bus=400.0)
+    res_20 = solve_radial_power_flow(feeder_20, volt_var_enabled=True)
+    assert res_20["converged"] is True
+    assert res_20["voltage_collapse"] is False
+    assert res_20["en50160_compliant"] is True
+    assert res_20["power_reconciled"] is True
+    for i in range(1, 21):
+        bus_rec = res_20["buses"][f"B{i}"]
+        expected_q = _expected_default_volt_var_q_kvar(bus_rec["v_pu"], 400.0)
+        assert abs(bus_rec["q_volt_var_kvar"] - expected_q) < 1e-8
+
+    # Multi-step study on the 15-bus MV multi-PV feeder with Volt-Var enabled
+    n_steps = 24
+    bus_loads_kw: dict[str, list[float]] = {}
+    bus_pv_kw: dict[str, list[float]] = {}
+    for i in range(1, 16):
+        bus_loads_kw[f"B{i}"] = [
+            120.0 + 40.0 * math.sin((2.0 * math.pi * h) / 24.0) for h in range(n_steps)
+        ]
+        bus_pv_kw[f"B{i}"] = [
+            600.0 * max(0.0, math.sin((math.pi * (h - 6)) / 12.0))
+            if 6 <= h <= 18
+            else 0.0
+            for h in range(n_steps)
+        ]
+    profiles = {"bus_loads_kw": bus_loads_kw, "bus_pv_kw": bus_pv_kw}
+    study_unity = evaluate_feeder_study(feeder_15, profiles, volt_var_enabled=False)
+    study_vv = evaluate_feeder_study(feeder_15, profiles, volt_var_enabled=True)
+    assert study_vv["all_converged"] is True
+    assert study_vv["energy_reconciled"] is True
+    assert study_vv["v_max_pu"] < study_unity["v_max_pu"]
+
+
 # ---------------------------------------------------------------------------
 # 6. Multi-Timestep Feeder Study (8,760h Annual + 15-min + Volt-Var)
 # ---------------------------------------------------------------------------
