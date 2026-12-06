@@ -285,3 +285,68 @@ class ConfigService:
             stmt = stmt.where(ConfigParameter.scope_id.is_(None))
         result = await db.execute(stmt)
         return list(result.scalars().all())
+
+    @staticmethod
+    async def authorize_scope(
+        db: AsyncSession,
+        *,
+        user: Any,
+        scope: str,
+        scope_id: int | None,
+        write: bool,
+    ) -> None:
+        """Enforce tenant/role authorization for reading or mutating config scopes."""
+        from fastapi import HTTPException, status
+
+        from app.models.enums import Role, WorkspaceRole
+        from app.repositories import environment as environment_repo
+        from app.repositories import workspace_repository
+        from app.services import workspace_service
+
+        if scope not in VALID_SCOPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid config scope: {scope}",
+            )
+
+        if scope == "global":
+            if write and user.role != Role.ADMIN:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only ADMIN users can modify global config parameters",
+                )
+            return
+
+        if scope_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"scope_id is required for {scope} config parameters",
+            )
+
+        if user.role == Role.ADMIN:
+            return
+
+        if scope == "workspace":
+            member = await workspace_repository.get_member(db, scope_id, user.id)
+            if member is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Not a member of this workspace",
+                )
+            if write:
+                workspace_service.check_permission(member, WorkspaceRole.ADMIN)
+            return
+
+        if scope == "environment":
+            env = await environment_repo.get_environment(db, scope_id)
+            if env is None or env.user_id != user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Not authorized to access this environment's config",
+                )
+            return
+
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Direct access to {scope} config scope requires ADMIN privileges",
+        )

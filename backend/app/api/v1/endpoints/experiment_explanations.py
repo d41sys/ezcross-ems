@@ -206,8 +206,14 @@ async def run_counterfactual(
             proposal_version=payload.proposal_version,
             proposal_hash=payload.proposal_hash,
             idempotency_key=payload.idempotency_key,
+            user_id=current_user.id,
         )
         return CounterfactualRunResponse.model_validate(run)
+    except PermissionError as e:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(e),
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
