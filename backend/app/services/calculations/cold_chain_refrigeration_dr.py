@@ -873,17 +873,8 @@ class _LookaheadSignals:
 
 @dataclass(frozen=True)
 class _BackwardEnvelope:
-    t_p_req: list[float]
     q_avail: list[float]
-    wa_p: list[float]
-    wp_p: list[float]
-    rhs_p: list[float]
-    wa_e: list[float]
-    wp_e: list[float]
-    rhs_e: list[float]
-    wa_a: list[float]
-    wp_a: list[float]
-    rhs_a: list[float]
+    active: list[tuple[tuple[float, float, float, float], ...]]
 
 
 def _precompute_free_float_sensitivities(
@@ -1051,18 +1042,99 @@ def _build_lookahead_signals(
     )
 
 
+def _prune_upper_frontier(
+    cands: list[tuple[float, float, float]],
+    t_a_min: float,
+    t_a_max: float,
+    t_p_min: float,
+    t_p_max: float,
+    k_p: float,
+) -> list[tuple[float, float, float]]:
+    """Return the exact minimal 2D upper-right viability frontier inside the HACCP box.
+
+    Each half-space ``(wa, wp, r)`` represents ``wa * T_air + wp * T_prod <= r`` with
+    ``wa >= 0``, ``wp >= 0``, ``wa + wp == 1``, ordered by non-decreasing ``wa``.
+    """
+    tol = 1e-12 * max(1.0, abs(t_a_min), abs(t_a_max), abs(t_p_min), abs(t_p_max))
+    r_floor = min(t_a_min, t_p_min) - 1e6
+    t_mid = 0.5 * (t_a_min + t_a_max)
+    stack: list[tuple[float, float, float]] = []
+
+    for wa, wp, r in cands:
+        # Box already infeasible under a controllable half-space: keep one finite bound
+        if (wa > 0.0 or k_p > 0.0) and r <= wa * t_a_min + wp * t_p_min - tol:
+            r_clamped = r if r > r_floor else r_floor
+            return [(wa, wp, r_clamped)]
+        # Interior half-space outside the upper-right box corner is redundant with box walls
+        if 0.0 < wa < 1.0 and r >= wa * t_a_max + wp * t_p_max - tol:
+            continue
+
+        skip = False
+        while stack:
+            wa1, wp1, r1 = stack[-1]
+            dw = wa - wa1
+            if wp == 0.0:
+                if wp1 == 0.0:
+                    if r < r1:
+                        stack.pop()
+                        continue
+                    skip = True
+                    break
+                if r1 - wa1 * r < wp1 * t_p_min - tol * wp1:
+                    skip = True
+                    break
+                if len(stack) >= 2:
+                    wa0, wp0, r0 = stack[-2]
+                    dw01 = wa1 - wa0
+                    if wp0 * r1 - wp1 * r0 >= r * dw01 - tol * dw01:
+                        stack.pop()
+                        continue
+                break
+
+            if dw <= 1e-14:
+                if wp1 > 0.0 and (r - wa * t_mid) * wp1 < (r1 - wa1 * t_mid) * wp:
+                    stack.pop()
+                    continue
+                skip = True
+                break
+
+            lhs = wp1 * r - wp * r1
+            if lhs <= t_a_min * dw + tol * dw:
+                stack.pop()
+                continue
+            if lhs >= t_a_max * dw - tol * dw:
+                skip = True
+                break
+            if wa * r1 - wa1 * r < t_p_min * dw - tol * dw:
+                skip = True
+                break
+            if len(stack) >= 2:
+                wa0, wp0, r0 = stack[-2]
+                dw01 = wa1 - wa0
+                if (wp0 * r1 - wp1 * r0) * dw >= lhs * dw01 - tol * dw01 * dw:
+                    stack.pop()
+                    continue
+            break
+
+        if not skip:
+            stack.append((wa, wp, r))
+
+    return stack
+
+
 def _compute_backward_envelope(
     sc: _Scenario,
     t_a_end_target: float,
     t_p_end_target: float,
     peak_cap_kw: float | None,
 ) -> _BackwardEnvelope:
-    """Compute exact O(N) two-node backward reachability half-spaces.
+    """Compute the exact O(N) 2D upper-right backward viability frontier.
 
-    Propagates exact 2x2 implicit backward half-spaces under ``q_cool[t] <= q_avail[t]``
-    plus cancellation-free product reachability under ``T_air[t+1] >= t_air_min`` so
-    any feasible forward trajectory satisfies HACCP bounds and terminal anti-cheating
-    targets across all step sizes and coupling stiffnesses.
+    Propagates every active half-space of the 2D viability polytope backward through
+    the exact 2x2 implicit thermal step under ``q_cool[t] <= q_avail[t]`` together with
+    exact Fourier-Motzkin elimination of ``T_air[t+1] >= t_air_min``. Pruning redundant
+    facets inside the HACCP box eliminates multi-step shadowing and blind-spot holes
+    across all step sizes, asymmetric air/product bounds, and coupling stiffnesses.
     """
     n = sc.n
     tc = sc.tc
@@ -1074,7 +1146,6 @@ def _compute_backward_envelope(
     c_total = tc.c_air + tc.c_prod
     ea_w = tc.c_air / c_total
     ep_w = tc.c_prod / c_total
-    e_box_max = ea_w * t_a_max + ep_w * t_p_max
 
     q_avail: list[float] = [q_max] * n
     if peak_cap_kw is not None:
@@ -1087,32 +1158,18 @@ def _compute_backward_envelope(
             q_cap = elec_budget * cop_arr[t] if elec_budget > 0.0 else 0.0
             q_avail[t] = q_cap if q_cap < q_max else q_max
 
-    inf = math.inf
-    t_p_req: list[float] = [t_p_max] * (n + 1)
-    wa_p: list[float] = [0.0] * (n + 1)
-    wp_p: list[float] = [1.0] * (n + 1)
-    rhs_p: list[float] = [inf] * (n + 1)
-    wa_e: list[float] = [ea_w] * (n + 1)
-    wp_e: list[float] = [ep_w] * (n + 1)
-    rhs_e: list[float] = [inf] * (n + 1)
-    wa_a: list[float] = [1.0] * (n + 1)
-    wp_a: list[float] = [0.0] * (n + 1)
-    rhs_a: list[float] = [inf] * (n + 1)
-
     # Slight inward nudge when strictly above lower bound eliminates 1e-15 terminal drift
     if t_p_end_target > t_p_min + 1e-9:
         t_p_target = t_p_end_target - 1e-11
     else:
         t_p_target = t_p_end_target
-    t_p_req[n] = t_p_target
-    rhs_p[n] = t_p_target
 
     e_target_norm = ea_w * t_a_end_target + ep_w * t_p_end_target
     e_min_norm = ea_w * t_a_min + ep_w * t_p_min
     if e_target_norm > e_min_norm + 1e-9:
-        rhs_e[n] = e_target_norm - 1e-11
+        e_target = e_target_norm - 1e-11
     else:
-        rhs_e[n] = e_target_norm
+        e_target = e_target_norm
 
     ua_ap_over_cp_dt = tc.ua_ap_over_cp_dt
     ua_wall = tc.ua_wall
@@ -1125,140 +1182,69 @@ def _compute_backward_envelope(
     t_amb = sc.t_amb
     q_inf = sc.q_inf
     q_def = sc.q_def
+    r_floor = min(t_a_min, t_p_min) - 1e6
 
-    # Precompute default box-ceiling one-step backward weights (constant across t)
-    s_p0 = m21 + m22
-    inv_sp0 = 1.0 / s_p0
-    wa_p0 = m21 * inv_sp0
-    wp_p0 = m22 * inv_sp0
-    box_p0 = wa_p0 * t_a_max + wp_p0 * t_p_max - 1e-12
+    def _pack_active(
+        front: list[tuple[float, float, float]],
+    ) -> tuple[tuple[float, float, float, float], ...]:
+        packed: list[tuple[float, float, float, float]] = []
+        for wa, wp, r in front:
+            if wa == 0.0 and r >= t_p_max - 1e-13:
+                continue
+            if wp == 0.0 and r >= t_a_max - 1e-13:
+                continue
+            wk = wa * k_a + wp * k_p
+            if wk > 0.0:
+                packed.append((wa, wp, r, 1.0 / wk))
+        return tuple(packed)
 
-    wa_e0_raw = ea_w * m11 + ep_w * m21
-    wp_e0_raw = ea_w * m12 + ep_w * m22
-    inv_se0 = 1.0 / (wa_e0_raw + wp_e0_raw)
-    wa_e0 = wa_e0_raw * inv_se0
-    wp_e0 = wp_e0_raw * inv_se0
-    wk_e0 = ea_w * k_a + ep_w * k_p
-    box_e0 = wa_e0 * t_a_max + wp_e0 * t_p_max - 1e-12
+    init_cands: list[tuple[float, float, float]] = [
+        (0.0, 1.0, t_p_target if t_p_target < t_p_max else t_p_max),
+    ]
+    if 0.0 < ea_w < 1.0:
+        init_cands.append((ea_w, ep_w, e_target))
+    init_cands.append((1.0, 0.0, t_a_max))
+    frontier = _prune_upper_frontier(
+        init_cands, t_a_min, t_a_max, t_p_min, t_p_max, k_p
+    )
 
-    inv_sa0 = 1.0 / (m11 + m12)
-    wa_a0 = m11 * inv_sa0
-    wp_a0 = m12 * inv_sa0
-    box_a0 = wa_a0 * t_a_max + wp_a0 * t_p_max - 1e-12
-
-    rp_next = rhs_p[n]
-    re_next = rhs_e[n]
-    ra_next = inf
-    tp_next = t_p_target
+    active: list[tuple[tuple[float, float, float, float], ...]] = [()] * (n + 1)
+    active[n] = _pack_active(frontier)
 
     for t in range(n - 1, -1, -1):
         # 1. Exact cancellation-free product reachability given T_air[t+1] >= t_a_min
-        tp_prev = tp_next + ua_ap_over_cp_dt * (tp_next - t_a_min)
+        tp_top = t_p_max
+        for wa, wp, r in frontier:
+            if wp > 0.0:
+                val = (r - wa * t_a_min) / wp
+                if val < tp_top:
+                    tp_top = val
+        tp_prev = tp_top + ua_ap_over_cp_dt * (tp_top - t_a_min)
         if tp_prev > t_p_max:
             tp_prev = t_p_max
-        t_p_req[t] = tp_prev
-        tp_next = tp_prev
+        elif tp_prev < r_floor:
+            tp_prev = r_floor
 
+        # 2. Exact pullback of every active half-space (including box walls) under q <= q_avail[t]
         dq_t = q_avail[t] - (ua_wall * t_amb[t] + q_inf[t] + q_def[t])
+        cands: list[tuple[float, float, float]] = [(0.0, 1.0, tp_prev)]
+        for wa, wp, r in frontier:
+            wa_raw = wa * m11 + wp * m21
+            wp_raw = wa * m12 + wp * m22
+            inv_s = 1.0 / (wa_raw + wp_raw)
+            cands.append(
+                (
+                    wa_raw * inv_s,
+                    wp_raw * inv_s,
+                    (r + (wa * k_a + wp * k_p) * dq_t) * inv_s,
+                )
+            )
+        cands.append((1.0, 0.0, t_a_max))
 
-        # 2. Exact 2-node power-limited product reachability half-space
-        if rp_next < inf:
-            wa = wa_p[t + 1]
-            wp = wp_p[t + 1]
-            w_a1 = wa * m11 + wp * m21
-            w_p1 = wa * m12 + wp * m22
-            inv_s = 1.0 / (w_a1 + w_p1)
-            w_a1 *= inv_s
-            w_p1 *= inv_s
-            r1 = (rp_next + (wa * k_a + wp * k_p) * dq_t) * inv_s
-            if r1 < w_a1 * t_a_max + w_p1 * t_p_max - 1e-12:
-                wa_p[t] = w_a1
-                wp_p[t] = w_p1
-                rhs_p[t] = r1
-                rp_next = r1
-            elif tp_prev < t_p_max - 1e-12:
-                wa_p[t] = 0.0
-                wp_p[t] = 1.0
-                rhs_p[t] = tp_prev
-                rp_next = tp_prev
-            else:
-                rp_next = inf
-        else:
-            r1 = (t_p_max + k_p * dq_t) * inv_sp0
-            if r1 < box_p0:
-                wa_p[t] = wa_p0
-                wp_p[t] = wp_p0
-                rhs_p[t] = r1
-                rp_next = r1
-            elif tp_prev < t_p_max - 1e-12:
-                wa_p[t] = 0.0
-                wp_p[t] = 1.0
-                rhs_p[t] = tp_prev
-                rp_next = tp_prev
+        frontier = _prune_upper_frontier(cands, t_a_min, t_a_max, t_p_min, t_p_max, k_p)
+        active[t] = _pack_active(frontier)
 
-        # 3. Exact 2-node power-limited enthalpy reachability half-space
-        if re_next < inf:
-            wa = wa_e[t + 1]
-            wp = wp_e[t + 1]
-            w_a2 = wa * m11 + wp * m21
-            w_p2 = wa * m12 + wp * m22
-            inv_s = 1.0 / (w_a2 + w_p2)
-            w_a2 *= inv_s
-            w_p2 *= inv_s
-            r2 = (re_next + (wa * k_a + wp * k_p) * dq_t) * inv_s
-            if r2 < w_a2 * t_a_max + w_p2 * t_p_max - 1e-12:
-                wa_e[t] = w_a2
-                wp_e[t] = w_p2
-                rhs_e[t] = r2
-                re_next = r2
-            else:
-                re_next = inf
-        else:
-            r2 = (e_box_max + wk_e0 * dq_t) * inv_se0
-            if r2 < box_e0:
-                wa_e[t] = wa_e0
-                wp_e[t] = wp_e0
-                rhs_e[t] = r2
-                re_next = r2
-
-        # 4. Exact 2-node power-limited air-ceiling half-space (mid-horizon peak spikes)
-        if ra_next < inf:
-            wa = wa_a[t + 1]
-            wp = wp_a[t + 1]
-            w_a3 = wa * m11 + wp * m21
-            w_p3 = wa * m12 + wp * m22
-            inv_s = 1.0 / (w_a3 + w_p3)
-            w_a3 *= inv_s
-            w_p3 *= inv_s
-            r3 = (ra_next + (wa * k_a + wp * k_p) * dq_t) * inv_s
-            if r3 < w_a3 * t_a_max + w_p3 * t_p_max - 1e-12:
-                wa_a[t] = w_a3
-                wp_a[t] = w_p3
-                rhs_a[t] = r3
-                ra_next = r3
-            else:
-                ra_next = inf
-        else:
-            r3 = (t_a_max + k_a * dq_t) * inv_sa0
-            if r3 < box_a0:
-                wa_a[t] = wa_a0
-                wp_a[t] = wp_a0
-                rhs_a[t] = r3
-                ra_next = r3
-
-    return _BackwardEnvelope(
-        t_p_req=t_p_req,
-        q_avail=q_avail,
-        wa_p=wa_p,
-        wp_p=wp_p,
-        rhs_p=rhs_p,
-        wa_e=wa_e,
-        wp_e=wp_e,
-        rhs_e=rhs_e,
-        wa_a=wa_a,
-        wp_a=wp_a,
-        rhs_a=rhs_a,
-    )
+    return _BackwardEnvelope(q_avail=q_avail, active=active)
 
 
 def _run_flexible_candidate(
@@ -1317,18 +1303,8 @@ def _run_flexible_candidate(
     allow_export = sc.allow_export
     max_export_kw = sc.max_export_kw
 
-    t_p_req = env.t_p_req
     q_avail = env.q_avail
-    wa_p = env.wa_p
-    wp_p = env.wp_p
-    rhs_p = env.rhs_p
-    wa_e = env.wa_e
-    wp_e = env.wp_e
-    rhs_e = env.rhs_e
-    wa_a = env.wa_a
-    wp_a = env.wp_a
-    rhs_a = env.rhs_a
-    inf = math.inf
+    active_env = env.active
 
     c_imp = signals.c_imp
     c_pv = signals.c_pv
@@ -1378,44 +1354,12 @@ def _run_flexible_candidate(
         if q_haccp_hi > q_max:
             q_haccp_hi = q_max
 
-        # Exact 2-node backward-reachability lower bounds (peak cap & terminal invariant)
+        # Exact 2-node backward-viability frontier lower bounds (HACCP, peak cap & terminal)
         q_env_lo = q_haccp_lo
-        t_next = t + 1
-        tp_req_next = t_p_req[t_next]
-        if k_p > 0.0 and tp_req_next < t_p_max:
-            q_tp_req = (t_p_free - tp_req_next) * inv_k_p
-            if q_tp_req > q_env_lo:
-                q_env_lo = q_tp_req
-
-        rhs_p_next = rhs_p[t_next]
-        if rhs_p_next < inf:
-            wa = wa_p[t_next]
-            wp = wp_p[t_next]
-            wk = wa * k_a + wp * k_p
-            if wk > 0.0:
-                q_req = (wa * t_a_free + wp * t_p_free - rhs_p_next) / wk
-                if q_req > q_env_lo:
-                    q_env_lo = q_req
-
-        rhs_e_next = rhs_e[t_next]
-        if rhs_e_next < inf:
-            wa = wa_e[t_next]
-            wp = wp_e[t_next]
-            wk = wa * k_a + wp * k_p
-            if wk > 0.0:
-                q_req = (wa * t_a_free + wp * t_p_free - rhs_e_next) / wk
-                if q_req > q_env_lo:
-                    q_env_lo = q_req
-
-        rhs_a_next = rhs_a[t_next]
-        if rhs_a_next < inf:
-            wa = wa_a[t_next]
-            wp = wp_a[t_next]
-            wk = wa * k_a + wp * k_p
-            if wk > 0.0:
-                q_req = (wa * t_a_free + wp * t_p_free - rhs_a_next) / wk
-                if q_req > q_env_lo:
-                    q_env_lo = q_req
+        for wa, wp, rhs_val, inv_wk in active_env[t + 1]:
+            q_req = (wa * t_a_free + wp * t_p_free - rhs_val) * inv_wk
+            if q_req > q_env_lo:
+                q_env_lo = q_req
 
         # Peak-cap upper limit (never override hard HACCP feasibility!)
         q_cap_t = q_avail[t]

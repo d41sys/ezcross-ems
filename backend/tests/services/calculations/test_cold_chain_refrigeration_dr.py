@@ -1138,6 +1138,158 @@ class TestControlPhysicsRegressions:
             assert res["kpis"]["cost_savings_pct"] > 5.0
             assert res["kpis"]["terminal_state_verified"] is True
 
+    def test_asymmetric_air_ceiling_no_backward_envelope_shadowing_or_holes(
+        self,
+    ) -> None:
+        """Exact 2D viability frontier prevents blind-spot holes when t_air_max > t_prod_max."""
+        n, dt = 192, 0.25
+        res = calculate_cold_chain_refrigeration_dr(
+            {
+                "refrigerant": "co2_r744",
+                "step_hours": dt,
+                "t_ambient_c": [
+                    10.0 if ((i * dt) % 24.0) < 8.0 else 34.0 for i in range(n)
+                ],
+                "import_price_eur_per_kwh": [
+                    0.04
+                    if ((i * dt) % 24.0) < 8.0
+                    else (0.35 if ((i * dt) % 24.0) < 20.0 else 0.12)
+                    for i in range(n)
+                ],
+                "q_infiltration_kw": [
+                    6.0 if ((i * dt) % 24.0) < 8.0 else 15.0 for i in range(n)
+                ],
+                "aux_elec_kw": 1.0,
+                "c_air_kwh_per_k": 5.0,
+                "c_product_kwh_per_k": 60.0,
+                "ua_wall_kw_per_k": 0.35,
+                "ua_air_product_kw_per_k": 15.0,
+                "q_cool_max_kw": 50.0,
+                "t_product_min_c": -24.0,
+                "t_product_max_c": -18.0,
+                "t_air_min_c": -26.0,
+                "t_air_max_c": -15.0,
+                "t_setpoint_c": -18.5,
+                "t_air_init_c": -18.5,
+                "t_product_init_c": -18.5,
+                "include_timeseries": False,
+            }
+        )
+        assert res["baseline"]["haccp_violation_steps"] == 0
+        assert res["flexible"]["selected_strategy"] != "baseline_fallback"
+        assert res["flexible"]["haccp_violation_steps"] == 0
+        assert res["kpis"]["cost_savings_pct"] > 55.0
+        assert res["kpis"]["terminal_state_verified"] is True
+        assert res["flexible"]["max_thermal_balance_residual_kwh"] <= 1e-10
+        assert res["flexible"]["max_electrical_balance_residual_kw"] <= 1e-10
+
+    def test_multi_step_upper_viability_frontier_sweep_zero_fallbacks(self) -> None:
+        """Asymmetric air/product bounds with defrost and peak tariffs never collapse."""
+        rng = random.Random(20261004)
+        base_feasible = 0
+        for trial in range(50):
+            dt = rng.choice([0.25, 0.5, 1.0])
+            n = int(round(48.0 / dt))
+            t_air_max = rng.uniform(-17.0, -12.0)
+            t_air_min = rng.uniform(-28.0, -24.0)
+            q_def = [0.0] * n
+            if trial % 3 == 0:
+                for i in range(n):
+                    hr = (i * dt) % 24.0
+                    if 13.0 <= hr < 13.5 or 1.0 <= hr < 1.5:
+                        q_def[i] = rng.uniform(4.0, 12.0)
+            res = calculate_cold_chain_refrigeration_dr(
+                {
+                    "refrigerant": rng.choice(["co2_r744", "ammonia_r717"]),
+                    "step_hours": dt,
+                    "t_ambient_c": [
+                        10.0 if ((i * dt) % 24.0) < 8.0 else 34.0 for i in range(n)
+                    ],
+                    "import_price_eur_per_kwh": [
+                        0.04
+                        if ((i * dt) % 24.0) < 8.0
+                        else (0.35 if ((i * dt) % 24.0) < 20.0 else 0.12)
+                        for i in range(n)
+                    ],
+                    "q_infiltration_kw": [
+                        6.0 if ((i * dt) % 24.0) < 8.0 else 15.0 for i in range(n)
+                    ],
+                    "q_defrost_kw": q_def,
+                    "aux_elec_kw": 1.0,
+                    "peak_demand_charge_eur_per_kw": rng.choice([0.0, 0.0, 4.0]),
+                    "c_air_kwh_per_k": rng.uniform(2.0, 10.0),
+                    "c_product_kwh_per_k": rng.uniform(30.0, 100.0),
+                    "ua_wall_kw_per_k": rng.uniform(0.2, 0.6),
+                    "ua_air_product_kw_per_k": rng.uniform(5.0, 30.0),
+                    "q_cool_max_kw": rng.uniform(35.0, 70.0),
+                    "t_product_min_c": -24.0,
+                    "t_product_max_c": -18.0,
+                    "t_air_min_c": t_air_min,
+                    "t_air_max_c": t_air_max,
+                    "t_setpoint_c": -18.5,
+                    "t_air_init_c": -18.5,
+                    "t_product_init_c": -18.5,
+                    "include_timeseries": False,
+                }
+            )
+            if res["baseline"]["haccp_violation_steps"] == 0:
+                base_feasible += 1
+                assert res["flexible"]["selected_strategy"] != "baseline_fallback", (
+                    f"Baseline-feasible trial {trial} collapsed to baseline_fallback"
+                )
+                assert res["flexible"]["haccp_violation_steps"] == 0
+                assert res["kpis"]["cost_savings_pct"] > 15.0
+                assert res["kpis"]["terminal_state_verified"] is True
+        assert base_feasible >= 40
+
+    def test_backward_viability_frontier_handles_decoupled_and_infeasible_edges(
+        self,
+    ) -> None:
+        """Decoupled ua_ap=0 and under-sized infeasible q_cool_max remain finite and clean."""
+        n, dt = 96, 0.25
+        base = {
+            "refrigerant": "co2_r744",
+            "step_hours": dt,
+            "t_ambient_c": [
+                10.0 if ((i * dt) % 24.0) < 8.0 else 34.0 for i in range(n)
+            ],
+            "import_price_eur_per_kwh": [
+                0.04 if ((i * dt) % 24.0) < 8.0 else 0.35 for i in range(n)
+            ],
+            "q_infiltration_kw": [
+                6.0 if ((i * dt) % 24.0) < 8.0 else 15.0 for i in range(n)
+            ],
+            "aux_elec_kw": 1.0,
+            "c_air_kwh_per_k": 5.0,
+            "c_product_kwh_per_k": 60.0,
+            "ua_wall_kw_per_k": 0.35,
+            "ua_air_product_kw_per_k": 0.0,
+            "q_cool_max_kw": 50.0,
+            "t_product_min_c": -24.0,
+            "t_product_max_c": -18.0,
+            "t_air_min_c": -26.0,
+            "t_air_max_c": -15.0,
+            "t_setpoint_c": -18.5,
+            "t_air_init_c": -18.5,
+            "t_product_init_c": -18.5,
+            "include_timeseries": False,
+        }
+        res_dec = calculate_cold_chain_refrigeration_dr(base)
+        assert res_dec["flexible"]["haccp_violation_steps"] == 0
+        assert res_dec["flexible"]["selected_strategy"] != "baseline_fallback"
+
+        # Severe heatwave with undersized cooling triggers infeasible frontier collapse
+        infeas = dict(base)
+        infeas["ua_air_product_kw_per_k"] = 15.0
+        infeas["q_cool_max_kw"] = 10.0
+        infeas["q_infiltration_kw"] = [25.0] * n
+        res_inf = calculate_cold_chain_refrigeration_dr(infeas)
+        assert math.isfinite(res_inf["flexible"]["total_cost_eur"])
+        assert (
+            res_inf["flexible"]["haccp_violation_steps"]
+            <= res_inf["baseline"]["haccp_violation_steps"]
+        )
+
 
 # ---------------------------------------------------------------------------
 # 6. Strict Validation & Structural Code-Quality Guards
