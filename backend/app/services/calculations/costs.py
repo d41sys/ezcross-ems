@@ -1,7 +1,9 @@
 # All pure functions, no DB calls
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import math
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from app.services.config_service import CalculationConfig
@@ -52,9 +54,103 @@ LIFETIME_YEARS: dict[str, int] = {
 }
 
 
+def _normalize_zero(value: float) -> float:
+    """Normalize -0.0 to 0.0 for clean deterministic and JSON-safe floats."""
+    return 0.0 if value == 0.0 else value
+
+
+def _require_finite_float(
+    value: Any,
+    name: str,
+    *,
+    min_value: float | None = None,
+) -> float:
+    """Validate that *value* is a finite non-bool real number meeting bounds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            f"{name} must be a finite real number, got {type(value).__name__}"
+        )
+    try:
+        result = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} is out of finite float range") from exc
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    if min_value is not None and result < min_value:
+        raise ValueError(f"{name} must be >= {min_value}, got {result}")
+    return _normalize_zero(result)
+
+
+def _require_positive_int(value: Any, name: str) -> int:
+    """Validate that *value* is a positive non-bool integer."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive integer, got bool")
+    if isinstance(value, int):
+        result = value
+    elif isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError(f"{name} must be a positive integer, got {value!r}")
+        result = int(value)
+    else:
+        raise ValueError(
+            f"{name} must be a positive integer, got {type(value).__name__}"
+        )
+    if result < 1:
+        raise ValueError(f"{name} must be >= 1, got {result}")
+    try:
+        float(result)
+    except OverflowError as exc:
+        raise ValueError(f"{name} is out of finite float range") from exc
+    return result
+
+
+def _ensure_finite_output(value: float, name: str) -> float:
+    """Verify a computed float is finite and normalize -0.0."""
+    if not math.isfinite(value):
+        raise ValueError(f"{name} produced a non-finite result: {value!r}")
+    return _normalize_zero(value)
+
+
+def _validate_config(config: CalculationConfig | None) -> Mapping[str, Any] | None:
+    """Ensure optional *config* is a mapping without mutating it."""
+    if config is None:
+        return None
+    if not isinstance(config, Mapping):
+        raise ValueError(
+            f"config must be a mapping or None, got {type(config).__name__}"
+        )
+    return config
+
+
+def _get_submapping(
+    container: Mapping[str, Any],
+    key: str,
+    path: str,
+) -> Mapping[str, Any]:
+    """Safely fetch an optional nested mapping from *container*."""
+    sub = container.get(key)
+    if sub is None:
+        return {}
+    if not isinstance(sub, Mapping):
+        raise ValueError(f"{path}.{key} must be a mapping, got {type(sub).__name__}")
+    return sub
+
+
 def _normalise(asset_type: str) -> str:
     """Normalise asset type to lowercase key used in cost tables."""
-    return asset_type.lower()
+    if not isinstance(asset_type, str) or not asset_type.strip():
+        raise ValueError("asset_type must be a non-empty string")
+    return asset_type.strip().lower()
+
+
+def _pv_annuity_factor(discount_rate: float, lifetime_years: int) -> float:
+    """Compute present-value annuity factor (1 - (1 + r)^-n) / r stably."""
+    if discount_rate == 0.0:
+        return _ensure_finite_output(float(lifetime_years), "pv_factor")
+    # log1p / expm1 avoids catastrophic cancellation near r = 0 and overflow at huge r.
+    exponent = -lifetime_years * math.log1p(discount_rate)
+    factor = -math.expm1(exponent) / discount_rate
+    return _ensure_finite_output(factor, "pv_factor")
 
 
 def calc_capex(
@@ -64,13 +160,19 @@ def calc_capex(
 ) -> float:
     """Total CAPEX in EUR. Battery uses kWh capacity."""
     key = _normalise(asset_type)
-    if config:
-        costs_cfg = config.get("costs", {})
-        capex_rates = costs_cfg.get("capex_eur_per_kw", {}) if costs_cfg else {}
-        rate: float = float(capex_rates.get(key, CAPEX_EUR_PER_KW.get(key, 1000)))
+    capacity = _require_finite_float(capacity_kw, "capacity_kw", min_value=0.0)
+    cfg = _validate_config(config)
+
+    default_rate = CAPEX_EUR_PER_KW.get(key, 1000.0)
+    if cfg is not None:
+        costs_cfg = _get_submapping(cfg, "costs", "config")
+        capex_rates = _get_submapping(costs_cfg, "capex_eur_per_kw", "config.costs")
+        raw_rate: Any = capex_rates[key] if key in capex_rates else default_rate
     else:
-        rate = CAPEX_EUR_PER_KW.get(key, 1000)
-    return rate * capacity_kw
+        raw_rate = default_rate
+
+    rate = _require_finite_float(raw_rate, "capex_eur_per_kw", min_value=0.0)
+    return _ensure_finite_output(rate * capacity, "capex")
 
 
 def calc_annual_opex(
@@ -81,13 +183,20 @@ def calc_annual_opex(
     """Annual OPEX in EUR/year."""
     key = _normalise(asset_type)
     capex = calc_capex(asset_type, capacity_kw, config)
-    if config:
-        costs_cfg = config.get("costs", {})
-        opex_fractions = costs_cfg.get("opex_fraction", {}) if costs_cfg else {}
-        fraction: float = float(opex_fractions.get(key, OPEX_FRACTION.get(key, 0.02)))
+    cfg = _validate_config(config)
+
+    default_fraction = OPEX_FRACTION.get(key, 0.02)
+    if cfg is not None:
+        costs_cfg = _get_submapping(cfg, "costs", "config")
+        opex_fractions = _get_submapping(costs_cfg, "opex_fraction", "config.costs")
+        raw_fraction: Any = (
+            opex_fractions[key] if key in opex_fractions else default_fraction
+        )
     else:
-        fraction = OPEX_FRACTION.get(key, 0.02)
-    return capex * fraction
+        raw_fraction = default_fraction
+
+    fraction = _require_finite_float(raw_fraction, "opex_fraction", min_value=0.0)
+    return _ensure_finite_output(capex * fraction, "annual_opex")
 
 
 def calc_lcoe(
@@ -98,30 +207,43 @@ def calc_lcoe(
     config: CalculationConfig | None = None,
 ) -> float:
     """Levelized Cost of Energy in EUR/kWh."""
-    if annual_energy_kwh <= 0:
-        return 0.0
     key = _normalise(asset_type)
-    if config:
-        costs_cfg = config.get("costs", {})
-        lifetime_cfg = costs_cfg.get("lifetime_years", {}) if costs_cfg else {}
-        lifetime: int = int(lifetime_cfg.get(key, LIFETIME_YEARS.get(key, 20)))
-        dr: float = float(
-            costs_cfg.get("discount_rate", discount_rate)
-            if costs_cfg
-            else discount_rate
+    _require_finite_float(capacity_kw, "capacity_kw", min_value=0.0)
+    energy = _require_finite_float(annual_energy_kwh, "annual_energy_kwh")
+    base_dr = _require_finite_float(discount_rate, "discount_rate", min_value=0.0)
+    cfg = _validate_config(config)
+
+    default_lifetime = LIFETIME_YEARS.get(key, 20)
+    if cfg is not None:
+        costs_cfg = _get_submapping(cfg, "costs", "config")
+        lifetime_cfg = _get_submapping(costs_cfg, "lifetime_years", "config.costs")
+        raw_lifetime: Any = (
+            lifetime_cfg[key] if key in lifetime_cfg else default_lifetime
+        )
+        raw_dr: Any = (
+            costs_cfg["discount_rate"] if "discount_rate" in costs_cfg else base_dr
         )
     else:
-        lifetime = LIFETIME_YEARS.get(key, 20)
-        dr = discount_rate
+        raw_lifetime = default_lifetime
+        raw_dr = base_dr
+
+    lifetime = _require_positive_int(raw_lifetime, "lifetime_years")
+    dr = _require_finite_float(raw_dr, "discount_rate", min_value=0.0)
+
     capex = calc_capex(asset_type, capacity_kw, config)
     opex = calc_annual_opex(asset_type, capacity_kw, config)
-    if dr > 0:
-        pv_factor = (1 - (1 + dr) ** -lifetime) / dr
-    else:
-        pv_factor = float(lifetime)
-    total_cost = capex + opex * pv_factor
-    total_energy = annual_energy_kwh * lifetime
-    return total_cost / total_energy
+
+    if energy <= 0.0:
+        return 0.0
+
+    pv_factor = _pv_annuity_factor(dr, lifetime)
+    opex_pv = _ensure_finite_output(opex * pv_factor, "opex_pv")
+    try:
+        total_cost = _ensure_finite_output(math.fsum([capex, opex_pv]), "total_cost")
+    except OverflowError as exc:
+        raise ValueError("total_cost overflowed finite float range") from exc
+    total_energy = _ensure_finite_output(energy * lifetime, "total_energy")
+    return _ensure_finite_output(total_cost / total_energy, "lcoe")
 
 
 def calc_npv(
@@ -133,26 +255,36 @@ def calc_npv(
     config: CalculationConfig | None = None,
 ) -> float:
     """Net Present Value in EUR."""
-    dr = discount_rate
-    lt = lifetime_years
-    if config:
-        costs_cfg = config.get("costs", {})
-        dr = float(
-            costs_cfg.get("discount_rate", discount_rate)
-            if costs_cfg
-            else discount_rate
-        )
-        kpi_cfg = config.get("kpi", {})
-        lt = int(
-            kpi_cfg.get("npv_horizon_years", lifetime_years)
-            if kpi_cfg
-            else lifetime_years
-        )
-    if dr > 0:
-        pv_factor = (1 - (1 + dr) ** -lt) / dr
-    else:
-        pv_factor = float(lt)
-    return (annual_revenue - annual_opex) * pv_factor - capex
+    cap = _require_finite_float(capex, "capex", min_value=0.0)
+    revenue = _require_finite_float(annual_revenue, "annual_revenue")
+    opex = _require_finite_float(annual_opex, "annual_opex", min_value=0.0)
+    dr = _require_finite_float(discount_rate, "discount_rate", min_value=0.0)
+    lt = _require_positive_int(lifetime_years, "lifetime_years")
+    cfg = _validate_config(config)
+
+    if cfg is not None:
+        costs_cfg = _get_submapping(cfg, "costs", "config")
+        if "discount_rate" in costs_cfg:
+            dr = _require_finite_float(
+                costs_cfg["discount_rate"],
+                "config.costs.discount_rate",
+                min_value=0.0,
+            )
+        kpi_cfg = _get_submapping(cfg, "kpi", "config")
+        if "npv_horizon_years" in kpi_cfg:
+            lt = _require_positive_int(
+                kpi_cfg["npv_horizon_years"],
+                "config.kpi.npv_horizon_years",
+            )
+
+    pv_factor = _pv_annuity_factor(dr, lt)
+    pv_revenue = _ensure_finite_output(revenue * pv_factor, "pv_revenue")
+    pv_opex = _ensure_finite_output(opex * pv_factor, "pv_opex")
+    try:
+        npv = _ensure_finite_output(math.fsum([pv_revenue, -pv_opex, -cap]), "npv")
+    except OverflowError as exc:
+        raise ValueError("npv overflowed finite float range") from exc
+    return npv
 
 
 def calc_simple_payback(
@@ -161,7 +293,13 @@ def calc_simple_payback(
     annual_opex: float,
 ) -> float:
     """Simple payback period in years. Returns inf if net annual is <= 0."""
-    net_annual = annual_revenue - annual_opex
-    if net_annual <= 0:
+    cap = _require_finite_float(capex, "capex", min_value=0.0)
+    revenue = _require_finite_float(annual_revenue, "annual_revenue")
+    opex = _require_finite_float(annual_opex, "annual_opex", min_value=0.0)
+    try:
+        net_annual = _ensure_finite_output(math.fsum([revenue, -opex]), "net_annual")
+    except OverflowError as exc:
+        raise ValueError("net_annual overflowed finite float range") from exc
+    if net_annual <= 0.0:
         return float("inf")
-    return capex / net_annual
+    return _ensure_finite_output(cap / net_annual, "simple_payback")
