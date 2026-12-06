@@ -1362,36 +1362,59 @@ def simulate_port_cold_ironing(
     unmet_not_ready_kw_steps: list[float] = [0.0] * horizon_steps
     unmet_no_ops_berth_kw_steps: list[float] = [0.0] * horizon_steps
 
-    # BESS compensated energy state
-    e_init = bess.soc_init * bess.capacity_kwh
-    e_min = bess.soc_min * bess.capacity_kwh
-    e_max = bess.soc_max * bess.capacity_kwh
+    # BESS compensated energy state & hoisted loop-invariant parameters
+    bess_active = bess.active
+    bess_cap = bess.capacity_kwh
+    bess_max_ch = bess.max_charge_kw
+    bess_max_dis = bess.max_discharge_kw
+    bess_eta_ch = bess.eta_charge
+    bess_eta_dis = bess.eta_discharge
+    bess_dis_price_thr = bess.discharge_price_threshold_eur_per_kwh
+    e_init = bess.soc_init * bess_cap
+    e_min = bess.soc_min * bess_cap
+    e_max = bess.soc_max * bess_cap
     e_delta_sum = 0.0
     e_delta_comp = 0.0
     bess_delta_e_steps: list[float] = [0.0] * horizon_steps
+
+    charge_ceiling_kw = (
+        min(substation_limit_kw, effective_peak_target_kw)
+        if effective_peak_target_kw is not None
+        else 0.0
+    )
+    peak_target = (
+        effective_peak_target_kw
+        if effective_peak_target_kw is not None
+        else substation_limit_kw
+    )
+    export_cap = export_limit_kw if allow_grid_export else 0.0
+    charge_price_limit = effective_charge_price_threshold + _EPS
 
     max_power_balance_residual_kw = 0.0
     peak_unshaved_ops_grid_demand_kw = 0.0
     active_calls: set[int] = set()
 
     for t in range(horizon_steps):
-        for c_idx in departures_at[t]:
-            active_calls.discard(c_idx)
-        for c_idx in arrivals_at[t]:
-            active_calls.add(c_idx)
+        if departures_at[t]:
+            for c_idx in departures_at[t]:
+                active_calls.discard(c_idx)
+        if arrivals_at[t]:
+            for c_idx in arrivals_at[t]:
+                active_calls.add(c_idx)
 
-        ts_active_berths[t] = len(active_calls)
+        n_active = len(active_calls)
+        ts_active_berths[t] = n_active
         pv_kw = pv_series[t]
         import_price = import_prices[t]
 
-        if bess.active:
+        if bess_active:
             bess_max_dis_now = _safe_max_discharge_kw(
                 e_init,
                 e_delta_sum,
                 e_delta_comp,
                 e_min,
-                bess.max_discharge_kw,
-                bess.eta_discharge,
+                bess_max_dis,
+                bess_eta_dis,
                 step_hours,
             )
             bess_max_ch_now = _safe_max_charge_kw(
@@ -1399,177 +1422,188 @@ def simulate_port_cold_ironing(
                 e_delta_sum,
                 e_delta_comp,
                 e_max,
-                bess.max_charge_kw,
-                bess.eta_charge,
+                bess_max_ch,
+                bess_eta_ch,
                 step_hours,
             )
         else:
             bess_max_dis_now = 0.0
             bess_max_ch_now = 0.0
 
-        # Classify active calls at step t
-        eligible_in_scope: list[tuple[int, float, float, float, float]] = []
-        eligible_exempt: list[tuple[int, float, float, float, float]] = []
-        eligible_capable_map: dict[int, float] = {}
+        if n_active == 0:
+            ops_grid_draw_kw = 0.0
+        else:
+            # Classify active calls at step t
+            eligible_in_scope: list[tuple[int, float, float, float, float]] = []
+            eligible_exempt: list[tuple[int, float, float, float, float]] = []
+            eligible_capable_map: dict[int, float] = {}
 
-        step_unmet_no_ops = 0.0
-        step_unmet_not_ready = 0.0
-        step_unmet_transition = 0.0
-        step_unmet_berth_cap = 0.0
-        step_unmet_feeder = 0.0
-        step_aux_list: list[float] = []
+            step_unmet_no_ops = 0.0
+            step_unmet_not_ready = 0.0
+            step_unmet_transition = 0.0
+            step_unmet_berth_cap = 0.0
+            step_unmet_feeder = 0.0
+            step_aux_list: list[float] = []
 
-        for c_idx in sorted(active_calls):
-            call = calls[c_idx]
-            berth = call_berths[c_idx]
-            acc = call_acc[c_idx]
-            load_kw = call.berth_load_kw
+            for c_idx in sorted(active_calls):
+                call = calls[c_idx]
+                berth = call_berths[c_idx]
+                acc = call_acc[c_idx]
+                load_kw = call.berth_load_kw
 
-            if berth.ops_type == "none":
-                acc.aux_diesel_steps.append(load_kw)
-                acc.ops_delivered_steps.append(0.0)
-                acc.ops_grid_draw_steps.append(0.0)
-                acc.ops_conv_loss_steps.append(0.0)
-                acc.ops_standby_loss_steps.append(0.0)
-                if load_kw > _EPS:
-                    acc.unmet_reasons.add("berth_no_ops")
-                    step_unmet_no_ops += load_kw
-                    step_aux_list.append(load_kw)
-                continue
+                if berth.ops_type == "none":
+                    acc.aux_diesel_steps.append(load_kw)
+                    acc.ops_delivered_steps.append(0.0)
+                    acc.ops_grid_draw_steps.append(0.0)
+                    acc.ops_conv_loss_steps.append(0.0)
+                    acc.ops_standby_loss_steps.append(0.0)
+                    if load_kw > _EPS:
+                        acc.unmet_reasons.add("berth_no_ops")
+                        step_unmet_no_ops += load_kw
+                        step_aux_list.append(load_kw)
+                    continue
 
-            if not call.ops_ready:
-                acc.aux_diesel_steps.append(load_kw)
-                acc.ops_delivered_steps.append(0.0)
-                acc.ops_grid_draw_steps.append(0.0)
-                acc.ops_conv_loss_steps.append(0.0)
-                acc.ops_standby_loss_steps.append(0.0)
-                if load_kw > _EPS:
-                    acc.unmet_reasons.add("vessel_not_ops_ready")
-                    step_unmet_not_ready += load_kw
-                    step_aux_list.append(load_kw)
-                continue
+                if not call.ops_ready:
+                    acc.aux_diesel_steps.append(load_kw)
+                    acc.ops_delivered_steps.append(0.0)
+                    acc.ops_grid_draw_steps.append(0.0)
+                    acc.ops_conv_loss_steps.append(0.0)
+                    acc.ops_standby_loss_steps.append(0.0)
+                    if load_kw > _EPS:
+                        acc.unmet_reasons.add("vessel_not_ops_ready")
+                        step_unmet_not_ready += load_kw
+                        step_aux_list.append(load_kw)
+                    continue
 
-            in_connect = t < call.arrival_step + call.connect_steps
-            in_disconnect = t >= call.departure_step - call.disconnect_steps
-            if in_connect or in_disconnect:
-                acc.aux_diesel_steps.append(load_kw)
-                acc.ops_delivered_steps.append(0.0)
-                acc.ops_grid_draw_steps.append(0.0)
-                acc.ops_conv_loss_steps.append(0.0)
-                acc.ops_standby_loss_steps.append(0.0)
-                acc.allowed_transition_hour_steps.append(step_hours)
-                if load_kw > _EPS:
-                    acc.unmet_reasons.add(
-                        "connection_transition"
-                        if in_connect
-                        else "disconnection_transition"
+                in_connect = t < call.arrival_step + call.connect_steps
+                in_disconnect = t >= call.departure_step - call.disconnect_steps
+                if in_connect or in_disconnect:
+                    acc.aux_diesel_steps.append(load_kw)
+                    acc.ops_delivered_steps.append(0.0)
+                    acc.ops_grid_draw_steps.append(0.0)
+                    acc.ops_conv_loss_steps.append(0.0)
+                    acc.ops_standby_loss_steps.append(0.0)
+                    acc.allowed_transition_hour_steps.append(step_hours)
+                    if load_kw > _EPS:
+                        acc.unmet_reasons.add(
+                            "connection_transition"
+                            if in_connect
+                            else "disconnection_transition"
+                        )
+                        step_unmet_transition += load_kw
+                        step_aux_list.append(load_kw)
+                    continue
+
+                # OPS-eligible hoteling step
+                capable_ops_kw = min(load_kw, berth.max_power_kw)
+                berth_cap_shortfall = max(0.0, load_kw - capable_ops_kw)
+                if berth_cap_shortfall > _EPS:
+                    acc.unmet_reasons.add("berth_capacity_limit")
+                    step_unmet_berth_cap += berth_cap_shortfall
+
+                eta_total = call_eta_total[c_idx]
+                if capable_ops_kw > _EPS:
+                    desired_grid_kw = capable_ops_kw / eta_total + berth.standby_loss_kw
+                else:
+                    desired_grid_kw = 0.0
+
+                eligible_capable_map[c_idx] = capable_ops_kw
+                entry = (
+                    c_idx,
+                    desired_grid_kw,
+                    capable_ops_kw,
+                    eta_total,
+                    berth.standby_loss_kw,
+                )
+                if call_in_scope[c_idx]:
+                    eligible_in_scope.append(entry)
+                else:
+                    eligible_exempt.append(entry)
+
+            # Allocate terminal feeder + PV + BESS discharge budget across OPS-eligible calls
+            all_allocs: dict[int, tuple[float, float]] = {}
+            if eligible_capable_map:
+                max_supply_kw = substation_limit_kw + pv_kw + bess_max_dis_now
+                rem_budget = max_supply_kw
+                if eligible_in_scope:
+                    alloc_t1, rem_budget = _allocate_feeder_tier(
+                        eligible_in_scope, rem_budget
                     )
-                    step_unmet_transition += load_kw
-                    step_aux_list.append(load_kw)
-                continue
+                    all_allocs.update(alloc_t1)
+                if eligible_exempt:
+                    alloc_t2, _ = _allocate_feeder_tier(eligible_exempt, rem_budget)
+                    all_allocs.update(alloc_t2)
 
-            # OPS-eligible hoteling step
-            capable_ops_kw = min(load_kw, berth.max_power_kw)
-            berth_cap_shortfall = max(0.0, load_kw - capable_ops_kw)
-            if berth_cap_shortfall > _EPS:
-                acc.unmet_reasons.add("berth_capacity_limit")
-                step_unmet_berth_cap += berth_cap_shortfall
+            step_ops_del_list: list[float] = []
+            step_ops_grid_list: list[float] = []
+            step_ops_conv_list: list[float] = []
+            step_ops_standby_list: list[float] = []
 
-            eta_total = call_eta_total[c_idx]
-            if capable_ops_kw > _EPS:
-                desired_grid_kw = capable_ops_kw / eta_total + berth.standby_loss_kw
-            else:
-                desired_grid_kw = 0.0
+            for c_idx, capable_ops_kw in eligible_capable_map.items():
+                call = calls[c_idx]
+                berth = call_berths[c_idx]
+                acc = call_acc[c_idx]
+                eta_total = call_eta_total[c_idx]
+                load_kw = call.berth_load_kw
 
-            eligible_capable_map[c_idx] = capable_ops_kw
-            entry = (
-                c_idx,
-                desired_grid_kw,
-                capable_ops_kw,
-                eta_total,
-                berth.standby_loss_kw,
-            )
-            if call_in_scope[c_idx]:
-                eligible_in_scope.append(entry)
-            else:
-                eligible_exempt.append(entry)
+                delivered_kw, grid_draw_kw = all_allocs.get(c_idx, (0.0, 0.0))
+                if delivered_kw <= _EPS:
+                    delivered_kw = 0.0
+                    grid_draw_kw = 0.0
+                    conv_loss_kw = 0.0
+                    standby_applied_kw = 0.0
+                else:
+                    conv_loss_kw = max(0.0, delivered_kw / eta_total - delivered_kw)
+                    standby_applied_kw = berth.standby_loss_kw
+                    if call_sfc_engaged[c_idx]:
+                        acc.sfc_engaged_steps += 1
 
-        # Allocate terminal feeder + PV + BESS discharge budget across OPS-eligible calls
-        max_supply_kw = substation_limit_kw + pv_kw + bess_max_dis_now
-        alloc_t1, rem_budget = _allocate_feeder_tier(eligible_in_scope, max_supply_kw)
-        alloc_t2, _ = _allocate_feeder_tier(eligible_exempt, rem_budget)
-        all_allocs = {**alloc_t1, **alloc_t2}
+                feeder_shortfall = max(0.0, capable_ops_kw - delivered_kw)
+                if feeder_shortfall > _EPS:
+                    acc.unmet_reasons.add("substation_feeder_limit")
+                    step_unmet_feeder += feeder_shortfall
 
-        step_ops_del_list: list[float] = []
-        step_ops_grid_list: list[float] = []
-        step_ops_conv_list: list[float] = []
-        step_ops_standby_list: list[float] = []
+                aux_kw = max(0.0, load_kw - delivered_kw)
+                acc.ops_delivered_steps.append(delivered_kw)
+                acc.ops_grid_draw_steps.append(grid_draw_kw)
+                acc.ops_conv_loss_steps.append(conv_loss_kw)
+                acc.ops_standby_loss_steps.append(standby_applied_kw)
+                acc.aux_diesel_steps.append(aux_kw)
 
-        for c_idx, capable_ops_kw in eligible_capable_map.items():
-            call = calls[c_idx]
-            berth = call_berths[c_idx]
-            acc = call_acc[c_idx]
-            eta_total = call_eta_total[c_idx]
-            load_kw = call.berth_load_kw
+                if load_kw <= _EPS:
+                    acc.compliant_hour_steps.append(step_hours)
+                else:
+                    frac = min(1.0, max(0.0, delivered_kw / load_kw))
+                    if abs(1.0 - frac) <= _EPS * max(1.0, load_kw):
+                        frac = 1.0
+                    elif frac <= _EPS:
+                        frac = 0.0
+                    acc.compliant_hour_steps.append(step_hours * frac)
+                    acc.non_compliant_hour_steps.append(step_hours * (1.0 - frac))
 
-            delivered_kw, grid_draw_kw = all_allocs.get(c_idx, (0.0, 0.0))
-            if delivered_kw <= _EPS:
-                delivered_kw = 0.0
-                grid_draw_kw = 0.0
-                conv_loss_kw = 0.0
-                standby_applied_kw = 0.0
-            else:
-                conv_loss_kw = max(0.0, delivered_kw / eta_total - delivered_kw)
-                standby_applied_kw = berth.standby_loss_kw
-                if call_sfc_engaged[c_idx]:
-                    acc.sfc_engaged_steps += 1
+                step_ops_del_list.append(delivered_kw)
+                step_ops_grid_list.append(grid_draw_kw)
+                step_ops_conv_list.append(conv_loss_kw)
+                step_ops_standby_list.append(standby_applied_kw)
+                if aux_kw > _EPS:
+                    step_aux_list.append(aux_kw)
 
-            feeder_shortfall = max(0.0, capable_ops_kw - delivered_kw)
-            if feeder_shortfall > _EPS:
-                acc.unmet_reasons.add("substation_feeder_limit")
-                step_unmet_feeder += feeder_shortfall
+            ops_delivered_kw = math.fsum(step_ops_del_list)
+            ops_grid_draw_kw = math.fsum(step_ops_grid_list)
+            ops_conv_loss_kw = math.fsum(step_ops_conv_list)
+            ops_standby_loss_kw = math.fsum(step_ops_standby_list)
+            aux_diesel_kw = math.fsum(step_aux_list)
 
-            aux_kw = max(0.0, load_kw - delivered_kw)
-            acc.ops_delivered_steps.append(delivered_kw)
-            acc.ops_grid_draw_steps.append(grid_draw_kw)
-            acc.ops_conv_loss_steps.append(conv_loss_kw)
-            acc.ops_standby_loss_steps.append(standby_applied_kw)
-            acc.aux_diesel_steps.append(aux_kw)
-
-            if load_kw <= _EPS:
-                acc.compliant_hour_steps.append(step_hours)
-            else:
-                frac = min(1.0, max(0.0, delivered_kw / load_kw))
-                if abs(1.0 - frac) <= _EPS * max(1.0, load_kw):
-                    frac = 1.0
-                elif frac <= _EPS:
-                    frac = 0.0
-                acc.compliant_hour_steps.append(step_hours * frac)
-                acc.non_compliant_hour_steps.append(step_hours * (1.0 - frac))
-
-            step_ops_del_list.append(delivered_kw)
-            step_ops_grid_list.append(grid_draw_kw)
-            step_ops_conv_list.append(conv_loss_kw)
-            step_ops_standby_list.append(standby_applied_kw)
-            if aux_kw > _EPS:
-                step_aux_list.append(aux_kw)
-
-        ops_delivered_kw = math.fsum(step_ops_del_list)
-        ops_grid_draw_kw = math.fsum(step_ops_grid_list)
-        ops_conv_loss_kw = math.fsum(step_ops_conv_list)
-        ops_standby_loss_kw = math.fsum(step_ops_standby_list)
-        aux_diesel_kw = math.fsum(step_aux_list)
-
-        ts_ops_delivered_kw[t] = ops_delivered_kw
-        ts_ops_grid_draw_kw[t] = ops_grid_draw_kw
-        ts_ops_conv_loss_kw[t] = ops_conv_loss_kw
-        ts_ops_standby_loss_kw[t] = ops_standby_loss_kw
-        ts_aux_diesel_kw[t] = aux_diesel_kw
-        unmet_no_ops_berth_kw_steps[t] = step_unmet_no_ops
-        unmet_not_ready_kw_steps[t] = step_unmet_not_ready
-        unmet_transition_kw_steps[t] = step_unmet_transition
-        unmet_berth_cap_kw_steps[t] = step_unmet_berth_cap
-        unmet_feeder_limit_kw_steps[t] = step_unmet_feeder
+            ts_ops_delivered_kw[t] = ops_delivered_kw
+            ts_ops_grid_draw_kw[t] = ops_grid_draw_kw
+            ts_ops_conv_loss_kw[t] = ops_conv_loss_kw
+            ts_ops_standby_loss_kw[t] = ops_standby_loss_kw
+            ts_aux_diesel_kw[t] = aux_diesel_kw
+            unmet_no_ops_berth_kw_steps[t] = step_unmet_no_ops
+            unmet_not_ready_kw_steps[t] = step_unmet_not_ready
+            unmet_transition_kw_steps[t] = step_unmet_transition
+            unmet_berth_cap_kw_steps[t] = step_unmet_berth_cap
+            unmet_feeder_limit_kw_steps[t] = step_unmet_feeder
 
         net_load_kw = ops_grid_draw_kw - pv_kw
         if net_load_kw > peak_unshaved_ops_grid_demand_kw:
@@ -1578,28 +1612,17 @@ def simulate_port_cold_ironing(
         # Step 2: Shore-side BESS peak shaving, feeder support, and recharging
         bess_charge_kw = 0.0
         bess_discharge_kw = 0.0
-        charge_ceiling_kw = (
-            min(substation_limit_kw, effective_peak_target_kw)
-            if effective_peak_target_kw is not None
-            else 0.0
-        )
-        allow_grid_charge = import_price <= effective_charge_price_threshold + _EPS
+        allow_grid_charge = import_price <= charge_price_limit
 
         if net_load_kw > _EPS:
-            if bess.active and bess_max_dis_now > _EPS:
+            if bess_active and bess_max_dis_now > _EPS:
                 feeder_need_kw = max(0.0, net_load_kw - substation_limit_kw)
-                peak_target = (
-                    effective_peak_target_kw
-                    if effective_peak_target_kw is not None
-                    else substation_limit_kw
-                )
                 peak_need_kw = max(0.0, net_load_kw - peak_target)
                 price_need_kw = (
                     net_load_kw
                     if (
-                        bess.discharge_price_threshold_eur_per_kwh is not None
-                        and import_price
-                        >= bess.discharge_price_threshold_eur_per_kwh - _EPS
+                        bess_dis_price_thr is not None
+                        and import_price >= bess_dis_price_thr - _EPS
                     )
                     else 0.0
                 )
@@ -1609,7 +1632,7 @@ def simulate_port_cold_ironing(
                 bess_discharge_kw = _snap_zero(min(desired_dis_kw, bess_max_dis_now))
 
             if (
-                bess.active
+                bess_active
                 and bess_discharge_kw == 0.0
                 and bess_max_ch_now > _EPS
                 and allow_grid_charge
@@ -1628,7 +1651,7 @@ def simulate_port_cold_ironing(
             bess_charge_from_pv_kw = 0.0
             bess_charge_from_grid_kw = 0.0
 
-            if bess.active and bess_max_ch_now > _EPS:
+            if bess_active and bess_max_ch_now > _EPS:
                 bess_charge_from_pv_kw = _snap_zero(min(pv_surplus_kw, bess_max_ch_now))
                 rem_pv_surplus = max(0.0, pv_surplus_kw - bess_charge_from_pv_kw)
                 rem_ch_cap = max(0.0, bess_max_ch_now - bess_charge_from_pv_kw)
@@ -1649,7 +1672,6 @@ def simulate_port_cold_ironing(
             )
 
             if rem_pv_surplus > _EPS:
-                export_cap = export_limit_kw if allow_grid_export else 0.0
                 grid_export_kw = _snap_zero(min(rem_pv_surplus, export_cap))
                 pv_curtailed_kw = _snap_zero(max(0.0, rem_pv_surplus - grid_export_kw))
                 grid_import_kw = 0.0
@@ -1661,15 +1683,15 @@ def simulate_port_cold_ironing(
                 )
 
         # Finalize BESS state with strict SoC bounds and compensated accumulation
-        if bess.active:
+        if bess_active:
             if bess_charge_kw > 0.0:
-                delta_e = bess_charge_kw * bess.eta_charge * step_hours
+                delta_e = bess_charge_kw * bess_eta_ch * step_hours
                 e_delta_sum, e_delta_comp = _neumaier_add(
                     e_delta_sum, e_delta_comp, delta_e
                 )
                 bess_delta_e_steps[t] = delta_e
             elif bess_discharge_kw > 0.0:
-                delta_e = -(bess_discharge_kw / bess.eta_discharge) * step_hours
+                delta_e = -(bess_discharge_kw / bess_eta_dis) * step_hours
                 e_delta_sum, e_delta_comp = _neumaier_add(
                     e_delta_sum, e_delta_comp, delta_e
                 )
@@ -1677,8 +1699,7 @@ def simulate_port_cold_ironing(
             else:
                 bess_delta_e_steps[t] = 0.0
 
-            e_after = e_init + e_delta_sum + e_delta_comp
-            ts_bess_soc[t] = e_after / bess.capacity_kwh
+            ts_bess_soc[t] = (e_init + e_delta_sum + e_delta_comp) / bess_cap
         else:
             ts_bess_soc[t] = bess.soc_init
 
