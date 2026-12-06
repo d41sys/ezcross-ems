@@ -26,6 +26,16 @@ import type {
   WireAgentEvent,
 } from './frames'
 import type { QuestionChoices } from './questions'
+import {
+  EMPTY_EDIT_HISTORY,
+  extractAgentEditFromToolResult,
+  recordAgentEdit as appendAgentEdit,
+  redoAgentEdit,
+  undoAgentEdit,
+  type AgentEditHistory,
+  type AgentEditInput,
+  type AgentEditRecord,
+} from './edit-history'
 
 export type ConnectionPhase = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'ended'
 
@@ -65,6 +75,8 @@ export interface AgentSnapshot {
   specialists: readonly SpecialistSnapshot[]
   /** Keyed by assistant message id. */
   reasoningSummaries: ReadonlyMap<string, ReasoningSummary>
+  /** Applied and undone agent edits for this conversation (oldest first). */
+  editHistory: AgentEditHistory
 }
 
 export const MAX_NOTICES = 50
@@ -107,6 +119,7 @@ export const INITIAL_SNAPSHOT: AgentSnapshot = Object.freeze({
   questionChoices: EMPTY_CHOICES,
   specialists: EMPTY_SPECIALISTS,
   reasoningSummaries: EMPTY_REASONING,
+  editHistory: EMPTY_EDIT_HISTORY,
 })
 
 export interface AgentStoreOptions {
@@ -176,6 +189,34 @@ export class AgentStore {
     this.#commit()
   }
 
+  /** Records a reversible agent edit (idempotent by id/toolCallId) and returns it. */
+  recordAgentEdit(input: AgentEditInput): AgentEditRecord {
+    const nextHistory = appendAgentEdit(this.#next.editHistory, input, this.#now)
+    if (nextHistory !== this.#next.editHistory) {
+      this.#next = { ...this.#next, editHistory: nextHistory }
+      this.#commit()
+    }
+    return nextHistory.find(item => item.toolCallId === input.toolCallId || (input.id !== undefined && item.id === input.id))!
+  }
+
+  /** Marks an applied agent edit as undone. Returns true when state changed. */
+  undoEdit(id: string): boolean {
+    const nextHistory = undoAgentEdit(this.#next.editHistory, id, this.#now)
+    if (nextHistory === this.#next.editHistory) return false
+    this.#next = { ...this.#next, editHistory: nextHistory }
+    this.#commit()
+    return true
+  }
+
+  /** Re-applies an undone agent edit. Returns true when state changed. */
+  redoEdit(id: string): boolean {
+    const nextHistory = redoAgentEdit(this.#next.editHistory, id)
+    if (nextHistory === this.#next.editHistory) return false
+    this.#next = { ...this.#next, editHistory: nextHistory }
+    this.#commit()
+    return true
+  }
+
   /** Drops all conversation state (phase kept), e.g. when switching threads. */
   reset(): void {
     this.#next = { ...INITIAL_SNAPSHOT, phase: this.#next.phase }
@@ -206,7 +247,18 @@ export class AgentStore {
       case 'ems':
         this.#applyEms(frame)
         break
-      case 'snapshot':
+      case 'snapshot': {
+        let editHistory: AgentEditHistory = EMPTY_EDIT_HISTORY
+        for (const entry of frame.entries) {
+          if (entry.type !== 'message' || entry.message.role !== 'toolResult' || entry.message.isError) continue
+          const extracted = extractAgentEditFromToolResult(
+            entry.message.toolCallId,
+            entry.message.toolName,
+            entry.message.details,
+            entry.message.timestamp || this.#now(),
+          )
+          if (extracted) editHistory = appendAgentEdit(editHistory, extracted, this.#now)
+        }
         this.#next = {
           ...this.#next,
           conversation: frame.conversation,
@@ -215,8 +267,10 @@ export class AgentStore {
           streamDone: false,
           working: frame.working,
           activeTools: new Map(frame.activeTools.map(tool => [tool.toolCallId, tool])),
+          editHistory,
         }
         break
+      }
       default:
         // Unknown frame kind from a newer server: ignore.
         break
@@ -236,9 +290,20 @@ export class AgentStore {
         // Upsert by id: a re-delivered message (polling, retries) replaces its entry, never duplicates it.
         const at = id == null ? -1 : s.entries.findIndex(e => e.type === 'message' && e.id === id)
         const entries = at === -1 ? [...s.entries, entry] : s.entries.map((e, i) => (i === at ? entry : e))
+        let editHistory = s.editHistory
+        if (event.message.role === 'toolResult' && !event.message.isError) {
+          const extracted = extractAgentEditFromToolResult(
+            event.message.toolCallId,
+            event.message.toolName,
+            event.message.details,
+            event.message.timestamp || this.#now(),
+          )
+          if (extracted) editHistory = appendAgentEdit(editHistory, extracted, this.#now)
+        }
         this.#next = {
           ...s,
           entries,
+          ...(editHistory !== s.editHistory ? { editHistory } : null),
           // The landed entry replaces the ghost.
           ...(event.message.role === 'assistant' ? { stream: null, streamDone: true } : null),
         }
@@ -270,10 +335,19 @@ export class AgentStore {
         break
       }
       case 'tool_execution_end': {
-        if (!s.activeTools.has(event.toolCallId)) break
-        const activeTools = new Map(s.activeTools)
-        activeTools.delete(event.toolCallId)
-        this.#next = { ...s, activeTools }
+        const hasActive = s.activeTools.has(event.toolCallId)
+        const extracted = event.isError
+          ? null
+          : extractAgentEditFromToolResult(event.toolCallId, event.toolName, event.result, this.#now())
+        const editHistory = extracted ? appendAgentEdit(s.editHistory, extracted, this.#now) : s.editHistory
+        if (!hasActive && editHistory === s.editHistory) break
+        const activeTools = hasActive ? new Map(s.activeTools) : s.activeTools
+        if (hasActive) (activeTools as Map<string, ActiveTool>).delete(event.toolCallId)
+        this.#next = {
+          ...s,
+          ...(hasActive ? { activeTools } : null),
+          ...(editHistory !== s.editHistory ? { editHistory } : null),
+        }
         break
       }
       case 'agent_start':

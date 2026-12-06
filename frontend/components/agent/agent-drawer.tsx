@@ -23,7 +23,7 @@ import {
   TrashWorkbenchIcon,
   UnarchiveWorkbenchIcon,
 } from '@/components/ui'
-import { useAgentStore } from '@/lib/agent/use-agent-store'
+import { useAgentEditHistory, useAgentStore } from '@/lib/agent/use-agent-store'
 import { deleteConversation, listConversations, updateConversation } from '@/lib/api/agent'
 import { getEnvironments } from '@/lib/api/environments'
 import { getAlgorithms, getEngines, getKpis, type ServiceType } from '@/lib/api/experiments'
@@ -31,6 +31,7 @@ import { formatRelativeTime } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type { AgentConversation, ConversationState, InputCard } from '@/types/agent'
 import { AGENT_PROMPT_SUGGESTIONS, AgentComposer } from './agent-composer'
+import { AgentEditsCard } from './agent-edits-card'
 import { useAgent } from './agent-provider'
 import { AGENT_MOTION, AgentStatusGlyph, type AgentStatusTone } from './agent-primitives'
 import { AgentTranscript, FileDiffCard } from './agent-transcript'
@@ -167,6 +168,12 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     approvePlan,
     cancelRun,
     updateInput,
+    hasPendingApproval,
+    pendingEditId,
+    editError,
+    clearEditError,
+    undoEdit,
+    redoEdit,
   } = useAgent()
 
   const conversation = useAgentStore(s => s.conversation)
@@ -182,6 +189,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
   const reasoningSummaries = useAgentStore(s => s.reasoningSummaries)
   const activeTools = useAgentStore(s => s.activeTools)
   const working = useAgentStore(s => s.working)
+  const editHistory = useAgentEditHistory()
   const fieldOptions = useInputFieldOptions(cards, token)
   const [showThreads, setShowThreads] = useState(false)
   const [threadFilter, setThreadFilter] = useState<'active' | 'archived'>('active')
@@ -259,15 +267,47 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || pendingDeleteConversation !== null) return
-      if (e.key === 'Escape') close()
+      if (e.key === 'Escape') {
+        close()
+        return
+      }
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      const key = e.key.toLowerCase()
+      if (key === 'z' && !e.shiftKey) {
+        if (editHistory.some(item => !item.undone) && !hasPendingApproval) {
+          e.preventDefault()
+          void undoEdit()
+        }
+      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.metaKey)) {
+        if (editHistory.some(item => item.undone) && !hasPendingApproval) {
+          e.preventDefault()
+          void redoEdit()
+        }
+      }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [close, pendingDeleteConversation])
+  }, [close, editHistory, hasPendingApproval, pendingDeleteConversation, redoEdit, undoEdit])
 
   const state = conversation ? STATE_META[conversation.state] : null
-  // A loaded conversation can hold inputs, a plan or a run before any message (seeded, or created by API).
-  const hasState = cards.length > 0 || plan !== null || run !== null || (questions?.length ?? 0) > 0 || specialists.length > 0
+  // A loaded conversation can hold inputs, a plan, edits or a run before any message (seeded, or created by API).
+  const hasState =
+    cards.length > 0 ||
+    plan !== null ||
+    run !== null ||
+    (questions?.length ?? 0) > 0 ||
+    specialists.length > 0 ||
+    editHistory.length > 0
   const isEmpty = !hasTurns && !hasState && !pending && !working && !pendingPrompt
 
   const startNewChat = () => {
@@ -361,7 +401,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
               onClick={exitFullView}
               aria-label="Dock as side panel"
               title="Dock as right side panel"
-              className="h-7 gap-1.5 rounded-md px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+              className="h-7 gap-1.5 rounded-(--radius-sm) px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
             >
               <SidePanelWorkbenchIcon className="size-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Side panel</span>
@@ -576,7 +616,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
           </div>
 
           <div className="relative isolate -mx-2">
-            <SlidingHighlight items="[data-slot=button]" className="rounded-md bg-(--surface-hover)" />
+            <SlidingHighlight items="[data-slot=button]" className="rounded-(--radius-sm) bg-(--surface-hover)" />
             <ul className="flex flex-col" aria-label="Suggested prompts">
               {AGENT_PROMPT_SUGGESTIONS.map(suggestion => (
                 <li key={suggestion}>
@@ -585,7 +625,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                     variant="bare"
                     size="bare"
                     onClick={() => setDraft(suggestion)}
-                    className="group flex h-9 w-full justify-between gap-3 rounded-md px-2 font-normal text-(--text-soft) hover:text-(--text-default)"
+                    className="group flex h-9 w-full justify-between gap-3 rounded-(--radius-sm) px-2 font-normal text-(--text-soft) hover:text-(--text-default)"
                   >
                     <Text as="span" truncate>
                       {suggestion}
@@ -616,6 +656,19 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       )}
 
       <div className={cn(fullView && 'mx-auto w-full max-w-3xl')}>
+        {(editHistory.length > 0 || editError !== null) && (
+          <div className="px-4 pt-2">
+            <AgentEditsCard
+              edits={editHistory}
+              pendingEditId={pendingEditId}
+              error={editError}
+              blocked={hasPendingApproval}
+              onUndo={undoEdit}
+              onRedo={redoEdit}
+              onClearError={clearEditError}
+            />
+          </div>
+        )}
         <AgentComposer />
       </div>
 

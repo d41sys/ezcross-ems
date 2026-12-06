@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useContext, useSyncExternalStore } from 'react'
+import type { AgentEditHistory } from './edit-history'
 import type { AgentSnapshot, AgentStore } from './store'
 
 export const AgentStoreContext = createContext<AgentStore | null>(null)
@@ -19,4 +20,9 @@ export function useAgentStore<T>(selector: (snapshot: AgentSnapshot) => T, store
     () => selector(active.getSnapshot()),
     () => selector(active.getSnapshot()),
   )
+}
+
+/** Subscribes to the conversation's reversible agent edit history. */
+export function useAgentEditHistory(store?: AgentStore): AgentEditHistory {
+  return useAgentStore(s => s.editHistory, store)
 }
