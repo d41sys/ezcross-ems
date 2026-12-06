@@ -33,6 +33,37 @@ export type {
 
 export const CURRENT_GRID_CANVAS_LAYOUT_VERSION = 3
 
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function isSafeObjectKey(key: string): boolean {
+  return !UNSAFE_OBJECT_KEYS.has(key)
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function isPositiveFiniteNumber(value: unknown): value is number {
+  return isFiniteNumber(value) && value > 0
+}
+
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function copySafeRecord(record: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(record)) {
+    if (!isSafeObjectKey(key)) continue
+    result[key] = value
+  }
+  return result
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -41,7 +72,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function asPosition(value: unknown): GridCanvasPosition | null {
   const record = asRecord(value)
-  if (!record || typeof record.x !== 'number' || typeof record.y !== 'number') return null
+  if (!record || !isFiniteNumber(record.x) || !isFiniteNumber(record.y)) return null
   return { x: record.x, y: record.y }
 }
 
@@ -51,7 +82,7 @@ function asGridCanvasTool(value: unknown): GridCanvasTool {
 
 function asAnnotation(value: unknown): GridCanvasAnnotation | null {
   const record = asRecord(value)
-  if (!record || typeof record.id !== 'string' || typeof record.type !== 'string') return null
+  if (!record || !isNonEmptyString(record.id) || typeof record.type !== 'string') return null
 
   if (record.type === 'text') {
     const position = asPosition(record.position)
@@ -65,8 +96,8 @@ function asAnnotation(value: unknown): GridCanvasAnnotation | null {
     if (
       !position ||
       !size ||
-      typeof size.width !== 'number' ||
-      typeof size.height !== 'number'
+      !isPositiveFiniteNumber(size.width) ||
+      !isPositiveFiniteNumber(size.height)
     ) {
       return null
     }
@@ -80,7 +111,7 @@ function asAnnotation(value: unknown): GridCanvasAnnotation | null {
   }
 
   if (record.type === 'arrow') {
-    if (typeof record.source !== 'string' || typeof record.target !== 'string') return null
+    if (!isNonEmptyString(record.source) || !isNonEmptyString(record.target)) return null
     return {
       id: record.id,
       type: 'arrow',
@@ -97,20 +128,23 @@ function asPositionMap(value: unknown): Record<string, GridCanvasPosition> {
   const record = asRecord(value)
   if (!record) return {}
 
-  return Object.fromEntries(
-    Object.entries(record).flatMap(([key, position]) => {
-      const parsed = asPosition(position)
-      return parsed ? [[key, parsed]] : []
-    }),
-  )
+  const positions: Record<string, GridCanvasPosition> = {}
+  for (const [key, position] of Object.entries(record)) {
+    if (!isSafeObjectKey(key)) continue
+    const parsed = asPosition(position)
+    if (parsed) {
+      positions[key] = parsed
+    }
+  }
+  return positions
 }
 
 function asNodeSize(value: unknown): GridCanvasNodeSize | null {
   const record = asRecord(value)
-  if (!record || typeof record.width !== 'number') return null
+  if (!record || !isPositiveFiniteNumber(record.width)) return null
   return {
     width: record.width,
-    ...(typeof record.height === 'number' ? { height: record.height } : {}),
+    ...(isPositiveFiniteNumber(record.height) ? { height: record.height } : {}),
   }
 }
 
@@ -118,23 +152,26 @@ function asNodeSizeMap(value: unknown): Record<string, GridCanvasNodeSize> {
   const record = asRecord(value)
   if (!record) return {}
 
-  return Object.fromEntries(
-    Object.entries(record).flatMap(([key, size]) => {
-      const parsed = asNodeSize(size)
-      return parsed ? [[key, parsed]] : []
-    }),
-  )
+  const sizes: Record<string, GridCanvasNodeSize> = {}
+  for (const [key, size] of Object.entries(record)) {
+    if (!isSafeObjectKey(key)) continue
+    const parsed = asNodeSize(size)
+    if (parsed) {
+      sizes[key] = parsed
+    }
+  }
+  return sizes
 }
 
 function asCustomEdge(value: unknown): GridCanvasCustomEdge | null {
   const record = asRecord(value)
   if (
     !record ||
-    typeof record.id !== 'string' ||
-    typeof record.source !== 'string' ||
-    typeof record.sourceHandle !== 'string' ||
-    typeof record.target !== 'string' ||
-    typeof record.targetHandle !== 'string'
+    !isNonEmptyString(record.id) ||
+    !isNonEmptyString(record.source) ||
+    !isNonEmptyString(record.sourceHandle) ||
+    !isNonEmptyString(record.target) ||
+    !isNonEmptyString(record.targetHandle)
   ) {
     return null
   }
@@ -148,7 +185,7 @@ function asCustomEdge(value: unknown): GridCanvasCustomEdge | null {
   }
 
   // Optional v2 fields
-  if (typeof record.distance_meters === 'number') {
+  if (isNonNegativeFiniteNumber(record.distance_meters)) {
     edge.distance_meters = record.distance_meters
   }
   if (typeof record.label === 'string') {
@@ -157,10 +194,10 @@ function asCustomEdge(value: unknown): GridCanvasCustomEdge | null {
   if (record.cable_type === 'overhead' || record.cable_type === 'underground' || record.cable_type === 'submarine') {
     edge.cable_type = record.cable_type
   }
-  if (typeof record.voltage_level === 'number') {
+  if (isNonNegativeFiniteNumber(record.voltage_level)) {
     edge.voltage_level = record.voltage_level
   }
-  if (typeof record.max_capacity_kw === 'number') {
+  if (isNonNegativeFiniteNumber(record.max_capacity_kw)) {
     edge.max_capacity_kw = record.max_capacity_kw
   }
   if (Array.isArray(record.waypoints)) {
@@ -173,6 +210,18 @@ function asCustomEdge(value: unknown): GridCanvasCustomEdge | null {
   return edge
 }
 
+function asViewport(value: unknown): { zoom: number; center: GridCanvasPosition } | undefined {
+  const vp = asRecord(value)
+  if (!vp) return undefined
+  const center = asPosition(vp.center)
+  if (!isPositiveFiniteNumber(vp.zoom) || !center) return undefined
+  return { zoom: vp.zoom, center }
+}
+
+function asBuildingId(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
 function getEnvironmentMetadata(environment: EnvironmentLike | null): EnvironmentMetadata {
   const metadata = asRecord(environment?.metadata)
   return metadata ? metadata as unknown as EnvironmentMetadata : {}
@@ -183,13 +232,14 @@ export function extractStoredCanvasState(environment: EnvironmentLike): StoredCa
   const canvasState = asRecord(metadata.canvas_state)
   if (!canvasState) return null
 
+  const rawNodeStates = asRecord(canvasState.nodeStates)
   return {
     hasPv: typeof canvasState.hasPv === 'boolean' ? canvasState.hasPv : false,
     hasBess: typeof canvasState.hasBess === 'boolean' ? canvasState.hasBess : false,
     hasHeatPump: typeof canvasState.hasHeatPump === 'boolean' ? canvasState.hasHeatPump : false,
     hasBoiler: typeof canvasState.hasBoiler === 'boolean' ? canvasState.hasBoiler : false,
-    nodeStates: asRecord(canvasState.nodeStates) as Record<string, NodeState> ?? {},
-    nodePositions: asRecord(canvasState.nodePositions) as Record<string, { x: number; y: number }> ?? {},
+    nodeStates: rawNodeStates ? (copySafeRecord(rawNodeStates) as Record<string, NodeState>) : {},
+    nodePositions: asPositionMap(canvasState.nodePositions),
   }
 }
 
@@ -212,7 +262,7 @@ export function extractGridCanvasState(environment: EnvironmentLike): GridCanvas
     }
   }
   const layoutVersion =
-    typeof stored.layoutVersion === 'number' ? stored.layoutVersion : 0
+    isFiniteNumber(stored.layoutVersion) ? stored.layoutVersion : 0
   const canReuseStoredPositions = layoutVersion === CURRENT_GRID_CANVAS_LAYOUT_VERSION
 
   return {
@@ -230,13 +280,12 @@ export function extractGridCanvasState(environment: EnvironmentLike): GridCanvas
         })
       : [],
     deletedEdgeIds: canReuseStoredPositions && Array.isArray(stored.deletedEdgeIds)
-      ? stored.deletedEdgeIds.filter((id): id is string => typeof id === 'string')
+      ? stored.deletedEdgeIds.filter(isNonEmptyString)
       : [],
     deletedNodeIds: canReuseStoredPositions && Array.isArray(stored.deletedNodeIds)
-      ? stored.deletedNodeIds.filter((id): id is string => typeof id === 'string')
+      ? stored.deletedNodeIds.filter(isNonEmptyString)
       : [],
-    expandedBuildingId:
-      typeof stored.expandedBuildingId === 'number' ? stored.expandedBuildingId : null,
+    expandedBuildingId: asBuildingId(stored.expandedBuildingId),
     selectedTool: asGridCanvasTool(stored.selectedTool),
     annotations: Array.isArray(stored.annotations)
       ? stored.annotations.flatMap((item) => {
@@ -244,37 +293,47 @@ export function extractGridCanvasState(environment: EnvironmentLike): GridCanvas
           return parsed ? [parsed] : []
         })
       : [],
-    grid_scale_meters: typeof stored.grid_scale_meters === 'number' ? stored.grid_scale_meters : undefined,
-    viewport: ((): { zoom: number; center: GridCanvasPosition } | undefined => {
-      const vp = asRecord(stored.viewport)
-      if (!vp) return undefined
-      const center = asPosition(vp.center)
-      if (typeof vp.zoom !== 'number' || !center) return undefined
-      return { zoom: vp.zoom, center }
-    })(),
+    grid_scale_meters: isPositiveFiniteNumber(stored.grid_scale_meters) ? stored.grid_scale_meters : undefined,
+    viewport: asViewport(stored.viewport),
   }
 }
 
 export function serializeGridCanvasState(state: GridCanvasState): GridCanvasState {
+  const safeState = asRecord(state) ?? {}
   const serialized: GridCanvasState = {
-    version: state.version || 1,
+    version: safeState.version === 2 ? 2 : 1,
     layoutVersion: CURRENT_GRID_CANVAS_LAYOUT_VERSION,
-    buildingNodePositions: { ...state.buildingNodePositions },
-    nodePositions: { ...state.nodePositions },
-    nodeSizes: { ...state.nodeSizes },
-    customEdges: state.customEdges.map((edge) => ({ ...edge })),
-    deletedEdgeIds: [...state.deletedEdgeIds],
-    deletedNodeIds: [...state.deletedNodeIds],
-    expandedBuildingId: state.expandedBuildingId,
-    selectedTool: state.selectedTool,
-    annotations: state.annotations.map((annotation) => ({ ...annotation })),
+    buildingNodePositions: asPositionMap(safeState.buildingNodePositions),
+    nodePositions: asPositionMap(safeState.nodePositions),
+    nodeSizes: asNodeSizeMap(safeState.nodeSizes),
+    customEdges: Array.isArray(safeState.customEdges)
+      ? safeState.customEdges.flatMap((edge) => {
+          const parsed = asCustomEdge(edge)
+          return parsed ? [parsed] : []
+        })
+      : [],
+    deletedEdgeIds: Array.isArray(safeState.deletedEdgeIds)
+      ? safeState.deletedEdgeIds.filter(isNonEmptyString)
+      : [],
+    deletedNodeIds: Array.isArray(safeState.deletedNodeIds)
+      ? safeState.deletedNodeIds.filter(isNonEmptyString)
+      : [],
+    expandedBuildingId: asBuildingId(safeState.expandedBuildingId),
+    selectedTool: asGridCanvasTool(safeState.selectedTool),
+    annotations: Array.isArray(safeState.annotations)
+      ? safeState.annotations.flatMap((annotation) => {
+          const parsed = asAnnotation(annotation)
+          return parsed ? [parsed] : []
+        })
+      : [],
   }
 
-  if (state.grid_scale_meters !== undefined) {
-    serialized.grid_scale_meters = state.grid_scale_meters
+  if (isPositiveFiniteNumber(safeState.grid_scale_meters)) {
+    serialized.grid_scale_meters = safeState.grid_scale_meters
   }
-  if (state.viewport !== undefined) {
-    serialized.viewport = { ...state.viewport, center: { ...state.viewport.center } }
+  const viewport = asViewport(safeState.viewport)
+  if (viewport !== undefined) {
+    serialized.viewport = viewport
   }
 
   return serialized
@@ -287,12 +346,13 @@ export function extractStoredBuildingInfo(
 ): BuildingInfoState {
   const metadata = getEnvironmentMetadata(environment)
   const stored = asRecord(metadata.building_info) ?? {}
+  const envName = typeof environment?.name === 'string' ? environment.name : ''
 
   return {
     name:
       typeof stored.name === 'string'
         ? stored.name
-        : fallbackName ?? environment.name,
+        : fallbackName ?? envName,
     groupBuildingId:
       typeof stored.groupBuildingId === 'string'
         ? stored.groupBuildingId
@@ -321,8 +381,8 @@ export function extractStoredBuildingInfo(
 
 function normalizeSimulationRow(row: Record<string, unknown>, index: number): SimulationRow {
   return {
-    ...row,
-    id: typeof row.id === 'string' ? row.id : String(index + 1),
+    ...copySafeRecord(row),
+    id: isNonEmptyString(row.id) ? row.id : String(index + 1),
     description: typeof row.description === 'string' ? row.description : '',
     year: typeof row.year === 'string' ? row.year : '2025',
     isThermal: typeof row.isThermal === 'string' ? row.isThermal : '0',
@@ -355,7 +415,11 @@ export function extractStoredSimulationRows(environment: EnvironmentLike): Simul
 }
 
 export function serializeSimulationRows(rows: SimulationRow[]): SimulationRow[] {
-  return rows.map((row) => ({ ...row }))
+  if (!Array.isArray(rows)) return []
+  return rows.flatMap((row) => {
+    const record = asRecord(row)
+    return record ? [copySafeRecord(record) as SimulationRow] : []
+  })
 }
 
 export function extractStoredRunConfig(environment: EnvironmentLike | null): RunSimulationConfig {
@@ -374,15 +438,15 @@ export function extractStoredVisualizationRunState(
 
   return {
     algorithm:
-      typeof stored.algorithm === 'string' && stored.algorithm
-        ? stored.algorithm
+      isNonEmptyString(stored.algorithm)
+        ? stored.algorithm.trim()
         : 'TROEF Building Model',
     selectedKpis: Array.isArray(stored.selectedKpis)
-      ? stored.selectedKpis.filter((item): item is string => typeof item === 'string')
+      ? stored.selectedKpis.filter(isNonEmptyString)
       : ['SC', 'SS', 'BESS', 'FP', 'Cap', 'Cost'],
     selectedIds: Array.isArray(stored.selectedIds)
-      ? stored.selectedIds.filter((item): item is string => typeof item === 'string')
+      ? stored.selectedIds.filter(isNonEmptyString)
       : [],
-    jobId: typeof stored.jobId === 'string' ? stored.jobId : undefined,
+    jobId: isNonEmptyString(stored.jobId) ? stored.jobId : undefined,
   }
 }

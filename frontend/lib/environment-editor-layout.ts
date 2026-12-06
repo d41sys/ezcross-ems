@@ -6,11 +6,10 @@ const EDITOR_PANEL_LAYOUT_VARS_CLASS =
 export const EDITOR_FIELD_NUMERIC_CLASS =
   'h-7 min-h-7 [inline-size:min(34%,7rem)] rounded-sm border-transparent bg-surface-50 px-2 py-1 text-right text-sm tabular-nums text-(--text-soft)'
 
-export function getEditorSidePanelClass({
-  expanded,
-}: {
-  expanded: boolean
-}): string {
+export function getEditorSidePanelClass(
+  options: { expanded?: boolean } = {},
+): string {
+  const expanded = options?.expanded === true
   return [
     SIDE_PANEL_SHELL_CLASS,
     EDITOR_PANEL_LAYOUT_VARS_CLASS,
