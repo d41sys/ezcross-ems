@@ -746,6 +746,28 @@ class TestForecastEdaHardening:
             1.0, abs=1e-3
         )
 
+    @pytest.mark.parametrize(
+        "values",
+        [
+            [1e15] * 30,
+            [1e16] * 30,
+            [1e300] * 30,
+            [1.5e308] * 30,
+            [1e16, 1e16 + 2.0] * 30,
+        ],
+    )
+    def test_eda_constant_or_narrow_large_floats_histogram_safe(
+        self, values: list[float]
+    ) -> None:
+        rows = _eda_rows(values)
+        res = calculate_forecast_eda(rows, "load_kw", "timestamp")
+        _assert_json_safe_and_no_neg_zero(res)
+        assert res["analysis"] is not None
+        hist = res["analysis"]["histogram"]
+        assert sum(hist["counts"]) == len(values)
+        assert len(hist["edges"]) == len(hist["counts"]) + 1
+        assert hist["edges"][0] <= hist["edges"][-1]
+
     def test_eda_fsum_cancellation_precision_in_daily_and_summary(self) -> None:
         # On a single day: [1e16, 1.0, -1e16] -> naive sum gives 0.0, fsum gives 1/3
         rows = _eda_rows([1e16, 1.0, -1e16])
@@ -978,6 +1000,42 @@ class TestKpiSuiteHardening:
         _assert_json_safe_and_no_neg_zero(res_long_h)
         assert res_long_h["npv_eur"] > 0.0
 
+        # Tiny discount rates with long horizon must avoid catastrophic cancellation
+        res_undiscounted = compute_full_kpi_suite(
+            **_kpi_kwargs(
+                discount_rate=0.0, config={"kpi": {"npv_horizon_years": 20_000}}
+            )
+        )
+        res_tiny_20 = compute_full_kpi_suite(
+            **_kpi_kwargs(
+                discount_rate=1e-20, config={"kpi": {"npv_horizon_years": 20_000}}
+            )
+        )
+        res_tiny_12 = compute_full_kpi_suite(
+            **_kpi_kwargs(
+                discount_rate=1e-12, config={"kpi": {"npv_horizon_years": 20_000}}
+            )
+        )
+        _assert_json_safe_and_no_neg_zero(res_tiny_20)
+        _assert_json_safe_and_no_neg_zero(res_tiny_12)
+        assert res_tiny_20["npv_eur"] == pytest.approx(
+            res_undiscounted["npv_eur"], rel=1e-9
+        )
+        assert res_tiny_12["npv_eur"] <= res_undiscounted["npv_eur"]
+        assert res_tiny_12["npv_eur"] == pytest.approx(
+            res_undiscounted["npv_eur"], rel=1e-6
+        )
+
+        # Very large finite horizon overflowing horizon * log1p(r) converges to perpetuity
+        res_perp = compute_full_kpi_suite(
+            **_kpi_kwargs(
+                discount_rate=0.05,
+                config={"kpi": {"npv_horizon_years": 10**308}},
+            )
+        )
+        _assert_json_safe_and_no_neg_zero(res_perp)
+        assert res_perp["npv_eur"] == pytest.approx(res_long_h["npv_eur"], rel=1e-9)
+
         # Config with empty kpi section falls back to default 10 years
         res_empty_cfg = compute_full_kpi_suite(**_kpi_kwargs(config={}))
         _assert_json_safe_and_no_neg_zero(res_empty_cfg)
@@ -1002,7 +1060,7 @@ class TestKpiSuiteHardening:
             with pytest.raises(ValueError):
                 compute_full_kpi_suite(**_kpi_kwargs(transformer_capacity_kw=bad_val))
 
-    @pytest.mark.parametrize("bad_int", [0, -5, True, False, 10.5, "10", None])
+    @pytest.mark.parametrize("bad_int", [0, -5, True, False, 10.5, "10", None, 10**400])
     def test_rejects_invalid_lifetime_and_npv_horizon(self, bad_int: Any) -> None:
         with pytest.raises(ValueError):
             compute_full_kpi_suite(**_kpi_kwargs(project_lifetime_years=bad_int))

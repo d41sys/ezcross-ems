@@ -306,8 +306,13 @@ def _safe_histogram(vals: np.ndarray, bins: int) -> tuple[list[int], list[float]
     vmin = float(vals.min())
     vmax = float(vals.max())
     if math.isfinite(vmax - vmin):
-        counts, edges = np.histogram(vals, bins=bins)
-        return [int(c) for c in counts], [_round(float(e)) for e in edges]
+        try:
+            counts, edges = np.histogram(vals, bins=bins)
+            return [int(c) for c in counts], [_round(float(e)) for e in edges]
+        except ValueError:
+            # Degenerate or narrow large-float range cannot form `bins` distinct
+            # float64 intervals (e.g., constant 1e16/1.5e308 or [1e16, 1e16+2]).
+            return [int(vals.size)], [_round(vmin), _round(vmax)]
     scale = max(abs(vmin), abs(vmax))
     counts, scaled_edges = np.histogram(vals / scale, bins=bins)
     return [int(c) for c in counts], [_round(float(e) * scale) for e in scaled_edges]

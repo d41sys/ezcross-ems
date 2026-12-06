@@ -71,6 +71,10 @@ def _validate_positive_int(value: Any, name: str) -> int:
         raise ValueError(f"{name} must be a positive integer")
     if value <= 0:
         raise ValueError(f"{name} must be > 0 (got {value})")
+    try:
+        float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} exceeds finite float range") from exc
     return value
 
 
@@ -329,8 +333,10 @@ def _compute_economic_kpis(
             npv_terms.append(annual_savings / discount_factor)
         npv_eur = _round2(_safe_fsum(npv_terms, "npv_eur"))
     else:
-        tail = (1.0 + discount_rate) ** (-npv_horizon_years)
-        pv_factor = (1.0 - tail) / discount_rate
+        horizon_f = float(npv_horizon_years)
+        exponent = horizon_f * math.log1p(discount_rate)
+        numerator = 1.0 if not math.isfinite(exponent) else -math.expm1(-exponent)
+        pv_factor = min(horizon_f, _safe_div(numerator, discount_rate, "npv_pv_factor"))
         pv_savings = _safe_mul(annual_savings, pv_factor, "npv_pv_savings")
         npv_eur = _round2(_safe_fsum((-capex_eur, pv_savings), "npv_eur"))
 
