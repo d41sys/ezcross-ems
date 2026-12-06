@@ -21,11 +21,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.endpoints.jobs import get_job_service
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.experiment_schedule import ExperimentSchedule
 from app.models.user import User
-from app.services.schedule_service import RelativeTargetRule, compute_next_schedule_run
+from app.schemas.job import JobResponse
+from app.services.job_service import JobService
+from app.services.schedule_service import (
+    RelativeTargetRule,
+    compute_next_schedule_run,
+    trigger_schedule_run,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/schedules", tags=["schedules"])
@@ -234,6 +241,23 @@ async def update_schedule(
     await db.commit()
     await db.refresh(schedule)
     return ScheduleOut.from_orm(schedule)
+
+
+@router.post(
+    "/{schedule_id}/trigger",
+    response_model=JobResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def trigger_schedule_endpoint(
+    schedule_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    job_service: JobService = Depends(get_job_service),
+) -> JobResponse:
+    """Trigger an immediate run of a schedule through the unified job contract."""
+    schedule = await _get_owned_schedule(schedule_id, db, current_user.id)
+    _, job = await trigger_schedule_run(db, schedule, job_service=job_service)
+    return job
 
 
 @router.delete("/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)

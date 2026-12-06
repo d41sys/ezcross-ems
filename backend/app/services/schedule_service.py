@@ -1,10 +1,29 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.enums import ExperimentStatus
+from app.models.experiment import Experiment
+from app.models.experiment_schedule import ExperimentSchedule
+from app.repositories.experiment_repository import (
+    create_experiment,
+    update_experiment_status,
+)
+from app.schemas.job import JobKind, JobResponse, JobTrigger
+from app.services.job_service import (
+    JobDispatcher,
+    JobService,
+    get_default_job_service,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class RelativeTargetRule(BaseModel):
@@ -100,3 +119,136 @@ def compute_next_schedule_run(
     if parsed_rule is not None:
         return _next_relative_target_run(now_utc, parsed_rule)
     return None
+
+
+async def trigger_schedule_run(
+    db: AsyncSession,
+    schedule: ExperimentSchedule,
+    *,
+    job_service: JobService | None = None,
+    dispatcher: JobDispatcher | None = None,
+) -> tuple[Experiment, JobResponse]:
+    """Create an Experiment for *schedule* and start it via ``JobService``."""
+    config = dict(schedule.template_config or {})
+    exp = await create_experiment(
+        db,
+        created_by=schedule.owner_id,
+        environment_id=config.get("environment_id"),
+        workspace_id=config.get("workspace_id"),
+        name=f"{schedule.name} (auto)",
+        engine_id=config.get("engine_id", "innova"),
+        service=config.get("service", "forecasting"),
+        source_schedule_id=schedule.id,
+        dataset_id=config.get("dataset_id"),
+        target_column=config.get("target_column"),
+        baseline_column=config.get("baseline_column"),
+        covariate_columns=config.get("covariate_columns", []),
+        algorithm_ids=config.get("algorithm_ids", []),
+        kpi_ids=config.get("kpi_ids", []),
+        time_series_inputs=config.get("time_series_inputs", []),
+        target_role=config.get("target_role", "load"),
+        forecast_horizon_days=config.get("forecast_horizon_days", 60),
+        forecast_horizon_steps=config.get("forecast_horizon_steps"),
+        validation_window_days=config.get("validation_window_days"),
+        model_selection=config.get("model_selection", {}),
+        quantile_levels=config.get("quantile_levels"),
+        backtest_config=config.get("backtest_config"),
+        weather_source=config.get("weather_source"),
+    )
+
+    service = job_service or get_default_job_service()
+    job = await service.start_job(
+        user_id=schedule.owner_id,
+        kind=JobKind.SCHEDULED,
+        workspace_id=config.get("workspace_id"),
+        target_id=exp.id,
+        payload={
+            "experiment_id": exp.id,
+            "schedule_id": schedule.id,
+            "schedule_name": schedule.name,
+            "engine_id": exp.engine_id,
+            "service": exp.service,
+        },
+        trigger=JobTrigger.SCHEDULE,
+        schedule_id=schedule.id,
+        name=f"{schedule.name} (scheduled)",
+        dispatcher=dispatcher,
+    )
+
+    if job.celery_task_id:
+        exp = await update_experiment_status(
+            db, exp, ExperimentStatus.QUEUED, task_id=job.celery_task_id
+        )
+
+    await db.execute(
+        update(ExperimentSchedule)
+        .where(ExperimentSchedule.id == schedule.id)
+        .values(last_run_experiment_id=exp.id)
+    )
+    await db.commit()
+
+    logger.info(
+        "Schedule %d dispatched experiment %d via job %s (task %s)",
+        schedule.id,
+        exp.id,
+        job.job_id,
+        job.celery_task_id,
+    )
+    return exp, job
+
+
+async def run_due_schedules(
+    db: AsyncSession,
+    *,
+    now: datetime | None = None,
+    job_service: JobService | None = None,
+    dispatcher: JobDispatcher | None = None,
+) -> list[JobResponse]:
+    """Claim all enabled due schedules and dispatch each through ``JobService``."""
+    now_utc = (now or datetime.now(UTC)).astimezone(UTC)
+    result = await db.execute(
+        select(ExperimentSchedule).where(
+            ExperimentSchedule.enabled == True,  # noqa: E712
+            ExperimentSchedule.next_run_at != None,  # noqa: E711
+            ExperimentSchedule.next_run_at <= now_utc,
+        )
+    )
+    due = list(result.scalars().all())
+    if not due:
+        logger.debug("No due experiment schedules.")
+        return []
+
+    logger.info("run_due_schedules: %d due schedule(s)", len(due))
+    dispatched_jobs: list[JobResponse] = []
+
+    for schedule in due:
+        try:
+            config = schedule.template_config or {}
+            next_run = compute_next_schedule_run(
+                now=now_utc,
+                interval_seconds=schedule.interval_seconds,
+                cron_expression=schedule.cron_expression,
+                relative_target_rule=config.get("relative_target_rule"),
+            )
+            if next_run is None and schedule.cron_expression:
+                logger.warning("Invalid cron expression %r", schedule.cron_expression)
+
+            # Advance next_run_at BEFORE enqueueing (idempotency guard).
+            await db.execute(
+                update(ExperimentSchedule)
+                .where(ExperimentSchedule.id == schedule.id)
+                .values(next_run_at=next_run)
+            )
+            await db.commit()
+
+            _, job = await trigger_schedule_run(
+                db,
+                schedule,
+                job_service=job_service,
+                dispatcher=dispatcher,
+            )
+            dispatched_jobs.append(job)
+        except Exception as exc:  # noqa: BLE001 — per-schedule; don't abort others
+            logger.exception("Schedule %d failed to dispatch: %s", schedule.id, exc)
+
+    return dispatched_jobs
