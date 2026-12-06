@@ -27,7 +27,11 @@ from app.core.deps import get_current_user
 from app.models.experiment_schedule import ExperimentSchedule
 from app.models.user import User
 from app.schemas.job import JobResponse
-from app.services.job_service import JobService
+from app.services.job_service import (
+    JobNotFoundError,
+    JobService,
+    JobWorkspaceAccessError,
+)
 from app.services.schedule_service import (
     RelativeTargetRule,
     compute_next_schedule_run,
@@ -256,7 +260,20 @@ async def trigger_schedule_endpoint(
 ) -> JobResponse:
     """Trigger an immediate run of a schedule through the unified job contract."""
     schedule = await _get_owned_schedule(schedule_id, db, current_user.id)
-    _, job = await trigger_schedule_run(db, schedule, job_service=job_service)
+    try:
+        _, job = await trigger_schedule_run(db, schedule, job_service=job_service)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    except JobNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except JobWorkspaceAccessError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
+        ) from exc
     return job
 
 

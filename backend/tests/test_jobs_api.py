@@ -271,6 +271,14 @@ async def test_sse_events_header_auth_and_rejects_query_tokens(
     )
     assert resp_at_and_hdr.status_code == 400
 
+    for extra_key in ("jwt", "bearer", "authorization"):
+        resp_extra = await client.get(
+            f"/api/v1/jobs/{job_id}/events?{extra_key}={token}",
+            headers=headers,
+        )
+        assert resp_extra.status_code == 400
+        assert "Authorization header" in resp_extra.json()["detail"]
+
     # Security: reject missing Authorization header (no query token)
     resp_no_auth = await client.get(f"/api/v1/jobs/{job_id}/events")
     assert resp_no_auth.status_code in (401, 403)
@@ -590,3 +598,396 @@ async def test_redis_job_store_falls_back_cleanly_when_redis_unreachable() -> No
         frames.append(chunk)
     parsed = _parse_sse_frames("".join(frames))
     assert parsed[-1][0] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_start_job_enforces_target_id_and_schedule_id_ownership(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    """User B cannot start jobs referencing User A's simulation, run, experiment, or schedule."""
+    from app.models.enums import (
+        AlgorithmType,
+        Country,
+        EnvironmentType,
+        ScenarioStrategy,
+        SimulationScope,
+    )
+    from app.models.environment import Environment
+    from app.models.environment_run import EnvironmentRun
+    from app.models.scenario import Scenario
+    from app.models.simulation import Simulation
+    from app.models.strategy import Strategy
+    from app.models.user import User
+    from app.repositories.experiment_repository import create_experiment
+
+    client, _, dispatched, _ = job_env
+    _, headers_a = await _register_user(client, "owner-a")
+    _, headers_b = await _register_user(client, "attacker-b")
+
+    # Resolve User A's DB id via /auth/me or schedules creation
+    sched_resp = await client.post(
+        "/api/v1/schedules",
+        headers=headers_a,
+        json={
+            "name": "Owner A Schedule",
+            "interval_seconds": 3600,
+            "template_config": {
+                "engine_id": "innova",
+                "service": "forecasting",
+                "algorithm_ids": ["lightgbm"],
+                "kpi_ids": ["rmse"],
+            },
+        },
+    )
+    assert sched_resp.status_code == 201, sched_resp.text
+    schedule_a_id = int(sched_resp.json()["id"])
+    owner_a_id = int(sched_resp.json()["owner_id"])
+
+    # Seed owned Environment -> Scenario -> Strategy -> Simulation, EnvironmentRun, Experiment
+    async with TestSession() as db:
+        owner_row = (
+            await db.execute(select(User).where(User.id == owner_a_id))
+        ).scalar_one()
+        env = Environment(
+            name="Owner A Env",
+            environment_type=EnvironmentType.LEC,
+            country=Country.NL,
+            user_id=owner_row.id,
+        )
+        db.add(env)
+        await db.flush()
+
+        scenario = Scenario(
+            name="Base Scenario",
+            strategy=ScenarioStrategy.BALANCED,
+            environment_id=env.id,
+        )
+        db.add(scenario)
+        await db.flush()
+
+        strategy = Strategy(
+            name="Network MILP",
+            scenario_id=scenario.id,
+            scope=SimulationScope.NETWORK,
+            algorithm=AlgorithmType.MILP,
+        )
+        db.add(strategy)
+        await db.flush()
+
+        sim = Simulation(strategy_id=strategy.id)
+        db.add(sim)
+
+        env_run = EnvironmentRun(environment_id=env.id, algorithm="milp")
+        db.add(env_run)
+        await db.commit()
+        await db.refresh(sim)
+        await db.refresh(env_run)
+
+        exp = await create_experiment(
+            db,
+            created_by=owner_row.id,
+            environment_id=env.id,
+            name="Owner A Exp",
+            engine_id="innova",
+            service="forecasting",
+            dataset_id=None,
+            target_column=None,
+            baseline_column=None,
+            covariate_columns=[],
+            algorithm_ids=["lightgbm"],
+            kpi_ids=["rmse"],
+        )
+        sim_id = sim.id
+        run_id = env_run.id
+        exp_id = exp.id
+
+    # User B must receive 404 for every foreign target_id and schedule_id, with zero dispatches
+    for body in (
+        {"kind": "simulation", "target_id": sim_id},
+        {"kind": "optimization", "target_id": sim_id},
+        {"kind": "environment_run", "target_id": run_id},
+        {"kind": "experiment", "target_id": exp_id},
+        {"kind": "forecast", "target_id": exp_id},
+        {"kind": "scheduled", "target_id": exp_id},
+        {"kind": "scheduled", "schedule_id": schedule_a_id},
+        {"kind": "simulation", "target_id": 999_999},
+    ):
+        resp = await client.post("/api/v1/jobs", headers=headers_b, json=body)
+        assert resp.status_code == 404, (
+            f"Expected 404 for {body}, got {resp.status_code}"
+        )
+
+    assert dispatched == []
+
+    # User A succeeds for their own targets and schedule
+    for body in (
+        {"kind": "simulation", "target_id": sim_id},
+        {"kind": "optimization", "target_id": sim_id},
+        {"kind": "environment_run", "target_id": run_id},
+        {"kind": "experiment", "target_id": exp_id},
+        {"kind": "scheduled", "target_id": exp_id, "schedule_id": schedule_a_id},
+    ):
+        resp = await client.post("/api/v1/jobs", headers=headers_a, json=body)
+        assert resp.status_code == 201, f"Expected 201 for {body}, got {resp.text}"
+
+    assert len(dispatched) == 5
+
+
+@pytest.mark.asyncio
+async def test_schedule_trigger_rejects_foreign_or_invalid_workspace_id(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    """Non-member cannot trigger a schedule referencing another user's workspace_id."""
+    from app.models.experiment import Experiment
+
+    client, _, dispatched, _ = job_env
+    _, headers_a = await _register_user(client, "ws-owner-a")
+    _, headers_b = await _register_user(client, "ws-nonmember-b")
+
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        headers=headers_a,
+        json={"name": "Private Lab Workspace"},
+    )
+    assert ws_resp.status_code == 201
+    ws_a_id = int(ws_resp.json()["id"])
+
+    # User B creates a schedule pointing to User A's workspace
+    sched_foreign = await client.post(
+        "/api/v1/schedules",
+        headers=headers_b,
+        json={
+            "name": "Foreign Workspace Schedule",
+            "interval_seconds": 3600,
+            "template_config": {
+                "workspace_id": ws_a_id,
+                "engine_id": "innova",
+                "service": "forecasting",
+            },
+        },
+    )
+    assert sched_foreign.status_code == 201
+    foreign_sched_id = int(sched_foreign.json()["id"])
+
+    trigger_forbid = await client.post(
+        f"/api/v1/schedules/{foreign_sched_id}/trigger", headers=headers_b
+    )
+    assert trigger_forbid.status_code == 403
+    assert dispatched == []
+
+    # Verify no Experiment row was created for the rejected schedule trigger
+    async with TestSession() as db:
+        exps = (
+            (
+                await db.execute(
+                    select(Experiment).where(
+                        Experiment.source_schedule_id == foreign_sched_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert exps == []
+
+    # User B creates a schedule with an invalid non-int workspace_id
+    sched_bad = await client.post(
+        "/api/v1/schedules",
+        headers=headers_b,
+        json={
+            "name": "Bad Workspace Type Schedule",
+            "interval_seconds": 3600,
+            "template_config": {
+                "workspace_id": "not-an-int",
+                "engine_id": "innova",
+                "service": "forecasting",
+            },
+        },
+    )
+    assert sched_bad.status_code == 201
+    bad_sched_id = int(sched_bad.json()["id"])
+
+    trigger_bad = await client.post(
+        f"/api/v1/schedules/{bad_sched_id}/trigger", headers=headers_b
+    )
+    assert trigger_bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_redis_pubsub_survives_idle_timeouts_and_propagates_caller_errors() -> (
+    None
+):
+    """RedisJobStore.subscribe survives idle TimeoutError/None and propagates caller exceptions."""
+    from app.repositories.job_store import RedisJobStore
+    from app.schemas.job import JobProgressEvent
+
+    event_payload = JobProgressEvent(
+        job_id="job-pubsub-1",
+        event="progress",
+        status=JobStatus.RUNNING,
+        progress_pct=42,
+        stage="solving",
+        message="After idle interval",
+        timestamp=datetime.now(UTC),
+    )
+
+    class _FakePubSub:
+        def __init__(self, responses: list[Any]) -> None:
+            self._responses = list(responses)
+            self.subscribed: list[str] = []
+            self.unsubscribed: list[str] = []
+            self.closed = False
+
+        async def subscribe(self, channel: str) -> None:
+            self.subscribed.append(channel)
+
+        async def get_message(
+            self,
+            *,
+            ignore_subscribe_messages: bool = True,
+            timeout: float = 1.0,
+        ) -> Any:
+            if self._responses:
+                nxt = self._responses.pop(0)
+                if isinstance(nxt, BaseException):
+                    raise nxt
+                return nxt
+            await asyncio.sleep(0.02)
+            return None
+
+        async def unsubscribe(self, channel: str) -> None:
+            self.unsubscribed.append(channel)
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    class _FakeRedisClient:
+        def __init__(self, pubsub_obj: _FakePubSub) -> None:
+            self._pubsub_obj = pubsub_obj
+
+        def pubsub(self) -> _FakePubSub:
+            return self._pubsub_obj
+
+    # 1. Idle None + TimeoutError must NOT terminate _pump_pubsub; subsequent event arrives
+    fake_pubsub_idle = _FakePubSub(
+        [
+            None,
+            TimeoutError("simulated 2s socket idle"),
+            None,
+            {"type": "message", "data": event_payload.model_dump_json()},
+        ]
+    )
+    store = RedisJobStore("redis://unused/0")
+    store._get_pubsub_client = lambda: _FakeRedisClient(fake_pubsub_idle)  # type: ignore[method-assign]
+
+    async with store.subscribe("job-pubsub-1") as queue:
+        received = await asyncio.wait_for(queue.get(), timeout=1.0)
+        assert received.job_id == "job-pubsub-1"
+        assert received.progress_pct == 42
+        assert received.stage == "solving"
+
+    assert fake_pubsub_idle.closed is True
+    assert len(fake_pubsub_idle.unsubscribed) == 1
+
+    # 2. Exception raised by caller inside `async with store.subscribe(...)` propagates cleanly
+    fake_pubsub_err = _FakePubSub([None])
+    store._get_pubsub_client = lambda: _FakeRedisClient(fake_pubsub_err)  # type: ignore[method-assign]
+
+    class _ClientDisconnectedError(RuntimeError):
+        pass
+
+    with pytest.raises(_ClientDisconnectedError, match="client disconnected"):
+        async with store.subscribe("job-pubsub-err"):
+            raise _ClientDisconnectedError("client disconnected")
+
+    assert fake_pubsub_err.closed is True
+    assert len(fake_pubsub_err.unsubscribed) == 1
+
+
+@pytest.mark.asyncio
+async def test_redis_store_does_not_leak_to_fallback_and_memory_store_is_bounded() -> (
+    None
+):
+    """Healthy Redis writes never populate _fallback; InMemoryJobStore evicts past max_jobs."""
+    from app.repositories.job_store import InMemoryJobStore, RedisJobStore
+    from app.schemas.job import JobProgressEvent
+
+    class _FakePipe:
+        def __init__(self) -> None:
+            self.ops: list[tuple[str, Any]] = []
+
+        def set(self, key: str, val: str, ex: int | None = None) -> None:
+            self.ops.append(("set", key))
+
+        def zadd(self, key: str, mapping: dict[str, float]) -> None:
+            self.ops.append(("zadd", key))
+
+        def expire(self, key: str, ttl: int) -> None:
+            self.ops.append(("expire", key))
+
+        def rpush(self, key: str, val: str) -> None:
+            self.ops.append(("rpush", key))
+
+        def ltrim(self, key: str, start: int, end: int) -> None:
+            self.ops.append(("ltrim", key))
+
+        def publish(self, channel: str, val: str) -> None:
+            self.ops.append(("publish", channel))
+
+        async def execute(self) -> list[Any]:
+            return [True for _ in self.ops]
+
+    class _HealthyFakeRedis:
+        def pipeline(self) -> _FakePipe:
+            return _FakePipe()
+
+    redis_store = RedisJobStore("redis://unused/0")
+    redis_store._get_client = lambda: _HealthyFakeRedis()  # type: ignore[method-assign]
+
+    now = datetime.now(UTC)
+    sample_job = JobResponse(
+        job_id="redis-only-1",
+        celery_task_id="task-redis-1",
+        kind=JobKind.SIMULATION,
+        status=JobStatus.QUEUED,
+        user_id=1,
+        created_at=now,
+        updated_at=now,
+    )
+    await redis_store.save(sample_job)
+    await redis_store.append_event(
+        sample_job.job_id,
+        JobProgressEvent(
+            job_id=sample_job.job_id,
+            event="progress",
+            status=JobStatus.QUEUED,
+            progress_pct=0,
+            stage="queued",
+            timestamp=now,
+        ),
+    )
+
+    assert await redis_store._fallback.get("redis-only-1") is None
+    assert await redis_store._fallback.get_events("redis-only-1") == []
+
+    # Bounded InMemoryJobStore evicts oldest terminal jobs when cap exceeded
+    mem_store = InMemoryJobStore(max_jobs=3)
+    for idx in range(5):
+        t = now + timedelta(seconds=idx)
+        await mem_store.save(
+            JobResponse(
+                job_id=f"mem-{idx}",
+                celery_task_id=f"task-mem-{idx}",
+                kind=JobKind.FORECAST,
+                status=JobStatus.COMPLETED if idx < 3 else JobStatus.RUNNING,
+                user_id=1,
+                created_at=t,
+                updated_at=t,
+            )
+        )
+
+    items, total = await mem_store.list_for_user(1)
+    assert total == 3
+    remaining_ids = {j.job_id for j in items}
+    assert remaining_ids == {"mem-2", "mem-3", "mem-4"}
+    assert await mem_store.get_by_celery_task_id("task-mem-0") is None

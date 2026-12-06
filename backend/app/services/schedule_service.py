@@ -121,6 +121,16 @@ def compute_next_schedule_run(
     return None
 
 
+def _extract_workspace_id(config: dict[str, Any]) -> int | None:
+    """Validate optional ``workspace_id`` in a schedule's template_config."""
+    raw = config.get("workspace_id")
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise ValueError("template_config.workspace_id must be a positive integer")
+    return raw
+
+
 async def trigger_schedule_run(
     db: AsyncSession,
     schedule: ExperimentSchedule,
@@ -130,11 +140,17 @@ async def trigger_schedule_run(
 ) -> tuple[Experiment, JobResponse]:
     """Create an Experiment for *schedule* and start it via ``JobService``."""
     config = dict(schedule.template_config or {})
+    workspace_id = _extract_workspace_id(config)
+    service = job_service or get_default_job_service()
+
+    if workspace_id is not None:
+        await service.validate_workspace_access(db, schedule.owner_id, workspace_id)
+
     exp = await create_experiment(
         db,
         created_by=schedule.owner_id,
         environment_id=config.get("environment_id"),
-        workspace_id=config.get("workspace_id"),
+        workspace_id=workspace_id,
         name=f"{schedule.name} (auto)",
         engine_id=config.get("engine_id", "innova"),
         service=config.get("service", "forecasting"),
@@ -156,11 +172,10 @@ async def trigger_schedule_run(
         weather_source=config.get("weather_source"),
     )
 
-    service = job_service or get_default_job_service()
     job = await service.start_job(
         user_id=schedule.owner_id,
         kind=JobKind.SCHEDULED,
-        workspace_id=config.get("workspace_id"),
+        workspace_id=workspace_id,
         target_id=exp.id,
         payload={
             "experiment_id": exp.id,
@@ -172,6 +187,7 @@ async def trigger_schedule_run(
         trigger=JobTrigger.SCHEDULE,
         schedule_id=schedule.id,
         name=f"{schedule.name} (scheduled)",
+        db=db,
         dispatcher=dispatcher,
     )
 

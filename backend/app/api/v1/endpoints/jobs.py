@@ -46,7 +46,9 @@ from app.services.job_service import (
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
-_FORBIDDEN_QUERY_TOKEN_KEYS = frozenset({"token", "access_token"})
+_FORBIDDEN_QUERY_TOKEN_KEYS = frozenset(
+    {"token", "access_token", "jwt", "bearer", "authorization"}
+)
 _TOKEN_IN_URL_DETAIL = (
     "Access tokens must be sent in the Authorization header, never in the URL"
 )

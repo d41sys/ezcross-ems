@@ -10,9 +10,17 @@ from collections.abc import AsyncGenerator, Callable
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.models.environment import Environment
+from app.models.environment_run import EnvironmentRun
+from app.models.experiment import Experiment
+from app.models.experiment_schedule import ExperimentSchedule
+from app.models.scenario import Scenario
+from app.models.simulation import Simulation
+from app.models.strategy import Strategy
 from app.repositories import workspace_repository
 from app.repositories.job_store import InMemoryJobStore, JobStore, RedisJobStore
 from app.schemas.job import (
@@ -34,9 +42,17 @@ JobDispatcher = Callable[[JobResponse], str | None]
 JobRevoker = Callable[[str], None]
 JobStateInspector = Callable[[str], dict[str, Any] | None]
 
+_JOB_STATUS_TO_CELERY_STATE: dict[JobStatus, str] = {
+    JobStatus.QUEUED: "PENDING",
+    JobStatus.RUNNING: "PROGRESS",
+    JobStatus.COMPLETED: "SUCCESS",
+    JobStatus.FAILED: "FAILURE",
+    JobStatus.CANCELLED: "REVOKED",
+}
+
 
 class JobNotFoundError(LookupError):
-    """Raised when a job does not exist or is not accessible to the caller."""
+    """Raised when a job or referenced target does not exist or is not accessible."""
 
 
 class JobWorkspaceAccessError(PermissionError):
@@ -79,7 +95,7 @@ def _default_dispatch_celery_task(job: JobResponse) -> str | None:
         return None
 
     try:
-        if job.kind == JobKind.SIMULATION:
+        if job.kind in {JobKind.SIMULATION, JobKind.OPTIMIZATION}:
             from app.tasks.simulation_task import run_simulation_task
 
             async_result = run_simulation_task.delay(job.target_id)
@@ -92,7 +108,6 @@ def _default_dispatch_celery_task(job: JobResponse) -> str | None:
         if job.kind in {
             JobKind.EXPERIMENT,
             JobKind.FORECAST,
-            JobKind.OPTIMIZATION,
             JobKind.SCHEDULED,
         }:
             from app.tasks.experiment_task import run_experiment_task
@@ -161,18 +176,111 @@ class JobService:
     def store(self) -> JobStore:
         return self._store
 
-    async def _validate_workspace_access(
+    async def validate_workspace_access(
         self,
         db: AsyncSession,
         user_id: int,
         workspace_id: int,
     ) -> None:
+        """Verify *workspace_id* exists and *user_id* is a member."""
         workspace = await workspace_repository.get_by_id(db, workspace_id)
         if workspace is None:
             raise JobNotFoundError(f"Workspace {workspace_id} not found")
         member = await workspace_repository.get_member(db, workspace_id, user_id)
         if member is None:
             raise JobWorkspaceAccessError("You are not a member of this workspace")
+
+    async def _validate_target_access(
+        self,
+        db: AsyncSession,
+        user_id: int,
+        kind: JobKind,
+        target_id: int,
+    ) -> None:
+        """Enforce ownership of the referenced calculation target before dispatch."""
+        if kind in {JobKind.SIMULATION, JobKind.OPTIMIZATION}:
+            sim_result = await db.execute(
+                select(Simulation.id)
+                .join(Strategy, Strategy.id == Simulation.strategy_id)
+                .join(Scenario, Scenario.id == Strategy.scenario_id)
+                .join(Environment, Environment.id == Scenario.environment_id)
+                .where(
+                    Simulation.id == target_id,
+                    Environment.user_id == user_id,
+                )
+            )
+            if sim_result.scalar_one_or_none() is None:
+                raise JobNotFoundError("Target simulation not found")
+            return
+
+        if kind == JobKind.ENVIRONMENT_RUN:
+            run_result = await db.execute(
+                select(EnvironmentRun.id)
+                .join(Environment, Environment.id == EnvironmentRun.environment_id)
+                .where(
+                    EnvironmentRun.id == target_id,
+                    Environment.user_id == user_id,
+                )
+            )
+            if run_result.scalar_one_or_none() is None:
+                raise JobNotFoundError("Target environment run not found")
+            return
+
+        if kind in {JobKind.EXPERIMENT, JobKind.FORECAST, JobKind.SCHEDULED}:
+            exp_result = await db.execute(
+                select(Experiment.id).where(
+                    Experiment.id == target_id,
+                    Experiment.created_by == user_id,
+                )
+            )
+            if exp_result.scalar_one_or_none() is None:
+                raise JobNotFoundError("Target experiment not found")
+
+    async def _validate_schedule_access(
+        self,
+        db: AsyncSession,
+        user_id: int,
+        schedule_id: int,
+    ) -> None:
+        """Enforce ownership of the referenced schedule."""
+        sched_result = await db.execute(
+            select(ExperimentSchedule.id).where(
+                ExperimentSchedule.id == schedule_id,
+                ExperimentSchedule.owner_id == user_id,
+            )
+        )
+        if sched_result.scalar_one_or_none() is None:
+            raise JobNotFoundError("Schedule not found")
+
+    @staticmethod
+    def format_celery_task_status(
+        job: JobResponse,
+        task_id: str,
+    ) -> dict[str, object]:
+        """Convert a ``JobResponse`` into the backward-compatible ``/tasks`` payload."""
+        state = _JOB_STATUS_TO_CELERY_STATE.get(job.status, "PENDING")
+        meta: dict[str, object] | None = (
+            {
+                "percent": job.progress_pct,
+                "stage": job.stage,
+                "message": job.message,
+            }
+            if job.status == JobStatus.RUNNING
+            else None
+        )
+        result_payload: object = (
+            job.result
+            if job.status == JobStatus.COMPLETED
+            else ({"error": job.error} if job.status == JobStatus.FAILED else None)
+        )
+        return {
+            "task_id": task_id,
+            "job_id": job.job_id,
+            "status": job.status.value,
+            "state": state,
+            "meta": meta,
+            "result": result_payload,
+        }
 
     async def start_job(
         self,
@@ -191,8 +299,13 @@ class JobService:
         dispatcher: JobDispatcher | None = None,
     ) -> JobResponse:
         """Validate access, register a queued job, dispatch execution, and emit initial event."""
-        if workspace_id is not None and db is not None:
-            await self._validate_workspace_access(db, user_id, workspace_id)
+        if db is not None:
+            if workspace_id is not None:
+                await self.validate_workspace_access(db, user_id, workspace_id)
+            if target_id is not None:
+                await self._validate_target_access(db, user_id, kind, target_id)
+            if schedule_id is not None:
+                await self._validate_schedule_access(db, user_id, schedule_id)
 
         now = datetime.now(UTC)
         job = JobResponse(

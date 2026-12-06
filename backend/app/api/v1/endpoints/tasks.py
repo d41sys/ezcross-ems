@@ -7,18 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.api.v1.endpoints.jobs import get_job_service
 from app.core.deps import get_current_user
 from app.models.user import User
-from app.schemas.job import JobStatus
 from app.services.job_service import JobNotFoundError, JobService
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
-
-_JOB_STATUS_TO_CELERY_STATE: dict[JobStatus, str] = {
-    JobStatus.QUEUED: "PENDING",
-    JobStatus.RUNNING: "PROGRESS",
-    JobStatus.COMPLETED: "SUCCESS",
-    JobStatus.FAILED: "FAILURE",
-    JobStatus.CANCELLED: "REVOKED",
-}
 
 
 @router.get("/{task_id}/status")
@@ -36,29 +27,7 @@ async def get_task_status(
         ) from exc
 
     if job is not None:
-        state = _JOB_STATUS_TO_CELERY_STATE.get(job.status, "PENDING")
-        meta: dict[str, object] | None = (
-            {
-                "percent": job.progress_pct,
-                "stage": job.stage,
-                "message": job.message,
-            }
-            if job.status == JobStatus.RUNNING
-            else None
-        )
-        result_payload: object = (
-            job.result
-            if job.status == JobStatus.COMPLETED
-            else ({"error": job.error} if job.status == JobStatus.FAILED else None)
-        )
-        return {
-            "task_id": task_id,
-            "job_id": job.job_id,
-            "status": job.status.value,
-            "state": state,
-            "meta": meta,
-            "result": result_payload,
-        }
+        return job_service.format_celery_task_status(job, task_id)
 
     from app.tasks.celery_app import celery_app
 
