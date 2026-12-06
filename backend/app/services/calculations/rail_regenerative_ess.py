@@ -48,6 +48,7 @@ _LOT_KIND_REGEN: int = 0
 _LOT_KIND_GRID: int = 1
 _LOT_KIND_DISCHARGE: int = 2
 _LOT_KIND_CANCEL_DIS: int = 3
+_LOT_KIND_TRIM_DIS: int = 4
 
 
 def _tol(scale: float) -> float:
@@ -569,7 +570,9 @@ def _simulate_schedule(
                 if d_act <= _EPS:
                     d_act = 0.0
             elif (r_want + g_want) > _EPS:
-                max_chg_from_e = max(0.0, (e_max - e_cur) / (eta_c * dt))
+                max_chg_from_e = max(
+                    0.0, (e_max - e_cur + standby_kw * dt) / (eta_c * dt)
+                )
                 chg_cap = min(p_chg_max, max_chg_from_e)
                 r_act = min(r_want, surplus, chg_cap)
                 g_act = min(g_want, max(0.0, chg_cap - r_act))
@@ -1381,25 +1384,86 @@ def _compute_energy_trajectory(
     r_ess: list[float],
     g_ess: list[float],
     d_ess: list[float],
+    *,
+    clamp_in_place: bool = False,
 ) -> list[float]:
-    """Compute exact stored-energy trajectory E[0..N] for a candidate schedule."""
+    """Compute exact stored-energy trajectory E[0..N] for a candidate schedule.
+
+    When `clamp_in_place=True`, enforces the exact same [e_min, e_max], power, and
+    mutual-exclusivity clamping as `_simulate_schedule` directly on `r_ess`, `g_ess`,
+    and `d_ess` so downstream terminal-SoC repair matches simulation bit-for-bit.
+    """
     n = ctx.n
     dt = ctx.dt
     eta_c = ctx.eta_charge
     eta_d = ctx.eta_discharge
     e_min = ctx.e_min_kwh
+    e_max = ctx.e_max_kwh
+    p_chg_max = ctx.p_charge_max_kw
+    p_dis_max = ctx.p_discharge_max_kw
     standby_kw = ctx.standby_loss_kw
 
     e_traj = [ctx.e_init_kwh] * (n + 1)
     e_sum = ctx.e_init_kwh
     e_comp = 0.0
     for t in range(n):
-        p_chg = r_ess[t] + g_ess[t]
-        p_dis = d_ess[t]
         e_cur = e_sum + e_comp
-        pre_e = e_cur + (eta_c * p_chg - p_dis / eta_d) * dt
+        r_act = max(0.0, r_ess[t])
+        g_act = max(0.0, g_ess[t])
+        d_act = max(0.0, d_ess[t])
+
+        if clamp_in_place:
+            if d_act > _EPS and (r_act + g_act) > _EPS:
+                if d_act >= r_act + g_act:
+                    r_act = 0.0
+                    g_act = 0.0
+                else:
+                    d_act = 0.0
+            if d_act > _EPS:
+                d_cap = min(p_dis_max, ctx.net_dc_load_kw[t])
+                max_dis_from_e = max(0.0, (e_cur - e_min) * eta_d / dt)
+                d_act = min(d_act, d_cap, max_dis_from_e)
+                if d_act <= _EPS:
+                    d_act = 0.0
+            elif (r_act + g_act) > _EPS:
+                max_chg_from_e = max(
+                    0.0, (e_max - e_cur + standby_kw * dt) / (eta_c * dt)
+                )
+                chg_cap = min(p_chg_max, max_chg_from_e)
+                r_act = min(r_act, ctx.surplus_regen_kw[t], chg_cap)
+                g_act = min(g_act, max(0.0, chg_cap - r_act))
+                if r_act <= _EPS:
+                    r_act = 0.0
+                if g_act <= _EPS:
+                    g_act = 0.0
+
+        p_chg = r_act + g_act
+        pre_e = e_cur + (eta_c * p_chg - d_act / eta_d) * dt
         sb = min(standby_kw * dt, max(0.0, pre_e - e_min)) if standby_kw > 0.0 else 0.0
-        delta_e = (eta_c * p_chg - p_dis / eta_d) * dt - sb
+        delta_e = (eta_c * p_chg - d_act / eta_d) * dt - sb
+
+        if clamp_in_place:
+            tent_e = e_cur + delta_e
+            if tent_e > e_max and p_chg > 0.0:
+                trim_p = min(p_chg, (tent_e - e_max) / (eta_c * dt))
+                trim_g = min(g_act, trim_p)
+                g_act -= trim_g
+                r_act = max(0.0, r_act - (trim_p - trim_g))
+                p_chg = r_act + g_act
+                delta_e = (eta_c * p_chg - d_act / eta_d) * dt - sb
+            elif tent_e < e_min:
+                def_e = e_min - tent_e
+                if sb > 0.0:
+                    trim_sb = min(sb, def_e)
+                    sb -= trim_sb
+                    def_e -= trim_sb
+                if def_e > 0.0 and d_act > 0.0:
+                    d_act = max(0.0, d_act - min(d_act, def_e * eta_d / dt))
+                delta_e = (eta_c * p_chg - d_act / eta_d) * dt - sb
+            r_ess[t] = r_act
+            g_ess[t] = g_act
+            d_ess[t] = d_act
+
         t_sum = e_sum + delta_e
         if abs(e_sum) >= abs(delta_e):
             e_comp += (e_sum - t_sum) + delta_e
@@ -1410,6 +1474,37 @@ def _compute_energy_trajectory(
     return e_traj
 
 
+def _discretionary_trim_segments(
+    ctx: _RailContext,
+    t: int,
+    d_cur_dc: float,
+    d_req_dc: float,
+) -> list[tuple[float, float]]:
+    """Return ascending-cost trimmable discretionary discharge segments `(avoided_val_per_stored_kwh, stored_kwh)`."""
+    trimmable_dc = max(0.0, d_cur_dc - d_req_dc)
+    if trimmable_dc <= _EPS:
+        return []
+
+    dt = ctx.dt
+    eta_d = ctx.eta_discharge
+    eta_rect = ctx.eta_rectifier
+    base_imp_dc = ctx.base_imp[t] * eta_rect
+
+    # Portion above base_imp_dc was only freeing PV/inverted braking for export
+    d_exp_part = min(trimmable_dc, max(0.0, d_cur_dc - base_imp_dc))
+    d_imp_part = max(0.0, trimmable_dc - d_exp_part)
+
+    segs: list[tuple[float, float]] = []
+    if d_exp_part > _EPS:
+        v_exp = eta_d * max(0.0, ctx.export_price[t]) / eta_rect
+        segs.append((v_exp, (d_exp_part / eta_d) * dt))
+    if d_imp_part > _EPS:
+        v_imp = eta_d * ctx.import_price[t] / eta_rect
+        segs.append((v_imp, (d_imp_part / eta_d) * dt))
+    segs.sort(key=lambda x: x[0])
+    return segs
+
+
 def _repair_terminal_soc_deficit(
     ctx: _RailContext,
     caps: list[float],
@@ -1418,89 +1513,85 @@ def _repair_terminal_soc_deficit(
     g_ess: list[float],
     d_ess: list[float],
 ) -> None:
-    """Add cheapest feasible charging to restore E_final >= E_init if in deficit."""
-    e_traj = _compute_energy_trajectory(ctx, r_ess, g_ess, d_ess)
-    deficit = ctx.e_init_kwh - e_traj[ctx.n]
-    if deficit <= _tol(ctx.e_max_kwh):
-        return
-
+    """Restore E_final >= E_init via cheapest feasible charging and/or discretionary discharge trimming."""
     n = ctx.n
     dt = ctx.dt
     eta_c = ctx.eta_charge
+    eta_d = ctx.eta_discharge
     e_max = ctx.e_max_kwh
+    tol_e = _tol(e_max)
 
-    # Suffix headroom to e_max: max_add[t] = min_{tau in [t+1..n]} (e_max - e_traj[tau])
+    use_clamp = ctx.standby_loss_kw > 0.0
+    e_traj = _compute_energy_trajectory(
+        ctx, r_ess, g_ess, d_ess, clamp_in_place=use_clamp
+    )
+    deficit = ctx.e_init_kwh - e_traj[n]
+    if deficit <= tol_e:
+        return
+
     suffix_room = [0.0] * n
-    run_min = e_max - e_traj[n]
-    for t in range(n - 1, -1, -1):
-        val = e_max - e_traj[t + 1]
-        if val < run_min:
-            run_min = val
-        suffix_room[t] = max(0.0, run_min)
 
-    # Collect all feasible charge segments sorted by cost ascending
-    candidates: list[tuple[float, int, float, int]] = []
-    for t in range(n):
-        if d_req[t] > _EPS or d_ess[t] > _EPS or suffix_room[t] <= _EPS:
-            continue
-        segs = _step_charge_segments(
-            ctx, t, caps[t], used_r_dc=r_ess[t], used_g_dc=g_ess[t]
-        )
-        for c_chg, seg_q, kind in segs:
-            candidates.append((c_chg, t, seg_q, kind))
-    candidates.sort(key=lambda x: (x[0], x[1]))
+    # Up to 8 merit-order rounds: combines Phase A (cheapest feasible charge on non-discharging
+    # steps) and Phase B (lowest avoided-value discretionary discharge trim) respecting suffix_room.
+    # Steps whose discretionary discharge trims to 0 become eligible for charging on the next round,
+    # and each round refreshes exact e_traj and suffix_room until deficit <= tol_e or no progress.
+    for _round in range(8):
+        run_min = e_max - e_traj[n]
+        for t in range(n - 1, -1, -1):
+            val = e_max - e_traj[t + 1]
+            if val < run_min:
+                run_min = val
+            suffix_room[t] = max(0.0, run_min)
 
-    # Add cheapest segments using conservative suffix_room tracking (O(N log N), never O(N^2))
-    added_so_far = 0.0
-    for _c_chg, t, seg_q, kind in candidates:
-        if deficit <= _EPS:
-            break
-        room = max(0.0, suffix_room[t] - added_so_far)
-        take = min(deficit, seg_q, room)
-        if take <= _EPS:
-            continue
-        dc_kw = take / (eta_c * dt)
-        if kind == _LOT_KIND_REGEN:
-            r_ess[t] += dc_kw
-        else:
-            g_ess[t] += dc_kw
-        deficit -= take
-        added_so_far += take
-
-    # One exact refresh pass if conservative bound left residual deficit
-    if deficit > _tol(e_max):
-        e_traj = _compute_energy_trajectory(ctx, r_ess, g_ess, d_ess)
-        deficit = ctx.e_init_kwh - e_traj[n]
-        if deficit > _tol(e_max):
-            run_min = e_max - e_traj[n]
-            for t in range(n - 1, -1, -1):
-                val = e_max - e_traj[t + 1]
-                if val < run_min:
-                    run_min = val
-                suffix_room[t] = max(0.0, run_min)
-            added_so_far = 0.0
-            for t in range(n - 1, -1, -1):
-                if deficit <= _EPS:
-                    break
-                if d_req[t] > _EPS or d_ess[t] > _EPS:
-                    continue
-                room = max(0.0, suffix_room[t] - added_so_far)
-                if room <= _EPS:
-                    continue
-                for _c_chg, seg_q, kind in _step_charge_segments(
+        candidates: list[tuple[float, int, float, int]] = []
+        for t in range(n):
+            if suffix_room[t] <= _EPS:
+                continue
+            if d_req[t] <= _EPS and d_ess[t] <= _EPS:
+                for c_chg, seg_q, kind in _step_charge_segments(
                     ctx, t, caps[t], used_r_dc=r_ess[t], used_g_dc=g_ess[t]
                 ):
-                    take = min(deficit, seg_q, room)
-                    if take <= _EPS:
-                        continue
-                    dc_kw = take / (eta_c * dt)
-                    if kind == _LOT_KIND_REGEN:
-                        r_ess[t] += dc_kw
-                    else:
-                        g_ess[t] += dc_kw
-                    deficit -= take
-                    added_so_far += take
-                    room -= take
+                    candidates.append((c_chg, t, seg_q, kind))
+            elif d_ess[t] - d_req[t] > _EPS:
+                for v_trim, seg_q in _discretionary_trim_segments(
+                    ctx, t, d_ess[t], d_req[t]
+                ):
+                    candidates.append((v_trim, t, seg_q, _LOT_KIND_TRIM_DIS))
+
+        # Cheapest marginal cost first; tie-break latest step first (largest headroom, least standby)
+        candidates.sort(key=lambda x: (x[0], -x[1]))
+
+        added_so_far = 0.0
+        rem_deficit = deficit
+        for _cost, t, seg_q, kind in candidates:
+            if rem_deficit <= _EPS:
+                break
+            room = max(0.0, suffix_room[t] - added_so_far)
+            take = min(rem_deficit, seg_q, room)
+            if take <= _EPS:
+                continue
+            if kind == _LOT_KIND_TRIM_DIS:
+                d_ess[t] = max(d_req[t], d_ess[t] - (take * eta_d) / dt)
+                if d_ess[t] <= _EPS:
+                    d_ess[t] = 0.0
+            elif kind == _LOT_KIND_REGEN:
+                r_ess[t] += take / (eta_c * dt)
+            else:
+                g_ess[t] += take / (eta_c * dt)
+            rem_deficit -= take
+            added_so_far += take
+
+        e_traj = _compute_energy_trajectory(
+            ctx, r_ess, g_ess, d_ess, clamp_in_place=use_clamp
+        )
+        new_deficit = ctx.e_init_kwh - e_traj[n]
+        if (
+            new_deficit <= tol_e
+            or added_so_far <= _EPS
+            or new_deficit >= deficit - _EPS
+        ):
+            return
+        deficit = new_deficit
 
 
 def _run_surplus_capture_pass(
@@ -1674,10 +1765,14 @@ def _solve_inner(
         e_after_a = _compute_energy_trajectory(ctx, r_ess, g_ess, d_ess)
         _run_reverse_pass(ctx, caps, d_req, r_ess, g_ess, d_ess, e_after_a)
 
+    if ctx.standby_loss_kw > 0.0:
+        _compute_energy_trajectory(ctx, r_ess, g_ess, d_ess, clamp_in_place=True)
+
+    _run_surplus_capture_pass(ctx, caps, d_req, r_ess, g_ess, d_ess)
+
     if ctx.standby_loss_kw > 0.0 and ctx.enforce_terminal_soc:
         _repair_terminal_soc_deficit(ctx, caps, d_req, r_ess, g_ess, d_ess)
 
-    _run_surplus_capture_pass(ctx, caps, d_req, r_ess, g_ess, d_ess)
     _run_initial_soc_discharge_pass(ctx, r_ess, g_ess, d_ess)
 
     return _simulate_schedule(ctx, r_ess, g_ess, d_ess)

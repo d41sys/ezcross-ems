@@ -136,12 +136,12 @@ def _assert_all_invariants(
     e_final = ts["ess_energy_kwh"][-1]
     assert abs((e_final - e_init) - math.fsum(delta_e_terms)) <= _tol(scale_e)
 
-    # Terminal SoC constraint
-    if (
-        enforce_term
-        and cap_kwh > 0.0
-        and float(params.get("standby_loss_kw", 0.0)) == 0.0
-    ):
+    # Terminal SoC constraint (always holds when standby_loss==0 or when ESS actively dispatches)
+    standby_kw = float(params.get("standby_loss_kw", 0.0))
+    ess_active = (
+        kpis["ess_charge_total_kwh"] > 1e-9 or kpis["ess_discharge_total_kwh"] > 1e-9
+    )
+    if enforce_term and cap_kwh > 0.0 and (standby_kw == 0.0 or ess_active):
         assert kpis["ess_soc_final"] >= soc_init - 1e-11
 
     # Import-limit non-regression
@@ -587,6 +587,105 @@ def test_standby_loss_conservation_and_soc_min_clamping() -> None:
     assert res["kpis"]["ess_soc_min_observed"] >= 0.1 - 1e-12
 
 
+def test_standby_loss_with_soc_init_above_min_does_not_collapse() -> None:
+    """Small standby loss with soc_init > soc_min & enforce_terminal_soc=True trims discharge cleanly without collapsing."""
+    base_params: dict[str, Any] = {
+        "traction_demand_kw": [500.0] * 4,
+        "regen_braking_kw": [400.0, 0.0, 400.0, 0.0],
+        "receptivity_fraction": 0.0,
+        "import_price_eur_per_kwh": [0.05, 0.50, 0.05, 0.50],
+        "capacity_kwh": 1000.0,
+        "p_charge_max_kw": 500.0,
+        "p_discharge_max_kw": 500.0,
+        "soc_min": 0.1,
+        "soc_max": 0.9,
+        "soc_init": 0.5,
+        "enforce_terminal_soc": True,
+    }
+    res_zero = calculate_rail_regenerative_ess({**base_params, "standby_loss_kw": 0.0})
+    res_tiny = calculate_rail_regenerative_ess(
+        {**base_params, "standby_loss_kw": 0.001}
+    )
+
+    _assert_all_invariants({**base_params, "standby_loss_kw": 0.0}, res_zero)
+    _assert_all_invariants({**base_params, "standby_loss_kw": 0.001}, res_tiny)
+
+    assert res_zero["kpis"]["total_cost_savings_eur"] == pytest.approx(
+        426.6379, abs=0.05
+    )
+    assert res_tiny["kpis"]["total_cost_savings_eur"] == pytest.approx(
+        res_zero["kpis"]["total_cost_savings_eur"], abs=0.05
+    )
+    assert res_tiny["kpis"]["regen_to_ess_kwh"] == pytest.approx(800.0, rel=1e-6)
+    assert res_tiny["kpis"]["ess_soc_final"] >= 0.5 - 1e-11
+
+
+def test_standby_loss_50_trial_24h_lucrative_sweep_zero_collapses() -> None:
+    """50 lucrative 24h scenarios with standby_loss_kw=0.5 kW & soc_init > soc_min never collapse to zero savings."""
+    rng = random.Random(2331)
+    for _ in range(50):
+        traction = [rng.uniform(200.0, 800.0) for _ in range(24)]
+        regen = [rng.uniform(100.0, 400.0) if t % 2 == 0 else 0.0 for t in range(24)]
+        prices = [0.05 if t % 6 < 3 else 0.45 for t in range(24)]
+        soc_init = rng.uniform(0.2, 0.9)
+        params: dict[str, Any] = {
+            "traction_demand_kw": traction,
+            "regen_braking_kw": regen,
+            "receptivity_fraction": rng.uniform(0.0, 0.4),
+            "import_price_eur_per_kwh": prices,
+            "export_price_eur_per_kwh": 0.02,
+            "reversible_substation": rng.random() < 0.5,
+            "capacity_kwh": 1000.0,
+            "p_charge_max_kw": 500.0,
+            "p_discharge_max_kw": 500.0,
+            "soc_min": 0.1,
+            "soc_max": 0.9,
+            "soc_init": soc_init,
+            "standby_loss_kw": 0.5,
+            "enforce_terminal_soc": True,
+        }
+        res = calculate_rail_regenerative_ess(params)
+        _assert_all_invariants(params, res)
+        assert res["kpis"]["total_cost_savings_eur"] > 50.0
+        assert res["kpis"]["ess_soc_final"] >= soc_init - 1e-11
+
+
+def test_annual_8760h_reversible_corridor_with_100kw_standby_loss() -> None:
+    """8,760h 50 MW / 100 MWh reversible corridor with 100 kW standby loss preserves savings & terminal SoC."""
+    n = 8760
+    traction = [
+        15_000.0 + 30_000.0 * (0.5 + 0.5 * math.sin(2.0 * math.pi * (h % 24) / 24.0))
+        for h in range(n)
+    ]
+    regen = [15_000.0 if (h % 2 == 0) else 3_000.0 for h in range(n)]
+    imp_price = [
+        0.04 if (h % 24) in (2, 3, 4) else (0.35 if (h % 24) in (17, 18, 19) else 0.15)
+        for h in range(n)
+    ]
+    params: dict[str, Any] = {
+        "traction_demand_kw": traction,
+        "regen_braking_kw": regen,
+        "receptivity_fraction": 0.3,
+        "import_price_eur_per_kwh": imp_price,
+        "export_price_eur_per_kwh": 0.03,
+        "reversible_substation": True,
+        "capacity_kwh": 100_000.0,
+        "p_charge_max_kw": 50_000.0,
+        "p_discharge_max_kw": 50_000.0,
+        "soc_min": 0.1,
+        "soc_max": 0.9,
+        "soc_init": 0.5,
+        "standby_loss_kw": 100.0,
+        "enforce_terminal_soc": True,
+    }
+    res = calculate_rail_regenerative_ess(params)
+    _assert_all_invariants(params, res)
+    assert res["kpis"]["total_cost_savings_eur"] > 2_000_000.0
+    assert res["kpis"]["regen_to_ess_kwh"] > 5_000_000.0
+    assert res["kpis"]["ess_soc_final"] >= 0.5 - 1e-9
+    assert res["conservation"]["ess_soc_balance_error_kwh"] <= _tol(100_000.0)
+
+
 # ---------------------------------------------------------------------------
 # 3. Randomized Adversarial Fuzz Suite (>= 220 Trials)
 # ---------------------------------------------------------------------------
@@ -655,6 +754,7 @@ def test_randomized_adversarial_dominance_and_conservation_fuzz_220_trials() -> 
         demand_charge = 0.0 if rng.random() < 0.4 else rng.uniform(1.0, 30.0)
         billing_steps = None if rng.random() < 0.6 else rng.choice([8, 12, 24])
         exp_lim = None if rng.random() < 0.5 else rng.uniform(0.0, 0.8 * scale)
+        standby_loss = 0.0 if rng.random() < 0.7 else rng.uniform(1e-3, 0.005 * scale)
         enforce_term = True if rng.random() < 0.8 else False
 
         # Compute rough baseline peak to generate tight feasible substation_import_limit_kw
@@ -705,6 +805,7 @@ def test_randomized_adversarial_dominance_and_conservation_fuzz_220_trials() -> 
             "soc_min": soc_min,
             "soc_max": soc_max,
             "soc_init": soc_init,
+            "standby_loss_kw": standby_loss,
             "enforce_terminal_soc": enforce_term,
             "demand_charge_eur_per_kw": demand_charge,
             "billing_period_steps": billing_steps,
