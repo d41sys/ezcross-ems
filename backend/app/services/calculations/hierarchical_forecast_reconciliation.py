@@ -715,6 +715,12 @@ def _solve_wls_projection_diagonal(
     x_mat = [[q_mat[i][j] * inv_sqrt_w[i] for j in range(m)] for i in range(n)]
     p_mat = _backward_substitute_upper_mat(r_mat, _transpose(x_mat))
 
+    # Iterative unbiasedness refinement onto exact manifold P S = I_m for ill-conditioned W
+    ps_mat = _mat_mul(p_mat, summing_matrix)
+    eye_m = [[1.0 if i == j else 0.0 for j in range(m)] for i in range(m)]
+    if _max_abs_diff_matrix(ps_mat, eye_m) > 1e-14:
+        p_mat = _lu_solve_mat(ps_mat, p_mat)
+
     v_mat = [[summing_matrix[i][j] * inv_w[i] for j in range(m)] for i in range(n)]
     h_mat: list[list[float]] = [[0.0] * m for _ in range(m)]
     for a in range(m):
@@ -1301,12 +1307,22 @@ def _compute_sample_covariance_from_residuals(
             raise ValueError(
                 "At least 2 residual observations are required when centering"
             )
+        is_constant = [
+            all(residuals[t][j] == residuals[0][j] for t in range(1, n_obs))
+            for j in range(n_series)
+        ]
         means = [
-            math.fsum(residuals[t][j] for t in range(n_obs)) / float(n_obs)
+            residuals[0][j]
+            if is_constant[j]
+            else math.fsum(residuals[t][j] for t in range(n_obs)) / float(n_obs)
             for j in range(n_series)
         ]
         z_mat = [
-            [residuals[t][j] - means[j] for j in range(n_series)] for t in range(n_obs)
+            [
+                0.0 if is_constant[j] else residuals[t][j] - means[j]
+                for j in range(n_series)
+            ]
+            for t in range(n_obs)
         ]
         denom = float(n_obs - 1)
     else:
@@ -1616,7 +1632,7 @@ def _compute_projection_internals(
 
         max_var = max(raw_vars, default=0.0)
         floor_val = (
-            max(min_variance_floor, 1e-12 * max_var)
+            max(min_variance_floor, 1e-8 * max_var)
             if max_var > 0.0
             else min_variance_floor
         )
@@ -1627,10 +1643,10 @@ def _compute_projection_internals(
         else:
             weight_diag = []
             for v in raw_vars:
-                if v <= 0.0:
+                if v < floor_val:
                     weight_diag.append(floor_val)
                     regularization_applied = True
-                    ridge_added = max(ridge_added, floor_val)
+                    ridge_added = max(ridge_added, floor_val - v)
                 else:
                     weight_diag.append(v)
         weight_matrix = [
@@ -1844,11 +1860,23 @@ def _lawson_hanson_qp(
     minimizer). Returns ``(b_star, active_set_size, kkt_max_violation)``.
     """
     m = len(c_vec)
+    # Normalize objective by max diagonal of H (invariant minimizer b*, scale-invariant KKT)
+    h_scale = max((h_mat[i][i] for i in range(m)), default=1.0)
+    if h_scale > 0.0 and h_scale != 1.0:
+        inv_scale = 1.0 / h_scale
+        h_scaled: list[list[float]] = [
+            [val * inv_scale for val in row] for row in h_mat
+        ]
+        c_scaled: list[float] = [val * inv_scale for val in c_vec]
+    else:
+        h_scaled = [list(row) for row in h_mat]
+        c_scaled = list(c_vec)
+
     # Fast path: unconstrained solution already non-negative
     if unconstrained_b is not None and all(val >= 0.0 for val in unconstrained_b):
         b_fast = [0.0 if val == 0.0 else float(val) for val in unconstrained_b]
         grad = [
-            math.fsum(h_mat[i][j] * b_fast[j] for j in range(m)) - c_vec[i]
+            math.fsum(h_scaled[i][j] * b_fast[j] for j in range(m)) - c_scaled[i]
             for i in range(m)
         ]
         kkt_viol = max((abs(g) for g in grad), default=0.0)
@@ -1862,7 +1890,7 @@ def _lawson_hanson_qp(
     in_passive = [False] * m
     passive: list[int] = []
 
-    max_abs_c = max((abs(val) for val in c_vec), default=0.0)
+    max_abs_c = max((abs(val) for val in c_scaled), default=0.0)
     grad_tol = 1e-13 * max(1.0, max_abs_c)
     max_outer = max(10 * m, 100)
     max_inner = max(10 * m, 100)
@@ -1870,7 +1898,8 @@ def _lawson_hanson_qp(
     for _ in range(max_outer):
         # Negative gradient w = c - H b
         w = [
-            c_vec[i] - math.fsum(h_mat[i][j] * b[j] for j in range(m)) for i in range(m)
+            c_scaled[i] - math.fsum(h_scaled[i][j] * b[j] for j in range(m))
+            for i in range(m)
         ]
         # Pick most violated inactive constraint (largest w_j for j not in passive)
         best_idx = -1
@@ -1887,7 +1916,7 @@ def _lawson_hanson_qp(
 
         stalled = False
         for _ in range(max_inner):
-            sub_sol = _solve_spd_submatrix(h_mat, c_vec, passive)
+            sub_sol = _solve_spd_submatrix(h_scaled, c_scaled, passive)
             min_sub = min(sub_sol)
             if min_sub > 0.0:
                 for i in range(m):
@@ -1948,7 +1977,7 @@ def _lawson_hanson_qp(
 
     # Final polish on passive set for machine-precision optimality
     if passive:
-        final_sub = _solve_spd_submatrix(h_mat, c_vec, passive)
+        final_sub = _solve_spd_submatrix(h_scaled, c_scaled, passive)
         if all(val >= 0.0 for val in final_sub):
             for i in range(m):
                 b[i] = 0.0
@@ -1957,9 +1986,10 @@ def _lawson_hanson_qp(
 
     b = [0.0 if val <= 0.0 else val for val in b]
 
-    # Compute exact KKT residual: max(max(-b_j, 0), max(-g_j, 0), max(|b_j * g_j|))
+    # Compute exact normalized KKT residual: max(max(-b_j, 0), max(-g_j, 0), max(|b_j * g_j|))
     grad = [
-        math.fsum(h_mat[i][j] * b[j] for j in range(m)) - c_vec[i] for i in range(m)
+        math.fsum(h_scaled[i][j] * b[j] for j in range(m)) - c_scaled[i]
+        for i in range(m)
     ]
     kkt_viol = 0.0
     active_count = 0

@@ -1021,6 +1021,173 @@ def test_singular_collinear_and_zero_variance_residuals() -> None:
         )
 
 
+def test_wls_variance_zero_and_subfloor_variance_unbiased_idempotent_and_nnls() -> None:
+    """Regression test for Verifier R1 Defect 1: zero/sub-floor variance in wls_variance."""
+    hier = build_cross_sectional_summing_matrix(
+        {
+            "children": {
+                "substation": ["b1", "b2"],
+                "b1": ["a1", "a2"],
+                "b2": ["a3", "a4"],
+            }
+        }
+    )
+    s_mat = np.asarray(hier["summing_matrix"], dtype=np.float64)
+    n = hier["n_total"]  # 7
+    y_hat = [100.0, 55.0, 50.0, 20.0, 30.0, 25.0, 20.0]
+    y_hat_neg = [10.0, -5.0, 18.0, -8.0, 4.0, 12.0, -3.0]
+    b_coh = np.array([12.0, 18.0, 25.0, 15.0], dtype=np.float64)
+    y_coh = (s_mat @ b_coh).tolist()
+
+    # Repro A: zero_one fixture across ALL zero_idx positions 0..6
+    for zero_idx in range(n):
+        zero_one = [
+            [float(t + 1) * (0.0 if j == zero_idx else float(j + 1)) for j in range(n)]
+            for t in range(12)
+        ]
+        out = reconcile_hierarchical_forecasts(
+            {
+                "summing_matrix": hier["summing_matrix"],
+                "base_forecasts": y_hat,
+                "method": "wls_variance",
+                "residuals": zero_one,
+            }
+        )
+        assert out["regularization_applied"] is True
+        assert out["unbiasedness"]["is_unbiased"] is True
+        assert out["unbiasedness"]["unbiasedness_error"] < 1e-12
+        assert out["unbiasedness"]["sps_error"] < 1e-12
+        assert out["unbiasedness"]["idempotence_error"] < 1e-12
+        assert out["coherence"]["reconciled_max_incoherence"] < 1e-11
+
+        # Already-coherent forecast drift must be < 1e-11
+        out_coh = reconcile_hierarchical_forecasts(
+            {
+                "summing_matrix": hier["summing_matrix"],
+                "base_forecasts": y_coh,
+                "method": "wls_variance",
+                "residuals": zero_one,
+            }
+        )
+        assert (
+            np.max(
+                np.abs(
+                    np.asarray(out_coh["reconciled_forecasts"][0]) - np.asarray(y_coh)
+                )
+            )
+            < 1e-11
+        )
+
+        # NNLS with zero-variance column must stay coherent and satisfy KKT < 1e-11
+        out_nn = reconcile_hierarchical_forecasts(
+            {
+                "summing_matrix": hier["summing_matrix"],
+                "base_forecasts": y_hat_neg,
+                "method": "wls_variance",
+                "residuals": zero_one,
+                "non_negative": True,
+            }
+        )
+        assert all(v >= 0.0 for v in out_nn["reconciled_bottom"][0])
+        assert out_nn["coherence"]["reconciled_max_incoherence"] < 1e-11
+        assert out_nn["non_negative_kkt_max_violation"] < 1e-11
+
+    # Repro B: sub-floor positive variances (1e-18, 3.42e-30) regularized cleanly
+    for tiny_var in (1e-18, 3.42e-30):
+        cov_tiny = [
+            [(tiny_var if i == 0 else 10.0) if i == j else 0.0 for j in range(n)]
+            for i in range(n)
+        ]
+        out_tiny = reconcile_hierarchical_forecasts(
+            {
+                "summing_matrix": hier["summing_matrix"],
+                "base_forecasts": y_hat_neg,
+                "method": "wls_variance",
+                "base_covariance": cov_tiny,
+                "non_negative": True,
+            }
+        )
+        assert out_tiny["regularization_applied"] is True
+        assert out_tiny["unbiasedness"]["is_unbiased"] is True
+        assert out_tiny["unbiasedness"]["unbiasedness_error"] < 1e-12
+        assert out_tiny["unbiasedness"]["sps_error"] < 1e-12
+        assert out_tiny["unbiasedness"]["idempotence_error"] < 1e-12
+        assert out_tiny["coherence"]["reconciled_max_incoherence"] < 1e-11
+        assert out_tiny["non_negative_kkt_max_violation"] < 1e-11
+
+    # Repro C: constant column 10.1 x 13 with center_residuals=True + non_negative=True
+    rng = np.random.default_rng(3001)
+    e_const = rng.normal(0.0, 2.0, size=(13, n))
+    e_const[:, 3] = 10.1
+    out_const = reconcile_hierarchical_forecasts(
+        {
+            "summing_matrix": hier["summing_matrix"],
+            "base_forecasts": y_hat_neg,
+            "method": "wls_variance",
+            "residuals": e_const.tolist(),
+            "center_residuals": True,
+            "non_negative": True,
+        }
+    )
+    assert out_const["regularization_applied"] is True
+    assert out_const["unbiasedness"]["is_unbiased"] is True
+    assert out_const["unbiasedness"]["unbiasedness_error"] < 1e-12
+    assert out_const["unbiasedness"]["sps_error"] < 1e-12
+    assert out_const["unbiasedness"]["idempotence_error"] < 1e-12
+    assert out_const["coherence"]["reconciled_max_incoherence"] < 1e-11
+    assert out_const["non_negative_kkt_max_violation"] < 1e-11
+    assert all(v >= 0.0 for v in out_const["reconciled_bottom"][0])
+
+    out_const_coh = reconcile_hierarchical_forecasts(
+        {
+            "summing_matrix": hier["summing_matrix"],
+            "base_forecasts": y_coh,
+            "method": "wls_variance",
+            "residuals": e_const.tolist(),
+            "center_residuals": True,
+        }
+    )
+    assert (
+        np.max(
+            np.abs(
+                np.asarray(out_const_coh["reconciled_forecasts"][0]) - np.asarray(y_coh)
+            )
+        )
+        < 1e-11
+    )
+
+
+def test_mint_shrink_constant_column_shift_invariance_centered() -> None:
+    """Regression test for Verifier R1 Defect 2: exact shift-invariance for constant columns."""
+    rng = np.random.default_rng(3002)
+    e_zero = rng.normal(0.0, 2.5, size=(13, 7))
+    e_zero[:, 3] = 0.0
+
+    r0 = estimate_mint_shrinkage_covariance(
+        {"residuals": e_zero.tolist(), "center_residuals": True}
+    )
+    assert r0["zero_variance_indices"] == [3]
+
+    for const_val in (10.1, -7.3, 1e6):
+        e_shifted = e_zero.copy()
+        e_shifted[:, 3] = const_val
+        r1 = estimate_mint_shrinkage_covariance(
+            {"residuals": e_shifted.tolist(), "center_residuals": True}
+        )
+        assert r1["zero_variance_indices"] == [3]
+        assert r1["sample_variances"][3] == 0.0
+        assert abs(r0["shrinkage_intensity"] - r1["shrinkage_intensity"]) < 1e-15
+        assert (
+            np.max(
+                np.abs(
+                    np.asarray(r0["shrunk_covariance"])
+                    - np.asarray(r1["shrunk_covariance"])
+                )
+            )
+            < 1e-15
+        )
+
+
 # ---------------------------------------------------------------------------
 # 8. High-volume zero-drift batch reconciliation (8,760h and 35,040 steps)
 # ---------------------------------------------------------------------------
