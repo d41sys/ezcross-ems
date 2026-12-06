@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.enums import (
     DatasetCategory,
@@ -30,6 +30,7 @@ class DatasetRead(BaseModel):
     description: str | None
     file_type: FileType
     category: DatasetCategory
+    file_path: str
     file_size_bytes: int
     row_count: int | None
     metadata_: dict[str, Any] | None
@@ -37,6 +38,25 @@ class DatasetRead(BaseModel):
     uploaded_by: int
     created_at: datetime
     updated_at: datetime
+    version: int = 1
+    content_hash: str | None = None
+    deduplicated: bool = False
+    previous_version_id: int | None = None
+
+    @model_validator(mode="after")
+    def _populate_version_fields(self) -> "DatasetRead":
+        meta = self.metadata_ or {}
+        if self.content_hash is None and isinstance(meta.get("content_hash"), str):
+            self.content_hash = meta["content_hash"]
+        if isinstance(meta.get("version"), int):
+            self.version = meta["version"]
+        if isinstance(meta.get("deduplicated"), bool):
+            self.deduplicated = meta["deduplicated"]
+        if self.previous_version_id is None and isinstance(
+            meta.get("previous_version_id"), int
+        ):
+            self.previous_version_id = meta["previous_version_id"]
+        return self
 
 
 class DatasetPreviewRow(BaseModel):
@@ -48,6 +68,60 @@ class DatasetPreviewRow(BaseModel):
 class DatasetReadWithPreview(DatasetRead):
     preview_rows: list[dict[str, str]] | None = None
     preview_columns: list[str] | None = None
+
+
+class DatasetReferenceRead(BaseModel):
+    """An active entity referencing a dataset (e.g., forecast task or experiment)."""
+
+    entity_type: str
+    entity_id: int
+    name: str | None = None
+    status: str | None = None
+
+
+class DatasetVersionRead(BaseModel):
+    """One version entry in a dataset's lineage."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    version: int = 1
+    content_hash: str | None = None
+    file_path: str
+    file_size_bytes: int
+    row_count: int | None
+    deduplicated: bool = False
+    previous_version_id: int | None = None
+    uploaded_by: int
+    created_at: datetime
+
+
+class DatasetInspectRead(BaseModel):
+    """Detailed dataset inspection: version, hash, schema, sample rows, usage."""
+
+    id: int
+    workspace_id: int | None
+    name: str
+    description: str | None
+    file_type: FileType
+    category: DatasetCategory
+    version: int
+    content_hash: str | None
+    file_path: str
+    file_size_bytes: int
+    row_count: int | None
+    deduplicated: bool
+    previous_version_id: int | None
+    version_count: int
+    columns: list[str]
+    sample_rows: list[dict[str, str]]
+    validation: dict[str, Any] | None = None
+    in_use_by: list[DatasetReferenceRead] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    uploaded_by: int
+    created_at: datetime
+    updated_at: datetime
 
 
 # ── References ────────────────────────────────────────────────────────────────

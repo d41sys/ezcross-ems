@@ -1223,6 +1223,7 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                     "time_series_inputs set"
                 )
             resolved_inputs = await _resolve_forecast_time_series_inputs(db, exp)
+            dataset = None
             if exp.dataset_id is not None:
                 dataset = await get_dataset_by_id(db, exp.dataset_id)
                 if dataset is None:
@@ -1274,6 +1275,12 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                 env_longitude=_as_float(getattr(exp, "longitude", None), 0.0) or None,
                 log_callback=_log_to_memory,
             )
+            if dataset is not None and isinstance(forecast_results, dict):
+                from app.services.library_service import LibraryService
+
+                forecast_results["dataset_provenance"] = (
+                    LibraryService.build_dataset_provenance(dataset)
+                )
 
             # Persist all workflow logs in a single batch
             for log_entry in workflow_logs:

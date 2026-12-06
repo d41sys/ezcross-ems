@@ -43,6 +43,7 @@ from app.repositories.experiment_repository import (
 from app.services.engine_registry import list_engines
 from app.services.experiment_service import build_model_comparison_payload
 from app.services.forecast_accuracy_service import ForecastAccuracyService
+from app.services.library_service import LibraryService
 from app.services.monitoring.forecast_drift import compute_drift_report
 from app.tasks.experiment_task import run_experiment_task
 
@@ -214,6 +215,7 @@ class ExperimentOut(BaseModel):
     engine_id: str
     service: str
     dataset_id: int | None
+    dataset_provenance: dict[str, Any] | None = None
     target_column: str | None
     baseline_column: str | None
     covariate_columns: list[str]
@@ -255,6 +257,13 @@ class ExperimentOut(BaseModel):
         from app.models.experiment import Experiment as ExperimentModel
 
         assert isinstance(exp, ExperimentModel)
+        run_cfg = (
+            exp.forecast_run_config if isinstance(exp.forecast_run_config, dict) else {}
+        )
+        res_dict = exp.results if isinstance(exp.results, dict) else {}
+        dataset_provenance = run_cfg.get("dataset_provenance") or res_dict.get(
+            "dataset_provenance"
+        )
         return cls(
             id=exp.id,
             name=exp.name,
@@ -263,6 +272,9 @@ class ExperimentOut(BaseModel):
             engine_id=exp.engine_id,
             service=exp.service,
             dataset_id=exp.dataset_id,
+            dataset_provenance=(
+                dataset_provenance if isinstance(dataset_provenance, dict) else None
+            ),
             target_column=exp.target_column,
             baseline_column=exp.baseline_column,
             covariate_columns=list(exp.covariate_columns),
@@ -336,6 +348,13 @@ class ExperimentSummaryOut(ExperimentOut):
         from app.models.experiment import Experiment as ExperimentModel
 
         assert isinstance(exp, ExperimentModel)
+        run_cfg = (
+            exp.forecast_run_config if isinstance(exp.forecast_run_config, dict) else {}
+        )
+        res_dict = exp.results if isinstance(exp.results, dict) else {}
+        dataset_provenance = run_cfg.get("dataset_provenance") or res_dict.get(
+            "dataset_provenance"
+        )
         return cls(
             id=exp.id,
             name=exp.name,
@@ -344,6 +363,9 @@ class ExperimentSummaryOut(ExperimentOut):
             engine_id=exp.engine_id,
             service=exp.service,
             dataset_id=exp.dataset_id,
+            dataset_provenance=(
+                dataset_provenance if isinstance(dataset_provenance, dict) else None
+            ),
             target_column=exp.target_column,
             baseline_column=exp.baseline_column,
             covariate_columns=list(exp.covariate_columns),
@@ -504,6 +526,15 @@ async def create_experiment_endpoint(
     user_workspaces = await list_for_user(db, current_user.id)
     workspace_id = user_workspaces[0].id if user_workspaces else None
 
+    ts_inputs_payload = [item.model_dump() for item in payload.time_series_inputs]
+    provenance_cfg = await LibraryService.resolve_dataset_provenance_for_run(
+        db,
+        dataset_id=payload.dataset_id,
+        time_series_inputs=ts_inputs_payload,
+        user_id=current_user.id,
+        strict_missing=False,
+    )
+
     exp = await create_experiment(
         db,
         created_by=current_user.id,
@@ -518,7 +549,7 @@ async def create_experiment_endpoint(
         covariate_columns=payload.covariate_columns,
         algorithm_ids=payload.algorithm_ids,
         kpi_ids=payload.kpi_ids,
-        time_series_inputs=[item.model_dump() for item in payload.time_series_inputs],
+        time_series_inputs=ts_inputs_payload,
         target_role=payload.target_role,
         forecast_horizon_days=payload.forecast_horizon_days,
         forecast_horizon_steps=payload.forecast_horizon_steps,
@@ -535,6 +566,7 @@ async def create_experiment_endpoint(
         optimization_scope=payload.optimization_scope,
         building_ids=payload.building_ids,
         lec_id=payload.lec_id,
+        forecast_run_config=provenance_cfg,
     )
 
     result = run_experiment_task.delay(exp.id)
