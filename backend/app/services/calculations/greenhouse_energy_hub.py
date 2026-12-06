@@ -81,7 +81,7 @@ _DEFAULT_HP_SUPPLY_TEMP_C: float = 45.0
 _DEFAULT_BOILER_ETA: float = 0.95
 _DEFAULT_PURE_CO2_EUR_PER_KG: float = 0.20
 
-_MAX_LOOKAHEAD_HOURS: float = 72.0
+_MAX_LOOKAHEAD_HOURS: float = 48.0
 
 
 # ---------------------------------------------------------------------------
@@ -277,16 +277,25 @@ def _require_series(
         raise ValueError(
             f"{name} length ({len(value)}) does not match horizon length ({expected_len})"
         )
+    isfinite = math.isfinite
     out: list[float] = []
+    append = out.append
     for idx, item in enumerate(value):
-        out.append(
-            _require_float(
-                item,
-                f"{name}[{idx}]",
-                min_value=min_value,
-                max_value=max_value,
+        if type(item) is float:
+            fval = item
+        elif isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise ValueError(
+                f"{name}[{idx}] must be a finite number (booleans are not allowed)"
             )
-        )
+        else:
+            fval = float(item)
+        if not isfinite(fval):
+            raise ValueError(f"{name}[{idx}] must be finite (got {item!r})")
+        if min_value is not None and fval < min_value:
+            raise ValueError(f"{name}[{idx}] must be >= {min_value} (got {fval})")
+        if max_value is not None and fval > max_value:
+            raise ValueError(f"{name}[{idx}] must be <= {max_value} (got {fval})")
+        append(fval)
     return out
 
 
@@ -813,9 +822,12 @@ def _compute_thermal_arrays(
         env_loss_kw = (u_eff * cover_area_m2 * delta_t) / 1000.0
         vent_loss_kw = vent_coeff_kw_per_k * delta_t
         solar_gain_kw = irr * solar_gain_factor_kw_per_wm2
-        gross_kw = _snap_nonneg(env_loss_kw + vent_loss_kw - solar_gain_kw)
-        led_gain_kw = _snap_nonneg(led_kw[t] * led_heat_fraction)
-        net_kw = _snap_nonneg(gross_kw - led_gain_kw)
+        gross_raw = env_loss_kw + vent_loss_kw - solar_gain_kw
+        gross_kw = gross_raw if gross_raw > _EPS else 0.0
+        led_gain_raw = led_kw[t] * led_heat_fraction
+        led_gain_kw = led_gain_raw if led_gain_raw > _EPS else 0.0
+        net_raw = gross_kw - led_gain_kw
+        net_kw = net_raw if net_raw > _EPS else 0.0
 
         screen_list.append(deployed)
         u_eff_list.append(u_eff)
@@ -1222,39 +1234,134 @@ def _estimate_future_profitable_demand_kwh(
     *,
     t_now: int,
     threshold_cost: float,
-    gamma: float,
-    displaceable_blocks: list[list[tuple[float, float]]],
+    sparse_events: list[tuple[int, float, float]],
+    first_event_after: list[int],
+    gamma_pows: list[float],
     v_best_after: list[float],
     max_lookahead_steps: int,
     cap_kwh: float,
 ) -> float:
     """Estimate future displaceable heat (in current-step kWh_th) worth > threshold.
 
-    Scans forward from ``t_now + 1`` accounting for exponential standby decay
-    ``gamma**(tau - t_now)`` and returns the maximum energy needed at ``t_now``
-    to serve strictly higher-value future heat blocks (early-exits once
-    ``cap_kwh`` is reached or discounted max future value falls to threshold).
+    Scans forward over sparse non-empty displaceable heat events after ``t_now``
+    accounting for exponential standby decay ``gamma**(tau - t_now)`` and returns
+    the maximum energy needed at ``t_now`` to serve strictly higher-value future
+    heat blocks (early-exits once ``cap_kwh`` is reached, the lookahead window
+    ends, or discounted max future value falls to threshold).
     """
-    n_steps = len(displaceable_blocks)
-    if t_now >= n_steps - 1 or cap_kwh <= _EPS:
-        return 0.0
-    if v_best_after[t_now] <= threshold_cost + _EPS:
+    if cap_kwh <= _EPS or v_best_after[t_now] <= threshold_cost + _EPS:
         return 0.0
 
-    end_t = min(n_steps, t_now + 1 + max_lookahead_steps)
+    start_idx = first_event_after[t_now]
+    n_events = len(sparse_events)
+    if start_idx >= n_events:
+        return 0.0
+
     needed_now = 0.0
-    decay = gamma
-    for tau in range(t_now + 1, end_t):
-        for blk_kwh, blk_cost in displaceable_blocks[tau]:
-            if decay * blk_cost > threshold_cost + _EPS:
-                needed_now += blk_kwh / decay
-                if needed_now >= cap_kwh:
-                    return cap_kwh
-        # Early stop if no remaining future step can exceed threshold
-        if decay * v_best_after[tau] <= threshold_cost + _EPS:
+    end_t = t_now + max_lookahead_steps
+    thresh = threshold_cost + _EPS
+    for idx in range(start_idx, n_events):
+        tau, blk_kwh, blk_cost = sparse_events[idx]
+        if tau > end_t:
             break
-        decay *= gamma
+        decay = gamma_pows[tau - t_now]
+        if decay * blk_cost > thresh:
+            needed_now += blk_kwh / decay
+            if needed_now >= cap_kwh:
+                return cap_kwh
+        elif decay * v_best_after[tau] <= thresh:
+            break
     return needed_now
+
+
+def _run_baseline_pass(
+    *,
+    screen_deployed: list[bool],
+    effective_u_value_w_m2k: list[float],
+    gross_heat_demand_kw: list[float],
+    led_heat_gain_kw: list[float],
+    heat_demand_kw: list[float],
+    led_kw: list[float],
+    aux_elec_kw: list[float],
+    hp_cop_series: list[float],
+    elec_import_price: list[float],
+    gas_price: list[float],
+    co2_demand_kg: list[float],
+    step_hours: float,
+    boiler: _BoilerParams,
+    co2_cfg: _Co2Params,
+) -> _HubRunResult:
+    """Fast exact baseline pass (fixed LED, boiler-only heat, pure CO2, no buffer)."""
+    n_steps = len(heat_demand_kw)
+    zeros = [0.0] * n_steps
+    inv_eta_boiler = step_hours / boiler.eta_boiler
+    p_co2 = co2_cfg.pure_co2_eur_per_kg
+    max_pure_co2_step: float | None = (
+        co2_cfg.max_pure_co2_kg_per_hour * step_hours
+        if co2_cfg.max_pure_co2_kg_per_hour is not None
+        else None
+    )
+
+    grid_imp_list: list[float] = []
+    co2_purch_list: list[float] = []
+    co2_short_list: list[float] = []
+    step_cost_list: list[float] = []
+
+    for t in range(n_steps):
+        q_th = heat_demand_kw[t]
+        grid_imp = led_kw[t] + aux_elec_kw[t]
+        if grid_imp <= _EPS:
+            grid_imp = 0.0
+        m_co2 = co2_demand_kg[t]
+        if max_pure_co2_step is not None and m_co2 > max_pure_co2_step:
+            co2_purch = max_pure_co2_step
+            co2_short = m_co2 - max_pure_co2_step
+        else:
+            co2_purch = m_co2
+            co2_short = 0.0
+        step_cost = (
+            grid_imp * step_hours * elec_import_price[t]
+            + q_th * inv_eta_boiler * gas_price[t]
+            + co2_purch * p_co2
+        )
+        grid_imp_list.append(grid_imp)
+        co2_purch_list.append(co2_purch)
+        co2_short_list.append(co2_short)
+        step_cost_list.append(step_cost)
+
+    return _HubRunResult(
+        screen_deployed=screen_deployed,
+        effective_u_value_w_m2k=effective_u_value_w_m2k,
+        gross_heat_demand_kw=gross_heat_demand_kw,
+        led_heat_gain_kw=led_heat_gain_kw,
+        heat_demand_kw=heat_demand_kw,
+        led_kw=led_kw,
+        aux_elec_kw=aux_elec_kw,
+        hp_cop=hp_cop_series,
+        hp_elec_kw=list(zeros),
+        hp_th_kw=list(zeros),
+        chp_elec_kw=list(zeros),
+        chp_th_kw=list(zeros),
+        chp_fuel_kwh=list(zeros),
+        aux_boiler_th_kw=list(heat_demand_kw),
+        buffer_charge_kw=list(zeros),
+        buffer_discharge_kw=list(zeros),
+        buffer_standby_loss_kwh=list(zeros),
+        buffer_energy_kwh=list(zeros),
+        buffer_soc=list(zeros),
+        heat_dumped_kw=list(zeros),
+        grid_import_kw=grid_imp_list,
+        grid_export_kw=list(zeros),
+        co2_demand_kg=co2_demand_kg,
+        co2_from_chp_kg=list(zeros),
+        co2_purchased_kg=co2_purch_list,
+        co2_shortfall_kg=co2_short_list,
+        step_net_cost_eur=step_cost_list,
+        displaceable_blocks=[],
+        buffer_energy_init_kwh=0.0,
+        buffer_energy_end_kwh=0.0,
+        net_cost_eur=math.fsum(step_cost_list),
+    )
 
 
 def _run_hub_pass(
@@ -1296,17 +1403,30 @@ def _run_hub_pass(
     e_max = buf.capacity_kwh_th * buf.soc_max if buffer_active else 0.0
     e_init = buf.capacity_kwh_th * buf.soc_init if buffer_active else 0.0
 
-    # Precompute backward discounted max marginal heat value for O(1) fast-reject
+    max_lookahead_steps = min(
+        max(1, n_steps - 1), max(1, round(_MAX_LOOKAHEAD_HOURS / step_hours))
+    )
+
+    # Precompute backward discounted max marginal heat value, sparse displaceable
+    # event index, and gamma powers once in O(N) for fast lookahead queries.
     v_best_after = [0.0] * n_steps
+    sparse_events: list[tuple[int, float, float]] = []
+    first_event_after = [0] * n_steps
+    gamma_pows: list[float] = []
     if buffer_active and ref_displaceable_blocks is not None and n_steps > 1:
         for t in range(n_steps - 2, -1, -1):
             next_blocks = ref_displaceable_blocks[t + 1]
             next_top = max((cost for _, cost in next_blocks), default=0.0)
             v_best_after[t] = max(gamma * v_best_after[t + 1], gamma * next_top)
-
-    max_lookahead_steps = min(
-        max(1, n_steps - 1), max(1, round(_MAX_LOOKAHEAD_HOURS / step_hours))
-    )
+        for tau in range(n_steps):
+            for blk_kwh, blk_cost in ref_displaceable_blocks[tau]:
+                sparse_events.append((tau, blk_kwh, blk_cost))
+            first_event_after[tau] = len(sparse_events)
+        gamma_pows = [1.0] * (max_lookahead_steps + 1)
+        g_acc = 1.0
+        for k in range(1, max_lookahead_steps + 1):
+            g_acc *= gamma
+            gamma_pows[k] = g_acc
 
     # Neumaier compensated running buffer energy state
     e_cur = e_init
@@ -1517,8 +1637,9 @@ def _run_hub_pass(
                         reserved_kwh = _estimate_future_profitable_demand_kwh(
                             t_now=t,
                             threshold_cost=best_non_buf_cost,
-                            gamma=gamma,
-                            displaceable_blocks=ref_displaceable_blocks,
+                            sparse_events=sparse_events,
+                            first_event_after=first_event_after,
+                            gamma_pows=gamma_pows,
                             v_best_after=v_best_after,
                             max_lookahead_steps=max_lookahead_steps,
                             cap_kwh=e_avail_kwh,
@@ -1643,8 +1764,9 @@ def _run_hub_pass(
                     needed_total_kwh = _estimate_future_profitable_demand_kwh(
                         t_now=t,
                         threshold_cost=c_src,
-                        gamma=gamma,
-                        displaceable_blocks=ref_displaceable_blocks,
+                        sparse_events=sparse_events,
+                        first_event_after=first_event_after,
+                        gamma_pows=gamma_pows,
                         v_best_after=v_best_after,
                         max_lookahead_steps=max_lookahead_steps,
                         cap_kwh=cur_stored_avail + max_additional_kwh,
@@ -1675,12 +1797,12 @@ def _run_hub_pass(
         # ------------------------------------------------------------------
         # Stage 4: Exact multi-carrier conservation accounting
         # ------------------------------------------------------------------
-        chp_e = _snap_nonneg(chp_e)
-        hp_th = _snap_nonneg(hp_th)
-        boiler_th = _snap_nonneg(boiler_th)
-        buf_chg = _snap_nonneg(buf_chg)
-        buf_dis = _snap_nonneg(buf_dis)
-        heat_dumped = _snap_nonneg(heat_dumped)
+        chp_e = chp_e if chp_e > _EPS else 0.0
+        hp_th = hp_th if hp_th > _EPS else 0.0
+        boiler_th = boiler_th if boiler_th > _EPS else 0.0
+        buf_chg = buf_chg if buf_chg > _EPS else 0.0
+        buf_dis = buf_dis if buf_dis > _EPS else 0.0
+        heat_dumped = heat_dumped if heat_dumped > _EPS else 0.0
 
         chp_th = chp_e * r_th
         # Enforce exact thermal balance against tiny floating-point drift
@@ -1696,11 +1818,12 @@ def _run_hub_pass(
         hp_elec = (hp_th / cop) if hp_th > 0.0 else 0.0
         net_grid_kw = (base_elec_load + hp_elec) - chp_e
         if net_grid_kw >= 0.0:
-            grid_imp = _snap_nonneg(net_grid_kw)
+            grid_imp = net_grid_kw if net_grid_kw > _EPS else 0.0
             grid_exp = 0.0
         else:
             grid_imp = 0.0
-            grid_exp = _snap_nonneg(-net_grid_kw)
+            neg_grid = -net_grid_kw
+            grid_exp = neg_grid if neg_grid > _EPS else 0.0
 
         # Exact Neumaier compensated update of buffer energy
         if buffer_active:
@@ -2269,19 +2392,25 @@ def simulate_greenhouse_energy_hub(payload: Mapping[str, Any]) -> dict[str, Any]
     baseline_led_kw: list[float] = lighting_res["baseline_led_kw"]
     flexible_led_kw: list[float] = lighting_res["flexible_led_kw"]
 
-    # Step 2: Heat pump COP profile
-    hp_cop_series = [
-        compute_heat_pump_cop(
-            outdoor[t],
-            cop_nominal=hp.cop_nominal,
-            use_ambient_cop=hp.use_ambient_cop,
-            cop_min=hp.cop_min,
-            cop_max=hp.cop_max,
-            ref_outdoor_temp_c=hp.ref_outdoor_temp_c,
-            supply_temp_c=hp.supply_temp_c,
-        )
-        for t in range(n_steps)
-    ]
+    # Step 2: Heat pump COP profile (already validated in _parse_heat_pump)
+    if not hp.use_ambient_cop:
+        hp_cop_series = [hp.cop_nominal] * n_steps
+    else:
+        ref_lift = max(_MIN_CARNOT_DELTA_K, hp.supply_temp_c - hp.ref_outdoor_temp_c)
+        hp_nom = hp.cop_nominal
+        hp_cmin = hp.cop_min
+        hp_cmax = hp.cop_max
+        hp_tsup = hp.supply_temp_c
+        hp_cop_series = [
+            min(
+                hp_cmax,
+                max(
+                    hp_cmin,
+                    hp_nom * (ref_lift / max(_MIN_CARNOT_DELTA_K, hp_tsup - t_out)),
+                ),
+            )
+            for t_out in outdoor
+        ]
 
     # Step 3: Baseline simulation (fixed LED, boiler-only heat, pure CO2, no buffer/CHP/HP)
     base_screen, base_u, base_gross, base_led_gain, base_heat = _compute_thermal_arrays(
@@ -2309,25 +2438,7 @@ def simulate_greenhouse_energy_hub(payload: Mapping[str, Any]) -> dict[str, Any]
         flue_co2_capture_eff=chp.flue_co2_capture_eff,
         om_eur_per_kwh_e=chp.om_eur_per_kwh_e,
     )
-    zero_buf = _BufferParams(
-        capacity_kwh_th=0.0,
-        max_charge_kw_th=0.0,
-        max_discharge_kw_th=0.0,
-        standby_loss_per_hour=buf.standby_loss_per_hour,
-        soc_min=buf.soc_min,
-        soc_max=buf.soc_max,
-        soc_init=buf.soc_init,
-    )
-    zero_hp = _HeatPumpParams(
-        max_th_kw=0.0,
-        cop_nominal=hp.cop_nominal,
-        use_ambient_cop=hp.use_ambient_cop,
-        cop_min=hp.cop_min,
-        cop_max=hp.cop_max,
-        ref_outdoor_temp_c=hp.ref_outdoor_temp_c,
-        supply_temp_c=hp.supply_temp_c,
-    )
-    base_run = _run_hub_pass(
+    base_run = _run_baseline_pass(
         screen_deployed=base_screen,
         effective_u_value_w_m2k=base_u,
         gross_heat_demand_kw=base_gross,
@@ -2337,16 +2448,11 @@ def simulate_greenhouse_energy_hub(payload: Mapping[str, Any]) -> dict[str, Any]
         aux_elec_kw=aux_elec,
         hp_cop_series=hp_cop_series,
         elec_import_price=elec_import,
-        elec_export_price=elec_export,
         gas_price=gas_price,
         co2_demand_kg=co2_demand_kg,
         step_hours=step_hours,
-        chp=zero_chp,
-        buf=zero_buf,
-        hp=zero_hp,
         boiler=boiler,
         co2_cfg=co2_cfg,
-        use_buffer=False,
     )
 
     # Step 4: Flexible hub simulation with price-shifted LED

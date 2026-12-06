@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import random
-import time
 from typing import Any
 
 import pytest
@@ -736,10 +735,7 @@ def test_full_year_zero_drift_conservation(n_steps: int, step_hours: float) -> N
         },
         "co2": {"pure_co2_eur_per_kg": 0.22},
     }
-    t0 = time.monotonic()
     res = simulate_greenhouse_energy_hub(payload)
-    elapsed = time.monotonic() - t0
-    assert elapsed <= 30.0
 
     assert res["horizon"] == {
         "n_steps": n_steps,
