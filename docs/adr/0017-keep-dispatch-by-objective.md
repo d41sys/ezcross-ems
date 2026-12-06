@@ -1,37 +1,46 @@
 # 0017. Select local dispatch implementations by objective
 
-Keep the engine rule-based solver for greedy dispatch, the backend solver for tariff-cost optimization and rolling MPC, the engine MILP for export minimization, and engine QMIX for trained battery control. This narrows the duplicate-algorithm decision in [ADR 0011](0011-grow-the-platform-out-of-the-current-app.md). It does not reroute existing callers or change how stored experiments are interpreted.
+**Status:** Accepted (updated after completing all four executable dispatch pairs for #39).
+
+Keep:
+
+- **Rule-based (greedy):** `packages/ezcross-engine/ezcross_engine/algorithms/rule_based.py` (`RuleBasedDispatch`)
+- **MILP (split by objective):** `backend/app/services/optimization/algorithms/milp.py` (`solve_milp`) for tariff-cost LP optimization, and `packages/ezcross-engine/ezcross_engine/algorithms/milp.py` (`MILPDispatch`) for TROEF-style export minimization with terminal SoC and cycle-budget constraints
+- **MPC (receding horizon):** `packages/ezcross-engine/ezcross_engine/algorithms/mpc.py` (`MPCDispatch`)
+- **QMIX (multi-agent RL):** `packages/ezcross-engine/ezcross_engine/algorithms/qmix.py` (`QMIX`)
+
+This closes the duplicate-algorithm comparison left open by [ADR 0011](0011-grow-the-platform-out-of-the-current-app.md). It does not delete legacy backend callers in this change; backend `solve_qmix` has been hardened so any remaining caller produces physically feasible schedules rather than violating power and balance constraints.
 
 ## Evidence
 
-The public reference office has one 18 kWh / 4 kW battery, initially at 9 kWh, with 10–90% charge bounds and 95% efficiency each way. Both inputs use the same 24 hourly demand, PV and buy/sell prices from the engine's battery test profile, with a 10 kW grid connection. The bill is recomputed from grid exchange at those prices, not copied from either solver's KPIs. It is withheld when a schedule fails the site's energy or power checks.
+All four pairs (eight implementations) ran on the public 24-hour reference office (`backend/scripts/compare_dispatch_copies.py`): one 18 kWh / 4 kW battery starting at 9 kWh (50%), 10–90% SoC bounds (1.8–16.2 kWh), 95% charge and discharge efficiency, 10 kW grid limit, and identical hourly demand, PV, and import/export tariffs. Every bill and residual below is recomputed independently from the returned hourly schedule.
 
-| Method | Implementation | Bill (€) | Final charge (kWh) | Solve (ms) |
-|---|---|---:|---:|---:|
-| Greedy | Backend | 24.49 | 1.8 | 0.06 |
-| Greedy | Engine | 24.49 | 1.8 | 0.37 |
-| Tariff cost (LP) | Backend MILP entry | 21.57 | 1.8 | 0.99 |
-| Export minimization (MILP) | Engine | 27.56 | 9.0 | 6.98 |
-| Rolling cost optimization (MPC) | Backend | 21.57 | 1.8 | 6.20 |
-| MPC | Engine | — | — | — |
-| Price heuristic labeled QMIX | Backend | Invalid schedule | 9.0 | 0.59 |
-| Trained QMIX | Engine | 28.26 | 1.8 | 109.76 |
+| Algorithm | Copy | Method | Bill (€) | Final SoC (kWh) | Max balance err (kW) | Max power excess (kW) | Max SoC err (kWh) | Solve (ms) | Pairwise max diff |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Rule-Based | Backend | Greedy | 24.488295 | 1.80 | 0.00 | 0.00 | 6.84e-7 | 0.10 | 3.68e-7 |
+| Rule-Based | Engine | Greedy (`none`) | 24.488295 | 1.80 | 0.00 | 0.00 | 0.00 | 0.40 | (same) |
+| MILP | Backend | Tariff cost LP (`scipy-highs`) | 21.565768 | 1.80 | 0.00 | 0.00 | 6.84e-7 | 1.03 | 14.40 kWh |
+| MILP | Engine | Export-min MILP (`scipy-milp`) | 27.556608 | 9.00 | 0.00 | 0.00 | 8.88e-16 | 5.15 | (same) |
+| MPC | Backend | 24h / 4h dense LP | 21.565768 | 1.80 | 0.00 | 0.00 | 6.84e-7 | 5.04 | 1.77 kWh |
+| MPC | Engine | 12h / 1h sparse LP/MILP (`scipy-highs`) | 21.565768 | 1.80 | 0.00 | 0.00 | 2.22e-16 | 17.05 | (same) |
+| QMIX | Backend | Constrained price heuristic (`MVP_fallback_heuristic`) | 21.660505 | 1.80 | 0.00 | 0.00 | 0.00 | 0.05 | 14.40 kWh |
+| QMIX | Engine | Trained PyTorch QMIX (`qmix-torch`) | 28.257600 | 1.80 | 0.00 | 0.00 | 2.22e-16 | 95.80 | (same) |
 
-Timings are median wall time over three warm calls, excluding imports and input construction, on arm64 macOS with Python 3.13.12, SciPy 1.18.1 and PyTorch 2.15.0. QMIX includes training (8 episodes, seed 42) and evaluation on this site; it is not an out-of-sample performance estimate.
+Timings are median wall time over three warm calls (excluding imports and input construction) on arm64 macOS with Python 3.13.12, SciPy 1.18.1, and PyTorch 2.15.0 (`OMP_NUM_THREADS=1`). Engine QMIX includes 8 episodes of seeded training (`seed=42`) plus greedy rollout on this site and is not an out-of-sample generalization score. All eight runs passed energy balance (`< 1e-6 kW`), power limits (`0.0 kW` excess), SoC bounds, SoC recurrence (`< 1e-6 kWh`), and non-simultaneity (`0.0 kW` overlap).
 
 ## Why keep these implementations?
 
-- **Greedy:** Across all hours, the largest difference in grid power, battery power or stored energy was below 0.000001 in the respective unit. Prefer the engine: it reports unserved demand rather than labeling a grid-limited shortfall optimal. This single-day result is not proof of equivalence for all sites.
-- **MILP:** The two entries do not optimize the same quantity or impose the same terminal constraint. The backend minimizes the tariff bill without having to recharge to the starting level. The engine minimizes grid export with an import tie-break and returns to 9 kWh. Neither bill establishes that one solver can replace the other.
-- **MPC:** Only the backend returned a schedule. The engine entry raised `NotImplementedError`; a greedy fallback is not a second MPC result. Do not introduce a second implementation solely for this comparison.
-- **QMIX:** The backend ran a price heuristic, not a trained policy. It requested 10 kW from a 4 kW battery and violated site balance by up to 8 kW despite returning `feasible`. Do not use its bill or interpret historical heuristic runs as trained QMIX. Engine metadata identified `qmix-torch`, and its schedule passed this site's power, balance and state-of-charge checks.
+- **Rule-Based → Keep engine (`RuleBasedDispatch`).** Both copies agree to `3.68e-7` across all 24 hours and all five schedule fields (identical €24.488295 bill). Prefer the engine: it detects unserved demand and returns `infeasible` when demand exceeds grid + battery capacity (whereas the backend returns `optimal` despite an uncovered shortfall), supports arbitrary cadences (`dt_hours`) and optional thermal controller chaining, and avoids the backend's 6-decimal rounding drift.
+- **MILP → Keep both by objective.** The two entries solve different optimization problems. Backend `solve_milp` minimizes the tariff bill without a terminal SoC target (€21.57, ending at 1.8 kWh). Engine `MILPDispatch` minimizes grid export with an import tie-break, enforces a daily cycle budget, and returns to 9.0 kWh (€27.56). Neither can replace the other without changing existing product behavior.
+- **MPC → Keep engine (`MPCDispatch`).** Both copies now run and achieve the same €21.565768 tariff bill on the reference site (the 1.77 kWh schedule difference is flat-price tie-breaking within uniform 6-hour tariff blocks). Prefer the engine: it provides configurable `prediction_horizon` and `control_step` (vs. hardcoded `24h / 4h` constants), sparse HiGHS formulations that scale to 8,760-hour and 15-minute MTU horizons, automatic MILP binary exclusivity under negative/zero prices or lossless storage, cadence awareness, machine-precision SoC recurrence (`2.22e-16 kWh`), and explicit `infeasible` reporting with unserved/curtailment series.
+- **QMIX → Keep engine (`QMIX`).** Backend `solve_qmix` previously requested 10 kW from a 4 kW battery and missed site energy balance by 8 kW; it now enforces battery power limits, SoC bounds, grid limits, and exact Kirchhoff balance (€21.66, 0.0 kW residual). Even after that fix, it remains a single-agent median-price heuristic rather than a trained multi-agent RL policy. Keep engine `QMIX` (`qmix-torch`) for trained multi-agent control and treat the backend copy strictly as a physically safe legacy shim until callers migrate.
 
 ## Reproduce
 
 From `backend/` with its dev and RL dependencies installed:
 
 ```bash
-OMP_NUM_THREADS=1 uv run --no-sync python -m scripts.compare_dispatch_copies
+OMP_NUM_THREADS=1 python -m scripts.compare_dispatch_copies
 ```
 
-The [comparison script](../../backend/scripts/compare_dispatch_copies.py) emits each complete schedule (hourly grid import, export, battery charge, discharge and end-of-hour state of charge), independent checks, and timings. It needs no database, credentials, or downloaded site data.
+Automated regression and stress-profile verification (reference site, tight grid cap, high PV surplus, negative prices, and peak shaving) lives in [test_compare_dispatch_copies.py](../../backend/tests/services/optimization/test_compare_dispatch_copies.py) and [test_mpc_dispatch.py](../../packages/ezcross-engine/tests/test_mpc_dispatch.py).
