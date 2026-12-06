@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import math
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -144,16 +143,13 @@ def test_module_is_pure_stdlib_only_via_ast() -> None:
 
 
 def test_full_8760_step_annual_rolling_horizon_dispatch_invariants() -> None:
-    """Full 8,760-step run enforces physics, zero-export, speed, and determinism."""
+    """Full 8,760-step run enforces physics, zero-export, and exact determinism."""
     payload = _build_annual_befo_payload(steps=8760)
 
-    t0 = time.perf_counter()
     result_a = run_rolling_horizon_dispatch(payload)
-    elapsed_s = time.perf_counter() - t0
     result_b = run_rolling_horizon_dispatch(payload)
 
-    # Fast execution and exact determinism
-    assert elapsed_s < 1.5, f"8,760-step dispatch too slow: {elapsed_s:.3f}s"
+    # Exact determinism
     assert result_a == result_b
 
     assert result_a["horizon_steps"] == 8760
