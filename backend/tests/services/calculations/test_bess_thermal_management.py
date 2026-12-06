@@ -345,8 +345,8 @@ def _scipy_reference_two_node_ode(params: Mapping[str, Any]) -> tuple[float, flo
         (0.0, float(params["dt_hours"])),
         [float(params["t_cell_c"]), float(params["t_cool_c"])],
         method="DOP853",
-        rtol=1e-12,
-        atol=1e-13,
+        rtol=1e-13,
+        atol=1e-14,
     )
     assert sol.success
     return (float(sol.y[0, -1]), float(sol.y[1, -1]))
@@ -1302,3 +1302,306 @@ def test_standby_zero_throughput_and_renormalization_edge_cases() -> None:
     )
     assert abs(renorm["total_objective_eur"] - lp_obj) < 1e-9
     assert renorm["max_thermal_balance_error_c"] < 1e-10
+
+
+# ---------------------------------------------------------------------------
+# 11. Verifier R1 Regression Tests (Defects 1-6)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("name", "case"),
+    [
+        (
+            "nordic_winter_2c",
+            {
+                "t_cell_c": -10.0,
+                "t_cool_c": -18.0,
+                "t_ambient_c": -25.0,
+                "dt_hours": 1.0,
+                "bess_dc_power_kw": 4000.0,
+                "soc": 0.70,
+                "soc_rate_per_h": -0.50,
+                "q_heat_kw": 25.0,
+                "chemistry": "lto",
+                "tms_architecture": "air_cooled",
+            },
+        ),
+        (
+            "cross_soc_half_stiff",
+            {
+                "t_cell_c": 30.0,
+                "t_cool_c": 16.0,
+                "t_ambient_c": 40.0,
+                "dt_hours": 1.0,
+                "bess_dc_power_kw": 2500.0,
+                "soc": 0.80,
+                "soc_rate_per_h": -0.60,
+                "c_cell_kwh_per_k": 4.0,
+                "c_cool_kwh_per_k": 0.08,
+                "ua_cell_cool_kw_per_k": 14.0,
+                "ua_amb_kw_per_k": 0.15,
+                "q_cool_kw": 45.0,
+                "chemistry": "nmc_811",
+            },
+        ),
+        (
+            "stiff_ultra",
+            {
+                "t_cell_c": 36.0,
+                "t_cool_c": 14.0,
+                "t_ambient_c": 35.0,
+                "dt_hours": 1.0,
+                "bess_dc_power_kw": 4000.0,
+                "soc": 0.65,
+                "soc_rate_per_h": -0.40,
+                "c_cell_kwh_per_k": 4.0,
+                "c_cool_kwh_per_k": 0.04,
+                "ua_cell_cool_kw_per_k": 20.0,
+                "ua_amb_kw_per_k": 0.15,
+                "q_cool_kw": 60.0,
+                "chemistry": "lfp",
+            },
+        ),
+        (
+            "med_summer_1.5c",
+            {
+                "t_cell_c": 34.0,
+                "t_cool_c": 24.0,
+                "t_ambient_c": 45.0,
+                "dt_hours": 1.0,
+                "bess_dc_power_kw": 3000.0,
+                "soc": 0.85,
+                "soc_rate_per_h": -0.55,
+                "solar_irradiance_w_m2": 1000.0,
+                "q_cool_kw": 55.0,
+                "chemistry": "nmc_811",
+                "tms_architecture": "liquid_cooled",
+            },
+        ),
+        (
+            "high_c_rate_3c",
+            {
+                "t_cell_c": 26.0,
+                "t_cool_c": 20.0,
+                "t_ambient_c": 35.0,
+                "dt_hours": 0.25,
+                "bess_dc_power_kw": 6000.0,
+                "soc": 0.70,
+                "soc_rate_per_h": -1.5,
+                "q_cool_kw": 50.0,
+                "chemistry": "nmc_622",
+                "tms_architecture": "liquid_cooled",
+            },
+        ),
+    ],
+)
+def test_regression_extreme_ode_regimes_match_dop853_default_substeps(
+    name: str,
+    case: dict[str, Any],
+) -> None:
+    out = step_two_node_electro_thermal_ode(case)
+    ref_tc, ref_tk = _scipy_reference_two_node_ode(case)
+    assert abs(out["t_cell_end_c"] - ref_tc) < 1e-7, f"{name}: cell err"
+    assert abs(out["t_cool_end_c"] - ref_tk) < 1e-7, f"{name}: cool err"
+    assert abs(out["energy_balance_residual_kwh"]) < 1e-9, f"{name}: energy residual"
+
+
+def test_regression_gamma_zero_and_near_zero_matches_highs_lp() -> None:
+    cases: list[tuple[str, float, list[float], str]] = [
+        ("exact_zero_free", 1000.0, [1.0, 1.0, 1.0, 1.0], "free"),
+        ("exact_zero_equal", 1000.0, [1.0, 1.0, 1.0, 1.0], "equal_initial"),
+        ("exact_zero_at_most", 1000.0, [1.0, 1.0, 1.0, 1.0], "at_most_initial"),
+        (
+            "subnormal_1e300_equal",
+            690.7755278982137,
+            [1.0, 1.0, 1.0, 1.0],
+            "equal_initial",
+        ),
+        ("mixed_coupled_decoupled_free", 100.0, [0.01, 10.0, 0.02, 10.0, 0.01], "free"),
+        (
+            "mixed_coupled_decoupled_equal",
+            100.0,
+            [0.01, 10.0, 0.02, 10.0, 0.01],
+            "equal_initial",
+        ),
+        (
+            "mixed_coupled_decoupled_at_most",
+            100.0,
+            [0.01, 10.0, 0.02, 10.0, 0.01],
+            "at_most_initial",
+        ),
+    ]
+    for label, ua_amb, dt_seq, term_mode in cases:
+        n = len(dt_seq)
+        params: dict[str, Any] = {
+            "prices_eur_per_mwh": [-30.0, 80.0, 150.0, 20.0, 100.0][:n],
+            "t_ambient_c": [25.0, 35.0, 40.0, 18.0, 30.0][:n],
+            "dt_hours": dt_seq,
+            "c_thermal_kwh_per_k": 1.0,
+            "ua_amb_kw_per_k": ua_amb,
+            "t_init_c": 22.0,
+            "t_min_c": 15.0,
+            "t_max_c": 32.0,
+            "q_cool_max_kw": 25000.0,
+            "q_heat_max_kw": 25000.0,
+            "cop_cool": 3.0,
+            "cop_heat": 0.95,
+            "q_internal_kw": 5.0,
+            "arrhenius_holding_cost_eur_per_c": 0.25,
+            "terminal_temperature_mode": term_mode,
+        }
+        dp_out = optimize_thermal_precooling_schedule(params)
+        lp_obj = _solve_precooling_scipy_linprog(params)
+        assert abs(dp_out["total_objective_eur"] - lp_obj) < 1e-9, (
+            f"{label}: DP={dp_out['total_objective_eur']} vs LP={lp_obj}"
+        )
+        assert dp_out["max_thermal_balance_error_c"] < 1e-10
+
+
+def test_regression_monotone_feasibility_and_negative_price_cold_start() -> None:
+    # Defect 2: tight thermal band under high load must succeed for BOTH
+    # "at_most_initial" and "free" (monotone feasibility).
+    base_d2: dict[str, Any] = {
+        "prices_eur_per_mwh": [100.0] * 4,
+        "t_ambient_c": [40.0] * 4,
+        "bess_power_kw": [1000.0] * 4,
+        "t_init_c": 24.5,
+        "t_min_c": 24.0,
+        "t_max_c": 25.0,
+        "q_cool_max_kw": 15.0,
+    }
+    res_ami = simulate_bess_thermal_management(
+        {**base_d2, "terminal_temperature_mode": "at_most_initial"}
+    )
+    res_free = simulate_bess_thermal_management(
+        {**base_d2, "terminal_temperature_mode": "free"}
+    )
+    assert math.isfinite(res_ami["optimized"]["total_tms_and_deg_cost_eur"])
+    assert math.isfinite(res_free["optimized"]["total_tms_and_deg_cost_eur"])
+
+    # Defect 3: cold-start and upward-ramping t_min_c under negative price must stay feasible
+    res_cold = simulate_bess_thermal_management(
+        {
+            "prices_eur_per_mwh": [-50.0, 50.0, 50.0],
+            "t_ambient_c": [16.0] * 3,
+            "t_init_c": 10.0,
+            "t_min_c": 15.0,
+            "t_max_c": 30.0,
+            "q_heat_max_kw": 40.0,
+            "terminal_temperature_mode": "free",
+        }
+    )
+    assert res_cold["optimized"]["t_cell_c"][0] >= 14.5
+
+    res_ramp = simulate_bess_thermal_management(
+        {
+            "prices_eur_per_mwh": [-40.0, -40.0, 60.0],
+            "t_ambient_c": [16.0, 16.0, 16.0],
+            "t_init_c": 15.0,
+            "t_min_c": [15.0, 22.0, 22.0],
+            "t_max_c": [30.0, 30.0, 30.0],
+            "q_heat_max_kw": 50.0,
+            "terminal_temperature_mode": "free",
+        }
+    )
+    assert res_ramp["optimized"]["dp_target_t_c"][1] >= 22.0 - 1e-9
+    assert res_ramp["optimized"]["t_cell_c"][1] >= 21.0
+    assert res_ramp["optimized"]["t_cell_c"][2] >= 21.9
+
+
+def test_regression_baseline_dominance_and_dp_metadata_sync() -> None:
+    # Defect 4 Case A: sub-zero ambient + negative prices must never lose to feasible baseline
+    res_a = simulate_bess_thermal_management(
+        {
+            "prices_eur_per_mwh": [-50.0] * 24,
+            "t_ambient_c": [-20.0] * 24,
+            "t_min_c": 15.0,
+            "t_max_c": 30.0,
+            "t_init_c": 16.0,
+        }
+    )
+    assert res_a["comparison"]["net_savings_eur"] >= -1e-12
+    assert (
+        res_a["optimized"]["total_tms_and_deg_cost_eur"]
+        <= res_a["baseline"]["total_tms_and_deg_cost_eur"] + 1e-12
+    )
+
+    # Defect 1 & 4 randomized check: whenever baseline is feasible for [t_min, t_max]
+    # and terminal mode, optimized must dominate baseline AND dp_target_t_c must be synced
+    rng = random.Random(70148)
+    for _ in range(80):
+        n = rng.choice([6, 12, 24])
+        prices = [rng.uniform(-80.0, 250.0) for _ in range(n)]
+        t_amb = [rng.uniform(-25.0, 45.0) for _ in range(n)]
+        bess_p = [rng.uniform(-1000.0, 1000.0) for _ in range(n)]
+        term_mode = rng.choice(["free", "at_most_initial"])
+        params: dict[str, Any] = {
+            "prices_eur_per_mwh": prices,
+            "t_ambient_c": t_amb,
+            "bess_power_kw": bess_p,
+            "t_init_c": 20.0,
+            "t_min_c": 12.0,
+            "t_max_c": 34.0,
+            "baseline_cool_setpoint_c": 24.0,
+            "baseline_heat_setpoint_c": 15.0,
+            "terminal_temperature_mode": term_mode,
+            "chemistry": rng.choice(["lfp", "nmc_622", "nmc_811", "lto"]),
+            "tms_architecture": rng.choice(["liquid_cooled", "air_cooled"]),
+        }
+        out = simulate_bess_thermal_management(params)
+        base_tc = out["baseline"]["t_cell_c"]
+        base_feas = all(12.0 - 1e-6 <= tc <= 34.0 + 1e-6 for tc in base_tc) and (
+            term_mode == "free" or base_tc[-1] <= 20.0 + 1e-6
+        )
+        if base_feas:
+            assert out["comparison"]["net_savings_eur"] >= -1e-12
+
+        # dp_target_t_c must stay within physical bounds and match horizon length
+        assert len(out["optimized"]["dp_target_t_c"]) == n
+        assert math.isfinite(out["optimized"]["dp_objective_eur"])
+        assert all(
+            12.0 - 1e-5 <= tv <= 34.0 + 1e-5 for tv in out["optimized"]["dp_target_t_c"]
+        )
+
+
+def test_regression_slp_rejected_iter1_keeps_iter0_dp_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Defect 1 direct proof: force SLP iter 1 DP solution to be worse than iter 0,
+    # and assert returned dp_objective_eur and dp_target_t_c match iter 0 (NOT iter 1)!
+    real_solve = btm._solve_precooling_dp_exact
+    captured: list[dict[str, Any]] = []
+
+    def _spy_solve(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        sol = real_solve(*args, **kwargs)
+        if len(captured) == 1:
+            # Perturb iter 1 into a deliberately worse schedule (zero cooling on hot day)
+            bad_sol = dict(sol)
+            bad_sol["q_cool_kw"] = [0.0] * len(sol["q_cool_kw"])
+            bad_sol["t_opt_c"] = [34.5] * len(sol["t_opt_c"])
+            bad_sol["total_objective_eur"] = 999_999.0
+            captured.append(bad_sol)
+            return bad_sol
+        captured.append(sol)
+        return sol
+
+    monkeypatch.setattr(btm, "_solve_precooling_dp_exact", _spy_solve)
+    out = simulate_bess_thermal_management(
+        {
+            "prices_eur_per_mwh": [-30.0, -30.0, 250.0, 250.0, 250.0, 250.0],
+            "t_ambient_c": [38.0] * 6,
+            "bess_power_kw": [-600.0, -600.0, 800.0, 800.0, 800.0, 800.0],
+            "t_init_c": 24.0,
+            "t_min_c": 14.0,
+            "t_max_c": 35.0,
+            "baseline_cool_setpoint_c": 26.0,
+            "terminal_temperature_mode": "free",
+        }
+    )
+    assert len(captured) == 2
+    assert out["optimized"]["dp_objective_eur"] == pytest.approx(
+        captured[0]["total_objective_eur"], rel=1e-12
+    )
+    assert out["optimized"]["dp_target_t_c"] == pytest.approx(
+        captured[0]["t_opt_c"], rel=1e-12
+    )
+    assert out["optimized"]["dp_objective_eur"] != pytest.approx(999_999.0)

@@ -66,9 +66,11 @@ _LIFT_GUARD_K: Final[float] = 1e-6
 _PHI_TAYLOR_THRESHOLD: Final[float] = 1e-3
 _SCALE_RENORM_LOW: Final[float] = 1e-50
 _SCALE_RENORM_HIGH: Final[float] = 1e50
+_GAMMA_DECOUPLE_TOL: Final[float] = 1e-100
 _HULL_EPS: Final[float] = 1e-13
 _KKT_REL_TOL: Final[float] = 1e-11
 _FEAS_TOL: Final[float] = 1e-8
+_BASE_FEAS_TOL: Final[float] = 1e-6
 
 # Default system sizing & economics
 _DEFAULT_ENERGY_CAPACITY_KWH: Final[float] = 2000.0
@@ -1180,13 +1182,13 @@ def _integrate_two_node_etd4rk(
             d_stored - d_in,
         )
 
-    # Resolve stiff initial boundary layer [0, 8/|lam1|] cleanly when |lam1|*dt > 12
+    # Resolve stiff initial boundary layer [0, 12/|lam1|] cleanly when |lam1|*dt > 8
     stiffness = abs(eig.lam1) * dt_hours
-    if coeffs_override is None and stiffness > 12.0 and n_substeps >= 4:
-        t_bl = 8.0 / abs(eig.lam1)
-        if 1e-12 * dt_hours < t_bl < 0.5 * dt_hours:
-            n_bl = max(8, n_substeps // 2)
-            n_rem = max(8, n_substeps)
+    if coeffs_override is None and stiffness > 8.0 and n_substeps >= 4:
+        t_bl = 12.0 / abs(eig.lam1)
+        if 1e-12 * dt_hours < t_bl < 0.65 * dt_hours:
+            n_bl = max(24, n_substeps)
+            n_rem = max(24, n_substeps)
             tc_m, tk_m, tc_a1, tk_a1, qj1, qe1, qa1, res1 = _integrate_two_node_etd4rk(
                 t_cell_0=t_cell_0,
                 t_cool_0=t_cool_0,
@@ -1211,7 +1213,7 @@ def _integrate_two_node_etd4rk(
                 du_dt_slope=du_dt_slope,
                 du_dt_cell_override=du_dt_cell_override,
                 n_substeps=n_bl,
-                coeffs_override=None,
+                coeffs_override=_build_etd4rk_coeffs(eig, t_bl / n_bl),
             )
             dt_rem = dt_hours - t_bl
             soc_mid = soc_0 + soc_rate_per_h * t_bl
@@ -1258,8 +1260,9 @@ def _integrate_two_node_etd4rk(
     if soc_rate_per_h != 0.0:
         t_cross = (0.5 - soc_0) / soc_rate_per_h
         if 1e-12 * dt_hours < t_cross < (1.0 - 1e-12) * dt_hours:
-            n1 = max(1, round(n_substeps * (t_cross / dt_hours)))
-            n2 = max(1, n_substeps - n1)
+            min_side = min(n_substeps, max(1, n_substeps // 2))
+            n1 = max(min_side, round(n_substeps * (t_cross / dt_hours)))
+            n2 = max(min_side, round(n_substeps * (1.0 - t_cross / dt_hours)))
             dt1 = t_cross
             dt2 = dt_hours - t_cross
             tc_m, tk_m, tc_a1, tk_a1, qj1, qe1, qa1, res1 = _integrate_two_node_etd4rk(
@@ -1286,7 +1289,7 @@ def _integrate_two_node_etd4rk(
                 du_dt_slope=du_dt_slope,
                 du_dt_cell_override=du_dt_cell_override,
                 n_substeps=n1,
-                coeffs_override=None,
+                coeffs_override=_build_etd4rk_coeffs(eig, dt1 / n1),
             )
             tc_e, tk_e, tc_a2, tk_a2, qj2, qe2, qa2, res2 = _integrate_two_node_etd4rk(
                 t_cell_0=tc_m,
@@ -1312,7 +1315,7 @@ def _integrate_two_node_etd4rk(
                 du_dt_slope=du_dt_slope,
                 du_dt_cell_override=du_dt_cell_override,
                 n_substeps=n2,
-                coeffs_override=None,
+                coeffs_override=_build_etd4rk_coeffs(eig, dt2 / n2),
             )
             w1 = dt1 / dt_hours
             w2 = dt2 / dt_hours
@@ -1472,7 +1475,7 @@ def step_two_node_electro_thermal_ode(params: Mapping[str, Any]) -> dict[str, fl
             ``nominal_dc_voltage_v``, ``r_int_ref_ohm``, ``c_cell_kwh_per_k``,
             ``c_cool_kwh_per_k``, ``ua_cell_cool_kw_per_k``, ``ua_amb_kw_per_k``,
             ``solar_gain_coeff_kw_per_wm2``, ``entropic_coeff_v_per_k_cell``,
-            ``n_substeps`` (default 4).
+            ``n_substeps`` (default 64, auto-scaled for very high stiffness/C-rate).
 
     Returns:
         Dict with ``t_cell_end_c``, ``t_cool_end_c``, ``t_cell_avg_c``,
@@ -1581,8 +1584,15 @@ def step_two_node_electro_thermal_ode(params: Mapping[str, Any]) -> dict[str, fl
             p["entropic_coeff_v_per_k_cell"], "entropic_coeff_v_per_k_cell"
         )
 
-    n_substeps = _require_positive_int(p.get("n_substeps", 24), "n_substeps")
     eig = _build_two_node_eigen(c_cell, c_cool, ua_cc, ua_amb)
+    if "n_substeps" in p and p["n_substeps"] is not None:
+        n_substeps = _require_positive_int(p["n_substeps"], "n_substeps")
+    else:
+        # Resolve both stiff fast-mode dynamics and high-C-rate nonlinear coupling to < 1e-7 C
+        stiff_req = math.ceil(min(40.0, abs(eig.lam1) * dt_hours) * 8.0)
+        c_rate_est = abs(p_dc_kw) / energy_kwh
+        c_rate_req = math.ceil(64.0 * max(1.0, c_rate_est * math.sqrt(dt_hours)))
+        n_substeps = min(512, max(64, stiff_req, c_rate_req))
     i_charge_a = -(p_dc_kw * 1000.0) / v_nom
     n_series = v_nom / chem["nominal_cell_voltage_v"]
 
@@ -2108,6 +2118,7 @@ def _solve_precooling_dp_exact(
             )
 
     gammas: list[float] = [0.0] * n_steps
+    decoupled: list[bool] = [False] * n_steps
     betas: list[float] = [0.0] * n_steps
     drifts: list[float] = [0.0] * n_steps
     hulls: list[_ThermalStepHull] = []
@@ -2122,19 +2133,36 @@ def _solve_precooling_dp_exact(
     for t in range(n_steps):
         dt_t = dt_hours[t]
         z = -decay_rate * dt_t
-        gamma_t, phi1_t, _, _ = _phi_functions(z)
-        beta_t = (dt_t / c_thermal_kwh_per_k) * phi1_t
-        # Exact (1 - gamma_t) via -expm1(z) avoids cancellation for small z
-        one_minus_gamma = -math.expm1(z)
+        if z < -230.25850929940458:  # exp(z) < 1e-100: exact steady-state decoupling
+            gamma_t = 0.0
+            one_minus_gamma = 1.0
+            beta_t = 1.0 / ua_amb_kw_per_k
+            is_decoupled = True
+        else:
+            gamma_t, phi1_t, _, _ = _phi_functions(z)
+            beta_t = (dt_t / c_thermal_kwh_per_k) * phi1_t
+            # Exact (1 - gamma_t) via -expm1(z) avoids cancellation for small z
+            one_minus_gamma = -math.expm1(z)
+            is_decoupled = gamma_t <= _GAMMA_DECOUPLE_TOL
+            if is_decoupled:
+                gamma_t = 0.0
+
         drift_t = one_minus_gamma * t_ambient_c[t] + beta_t * q_internal_kw[t]
 
         gammas[t] = gamma_t
+        decoupled[t] = is_decoupled
         betas[t] = beta_t
         drifts[t] = drift_t
 
-        depq.apply_retention(gamma_t)
-        dom_lo = gamma_t * dom_lo + drift_t
-        dom_hi = gamma_t * dom_hi + drift_t
+        if is_decoupled:
+            # T_t is independent of T_{t-1}: minimize V_{t-1} (constant) & reset DEPQ
+            depq = _ThermalSlopeTrickDEPQ()
+            dom_lo = drift_t
+            dom_hi = drift_t
+        else:
+            depq.apply_retention(gamma_t)
+            dom_lo = gamma_t * dom_lo + drift_t
+            dom_hi = gamma_t * dom_hi + drift_t
 
         hull = _build_thermal_step_hull(
             price_eur_per_kwh=prices_eur_per_mwh[t] / 1000.0,
@@ -2204,7 +2232,7 @@ def _solve_precooling_dp_exact(
         lam_bar_opt[t] = lam_bar_t
         lam_t = lam_bar_t - arrhenius_holding_cost_eur_per_c[t]
         lam_opt[t] = lam_t
-        mu_next = gammas[t] * lam_t
+        mu_next = 0.0 if decoupled[t] else gammas[t] * lam_t
 
     # 4. Forward KKT reachability pass (O(T))
     f_bounds: list[float] = [0.0] * n_steps
@@ -2231,8 +2259,12 @@ def _solve_precooling_dp_exact(
             elif mu_opt[t] > lam_bar_opt[t] + cs_tol:
                 box_lo = hi_bounds[t]
 
-        ft = max(box_lo, gammas[t] * prev_f + drifts[t] + du_lo)
-        gt = min(box_hi, gammas[t] * prev_g + drifts[t] + du_hi)
+        if decoupled[t]:
+            ft = max(box_lo, drifts[t] + du_lo)
+            gt = min(box_hi, drifts[t] + du_hi)
+        else:
+            ft = max(box_lo, gammas[t] * prev_f + drifts[t] + du_lo)
+            gt = min(box_hi, gammas[t] * prev_g + drifts[t] + du_hi)
         if ft > gt:
             mid = min(box_hi, max(box_lo, 0.5 * (ft + gt)))
             ft = mid
@@ -2250,6 +2282,10 @@ def _solve_precooling_dp_exact(
         t_opt[n_steps - 1] = f_bounds[n_steps - 1]
 
     for t in range(n_steps - 1, 0, -1):
+        if decoupled[t]:
+            # Step t imposes no coupling on T_{t-1}; prefix optimal state is f_bounds[t-1]
+            t_opt[t - 1] = f_bounds[t - 1]
+            continue
         t_curr = t_opt[t]
         req_lo = (t_curr - drifts[t] - du_hi_list[t]) / gammas[t]
         req_hi = (t_curr - drifts[t] - du_lo_list[t]) / gammas[t]
@@ -3249,6 +3285,8 @@ def _run_two_node_trajectory(
         "final_cool_temp_c": t_cool,
         "final_soc": soc,
         # Internal helper arrays (stripped before returning public dict)
+        "_t_cell_series": t_cell_series,
+        "_t_cool_series": t_cool_series,
         "_arrh_sens_eur_per_c": arrh_sens_eur_per_c,
         "_q_cell_heat_series": q_cell_heat_series,
         "_q_solar_series": q_solar_series,
@@ -3279,6 +3317,7 @@ def _build_negative_price_mode_caps(
     *,
     prices_eur_per_mwh: Sequence[float],
     t_ambient_c: Sequence[float],
+    t_init_c: float,
     t_min_c: Sequence[float],
     t_max_c: Sequence[float],
     q_internal_kw: Sequence[float],
@@ -3286,12 +3325,29 @@ def _build_negative_price_mode_caps(
     q_cool_max_kw: float,
     q_heat_max_kw: float,
 ) -> tuple[list[float], list[float]]:
-    """Prevent non-physical simultaneous heating + cooling dumping at negative prices."""
+    """Prevent non-physical simultaneous heating + cooling dumping at negative prices.
+
+    Preserves heating capability when starting below ``t_min_c`` or ramping ``t_min_c``
+    upward, and preserves cooling capability when starting above ``t_max_c`` or ramping
+    ``t_max_c`` downward.
+    """
     n = len(prices_eur_per_mwh)
     qc_caps = [q_cool_max_kw] * n
     qh_caps = [q_heat_max_kw] * n
     for t in range(n):
         if prices_eur_per_mwh[t] < 0.0:
+            prev_lo = t_init_c if t == 0 else t_min_c[t - 1]
+            prev_hi = t_init_c if t == 0 else t_max_c[t - 1]
+            needs_heat = prev_lo < t_min_c[t]
+            needs_cool = prev_hi > t_max_c[t]
+            if needs_heat and not needs_cool:
+                qc_caps[t] = 0.0
+                continue
+            if needs_cool and not needs_heat:
+                qh_caps[t] = 0.0
+                continue
+            if needs_heat and needs_cool:
+                continue
             t_mid = 0.5 * (t_min_c[t] + t_max_c[t])
             net_gain = q_internal_kw[t] + ua_amb_kw_per_k * (t_ambient_c[t] - t_mid)
             if net_gain >= 0.0 or t_ambient_c[t] >= t_min_c[t]:
@@ -3299,6 +3355,28 @@ def _build_negative_price_mode_caps(
             else:
                 qc_caps[t] = 0.0
     return (qc_caps, qh_caps)
+
+
+def _is_trajectory_feasible(
+    *,
+    run: Mapping[str, Any],
+    cfg: _ContainerConfig,
+) -> bool:
+    """Return True if a realized 2-node trajectory satisfies all thermal & terminal bounds."""
+    t_cell_seq: Sequence[float] = run["_t_cell_series"]
+    n_steps = len(t_cell_seq)
+    for t in range(n_steps):
+        if (
+            t_cell_seq[t] < cfg.t_min_c[t] - _BASE_FEAS_TOL
+            or t_cell_seq[t] > cfg.t_max_c[t] + _BASE_FEAS_TOL
+        ):
+            return False
+    t_end = t_cell_seq[n_steps - 1]
+    if cfg.terminal_mode == "at_most_initial":
+        return t_end <= cfg.t_init_c + _BASE_FEAS_TOL
+    if cfg.terminal_mode == "equal_initial":
+        return abs(t_end - cfg.t_init_c) <= _BASE_FEAS_TOL
+    return True
 
 
 def evaluate_setpoint_tradeoff(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -3487,23 +3565,58 @@ def simulate_bess_thermal_management(params: Mapping[str, Any]) -> dict[str, Any
     t_lumped_init = (
         cfg.c_cell * cfg.t_init_c + cfg.c_cool * cfg.t_cool_init_c
     ) / c_th_total
+    full_qc_caps = [cfg.q_cool_max_kw] * n_steps
+    full_qh_caps = [cfg.q_heat_max_kw] * n_steps
+    base_aux_seq = [cfg.base_aux_kw] * n_steps
 
     ref_run = baseline_raw
-    dp_sol: dict[str, Any] | None = None
     opt_raw: dict[str, Any] | None = None
+    best_dp_sol: dict[str, Any] | None = None
 
-    for _slp_iter in range(2):
-        q_int_seq = [
-            ref_run["_q_cell_heat_series"][t] + ref_run["_q_solar_series"][t]
-            for t in range(n_steps)
-        ]
-        cop_c_seq = ref_run["_cop_cool_series"]
-        cop_h_seq = ref_run["_cop_heat_series"]
-        h_cost_seq = ref_run["_arrh_sens_eur_per_c"]
+    for slp_iter in range(2):
+        if slp_iter == 0:
+            q_int_seq = [
+                ref_run["_q_cell_heat_series"][t] + ref_run["_q_solar_series"][t]
+                for t in range(n_steps)
+            ]
+            cop_c_seq = ref_run["_cop_cool_series"]
+            cop_h_seq = ref_run["_cop_heat_series"]
+            h_cost_seq = ref_run["_arrh_sens_eur_per_c"]
+        else:
+            # Damped midpoint linearization between baseline and iter-0 candidate
+            # avoids overshoot oscillations on steep nonlinear Arrhenius curves
+            q_int_seq = [
+                0.5
+                * (
+                    baseline_raw["_q_cell_heat_series"][t]
+                    + ref_run["_q_cell_heat_series"][t]
+                )
+                + ref_run["_q_solar_series"][t]
+                for t in range(n_steps)
+            ]
+            cop_c_seq = [
+                0.5
+                * (baseline_raw["_cop_cool_series"][t] + ref_run["_cop_cool_series"][t])
+                for t in range(n_steps)
+            ]
+            cop_h_seq = [
+                0.5
+                * (baseline_raw["_cop_heat_series"][t] + ref_run["_cop_heat_series"][t])
+                for t in range(n_steps)
+            ]
+            h_cost_seq = [
+                0.5
+                * (
+                    baseline_raw["_arrh_sens_eur_per_c"][t]
+                    + ref_run["_arrh_sens_eur_per_c"][t]
+                )
+                for t in range(n_steps)
+            ]
 
         qc_caps, qh_caps = _build_negative_price_mode_caps(
             prices_eur_per_mwh=prices,
             t_ambient_c=t_amb,
+            t_init_c=t_lumped_init,
             t_min_c=cfg.t_min_c,
             t_max_c=cfg.t_max_c,
             q_internal_kw=q_int_seq,
@@ -3522,30 +3635,25 @@ def simulate_bess_thermal_management(params: Mapping[str, Any]) -> dict[str, Any
                 margin_adj = 0.0
             t_max_dp.append(max(cfg.t_min_c[t], cfg.t_max_c[t] - margin_adj))
 
-        # Check feasibility of requested terminal mode; relax cleanly if capacity-limited
-        eff_term_mode = cfg.terminal_mode
-        try:
-            dp_sol = _solve_precooling_dp_exact(
-                prices_eur_per_mwh=prices,
-                t_ambient_c=t_amb,
-                dt_hours=dt_seq,
-                c_thermal_kwh_per_k=c_th_total,
-                ua_amb_kw_per_k=cfg.ua_amb,
-                t_init_c=t_lumped_init,
-                t_min_c=cfg.t_min_c,
-                t_max_c=t_max_dp,
-                q_cool_max_kw=qc_caps,
-                q_heat_max_kw=qh_caps,
-                cop_cool=cop_c_seq,
-                cop_heat=cop_h_seq,
-                q_internal_kw=q_int_seq,
-                arrhenius_holding_cost_eur_per_c=h_cost_seq,
-                t_ref_c=_T_REF_C,
-                base_aux_kw=[cfg.base_aux_kw] * n_steps,
-                terminal_mode=eff_term_mode,
-            )
-        except ValueError:
-            if eff_term_mode != "free":
+        # Monotone feasibility fallback cascade:
+        # 1) tightened t_max_dp + negative-price mode interlock + requested terminal mode
+        # 2) untightened caller t_max_c + mode interlock + requested terminal mode
+        # 3) untightened caller t_max_c + unmasked full caps + requested terminal mode
+        # 4) untightened caller t_max_c + unmasked full caps + free terminal mode
+        dp_tiers: list[
+            tuple[Sequence[float], Sequence[float], Sequence[float], str]
+        ] = [
+            (t_max_dp, qc_caps, qh_caps, cfg.terminal_mode),
+            (cfg.t_max_c, qc_caps, qh_caps, cfg.terminal_mode),
+            (cfg.t_max_c, full_qc_caps, full_qh_caps, cfg.terminal_mode),
+        ]
+        if cfg.terminal_mode != "free":
+            dp_tiers.append((cfg.t_max_c, full_qc_caps, full_qh_caps, "free"))
+
+        dp_sol: dict[str, Any] | None = None
+        last_err: ValueError | None = None
+        for tier_tmax, tier_qc, tier_qh, tier_tmode in dp_tiers:
+            try:
                 dp_sol = _solve_precooling_dp_exact(
                     prices_eur_per_mwh=prices,
                     t_ambient_c=t_amb,
@@ -3554,19 +3662,23 @@ def simulate_bess_thermal_management(params: Mapping[str, Any]) -> dict[str, Any
                     ua_amb_kw_per_k=cfg.ua_amb,
                     t_init_c=t_lumped_init,
                     t_min_c=cfg.t_min_c,
-                    t_max_c=cfg.t_max_c,
-                    q_cool_max_kw=qc_caps,
-                    q_heat_max_kw=qh_caps,
+                    t_max_c=tier_tmax,
+                    q_cool_max_kw=tier_qc,
+                    q_heat_max_kw=tier_qh,
                     cop_cool=cop_c_seq,
                     cop_heat=cop_h_seq,
                     q_internal_kw=q_int_seq,
                     arrhenius_holding_cost_eur_per_c=h_cost_seq,
                     t_ref_c=_T_REF_C,
-                    base_aux_kw=[cfg.base_aux_kw] * n_steps,
-                    terminal_mode="free",
+                    base_aux_kw=base_aux_seq,
+                    terminal_mode=tier_tmode,
                 )
-            else:
-                raise
+                break
+            except ValueError as exc:
+                last_err = exc
+        if dp_sol is None:
+            assert last_err is not None
+            raise last_err
 
         cand_run = _run_two_node_trajectory(
             cfg=cfg,
@@ -3583,21 +3695,45 @@ def simulate_bess_thermal_management(params: Mapping[str, Any]) -> dict[str, Any
         )
         if opt_raw is None or (
             cand_run["total_tms_and_deg_cost_eur"]
-            <= opt_raw["total_tms_and_deg_cost_eur"]
+            < opt_raw["total_tms_and_deg_cost_eur"]
         ):
             opt_raw = cand_run
+            best_dp_sol = dp_sol
         ref_run = cand_run
 
-    assert opt_raw is not None and dp_sol is not None
+    assert opt_raw is not None and best_dp_sol is not None
+
+    # Guarantee strict cost dominance whenever baseline satisfies all thermal & terminal bounds
+    adopted_baseline = False
+    if (
+        _is_trajectory_feasible(run=baseline_raw, cfg=cfg)
+        and baseline_raw["total_tms_and_deg_cost_eur"]
+        < opt_raw["total_tms_and_deg_cost_eur"]
+    ):
+        opt_raw = baseline_raw
+        adopted_baseline = True
 
     baseline_pub = _strip_internal_keys(baseline_raw)
     opt_pub = _strip_internal_keys(opt_raw)
-    opt_pub["dp_objective_eur"] = float(dp_sol["total_objective_eur"])
-    opt_pub["dp_max_thermal_balance_error_c"] = float(
-        dp_sol["max_thermal_balance_error_c"]
-    )
-    if include_ts:
-        opt_pub["dp_target_t_c"] = list(dp_sol["t_opt_c"])
+    if adopted_baseline:
+        opt_pub["dp_objective_eur"] = float(opt_pub["total_tms_and_deg_cost_eur"])
+        opt_pub["dp_max_thermal_balance_error_c"] = 0.0
+        if include_ts:
+            opt_pub["dp_target_t_c"] = [
+                (
+                    cfg.c_cell * baseline_raw["_t_cell_series"][t]
+                    + cfg.c_cool * baseline_raw["_t_cool_series"][t]
+                )
+                / c_th_total
+                for t in range(n_steps)
+            ]
+    else:
+        opt_pub["dp_objective_eur"] = float(best_dp_sol["total_objective_eur"])
+        opt_pub["dp_max_thermal_balance_error_c"] = float(
+            best_dp_sol["max_thermal_balance_error_c"]
+        )
+        if include_ts:
+            opt_pub["dp_target_t_c"] = list(best_dp_sol["t_opt_c"])
 
     base_total = float(baseline_pub["total_tms_and_deg_cost_eur"])
     opt_total = float(opt_pub["total_tms_and_deg_cost_eur"])
