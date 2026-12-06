@@ -1053,31 +1053,53 @@ def evaluate_compressed_air_flexibility(params: Mapping[str, Any]) -> dict[str, 
         for t in range(horizon)
     ]
 
-    # Build physically valid constant-pressure baseline trajectory
+    # Build physically valid constant-pressure baseline trajectory.
+    # Backward feasible envelope [u_floor, u_ceil] ensures that if peak demand or
+    # p_init != p_base constrains step t, baseline pre-pressurizes minimally to
+    # respect [0, u_max] and enforce_terminal_pressure without violating LP bounds.
+    tol_u = _SOLVER_TOL * max(1.0, u_max)
+    u_floor: list[float] = [0.0] * (horizon + 1)
+    u_ceil: list[float] = [u_max] * (horizon + 1)
+    if enforce_terminal:
+        u_floor[horizon] = u_init
+        u_ceil[horizon] = u_init
+    base_feasible = True
+    for t in range(horizon - 1, -1, -1):
+        spec_t = dp_steps[t]
+        lo_t = max(0.0, (u_floor[t + 1] - spec_t.delta_max) / gamma_air)
+        hi_t = min(u_max, (u_ceil[t + 1] - spec_t.delta_min) / gamma_air)
+        if lo_t > hi_t + tol_u:
+            base_feasible = False
+            break
+        u_floor[t] = min(lo_t, hi_t)
+        u_ceil[t] = max(lo_t, hi_t)
+    if u_init < u_floor[0] - tol_u or u_init > u_ceil[0] + tol_u:
+        base_feasible = False
+
     base_u: list[float] = [u_init]
     base_q: list[float] = []
-    u_curr = u_init
-    base_feasible = True
-    for t in range(horizon):
-        target_u = u_init if (t == horizon - 1 and enforce_terminal) else u_base
-        req_q = (
-            demand_nm3_min[t]
-            + q_leak_min
-            + ((1.0 + alpha_leak) * target_u - u_curr) / (60.0 * dt_h)
-        )
-        q_clamped = min(max(req_q, min_flow), rated_flow)
-        u_next = gamma_air * (
-            u_curr + 60.0 * dt_h * (q_clamped - demand_nm3_min[t] - q_leak_min)
-        )
-        tol_u = _SOLVER_TOL * max(1.0, u_max)
-        if u_next < -tol_u or u_next > u_max + tol_u:
+    if base_feasible:
+        u_curr = u_init
+        for t in range(horizon):
+            raw_target_u = u_init if (t == horizon - 1 and enforce_terminal) else u_base
+            target_u = min(max(raw_target_u, u_floor[t + 1]), u_ceil[t + 1])
+            req_q = (
+                demand_nm3_min[t]
+                + q_leak_min
+                + ((1.0 + alpha_leak) * target_u - u_curr) / (60.0 * dt_h)
+            )
+            q_clamped = min(max(req_q, min_flow), rated_flow)
+            u_next = gamma_air * (
+                u_curr + 60.0 * dt_h * (q_clamped - demand_nm3_min[t] - q_leak_min)
+            )
+            if u_next < -tol_u or u_next > u_max + tol_u:
+                base_feasible = False
+            u_next = min(max(u_next, 0.0), u_max)
+            base_q.append(q_clamped)
+            base_u.append(u_next)
+            u_curr = u_next
+        if enforce_terminal and abs(base_u[-1] - u_init) > tol_u:
             base_feasible = False
-        u_next = min(max(u_next, 0.0), u_max)
-        base_q.append(q_clamped)
-        base_u.append(u_next)
-        u_curr = u_next
-    if enforce_terminal and abs(base_u[-1] - u_init) > _SOLVER_TOL * max(1.0, u_max):
-        base_feasible = False
 
     if not base_feasible:
         raise ValueError(
@@ -1641,7 +1663,44 @@ def evaluate_steam_header_flexibility(params: Mapping[str, Any]) -> dict[str, An
         flex_gb.append(gb_k)
 
     def _simulate_hold_baseline(*, prefer_merit_order: bool) -> dict[str, Any]:
-        """Hold accumulator idle at e_init_kwh (replenishing standby loss only)."""
+        """Hold accumulator idle at e_init_kwh, respecting terminal state & LP bounds.
+
+        Uses a backward feasible floor e_floor[t] when enforce_terminal=True so that
+        if peak demand leaves insufficient boiler headroom for standby replenishment
+        on step t, the baseline pre-charges minimally on earlier steps (or recovers
+        on later steps) while keeping discharge = 0 and ending strictly at e_init_kwh.
+        """
+        m_tot_kwh = m_eb_kwh + m_gb_kwh
+        tol_e = _SOLVER_TOL * max(1.0, e_max_kwh, m_tot_kwh)
+
+        c_avail: list[float] = []
+        for t in range(horizon):
+            dem_t = net_demand_kw[t] * dt_h
+            tol_s = _SOLVER_TOL * max(1.0, dem_t, m_tot_kwh)
+            if dem_t > m_tot_kwh + tol_s:
+                raise ValueError(
+                    "Baseline steam schedule infeasible: demand exceeds combined boiler capacity"
+                )
+            headroom = max(0.0, m_tot_kwh - dem_t)
+            c_avail.append(min(c_max_kwh, headroom) if e_max_kwh > 0.0 else 0.0)
+
+        e_floor: list[float] = [0.0] * (horizon + 1)
+        if enforce_terminal and e_max_kwh > 0.0:
+            e_floor[horizon] = e_init_kwh
+            for t in range(horizon - 1, -1, -1):
+                req_prev = max(0.0, (e_floor[t + 1] - eta_c * c_avail[t]) / gamma_th)
+                if req_prev > e_max_kwh + tol_e:
+                    raise ValueError(
+                        "Baseline steam schedule infeasible: cannot maintain terminal "
+                        "accumulator state within boiler and charge limits"
+                    )
+                e_floor[t] = min(req_prev, e_max_kwh)
+            if e_init_kwh < e_floor[0] - tol_e:
+                raise ValueError(
+                    "Baseline steam schedule infeasible: initial accumulator state "
+                    "cannot reach terminal state without discharge"
+                )
+
         e_traj = [e_init_kwh]
         c_traj: list[float] = []
         d_traj: list[float] = []
@@ -1649,23 +1708,10 @@ def evaluate_steam_header_flexibility(params: Mapping[str, Any]) -> dict[str, An
         gb_traj: list[float] = []
         e_curr = e_init_kwh
         for t in range(horizon):
-            standby_replenish_delta = (1.0 - gamma_th) * e_curr
-            c_req = (
-                min(standby_replenish_delta / eta_c, c_max_kwh)
-                if e_max_kwh > 0.0
-                else 0.0
-            )
-            s_req = net_demand_kw[t] * dt_h + c_req
-            tol_s = _SOLVER_TOL * max(1.0, s_req, m_eb_kwh + m_gb_kwh)
-            if s_req > m_eb_kwh + m_gb_kwh + tol_s:
-                # If replenishing standby loss + demand exceeds total boiler cap, trim charge
-                c_req = max(0.0, (m_eb_kwh + m_gb_kwh) - net_demand_kw[t] * dt_h)
-                s_req = net_demand_kw[t] * dt_h + c_req
-                if s_req > m_eb_kwh + m_gb_kwh + tol_s:
-                    raise ValueError(
-                        "Baseline steam schedule infeasible: demand exceeds combined boiler capacity"
-                    )
-            s_req = min(max(s_req, 0.0), m_eb_kwh + m_gb_kwh)
+            e_target_next = max(e_init_kwh, e_floor[t + 1]) if e_max_kwh > 0.0 else 0.0
+            delta_req = max(0.0, e_target_next - gamma_th * e_curr)
+            c_req = min(c_avail[t], delta_req / eta_c) if e_max_kwh > 0.0 else 0.0
+            s_req = min(max(net_demand_kw[t] * dt_h + c_req, 0.0), m_tot_kwh)
             if prefer_merit_order and c_eb_series[t] <= c_gb_series[t]:
                 eb_k = min(s_req, m_eb_kwh)
                 gb_k = max(0.0, s_req - eb_k)
@@ -1679,6 +1725,12 @@ def evaluate_steam_header_flexibility(params: Mapping[str, Any]) -> dict[str, An
             gb_traj.append(gb_k)
             e_traj.append(e_next)
             e_curr = e_next
+
+        if enforce_terminal and abs(e_traj[-1] - e_init_kwh) > tol_e:
+            raise ValueError(
+                "Baseline steam schedule infeasible: cannot reach terminal "
+                "accumulator state within boiler and charge limits"
+            )
         return _eval_steam_trajectory(e_traj, c_traj, d_traj, eb_traj, gb_traj)
 
     def _eval_steam_trajectory(

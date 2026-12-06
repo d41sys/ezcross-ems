@@ -698,6 +698,157 @@ def test_steam_header_power_to_heat_co2_avoidance_and_flash_cascade() -> None:
     assert res["conservation"]["flexible_accumulator_balance_error_kwh_th"] < 1.0e-9
 
 
+def test_steam_baseline_tight_capacity_standby_regression_cases() -> None:
+    """Regression for tight boiler capacity + standby loss under enforce_terminal_state=True.
+
+    Case 1: Peak demand equals boiler capacity at step 0, headroom at step 1 (no_accumulator).
+    Case 2: Peak demand equals boiler capacity at final step T-1, headroom at step 0 (gas_only).
+    Also tests tight compressed-air peak-at-end with leaks and 60 tight-capacity fuzz trials.
+    """
+    # Case 1: peak at step 0, recovery at step 1
+    case1_params: dict[str, Any] = {
+        "steam_demand_kw_th": [4000.0, 1000.0],
+        "electricity_prices_eur_per_mwh": [80.0, 80.0],
+        "gas_price_eur_per_mwh": 40.0,
+        "p_eb_max_kw_th": 0.0,
+        "p_gb_max_kw_th": 4000.0,
+        "accumulator_volume_m3": 100.0,
+        "p_steam_min_bar": 5.0,
+        "p_steam_max_bar": 20.0,
+        "initial_soc": 0.5,
+        "standby_loss_per_h": 0.005,
+        "dt_hours": 1.0,
+        "enforce_terminal_state": True,
+        "baseline_mode": "no_accumulator",
+    }
+    res1 = evaluate_steam_header_flexibility(case1_params)
+    e_init1 = float(res1["parameters"]["initial_energy_kwh_th"])
+    assert abs(res1["baseline"]["terminal_energy_kwh_th"] - e_init1) < 1.0e-8
+    assert abs(res1["flexible"]["terminal_energy_kwh_th"] - e_init1) < 1.0e-8
+    assert (
+        res1["flexible"]["total_cost_eur"]
+        <= res1["baseline"]["total_cost_eur"] + 1.0e-8
+    )
+    assert res1["savings"]["cost_savings_eur"] >= -1.0e-8
+    assert (
+        abs(
+            res1["flexible"]["total_cost_eur"]
+            - _solve_steam_header_highs_lp(case1_params)
+        )
+        < 1.0e-8
+    )
+
+    # Case 2: peak at final step T-1, pre-charge at step 0
+    case2_params: dict[str, Any] = {
+        "steam_demand_kw_th": [1000.0, 4000.0],
+        "electricity_prices_eur_per_mwh": [80.0, 80.0],
+        "gas_price_eur_per_mwh": 40.0,
+        "p_eb_max_kw_th": 0.0,
+        "p_gb_max_kw_th": 4000.0,
+        "accumulator_volume_m3": 100.0,
+        "p_steam_min_bar": 5.0,
+        "p_steam_max_bar": 20.0,
+        "initial_soc": 0.5,
+        "standby_loss_per_h": 0.02,
+        "dt_hours": 1.0,
+        "enforce_terminal_state": True,
+        "baseline_mode": "gas_only",
+    }
+    res2 = evaluate_steam_header_flexibility(case2_params)
+    e_init2 = float(res2["parameters"]["initial_energy_kwh_th"])
+    assert abs(res2["baseline"]["terminal_energy_kwh_th"] - e_init2) < 1.0e-8
+    assert abs(res2["flexible"]["terminal_energy_kwh_th"] - e_init2) < 1.0e-8
+    assert (
+        res2["flexible"]["total_cost_eur"]
+        <= res2["baseline"]["total_cost_eur"] + 1.0e-8
+    )
+    assert (
+        res2["flexible"]["total_cost_eur"]
+        <= res2["no_accumulator_hybrid"]["total_cost_eur"] + 1.0e-8
+    )
+    assert res2["savings"]["cost_savings_eur"] >= -1.0e-8
+    assert (
+        abs(
+            res2["flexible"]["total_cost_eur"]
+            - _solve_steam_header_highs_lp(case2_params)
+        )
+        < 1.0e-8
+    )
+    assert res2["conservation"]["baseline_accumulator_balance_error_kwh_th"] < 1.0e-9
+
+    # Tight compressed-air peak at final step with leaks & enforce_terminal_pressure=True
+    air_tight: dict[str, Any] = {
+        "demand_nm3_per_min": [10.0, 19.0],
+        "electricity_prices_eur_per_mwh": [60.0, 120.0],
+        "tank_volume_m3": 120.0,
+        "p_min_bar_g": 6.0,
+        "p_max_bar_g": 8.0,
+        "p_init_bar_g": 7.0,
+        "p_base_bar_g": 7.0,
+        "rated_power_kw": 120.0,
+        "rated_flow_nm3_per_min": 20.0,
+        "leak_rate_ref_nm3_per_min": 2.0,
+        "dt_hours": 0.5,
+        "enforce_terminal_pressure": True,
+    }
+    air_res = evaluate_compressed_air_flexibility(air_tight)
+    assert abs(air_res["baseline"]["terminal_pressure_bar_g"] - 7.0) < 1.0e-8
+    assert abs(air_res["flexible"]["terminal_pressure_bar_g"] - 7.0) < 1.0e-8
+    assert (
+        air_res["flexible"]["total_cost_eur"]
+        <= air_res["baseline"]["total_cost_eur"] + 1.0e-8
+    )
+    assert (
+        abs(
+            air_res["flexible"]["total_cost_eur"]
+            - _solve_compressed_air_highs_lp(air_tight)
+        )
+        < 1.0e-8
+    )
+
+    # 60 randomized tight-capacity standby fuzz trials
+    rng = random.Random(28099)
+    for trial in range(60):
+        horizon = rng.randint(2, 16)
+        dt_h = rng.choice([0.25, 0.5, 1.0])
+        p_eb = 0.0 if trial % 3 == 0 else rng.uniform(1000.0, 4000.0)
+        p_gb = rng.uniform(2000.0, 5000.0)
+        tot_cap = p_eb + p_gb
+        demand = [rng.uniform(0.1 * tot_cap, 0.8 * tot_cap) for _ in range(horizon)]
+        # Pin at least one step (including first or last) to exact 100% boiler capacity
+        demand[0 if trial % 2 == 0 else -1] = tot_cap
+        prices = [rng.uniform(-60.0, 260.0) for _ in range(horizon)]
+        res = evaluate_steam_header_flexibility(
+            {
+                "steam_demand_kw_th": demand,
+                "electricity_prices_eur_per_mwh": prices,
+                "gas_price_eur_per_mwh": rng.uniform(25.0, 80.0),
+                "ets_carbon_price_eur_per_tco2": rng.uniform(0.0, 120.0),
+                "p_eb_max_kw_th": p_eb,
+                "p_gb_max_kw_th": p_gb,
+                "accumulator_volume_m3": rng.uniform(40.0, 180.0),
+                "p_steam_min_bar": 5.0,
+                "p_steam_max_bar": 20.0,
+                "initial_soc": rng.uniform(0.1, 0.75),
+                "standby_loss_per_h": rng.uniform(0.005, 0.03),
+                "dt_hours": dt_h,
+                "enforce_terminal_state": True,
+                "baseline_mode": "gas_only" if trial % 2 == 0 else "no_accumulator",
+            }
+        )
+        e_init = float(res["parameters"]["initial_energy_kwh_th"])
+        assert abs(res["baseline"]["terminal_energy_kwh_th"] - e_init) < 1.0e-7
+        assert abs(res["flexible"]["terminal_energy_kwh_th"] - e_init) < 1.0e-7
+        assert (
+            res["flexible"]["total_cost_eur"]
+            <= res["baseline"]["total_cost_eur"] + 1.0e-8
+        )
+        assert (
+            res["flexible"]["total_cost_eur"]
+            <= res["no_accumulator_hybrid"]["total_cost_eur"] + 1.0e-8
+        )
+
+
 # ---------------------------------------------------------------------------
 # 4. 220 Randomized Fuzz Trials (Conservation, Bounds, Cost Dominance)
 # ---------------------------------------------------------------------------
