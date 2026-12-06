@@ -2,28 +2,38 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas._validators import (
+    STRICT_REQUEST_CONFIG,
+    FiniteJsonDict,
+    NonBlankStr,
+)
+
 ASSET_TYPES = Literal[
     "SOLAR_PV", "BATTERY", "EV_CHARGER", "HEAT_PUMP", "CHP", "BOILER", "SOLAR_THERMAL"
 ]
 
 
 class AssetCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr = Field(min_length=1, max_length=200)
     asset_type: ASSET_TYPES
     capacity_kw: float = Field(gt=0, le=1_000_000)
     storage_kwh: float | None = Field(default=None, ge=0, le=10_000_000)
-    efficiency: float | None = Field(default=None, ge=0.0, le=1.0)
-    building_id: int | None = None
-    metadata: dict[str, Any] | None = None
+    efficiency: float | None = Field(default=None, gt=0.0, le=1.0)
+    building_id: int | None = Field(default=None, gt=0)
+    metadata: FiniteJsonDict | None = None
 
 
 class AssetUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr | None = Field(default=None, min_length=1, max_length=200)
     capacity_kw: float | None = Field(default=None, gt=0, le=1_000_000)
     storage_kwh: float | None = Field(default=None, ge=0, le=10_000_000)
-    efficiency: float | None = Field(default=None, ge=0.0, le=1.0)
-    building_id: int | None = None
-    metadata: dict[str, Any] | None = None
+    efficiency: float | None = Field(default=None, gt=0.0, le=1.0)
+    building_id: int | None = Field(default=None, gt=0)
+    metadata: FiniteJsonDict | None = None
 
 
 class AssetResponse(BaseModel):

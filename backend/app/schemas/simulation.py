@@ -4,11 +4,14 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.models.enums import SimulationStatus
+from app.schemas._validators import STRICT_REQUEST_CONFIG
 
 
 class SimulationCreate(BaseModel):
+    model_config = STRICT_REQUEST_CONFIG
+
     horizon_hours: int = Field(default=24, ge=1, le=8760)
-    sim_year: int | None = None
+    sim_year: int | None = Field(default=None, ge=2000, le=2100)
     pv_factor: float = Field(default=1.0, ge=0.1, le=10.0)
     bess_factor: float = Field(default=1.0, ge=0.1, le=10.0)
     power_contract_kw: float | None = Field(default=None, gt=0.0)

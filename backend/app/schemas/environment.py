@@ -3,9 +3,17 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas._validators import (
+    STRICT_REQUEST_CONFIG,
+    FiniteJsonDict,
+    NonBlankStr,
+)
+
 
 class EnvironmentCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     environment_type: Literal["BUILDING", "LEC"] = "LEC"
     country: Literal["NL", "SE", "BE"] = "NL"
@@ -14,14 +22,16 @@ class EnvironmentCreate(BaseModel):
 
 
 class EnvironmentUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
     environment_type: Literal["BUILDING", "LEC"] | None = None
     status: Literal["DRAFT", "PUBLISHED"] | None = None
     country: Literal["NL", "SE", "BE"] | None = None
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
-    metadata: dict[str, Any] | None = None
+    metadata: FiniteJsonDict | None = None
 
 
 class EnvironmentResponse(BaseModel):
