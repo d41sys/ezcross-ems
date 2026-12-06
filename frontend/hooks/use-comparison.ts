@@ -11,118 +11,227 @@ import {
 } from '@/lib/api'
 
 const TERMINAL_STATUSES: ComparisonSummary['status'][] = ['COMPLETED', 'FAILED']
+const POLL_INTERVAL_MS = 3000
+
+interface ComparisonsState {
+  key: string | null
+  comparisons: ComparisonSummary[]
+  loading: boolean
+  error: string | null
+}
+
+interface ComparisonStatusState {
+  key: string | null
+  comparison: ComparisonSummary | null
+  error: string | null
+}
+
+interface ComparisonDispatchState {
+  key: string | null
+  dispatch: ComparisonDispatch | null
+  loading: boolean
+  error: string | null
+}
 
 export function useComparisons(buildingId: number | null, token: string) {
-  const [comparisons, setComparisons] = useState<ComparisonSummary[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [state, setState] = useState<ComparisonsState>({
+    key: null,
+    comparisons: [],
+    loading: false,
+    error: null,
+  })
+  const requestIdRef = useRef(0)
+  const mountedRef = useRef(true)
+
   const isEnabled = Boolean(buildingId && token)
+  const requestKey = isEnabled ? `${buildingId}:${token}` : null
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const refetch = useCallback(async () => {
+    const requestId = ++requestIdRef.current
     if (!buildingId || !token) {
-      setComparisons([])
+      if (mountedRef.current) {
+        setState({ key: null, comparisons: [], loading: false, error: null })
+      }
       return
     }
-    setLoading(true)
-    setError(null)
+    const key = `${buildingId}:${token}`
+    setState(prev => ({
+      key,
+      comparisons: prev.key === key ? prev.comparisons : [],
+      loading: true,
+      error: null,
+    }))
     try {
-      setComparisons(await getComparisons(token, buildingId))
+      const data = await getComparisons(token, buildingId)
+      if (!mountedRef.current || requestIdRef.current !== requestId) return
+      setState({ key, comparisons: data, loading: false, error: null })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load comparisons')
-    } finally {
-      setLoading(false)
+      if (!mountedRef.current || requestIdRef.current !== requestId) return
+      setState(prev => ({
+        key,
+        comparisons: prev.key === key ? prev.comparisons : [],
+        loading: false,
+        error: err instanceof Error ? err.message : 'Failed to load comparisons',
+      }))
     }
   }, [buildingId, token])
 
   useEffect(() => {
-    if (!buildingId || !token) return
-    let cancelled = false
+    if (!buildingId || !token) {
+      requestIdRef.current += 1
+      return
+    }
+    const key = `${buildingId}:${token}`
+    const requestId = ++requestIdRef.current
+
     const load = async () => {
-      setLoading(true)
-      setError(null)
+      setState(prev => ({
+        key,
+        comparisons: prev.key === key ? prev.comparisons : [],
+        loading: true,
+        error: null,
+      }))
       try {
         const data = await getComparisons(token, buildingId)
-        if (!cancelled) setComparisons(data)
+        if (!mountedRef.current || requestIdRef.current !== requestId) return
+        setState({ key, comparisons: data, loading: false, error: null })
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load comparisons')
-      } finally {
-        if (!cancelled) setLoading(false)
+        if (!mountedRef.current || requestIdRef.current !== requestId) return
+        setState(prev => ({
+          key,
+          comparisons: prev.key === key ? prev.comparisons : [],
+          loading: false,
+          error: err instanceof Error ? err.message : 'Failed to load comparisons',
+        }))
       }
     }
+
     void load()
     return () => {
-      cancelled = true
+      requestIdRef.current += 1
     }
   }, [buildingId, token])
 
-  return { comparisons: isEnabled ? comparisons : [], loading: isEnabled ? loading : false, error, refetch }
+  const isCurrent = requestKey !== null && state.key === requestKey
+  return {
+    comparisons: isCurrent ? state.comparisons : [],
+    loading: isCurrent ? state.loading : false,
+    error: isCurrent ? state.error : null,
+    refetch,
+  }
 }
 
 export function useComparisonStatus(comparisonId: number | null, token: string) {
-  const [comparison, setComparison] = useState<ComparisonSummary | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const [state, setState] = useState<ComparisonStatusState>({
+    key: null,
+    comparison: null,
+    error: null,
+  })
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isEnabled = comparisonId !== null && token.length > 0
+  const requestKey = isEnabled ? `${comparisonId}:${token}` : null
 
   useEffect(() => {
     if (!isEnabled || comparisonId === null) return
 
+    const key = `${comparisonId}:${token}`
+    let cancelled = false
+
+    const clearScheduledPoll = () => {
+      if (timeoutRef.current !== null) {
+        clearTimeout(timeoutRef.current)
+        timeoutRef.current = null
+      }
+    }
+
+    const scheduleNextPoll = () => {
+      if (cancelled) return
+      clearScheduledPoll()
+      timeoutRef.current = setTimeout(() => {
+        timeoutRef.current = null
+        void poll()
+      }, POLL_INTERVAL_MS)
+    }
+
     const poll = async () => {
       try {
         const next = await getComparison(token, comparisonId)
-        setComparison(next)
-        setError(null)
-        if (TERMINAL_STATUSES.includes(next.status) && intervalRef.current) {
-          clearInterval(intervalRef.current)
-          intervalRef.current = null
+        if (cancelled) return
+        setState({ key, comparison: next, error: null })
+        if (!TERMINAL_STATUSES.includes(next.status)) {
+          scheduleNextPoll()
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load comparison')
+        if (cancelled) return
+        setState(prev => ({
+          key,
+          comparison: prev.key === key ? prev.comparison : null,
+          error: err instanceof Error ? err.message : 'Failed to load comparison',
+        }))
+        scheduleNextPoll()
       }
     }
 
     void poll()
-    intervalRef.current = setInterval(() => {
-      void poll()
-    }, 3000)
 
     return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current)
-      }
+      cancelled = true
+      clearScheduledPoll()
     }
   }, [comparisonId, isEnabled, token])
 
-  return { comparison: isEnabled ? comparison : null, error }
+  const isCurrent = requestKey !== null && state.key === requestKey
+  return {
+    comparison: isCurrent ? state.comparison : null,
+    error: isCurrent ? state.error : null,
+  }
 }
 
 export function useComparisonDispatch(comparisonId: number | null, token: string, enabled: boolean) {
-  const [dispatch, setDispatch] = useState<ComparisonDispatch | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [state, setState] = useState<ComparisonDispatchState>({
+    key: null,
+    dispatch: null,
+    loading: false,
+    error: null,
+  })
   const isEnabled = Boolean(comparisonId && token && enabled)
+  const requestKey = isEnabled ? `${comparisonId}:${token}` : null
 
   useEffect(() => {
     if (!comparisonId || !token || !enabled) {
       return
     }
 
+    const key = `${comparisonId}:${token}`
     let cancelled = false
+
     const load = async () => {
-      setLoading(true)
+      setState(prev => ({
+        key,
+        dispatch: prev.key === key ? prev.dispatch : null,
+        loading: true,
+        error: null,
+      }))
       try {
         const next = await getComparisonDispatch(token, comparisonId)
         if (!cancelled) {
-          setDispatch(next)
-          setError(null)
+          setState({ key, dispatch: next, loading: false, error: null })
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load dispatch')
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false)
+          setState(prev => ({
+            key,
+            dispatch: prev.key === key ? prev.dispatch : null,
+            loading: false,
+            error: err instanceof Error ? err.message : 'Failed to load dispatch',
+          }))
         }
       }
     }
@@ -133,5 +242,10 @@ export function useComparisonDispatch(comparisonId: number | null, token: string
     }
   }, [comparisonId, token, enabled])
 
-  return { dispatch: isEnabled ? dispatch : null, loading: isEnabled ? loading : false, error }
+  const isCurrent = requestKey !== null && state.key === requestKey
+  return {
+    dispatch: isCurrent ? state.dispatch : null,
+    loading: isCurrent ? state.loading : false,
+    error: isCurrent ? state.error : null,
+  }
 }
