@@ -94,23 +94,28 @@ export class SessionHub {
 			inflight.identity.token = identity.token;
 			inflight.identity.email = identity.email;
 			const created = await inflight.promise;
+			if (this.#closed) {
+				throw new Error("SessionHub is closed");
+			}
 			return created;
 		}
 
 		const liveIdentity: RedeemedIdentity = { ...identity };
-		const task = this.#create(liveIdentity);
-		this.#creating.set(identity.userId, { promise: task, identity: liveIdentity });
-		try {
-			const created = await task;
-			if (this.#closed) {
-				created.dispose();
-				throw new Error("SessionHub is closed");
+		const task = (async (): Promise<UserSession> => {
+			try {
+				const created = await this.#create(liveIdentity);
+				if (this.#closed) {
+					created.dispose();
+					throw new Error("SessionHub is closed");
+				}
+				this.#byUser.set(identity.userId, created);
+				return created;
+			} finally {
+				this.#creating.delete(identity.userId);
 			}
-			this.#byUser.set(identity.userId, created);
-			return created;
-		} finally {
-			this.#creating.delete(identity.userId);
-		}
+		})();
+		this.#creating.set(identity.userId, { promise: task, identity: liveIdentity });
+		return task;
 	}
 
 	async #create(identity: RedeemedIdentity): Promise<UserSession> {

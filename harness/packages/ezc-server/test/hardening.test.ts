@@ -168,6 +168,48 @@ describe("SessionHub path safety & concurrency", () => {
 		await expect(pending).rejects.toThrow(/closed/i);
 		expect(hub.sessionCount()).toBe(0);
 	});
+
+	it("closeAll rejects both the initiator and concurrent joiners of an in-flight getOrCreate and disposes once", async () => {
+		const gate = deferred<void>();
+		let closeCalls = 0;
+		const hub = new SessionHub({
+			sessionDir: tempDir(),
+			model: TEST_MODEL,
+			streamFn: scriptedStream([{ text: "ok" }]),
+			sessionFactory: async ctx => {
+				await gate.promise;
+				const session = await AgentSession.create({
+					model: ctx.model,
+					streamFn: ctx.streamFn,
+					tools: [],
+					extensions: [],
+					approver: ctx.approver,
+					asker: ctx.asker,
+					sessionFile: ctx.sessionFile,
+					sessionId: ctx.sessionId,
+				});
+				const origClose = session.close.bind(session);
+				session.close = async () => {
+					closeCalls += 1;
+					return origClose();
+				};
+				return session;
+			},
+		});
+
+		const first = hub.getOrCreate({ userId: "concurrent-close", email: "a@test.local", token: "tok-1" });
+		const second = hub.getOrCreate({ userId: "concurrent-close", email: "b@test.local", token: "tok-2" });
+		hub.closeAll();
+		gate.resolve();
+
+		const [r1, r2] = await Promise.allSettled([first, second]);
+		expect(r1.status).toBe("rejected");
+		expect(r2.status).toBe("rejected");
+		if (r1.status === "rejected") expect(String(r1.reason)).toContain("SessionHub is closed");
+		if (r2.status === "rejected") expect(String(r2.reason)).toContain("SessionHub is closed");
+		expect(closeCalls).toBe(1);
+		expect(hub.sessionCount()).toBe(0);
+	});
 });
 
 describe("host handshake state machine & DoS protection", () => {
