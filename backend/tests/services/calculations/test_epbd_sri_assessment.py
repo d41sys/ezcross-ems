@@ -598,6 +598,24 @@ def test_epbd_ev_infrastructure_rules() -> None:
     assert r_office_fail["ev_charging"]["status"] == "non_compliant"
     assert r_office_fail["ev_charging"]["min_charging_points_required"] == 5
 
+    # Regression: 10-space new office with 5 chargers + 5 additional ducted spaces
+    # (ev_pre_cabled_spaces=0) has 5 effective pre-cabled + 5 ducted = 10 -> compliant
+    r_office_ducting_ok = evaluate_epbd_compliance(
+        {
+            "building_category": "new_non_residential",
+            "assessment_year": 2026,
+            "useful_floor_area_m2": 1000.0,
+            "parking_spaces": 10,
+            "ev_charging_points": 5,
+            "ev_pre_cabled_spaces": 0,
+            "ev_ducting_spaces": 5,
+            "is_office_building": True,
+        }
+    )
+    assert r_office_ducting_ok["ev_charging"]["status"] == "compliant"
+    assert r_office_ducting_ok["ev_charging"]["ev_pre_cabled_spaces"] == 5
+    assert r_office_ducting_ok["ev_charging"]["ev_ducting_or_precabled_spaces"] == 10
+
     # General new non-res (non-office) with 10 spaces -> ceil(10/5)=2 points -> compliant
     r_non_office_ok = evaluate_epbd_compliance(
         {
@@ -980,6 +998,42 @@ def test_retrofit_large_menu_greedy_with_best_singleton_fallback() -> None:
     assert trap_opt["optimizer_method"] == "greedy_with_best_singleton"
     assert trap_opt["optimal_portfolio"] is not None
     assert trap_opt["optimal_portfolio"]["selected_package_ids"] == ["big_singleton"]
+
+    # Regression: N > 24 competing zero-cost packages (ratio == math.inf) must break
+    # ties by higher marginal gain instead of failing on abs(inf - inf) == nan.
+    zero_cost_menu: list[dict[str, Any]] = [
+        {
+            "package_id": "free_a_small",
+            "service_upgrades": {"H-1a": 1},
+            "capex_eur": 0.0,
+            "annual_energy_savings_eur": 50.0,
+        },
+        {
+            "package_id": "free_b_large",
+            "service_upgrades": {"H-1a": 4},
+            "capex_eur": 0.0,
+            "annual_energy_savings_eur": 100.0,
+        },
+    ]
+    for idx in range(23):
+        zero_cost_menu.append(
+            {
+                "package_id": f"paid_filler_{idx:02d}",
+                "service_upgrades": {"DHW-3": 1},
+                "capex_eur": 5000.0,
+                "annual_energy_savings_eur": 100.0,
+            }
+        )
+    zero_opt = optimize_sri_retrofits(
+        {
+            "baseline": {"method": "A", "country": "NL"},
+            "packages": zero_cost_menu,
+            "budget_eur": 0.0,
+        }
+    )
+    assert zero_opt["optimizer_method"] == "greedy_with_best_singleton"
+    assert zero_opt["optimal_portfolio"] is not None
+    assert zero_opt["optimal_portfolio"]["selected_package_ids"] == ["free_b_large"]
 
 
 def test_retrofit_excluded_domain_package_marked_non_applicable() -> None:

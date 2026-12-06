@@ -2164,10 +2164,7 @@ def _evaluate_ev_gate(
     gaps: list[EpbdGapDict],
 ) -> EvComplianceDict:
     effective_pre_cabled = max(ev_pre_cabled_spaces, ev_charging_points)
-    effective_ducting_or_precabled = max(
-        effective_pre_cabled,
-        ev_pre_cabled_spaces + ev_ducting_spaces,
-    )
+    effective_ducting_or_precabled = effective_pre_cabled + ev_ducting_spaces
 
     min_points = 0
     min_pre_cabled = 0
@@ -2895,7 +2892,7 @@ def _solve_knapsack_greedy_with_singleton(
                 is_better = True
             elif ratio > best_ratio + _TIE_TOL_SRI:
                 is_better = True
-            elif abs(ratio - best_ratio) <= _TIE_TOL_SRI:
+            elif ratio == best_ratio or abs(ratio - best_ratio) <= _TIE_TOL_SRI:
                 if m_gain > best_m_gain + _TIE_TOL_SRI:
                     is_better = True
                 elif abs(m_gain - best_m_gain) <= _TIE_TOL_SRI:
