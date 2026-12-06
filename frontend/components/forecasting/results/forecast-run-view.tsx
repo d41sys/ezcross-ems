@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Download, LayoutDashboard, Pencil, RefreshCw, Sparkles } from '@/components/ui/solar-icons'
+import { Download, LayoutDashboard, Pencil, RefreshCw, Sparkles } from 'lucide-react'
 import {
   Alert,
   Badge,
   Button,
+  Card,
   Link,
   PageHeader,
   Skeleton,
@@ -19,8 +20,10 @@ import { ExplanationLab } from '@/components/explanation-lab/explanation-lab'
 import { exportExperimentResults } from '@/lib/api/experiments'
 import { getForecastTask, runForecastTask, type ForecastTask, type ForecastType } from '@/lib/api/forecast-tasks'
 import { formatDateTime, formatDuration } from '@/lib/formatters'
+import type { ExplanationArtifact } from '@/types/explanation-artifact'
 import { ForecastResultsView } from '../forecast-results-view'
 import { FORECAST_TYPE_LABELS, FORECAST_UNITS } from '../forecast-options'
+import { RunExplanationCard } from './run-explanation-card'
 import { RunProgress } from './run-progress'
 import { useExperimentRun } from './use-experiment-run'
 
@@ -42,6 +45,8 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
   const { experiment, results, token } = run
   const [task, setTask] = useState<ForecastTask | null>(null)
   const [retrying, setRetrying] = useState(false)
+  const [syncedExplanations, setSyncedExplanations] = useState<ExplanationArtifact[] | null>(null)
+  const explanations = syncedExplanations ?? run.explanations
   const view = searchParams.get('view') === 'explanation' ? 'explanation' : 'result'
 
   useEffect(() => {
@@ -118,7 +123,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
   return (
     <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
       <div className="flex w-full flex-col gap-3">
-        <section className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+        <Card as="section" className="px-4 py-3.5">
           <PageHeader
             size="sm"
             back={back}
@@ -146,19 +151,19 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
                   <TabsTrigger value="explanation" className="gap-1.5">
                     <Sparkles className="size-4" aria-hidden="true" />
                     Explanation lab
-                    {run.explanations.length > 0 && <Badge size="xs">{run.explanations.length}</Badge>}
+                    {explanations.length > 0 && <Badge size="xs">{explanations.length}</Badge>}
                   </TabsTrigger>
                 </TabsList>
               </Tabs>
             </div>
           )}
-        </section>
+        </Card>
 
         {run.error && <Alert variant="danger" description={run.error} />}
 
         {!experiment && !run.error && (
           <div className="flex flex-col gap-3" aria-busy="true">
-            <Skeleton className="h-40 w-full rounded-xl" />
+            <Skeleton className="h-40 w-full" />
             <SkeletonChart />
           </div>
         )}
@@ -201,11 +206,21 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
 
         {completed && experiment && results && (
           view === 'result' ? (
-            <ForecastResultsView experiment={experiment} results={results} drift={run.drift} unit={unit} />
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
+              <ForecastResultsView experiment={experiment} results={results} drift={run.drift} unit={unit} />
+              <RunExplanationCard
+                experimentId={experiment.id}
+                token={token}
+                unit={unit}
+                onArtifactsUpdated={setSyncedExplanations}
+                onOpenLab={() => switchView('explanation')}
+                className="xl:sticky xl:top-3"
+              />
+            </div>
           ) : (
             <div role="tabpanel" aria-label="Explanation lab">
               <ExplanationLab
-                artifacts={run.explanations}
+                artifacts={explanations}
                 experimentId={experiment.id}
                 onGenerate={run.generateExplanations}
                 generating={run.generatingExplanation}

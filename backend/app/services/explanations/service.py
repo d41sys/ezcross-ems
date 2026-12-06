@@ -61,9 +61,13 @@ async def generate_explanation(
     Creates an artifact, computes evidence blocks, and marks it ready/failed.
     Never changes Experiment.status.
     """
-    # Check for existing artifact
+    # Check for existing artifact (retry automatically if latest attempt failed)
     existing = await get_artifact_for_experiment(db, experiment_id)
-    if existing is not None and not force:
+    if (
+        existing is not None
+        and not force
+        and existing.status != ExplanationArtifactStatus.FAILED
+    ):
         return {
             "artifact_id": existing.id,
             "status": existing.status,
@@ -97,10 +101,25 @@ async def generate_explanation(
         for block_data in blocks_data:
             await create_block(db, artifact.id, **block_data)
 
-        # Compute quality from real block payloads
+        # Compute quality and grounding provenance from real block payloads
         quality = compute_quality(blocks_data, workload)
+        block_ids = [b["block_id"] for b in blocks_data]
         artifact.status = ExplanationArtifactStatus.READY
         artifact.quality_summary = quality.summary()
+        artifact.provenance = {
+            "experiment_id": experiment_id,
+            "workload": workload,
+            "target": target,
+            "provider": provider_name,
+            "block_ids": block_ids,
+            "grounding": {
+                "epistemic_label": (
+                    "optimisation" if workload == "optimisation" else "model_behaviour"
+                ),
+                "causal": False,
+                "cited_blocks": block_ids,
+            },
+        }
         await db.commit()
 
         return {
@@ -222,5 +241,36 @@ def _compute_blocks(
                 "inline_payload": {"constraints": []},
             }
         )
+
+    elif workload == "learned_control":
+        from app.services.explanations.providers.learned_control import (
+            LearnedControlConfig,
+            compute_learned_control_evidence,
+        )
+
+        trajectory = (results or {}).get("trajectory") or {
+            "states": (results or {}).get("states", []),
+            "actions": (results or {}).get("actions", []),
+            "rewards": (results or {}).get("rewards", []),
+            "reward_components": (results or {}).get("reward_components", {}),
+        }
+        evidence_blocks = compute_learned_control_evidence(
+            trajectory,
+            LearnedControlConfig(target=target),
+        )
+        for block in evidence_blocks:
+            blocks.append(
+                {
+                    "block_id": block.block_id,
+                    "kind": block.kind,
+                    "method": block.method,
+                    "method_version": block.method_version,
+                    "target": block.target,
+                    "units": block.units,
+                    "scope": block.scope,
+                    "inline_payload": block.inline_payload,
+                    "provenance": dict(block.provenance),
+                }
+            )
 
     return blocks
