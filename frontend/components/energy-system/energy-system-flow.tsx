@@ -16,7 +16,17 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
+import { Alert } from '@/components/ui'
 import { AlignmentGuides, computeSnapResult, EMPTY_ACTIVE_SNAP, type ActiveSnap, type AlignmentGuide } from './alignment-guides'
+import { computeSchematicAutoLayout } from './auto-layout'
+import { validateSchematicConnection, type SchematicConnectionCode } from './connection-rules'
+import {
+  buildSchematicRunResultsFromRun,
+  hasSchematicRunResults,
+  mapRunResultsToDiagram,
+  type SchematicRunResults,
+} from './diagram-results-overlay'
+import { FloatingCanvasToolbar } from './floating-canvas-toolbar'
 import type { LECItem } from './lec-filter-panel'
 import type { Asset, Building } from '@/lib/api'
 import type { GridCanvasCustomEdge, GridCanvasNodeSize, GridCanvasState } from '@/lib/environment-metadata'
@@ -57,7 +67,14 @@ import {
 } from './flow-builders'
 
 // ── Re-exports (preserve the module's public API for existing importers/tests) ──
-export type { SystemConfig, PlannerLiveSnapshot }
+export type { SystemConfig, PlannerLiveSnapshot, SchematicRunResults }
+
+const EMPTY_LECS: FlowLec[] = []
+
+interface ConnectionFeedback {
+  code: SchematicConnectionCode
+  reason: string
+}
 
 interface EnergySystemFlowProps {
   buildings: Building[]
@@ -65,6 +82,17 @@ interface EnergySystemFlowProps {
   gridCanvasState: GridCanvasState
   selectedNodeId: string | null
   liveSnapshot?: PlannerLiveSnapshot | null
+  /** Optional simulation/run results mapped onto schematic nodes and edges when the Results overlay is toggled on. */
+  diagramResults?: SchematicRunResults | null
+  /** Controlled visibility of the Results overlay. Omit to let the canvas manage toggle state locally. */
+  showResultsOverlay?: boolean
+  /** Initial Results overlay state when uncontrolled. Defaults to `false`. */
+  defaultShowResultsOverlay?: boolean
+  onToggleResultsOverlay?: (next: boolean) => void
+  /** Incrementing trigger allowing an external toolbar to run the schematic auto-layout. */
+  autoLayoutTrigger?: number
+  /** Show the built-in schematic toolbar (Auto layout + Results overlay). Set `false` when an external FloatingCanvasToolbar owns these controls. */
+  showToolbar?: boolean
   lecs?: FlowLec[]
   activeLecId?: number | null
   hoveredLecId?: number | null
@@ -81,6 +109,7 @@ interface EnergySystemFlowProps {
   onAddBuildingAtPosition?: (position: XYPosition) => void
   onCreateLec?: () => void
   onOrganizeGrid?: () => void
+  onAutoLayout?: (positions: Record<string, XYPosition>) => void
   onOpenTemplates?: () => void
   onDropNode?: (type: string, position: XYPosition) => void
   onSelectionChange?: (nodeIds: string[]) => void
@@ -90,6 +119,7 @@ interface EnergySystemFlowProps {
   /** Bottom offset (px) for the bottom-right zoom controls when the bottom experiments drawer is open. */
   controlsBottomPx?: number
 }
+
 export {
   buildGridCanvasEdges,
   buildGridCanvasNodes,
@@ -97,20 +127,28 @@ export {
   buildGuidedEdges,
   buildGuidedLayoutPositions,
   buildNodes,
+  computeSchematicAutoLayout,
   deleteGridCanvasCustomEdges,
   extractCompletedBusSizeUpdates,
   makeGridCanvasConnectionEdge,
+  mapRunResultsToDiagram,
   mergeGridCanvasNodeUpdates,
   resolveGuidedDropPosition,
+  validateSchematicConnection,
 }
-
-const EMPTY_LECS: FlowLec[] = []
 
 export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   buildings,
   assets,
   gridCanvasState,
   selectedNodeId,
+  liveSnapshot = null,
+  diagramResults,
+  showResultsOverlay: controlledShowResultsOverlay,
+  defaultShowResultsOverlay = false,
+  onToggleResultsOverlay,
+  autoLayoutTrigger,
+  showToolbar = true,
   lecs = EMPTY_LECS,
   activeLecId: controlledActiveLecId = null,
   hoveredLecId: controlledHoveredLecId = null,
@@ -127,6 +165,7 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   onAddBuildingAtPosition,
   onCreateLec,
   onOrganizeGrid,
+  onAutoLayout,
   onOpenTemplates,
   onDropNode,
   onSelectionChange,
@@ -134,17 +173,19 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   controlsRightPx,
   controlsBottomPx,
 }: EnergySystemFlowProps) {
-
   const nodeTypes = useMemo(() => NODE_TYPES, [])
-
   const edgeTypes = useMemo(() => EDGE_TYPES, [])
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance<EnergyFlowNode, EnergyFlowEdge> | null>(null)
   const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuide[]>([])
   const activeSnapRef = useRef<ActiveSnap>(EMPTY_ACTIVE_SNAP)
   const [canvasContextMenu, setCanvasContextMenu] = useState<{ x: number; y: number; canvasPosition: XYPosition } | null>(null)
   const [edgeContextMenu, setEdgeContextMenu] = useState<{ x: number; y: number; edgeId: string; distance?: number; cableType?: 'overhead' | 'underground' | 'submarine' } | null>(null)
+  const [connectionFeedback, setConnectionFeedback] = useState<ConnectionFeedback | null>(null)
+  const lastFeedbackKeyRef = useRef<string | null>(null)
+  const [uncontrolledShowResultsOverlay, setUncontrolledShowResultsOverlay] = useState(defaultShowResultsOverlay)
   const hoveredLecId = controlledHoveredLecId
   const activeLecId = controlledActiveLecId
+
   const [nodes, setNodes, onNodesChange] = useNodesState<EnergyFlowNode>(buildGridCanvasNodes({
     buildings,
     assets,
@@ -153,8 +194,37 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     onOpenBuilding,
     onToggleBuildingExpanded,
   }))
-  const [edges, setEdges, onEdgesChange] = useEdgesState<EnergyFlowEdge>(buildGridCanvasEdges(buildings, gridCanvasState.customEdges, gridCanvasState.deletedEdgeIds))
+  const [edges, setEdges, onEdgesChange] = useEdgesState<EnergyFlowEdge>(
+    buildGridCanvasEdges(buildings, gridCanvasState.customEdges, gridCanvasState.deletedEdgeIds),
+  )
   const latestNodesRef = useRef<EnergyFlowNode[]>(nodes)
+  const latestEdgesRef = useRef<EnergyFlowEdge[]>(edges)
+
+  const effectiveDiagramResults = useMemo<SchematicRunResults | null>(() => {
+    if (diagramResults !== undefined) return diagramResults
+    return buildSchematicRunResultsFromRun(null, liveSnapshot, buildings)
+  }, [buildings, diagramResults, liveSnapshot])
+
+  const hasResultsData = useMemo(
+    () => hasSchematicRunResults(effectiveDiagramResults),
+    [effectiveDiagramResults],
+  )
+
+  const showResultsOverlay =
+    controlledShowResultsOverlay !== undefined
+      ? controlledShowResultsOverlay
+      : uncontrolledShowResultsOverlay
+
+  const activeResultsOverlay = showResultsOverlay && hasResultsData
+
+  const handleToggleResultsOverlay = useCallback(() => {
+    if (!hasResultsData) return
+    const next = !showResultsOverlay
+    if (controlledShowResultsOverlay === undefined) {
+      setUncontrolledShowResultsOverlay(next)
+    }
+    onToggleResultsOverlay?.(next)
+  }, [controlledShowResultsOverlay, hasResultsData, onToggleResultsOverlay, showResultsOverlay])
 
   // Assign each LEC a distinct status token colour (cycles after 6 communities)
   const lecsWithColors: LECItem[] = useMemo(() => {
@@ -182,10 +252,23 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     return { buildingLecColorMap: colorMap, lecBuildingSetById: buildingSets }
   }, [lecsWithColors])
 
-
   useEffect(() => {
     latestNodesRef.current = nodes
   }, [nodes])
+
+  useEffect(() => {
+    latestEdgesRef.current = edges
+  }, [edges])
+
+  // Auto-dismiss transient connection refusal feedback after 5 seconds.
+  useEffect(() => {
+    if (!connectionFeedback) return
+    const timer = window.setTimeout(() => {
+      lastFeedbackKeyRef.current = null
+      setConnectionFeedback(null)
+    }, 5000)
+    return () => window.clearTimeout(timer)
+  }, [connectionFeedback])
 
   // Apply LEC filter styling (hover glow, filter opacity)
   useEffect(() => {
@@ -205,29 +288,22 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
         let style = node.style ?? {}
         let data = node.data
 
-        // Hover effect: pass color to node for enhanced border/shadow
         if (belongsToHovered && !activeLecId) {
           data = { ...data, lecHighlightColor: lecColor }
           style = { ...style, opacity: 1, transition: 'opacity 0.3s ease' }
-        }
-        // Active filter: selected buildings get highlight + normal opacity
-        else if (activeLecId && belongsToActive) {
+        } else if (activeLecId && belongsToActive) {
           data = { ...data, lecHighlightColor: lecColor }
           style = { ...style, opacity: 1, transition: 'opacity 0.3s ease' }
-        }
-        // Active filter: fade non-selected buildings
-        else if (activeLecId && !belongsToActive) {
+        } else if (activeLecId && !belongsToActive) {
           data = { ...data, lecHighlightColor: undefined }
           style = { ...style, opacity: 0.25, transition: 'opacity 0.3s ease' }
-        }
-        // Reset
-        else {
+        } else {
           data = { ...data, lecHighlightColor: undefined }
           style = { ...style, opacity: 1, transition: 'opacity 0.3s ease' }
         }
 
         return { ...node, style, data }
-      })
+      }),
     )
   }, [hoveredLecId, activeLecId, buildingLecColorMap, lecBuildingSetById, setNodes])
 
@@ -240,8 +316,6 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
       onOpenBuilding,
       onToggleBuildingExpanded,
     })
-    // When all stored positions are cleared (e.g. "Organize grid"), bypass position
-    // preservation and apply the clean auto-layout directly.
     const isLayoutReset =
       Object.keys(gridCanvasState.buildingNodePositions).length === 0 &&
       Object.keys(gridCanvasState.nodePositions).length === 0
@@ -270,6 +344,84 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     return () => window.clearTimeout(timeout)
   }, [flowInstance, nodes.length])
 
+  // Derive overlay-decorated nodes & edges without mutating the underlying site model.
+  const displayGraph = useMemo(() => {
+    if (!activeResultsOverlay) {
+      return { nodes, edges }
+    }
+    const mapped = mapRunResultsToDiagram(nodes, edges, effectiveDiagramResults)
+    return { nodes: mapped.nodes, edges: mapped.edges }
+  }, [activeResultsOverlay, edges, effectiveDiagramResults, nodes])
+
+  const handleAutoLayout = useCallback(() => {
+    const layout = computeSchematicAutoLayout(latestNodesRef.current, latestEdgesRef.current)
+    latestNodesRef.current = layout.nodes
+    setNodes(layout.nodes)
+
+    const persistedPositions: Record<string, XYPosition> = {}
+    for (const [nodeId, position] of Object.entries(layout.positions)) {
+      if (isPersistedGridCanvasNode(nodeId)) {
+        persistedPositions[nodeId] = position
+      }
+    }
+
+    if (onAutoLayout) {
+      onAutoLayout(layout.positions)
+    } else if (onNodePositionChange) {
+      onNodePositionChange(persistedPositions)
+    } else if (onOrganizeGrid) {
+      onOrganizeGrid()
+    }
+
+    if (flowInstance) {
+      void flowInstance.fitView({ ...FIT_VIEW_OPTIONS, duration: 250 })
+    }
+  }, [flowInstance, onAutoLayout, onNodePositionChange, onOrganizeGrid, setNodes])
+
+  const lastAutoLayoutTriggerRef = useRef<number | undefined>(autoLayoutTrigger)
+  useEffect(() => {
+    if (autoLayoutTrigger === undefined || autoLayoutTrigger === lastAutoLayoutTriggerRef.current) {
+      return
+    }
+    lastAutoLayoutTriggerRef.current = autoLayoutTrigger
+    handleAutoLayout()
+  }, [autoLayoutTrigger, handleAutoLayout])
+
+  const clearConnectionFeedback = useCallback(() => {
+    if (lastFeedbackKeyRef.current !== null) {
+      lastFeedbackKeyRef.current = null
+      setConnectionFeedback(null)
+    }
+  }, [])
+
+  const reportConnectionRejection = useCallback((code: SchematicConnectionCode, reason: string) => {
+    const key = `${code}:${reason}`
+    if (lastFeedbackKeyRef.current === key) return
+    lastFeedbackKeyRef.current = key
+    setConnectionFeedback({ code, reason })
+  }, [])
+
+  const isValidConnection = useCallback(
+    (connection: Connection | EnergyFlowEdge) => {
+      const validation = validateSchematicConnection(
+        connection,
+        latestNodesRef.current,
+        latestEdgesRef.current,
+      )
+      if (!validation.valid) {
+        reportConnectionRejection(validation.code, validation.reason)
+        return false
+      }
+      clearConnectionFeedback()
+      return true
+    },
+    [clearConnectionFeedback, reportConnectionRejection],
+  )
+
+  const handleConnectStart = useCallback(() => {
+    clearConnectionFeedback()
+  }, [clearConnectionFeedback])
+
   const handleNodeClick = useCallback((_: React.MouseEvent, node: { id: string }) => onNodeSelect(node.id), [onNodeSelect])
   const handleNodeDoubleClick = useCallback((_: React.MouseEvent, node: { id: string }) => {
     onNodeDoubleClick?.(node.id)
@@ -296,8 +448,8 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     onPaneClick?.()
   }, [onNodeSelect, onPaneClick])
 
-  const handleSelectionChange = useCallback(({ nodes }: { nodes: EnergyFlowNode[] }) => {
-    const ids = nodes.map((n) => n.id).filter((id) => id.startsWith('building-'))
+  const handleSelectionChange = useCallback(({ nodes: selectedNodes }: { nodes: EnergyFlowNode[] }) => {
+    const ids = selectedNodes.map((n) => n.id).filter((id) => id.startsWith('building-'))
     onSelectionChange?.(ids)
   }, [onSelectionChange])
 
@@ -333,7 +485,19 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
       canvasPosition: position,
     })
   }, [flowInstance])
+
   const handleConnect = useCallback((connection: Connection) => {
+    const validation = validateSchematicConnection(
+      connection,
+      latestNodesRef.current,
+      latestEdgesRef.current,
+    )
+    if (!validation.valid) {
+      reportConnectionRejection(validation.code, validation.reason)
+      return
+    }
+    clearConnectionFeedback()
+
     const allPositions = {
       ...gridCanvasState.buildingNodePositions,
       ...gridCanvasState.nodePositions,
@@ -341,13 +505,12 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     const customEdge = makeGridCanvasConnectionEdge(
       connection,
       allPositions,
-      gridCanvasState.grid_scale_meters || 10
+      gridCanvasState.grid_scale_meters || 10,
     )
     if (!customEdge) return
-    // Only persist — the useEffect sync rebuilds edges from gridCanvasState,
-    // so adding it here too would create a duplicate key error.
     onCustomEdgeCreate?.(customEdge)
-  }, [onCustomEdgeCreate, gridCanvasState])
+  }, [clearConnectionFeedback, gridCanvasState, onCustomEdgeCreate, reportConnectionRejection])
+
   const handleEdgesDelete = useCallback((deletedEdges: EnergyFlowEdge[]) => {
     const allIds = deletedEdges.map((edge) => edge.id)
     if (allIds.length > 0) {
@@ -365,9 +528,6 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   }, [])
   const handleNodeDrag: OnNodeDrag<EnergyFlowNode> = useCallback((_, draggedNode) => {
     const zoom = flowInstance?.getViewport().zoom ?? 1
-    // Show guides only — do NOT snap mid-drag; React Flow computes position as
-    // currentPointer - dragItem.distance (fixed offset from drag-start), so any
-    // setNodes call mid-drag is immediately overridden, causing jitter.
     const { result, nextActiveSnap } = computeSnapResult(draggedNode, latestNodesRef.current, zoom, activeSnapRef.current)
     activeSnapRef.current = nextActiveSnap
     setAlignmentGuides(result.guides)
@@ -377,7 +537,6 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     const { result } = computeSnapResult(draggedNode, latestNodesRef.current, zoom, activeSnapRef.current)
     activeSnapRef.current = EMPTY_ACTIVE_SNAP
     setAlignmentGuides([])
-    // Apply snap: setNodes after drag ends is safe — no active drag loop to fight.
     if (result.guides.length > 0) {
       setNodes((prev) => prev.map((n) => n.id === draggedNode.id ? { ...n, position: result.position } : n))
     }
@@ -404,7 +563,6 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
     const nodeType = event.dataTransfer.getData('application/ezcross-node-type')
     if (!nodeType || !flowInstance || !onDropNode) return
 
-    // screenToFlowPosition takes absolute screen coords in ReactFlow v11+
     const position = flowInstance.screenToFlowPosition({
       x: event.clientX,
       y: event.clientY,
@@ -421,11 +579,13 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
       onDrop={handleDrop}
     >
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={displayGraph.nodes}
+        edges={displayGraph.edges}
         ariaLabelConfig={CONTROLS_LABELS}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        isValidConnection={isValidConnection}
+        onConnectStart={handleConnectStart}
         onNodesChange={handleNodesChange}
         onEdgesChange={onEdgesChange}
         onNodeClick={handleNodeClick}
@@ -462,17 +622,44 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
             ...(controlsRightPx != null ? { right: controlsRightPx } : {}),
             ...(controlsBottomPx != null ? { bottom: controlsBottomPx } : {}),
           }}
-          // React Flow's stylesheet is unlayered, so it beats a plain utility: hence the `!`.
           className="transition-[right,bottom] duration-150 [&_button]:size-7!"
         />
       </ReactFlow>
+
+      {connectionFeedback && (
+        <div className="pointer-events-none absolute top-12 left-1/2 z-40 w-full max-w-md -translate-x-1/2 px-3">
+          <Alert
+            key={`${connectionFeedback.code}:${connectionFeedback.reason}`}
+            variant="warning"
+            size="compact"
+            role="status"
+            aria-live="polite"
+            dismissible
+            onDismiss={clearConnectionFeedback}
+            className="pointer-events-auto rounded-[8px] shadow-none"
+            title="Connection refused"
+            description={connectionFeedback.reason}
+          />
+        </div>
+      )}
+
+      {showToolbar && (
+        <FloatingCanvasToolbar
+          showHistory={false}
+          onAutoLayout={handleAutoLayout}
+          showResultsOverlay={activeResultsOverlay}
+          hasResultsData={hasResultsData}
+          onToggleResultsOverlay={handleToggleResultsOverlay}
+          className="absolute bottom-2.5 right-14 z-30"
+        />
+      )}
 
       {canvasContextMenu && (
         <CanvasContextMenu
           x={canvasContextMenu.x}
           y={canvasContextMenu.y}
           onAddBuilding={() => onAddBuildingAtPosition?.(canvasContextMenu.canvasPosition)}
-          onOrganizeGrid={onOrganizeGrid}
+          onOrganizeGrid={handleAutoLayout}
           onOpenTemplates={onOpenTemplates}
           onCreateLec={onCreateLec}
           onZoomToFit={() => flowInstance?.fitView(FIT_VIEW_OPTIONS)}
@@ -488,7 +675,6 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
           distance={edgeContextMenu.distance}
           cableType={edgeContextMenu.cableType}
           onAddWaypoint={() => {
-            // Insert midpoint waypoint
             const edge = gridCanvasState.customEdges.find((e) => e.id === edgeContextMenu.edgeId)
             if (!edge) return
             const allPos = { ...gridCanvasState.buildingNodePositions, ...gridCanvasState.nodePositions }

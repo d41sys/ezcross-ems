@@ -2,7 +2,7 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Flame } from '@/components/ui/solar-icons'
+import { Flame } from 'lucide-react'
 import { NodeShell } from './node-shell'
 import type { EnergyNodeData } from '../types'
 
@@ -21,6 +21,7 @@ export const BoilerNode = memo(function BoilerNode({ data, selected }: NodeProps
         label="Gas boiler"
         spec={`${d.capacity_kw} kW · η ${d.efficiency}%`}
         specColor="text-(--warning-foreground)"
+        resultOverlay={d.resultOverlay}
       />
 
       <Handle

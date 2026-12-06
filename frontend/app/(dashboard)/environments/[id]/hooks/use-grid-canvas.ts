@@ -197,6 +197,14 @@ export function useGridCanvas({
     closeNodeMenu()
   }, [closeNodeMenu, commitGridCanvasUpdate])
 
+  const handleApplyAutoLayout = useCallback(
+    (positions: Record<string, XYPosition>) => {
+      handleNodePositionChange(positions)
+      closeNodeMenu()
+    },
+    [closeNodeMenu, handleNodePositionChange],
+  )
+
   const handleAddBuildingAtPosition = useCallback(
     async (position: XYPosition) => {
       if (!env) return
@@ -301,6 +309,7 @@ export function useGridCanvas({
     handleConnectNearby,
     handleConnectToNode,
     handleOrganizeGrid,
+    handleApplyAutoLayout,
     handleAddBuildingAtPosition,
     handleDropNode,
     handleCreateBuildingOnMap,

@@ -1,3 +1,5 @@
+import type { NodeResultOverlay } from './diagram-results-overlay'
+
 export interface NodeState {
   enabled: boolean
   capacity_kw: number
@@ -83,6 +85,7 @@ export interface EnergyNodeData extends Record<string, unknown> {
   live_pv_generation_kw?: number | null
   live_battery_soc_pct?: number | null
   live_building_demand_kw?: number | null
+  resultOverlay?: NodeResultOverlay
   // callbacks (set by the flow, not serialised)
   onToggle: (id: string) => void
   onSelect: (id: string) => void

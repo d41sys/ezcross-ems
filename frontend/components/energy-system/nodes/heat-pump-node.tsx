@@ -2,7 +2,7 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { CarFront } from '@/components/ui/solar-icons'
+import { Thermometer } from 'lucide-react'
 import { NodeShell } from './node-shell'
 import type { EnergyNodeData } from '../types'
 
@@ -25,10 +25,11 @@ export const HeatPumpNode = memo(function HeatPumpNode({ data, selected }: NodeP
         accentColor="var(--node-heat-pump)"
         glowColor="color-mix(in srgb, var(--node-heat-pump) 22%, transparent)"
         iconBg="var(--node-heat-pump)"
-        icon={<CarFront className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />}
+        icon={<Thermometer className="h-4 w-4 text-(--interactive-primary-text)" strokeWidth={1.8} />}
         label="Heat pump"
         spec={`COP ${d.efficiency.toFixed(1)} · ${d.capacity_kw} kW`}
         specColor="text-(--danger-foreground)"
+        resultOverlay={d.resultOverlay}
       />
 
       <Handle

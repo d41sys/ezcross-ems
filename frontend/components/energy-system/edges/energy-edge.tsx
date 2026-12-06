@@ -12,6 +12,7 @@ import {
 import { Text } from '@/components/ui'
 import { formatDistance } from '@/lib/spatial-utils'
 import { cn } from '@/lib/utils'
+import type { EdgeResultOverlay, ResultStatusTone } from '../diagram-results-overlay'
 
 interface EnergyEdgeData extends Record<string, unknown> {
   carrier: EnergyCarrier
@@ -20,7 +21,30 @@ interface EnergyEdgeData extends Record<string, unknown> {
   waypoints?: Array<{ x: number; y: number }>
   cable_type?: 'overhead' | 'underground' | 'submarine'
   max_capacity_kw?: number
+  resultOverlay?: EdgeResultOverlay
   onWaypointDrag?: (edgeId: string, waypointIndex: number, position: { x: number; y: number }) => void
+}
+
+const EDGE_OVERLAY_TONE_CLASSES: Record<ResultStatusTone, string> = {
+  neutral: 'border-(--border-default) bg-(--surface-bg) text-(--text-soft)',
+  success: 'border-(--success-border) bg-(--success-surface) text-(--success-foreground)',
+  warning: 'border-(--warning-border) bg-(--warning-surface) text-(--warning-foreground)',
+  danger: 'border-(--danger-border) bg-(--danger-surface) text-(--danger-foreground)',
+  info: 'border-(--info-border) bg-(--info-surface) text-(--info-foreground)',
+}
+
+function directionArrow(direction: EdgeResultOverlay['direction']): string {
+  switch (direction) {
+    case 'forward':
+      return '→'
+    case 'reverse':
+      return '←'
+    case 'bidirectional':
+      return '⇄'
+    case 'idle':
+    default:
+      return '·'
+  }
 }
 
 /** Build an SVG path string through source → waypoints → target */
@@ -57,6 +81,17 @@ export const EnergyEdge = memo(function EnergyEdge({
   const targetNode = useInternalNode(target)
   const isConductor = d.carrier === 'conductor' || d.carrier === 'heat-conductor'
   const carrier = getEnergyEdgeVisualPolicy(d.carrier, Boolean(selected))
+  const resultOverlay = d.resultOverlay
+  const overlayStroke =
+    !selected && resultOverlay?.tone === 'danger'
+      ? 'var(--danger-solid)'
+      : !selected && resultOverlay?.tone === 'warning'
+        ? 'var(--warning-solid)'
+        : carrier.stroke
+  const overlayWidth =
+    !selected && (resultOverlay?.tone === 'danger' || resultOverlay?.tone === 'warning')
+      ? Math.max(carrier.width + 1, 2.5)
+      : carrier.width
 
   // Cable type visual: overhead=solid, underground=dashed, submarine=dotted
   const dashArray =
@@ -127,8 +162,8 @@ export const EnergyEdge = memo(function EnergyEdge({
         markerStart={markerStart}
         interactionWidth={interactionWidth}
         style={{
-          stroke: carrier.stroke,
-          strokeWidth: carrier.width,
+          stroke: overlayStroke,
+          strokeWidth: overlayWidth,
           strokeLinecap: 'round',
           strokeLinejoin: 'round',
           strokeDasharray: dashArray,
@@ -136,8 +171,33 @@ export const EnergyEdge = memo(function EnergyEdge({
         }}
         className={animated && !isConductor ? 'react-flow__edge-path--animated' : ''}
       />
-      {/* Distance label — always visible on custom edges */}
-      {(d.label || d.distance_meters) && (
+      {/* Results overlay flow label (takes precedence over static distance badge when active) */}
+      {resultOverlay ? (
+        <foreignObject
+          x={labelX - 56}
+          y={labelY - 12}
+          width={112}
+          height={24}
+          className="overflow-visible pointer-events-none"
+        >
+          <div
+            data-slot="edge-result-overlay"
+            className={cn(
+              'inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 shadow-none',
+              EDGE_OVERLAY_TONE_CLASSES[resultOverlay.tone],
+            )}
+          >
+            <Text as="span" className="text-[11px] font-semibold leading-none tabular-nums text-current">
+              {directionArrow(resultOverlay.direction)} {resultOverlay.formattedFlow}
+            </Text>
+            {resultOverlay.formattedUtilization && (
+              <Text as="span" className="text-[11px] font-medium leading-none tabular-nums opacity-85">
+                {resultOverlay.formattedUtilization}
+              </Text>
+            )}
+          </div>
+        </foreignObject>
+      ) : (d.label || d.distance_meters) && (
         <foreignObject
           x={labelX - 32}
           y={labelY - 10}

@@ -6,6 +6,7 @@ import { BuildingEnvIcon, Text } from '@/components/ui'
 import { BUILDING_TYPES } from '@/lib/constants'
 import { cn } from '@/lib/utils'
 import type { EnergyNodeData } from '../types'
+import { NodeResultBadge } from './node-result-badge'
 
 /** Asset chip tints: node colour tokens mixed onto the white building tile. */
 export const CHIP_COLORS: Record<string, { background: string; color: string }> = {
@@ -51,7 +52,7 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
         aria-hidden="true"
       >
         {/* Floating hover card: crisp hairline border, zero drop shadow. */}
-        <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3 shadow-none">
+        <div className="rounded-[12px] border border-(--border-default) bg-(--surface-bg) p-3 shadow-none">
           <Text size="sm" weight="semibold" truncate>{d.label}</Text>
           {d.buildingType && (
             <Text size="sm" tone="muted" className="mt-0.5">{BUILDING_TYPES.find((t) => t.value === d.buildingType)?.label ?? d.buildingType}</Text>
@@ -102,7 +103,7 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
       <div
         style={{ borderColor, boxShadow: halo }}
         className={cn(
-          'flex w-[76px] flex-col items-center gap-1 rounded-xl border pt-2 transition-[border-color,background-color,box-shadow] duration-150 group-hover:ring-1 group-hover:ring-(--border-strong)',
+          'flex w-[76px] flex-col items-center gap-1 rounded-[12px] border pt-2 transition-[border-color,background-color,box-shadow] duration-150 group-hover:ring-1 group-hover:ring-(--border-strong)',
           selected ? 'bg-(--interactive-selected-bg)' : 'bg-(--surface-bg)',
           d.assetBadges && d.assetBadges.length > 0 ? 'pb-1.5' : 'pb-2',
         )}
@@ -118,7 +119,7 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
               <Text
                 as="div"
                 key={badge}
-                className="flex h-6 w-full items-center justify-center rounded-md text-[13px] font-medium leading-none"
+                className="flex h-6 w-full items-center justify-center rounded-[6px] text-[13px] font-medium leading-none"
                 style={chipStyle(badge)}
               >
                 {badge}
@@ -131,6 +132,7 @@ export const BuildingNode = memo(function BuildingNode({ data, selected, draggin
       <Text as="span" size="sm" weight="medium" tone="soft" align="center" className="mt-1.5 line-clamp-2 w-28 leading-tight">
         {d.label}
       </Text>
+      {d.resultOverlay && <NodeResultBadge overlay={d.resultOverlay} compact />}
       {/* Handles */}
       <Handle
         type="target"
