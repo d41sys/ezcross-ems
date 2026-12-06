@@ -652,6 +652,238 @@ def test_regeneration_prioritizes_negative_price_then_curtailed_pv_then_exportab
     assert ts["regen_heat_th_kw"][3] == 0.0
 
 
+def test_regeneration_pv_surplus_not_mispriced_under_negative_import_price_repro_a() -> (
+    None
+):
+    # Repro A: Step 1 has 200 kW PV surplus (forgone export costs +0.06 EUR/kWh),
+    # so despite import price -0.05 EUR/kWh it NEVER reaches grid import!
+    # Step 2 (no PV, import -0.02 EUR/kWh) is strictly cheaper and must take all regen.
+    params: dict[str, Any] = {
+        "heating_demand_kw": [500.0, 0.0, 0.0],
+        "cooling_demand_kw": [0.0, 0.0, 0.0],
+        "ambient_temp_c": [0.0, 24.0, 24.0],
+        "pv_kw": [0.0, 200.0, 0.0],
+        "electricity_import_price_eur_per_kwh": [0.25, -0.05, -0.02],
+        "electricity_export_price_eur_per_kwh": [0.06, 0.06, 0.06],
+        "regen_max_th_kw": 500.0,
+        "regen_specific_elec_kw_per_kw_th": 0.10,
+        "max_imbalance_ratio": 0.15,
+        "regeneration_enabled": True,
+    }
+    res = simulate_ates_seasonal_storage(params)
+    _assert_all_conservation_invariants(params, res)
+
+    ts = res["timeseries"]
+    assert res["aquifer_balance"]["after_regeneration"]["is_compliant"] is True
+    assert ts["regen_heat_th_kw"][1] == 0.0
+    assert ts["regen_heat_th_kw"][2] > 300.0
+    assert res["kpis"]["ates_total_cost_eur"] < 13.10
+
+
+def test_regeneration_enforces_sequential_pv_tranche_order_repro_b() -> None:
+    # Repro B: Step 1 has 5 kW curtailed PV (0.00 EUR) BEFORE 50 kW exportable PV (-0.08 EUR).
+    # Needed regen (~34.22 kW_th -> ~3.93 kW_e < 5 kW) cannot reach the -0.08 EUR tranche,
+    # so step 2 (-0.03 EUR/kWh) is strictly cheaper and must take all regen!
+    params: dict[str, Any] = {
+        "heating_demand_kw": [50.0, 0.0, 0.0],
+        "cooling_demand_kw": [0.0, 0.0, 0.0],
+        "ambient_temp_c": [0.0, 24.0, 24.0],
+        "pv_kw": [0.0, 55.0, 0.0],
+        "grid_export_limit_kw": 50.0,
+        "electricity_import_price_eur_per_kwh": [0.25, 0.10, -0.03],
+        "electricity_export_price_eur_per_kwh": [-0.08, -0.08, -0.08],
+        "regen_max_th_kw": 200.0,
+        "regen_specific_elec_kw_per_kw_th": 0.10,
+        "max_imbalance_ratio": 0.15,
+        "regeneration_enabled": True,
+    }
+    res = simulate_ates_seasonal_storage(params)
+    _assert_all_conservation_invariants(params, res)
+
+    ts = res["timeseries"]
+    assert res["aquifer_balance"]["after_regeneration"]["is_compliant"] is True
+    assert ts["regen_heat_th_kw"][1] == 0.0
+    assert ts["regen_heat_th_kw"][2] > 30.0
+    assert res["kpis"]["ates_total_cost_eur"] < 6.48
+
+
+def test_regeneration_non_convex_swap_unlocks_deeper_negative_tranches() -> None:
+    # Repro C (dip into negative export price): Step 1 has 5 kW curtailed PV (0.00 EUR,
+    # ~43.5 kW_th) then 50 kW exportable PV (-0.08 EUR). With larger heating demand
+    # (~171 kW_th regen needed), unlocking Step 1's -0.08 EUR tranche beats Step 2 (-0.03 EUR)!
+    params_c: dict[str, Any] = {
+        "heating_demand_kw": [250.0, 0.0, 0.0],
+        "cooling_demand_kw": [0.0, 0.0, 0.0],
+        "ambient_temp_c": [0.0, 24.0, 24.0],
+        "pv_kw": [0.0, 55.0, 0.0],
+        "grid_export_limit_kw": 50.0,
+        "electricity_import_price_eur_per_kwh": [0.25, 0.10, -0.03],
+        "electricity_export_price_eur_per_kwh": [-0.08, -0.08, -0.08],
+        "regen_max_th_kw": 200.0,
+        "regen_specific_elec_kw_per_kw_th": 0.10,
+        "max_imbalance_ratio": 0.15,
+        "regeneration_enabled": True,
+    }
+    res_c = simulate_ates_seasonal_storage(params_c)
+    _assert_all_conservation_invariants(params_c, res_c)
+    assert res_c["aquifer_balance"]["after_regeneration"]["is_compliant"] is True
+    assert res_c["timeseries"]["regen_heat_th_kw"][1] > 150.0
+    assert res_c["timeseries"]["regen_heat_th_kw"][2] == 0.0
+
+    # Dip-then-rise (0.00 -> -0.08 -> +0.20): Step 1 has 3 kW curtailed (0.00),
+    # 7 kW exportable (-0.08), then grid import (+0.20). Must fill Step 1 to the exact
+    # end of the -0.08 tranche (~87 kW_th) and put remaining regen in Step 2 (-0.01)!
+    params_e: dict[str, Any] = {
+        "heating_demand_kw": [300.0, 0.0, 0.0],
+        "cooling_demand_kw": [0.0, 0.0, 0.0],
+        "ambient_temp_c": [0.0, 24.0, 24.0],
+        "pv_kw": [0.0, 10.0, 0.0],
+        "grid_export_limit_kw": 7.0,
+        "electricity_import_price_eur_per_kwh": [0.25, 0.20, -0.01],
+        "electricity_export_price_eur_per_kwh": [-0.08, -0.08, -0.08],
+        "regen_max_th_kw": 250.0,
+        "regen_specific_elec_kw_per_kw_th": 0.10,
+        "max_imbalance_ratio": 0.15,
+        "regeneration_enabled": True,
+    }
+    res_e = simulate_ates_seasonal_storage(params_e)
+    _assert_all_conservation_invariants(params_e, res_e)
+    assert res_e["aquifer_balance"]["after_regeneration"]["is_compliant"] is True
+    # Step 1 stopped before +0.20 import tranche (exact PV surplus ~10 kW_e -> ~87 kW_th)
+    assert 80.0 < res_e["timeseries"]["regen_heat_th_kw"][1] < 95.0
+    assert res_e["timeseries"]["regen_heat_th_kw"][2] > 100.0
+    assert res_e["timeseries"]["grid_import_kw"][1] <= 1e-9
+
+
+def test_randomized_negative_price_and_pv_regeneration_pairwise_optimality() -> None:
+    rng = random.Random(228_999)
+
+    def _exact_step_cost(
+        *,
+        x_kw: float,
+        m_elec: float,
+        pv_val: float,
+        export_limit: float | None,
+        imp_p: float,
+        exp_p: float,
+    ) -> float:
+        p_load = x_kw * m_elec
+        net = p_load - pv_val
+        if net >= 0.0:
+            return net * imp_p
+        surplus = -net
+        exp_kw = surplus if export_limit is None else min(surplus, export_limit)
+        return -exp_kw * exp_p
+
+    for trial in range(80):
+        n_warm = rng.randint(2, 6)
+        n = 1 + n_warm
+        heating = [rng.uniform(40.0, 480.0)] + [0.0] * n_warm
+        cooling = [0.0] * n
+        ambient = [-2.0] + [24.0] * n_warm
+        pv = [0.0] + [
+            0.0 if rng.random() < 0.3 else rng.uniform(2.0, 120.0)
+            for _ in range(n_warm)
+        ]
+        imp_p = [0.25] + [rng.uniform(-0.10, 0.30) for _ in range(n_warm)]
+        exp_p = [0.05] + [rng.uniform(-0.10, 0.15) for _ in range(n_warm)]
+        export_limit = rng.choice([None, 0.0, rng.uniform(5.0, 60.0)])
+        regen_cap = rng.uniform(80.0, 400.0)
+        regen_spec = rng.uniform(0.05, 0.15)
+
+        params: dict[str, Any] = {
+            "heating_demand_kw": heating,
+            "cooling_demand_kw": cooling,
+            "ambient_temp_c": ambient,
+            "pv_kw": pv,
+            "grid_export_limit_kw": export_limit,
+            "electricity_import_price_eur_per_kwh": imp_p,
+            "electricity_export_price_eur_per_kwh": exp_p,
+            "regen_max_th_kw": regen_cap,
+            "regen_specific_elec_kw_per_kw_th": regen_spec,
+            "max_imbalance_ratio": 0.15,
+            "regeneration_enabled": True,
+        }
+        res = simulate_ates_seasonal_storage(params)
+        _assert_all_conservation_invariants(params, res)
+
+        ts = res["timeseries"]
+        alloc = [ts["regen_heat_th_kw"][t] for t in range(1, n)]
+        # Compute exact m_elec for idle warm steps
+        c_vol = 1000.0 * 4.186 / 3600.0
+        dt_eff = 0.85 * 8.0
+        pump_per_kw = (1000.0 * 9.80665 * 30.0 / (3600.0 * 0.70 * 1000.0)) / (
+            c_vol * dt_eff
+        )
+        m_elec = regen_spec + pump_per_kw
+        cap_eff = min(regen_cap, res["config"]["max_ates_thermal_kw"])
+
+        # Verify NO pairwise transfer (small, midpoint, breakpoint, or full) between any
+        # two warm steps can strictly lower total exact electricity cost!
+        for i in range(n_warm):
+            if alloc[i] <= 1e-9:
+                continue
+            for j in range(n_warm):
+                if i == j:
+                    continue
+                rem_j = cap_eff - alloc[j]
+                if rem_j <= 1e-9:
+                    continue
+                max_d = min(alloc[i], rem_j)
+                # Candidate deltas: small perturbation, full transfer, and PV breakpoints of j
+                deltas = [max_d, 0.5 * max_d, min(max_d, 1.0)]
+                pv_j = pv[1 + j]
+                if pv_j > 0.0 and m_elec > 0.0:
+                    curt_j = (
+                        max(0.0, pv_j - export_limit)
+                        if export_limit is not None
+                        else 0.0
+                    )
+                    for target_x in (curt_j / m_elec, pv_j / m_elec):
+                        if target_x > alloc[j] + 1e-9:
+                            deltas.append(min(max_d, target_x - alloc[j]))
+
+                c_i_0 = _exact_step_cost(
+                    x_kw=alloc[i],
+                    m_elec=m_elec,
+                    pv_val=pv[1 + i],
+                    export_limit=export_limit,
+                    imp_p=imp_p[1 + i],
+                    exp_p=exp_p[1 + i],
+                )
+                c_j_0 = _exact_step_cost(
+                    x_kw=alloc[j],
+                    m_elec=m_elec,
+                    pv_val=pv[1 + j],
+                    export_limit=export_limit,
+                    imp_p=imp_p[1 + j],
+                    exp_p=exp_p[1 + j],
+                )
+                for d in deltas:
+                    if d <= 1e-9:
+                        continue
+                    c_i_1 = _exact_step_cost(
+                        x_kw=alloc[i] - d,
+                        m_elec=m_elec,
+                        pv_val=pv[1 + i],
+                        export_limit=export_limit,
+                        imp_p=imp_p[1 + i],
+                        exp_p=exp_p[1 + i],
+                    )
+                    c_j_1 = _exact_step_cost(
+                        x_kw=alloc[j] + d,
+                        m_elec=m_elec,
+                        pv_val=pv[1 + j],
+                        export_limit=export_limit,
+                        imp_p=imp_p[1 + j],
+                        exp_p=exp_p[1 + j],
+                    )
+                    assert (c_i_1 + c_j_1) >= (c_i_0 + c_j_0) - 1e-6, (
+                        f"trial {trial}: moving {d} from step {1 + i} to {1 + j} "
+                        f"reduced cost by {(c_i_0 + c_j_0) - (c_i_1 + c_j_1):.6f} EUR"
+                    )
+
+
 def test_regeneration_offsets_simultaneous_opposite_flow_and_hits_zero_imbalance() -> (
     None
 ):

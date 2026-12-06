@@ -14,6 +14,7 @@ campus scale.
 
 from __future__ import annotations
 
+import heapq
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -751,6 +752,283 @@ def _net_grid_step(
 # ---------------------------------------------------------------------------
 
 
+def _compute_tranche_fills(
+    tranches: list[tuple[float, float]],
+    alloc_kw: float,
+) -> tuple[list[float], int]:
+    """Decompose ``alloc_kw`` sequentially across a step's physical tranches."""
+    rem = alloc_kw
+    fills: list[float] = [0.0] * len(tranches)
+    top_idx = -1
+    for k, (_price, width) in enumerate(tranches):
+        if rem <= 1e-12:
+            break
+        take = rem if rem <= width else width
+        fills[k] = take
+        rem -= take
+        if take > 1e-12:
+            top_idx = k
+    return fills, top_idx
+
+
+def _optimize_non_convex_regeneration(
+    *,
+    non_convex_steps: list[int],
+    step_tranches: dict[int, list[tuple[float, float]]],
+    step_max_regen: list[float],
+    regen_th_kw: list[float],
+    zero_opp_eligible: list[int],
+    pre_regen_elec_kw: list[float],
+    pv_kw: list[float],
+    import_price: list[float],
+    export_price: list[float],
+    export_limit: float | None,
+    m_elec_normal: float,
+) -> None:
+    """Post-allocation swap pass for non-convex PV + negative-price steps.
+
+    Moves regeneration thermal power between zero-opposite-flow steps (preserving
+    exact aquifer ``Q_ext`` / ``Q_inj`` totals) whenever unlocking a deeper,
+    cheaper tranche on a non-convex step strictly reduces exact electricity cost.
+    """
+
+    def _step_cost_rate(t: int, x_kw: float) -> float:
+        p_load = pre_regen_elec_kw[t] + x_kw * m_elec_normal
+        p_imp, p_exp, _ = _net_grid_step(p_load, pv_kw[t], export_limit)
+        return p_imp * import_price[t] - p_exp * export_price[t]
+
+    filled: dict[int, list[float]] = {}
+    top_idx: dict[int, int] = {}
+    donor_gen: dict[int, int] = {}
+    # Max-heap over each active donor's best withdrawal price:
+    # (-eff_price, -step, step, k, gen) where k == -1 means full-eviction of step
+    donor_heap: list[tuple[float, int, int, int, int]] = []
+
+    def _push_donor(t: int) -> None:
+        gen = donor_gen.get(t, 0) + 1
+        donor_gen[t] = gen
+        t_top = top_idx[t]
+        if t_top < 0:
+            return
+        x_t = regen_th_kw[t]
+        if x_t <= 1e-12:
+            return
+        p_top = step_tranches[t][t_top][0]
+        p_avg = (_step_cost_rate(t, x_t) - _step_cost_rate(t, 0.0)) / (
+            x_t * m_elec_normal
+        )
+        if p_avg > p_top + 1e-12:
+            heapq.heappush(donor_heap, (-p_avg, -t, t, -1, gen))
+        else:
+            heapq.heappush(donor_heap, (-p_top, -t, t, t_top, gen))
+
+    for t in zero_opp_eligible:
+        tr = step_tranches[t]
+        f_list, t_top = _compute_tranche_fills(tr, regen_th_kw[t])
+        filled[t] = f_list
+        top_idx[t] = t_top
+        _push_donor(t)
+
+    if not donor_heap:
+        return
+
+    # Sort non-convex candidates by their lowest reachable tranche price ascending
+    candidates = sorted(
+        non_convex_steps,
+        key=lambda t: (min(p for p, _w in step_tranches[t]), t),
+    )
+
+    max_passes = min(len(candidates) + 2, 6)
+    for _pass_idx in range(max_passes):
+        improved = False
+
+        for a in candidates:
+            x_a = regen_th_kw[a]
+            rem_a = step_max_regen[a] - x_a
+            if rem_a <= 1e-12:
+                continue
+
+            tr_a = step_tranches[a]
+            # Find lowest price among remaining unfilled tranches of receiver a
+            cum_w = 0.0
+            min_rem_price = math.inf
+            breakpoints: list[float] = []
+            for p_k, w_k in tr_a:
+                end_k = cum_w + w_k
+                if end_k > x_a + 1e-12:
+                    if p_k < min_rem_price:
+                        min_rem_price = p_k
+                    bp = min(rem_a, end_k - x_a)
+                    if bp > 1e-12 and (not breakpoints or bp > breakpoints[-1] + 1e-12):
+                        breakpoints.append(bp)
+                cum_w = end_k
+            if not breakpoints:
+                continue
+
+            # Peek top valid donor (excluding a) for O(1) early-skip pruning
+            saved_for_a: list[tuple[float, int, int, int, int]] = []
+            top_donor_price = -math.inf
+            while donor_heap:
+                neg_p, _neg_b, b, k, gen = donor_heap[0]
+                if gen != donor_gen.get(b, -1):
+                    heapq.heappop(donor_heap)
+                    continue
+                if b == a:
+                    saved_for_a.append(heapq.heappop(donor_heap))
+                    continue
+                top_donor_price = -neg_p
+                break
+
+            if top_donor_price == -math.inf:
+                for entry in saved_for_a:
+                    heapq.heappush(donor_heap, entry)
+                continue
+
+            if min_rem_price >= top_donor_price - 1e-12:
+                for entry in saved_for_a:
+                    heapq.heappush(donor_heap, entry)
+                continue
+
+            # Pull only donors strictly more expensive than min_rem_price (up to rem_a)
+            pulled: list[tuple[int, float]] = []
+            touched_donors: set[int] = set()
+            sim_gen: dict[int, int] = {}
+            cum_pulled = 0.0
+            while donor_heap and cum_pulled < rem_a - 1e-12:
+                neg_p, _neg_b, b, k, gen = donor_heap[0]
+                exp_gen = sim_gen.get(b, donor_gen.get(b, -1))
+                if gen != exp_gen:
+                    heapq.heappop(donor_heap)
+                    continue
+                if b == a:
+                    saved_for_a.append(heapq.heappop(donor_heap))
+                    continue
+                if -neg_p <= min_rem_price + 1e-12:
+                    break
+                heapq.heappop(donor_heap)
+                touched_donors.add(b)
+                if k == -1:
+                    avail = regen_th_kw[b]
+                    pulled.append((b, avail))
+                    cum_pulled += avail
+                    sim_gen[b] = -2  # exhausted for this lookahead
+                else:
+                    avail = filled[b][k]
+                    pulled.append((b, avail))
+                    cum_pulled += avail
+                    if k - 1 >= 0 and filled[b][k - 1] > 1e-12:
+                        next_gen = -(k + 10)
+                        sim_gen[b] = next_gen
+                        heapq.heappush(
+                            donor_heap,
+                            (-step_tranches[b][k - 1][0], -b, b, k - 1, next_gen),
+                        )
+                    else:
+                        sim_gen[b] = -2
+
+            if cum_pulled <= 1e-12:
+                for entry in saved_for_a:
+                    heapq.heappush(donor_heap, entry)
+                for b in touched_donors:
+                    _push_donor(b)
+                continue
+
+            # Exact piecewise-linear breakpoints: receiver endpoints + donor endpoints
+            max_transfer = rem_a if rem_a <= cum_pulled else cum_pulled
+            raw_deltas: list[float] = []
+            for bp in breakpoints:
+                if bp <= max_transfer + 1e-12:
+                    raw_deltas.append(bp if bp <= max_transfer else max_transfer)
+            cum_d = 0.0
+            for _b, avail in pulled:
+                cum_d += avail
+                if cum_d <= max_transfer + 1e-12:
+                    raw_deltas.append(cum_d if cum_d <= max_transfer else max_transfer)
+                else:
+                    raw_deltas.append(max_transfer)
+                    break
+            raw_deltas.sort()
+            cand_deltas: list[float] = []
+            for d_val in raw_deltas:
+                if d_val > 1e-12 and (
+                    not cand_deltas or d_val > cand_deltas[-1] + 1e-12
+                ):
+                    cand_deltas.append(d_val)
+
+            base_cost_a = _step_cost_rate(a, x_a)
+            best_net_dc = 0.0
+            best_delta = 0.0
+
+            # Single linear scan over pulled segments to evaluate all sorted breakpoints
+            p_idx = 0
+            p_used = 0.0
+            cur_draws: dict[int, float] = {}
+            cur_dc_donors = 0.0
+            prev_delta = 0.0
+
+            for delta in cand_deltas:
+                inc = delta - prev_delta
+                prev_delta = delta
+                while inc > 1e-12 and p_idx < len(pulled):
+                    b, avail = pulled[p_idx]
+                    rem_seg = avail - p_used
+                    take = inc if inc <= rem_seg else rem_seg
+                    old_d = cur_draws.get(b, 0.0)
+                    new_d = old_d + take
+                    cur_dc_donors += _step_cost_rate(
+                        b, max(0.0, regen_th_kw[b] - old_d)
+                    ) - _step_cost_rate(b, max(0.0, regen_th_kw[b] - new_d))
+                    cur_draws[b] = new_d
+                    p_used += take
+                    inc -= take
+                    if p_used >= avail - 1e-12:
+                        p_idx += 1
+                        p_used = 0.0
+
+                dc_a = _step_cost_rate(a, x_a + delta) - base_cost_a
+                net_dc = dc_a - cur_dc_donors
+                if net_dc < best_net_dc - 1e-12:
+                    best_net_dc = net_dc
+                    best_delta = delta
+
+            best_donor_draws: dict[int, float] = {}
+            if best_delta > 0.0:
+                rem_d = best_delta
+                for b, avail in pulled:
+                    if rem_d <= 1e-12:
+                        break
+                    take = rem_d if rem_d <= avail else avail
+                    best_donor_draws[b] = best_donor_draws.get(b, 0.0) + take
+                    rem_d -= take
+
+            if best_delta > 0.0:
+                improved = True
+                regen_th_kw[a] = min(step_max_regen[a], x_a + best_delta)
+                f_a, top_a = _compute_tranche_fills(tr_a, regen_th_kw[a])
+                filled[a] = f_a
+                top_idx[a] = top_a
+                _push_donor(a)
+
+                for b in touched_donors:
+                    d_b = best_donor_draws.get(b, 0.0)
+                    if d_b > 0.0:
+                        regen_th_kw[b] = max(0.0, regen_th_kw[b] - d_b)
+                        f_b, top_b = _compute_tranche_fills(
+                            step_tranches[b], regen_th_kw[b]
+                        )
+                        filled[b] = f_b
+                        top_idx[b] = top_b
+                    _push_donor(b)
+            else:
+                for entry in saved_for_a:
+                    heapq.heappush(donor_heap, entry)
+                for b in touched_donors:
+                    _push_donor(b)
+
+        if not improved:
+            break
+
+
 def _schedule_regeneration(
     *,
     mode: str,
@@ -790,8 +1068,11 @@ def _schedule_regeneration(
     max_cold_amb = cfg.regen_max_cold_ambient_c
 
     step_max_regen: list[float] = [0.0] * n
-    # Tranches: (marginal_elec_price_eur_per_kwh, step_idx, max_th_kw_in_tranche)
-    tranches: list[tuple[float, int, float]] = []
+    step_tranches: dict[int, list[tuple[float, float]]] = {}
+    zero_opp_eligible: list[int] = []
+    non_convex_steps: list[int] = []
+    # Frontier min-heap: (marginal_elec_price_eur_per_kwh, step_idx, tranche_idx)
+    frontier_heap: list[tuple[float, int, int]] = []
     eligible_steps = 0
 
     m_elec_normal = regen_spec_elec + pump_kw_per_kw_th
@@ -820,31 +1101,43 @@ def _schedule_regeneration(
         imp_p = import_price[t]
         exp_p = export_price[t]
 
+        # Build exact sequential physical tranches: curtailed PV -> exportable PV -> grid import
+        t_tranches: list[tuple[float, float]] = []
         if surplus_pv > 0.0 and m_elec_normal > 0.0:
             rem_cap = cap_kw
             curtailed_pv = (
                 max(0.0, surplus_pv - export_limit) if export_limit is not None else 0.0
             )
             exportable_pv = surplus_pv - curtailed_pv
-            if curtailed_pv > 0.0 and 0.0 < imp_p:
+            if curtailed_pv > 0.0:
                 th_curt = min(rem_cap, curtailed_pv / m_elec_normal)
                 if th_curt > 0.0:
-                    tranches.append((0.0, t, th_curt))
+                    t_tranches.append((0.0, th_curt))
                     rem_cap -= th_curt
-            if rem_cap > 0.0 and exportable_pv > 0.0 and exp_p < imp_p:
+            if rem_cap > 0.0 and exportable_pv > 0.0:
                 th_exp = min(rem_cap, exportable_pv / m_elec_normal)
                 if th_exp > 0.0:
-                    tranches.append((exp_p, t, th_exp))
+                    t_tranches.append((exp_p, th_exp))
                     rem_cap -= th_exp
             if rem_cap > 0.0:
-                tranches.append((imp_p, t, rem_cap))
+                t_tranches.append((imp_p, rem_cap))
         else:
-            tranches.append((imp_p, t, cap_kw))
+            t_tranches.append((imp_p, cap_kw))
 
-    if not tranches:
+        step_tranches[t] = t_tranches
+        frontier_heap.append((t_tranches[0][0], t, 0))
+
+        if opp_dir_kw == 0.0:
+            zero_opp_eligible.append(t)
+            for k in range(len(t_tranches) - 1):
+                if t_tranches[k + 1][0] < t_tranches[k][0] - 1e-12:
+                    non_convex_steps.append(t)
+                    break
+
+    if not frontier_heap:
         return regen_th_kw, eligible_steps, 0
 
-    tranches.sort(key=lambda item: (item[0], item[1]))
+    heapq.heapify(frontier_heap)
 
     # Track running dominant (dom) and minor (min) aquifer energies.
     # Warm recharge reduces dom=Q_ext / increases minor=Q_inj.
@@ -860,10 +1153,12 @@ def _schedule_regeneration(
 
     last_touched_step: int | None = None
 
-    for _price, t, tranche_th_kw in tranches:
+    while frontier_heap:
         if cur_dom - cur_min <= r * cur_dom:
             break
 
+        _price, t, k = heapq.heappop(frontier_heap)
+        tranche_th_kw = step_tranches[t][k][1]
         rem_step_th_kw = step_max_regen[t] - regen_th_kw[t]
         if rem_step_th_kw <= 0.0:
             continue
@@ -898,6 +1193,15 @@ def _schedule_regeneration(
                 regen_th_kw[t] = step_max_regen[t]
             last_touched_step = t
 
+        # Unlock tranche k + 1 of step t only after tranche k is fully consumed
+        if e_take >= e_avail - 1e-12 * max(1.0, e_avail):
+            next_k = k + 1
+            if (
+                next_k < len(step_tranches[t])
+                and regen_th_kw[t] < step_max_regen[t] - 1e-12
+            ):
+                heapq.heappush(frontier_heap, (step_tranches[t][next_k][0], t, next_k))
+
     # Guard against 1-ULP rounding above r on the final partial step when headroom exists
     if last_touched_step is not None and r > 0.0:
         if is_warm:
@@ -924,6 +1228,22 @@ def _schedule_regeneration(
             if headroom_kw > 0.0:
                 nudge_kwh = max(1e-12, 1e-11 * max(ext_chk, inj_chk))
                 regen_th_kw[last_touched_step] += min(headroom_kw, nudge_kwh / dt)
+
+    # Post-allocation swap pass when any step has a non-convex marginal price drop
+    if non_convex_steps and m_elec_normal > 0.0:
+        _optimize_non_convex_regeneration(
+            non_convex_steps=non_convex_steps,
+            step_tranches=step_tranches,
+            step_max_regen=step_max_regen,
+            regen_th_kw=regen_th_kw,
+            zero_opp_eligible=zero_opp_eligible,
+            pre_regen_elec_kw=pre_regen_elec_kw,
+            pv_kw=pv_kw,
+            import_price=import_price,
+            export_price=export_price,
+            export_limit=export_limit,
+            m_elec_normal=m_elec_normal,
+        )
 
     active_steps = 0
     for v in regen_th_kw:
