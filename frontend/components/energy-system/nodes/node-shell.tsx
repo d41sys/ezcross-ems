@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { Badge, Text } from '@/components/ui'
-import type { NodeResultOverlay } from '../diagram-results-overlay'
+import type { NodeResultOverlay } from '../types'
 import { NodeResultBadge } from './node-result-badge'
 
 interface NodeShellProps {

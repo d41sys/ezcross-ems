@@ -1,66 +1,26 @@
 import type { Building } from '@/lib/api'
 import type { SimulationRowRunEntry } from '@/lib/simulation-runs'
-import type { EnergyCarrier } from './edges/connection-layer'
 import type { EnergyFlowEdge, EnergyFlowNode, PlannerLiveSnapshot } from './flow-types'
+import type {
+  DiagramEdgeFlowInput,
+  DiagramNodeMetricInput,
+  DiagramRunKpis,
+  EdgeFlowDirection,
+  EdgeResultOverlay,
+  NodeResultOverlay,
+  ResultStatusTone,
+  SchematicRunResults,
+} from './types'
 
-export type ResultStatusTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info'
-
-export type EdgeFlowDirection = 'forward' | 'reverse' | 'bidirectional' | 'idle'
-
-export interface DiagramNodeMetricInput {
-  powerKw?: number | null
-  energyKwh?: number | null
-  socPct?: number | null
-  selfConsumptionPct?: number | null
-  selfSufficiencyPct?: number | null
-  baselineDeltaPct?: number | null
-  label?: string
-}
-
-export interface DiagramEdgeFlowInput {
-  flowKw: number
-  utilizationPct?: number | null
-  direction?: EdgeFlowDirection
-  carrier?: EnergyCarrier
-}
-
-export interface DiagramRunKpis {
-  selfConsumptionPct?: number | null
-  selfSufficiencyPct?: number | null
-  peakImportKw?: number | null
-  gridImportKwh?: number | null
-  gridExportKwh?: number | null
-  baselineCostDeltaPct?: number | null
-  baselinePeakDeltaPct?: number | null
-  pvGenerationKw?: number | null
-  batterySocPct?: number | null
-  buildingDemandKw?: number | null
-}
-
-export interface SchematicRunResults {
-  runId?: number | string
-  label?: string
-  kpis?: DiagramRunKpis | null
-  nodeMetrics?: Record<string, DiagramNodeMetricInput>
-  edgeFlows?: Record<string, DiagramEdgeFlowInput>
-}
-
-export interface NodeResultOverlay {
-  primaryLabel: string
-  secondaryLabel?: string
-  deltaLabel?: string
-  socPct?: number | null
-  tone: ResultStatusTone
-  metrics: DiagramNodeMetricInput
-}
-
-export interface EdgeResultOverlay {
-  flowKw: number
-  formattedFlow: string
-  utilizationPct: number | null
-  formattedUtilization?: string
-  direction: EdgeFlowDirection
-  tone: ResultStatusTone
+export type {
+  DiagramEdgeFlowInput,
+  DiagramNodeMetricInput,
+  DiagramRunKpis,
+  EdgeFlowDirection,
+  EdgeResultOverlay,
+  NodeResultOverlay,
+  ResultStatusTone,
+  SchematicRunResults,
 }
 
 export interface OverlayNodeLike {

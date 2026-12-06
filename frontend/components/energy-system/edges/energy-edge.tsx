@@ -12,7 +12,7 @@ import {
 import { Text } from '@/components/ui'
 import { formatDistance } from '@/lib/spatial-utils'
 import { cn } from '@/lib/utils'
-import type { EdgeResultOverlay, ResultStatusTone } from '../diagram-results-overlay'
+import type { EdgeResultOverlay, ResultStatusTone } from '../types'
 
 interface EnergyEdgeData extends Record<string, unknown> {
   carrier: EnergyCarrier

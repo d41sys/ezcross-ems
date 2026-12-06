@@ -4,7 +4,7 @@ import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { Network } from 'lucide-react'
 import { Text } from '@/components/ui'
-import type { NodeResultOverlay } from '../diagram-results-overlay'
+import type { NodeResultOverlay } from '../types'
 import { NodeShell } from './node-shell'
 
 interface LecNodeData {

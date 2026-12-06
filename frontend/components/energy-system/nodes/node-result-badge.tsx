@@ -2,7 +2,7 @@
 
 import { Text } from '@/components/ui'
 import { cn } from '@/lib/utils'
-import type { NodeResultOverlay, ResultStatusTone } from '../diagram-results-overlay'
+import type { NodeResultOverlay, ResultStatusTone } from '../types'
 
 const TONE_CLASSES: Record<ResultStatusTone, string> = {
   neutral: 'border-(--border-default) bg-(--surface-bg) text-(--text-default)',
