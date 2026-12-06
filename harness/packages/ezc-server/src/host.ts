@@ -34,10 +34,23 @@ import { SessionHub } from "./session-hub.ts";
 import type { RedeemTicket, RunningServer, ServerConfig, SessionFactory } from "./types.ts";
 import type { UserSession } from "./user-session.ts";
 
+export const DEFAULT_MAX_PAYLOAD_LENGTH = 4 * 1024 * 1024;
+
+const textDecoder = new TextDecoder();
+
+type SocketPhase = "hello" | "authenticating" | "bound" | "closed";
+
 interface SocketData {
 	id: string;
-	phase: "hello" | "bound";
+	phase: SocketPhase;
 	userId?: string;
+}
+
+type ScheduleClose = (ws: Ws, code: number, reason: string) => void;
+
+/** Read `ws.data.phase` across `await` points where `close(ws)` may mutate it concurrently. */
+function isClosed(ws: Ws): boolean {
+	return ws.data.phase === "closed";
 }
 
 interface Ws {
@@ -116,6 +129,11 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 		throw new Error("EZC_DEV_REDEEM is not allowed when NODE_ENV=production");
 	}
 
+	const maxPayloadLength = config.maxPayloadLength ?? DEFAULT_MAX_PAYLOAD_LENGTH;
+	if (!Number.isSafeInteger(maxPayloadLength) || maxPayloadLength <= 0) {
+		throw new Error(`Invalid maxPayloadLength: ${String(config.maxPayloadLength)}`);
+	}
+
 	const auth = new AuthStorage();
 	const model = resolveModel(config);
 	const streamFn = resolveStreamFn(config);
@@ -126,6 +144,7 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 			serverSecret: config.serverSecret,
 			devRedeem: config.devRedeem,
 			fetchImpl: config.fetchImpl,
+			timeoutMs: config.redeemTimeoutMs,
 		});
 
 	const hub = new SessionHub({
@@ -138,6 +157,20 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 	});
 
 	let socketSeq = 0;
+	let stopped = false;
+	const closeTimers = new Set<ReturnType<typeof setTimeout>>();
+	const scheduleClose: ScheduleClose = (ws, code, reason) => {
+		if (stopped) return;
+		const timer = setTimeout(() => {
+			closeTimers.delete(timer);
+			try {
+				ws.close(code, reason);
+			} catch {
+				// socket already closed
+			}
+		}, 0);
+		closeTimers.add(timer);
+	};
 	const hostname = config.hostname ?? "127.0.0.1";
 
 	const server = Bun.serve<SocketData>({
@@ -154,11 +187,22 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 			});
 		},
 		websocket: {
+			maxPayloadLength,
 			open(_ws) {
 				// Wait for hello.
 			},
 			async message(ws, message) {
-				const text = typeof message === "string" ? message : new TextDecoder().decode(message as Buffer);
+				if (ws.data.phase === "closed" || stopped) return;
+				if (ws.data.phase === "authenticating") {
+					sendFrame(ws as unknown as Ws, {
+						t: "error",
+						message: "Handshake already in progress",
+						code: "hello_in_progress",
+					});
+					return;
+				}
+
+				const text = typeof message === "string" ? message : textDecoder.decode(message as Buffer);
 				let frame: ClientFrame;
 				try {
 					frame = decodeClientFrame(text);
@@ -171,11 +215,16 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 								: String(error);
 					const code = error instanceof WireDecodeError ? error.code : "invalid_frame";
 					sendFrame(ws as unknown as Ws, { t: "error", message: detail, code });
+					if (code === "proto_mismatch") {
+						sendFrame(ws as unknown as Ws, { t: "bye", reason: "proto_mismatch" });
+						ws.data.phase = "closed";
+						scheduleClose(ws as unknown as Ws, 1002, "proto_mismatch");
+					}
 					return;
 				}
 
 				if (ws.data.phase === "hello") {
-					await handleHello(ws as unknown as Ws, frame, redeem, hub, model);
+					await handleHello(ws as unknown as Ws, frame, redeem, hub, model, scheduleClose, () => stopped);
 					return;
 				}
 
@@ -192,6 +241,7 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 				userSession.dispatch(ws.data.id, frame);
 			},
 			close(ws) {
+				ws.data.phase = "closed";
 				const userId = ws.data.userId;
 				if (!userId) return;
 				hub.get(userId)?.detach(ws.data.id);
@@ -205,6 +255,10 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 		hostname,
 		url: `ws://${hostname === "0.0.0.0" ? "127.0.0.1" : hostname}:${port}`,
 		stop: () => {
+			stopped = true;
+			for (const timer of closeTimers) clearTimeout(timer);
+			closeTimers.clear();
+			hub.closeAll();
 			server.stop(true);
 		},
 		sessionCount: () => hub.sessionCount(),
@@ -218,6 +272,8 @@ async function handleHello(
 	redeem: RedeemTicket,
 	hub: SessionHub,
 	model: Model,
+	scheduleClose: ScheduleClose,
+	isStopped: () => boolean,
 ): Promise<void> {
 	if (frame.t !== "hello") {
 		sendFrame(ws, { t: "error", message: "First frame must be hello", code: "hello_required" });
@@ -230,35 +286,46 @@ async function handleHello(
 			code: "proto_mismatch",
 		});
 		sendFrame(ws, { t: "bye", reason: "proto_mismatch" });
-		// Stay open long enough for both frames to flush; client should disconnect.
+		ws.data.phase = "closed";
+		scheduleClose(ws, 1002, "proto_mismatch");
 		return;
 	}
-	if (!frame.ticket) {
+	if (!frame.ticket || !frame.ticket.trim()) {
 		sendFrame(ws, { t: "error", message: "hello.ticket is required", code: "ticket_missing" });
 		return;
 	}
+
+	ws.data.phase = "authenticating";
 
 	let identity;
 	try {
 		identity = await redeem(frame.ticket);
 	} catch (error) {
+		if (isClosed(ws) || isStopped()) return;
 		const message = error instanceof Error ? error.message : String(error);
 		const code = error instanceof TicketRedeemError ? error.code : "ticket_invalid";
 		sendFrame(ws, { t: "error", message, code });
 		sendFrame(ws, { t: "bye", reason: "ticket_invalid" });
-		setTimeout(() => ws.close(1008, "ticket_invalid"), 0);
+		ws.data.phase = "closed";
+		scheduleClose(ws, 1008, "ticket_invalid");
 		return;
 	}
+
+	if (isClosed(ws) || isStopped()) return;
 
 	let userSession: UserSession;
 	try {
 		userSession = await hub.getOrCreate(identity);
 	} catch (error) {
+		if (isClosed(ws) || isStopped()) return;
 		const message = error instanceof Error ? error.message : String(error);
 		sendFrame(ws, { t: "error", message, code: "session_create_failed" });
-		ws.close(1011, "session_create_failed");
+		ws.data.phase = "closed";
+		scheduleClose(ws, 1011, "session_create_failed");
 		return;
 	}
+
+	if (isClosed(ws) || isStopped()) return;
 
 	ws.data.phase = "bound";
 	ws.data.userId = identity.userId;
