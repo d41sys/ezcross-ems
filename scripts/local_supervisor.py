@@ -35,7 +35,7 @@ DEFAULT_PORTS: dict[str, int] = {
     "redis": 6379,
     "backend": 8000,
     "frontend": 3000,
-    "agent": 4100,
+    "agent": 8787,
 }
 
 STATE_FILENAME = "supervisor-state.json"
@@ -43,11 +43,25 @@ METRICS_FILENAME = "install-metrics.json"
 LOGS_DIRNAME = "logs"
 MIN_RECOMMENDED_FREE_BYTES = 512 * 1024 * 1024  # 512 MiB
 
-_BIND_FLAG_NAMES: frozenset[str] = frozenset(
-    {"--host", "-H", "--bind", "-b", "--listen"}
+_SINGLE_BIND_FLAGS: frozenset[str] = frozenset(
+    {"--host", "-H", "-h", "-b", "--listen", "--bind-addr", "--listen-addr"}
 )
+_MULTI_BIND_FLAGS: frozenset[str] = frozenset({"--bind"})
+_ALL_BIND_FLAGS: frozenset[str] = _SINGLE_BIND_FLAGS | _MULTI_BIND_FLAGS
+_ATTACHED_SHORT_BIND_PREFIXES: tuple[str, ...] = ("-h", "-b", "-H")
 _BIND_ENV_KEYS: frozenset[str] = frozenset(
-    {"HOST", "BIND_HOST", "LISTEN_HOST", "HOSTNAME"}
+    {
+        "HOST",
+        "BIND_HOST",
+        "LISTEN_HOST",
+        "HOSTNAME",
+        "BIND",
+        "LISTEN",
+        "BIND_ADDR",
+        "LISTEN_ADDR",
+        "UVICORN_HOST",
+        "EZC_HOSTNAME",
+    }
 )
 
 
@@ -97,30 +111,66 @@ def _extract_host_from_bind_value(value: str) -> str:
     return stripped
 
 
+def _validate_bind_value_list(raw_value: str) -> None:
+    """Validate one or more whitespace/comma-separated bind host tokens."""
+    tokens = [tok for chunk in raw_value.split(",") for tok in chunk.split() if tok]
+    if not tokens:
+        validate_loopback_host(raw_value)
+        return
+    for tok in tokens:
+        validate_loopback_host(_extract_host_from_bind_value(tok))
+
+
 def _validate_command_and_env_loopback(
     command: Sequence[str], env: Mapping[str, str]
 ) -> None:
-    """Reject obvious non-loopback bind flags in *command* or bind vars in *env*."""
+    """Reject non-loopback bind flags in *command* or bind vars in *env*."""
     idx = 0
     cmd_list = list(command)
     while idx < len(cmd_list):
         token = cmd_list[idx]
-        if token in _BIND_FLAG_NAMES and idx + 1 < len(cmd_list):
-            candidate = _extract_host_from_bind_value(cmd_list[idx + 1])
-            validate_loopback_host(candidate)
-            idx += 2
+
+        # Multi-value bind flags such as `redis-server --bind 127.0.0.1 ::1`
+        if token in _MULTI_BIND_FLAGS:
+            idx += 1
+            while idx < len(cmd_list) and not cmd_list[idx].startswith("-"):
+                _validate_bind_value_list(cmd_list[idx])
+                idx += 1
             continue
-        for flag in _BIND_FLAG_NAMES:
+
+        # Single-value bind flags such as `--host 127.0.0.1`, `-h 127.0.0.1`, `-b 127.0.0.1:8000`
+        if token in _SINGLE_BIND_FLAGS:
+            if idx + 1 < len(cmd_list) and not cmd_list[idx + 1].startswith("-"):
+                _validate_bind_value_list(cmd_list[idx + 1])
+                idx += 2
+                continue
+            idx += 1
+            continue
+
+        # `--flag=value` forms
+        matched_equals = False
+        for flag in _ALL_BIND_FLAGS:
             prefix = f"{flag}="
             if token.startswith(prefix):
-                candidate = _extract_host_from_bind_value(token[len(prefix) :])
-                validate_loopback_host(candidate)
+                _validate_bind_value_list(token[len(prefix) :])
+                matched_equals = True
                 break
+        if matched_equals:
+            idx += 1
+            continue
+
+        # Attached short flags such as `-h0.0.0.0`, `-b0.0.0.0:8000`, `-H0.0.0.0`
+        if not token.startswith("--") and len(token) > 2:
+            for short_prefix in _ATTACHED_SHORT_BIND_PREFIXES:
+                if token.startswith(short_prefix):
+                    _validate_bind_value_list(token[len(short_prefix) :].lstrip("="))
+                    break
+
         idx += 1
 
     for key, val in env.items():
-        if key in _BIND_ENV_KEYS and val.strip():
-            validate_loopback_host(_extract_host_from_bind_value(val))
+        if key.upper() in _BIND_ENV_KEYS and val.strip():
+            _validate_bind_value_list(val)
 
 
 def default_data_dir(env: Mapping[str, str] | None = None) -> Path:
@@ -473,7 +523,7 @@ def build_default_stack_specs(
                 "-m",
                 "celery",
                 "-A",
-                "app.celery_app",
+                "app.tasks.celery_app",
                 "worker",
                 "--loglevel=info",
             ],
@@ -524,11 +574,12 @@ def build_default_stack_specs(
             readiness_path="/health",
             env={
                 "EZCROSS_DATA_DIR": str(data_path),
-                "HOST": "127.0.0.1",
-                "PORT": str(agent_port),
-                "API_BASE_URL": f"http://127.0.0.1:{backend_port}",
+                "EZC_HOSTNAME": "127.0.0.1",
+                "EZC_PORT": str(agent_port),
+                "EZC_BACKEND_URL": f"http://127.0.0.1:{backend_port}",
+                "EZC_SESSION_DIR": str(data_path / "agent-sessions"),
             },
-            cwd=str(repo_path / "harness"),
+            cwd=str(repo_path / "harness" / "packages" / "ezc-server"),
             startup_timeout_s=30.0,
         )
     )
@@ -614,29 +665,83 @@ def _probe_once(
     return True
 
 
-def _is_pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
+def _pid_matches_pgid(pid: int, pgid: int) -> tuple[bool, bool]:
+    """Return ``(alive_and_matches_pgid, permission_denied)`` for *pid*."""
+    if pid <= 1 or pid == os.getpid():
+        return False, False
     try:
         waited_pid, _status = os.waitpid(pid, os.WNOHANG)
         if waited_pid == pid:
-            return False
+            return False, False
     except ChildProcessError:
         pass
     except OSError:
         pass
 
     try:
+        actual_pgid = os.getpgid(pid)
+    except ProcessLookupError:
+        return False, False
+    except PermissionError:
+        return False, True
+
+    if pgid > 0 and actual_pgid != pgid:
+        return False, False
+
+    try:
         os.kill(pid, 0)
     except ProcessLookupError:
-        return False
+        return False, False
     except PermissionError:
-        return True
-    return True
+        return False, True
+    return True, False
+
+
+def _pgid_status(pgid: int) -> tuple[bool, bool]:
+    """Return ``(group_alive_and_signallable, permission_denied)`` for *pgid*."""
+    if pgid <= 1 or pgid == os.getpgrp():
+        return False, False
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False, False
+    except PermissionError:
+        return False, True
+    return True, False
+
+
+def _is_service_group_alive(pid: int, pgid: int, *, assume_owned: bool = False) -> bool:
+    """Return True if the tracked leader PID or any member of its PGID is alive.
+
+    When *assume_owned* is False (initial scan of a state file), ``PermissionError``
+    is treated as a foreign/recycled PID and returns False so we never signal it.
+    When *assume_owned* is True (post-signal wait loop for a group we already
+    signaled), transient ``PermissionError`` from ``killpg(pgid, 0)`` (e.g. XNU
+    ``P_WEXIT`` while init reaps a just-killed member) is treated as still exiting
+    until ``ProcessLookupError`` confirms the entire group is gone.
+    """
+    pid_alive, pid_perm = _pid_matches_pgid(pid, pgid)
+    if pid_perm and not assume_owned:
+        return False
+    pgid_alive, pgid_perm = _pgid_status(pgid)
+    if pgid_perm:
+        return assume_owned
+    return pid_alive or pgid_alive
 
 
 def _signal_service_group(pid: int, pgid: int, sig: int) -> None:
-    """Send *sig* to the process group *pgid*, falling back to *pid*."""
+    """Send *sig* safely to process group *pgid* (never self, PID 1, or foreign PIDs)."""
+    if (
+        pid <= 1
+        or pid == os.getpid()
+        or (pgid > 0 and (pgid == 1 or pgid == os.getpgrp()))
+    ):
+        return
+
+    pid_alive, pid_perm = _pid_matches_pgid(pid, pgid)
+    if pid_perm:
+        return
+
     if pgid > 0:
         try:
             os.killpg(pgid, sig)
@@ -644,11 +749,13 @@ def _signal_service_group(pid: int, pgid: int, sig: int) -> None:
         except ProcessLookupError:
             pass
         except PermissionError:
+            return
+
+    if pid_alive:
+        try:
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError):
             pass
-    try:
-        os.kill(pid, sig)
-    except ProcessLookupError:
-        pass
 
 
 def _read_log_tail(log_path: Path, max_bytes: int = 1024) -> str:
@@ -776,7 +883,7 @@ class LocalSupervisor:
 
         for svc in reversed(tracked):
             self._reap_local_proc(svc.name)
-            if not _is_pid_alive(svc.pid):
+            if not _is_service_group_alive(svc.pid, svc.pgid):
                 already_exited.append(svc.name)
                 self._procs.pop(svc.name, None)
                 continue
@@ -788,7 +895,7 @@ class LocalSupervisor:
             still_alive: list[TrackedService] = []
             for svc in pending:
                 self._reap_local_proc(svc.name)
-                if _is_pid_alive(svc.pid):
+                if _is_service_group_alive(svc.pid, svc.pgid, assume_owned=True):
                     still_alive.append(svc)
                 else:
                     stopped.append(svc.name)
@@ -810,7 +917,7 @@ class LocalSupervisor:
                             proc.wait(timeout=0.05)
                         except subprocess.TimeoutExpired:
                             pass
-                    if _is_pid_alive(svc.pid):
+                    if _is_service_group_alive(svc.pid, svc.pgid, assume_owned=True):
                         still_alive.append(svc)
                     else:
                         force_killed.append(svc.name)
@@ -848,18 +955,35 @@ class LocalSupervisor:
         service is terminated before raising so no orphan processes leak.
         """
         self._validate_all_specs()
+        existing = self._load_tracked_from_state()
+        active_existing = [
+            svc.name for svc in existing if _is_service_group_alive(svc.pid, svc.pgid)
+        ]
+        if active_existing:
+            raise SupervisorError(
+                f"Supervisor already has active services in {self.state_path}: "
+                f"{', '.join(active_existing)}; stop them before starting again"
+            )
+
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
 
         total_t0 = time.monotonic()
         started: list[TrackedService] = []
         per_service_ms: dict[str, float] = {}
+        wrote_state = False
 
         try:
             for spec in self.specs:
                 svc_t0 = time.monotonic()
                 log_path = self.logs_dir / f"{spec.name}.log"
-                child_env = os.environ.copy()
+                # Scrub ambient bind env vars from parent shell so non-loopback
+                # values like HOST=0.0.0.0 can never leak into supervised services.
+                child_env = {
+                    k: v
+                    for k, v in os.environ.items()
+                    if k.upper() not in _BIND_ENV_KEYS
+                }
                 child_env.update(spec.env)
 
                 with open(log_path, "wb") as log_fh:
@@ -903,25 +1027,26 @@ class LocalSupervisor:
                 elapsed_ms = round((time.monotonic() - svc_t0) * 1000.0, 3)
                 tracked.startup_ms = elapsed_ms
                 per_service_ms[spec.name] = elapsed_ms
+
+            total_startup_ms = round((time.monotonic() - total_t0) * 1000.0, 3)
+
+            state_payload: dict[str, Any] = {
+                "version": 1,
+                "data_dir": str(self.data_dir),
+                "started_at": _utc_now_iso(),
+                "services": [svc.to_dict() for svc in started],
+            }
+            _atomic_write_json(self.state_path, state_payload)
+            wrote_state = True
         except BaseException:
             if started:
                 self._terminate_tracked(started, grace_timeout_s=2.0)
-            if self.state_path.exists():
+            if wrote_state and self.state_path.exists():
                 try:
                     self.state_path.unlink()
                 except OSError:
                     pass
             raise
-
-        total_startup_ms = round((time.monotonic() - total_t0) * 1000.0, 3)
-
-        state_payload: dict[str, Any] = {
-            "version": 1,
-            "data_dir": str(self.data_dir),
-            "started_at": _utc_now_iso(),
-            "services": [svc.to_dict() for svc in started],
-        }
-        _atomic_write_json(self.state_path, state_payload)
 
         disk_bytes, file_count, disk_free_bytes = measure_disk_usage(self.data_dir)
         metrics = InstallMetrics(
@@ -985,7 +1110,7 @@ class LocalSupervisor:
         statuses: list[ServiceStatus] = []
         for svc in tracked:
             self._reap_local_proc(svc.name)
-            alive = _is_pid_alive(svc.pid)
+            alive = _is_service_group_alive(svc.pid, svc.pgid)
             ready = (
                 _probe_once(svc.host, svc.port, svc.readiness_kind, svc.readiness_path)
                 if alive
@@ -1094,7 +1219,7 @@ def load_specs_from_config(config_path: Path | str) -> list[ServiceSpec]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     raw_services = raw.get("services") if isinstance(raw, Mapping) else raw
     if not isinstance(raw_services, list):
-        raise ValueError(
+        raise TypeError(
             f"Config file {path} must contain a JSON list or an object with 'services'"
         )
     return [ServiceSpec.from_dict(item) for item in raw_services]
@@ -1170,8 +1295,10 @@ def _format_human(command: str, payload: Mapping[str, Any]) -> str:
         services = payload["services"]
         metrics = payload["metrics"]
         lines = [
-            f"Started {len(services)} services in {metrics['total_startup_ms']:.1f} ms "
-            f"(disk: {metrics['disk_bytes']} bytes / {metrics['disk_mb']} MB):"
+            (
+                f"Started {len(services)} services in {metrics['total_startup_ms']:.1f} ms "
+                f"(disk: {metrics['disk_bytes']} bytes / {metrics['disk_mb']} MB):"
+            )
         ]
         for svc in services:
             lines.append(
@@ -1242,7 +1369,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else build_default_stack_specs(repo_root=repo_root, data_dir=data_dir)
             )
             supervisor = LocalSupervisor(specs=specs, data_dir=data_dir)
-        except (SupervisorError, ValueError, OSError) as exc:
+        except (SupervisorError, ValueError, TypeError, OSError) as exc:
             error_payload = {"ok": False, "error": str(exc)}
             if as_json:
                 print(json.dumps(error_payload))

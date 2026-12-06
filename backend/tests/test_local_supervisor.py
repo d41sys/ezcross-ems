@@ -25,6 +25,7 @@ from local_supervisor import (  # noqa: E402
     LoopbackBindError,
     ServiceSpec,
     ServiceStartupError,
+    SupervisorError,
     build_default_stack_specs,
     default_data_dir,
     validate_loopback_host,
@@ -530,25 +531,319 @@ def test_security_rejects_non_loopback_hosts(bad_host: str, tmp_path: Path) -> N
 
 
 def test_security_rejects_non_loopback_command_flags_and_env() -> None:
-    """Command bind flags and HOST env vars must also be loopback-only."""
-    with pytest.raises(LoopbackBindError):
-        ServiceSpec(
-            name="bad-flag",
-            command=["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"],
-            host="127.0.0.1",
-            port=8000,
-            readiness_kind="http",
-        )
+    """Command bind flags and bind env vars (case-insensitive) must be loopback-only."""
+    bad_commands = [
+        ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"],
+        ["postgres", "-D", "/tmp/pg", "-h", "0.0.0.0", "-p", "5432"],
+        ["postgres", "-D", "/tmp/pg", "-h0.0.0.0", "-p", "5432"],
+        ["gunicorn", "-b0.0.0.0:8000", "app.main:app"],
+        ["next", "start", "-H0.0.0.0", "-p", "3000"],
+        ["redis-server", "--bind", "127.0.0.1", "0.0.0.0", "--port", "6379"],
+    ]
+    for bad_cmd in bad_commands:
+        with pytest.raises(LoopbackBindError):
+            ServiceSpec(
+                name="bad-flag",
+                command=bad_cmd,
+                host="127.0.0.1",
+                port=8000,
+                readiness_kind="tcp",
+            )
 
-    with pytest.raises(LoopbackBindError):
-        ServiceSpec(
-            name="bad-env",
-            command=["bun", "run", "start"],
-            host="127.0.0.1",
-            port=4100,
-            readiness_kind="http",
-            env={"HOST": "0.0.0.0"},
+    # Multi-token loopback bind list is accepted.
+    good_redis = ServiceSpec(
+        name="good-redis",
+        command=["redis-server", "--bind", "127.0.0.1", "::1", "--port", "6379"],
+        host="127.0.0.1",
+        port=6379,
+        readiness_kind="tcp",
+    )
+    assert good_redis.host == "127.0.0.1"
+
+    bad_envs = [
+        {"HOST": "0.0.0.0"},
+        {"host": "0.0.0.0"},
+        {"BIND": "0.0.0.0:8000"},
+        {"EZC_HOSTNAME": "0.0.0.0"},
+        {"UVICORN_HOST": "192.168.1.10"},
+        {"LISTEN_ADDR": "*:8000"},
+    ]
+    for bad_env in bad_envs:
+        with pytest.raises(LoopbackBindError):
+            ServiceSpec(
+                name="bad-env",
+                command=["bun", "run", "start"],
+                host="127.0.0.1",
+                port=8787,
+                readiness_kind="http",
+                env=bad_env,
+            )
+
+
+def test_parent_ambient_bind_env_vars_do_not_leak_to_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ambient non-loopback bind env vars in parent shell are scrubbed before spawn."""
+    monkeypatch.setenv("HOST", "0.0.0.0")
+    monkeypatch.setenv("host", "0.0.0.0")
+    monkeypatch.setenv("BIND", "0.0.0.0:9000")
+    monkeypatch.setenv("EZC_HOSTNAME", "0.0.0.0")
+    monkeypatch.setenv("UVICORN_HOST", "0.0.0.0")
+
+    env_dump = tmp_path / "child-env.json"
+    port = _free_loopback_port()
+    code = (
+        "import json, os, signal, socket, sys\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+        f"Path({str(env_dump)!r}).write_text(json.dumps(dict(os.environ)))\n"
+        "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+        "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+        f"s.bind(('127.0.0.1', {port}))\n"
+        "s.listen(4)\n"
+        "s.settimeout(0.2)\n"
+        "while True:\n"
+        "    try:\n"
+        "        c, _ = s.accept()\n"
+        "        c.close()\n"
+        "    except TimeoutError:\n"
+        "        pass\n"
+    )
+    spec = ServiceSpec(
+        name="env-check",
+        command=[sys.executable, "-c", code],
+        host="127.0.0.1",
+        port=port,
+        readiness_kind="tcp",
+        env={"EZC_HOSTNAME": "127.0.0.1"},
+        startup_timeout_s=10.0,
+    )
+    supervisor = LocalSupervisor(specs=[spec], data_dir=tmp_path / "env-scrub-data")
+    try:
+        supervisor.start_all()
+        captured: dict[str, str] = json.loads(env_dump.read_text(encoding="utf-8"))
+        assert "HOST" not in captured
+        assert "host" not in captured
+        assert "BIND" not in captured
+        assert "UVICORN_HOST" not in captured
+        assert captured.get("EZC_HOSTNAME") == "127.0.0.1"
+    finally:
+        supervisor.stop_all(grace_timeout_s=1.0)
+
+
+def test_grandchild_ignoring_sigterm_is_force_killed_when_leader_exits(
+    tmp_path: Path,
+) -> None:
+    """When leader exits on SIGTERM but grandchild ignores SIGTERM, PGID gets SIGKILL."""
+    data_dir = tmp_path / "grandchild-data"
+    tcp_port = _free_loopback_port()
+    grandchild_pid_file = tmp_path / "grandchild.pid"
+
+    grandchild_code = (
+        "import os, signal, time\n"
+        "from pathlib import Path\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"Path({str(grandchild_pid_file)!r}).write_text(str(os.getpid()))\n"
+        "while True:\n"
+        "    time.sleep(0.5)\n"
+    )
+    leader_code = (
+        "import signal, socket, subprocess, sys, time\n"
+        f"gc = subprocess.Popen([sys.executable, '-c', {grandchild_code!r}])\n"
+        "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+        "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
+        "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+        f"s.bind(('127.0.0.1', {tcp_port}))\n"
+        "s.listen(4)\n"
+        "s.settimeout(0.2)\n"
+        "while True:\n"
+        "    try:\n"
+        "        c, _ = s.accept()\n"
+        "        c.close()\n"
+        "    except TimeoutError:\n"
+        "        pass\n"
+    )
+    spec = ServiceSpec(
+        name="leader-with-stubborn-gc",
+        command=[sys.executable, "-c", leader_code],
+        host="127.0.0.1",
+        port=tcp_port,
+        readiness_kind="tcp",
+        startup_timeout_s=10.0,
+    )
+    supervisor = LocalSupervisor(specs=[spec], data_dir=data_dir)
+    grandchild_pid: int | None = None
+    try:
+        result = supervisor.start_all()
+        leader_pid = result.services[0].pid
+
+        deadline = time.monotonic() + 5.0
+        while not grandchild_pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert grandchild_pid_file.exists()
+        grandchild_pid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
+
+        receipt = supervisor.stop_all(grace_timeout_s=0.3)
+        assert receipt.force_killed == ["leader-with-stubborn-gc"]
+        assert receipt.remaining_alive == []
+        assert receipt.state_removed is True
+        _assert_pid_dead(leader_pid)
+        _assert_pid_dead(grandchild_pid)
+    finally:
+        supervisor.stop_all(grace_timeout_s=0.2)
+        if grandchild_pid is not None:
+            try:
+                os.kill(grandchild_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_stop_all_safely_handles_recycled_or_foreign_pids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """State files with PID 1, self PGID, or PermissionError PIDs never crash stop_all."""
+    data_dir = tmp_path / "recycled-state"
+    data_dir.mkdir(parents=True)
+    state_file = data_dir / "supervisor-state.json"
+    state_file.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "data_dir": str(data_dir),
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "services": [
+                    {
+                        "name": "init-pid",
+                        "pid": 1,
+                        "pgid": 1,
+                        "host": "127.0.0.1",
+                        "port": 8000,
+                        "readiness_kind": "tcp",
+                        "readiness_path": "/health",
+                        "command": ["fake"],
+                        "log_path": "",
+                        "started_at": "",
+                        "startup_ms": 1.0,
+                    },
+                    {
+                        "name": "self-pgid",
+                        "pid": os.getpid(),
+                        "pgid": os.getpgrp(),
+                        "host": "127.0.0.1",
+                        "port": 8001,
+                        "readiness_kind": "tcp",
+                        "readiness_path": "/health",
+                        "command": ["fake"],
+                        "log_path": "",
+                        "started_at": "",
+                        "startup_ms": 1.0,
+                    },
+                    {
+                        "name": "foreign-perm-denied",
+                        "pid": 999999,
+                        "pgid": 999999,
+                        "host": "127.0.0.1",
+                        "port": 8002,
+                        "readiness_kind": "tcp",
+                        "readiness_path": "/health",
+                        "command": ["fake"],
+                        "log_path": "",
+                        "started_at": "",
+                        "startup_ms": 1.0,
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    real_getpgid = os.getpgid
+    real_killpg = os.killpg
+
+    def fake_getpgid(pid: int) -> int:
+        if pid == 999999:
+            raise PermissionError("Operation not permitted")
+        return real_getpgid(pid)
+
+    def fake_killpg(pgid: int, sig: int) -> None:
+        if pgid == 999999:
+            raise PermissionError("Operation not permitted")
+        real_killpg(pgid, sig)
+
+    monkeypatch.setattr(os, "getpgid", fake_getpgid)
+    monkeypatch.setattr(os, "killpg", fake_killpg)
+
+    supervisor = LocalSupervisor(specs=[], data_dir=data_dir)
+    receipt = supervisor.stop_all(grace_timeout_s=0.2)
+    assert receipt.remaining_alive == []
+    assert receipt.state_removed is True
+    assert set(receipt.already_exited) == {
+        "init-pid",
+        "self-pgid",
+        "foreign-perm-denied",
+    }
+
+
+def test_second_start_all_refuses_to_overwrite_or_delete_active_stack(
+    tmp_path: Path,
+) -> None:
+    """Calling start_all() while a stack is already active raises without corrupting state."""
+    data_dir = tmp_path / "active-stack"
+    port1 = _free_loopback_port()
+    port2 = _free_loopback_port()
+
+    first = LocalSupervisor(
+        specs=[
+            ServiceSpec(
+                name="primary-http",
+                command=_http_service_command(port1),
+                host="127.0.0.1",
+                port=port1,
+                readiness_kind="http",
+                readiness_path="/health",
+                startup_timeout_s=10.0,
+            )
+        ],
+        data_dir=data_dir,
+    )
+    second = LocalSupervisor(
+        specs=[
+            ServiceSpec(
+                name="conflicting-tcp",
+                command=_tcp_service_command(port2),
+                host="127.0.0.1",
+                port=port2,
+                readiness_kind="tcp",
+                startup_timeout_s=10.0,
+            )
+        ],
+        data_dir=data_dir,
+    )
+
+    try:
+        res1 = first.start_all()
+        original_state = (data_dir / "supervisor-state.json").read_text(
+            encoding="utf-8"
         )
+        pid1 = res1.services[0].pid
+
+        with pytest.raises(SupervisorError, match="already has active services"):
+            second.start_all()
+
+        # Original state file is untouched and original service is still running
+        assert (data_dir / "supervisor-state.json").exists()
+        assert (data_dir / "supervisor-state.json").read_text(
+            encoding="utf-8"
+        ) == original_state
+        status = first.status()
+        assert status.running is True
+        assert status.services[0].pid == pid1
+
+        receipt = first.stop_all(grace_timeout_s=3.0)
+        assert receipt.remaining_alive == []
+        _assert_pid_dead(pid1)
+    finally:
+        first.stop_all(grace_timeout_s=1.0)
 
 
 @pytest.mark.parametrize("good_host", ["127.0.0.1", "localhost", "::1"])
@@ -599,8 +894,23 @@ def test_default_data_dir_and_default_stack_builder(tmp_path: Path) -> None:
     assert by_name["backend"].readiness_kind == "http"
     assert by_name["backend"].readiness_path == "/health"
     assert by_name["frontend"].port == 3000
-    assert by_name["agent"].port == 4100
     assert by_name["celery-worker"].readiness_kind == "process"
+    assert by_name["celery-worker"].command[2:6] == [
+        "celery",
+        "-A",
+        "app.tasks.celery_app",
+        "worker",
+    ]
+    assert by_name["agent"].port == 8787
+    assert by_name["agent"].cwd == str(
+        (REPO_ROOT / "harness" / "packages" / "ezc-server").resolve()
+    )
+    assert by_name["agent"].env["EZC_HOSTNAME"] == "127.0.0.1"
+    assert by_name["agent"].env["EZC_PORT"] == "8787"
+    assert by_name["agent"].env["EZC_BACKEND_URL"] == "http://127.0.0.1:8000"
+    assert by_name["agent"].env["EZC_SESSION_DIR"] == str(
+        (tmp_path / "ez-data").resolve() / "agent-sessions"
+    )
 
 
 def test_doctor_reports_structured_preflight_json(tmp_path: Path) -> None:
