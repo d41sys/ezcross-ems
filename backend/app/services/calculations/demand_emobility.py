@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -56,6 +57,15 @@ def generate_emobility_profile(
     """
     # config param reserved for future charger utilization overrides
     _ = config
+    if (
+        num_chargers <= 0
+        or not math.isfinite(charger_kw)
+        or charger_kw <= 0.0
+        or not math.isfinite(utilization)
+        or utilization <= 0.0
+    ):
+        return [0.0] * 8760
+
     peak_kw = num_chargers * charger_kw * utilization
 
     profile: list[float] = []

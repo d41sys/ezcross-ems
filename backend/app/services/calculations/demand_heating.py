@@ -51,18 +51,34 @@ def generate_heating_profile(
     Returns:
         List of 8,760 hourly heating demand values in kWh.
     """
+    btype = building_type.upper()
     if config:
         heating_cfg = config.get("heating", {})
         specific_loss_cfg = heating_cfg.get("specific_loss", {}) if heating_cfg else {}
         u_spec: float = float(
-            specific_loss_cfg.get(building_type, SPECIFIC_LOSS.get(building_type, 1.8))
+            specific_loss_cfg.get(
+                building_type,
+                specific_loss_cfg.get(btype, SPECIFIC_LOSS.get(btype, 1.8)),
+            )
         )
         t_set = float(heating_cfg.get("t_set_default", t_set) if heating_cfg else t_set)
     else:
-        u_spec = SPECIFIC_LOSS.get(building_type, 1.8)
+        u_spec = SPECIFIC_LOSS.get(btype, 1.8)
+
+    if (
+        not math.isfinite(floor_area_m2)
+        or floor_area_m2 <= 0.0
+        or not math.isfinite(u_spec)
+        or u_spec <= 0.0
+        or not math.isfinite(t_set)
+    ):
+        return [0.0] * len(temps)
 
     profile: list[float] = []
     for t_out in temps:
+        if not math.isfinite(t_out):
+            profile.append(0.0)
+            continue
         delta_t = max(0.0, t_set - t_out)
         # W = W/m²K * m² * K → kW = W / 1000
         q_kw = u_spec * floor_area_m2 * delta_t / 1000.0

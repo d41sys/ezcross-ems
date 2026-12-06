@@ -1,5 +1,9 @@
 """Space cooling demand profile."""
 
+from __future__ import annotations
+
+import math
+
 # Cooling load coefficient per building type (W/m²K above comfort threshold)
 COOLING_COEFF: dict[str, float] = {
     "RESIDENTIAL": 0.8,
@@ -34,10 +38,20 @@ def generate_cooling_profile(
     Returns:
         List of 8,760 hourly cooling demand values in kWh.
     """
-    coeff = COOLING_COEFF.get(building_type, 1.2)
+    if (
+        not math.isfinite(floor_area_m2)
+        or floor_area_m2 <= 0.0
+        or not math.isfinite(t_threshold)
+    ):
+        return [0.0] * len(temps)
+
+    coeff = COOLING_COEFF.get(building_type.upper(), 1.2)
 
     profile: list[float] = []
     for t_out in temps:
+        if not math.isfinite(t_out):
+            profile.append(0.0)
+            continue
         delta_t = max(0.0, t_out - t_threshold)
         q_kw = coeff * floor_area_m2 * delta_t / 1000.0
         profile.append(round(q_kw, 3))

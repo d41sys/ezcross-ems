@@ -41,7 +41,7 @@ def generate_temperature_profile(
     """
     # config param reserved for future country-specific weather overrides
     _ = config
-    params = COUNTRY_PARAMS.get(country.upper(), COUNTRY_PARAMS["NL"])
+    params = COUNTRY_PARAMS.get(country.strip().upper(), COUNTRY_PARAMS["NL"])
     t_mean, t_amp_annual, t_amp_daily = params
 
     temps: list[float] = []

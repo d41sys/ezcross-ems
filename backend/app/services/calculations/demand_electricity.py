@@ -92,14 +92,27 @@ def generate_electricity_profile(
     Returns:
         List of 8,760 hourly electricity demand values in kWh.
     """
+    btype = building_type.upper()
     if config:
         elec_cfg = config.get("electricity", {})
         base_demand_cfg = elec_cfg.get("base_demand_w_m2", {}) if elec_cfg else {}
         base_w_per_m2: float = float(
-            base_demand_cfg.get(building_type, BASE_DEMAND.get(building_type, 15.0))
+            base_demand_cfg.get(
+                building_type,
+                base_demand_cfg.get(btype, BASE_DEMAND.get(btype, 15.0)),
+            )
         )
     else:
-        base_w_per_m2 = BASE_DEMAND.get(building_type, 15.0)
+        base_w_per_m2 = BASE_DEMAND.get(btype, 15.0)
+
+    if (
+        not math.isfinite(floor_area_m2)
+        or floor_area_m2 <= 0.0
+        or not math.isfinite(base_w_per_m2)
+        or base_w_per_m2 <= 0.0
+    ):
+        return [0.0] * 8760
+
     peak_kw = base_w_per_m2 * floor_area_m2 / 1000.0
 
     profile: list[float] = []

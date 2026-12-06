@@ -8,6 +8,8 @@ This module is pure — no I/O, no DB.
 
 from __future__ import annotations
 
+import datetime
+
 import numpy as np
 
 from app.services.calculations.troef_building_solver import (
@@ -19,12 +21,19 @@ from app.services.calculations.troef_building_solver import (
 _EPOCH_ISO = "2025-01-01T00:00:00"
 
 
-def _hourly_timestamps(year: int = 2025) -> list[str]:
-    """Return ISO-8601 timestamp strings for each hour of the year."""
-    import datetime
-
+def _hourly_timestamps(year: int = 2025, n_hours: int = 8760) -> list[str]:
+    """Return ISO-8601 timestamp strings for ``n_hours`` hourly steps."""
+    if n_hours <= 0:
+        return []
     start = datetime.datetime(year, 1, 1, 0, 0, 0)
-    return [(start + datetime.timedelta(hours=h)).isoformat() for h in range(8760)]
+    return [(start + datetime.timedelta(hours=h)).isoformat() for h in range(n_hours)]
+
+
+def _concat_or_empty(arrays: list[np.ndarray]) -> np.ndarray:
+    """Concatenate numpy arrays, returning an empty float array when given none."""
+    if not arrays:
+        return np.array([], dtype=float)
+    return np.concatenate(arrays)
 
 
 def build_chart_series(
@@ -44,17 +53,32 @@ def build_chart_series(
 
     Each series is a list of {x: ISO timestamp, y: float} dicts.
     """
-    timestamps = _hourly_timestamps(year)
+    p_imp = _concat_or_empty([r.P_imp for r in results])
+    p_exp = _concat_or_empty([r.P_exp for r in results])
+    b_ch = _concat_or_empty([r.B_ch_est for r in results])
+    b_dis = _concat_or_empty([r.B_dis_est for r in results])
+    soc = _concat_or_empty([r.SOC for r in results])
 
-    p_imp = np.concatenate([r.P_imp for r in results])
-    p_exp = np.concatenate([r.P_exp for r in results])
-    b_ch = np.concatenate([r.B_ch_est for r in results])
-    b_dis = np.concatenate([r.B_dis_est for r in results])
-    soc = np.concatenate([r.SOC for r in results])
-    net_load = demand - pv
+    n_net = min(len(demand), len(pv))
+    net_load = demand[:n_net] - pv[:n_net]
+
+    n_hours = max(
+        len(demand),
+        len(pv),
+        len(p_imp),
+        len(p_exp),
+        len(b_ch),
+        len(b_dis),
+        len(soc),
+        0,
+    )
+    timestamps = _hourly_timestamps(year, n_hours)
 
     def _series(arr: np.ndarray) -> list[dict[str, object]]:
-        return [{"x": t, "y": round(float(v), 4)} for t, v in zip(timestamps, arr)]
+        return [
+            {"x": t, "y": round(float(v), 4)}
+            for t, v in zip(timestamps, arr, strict=False)
+        ]
 
     return {
         "combined": {
@@ -92,12 +116,12 @@ def to_chart_series(
         Dict mapping series name → list of float values.
     """
     return {
-        "demand": demand,
-        "pv": pv,
-        "grid_import": result.p_import,
-        "grid_export": result.p_export,
-        "battery_charge": result.b_charge,
-        "battery_discharge": result.b_discharge,
-        "soc": result.soc,
-        "net_load": [d - p for d, p in zip(demand, pv)],
+        "demand": list(demand),
+        "pv": list(pv),
+        "grid_import": list(result.p_import),
+        "grid_export": list(result.p_export),
+        "battery_charge": list(result.b_charge),
+        "battery_discharge": list(result.b_discharge),
+        "soc": list(result.soc),
+        "net_load": [d - p for d, p in zip(demand, pv, strict=False)],
     }

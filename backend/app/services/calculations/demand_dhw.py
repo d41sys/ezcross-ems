@@ -68,7 +68,10 @@ def generate_dhw_profile(
     """
     # config param reserved for future per-building-type DHW peak overrides
     _ = config
-    peak_w_per_m2 = DHW_PEAK.get(building_type, 6.0)
+    if not math.isfinite(floor_area_m2) or floor_area_m2 <= 0.0:
+        return [0.0] * 8760
+
+    peak_w_per_m2 = DHW_PEAK.get(building_type.upper(), 6.0)
     peak_kw = peak_w_per_m2 * floor_area_m2 / 1000.0
 
     profile: list[float] = []
