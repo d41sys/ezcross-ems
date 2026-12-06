@@ -503,6 +503,92 @@ def test_legionella_top_scope_hp_only_and_tight_ceiling() -> None:
     assert res_hp_only["stratified"]["total_aux_elec_kwh"] == 0.0
 
 
+def test_legionella_top_scope_high_node_conduction_regression() -> None:
+    """Regression: top-scope pasteurization stays 100% compliant at N=10, 12, 20.
+
+    Guards against vertical conduction + end-cap ambient loss cooling node 0
+    below pasteurization_temp_c and locking in runaway resistance heating.
+    """
+    # Repro 1: N=12, 8,760h at 65 C, scope="top" -> 52/52 compliant, modest overhead
+    res_annual = evaluate_stratified_tes_hp_system(
+        {
+            "num_nodes": 12,
+            "volume_l": 400.0,
+            "q_discharge_kw": [0.8] * 8760,
+            "pasteurization_enabled": True,
+            "pasteurization_temp_c": 65.0,
+            "pasteurization_scope": "top",
+        }
+    )
+    assert res_annual["energy_reconciled"] is True
+    assert res_annual["pasteurization_cycles_scheduled"] == 52
+    assert res_annual["pasteurization_cycles_completed"] == 52
+    assert res_annual["pasteurization_compliant"] is True
+    assert 0.0 < res_annual["pasteurization_elec_overhead_kwh"] < 100.0
+    assert res_annual["stratified_total_elec_kwh"] < res_annual["mixed_total_elec_kwh"]
+    assert res_annual["stratified_scop"] > res_annual["mixed_scop"]
+
+    # Repro 2: N=12, 336h at 60 C with t_charge_target_c=52 C, scope="top"
+    res_two_week = evaluate_stratified_tes_hp_system(
+        {
+            "num_nodes": 12,
+            "volume_l": 400.0,
+            "t_charge_target_c": 52.0,
+            "q_discharge_kw": [0.8] * 336,
+            "p_hp_elec_max_kw": 5.0,
+            "p_aux_max_kw": 6.0,
+            "pasteurization_enabled": True,
+            "pasteurization_temp_c": 60.0,
+            "pasteurization_scope": "top",
+        }
+    )
+    assert res_two_week["energy_reconciled"] is True
+    assert res_two_week["pasteurization_cycles_completed"] == 2
+    assert res_two_week["pasteurization_compliant"] is True
+    assert 0.0 < res_two_week["pasteurization_elec_overhead_kwh"] < 10.0
+    assert (
+        res_two_week["stratified_total_elec_kwh"] < res_two_week["mixed_total_elec_kwh"]
+    )
+
+    # Repro 3 + N=20 (aux and HP-only): 168h at 65 C with t_charge_target_c=55 C
+    for n_nodes, p_aux in ((10, 6.0), (20, 6.0), (20, 0.0)):
+        res_hi_n = evaluate_stratified_tes_hp_system(
+            {
+                "num_nodes": n_nodes,
+                "volume_l": 400.0,
+                "t_charge_target_c": 55.0,
+                "p_aux_max_kw": p_aux,
+                "q_discharge_kw": [0.8] * 168,
+                "pasteurization_enabled": True,
+                "pasteurization_temp_c": 65.0,
+                "pasteurization_scope": "top",
+            }
+        )
+        assert res_hi_n["energy_reconciled"] is True
+        assert res_hi_n["pasteurization_cycles_completed"] == 1
+        assert res_hi_n["pasteurization_compliant"] is True
+        assert max(res_hi_n["stratified"]["top_temp_c_series"]) >= 65.0 - 1e-6
+        assert 0.0 < res_hi_n["pasteurization_elec_overhead_kwh"] < 10.0
+        assert res_hi_n["stratified_total_elec_kwh"] < res_hi_n["mixed_total_elec_kwh"]
+
+    # Underpowered aux in top scope fails compliance cleanly without runaway heating
+    res_under = evaluate_stratified_tes_hp_system(
+        {
+            "num_nodes": 12,
+            "volume_l": 400.0,
+            "p_aux_max_kw": 0.05,
+            "q_discharge_kw": [0.8] * 168,
+            "pasteurization_enabled": True,
+            "pasteurization_temp_c": 65.0,
+            "pasteurization_scope": "top",
+        }
+    )
+    assert res_under["energy_reconciled"] is True
+    assert res_under["pasteurization_compliant"] is False
+    assert res_under["pasteurization_cycles_completed"] == 0
+    assert res_under["pasteurization_elec_overhead_kwh"] < 1.0
+
+
 def test_legionella_short_horizon_and_underpowered_noncompliance() -> None:
     """Short horizon has 0 due cycles (compliant); underpowered aux fails compliance."""
     res_short = evaluate_stratified_tes_hp_system(

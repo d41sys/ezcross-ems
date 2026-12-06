@@ -1200,6 +1200,85 @@ def _charge_hp_lorentz_step(
     return curr, math.fsum(heat_parts), math.fsum(elec_parts)
 
 
+def _solve_top_pasteurization_aux_heat(
+    temps: list[float],
+    q_aux_budget_kwh: float,
+    pasteurization_temp_c: float,
+    top_aux_cap_c: float,
+    ambient_temp_c: float,
+    node_ua_w_k: list[float],
+    g_cond_w_k: float,
+    node_c_j_k: float,
+    node_c_kwh_k: float,
+    dt_hours: float,
+) -> tuple[list[float], float]:
+    """Compute minimal top-down aux heat so post-loss/conduction T[0] >= target.
+
+    Accounts for BOTH node-0 ambient jacket loss (including top end-cap area)
+    and vertical inter-node conduction attenuation into lower nodes. If heating
+    node 0 up to ``top_aux_cap_c`` is insufficient due to high Fourier number
+    conduction at large N, ``_charge_tank_direct`` naturally spills heat into
+    node 1 (and below if needed) up to ``top_aux_cap_c <= t_max_c``.
+    """
+    if q_aux_budget_kwh <= _EPS:
+        return list(temps), 0.0
+
+    # Target a small post-step safety cushion (0.05 C) above pasteurization_temp_c
+    # without exceeding what top_aux_cap_c can sustain.
+    target_post_c = pasteurization_temp_c + 0.05
+
+    def _post_top_temp(q_kwh: float) -> float:
+        t_heated, _, _ = _charge_tank_direct(temps, q_kwh, top_aux_cap_c, node_c_kwh_k)
+        t_pre = _apply_buoyancy_mixing(t_heated)
+        t_post, _ = _apply_conduction_and_ambient_loss(
+            t_pre,
+            ambient_temp_c,
+            node_ua_w_k,
+            g_cond_w_k,
+            node_c_j_k,
+            node_c_kwh_k,
+            dt_hours,
+        )
+        t_final = _apply_buoyancy_mixing(t_post)
+        return t_final[0]
+
+    # Already compliant without additional aux heat
+    if _post_top_temp(0.0) >= pasteurization_temp_c:
+        return list(temps), 0.0
+
+    # Cap search upper bound to total available thermal headroom up to top_aux_cap_c
+    max_headroom_kwh = node_c_kwh_k * math.fsum(
+        max(0.0, top_aux_cap_c - t_i) for t_i in temps
+    )
+    q_hi = min(q_aux_budget_kwh, max_headroom_kwh)
+    if q_hi <= _EPS:
+        return list(temps), 0.0
+
+    if _post_top_temp(q_hi) < pasteurization_temp_c:
+        t_out, q_used, _ = _charge_tank_direct(temps, q_hi, top_aux_cap_c, node_c_kwh_k)
+        return t_out, q_used
+
+    # Monotone bisection for minimal aux heat achieving target_post_c (or pasteurization_temp_c)
+    goal_c = (
+        target_post_c
+        if _post_top_temp(q_hi) >= target_post_c
+        else pasteurization_temp_c + 1e-4
+    )
+    lo = 0.0
+    hi = q_hi
+    for _ in range(30):
+        mid = 0.5 * (lo + hi)
+        if _post_top_temp(mid) >= goal_c:
+            hi = mid
+        else:
+            lo = mid
+        if hi - lo <= max(1e-9, 1e-6 * hi):
+            break
+
+    t_out, q_used, _ = _charge_tank_direct(temps, hi, top_aux_cap_c, node_c_kwh_k)
+    return t_out, q_used
+
+
 def _run_hp_tank_simulation(
     tank: dict[str, Any],
     q_discharge_kw: list[float],
@@ -1268,19 +1347,34 @@ def _run_hp_tank_simulation(
     pasteurization_cycles_completed = 0
     charging_active = False
 
-    # Estimate standby temperature drop at pasteurization temp so the tank
-    # remains strictly >= pasteurization_temp_c after end-of-step jacket loss.
-    avg_amb = math.fsum(ambient_series) / num_steps
-    total_ua_w_k = math.fsum(node_ua_w_k)
-    est_drop_c = (
-        total_ua_w_k
-        * max(0.0, pasteurization_temp_c - avg_amb)
-        * (dt_hours * _SECONDS_PER_HOUR)
-        / (n * node_c_j_k)
+    # Estimate worst-case per-node ambient drop (including end-cap nodes 0 & N-1)
+    # and node-0 vertical conduction drop so post-step temps stay >= pasteurization_temp_c.
+    min_amb = min(ambient_series)
+    dt_s = dt_hours * _SECONDS_PER_HOUR
+    max_node_ua_w_k = max(node_ua_w_k)
+    max_node_amb_drop_c = max(0.0, pasteurization_temp_c - min_amb) * (
+        1.0 - math.exp(-(max_node_ua_w_k * dt_s) / node_c_j_k)
+    )
+    r_fourier = (g_cond_w_k * dt_s) / node_c_j_k if n > 1 else 0.0
+    node0_cond_drop_c = (
+        (r_fourier / (1.0 + r_fourier))
+        * max(0.0, pasteurization_temp_c - t_charge_target_c)
+        if n > 1
+        else 0.0
     )
     past_boost_target_c = min(
         t_max_c,
-        pasteurization_temp_c + max(0.5, 2.0 * est_drop_c),
+        pasteurization_temp_c + max(0.5, 1.5 * max_node_amb_drop_c),
+    )
+    top_aux_cap_c = min(
+        t_max_c,
+        pasteurization_temp_c
+        + max(2.0, 2.0 * max_node_amb_drop_c + 1.5 * node0_cond_drop_c),
+    )
+    top_diffusion_zone_idx = (
+        min(n - 1, max(0, int(math.ceil(math.sqrt(2.0 * r_fourier))) - 1))
+        if n > 1
+        else 0
     )
 
     hp_heat_steps: list[float] = []
@@ -1334,14 +1428,28 @@ def _run_hp_tank_simulation(
         e_past_overhead = 0.0
 
         if in_pasteurization:
-            # Stage A: HP preheats up to t_hp_max_supply_c (or past_boost_target_c
+            # Stage A: HP preheats up to t_hp_max_supply_c (or boost target
             # if no aux heater is installed and HP is allowed up to t_max_c).
+            hp_only_target_c = (
+                top_aux_cap_c if pasteurization_scope == "top" else past_boost_target_c
+            )
             hp_cap_temp = (
                 min(past_boost_target_c, t_hp_max_supply_c)
                 if p_aux_max_kw > 0.0
-                else past_boost_target_c
+                else hp_only_target_c
             )
-            stop_idx = (n - 1) if pasteurization_scope == "all" else 0
+            if pasteurization_scope == "all":
+                stop_idx = n - 1
+            elif p_aux_max_kw > 0.0:
+                stop_idx = 0
+            else:
+                stop_idx = max(
+                    1
+                    if n > 1
+                    and (t_max_c - pasteurization_temp_c) < 1.5 * node0_cond_drop_c
+                    else 0,
+                    top_diffusion_zone_idx,
+                )
             if temps[stop_idx] < hp_cap_temp - 1e-9 or temps[0] < hp_cap_temp - 1e-9:
                 t_bot_before = temps[-1]
                 temps, q_hp, e_hp = _charge_hp_lorentz_step(
@@ -1373,14 +1481,17 @@ def _run_hp_tank_simulation(
                         temps, q_aux_budget, past_boost_target_c, node_c_kwh_k
                     )
                 else:
-                    temps, q_aux, _ = _charge_tank_direct(
+                    temps, q_aux = _solve_top_pasteurization_aux_heat(
                         temps,
-                        min(
-                            q_aux_budget,
-                            node_c_kwh_k * max(0.0, past_boost_target_c - temps[0]),
-                        ),
-                        past_boost_target_c,
+                        q_aux_budget,
+                        pasteurization_temp_c,
+                        top_aux_cap_c,
+                        ambient_series[t],
+                        node_ua_w_k,
+                        g_cond_w_k,
+                        node_c_j_k,
                         node_c_kwh_k,
+                        dt_hours,
                     )
                 if q_aux > 0.0:
                     e_aux = q_aux / eta_aux
@@ -1443,6 +1554,12 @@ def _run_hp_tank_simulation(
                     in_pasteurization = False
                     hold_accumulated_hours = 0.0
                     next_due_hour += pasteurization_interval_hours
+            elif elapsed_hours >= next_due_hour - 1e-9:
+                # Cycle deadline elapsed without reaching target: close window
+                # so underpowered heaters cannot lock into runaway resistance heat.
+                in_pasteurization = False
+                hold_accumulated_hours = 0.0
+                next_due_hour += pasteurization_interval_hours
 
         t_low_ref = min(t_low_ref, temps[-1])
         t_high_ref = max(t_high_ref, temps[0])
