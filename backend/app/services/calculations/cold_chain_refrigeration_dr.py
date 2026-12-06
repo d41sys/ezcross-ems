@@ -251,7 +251,11 @@ class _ThermalCoeffs:
     k_a: float
     k_p: float
     k_e: float
-    beta_p: float
+    m11: float
+    m12: float
+    m21: float
+    m22: float
+    ua_ap_over_cp_dt: float
 
 
 def _build_thermal_coeffs(
@@ -267,10 +271,15 @@ def _build_thermal_coeffs(
     a22 = cp_dt + ua_ap
     # Cancellation-free positive determinant of the 2x2 implicit matrix
     det = (ca_dt + ua_wall) * a22 + ua_ap * cp_dt
-    k_a = a22 / det
-    k_p = ua_ap / det
+    inv_det = 1.0 / det
+    k_a = a22 * inv_det
+    k_p = ua_ap * inv_det
     k_e = c_air * k_a + c_prod * k_p
-    beta_p = ua_ap / a22
+    m11 = (a22 * ca_dt) * inv_det
+    m12 = (ua_ap * cp_dt) * inv_det
+    m21 = (ua_ap * ca_dt) * inv_det
+    m22 = (a11 * cp_dt) * inv_det
+    ua_ap_over_cp_dt = ua_ap / cp_dt
     return _ThermalCoeffs(
         c_air=c_air,
         c_prod=c_prod,
@@ -285,7 +294,11 @@ def _build_thermal_coeffs(
         k_a=k_a,
         k_p=k_p,
         k_e=k_e,
-        beta_p=beta_p,
+        m11=m11,
+        m12=m12,
+        m21=m21,
+        m22=m22,
+        ua_ap_over_cp_dt=ua_ap_over_cp_dt,
     )
 
 
@@ -849,11 +862,52 @@ class _LookaheadSignals:
     v_wait_buy: list[float]
     r_step: float
     avg_load_kw: float
+    ff_sa: list[float]
+    ff_sp: list[float]
+    ff_k_max: int
+    e_floor_grid: list[float]
+
+
+@dataclass(frozen=True)
+class _BackwardEnvelope:
+    t_p_req: list[float]
+    q_avail: list[float]
+    wa_p: list[float]
+    wp_p: list[float]
+    rhs_p: list[float]
+    wa_e: list[float]
+    wp_e: list[float]
+    rhs_e: list[float]
+    wa_a: list[float]
+    wp_a: list[float]
+    rhs_a: list[float]
+
+
+def _precompute_free_float_sensitivities(
+    tc: _ThermalCoeffs,
+    k_steps: int,
+) -> tuple[list[float], list[float]]:
+    """Precompute multi-step free-float (q_cool=0) cooling sensitivities (sa, sp)."""
+    sa: list[float] = [0.0] * (k_steps + 1)
+    sp: list[float] = [0.0] * (k_steps + 1)
+    sa[0] = tc.k_a
+    sp[0] = tc.k_p
+    m11 = tc.m11
+    m12 = tc.m12
+    m21 = tc.m21
+    m22 = tc.m22
+    for j in range(k_steps):
+        sa_j = sa[j]
+        sp_j = sp[j]
+        sa[j + 1] = m11 * sa_j + m12 * sp_j
+        sp[j + 1] = m21 * sa_j + m22 * sp_j
+    return sa, sp
 
 
 def _build_lookahead_signals(
     sc: _Scenario,
     base_total_cool_kwh: float,
+    e_end_target: float,
 ) -> _LookaheadSignals:
     """Precompute O(N) discounted future discharge values and wait-to-buy benchmarks."""
     n = sc.n
@@ -927,6 +981,57 @@ def _build_lookahead_signals(
         k_f, c_f = buy_dq[0]
         v_wait_buy[t] = c_f * (r_step ** (k_f - t))
 
+    ff_k_max = max(4, int(round(6.0 / dt)))
+    ff_sa, ff_sp = _precompute_free_float_sensitivities(tc, ff_k_max)
+
+    # O(N) zero-waste grid pre-cooling floor e_floor_grid[t]:
+    # prevents paying to over-cool thermal mass beyond what remaining heat before the
+    # next cheap trough (or horizon end) can actually discharge.
+    t_a_ref_heat = sc.t_setpoint
+    heat_prefix: list[float] = [0.0] * (n + 1)
+    acc_heat = 0.0
+    for t in range(n):
+        gain = tc.ua_wall * (sc.t_amb[t] - t_a_ref_heat) + sc.q_inf[t] + sc.q_def[t]
+        if gain > 0.0:
+            acc_heat += gain * dt
+        heat_prefix[t + 1] = acc_heat
+
+    # Next strictly cheaper step index next_lt[t] via O(N) backward monotonic stack
+    next_lt: list[int] = [n] * n
+    lt_stack: list[int] = []
+    for t in range(n - 1, -1, -1):
+        ct = c_imp[t]
+        while lt_stack and c_imp[lt_stack[-1]] >= ct - 1e-12:
+            lt_stack.pop()
+        next_lt[t] = lt_stack[-1] if lt_stack else n
+        lt_stack.append(t)
+
+    e_box_max = tc.c_air * sc.t_air_max + tc.c_prod * sc.t_prod_max
+    e_min_band = tc.c_air * sc.t_air_min + tc.c_prod * sc.t_prod_min
+    total_heat = heat_prefix[n]
+    e_floor_grid: list[float] = [e_min_band] * n
+    for t in range(n):
+        ct = c_imp[t]
+        if ct < 0.0:
+            e_floor_grid[t] = e_min_band
+            continue
+        rem_to_end = total_heat - heat_prefix[t + 1]
+        ef_end = e_end_target - rem_to_end
+        s = k_sell[t]
+        hops = 0
+        while s < n and c_imp[s] > ct + 1e-12 and hops < 16:
+            s = next_lt[s]
+            hops += 1
+        if s < n and c_imp[s] <= ct + 1e-12:
+            rem_to_trough = heat_prefix[s] - heat_prefix[t + 1]
+            ef_cycle = e_box_max - rem_to_trough
+            ef = ef_end if ef_end > ef_cycle else ef_cycle
+        else:
+            ef = ef_end
+        if ef < e_min_band:
+            ef = e_min_band
+        e_floor_grid[t] = ef
+
     return _LookaheadSignals(
         c_imp=c_imp,
         c_pv=c_pv,
@@ -936,6 +1041,10 @@ def _build_lookahead_signals(
         v_wait_buy=v_wait_buy,
         r_step=r_step,
         avg_load_kw=avg_load_kw,
+        ff_sa=ff_sa,
+        ff_sp=ff_sp,
+        ff_k_max=ff_k_max,
+        e_floor_grid=e_floor_grid,
     )
 
 
@@ -944,75 +1053,215 @@ def _compute_backward_envelope(
     t_a_end_target: float,
     t_p_end_target: float,
     peak_cap_kw: float | None,
-    *,
-    use_tight_wall_ref: bool = True,
-) -> tuple[list[float], list[float], list[float]]:
-    """Compute O(N) backward reachability upper bounds (t_p_req, e_req, q_avail).
+) -> _BackwardEnvelope:
+    """Compute exact O(N) two-node backward reachability half-spaces.
 
-    Guarantees that if the forward pass respects ``t_p[t+1] <= t_p_req[t+1]`` and
-    ``E[t+1] <= e_req[t+1]`` using ``q_cool[t] <= q_avail[t]``, the trajectory can
-    maintain HACCP bounds under the peak cap and reach the terminal anti-cheating
-    target at step ``N``.
+    Propagates exact 2x2 implicit backward half-spaces under ``q_cool[t] <= q_avail[t]``
+    plus cancellation-free product reachability under ``T_air[t+1] >= t_air_min`` so
+    any feasible forward trajectory satisfies HACCP bounds and terminal anti-cheating
+    targets across all step sizes and coupling stiffnesses.
     """
     n = sc.n
     tc = sc.tc
-    dt = sc.step_hours
     q_max = sc.q_cool_max
     t_a_min = sc.t_air_min
     t_a_max = sc.t_air_max
     t_p_min = sc.t_prod_min
     t_p_max = sc.t_prod_max
+    c_total = tc.c_air + tc.c_prod
+    ea_w = tc.c_air / c_total
+    ep_w = tc.c_prod / c_total
+    e_box_max = ea_w * t_a_max + ep_w * t_p_max
 
     q_avail: list[float] = [q_max] * n
     if peak_cap_kw is not None:
+        pv_arr = sc.pv
+        q_def_arr = sc.q_def
+        aux_arr = sc.aux_elec
+        cop_arr = sc.cop
         for t in range(n):
-            elec_budget = peak_cap_kw + sc.pv[t] - sc.q_def[t] - sc.aux_elec[t]
-            q_cap = elec_budget * sc.cop[t] if elec_budget > 0.0 else 0.0
+            elec_budget = peak_cap_kw + pv_arr[t] - q_def_arr[t] - aux_arr[t]
+            q_cap = elec_budget * cop_arr[t] if elec_budget > 0.0 else 0.0
             q_avail[t] = q_cap if q_cap < q_max else q_max
 
+    inf = math.inf
     t_p_req: list[float] = [t_p_max] * (n + 1)
-    e_req: list[float] = [tc.c_air * t_a_max + tc.c_prod * t_p_max] * (n + 1)
+    wa_p: list[float] = [0.0] * (n + 1)
+    wp_p: list[float] = [1.0] * (n + 1)
+    rhs_p: list[float] = [inf] * (n + 1)
+    wa_e: list[float] = [ea_w] * (n + 1)
+    wp_e: list[float] = [ep_w] * (n + 1)
+    rhs_e: list[float] = [inf] * (n + 1)
+    wa_a: list[float] = [1.0] * (n + 1)
+    wp_a: list[float] = [0.0] * (n + 1)
+    rhs_a: list[float] = [inf] * (n + 1)
 
     # Slight inward nudge when strictly above lower bound eliminates 1e-15 terminal drift
     if t_p_end_target > t_p_min + 1e-9:
-        t_p_req[n] = t_p_end_target - 1e-11
+        t_p_target = t_p_end_target - 1e-11
     else:
-        t_p_req[n] = t_p_end_target
+        t_p_target = t_p_end_target
+    t_p_req[n] = t_p_target
+    rhs_p[n] = t_p_target
 
-    e_target_end = tc.c_air * t_a_end_target + tc.c_prod * t_p_end_target
-    e_min_band = tc.c_air * t_a_min + tc.c_prod * t_p_min
-    if e_target_end > e_min_band + 1e-9 * (tc.c_air + tc.c_prod):
-        e_req[n] = e_target_end - 1e-11 * (tc.c_air + tc.c_prod)
+    e_target_norm = ea_w * t_a_end_target + ep_w * t_p_end_target
+    e_min_norm = ea_w * t_a_min + ep_w * t_p_min
+    if e_target_norm > e_min_norm + 1e-9:
+        rhs_e[n] = e_target_norm - 1e-11
     else:
-        e_req[n] = e_target_end
+        rhs_e[n] = e_target_norm
 
-    one_minus_beta = 1.0 - tc.beta_p
-    t_wall_ref = t_a_min if use_tight_wall_ref else 0.5 * (t_a_min + t_a_max)
+    ua_ap_over_cp_dt = tc.ua_ap_over_cp_dt
+    ua_wall = tc.ua_wall
+    m11 = tc.m11
+    m12 = tc.m12
+    m21 = tc.m21
+    m22 = tc.m22
+    k_a = tc.k_a
+    k_p = tc.k_p
+    t_amb = sc.t_amb
+    q_inf = sc.q_inf
+    q_def = sc.q_def
+
+    # Precompute default box-ceiling one-step backward weights (constant across t)
+    s_p0 = m21 + m22
+    inv_sp0 = 1.0 / s_p0
+    wa_p0 = m21 * inv_sp0
+    wp_p0 = m22 * inv_sp0
+    box_p0 = wa_p0 * t_a_max + wp_p0 * t_p_max - 1e-12
+
+    wa_e0_raw = ea_w * m11 + ep_w * m21
+    wp_e0_raw = ea_w * m12 + ep_w * m22
+    inv_se0 = 1.0 / (wa_e0_raw + wp_e0_raw)
+    wa_e0 = wa_e0_raw * inv_se0
+    wp_e0 = wp_e0_raw * inv_se0
+    wk_e0 = ea_w * k_a + ep_w * k_p
+    box_e0 = wa_e0 * t_a_max + wp_e0 * t_p_max - 1e-12
+
+    inv_sa0 = 1.0 / (m11 + m12)
+    wa_a0 = m11 * inv_sa0
+    wp_a0 = m12 * inv_sa0
+    box_a0 = wa_a0 * t_a_max + wp_a0 * t_p_max - 1e-12
+
+    rp_next = rhs_p[n]
+    re_next = rhs_e[n]
+    ra_next = inf
+    tp_next = t_p_target
 
     for t in range(n - 1, -1, -1):
-        # Product reachability given air >= t_a_min
-        tp_prev = (t_p_req[t + 1] - tc.beta_p * t_a_min) / one_minus_beta
+        # 1. Exact cancellation-free product reachability given T_air[t+1] >= t_a_min
+        tp_prev = tp_next + ua_ap_over_cp_dt * (tp_next - t_a_min)
         if tp_prev > t_p_max:
             tp_prev = t_p_max
         t_p_req[t] = tp_prev
+        tp_next = tp_prev
 
-        # Total thermal enthalpy reachability given q_cool[t] <= q_avail[t]
-        wall_gain_ref = tc.ua_wall * (sc.t_amb[t] - t_wall_ref)
-        e_prev_cap = e_req[t + 1] + dt * (
-            q_avail[t] - sc.q_inf[t] - sc.q_def[t] - wall_gain_ref
-        )
-        e_prev_band = tc.c_air * t_a_max + tc.c_prod * tp_prev
-        e_req[t] = e_prev_cap if e_prev_cap < e_prev_band else e_prev_band
+        dq_t = q_avail[t] - (ua_wall * t_amb[t] + q_inf[t] + q_def[t])
 
-    return t_p_req, e_req, q_avail
+        # 2. Exact 2-node power-limited product reachability half-space
+        if rp_next < inf:
+            wa = wa_p[t + 1]
+            wp = wp_p[t + 1]
+            w_a1 = wa * m11 + wp * m21
+            w_p1 = wa * m12 + wp * m22
+            inv_s = 1.0 / (w_a1 + w_p1)
+            w_a1 *= inv_s
+            w_p1 *= inv_s
+            r1 = (rp_next + (wa * k_a + wp * k_p) * dq_t) * inv_s
+            if r1 < w_a1 * t_a_max + w_p1 * t_p_max - 1e-12:
+                wa_p[t] = w_a1
+                wp_p[t] = w_p1
+                rhs_p[t] = r1
+                rp_next = r1
+            elif tp_prev < t_p_max - 1e-12:
+                wa_p[t] = 0.0
+                wp_p[t] = 1.0
+                rhs_p[t] = tp_prev
+                rp_next = tp_prev
+            else:
+                rp_next = inf
+        else:
+            r1 = (t_p_max + k_p * dq_t) * inv_sp0
+            if r1 < box_p0:
+                wa_p[t] = wa_p0
+                wp_p[t] = wp_p0
+                rhs_p[t] = r1
+                rp_next = r1
+            elif tp_prev < t_p_max - 1e-12:
+                wa_p[t] = 0.0
+                wp_p[t] = 1.0
+                rhs_p[t] = tp_prev
+                rp_next = tp_prev
+
+        # 3. Exact 2-node power-limited enthalpy reachability half-space
+        if re_next < inf:
+            wa = wa_e[t + 1]
+            wp = wp_e[t + 1]
+            w_a2 = wa * m11 + wp * m21
+            w_p2 = wa * m12 + wp * m22
+            inv_s = 1.0 / (w_a2 + w_p2)
+            w_a2 *= inv_s
+            w_p2 *= inv_s
+            r2 = (re_next + (wa * k_a + wp * k_p) * dq_t) * inv_s
+            if r2 < w_a2 * t_a_max + w_p2 * t_p_max - 1e-12:
+                wa_e[t] = w_a2
+                wp_e[t] = w_p2
+                rhs_e[t] = r2
+                re_next = r2
+            else:
+                re_next = inf
+        else:
+            r2 = (e_box_max + wk_e0 * dq_t) * inv_se0
+            if r2 < box_e0:
+                wa_e[t] = wa_e0
+                wp_e[t] = wp_e0
+                rhs_e[t] = r2
+                re_next = r2
+
+        # 4. Exact 2-node power-limited air-ceiling half-space (mid-horizon peak spikes)
+        if ra_next < inf:
+            wa = wa_a[t + 1]
+            wp = wp_a[t + 1]
+            w_a3 = wa * m11 + wp * m21
+            w_p3 = wa * m12 + wp * m22
+            inv_s = 1.0 / (w_a3 + w_p3)
+            w_a3 *= inv_s
+            w_p3 *= inv_s
+            r3 = (ra_next + (wa * k_a + wp * k_p) * dq_t) * inv_s
+            if r3 < w_a3 * t_a_max + w_p3 * t_p_max - 1e-12:
+                wa_a[t] = w_a3
+                wp_a[t] = w_p3
+                rhs_a[t] = r3
+                ra_next = r3
+            else:
+                ra_next = inf
+        else:
+            r3 = (t_a_max + k_a * dq_t) * inv_sa0
+            if r3 < box_a0:
+                wa_a[t] = wa_a0
+                wp_a[t] = wp_a0
+                rhs_a[t] = r3
+                ra_next = r3
+
+    return _BackwardEnvelope(
+        t_p_req=t_p_req,
+        q_avail=q_avail,
+        wa_p=wa_p,
+        wp_p=wp_p,
+        rhs_p=rhs_p,
+        wa_e=wa_e,
+        wp_e=wp_e,
+        rhs_e=rhs_e,
+        wa_a=wa_a,
+        wp_a=wp_a,
+        rhs_a=rhs_a,
+    )
 
 
 def _run_flexible_candidate(
     sc: _Scenario,
     signals: _LookaheadSignals,
-    t_p_req: list[float],
-    e_req: list[float],
-    q_avail: list[float],
+    env: _BackwardEnvelope,
     *,
     mode: str,
     spread_factor: float,
@@ -1041,6 +1290,8 @@ def _run_flexible_candidate(
     t_p_max = sc.t_prod_max
     tol_a = _tol(max(1.0, abs(t_a_min), abs(t_a_max)))
     tol_p = _tol(max(1.0, abs(t_p_min), abs(t_p_max)))
+    t_p_min_guard = t_p_min + (1e-11 if (t_p_max - t_p_min) > 1e-6 else 0.0)
+    check_ff_overcool = t_a_min < t_p_min and tc.k_p > 0.0
 
     c_air = tc.c_air
     c_prod = tc.c_prod
@@ -1053,7 +1304,6 @@ def _run_flexible_candidate(
     k_p = tc.k_p
     inv_k_a = 1.0 / k_a
     inv_k_p = 1.0 / k_p if k_p > 0.0 else 0.0
-    inv_k_e = 1.0 / tc.k_e
 
     t_amb_arr = sc.t_amb
     q_inf_arr = sc.q_inf
@@ -1066,6 +1316,19 @@ def _run_flexible_candidate(
     allow_export = sc.allow_export
     max_export_kw = sc.max_export_kw
 
+    t_p_req = env.t_p_req
+    q_avail = env.q_avail
+    wa_p = env.wa_p
+    wp_p = env.wp_p
+    rhs_p = env.rhs_p
+    wa_e = env.wa_e
+    wp_e = env.wp_e
+    rhs_e = env.rhs_e
+    wa_a = env.wa_a
+    wp_a = env.wp_a
+    rhs_a = env.rhs_a
+    inf = math.inf
+
     c_imp = signals.c_imp
     c_pv = signals.c_pv
     pv_cool_avail = signals.pv_cool_avail
@@ -1073,15 +1336,20 @@ def _run_flexible_candidate(
     k_sell = signals.k_sell
     v_wait_buy = signals.v_wait_buy
     avg_load_kw = signals.avg_load_kw
+    ff_sa = signals.ff_sa
+    ff_sp = signals.ff_sp
+    ff_k_max = signals.ff_k_max
+    e_floor_grid = signals.e_floor_grid
+    inv_k_e = 1.0 / tc.k_e
     min_net_rate = 0.25 * q_max
 
     q_sched: list[float] | None = [0.0] * n if record_schedule else None
     cost_terms: list[float] = [0.0] * n
     peak_import = 0.0
     haccp_viol = 0
-    e_min_band = c_air * t_a_min + c_prod * t_p_min
     is_coast_pv = mode == "coast_pv"
     is_eager = mode == "eager"
+    n_minus_1 = n - 1
 
     for t in range(n):
         q_inf_t = q_inf_arr[t]
@@ -1094,7 +1362,7 @@ def _run_flexible_candidate(
         t_a_free = t_a + (a22 * r1 + ua_ap * r2) * inv_det
         t_p_free = t_p + (ua_ap * r1 + a11 * r2) * inv_det
 
-        # Hard HACCP bounds within hardware limit q_max
+        # Hard 1-step HACCP bounds within hardware limit q_max
         q_haccp_lo = (t_a_free - t_a_max) * inv_k_a
         q_haccp_hi = (t_a_free - t_a_min) * inv_k_a
         if k_p > 0.0:
@@ -1109,17 +1377,44 @@ def _run_flexible_candidate(
         if q_haccp_hi > q_max:
             q_haccp_hi = q_max
 
-        # Backward-reachability lower bound for peak cap & terminal anti-cheating
+        # Exact 2-node backward-reachability lower bounds (peak cap & terminal invariant)
         q_env_lo = q_haccp_lo
-        tp_req_next = t_p_req[t + 1]
+        t_next = t + 1
+        tp_req_next = t_p_req[t_next]
         if k_p > 0.0 and tp_req_next < t_p_max:
             q_tp_req = (t_p_free - tp_req_next) * inv_k_p
             if q_tp_req > q_env_lo:
                 q_env_lo = q_tp_req
-        e_free = c_air * t_a_free + c_prod * t_p_free
-        q_e_req = (e_free - e_req[t + 1]) * inv_k_e
-        if q_e_req > q_env_lo:
-            q_env_lo = q_e_req
+
+        rhs_p_next = rhs_p[t_next]
+        if rhs_p_next < inf:
+            wa = wa_p[t_next]
+            wp = wp_p[t_next]
+            wk = wa * k_a + wp * k_p
+            if wk > 0.0:
+                q_req = (wa * t_a_free + wp * t_p_free - rhs_p_next) / wk
+                if q_req > q_env_lo:
+                    q_env_lo = q_req
+
+        rhs_e_next = rhs_e[t_next]
+        if rhs_e_next < inf:
+            wa = wa_e[t_next]
+            wp = wp_e[t_next]
+            wk = wa * k_a + wp * k_p
+            if wk > 0.0:
+                q_req = (wa * t_a_free + wp * t_p_free - rhs_e_next) / wk
+                if q_req > q_env_lo:
+                    q_env_lo = q_req
+
+        rhs_a_next = rhs_a[t_next]
+        if rhs_a_next < inf:
+            wa = wa_a[t_next]
+            wp = wp_a[t_next]
+            wk = wa * k_a + wp * k_p
+            if wk > 0.0:
+                q_req = (wa * t_a_free + wp * t_p_free - rhs_a_next) / wk
+                if q_req > q_env_lo:
+                    q_env_lo = q_req
 
         # Peak-cap upper limit (never override hard HACCP feasibility!)
         q_cap_t = q_avail[t]
@@ -1171,21 +1466,63 @@ def _run_flexible_candidate(
                         q_cool = q_pv_target
 
                 if not is_coast_pv and q_cool < q_upper and c_imp_t < threshold:
-                    if is_eager:
-                        q_cool = q_upper
-                    else:
-                        rem_cap = (c_air * t_a + c_prod * t_p) - e_min_band
-                        if rem_cap < 0.0:
-                            rem_cap = 0.0
-                        net_rate = q_upper - avg_load_kw
-                        if net_rate < min_net_rate:
-                            net_rate = min_net_rate
-                        steps_to_fill = rem_cap / (net_rate * dt)
-                        if (
-                            c_imp_t < v_wait_buy[t]
-                            or (k_sell[t] - t) <= steps_to_fill + 1.0
-                        ):
-                            q_cool = q_upper
+                    e_floor_t = e_floor_grid[t]
+                    e_free_t = c_air * t_a_free + c_prod * t_p_free
+                    q_grid_cap = (e_free_t - e_floor_t) * inv_k_e
+                    if q_grid_cap > q_cool:
+                        q_target_hi = q_grid_cap if q_grid_cap < q_upper else q_upper
+                        if is_eager:
+                            q_cool = q_target_hi
+                        else:
+                            rem_cap = (c_air * t_a + c_prod * t_p) - e_floor_t
+                            if rem_cap < 0.0:
+                                rem_cap = 0.0
+                            net_rate = q_upper - avg_load_kw
+                            if net_rate < min_net_rate:
+                                net_rate = min_net_rate
+                            steps_to_fill = rem_cap / (net_rate * dt)
+                            if (
+                                c_imp_t < v_wait_buy[t]
+                                or (k_sell[t] - t) <= steps_to_fill + 1.0
+                            ):
+                                q_cool = q_target_hi
+
+        # Multi-step free-float (q_cool=0) over-cooling guard when t_air_min < t_prod_min:
+        # runs only when selected q_cool would drive zone air below t_prod_min.
+        if (
+            check_ff_overcool
+            and q_cool > 0.0
+            and t < n_minus_1
+            and (t_a_free - k_a * q_cool) < t_p_min
+        ):
+            rem = n_minus_1 - t
+            max_j = ff_k_max if rem > ff_k_max else rem
+            ta_f = t_a_free
+            tp_f = t_p_free
+            q_ff_hi = q_cool
+            for j in range(1, max_j + 1):
+                s = t + j
+                r1_s = (
+                    ua_wall * (t_amb_arr[s] - ta_f)
+                    + ua_ap * (tp_f - ta_f)
+                    + q_inf_arr[s]
+                    + q_def_arr[s]
+                )
+                r2_s = ua_ap * (ta_f - tp_f)
+                ta_f = ta_f + (a22 * r1_s + ua_ap * r2_s) * inv_det
+                tp_f = tp_f + (ua_ap * r1_s + a11 * r2_s) * inv_det
+                sp_j = ff_sp[j]
+                if sp_j > 0.0:
+                    q_lim_j = (tp_f - t_p_min_guard) / sp_j
+                    if q_lim_j < q_ff_hi:
+                        q_ff_hi = q_lim_j if q_lim_j > 0.0 else 0.0
+                ta_at_hi = ta_f - ff_sa[j] * q_ff_hi
+                tp_at_hi = tp_f - sp_j * q_ff_hi
+                if ta_at_hi >= tp_at_hi and ta_at_hi >= t_p_min_guard:
+                    break
+            if q_ff_hi < q_haccp_lo and q_haccp_lo <= q_max:
+                q_ff_hi = q_haccp_lo
+            q_cool = q_ff_hi
 
         # Advance state and only invoke micro-nudge when near a boundary overshoot
         t_a = t_a_free - k_a * q_cool
@@ -1277,28 +1614,27 @@ def _optimize_flexible_schedule(
     base_total_cool_kwh: float,
 ) -> tuple[list[float], str, float | None]:
     """Select the lowest-cost valid flexible DR schedule, guaranteed <= baseline."""
-    signals = _build_lookahead_signals(sc, base_total_cool_kwh)
+    e_end_target = (
+        sc.tc.c_air * base_metrics.terminal_air_c
+        + sc.tc.c_prod * base_metrics.terminal_prod_c
+    )
+    signals = _build_lookahead_signals(sc, base_total_cool_kwh, e_end_target)
     c_total = sc.tc.c_air + sc.tc.c_prod
 
     best_metrics = base_metrics
-    best_cfg: tuple[str, float, float | None, bool] | None = None
+    best_cfg: tuple[str, float, float | None] | None = None
 
     def _try_candidate(
         mode: str,
         spread_factor: float,
         p_cap: float | None,
-        tight_ref: bool,
-        t_p_req: list[float],
-        e_req: list[float],
-        q_avail: list[float],
+        env: _BackwardEnvelope,
     ) -> _RunMetrics:
         nonlocal best_metrics, best_cfg
         cand, _ = _run_flexible_candidate(
             sc,
             signals,
-            t_p_req,
-            e_req,
-            q_avail,
+            env,
             mode=mode,
             spread_factor=spread_factor,
             peak_cap_kw=p_cap,
@@ -1310,7 +1646,7 @@ def _optimize_flexible_schedule(
                 and cand.peak_grid_import_kw < best_metrics.peak_grid_import_kw - 1e-12
             ):
                 best_metrics = cand
-                best_cfg = (mode, spread_factor, p_cap, tight_ref)
+                best_cfg = (mode, spread_factor, p_cap)
         return cand
 
     # Stage 1: Unconstrained-peak arbitrage candidates
@@ -1320,25 +1656,14 @@ def _optimize_flexible_schedule(
         ("jit", 0.92),
         ("coast_pv", 1.0),
     )
-    t_p_req_inf, e_req_inf, q_avail_inf = _compute_backward_envelope(
+    env_inf = _compute_backward_envelope(
         sc,
         base_metrics.terminal_air_c,
         base_metrics.terminal_prod_c,
         peak_cap_kw=None,
-        use_tight_wall_ref=True,
     )
     for mode, sf in unconstrained_modes:
-        _try_candidate(mode, sf, None, True, t_p_req_inf, e_req_inf, q_avail_inf)
-
-    # Also test relaxed wall-gain envelope in case hardware capacity is tight
-    t_p_req_rel, e_req_rel, q_avail_rel = _compute_backward_envelope(
-        sc,
-        base_metrics.terminal_air_c,
-        base_metrics.terminal_prod_c,
-        peak_cap_kw=None,
-        use_tight_wall_ref=False,
-    )
-    _try_candidate("jit", 1.0, None, False, t_p_req_rel, e_req_rel, q_avail_rel)
+        _try_candidate(mode, sf, None, env_inf)
 
     # Stage 2: Peak-demand-charge cap optimization (when peak tariff > 0)
     if sc.peak_charge > 0.0 and base_metrics.peak_grid_import_kw > 0.0:
@@ -1360,14 +1685,13 @@ def _optimize_flexible_schedule(
             best_feas_cap = hi
             for _ in range(6):
                 mid = 0.5 * (lo + hi)
-                tp_r, e_r, qa = _compute_backward_envelope(
+                env_mid = _compute_backward_envelope(
                     sc,
                     base_metrics.terminal_air_c,
                     base_metrics.terminal_prod_c,
                     peak_cap_kw=mid,
-                    use_tight_wall_ref=True,
                 )
-                cand = _try_candidate(lead_mode, lead_sf, mid, True, tp_r, e_r, qa)
+                cand = _try_candidate(lead_mode, lead_sf, mid, env_mid)
                 if _is_valid_flexible_candidate(
                     cand, base_metrics, c_total
                 ) and cand.peak_grid_import_kw <= mid + _tol(max(1.0, mid)):
@@ -1384,37 +1708,33 @@ def _optimize_flexible_schedule(
                 best_feas_cap + 0.55 * span,
             )
             for cap in probe_caps:
-                tp_r, e_r, qa = _compute_backward_envelope(
+                env_cap = _compute_backward_envelope(
                     sc,
                     base_metrics.terminal_air_c,
                     base_metrics.terminal_prod_c,
                     peak_cap_kw=cap,
-                    use_tight_wall_ref=True,
                 )
                 if lead_mode != "eager":
-                    _try_candidate("eager", 1.0, cap, True, tp_r, e_r, qa)
+                    _try_candidate("eager", 1.0, cap, env_cap)
                 if lead_mode != "coast_pv":
-                    _try_candidate("coast_pv", 1.0, cap, True, tp_r, e_r, qa)
+                    _try_candidate("coast_pv", 1.0, cap, env_cap)
                 if cap > best_feas_cap:
-                    _try_candidate(lead_mode, lead_sf, cap, True, tp_r, e_r, qa)
+                    _try_candidate(lead_mode, lead_sf, cap, env_cap)
 
     if best_cfg is None:
         return list(base_sched), "baseline_fallback", None
 
-    win_mode, win_sf, win_cap, win_tight = best_cfg
-    tp_r, e_r, qa = _compute_backward_envelope(
+    win_mode, win_sf, win_cap = best_cfg
+    env_win = _compute_backward_envelope(
         sc,
         base_metrics.terminal_air_c,
         base_metrics.terminal_prod_c,
         peak_cap_kw=win_cap,
-        use_tight_wall_ref=win_tight,
     )
     _, win_sched = _run_flexible_candidate(
         sc,
         signals,
-        tp_r,
-        e_r,
-        qa,
+        env_win,
         mode=win_mode,
         spread_factor=win_sf,
         peak_cap_kw=win_cap,

@@ -868,6 +868,200 @@ class TestFullYearZeroDrift:
 
 
 # ---------------------------------------------------------------------------
+# 5b. Control-Physics Regression Tests (Reachability, Over-Cooling & Stiffness)
+# ---------------------------------------------------------------------------
+class TestControlPhysicsRegressions:
+    @pytest.mark.parametrize("dt", [0.25, 0.5, 1.0])
+    def test_24h_50kw_r744_exact_terminal_reachability_across_step_sizes(
+        self, dt: float
+    ) -> None:
+        n = int(round(24.0 / dt))
+        t_amb = [12.0 if (i * dt < 8.0 or i * dt >= 20.0) else 32.0 for i in range(n)]
+        imp = [
+            0.05 if i * dt < 8.0 else (0.35 if i * dt < 20.0 else 0.12)
+            for i in range(n)
+        ]
+        q_inf = [4.0 if (i * dt < 8.0 or i * dt >= 20.0) else 12.0 for i in range(n)]
+
+        res = calculate_cold_chain_refrigeration_dr(
+            {
+                "refrigerant": "co2_r744",
+                "step_hours": dt,
+                "t_ambient_c": t_amb,
+                "import_price_eur_per_kwh": imp,
+                "q_infiltration_kw": q_inf,
+                "aux_elec_kw": 1.5,
+                "pv_kw": 0.0,
+                "c_air_kwh_per_k": 4.0,
+                "c_product_kwh_per_k": 60.0,
+                "ua_wall_kw_per_k": 0.25,
+                "ua_air_product_kw_per_k": 10.0,
+                "q_cool_max_kw": 50.0,
+                "t_product_min_c": -24.0,
+                "t_product_max_c": -18.0,
+                "t_air_min_c": -26.0,
+                "t_air_max_c": -16.0,
+                "t_setpoint_c": -18.5,
+                "include_timeseries": True,
+            }
+        )
+        flex = res["flexible"]
+        kpis = res["kpis"]
+        assert flex["selected_strategy"] != "baseline_fallback"
+        assert flex["haccp_violation_steps"] == 0
+        assert flex["haccp_compliance_pct"] == 100.0
+        assert kpis["cost_savings_pct"] > 40.0
+        assert kpis["terminal_state_verified"] is True
+        assert kpis["cost_dominance_verified"] is True
+        for ta, tp in zip(
+            flex["timeseries"]["t_air_c"],
+            flex["timeseries"]["t_product_c"],
+            strict=True,
+        ):
+            assert -26.0 - 1e-9 <= ta <= -16.0 + 1e-9
+            assert -24.0 - 1e-9 <= tp <= -18.0 + 1e-9
+
+    def test_35040_step_50kw_r744_sub_product_air_band_no_overcool_trap(self) -> None:
+        n = 35040
+        dt = 0.25
+        t_amb = [
+            14.0
+            + 14.0 * math.sin(2.0 * math.pi * (i * dt - 2100.0) / 8760.0)
+            + 7.0 * math.sin(2.0 * math.pi * ((i * dt) % 24.0 - 8.0) / 24.0)
+            for i in range(n)
+        ]
+        imp = [
+            -0.05
+            if (int(i * dt) % 168 in (133, 134, 157))
+            else 0.16 + 0.14 * math.sin(2.0 * math.pi * ((i * dt) % 24.0 - 11.0) / 24.0)
+            for i in range(n)
+        ]
+        q_inf = [12.0 if 6.0 <= ((i * dt) % 24.0) <= 18.0 else 3.6 for i in range(n)]
+        q_def = [6.0 if (i % 48 == 16) else 0.0 for i in range(n)]
+        pv = [
+            15.0 * max(0.0, math.sin(math.pi * (((i * dt) % 24.0) - 6.0) / 12.0))
+            for i in range(n)
+        ]
+
+        res = calculate_cold_chain_refrigeration_dr(
+            {
+                "refrigerant": "co2_r744",
+                "step_hours": dt,
+                "t_ambient_c": t_amb,
+                "import_price_eur_per_kwh": imp,
+                "q_infiltration_kw": q_inf,
+                "defrost_heat_kw": q_def,
+                "aux_elec_kw": 1.5,
+                "pv_kw": pv,
+                "peak_demand_charge_eur_per_kw": 8.0,
+                "c_air_kwh_per_k": 4.0,
+                "c_product_kwh_per_k": 60.0,
+                "ua_wall_kw_per_k": 0.25,
+                "ua_air_product_kw_per_k": 10.0,
+                "q_cool_max_kw": 50.0,
+                "t_product_min_c": -24.0,
+                "t_product_max_c": -18.0,
+                "t_air_min_c": -26.0,
+                "t_air_max_c": -16.0,
+                "t_setpoint_c": -18.5,
+                "include_timeseries": False,
+            }
+        )
+        flex = res["flexible"]
+        kpis = res["kpis"]
+        assert flex["selected_strategy"] != "baseline_fallback"
+        assert flex["haccp_violation_steps"] == 0
+        assert kpis["cost_savings_pct"] > 30.0
+        assert kpis["terminal_state_verified"] is True
+        assert kpis["cost_dominance_verified"] is True
+        th_scale = max(1.0, flex["total_cooling_kwh_th"])
+        assert abs(flex["cumulative_thermal_balance_residual_kwh"]) <= _tol(th_scale)
+
+    def test_extreme_air_product_coupling_stiffness_no_zero_division(self) -> None:
+        # ua_ap / (c_prod / dt) = 1e19 / 60 > 1e16 — must not divide by zero
+        res = calculate_cold_chain_refrigeration_dr(
+            {
+                "refrigerant": "co2_r744",
+                "step_hours": 1.0,
+                "t_ambient_c": [15.0] * 12 + [35.0] * 12,
+                "import_price_eur_per_kwh": [0.05] * 12 + [0.35] * 12,
+                "q_infiltration_kw": 5.0,
+                "c_air_kwh_per_k": 4.0,
+                "c_product_kwh_per_k": 60.0,
+                "ua_wall_kw_per_k": 0.25,
+                "ua_air_product_kw_per_k": 1e19,
+                "q_cool_max_kw": 50.0,
+                "t_product_min_c": -24.0,
+                "t_product_max_c": -18.0,
+                "t_air_min_c": -26.0,
+                "t_air_max_c": -16.0,
+                "t_setpoint_c": -18.5,
+                "include_timeseries": False,
+            }
+        )
+        flex = res["flexible"]
+        assert flex["selected_strategy"] != "baseline_fallback"
+        assert flex["haccp_violation_steps"] == 0
+        assert res["kpis"]["cost_savings_pct"] > 40.0
+        assert res["kpis"]["terminal_state_verified"] is True
+        assert abs(flex["cumulative_thermal_balance_residual_kwh"]) <= _tol(
+            max(1.0, flex["total_cooling_kwh_th"])
+        )
+
+    def test_five_x_price_spread_sweep_sub_product_air_band_zero_fallbacks(
+        self,
+    ) -> None:
+        rng = random.Random(20260999)
+        for trial in range(50):
+            dt_k = rng.choice([0.25, 0.5, 1.0])
+            n_k = int(round(rng.choice([24, 48, 72]) / dt_k))
+            t_amb_k = [
+                rng.uniform(10.0, 20.0)
+                if (i * dt_k) % 24 < 8 or (i * dt_k) % 24 >= 20
+                else rng.uniform(28.0, 38.0)
+                for i in range(n_k)
+            ]
+            imp_k = [
+                0.05
+                if (i * dt_k) % 24 < 8
+                else (0.30 if (i * dt_k) % 24 < 20 else 0.12)
+                for i in range(n_k)
+            ]
+            c_air_k = rng.uniform(2.0, 20.0)
+            c_prod_k = rng.uniform(40.0, 300.0)
+            ua_w_k = rng.uniform(0.1, 2.0)
+            ua_ap_k = rng.uniform(5.0, 60.0)
+            q_inf_k = rng.uniform(2.0, 15.0)
+            q_max_k = max(35.0, (ua_w_k * 65.0 + q_inf_k) * rng.uniform(2.0, 4.0))
+            res = calculate_cold_chain_refrigeration_dr(
+                {
+                    "refrigerant": rng.choice(["co2_r744", "ammonia_r717"]),
+                    "step_hours": dt_k,
+                    "t_ambient_c": t_amb_k,
+                    "import_price_eur_per_kwh": imp_k,
+                    "q_infiltration_kw": q_inf_k,
+                    "c_air_kwh_per_k": c_air_k,
+                    "c_product_kwh_per_k": c_prod_k,
+                    "ua_wall_kw_per_k": ua_w_k,
+                    "ua_air_product_kw_per_k": ua_ap_k,
+                    "q_cool_max_kw": q_max_k,
+                    "t_product_min_c": -24.0,
+                    "t_product_max_c": -18.0,
+                    "t_air_min_c": -26.0,
+                    "t_air_max_c": -16.0,
+                    "t_setpoint_c": -18.5,
+                    "include_timeseries": False,
+                }
+            )
+            assert res["flexible"]["selected_strategy"] != "baseline_fallback", (
+                f"Trial {trial} collapsed to baseline_fallback"
+            )
+            assert res["flexible"]["haccp_violation_steps"] == 0
+            assert res["kpis"]["cost_savings_pct"] > 5.0
+            assert res["kpis"]["terminal_state_verified"] is True
+
+
+# ---------------------------------------------------------------------------
 # 6. Strict Validation & Structural Code-Quality Guards
 # ---------------------------------------------------------------------------
 class TestStrictValidationAndPurity:
