@@ -59,14 +59,65 @@ function isNumber(value: unknown): value is number {
 	return typeof value === "number" && Number.isFinite(value);
 }
 
+function isInteger(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value);
+}
+
+function isNumberOrNull(value: unknown): value is number | null {
+	return value === null || isNumber(value);
+}
+
 function isBoolean(value: unknown): value is boolean {
 	return typeof value === "boolean";
 }
 
+function own(record: Record<string, unknown>, key: string): unknown {
+	return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function sanitizeRecord(
+	record: Record<string, unknown>,
+	ancestors: Set<object> = new Set(),
+): Record<string, unknown> {
+	if (ancestors.has(record)) {
+		throw new WireDecodeError("malformed", "cyclic object in wire payload");
+	}
+	ancestors.add(record);
+	try {
+		const out: Record<string, unknown> = {};
+		for (const key of Object.keys(record)) {
+			if (FORBIDDEN_KEYS.has(key)) continue;
+			out[key] = sanitizeUnknown(record[key], ancestors);
+		}
+		return out;
+	} finally {
+		ancestors.delete(record);
+	}
+}
+
+function sanitizeUnknown(value: unknown, ancestors: Set<object> = new Set()): unknown {
+	if (Array.isArray(value)) {
+		if (ancestors.has(value)) {
+			throw new WireDecodeError("malformed", "cyclic array in wire payload");
+		}
+		ancestors.add(value);
+		try {
+			return value.map((item) => sanitizeUnknown(item, ancestors));
+		} finally {
+			ancestors.delete(value);
+		}
+	}
+	if (isRecord(value)) {
+		return sanitizeRecord(value, ancestors);
+	}
+	return value;
+}
 
 function requireProto(value: unknown, tag: string): number {
-	if (!isNumber(value)) {
-		throw new WireDecodeError("malformed", `${tag}: proto must be a number`);
+	if (!isInteger(value)) {
+		throw new WireDecodeError("malformed", `${tag}: proto must be an integer`);
 	}
 	if (value !== WIRE_PROTO) {
 		throw new WireDecodeError(
@@ -79,13 +130,15 @@ function requireProto(value: unknown, tag: string): number {
 }
 
 function parseImageContent(value: unknown, path: string): ImageContent {
-	if (!isRecord(value) || value.type !== "image") {
+	if (!isRecord(value) || own(value, "type") !== "image") {
 		throw new WireDecodeError("malformed", `${path}: expected image content`);
 	}
-	if (!isString(value.data) || !isString(value.mimeType)) {
+	const data = own(value, "data");
+	const mimeType = own(value, "mimeType");
+	if (!isString(data) || !isString(mimeType)) {
 		throw new WireDecodeError("malformed", `${path}: image requires data and mimeType strings`);
 	}
-	return { type: "image", data: value.data, mimeType: value.mimeType };
+	return { type: "image", data, mimeType };
 }
 
 function parseImages(value: unknown, path: string): ImageContent[] | undefined {
@@ -100,56 +153,71 @@ function parseTextOrImageContent(
 	value: unknown,
 	path: string,
 ): { type: "text"; text: string } | ImageContent {
-	if (!isRecord(value) || !isString(value.type)) {
+	if (!isRecord(value)) {
 		throw new WireDecodeError("malformed", `${path}: content block requires type`);
 	}
-	if (value.type === "text") {
-		if (!isString(value.text)) {
+	const type = own(value, "type");
+	if (!isString(type)) {
+		throw new WireDecodeError("malformed", `${path}: content block requires type`);
+	}
+	if (type === "text") {
+		const text = own(value, "text");
+		if (!isString(text)) {
 			throw new WireDecodeError("malformed", `${path}: text block requires text string`);
 		}
-		return { type: "text", text: value.text };
+		return { type: "text", text };
 	}
-	if (value.type === "image") {
+	if (type === "image") {
 		return parseImageContent(value, path);
 	}
-	throw new WireDecodeError("malformed", `${path}: unsupported content type ${String(value.type)}`);
+	throw new WireDecodeError("malformed", `${path}: unsupported content type ${type}`);
 }
 
 function parseAssistantContent(value: unknown, path: string): AssistantContent {
-	if (!isRecord(value) || !isString(value.type)) {
+	if (!isRecord(value)) {
 		throw new WireDecodeError("malformed", `${path}: content block requires type`);
 	}
-	if (value.type === "text") {
-		if (!isString(value.text)) {
+	const type = own(value, "type");
+	if (!isString(type)) {
+		throw new WireDecodeError("malformed", `${path}: content block requires type`);
+	}
+	if (type === "text") {
+		const text = own(value, "text");
+		if (!isString(text)) {
 			throw new WireDecodeError("malformed", `${path}: text block requires text string`);
 		}
-		return { type: "text", text: value.text };
+		return { type: "text", text };
 	}
-	if (value.type === "thinking") {
-		if (!isString(value.thinking)) {
+	if (type === "thinking") {
+		const thinking = own(value, "thinking");
+		if (!isString(thinking)) {
 			throw new WireDecodeError("malformed", `${path}: thinking block requires thinking string`);
 		}
-		return { type: "thinking", thinking: value.thinking };
+		return { type: "thinking", thinking };
 	}
-	if (value.type === "toolCall") {
-		if (!isString(value.id) || !isString(value.name) || !isRecord(value.arguments)) {
+	if (type === "toolCall") {
+		const id = own(value, "id");
+		const name = own(value, "name");
+		const args = own(value, "arguments");
+		if (!isString(id) || !isString(name) || !isRecord(args)) {
 			throw new WireDecodeError("malformed", `${path}: toolCall requires id, name, arguments`);
 		}
 		const block: AssistantContent = {
 			type: "toolCall",
-			id: value.id,
-			name: value.name,
-			arguments: value.arguments,
+			id,
+			name,
+			arguments: sanitizeRecord(args),
 		};
-		if (value.intent !== undefined) {
-			if (!isString(value.intent)) {
+		const intent = own(value, "intent");
+		if (intent !== undefined) {
+			if (!isString(intent)) {
 				throw new WireDecodeError("malformed", `${path}: intent must be string`);
 			}
-			block.intent = value.intent;
+			block.intent = intent;
 		}
 		return block;
 	}
-	throw new WireDecodeError("malformed", `${path}: unsupported assistant content type ${String(value.type)}`);
+	throw new WireDecodeError("malformed", `${path}: unsupported assistant content type ${type}`);
 }
 
 function parseUserContent(
@@ -163,210 +231,252 @@ function parseUserContent(
 	return value.map((item, i) => parseTextOrImageContent(item, `${path}[${i}]`));
 }
 
-const STOP_REASONS = new Set(["stop", "length", "toolUse", "error", "aborted"]);
+const STOP_REASONS = new Set<StopReason>(["stop", "length", "toolUse", "error", "aborted"]);
+
+function isStopReason(value: unknown): value is StopReason {
+	return isString(value) && STOP_REASONS.has(value as StopReason);
+}
 
 function parseWireMessage(value: unknown, path: string): WireMessage {
-	if (!isRecord(value) || !isString(value.role)) {
+	if (!isRecord(value)) {
 		throw new WireDecodeError("malformed", `${path}: message requires role`);
 	}
-	if (!isNumber(value.timestamp)) {
+	const role = own(value, "role");
+	if (!isString(role)) {
+		throw new WireDecodeError("malformed", `${path}: message requires role`);
+	}
+	const timestamp = own(value, "timestamp");
+	if (!isNumber(timestamp)) {
 		throw new WireDecodeError("malformed", `${path}: message requires timestamp number`);
 	}
 
-	if (value.role === "user") {
+	if (role === "user") {
 		const message: WireMessage = {
 			role: "user",
-			content: parseUserContent(value.content, `${path}.content`),
-			timestamp: value.timestamp,
+			content: parseUserContent(own(value, "content"), `${path}.content`),
+			timestamp,
 		};
-		if (value.synthetic !== undefined) {
-			if (!isBoolean(value.synthetic)) {
+		const synthetic = own(value, "synthetic");
+		if (synthetic !== undefined) {
+			if (!isBoolean(synthetic)) {
 				throw new WireDecodeError("malformed", `${path}: synthetic must be boolean`);
 			}
-			message.synthetic = value.synthetic;
+			message.synthetic = synthetic;
 		}
-		if (value.id !== undefined) {
-			if (!isString(value.id)) throw new WireDecodeError("malformed", `${path}: id must be string`);
-			message.id = value.id;
+		const id = own(value, "id");
+		if (id !== undefined) {
+			if (!isString(id)) throw new WireDecodeError("malformed", `${path}: id must be string`);
+			message.id = id;
 		}
 		return message;
 	}
 
-	if (value.role === "assistant") {
-		if (!Array.isArray(value.content)) {
+	if (role === "assistant") {
+		const content = own(value, "content");
+		if (!Array.isArray(content)) {
 			throw new WireDecodeError("malformed", `${path}: assistant content must be array`);
 		}
-		if (!isString(value.model)) {
+		const model = own(value, "model");
+		if (!isString(model)) {
 			throw new WireDecodeError("malformed", `${path}: assistant requires model string`);
 		}
-		if (!isString(value.stopReason) || !STOP_REASONS.has(value.stopReason)) {
+		const stopReason = own(value, "stopReason");
+		if (!isStopReason(stopReason)) {
 			throw new WireDecodeError("malformed", `${path}: invalid stopReason`);
 		}
-		const stopReason = value.stopReason as StopReason;
 		const message: WireMessage = {
 			role: "assistant",
-			content: value.content.map((item, i) => parseAssistantContent(item, `${path}.content[${i}]`)),
-			model: value.model,
+			content: content.map((item, i) => parseAssistantContent(item, `${path}.content[${i}]`)),
+			model,
 			stopReason,
-			timestamp: value.timestamp,
+			timestamp,
 		};
-		if (value.errorMessage !== undefined) {
-			if (!isString(value.errorMessage)) {
+		const errorMessage = own(value, "errorMessage");
+		if (errorMessage !== undefined) {
+			if (!isString(errorMessage)) {
 				throw new WireDecodeError("malformed", `${path}: errorMessage must be string`);
 			}
-			message.errorMessage = value.errorMessage;
+			message.errorMessage = errorMessage;
 		}
-		if (value.id !== undefined) {
-			if (!isString(value.id)) throw new WireDecodeError("malformed", `${path}: id must be string`);
-			message.id = value.id;
+		const id = own(value, "id");
+		if (id !== undefined) {
+			if (!isString(id)) throw new WireDecodeError("malformed", `${path}: id must be string`);
+			message.id = id;
 		}
-		if (value.usage !== undefined) {
-			if (!isRecord(value.usage)) {
+		const usage = own(value, "usage");
+		if (usage !== undefined) {
+			if (!isRecord(usage)) {
 				throw new WireDecodeError("malformed", `${path}: usage must be object`);
 			}
-			const u = value.usage;
+			const input = own(usage, "input");
+			const output = own(usage, "output");
+			const cacheRead = own(usage, "cacheRead");
+			const cacheWrite = own(usage, "cacheWrite");
+			const totalTokens = own(usage, "totalTokens");
+			const cost = own(usage, "cost");
+			const costTotal = isRecord(cost) ? own(cost, "total") : undefined;
 			if (
-				!isNumber(u.input) ||
-				!isNumber(u.output) ||
-				!isNumber(u.cacheRead) ||
-				!isNumber(u.cacheWrite) ||
-				!isNumber(u.totalTokens) ||
-				!isRecord(u.cost) ||
-				!isNumber(u.cost.total)
+				!isNumber(input) ||
+				!isNumber(output) ||
+				!isNumber(cacheRead) ||
+				!isNumber(cacheWrite) ||
+				!isNumber(totalTokens) ||
+				!isNumber(costTotal)
 			) {
 				throw new WireDecodeError("malformed", `${path}: usage fields invalid`);
 			}
 			message.usage = {
-				input: u.input,
-				output: u.output,
-				cacheRead: u.cacheRead,
-				cacheWrite: u.cacheWrite,
-				totalTokens: u.totalTokens,
-				cost: { total: u.cost.total },
+				input,
+				output,
+				cacheRead,
+				cacheWrite,
+				totalTokens,
+				cost: { total: costTotal },
 			};
 		}
 		return message;
 	}
 
-	if (value.role === "toolResult") {
-		if (!isString(value.toolCallId) || !isString(value.toolName)) {
+	if (role === "toolResult") {
+		const toolCallId = own(value, "toolCallId");
+		const toolName = own(value, "toolName");
+		if (!isString(toolCallId) || !isString(toolName)) {
 			throw new WireDecodeError("malformed", `${path}: toolResult requires toolCallId and toolName`);
 		}
-		if (!Array.isArray(value.content)) {
+		const content = own(value, "content");
+		if (!Array.isArray(content)) {
 			throw new WireDecodeError("malformed", `${path}: toolResult content must be array`);
 		}
-		if (!isBoolean(value.isError)) {
+		const isError = own(value, "isError");
+		if (!isBoolean(isError)) {
 			throw new WireDecodeError("malformed", `${path}: isError must be boolean`);
 		}
 		const message: WireMessage = {
 			role: "toolResult",
-			toolCallId: value.toolCallId,
-			toolName: value.toolName,
-			content: value.content.map((item, i) => parseTextOrImageContent(item, `${path}.content[${i}]`)),
-			isError: value.isError,
-			timestamp: value.timestamp,
+			toolCallId,
+			toolName,
+			content: content.map((item, i) => parseTextOrImageContent(item, `${path}.content[${i}]`)),
+			isError,
+			timestamp,
 		};
-		if (value.details !== undefined) message.details = value.details;
-		if (value.id !== undefined) {
-			if (!isString(value.id)) throw new WireDecodeError("malformed", `${path}: id must be string`);
-			message.id = value.id;
+		const details = own(value, "details");
+		if (details !== undefined) message.details = sanitizeUnknown(details);
+		const id = own(value, "id");
+		if (id !== undefined) {
+			if (!isString(id)) throw new WireDecodeError("malformed", `${path}: id must be string`);
+			message.id = id;
 		}
 		return message;
 	}
 
-	throw new WireDecodeError("malformed", `${path}: unknown message role ${value.role}`);
+	throw new WireDecodeError("malformed", `${path}: unknown message role ${role}`);
 }
 
 function parseAgentEvent(value: unknown, path: string): AgentEvent {
-	if (!isRecord(value) || !isString(value.type)) {
+	if (!isRecord(value)) {
+		throw new WireDecodeError("malformed", `${path}: event requires type string`);
+	}
+	const type = own(value, "type");
+	if (!isString(type)) {
 		throw new WireDecodeError("malformed", `${path}: event requires type string`);
 	}
 
-	switch (value.type) {
+	switch (type) {
 		case "agent_start":
 		case "agent_end":
 		case "turn_start":
 		case "turn_end":
-			return { type: value.type };
+			return { type };
 
 		case "message_start":
 		case "message_update":
 		case "message_end":
 			return {
-				type: value.type,
-				message: parseWireMessage(value.message, `${path}.message`),
+				type,
+				message: parseWireMessage(own(value, "message"), `${path}.message`),
 			};
 
 		case "tool_execution_start": {
-			if (!isString(value.toolCallId) || !isString(value.toolName)) {
+			const toolCallId = own(value, "toolCallId");
+			const toolName = own(value, "toolName");
+			if (!isString(toolCallId) || !isString(toolName)) {
 				throw new WireDecodeError("malformed", `${path}: tool_execution_start requires toolCallId, toolName`);
 			}
 			const ev: AgentEvent = {
 				type: "tool_execution_start",
-				toolCallId: value.toolCallId,
-				toolName: value.toolName,
-				args: value.args,
+				toolCallId,
+				toolName,
+				args: sanitizeUnknown(own(value, "args")),
 			};
-			if (value.intent !== undefined) {
-				if (!isString(value.intent)) {
+			const intent = own(value, "intent");
+			if (intent !== undefined) {
+				if (!isString(intent)) {
 					throw new WireDecodeError("malformed", `${path}: intent must be string`);
 				}
-				ev.intent = value.intent;
+				ev.intent = intent;
 			}
 			return ev;
 		}
 
 		case "tool_execution_update": {
-			if (!isString(value.toolCallId) || !isString(value.toolName)) {
+			const toolCallId = own(value, "toolCallId");
+			const toolName = own(value, "toolName");
+			if (!isString(toolCallId) || !isString(toolName)) {
 				throw new WireDecodeError("malformed", `${path}: tool_execution_update requires toolCallId, toolName`);
 			}
-			if (!("partialResult" in value)) {
+			if (!Object.hasOwn(value, "partialResult")) {
 				throw new WireDecodeError("malformed", `${path}: tool_execution_update requires partialResult`);
 			}
 			return {
 				type: "tool_execution_update",
-				toolCallId: value.toolCallId,
-				toolName: value.toolName,
-				args: value.args,
-				partialResult: value.partialResult,
+				toolCallId,
+				toolName,
+				args: sanitizeUnknown(own(value, "args")),
+				partialResult: sanitizeUnknown(own(value, "partialResult")),
 			};
 		}
 
 		case "tool_execution_end": {
-			if (!isString(value.toolCallId) || !isString(value.toolName)) {
+			const toolCallId = own(value, "toolCallId");
+			const toolName = own(value, "toolName");
+			if (!isString(toolCallId) || !isString(toolName)) {
 				throw new WireDecodeError("malformed", `${path}: tool_execution_end requires toolCallId, toolName`);
 			}
-			if (!("result" in value)) {
+			if (!Object.hasOwn(value, "result")) {
 				throw new WireDecodeError("malformed", `${path}: tool_execution_end requires result`);
 			}
 			const ev: AgentEvent = {
 				type: "tool_execution_end",
-				toolCallId: value.toolCallId,
-				toolName: value.toolName,
-				result: value.result,
+				toolCallId,
+				toolName,
+				result: sanitizeUnknown(own(value, "result")),
 			};
-			if (value.isError !== undefined) {
-				if (!isBoolean(value.isError)) {
+			const isError = own(value, "isError");
+			if (isError !== undefined) {
+				if (!isBoolean(isError)) {
 					throw new WireDecodeError("malformed", `${path}: isError must be boolean`);
 				}
-				ev.isError = value.isError;
+				ev.isError = isError;
 			}
 			return ev;
 		}
 
 		case "notice": {
-			if (value.level !== "info" && value.level !== "warning" && value.level !== "error") {
+			const level = own(value, "level");
+			if (level !== "info" && level !== "warning" && level !== "error") {
 				throw new WireDecodeError("malformed", `${path}: notice level invalid`);
 			}
-			if (!isString(value.message)) {
+			const message = own(value, "message");
+			if (!isString(message)) {
 				throw new WireDecodeError("malformed", `${path}: notice requires message string`);
 			}
-			const ev: AgentEvent = { type: "notice", level: value.level, message: value.message };
-			if (value.source !== undefined) {
-				if (!isString(value.source)) {
+			const ev: AgentEvent = { type: "notice", level, message };
+			const source = own(value, "source");
+			if (source !== undefined) {
+				if (!isString(source)) {
 					throw new WireDecodeError("malformed", `${path}: source must be string`);
 				}
-				ev.source = value.source;
+				ev.source = source;
 			}
 			return ev;
 		}
@@ -374,7 +484,7 @@ function parseAgentEvent(value: unknown, path: string): AgentEvent {
 		default:
 			// omp: unknown event variants are skipped by consumers. At the wire
 			// boundary we reject so callers never treat garbage as a known event.
-			throw new WireDecodeError("unknown_frame", `${path}: unknown agent event type ${value.type}`, value.type);
+			throw new WireDecodeError("unknown_frame", `${path}: unknown agent event type ${type}`, type);
 	}
 }
 
@@ -382,77 +492,100 @@ function parseSessionState(value: unknown, path: string): SessionState {
 	if (!isRecord(value)) {
 		throw new WireDecodeError("malformed", `${path}: state must be object`);
 	}
-	if (!isBoolean(value.isStreaming) || !isNumber(value.queuedMessageCount)) {
-		throw new WireDecodeError("malformed", `${path}: requires isStreaming and queuedMessageCount`);
+	const isStreaming = own(value, "isStreaming");
+	const queuedMessageCount = own(value, "queuedMessageCount");
+	if (!isBoolean(isStreaming) || !isInteger(queuedMessageCount) || queuedMessageCount < 0) {
+		throw new WireDecodeError("malformed", `${path}: requires isStreaming and non-negative integer queuedMessageCount`);
 	}
 	const state: SessionState = {
-		isStreaming: value.isStreaming,
-		queuedMessageCount: value.queuedMessageCount,
+		isStreaming,
+		queuedMessageCount,
 	};
-	if (value.sessionName !== undefined) {
-		if (!isString(value.sessionName)) throw new WireDecodeError("malformed", `${path}: sessionName must be string`);
-		state.sessionName = value.sessionName;
+	const sessionName = own(value, "sessionName");
+	if (sessionName !== undefined) {
+		if (!isString(sessionName)) throw new WireDecodeError("malformed", `${path}: sessionName must be string`);
+		state.sessionName = sessionName;
 	}
-	if (value.sessionId !== undefined) {
-		if (!isString(value.sessionId)) throw new WireDecodeError("malformed", `${path}: sessionId must be string`);
-		state.sessionId = value.sessionId;
+	const sessionId = own(value, "sessionId");
+	if (sessionId !== undefined) {
+		if (!isString(sessionId)) throw new WireDecodeError("malformed", `${path}: sessionId must be string`);
+		state.sessionId = sessionId;
 	}
-	if (value.cwd !== undefined) {
-		if (!isString(value.cwd)) throw new WireDecodeError("malformed", `${path}: cwd must be string`);
-		state.cwd = value.cwd;
+	const cwd = own(value, "cwd");
+	if (cwd !== undefined) {
+		if (!isString(cwd)) throw new WireDecodeError("malformed", `${path}: cwd must be string`);
+		state.cwd = cwd;
 	}
-	if (value.thinkingLevel !== undefined) {
-		if (!isString(value.thinkingLevel)) {
+	const thinkingLevel = own(value, "thinkingLevel");
+	if (thinkingLevel !== undefined) {
+		if (!isString(thinkingLevel)) {
 			throw new WireDecodeError("malformed", `${path}: thinkingLevel must be string`);
 		}
-		state.thinkingLevel = value.thinkingLevel;
+		state.thinkingLevel = thinkingLevel;
 	}
-	if (value.isAborting !== undefined) {
-		if (!isBoolean(value.isAborting)) throw new WireDecodeError("malformed", `${path}: isAborting must be boolean`);
-		state.isAborting = value.isAborting;
+	const isAborting = own(value, "isAborting");
+	if (isAborting !== undefined) {
+		if (!isBoolean(isAborting)) throw new WireDecodeError("malformed", `${path}: isAborting must be boolean`);
+		state.isAborting = isAborting;
 	}
-	if (value.model !== undefined) {
-		if (!isRecord(value.model)) throw new WireDecodeError("malformed", `${path}: model must be object`);
-		const m = value.model;
-		if (!isString(m.id) || !isString(m.name) || !isString(m.provider)) {
+	const model = own(value, "model");
+	if (model !== undefined) {
+		if (!isRecord(model)) throw new WireDecodeError("malformed", `${path}: model must be object`);
+		const id = own(model, "id");
+		const name = own(model, "name");
+		const provider = own(model, "provider");
+		const contextWindow = own(model, "contextWindow");
+		if (!isString(id) || !isString(name) || !isString(provider)) {
 			throw new WireDecodeError("malformed", `${path}: model requires id, name, provider`);
 		}
-		if (!(m.contextWindow === null || isNumber(m.contextWindow))) {
+		if (!isNumberOrNull(contextWindow)) {
 			throw new WireDecodeError("malformed", `${path}: model.contextWindow must be number or null`);
 		}
 		state.model = {
-			id: m.id,
-			name: m.name,
-			provider: m.provider,
-			contextWindow: m.contextWindow as number | null,
+			id,
+			name,
+			provider,
+			contextWindow,
 		};
 	}
-	if (value.contextUsage !== undefined) {
-		if (!isRecord(value.contextUsage)) {
+	const contextUsage = own(value, "contextUsage");
+	if (contextUsage !== undefined) {
+		if (!isRecord(contextUsage)) {
 			throw new WireDecodeError("malformed", `${path}: contextUsage must be object`);
 		}
-		const c = value.contextUsage;
-		const numOrNull = (v: unknown) => v === null || isNumber(v);
-		if (!numOrNull(c.tokens) || !numOrNull(c.contextWindow) || !numOrNull(c.percent)) {
+		const tokens = own(contextUsage, "tokens");
+		const contextWindow = own(contextUsage, "contextWindow");
+		const percent = own(contextUsage, "percent");
+		if (!isNumberOrNull(tokens) || !isNumberOrNull(contextWindow) || !isNumberOrNull(percent)) {
 			throw new WireDecodeError("malformed", `${path}: contextUsage fields must be number or null`);
 		}
 		state.contextUsage = {
-			tokens: c.tokens as number | null,
-			contextWindow: c.contextWindow as number | null,
-			percent: c.percent as number | null,
+			tokens,
+			contextWindow,
+			percent,
 		};
 	}
 	return state;
 }
 
 function parseActiveTool(value: unknown, path: string): ActiveToolCall {
-	if (!isRecord(value) || !isString(value.toolCallId) || !isString(value.toolName)) {
+	if (!isRecord(value)) {
 		throw new WireDecodeError("malformed", `${path}: requires toolCallId, toolName`);
 	}
-	const tool: ActiveToolCall = { toolCallId: value.toolCallId, toolName: value.toolName, args: value.args };
-	if (value.intent !== undefined) {
-		if (!isString(value.intent)) throw new WireDecodeError("malformed", `${path}: intent must be string`);
-		tool.intent = value.intent;
+	const toolCallId = own(value, "toolCallId");
+	const toolName = own(value, "toolName");
+	if (!isString(toolCallId) || !isString(toolName)) {
+		throw new WireDecodeError("malformed", `${path}: requires toolCallId, toolName`);
+	}
+	const tool: ActiveToolCall = {
+		toolCallId,
+		toolName,
+		args: sanitizeUnknown(own(value, "args")),
+	};
+	const intent = own(value, "intent");
+	if (intent !== undefined) {
+		if (!isString(intent)) throw new WireDecodeError("malformed", `${path}: intent must be string`);
+		tool.intent = intent;
 	}
 	return tool;
 }
@@ -460,13 +593,20 @@ function parseActiveTool(value: unknown, path: string): ActiveToolCall {
 function parseQuestionOptions(value: unknown, path: string): QuestionOption[] {
 	if (!Array.isArray(value)) throw new WireDecodeError("malformed", `${path} must be an array`);
 	return value.map((item, i) => {
-		if (!isRecord(item) || !isString(item.label)) {
+		if (!isRecord(item)) {
 			throw new WireDecodeError("malformed", `${path}[${i}] requires label string`);
 		}
-		const option: QuestionOption = { label: item.label };
-		if (item.description !== undefined) {
-			if (!isString(item.description)) throw new WireDecodeError("malformed", `${path}[${i}].description must be string`);
-			option.description = item.description;
+		const label = own(item, "label");
+		if (!isString(label)) {
+			throw new WireDecodeError("malformed", `${path}[${i}] requires label string`);
+		}
+		const option: QuestionOption = { label };
+		const description = own(item, "description");
+		if (description !== undefined) {
+			if (!isString(description)) {
+				throw new WireDecodeError("malformed", `${path}[${i}].description must be string`);
+			}
+			option.description = description;
 		}
 		return option;
 	});
@@ -475,157 +615,197 @@ function parseQuestionOptions(value: unknown, path: string): QuestionOption[] {
 function parseConfirmIssues(value: unknown, path: string): ConfirmIssue[] {
 	if (!Array.isArray(value)) throw new WireDecodeError("malformed", `${path} must be an array`);
 	return value.map((item, i) => {
-		if (!isRecord(item) || !isString(item.id) || !isString(item.message)) {
+		if (!isRecord(item)) {
 			throw new WireDecodeError("malformed", `${path}[${i}] requires id and message strings`);
 		}
-		return { id: item.id, message: item.message };
+		const id = own(item, "id");
+		const message = own(item, "message");
+		if (!isString(id) || !isString(message)) {
+			throw new WireDecodeError("malformed", `${path}[${i}] requires id and message strings`);
+		}
+		return { id, message };
 	});
 }
 
 function parseHostFrame(raw: Record<string, unknown>): HostFrame {
-	const t = raw.t;
+	const t = own(raw, "t");
 	if (!isString(t)) {
 		throw new WireDecodeError("missing_tag", "host frame missing t");
 	}
 
 	switch (t) {
 		case "welcome": {
-			const proto = requireProto(raw.proto, "welcome");
+			const proto = requireProto(own(raw, "proto"), "welcome");
 			const frame: HostFrame = { t: "welcome", proto };
-			if (raw.state !== undefined) frame.state = parseSessionState(raw.state, "welcome.state");
-			if (raw.sessionId !== undefined) {
-				if (!isString(raw.sessionId)) {
+			const state = own(raw, "state");
+			if (state !== undefined) frame.state = parseSessionState(state, "welcome.state");
+			const sessionId = own(raw, "sessionId");
+			if (sessionId !== undefined) {
+				if (!isString(sessionId)) {
 					throw new WireDecodeError("malformed", "welcome.sessionId must be string");
 				}
-				frame.sessionId = raw.sessionId;
+				frame.sessionId = sessionId;
 			}
 			return frame;
 		}
 		case "event":
-			return { t: "event", event: parseAgentEvent(raw.event, "event.event") };
+			return { t: "event", event: parseAgentEvent(own(raw, "event"), "event.event") };
 		case "state":
-			return { t: "state", state: parseSessionState(raw.state, "state.state") };
+			return { t: "state", state: parseSessionState(own(raw, "state"), "state.state") };
 		case "approval-request": {
-			if (!isString(raw.id) || !isString(raw.toolCallId) || !isString(raw.toolName)) {
+			const id = own(raw, "id");
+			const toolCallId = own(raw, "toolCallId");
+			const toolName = own(raw, "toolName");
+			if (!isString(id) || !isString(toolCallId) || !isString(toolName)) {
 				throw new WireDecodeError(
 					"malformed",
 					"approval-request requires id, toolCallId, toolName strings",
 				);
 			}
-			if (!("args" in raw)) {
+			if (!Object.hasOwn(raw, "args")) {
 				throw new WireDecodeError("malformed", "approval-request requires args");
 			}
 			const frame: HostFrame = {
 				t: "approval-request",
-				id: raw.id,
-				toolCallId: raw.toolCallId,
-				toolName: raw.toolName,
-				args: raw.args,
+				id,
+				toolCallId,
+				toolName,
+				args: sanitizeUnknown(own(raw, "args")),
 			};
-			if (raw.level !== undefined) {
-				if (!isString(raw.level)) throw new WireDecodeError("malformed", "approval-request.level must be string");
-				frame.level = raw.level;
+			const level = own(raw, "level");
+			if (level !== undefined) {
+				if (!isString(level)) throw new WireDecodeError("malformed", "approval-request.level must be string");
+				frame.level = level;
 			}
-			if (raw.intent !== undefined) {
-				if (!isString(raw.intent)) throw new WireDecodeError("malformed", "approval-request.intent must be string");
-				frame.intent = raw.intent;
+			const intent = own(raw, "intent");
+			if (intent !== undefined) {
+				if (!isString(intent)) throw new WireDecodeError("malformed", "approval-request.intent must be string");
+				frame.intent = intent;
 			}
 			return frame;
 		}
 		case "outcome": {
-			if (!isString(raw.outcome)) {
+			const outcome = own(raw, "outcome");
+			if (!isString(outcome)) {
 				throw new WireDecodeError("malformed", "outcome requires outcome string");
 			}
-			const frame: HostFrame = { t: "outcome", outcome: raw.outcome };
-			if (raw.id !== undefined) {
-				if (!isString(raw.id)) throw new WireDecodeError("malformed", "outcome.id must be string");
-				frame.id = raw.id;
+			const frame: HostFrame = { t: "outcome", outcome };
+			const id = own(raw, "id");
+			if (id !== undefined) {
+				if (!isString(id)) throw new WireDecodeError("malformed", "outcome.id must be string");
+				frame.id = id;
 			}
-			if (raw.toolCallId !== undefined) {
-				if (!isString(raw.toolCallId)) {
+			const toolCallId = own(raw, "toolCallId");
+			if (toolCallId !== undefined) {
+				if (!isString(toolCallId)) {
 					throw new WireDecodeError("malformed", "outcome.toolCallId must be string");
 				}
-				frame.toolCallId = raw.toolCallId;
+				frame.toolCallId = toolCallId;
 			}
-			if (raw.toolName !== undefined) {
-				if (!isString(raw.toolName)) throw new WireDecodeError("malformed", "outcome.toolName must be string");
-				frame.toolName = raw.toolName;
+			const toolName = own(raw, "toolName");
+			if (toolName !== undefined) {
+				if (!isString(toolName)) throw new WireDecodeError("malformed", "outcome.toolName must be string");
+				frame.toolName = toolName;
 			}
-			if (raw.data !== undefined) frame.data = raw.data;
-			if (raw.units !== undefined) frame.units = raw.units;
-			if (raw.hint !== undefined) {
-				if (!isString(raw.hint)) throw new WireDecodeError("malformed", "outcome.hint must be string");
-				frame.hint = raw.hint;
+			const data = own(raw, "data");
+			if (data !== undefined) frame.data = sanitizeUnknown(data);
+			const units = own(raw, "units");
+			if (units !== undefined) frame.units = sanitizeUnknown(units);
+			const hint = own(raw, "hint");
+			if (hint !== undefined) {
+				if (!isString(hint)) throw new WireDecodeError("malformed", "outcome.hint must be string");
+				frame.hint = hint;
 			}
 			return frame;
 		}
 		case "approval-end": {
-			if (!isString(raw.id) || !isBoolean(raw.approved)) {
+			const id = own(raw, "id");
+			const approved = own(raw, "approved");
+			if (!isString(id) || !isBoolean(approved)) {
 				throw new WireDecodeError("malformed", "approval-end requires id string and approved boolean");
 			}
-			const frame: HostFrame = { t: "approval-end", id: raw.id, approved: raw.approved };
-			if (raw.reason !== undefined) {
-				if (!isString(raw.reason)) throw new WireDecodeError("malformed", "approval-end.reason must be string");
-				frame.reason = raw.reason;
+			const frame: HostFrame = { t: "approval-end", id, approved };
+			const reason = own(raw, "reason");
+			if (reason !== undefined) {
+				if (!isString(reason)) throw new WireDecodeError("malformed", "approval-end.reason must be string");
+				frame.reason = reason;
 			}
 			return frame;
 		}
 		case "question-request": {
-			if (!isString(raw.id) || !isString(raw.question)) {
+			const id = own(raw, "id");
+			const question = own(raw, "question");
+			if (!isString(id) || !isString(question)) {
 				throw new WireDecodeError("malformed", "question-request requires id and question strings");
 			}
 			const frame: HostFrame = {
 				t: "question-request",
-				id: raw.id,
-				question: raw.question,
-				options: parseQuestionOptions(raw.options, "question-request.options"),
+				id,
+				question,
+				options: parseQuestionOptions(own(raw, "options"), "question-request.options"),
 			};
-			if (raw.recommended !== undefined) {
-				if (!isNumber(raw.recommended)) throw new WireDecodeError("malformed", "question-request.recommended must be a number");
-				frame.recommended = raw.recommended;
+			const recommended = own(raw, "recommended");
+			if (recommended !== undefined) {
+				if (!isInteger(recommended) || recommended < 0) {
+					throw new WireDecodeError(
+						"malformed",
+						"question-request.recommended must be a non-negative integer",
+					);
+				}
+				frame.recommended = recommended;
 			}
-			if (raw.confirmIssues !== undefined) {
-				frame.confirmIssues = parseConfirmIssues(raw.confirmIssues, "question-request.confirmIssues");
+			const confirmIssues = own(raw, "confirmIssues");
+			if (confirmIssues !== undefined) {
+				frame.confirmIssues = parseConfirmIssues(confirmIssues, "question-request.confirmIssues");
 			}
 			return frame;
 		}
 		case "question-end": {
-			if (!isString(raw.id)) throw new WireDecodeError("malformed", "question-end requires id string");
-			return { t: "question-end", id: raw.id };
+			const id = own(raw, "id");
+			if (!isString(id)) throw new WireDecodeError("malformed", "question-end requires id string");
+			return { t: "question-end", id };
 		}
 		case "snapshot": {
-			if (!isString(raw.sessionId) || !isBoolean(raw.isStreaming)) {
+			const sessionId = own(raw, "sessionId");
+			const isStreaming = own(raw, "isStreaming");
+			if (!isString(sessionId) || !isBoolean(isStreaming)) {
 				throw new WireDecodeError("malformed", "snapshot requires sessionId string and isStreaming boolean");
 			}
-			if (!Array.isArray(raw.messages) || !Array.isArray(raw.activeTools)) {
+			const messages = own(raw, "messages");
+			const activeTools = own(raw, "activeTools");
+			if (!Array.isArray(messages) || !Array.isArray(activeTools)) {
 				throw new WireDecodeError("malformed", "snapshot requires messages and activeTools arrays");
 			}
 			const frame: HostFrame = {
 				t: "snapshot",
-				sessionId: raw.sessionId,
-				isStreaming: raw.isStreaming,
-				messages: raw.messages.map((m, i) => parseWireMessage(m, `snapshot.messages[${i}]`)),
-				activeTools: raw.activeTools.map((tool, i) => parseActiveTool(tool, `snapshot.activeTools[${i}]`)),
+				sessionId,
+				isStreaming,
+				messages: messages.map((m, i) => parseWireMessage(m, `snapshot.messages[${i}]`)),
+				activeTools: activeTools.map((tool, i) => parseActiveTool(tool, `snapshot.activeTools[${i}]`)),
 			};
-			if (raw.stream !== undefined) frame.stream = parseWireMessage(raw.stream, "snapshot.stream");
+			const stream = own(raw, "stream");
+			if (stream !== undefined) frame.stream = parseWireMessage(stream, "snapshot.stream");
 			return frame;
 		}
 		case "error": {
-			if (!isString(raw.message)) {
+			const message = own(raw, "message");
+			if (!isString(message)) {
 				throw new WireDecodeError("malformed", "error requires message string");
 			}
-			const frame: HostFrame = { t: "error", message: raw.message };
-			if (raw.code !== undefined) {
-				if (!isString(raw.code)) throw new WireDecodeError("malformed", "error.code must be string");
-				frame.code = raw.code;
+			const frame: HostFrame = { t: "error", message };
+			const code = own(raw, "code");
+			if (code !== undefined) {
+				if (!isString(code)) throw new WireDecodeError("malformed", "error.code must be string");
+				frame.code = code;
 			}
 			return frame;
 		}
 		case "bye": {
 			const frame: HostFrame = { t: "bye" };
-			if (raw.reason !== undefined) {
-				if (!isString(raw.reason)) throw new WireDecodeError("malformed", "bye.reason must be string");
-				frame.reason = raw.reason;
+			const reason = own(raw, "reason");
+			if (reason !== undefined) {
+				if (!isString(reason)) throw new WireDecodeError("malformed", "bye.reason must be string");
+				frame.reason = reason;
 			}
 			return frame;
 		}
@@ -635,74 +815,85 @@ function parseHostFrame(raw: Record<string, unknown>): HostFrame {
 }
 
 function parseClientFrame(raw: Record<string, unknown>): ClientFrame {
-	const t = raw.t;
+	const t = own(raw, "t");
 	if (!isString(t)) {
 		throw new WireDecodeError("missing_tag", "client frame missing t");
 	}
 
 	switch (t) {
 		case "hello": {
-			const proto = requireProto(raw.proto, "hello");
+			const proto = requireProto(own(raw, "proto"), "hello");
 			const frame: ClientFrame = { t: "hello", proto };
-			if (raw.name !== undefined) {
-				if (!isString(raw.name)) throw new WireDecodeError("malformed", "hello.name must be string");
-				frame.name = raw.name;
+			const name = own(raw, "name");
+			if (name !== undefined) {
+				if (!isString(name)) throw new WireDecodeError("malformed", "hello.name must be string");
+				frame.name = name;
 			}
-			if (raw.ticket !== undefined) {
-				if (!isString(raw.ticket)) throw new WireDecodeError("malformed", "hello.ticket must be string");
-				frame.ticket = raw.ticket;
+			const ticket = own(raw, "ticket");
+			if (ticket !== undefined) {
+				if (!isString(ticket)) throw new WireDecodeError("malformed", "hello.ticket must be string");
+				frame.ticket = ticket;
 			}
 			return frame;
 		}
 		case "prompt": {
-			if (!isString(raw.text)) throw new WireDecodeError("malformed", "prompt requires text string");
-			const frame: ClientFrame = { t: "prompt", text: raw.text };
-			const images = parseImages(raw.images, "prompt.images");
+			const text = own(raw, "text");
+			if (!isString(text)) throw new WireDecodeError("malformed", "prompt requires text string");
+			const frame: ClientFrame = { t: "prompt", text };
+			const images = parseImages(own(raw, "images"), "prompt.images");
 			if (images) frame.images = images;
 			return frame;
 		}
 		case "approve": {
-			if (!isString(raw.id)) throw new WireDecodeError("malformed", "approve requires id string");
-			return { t: "approve", id: raw.id };
+			const id = own(raw, "id");
+			if (!isString(id)) throw new WireDecodeError("malformed", "approve requires id string");
+			return { t: "approve", id };
 		}
 		case "deny": {
-			if (!isString(raw.id)) throw new WireDecodeError("malformed", "deny requires id string");
-			const frame: ClientFrame = { t: "deny", id: raw.id };
-			if (raw.reason !== undefined) {
-				if (!isString(raw.reason)) throw new WireDecodeError("malformed", "deny.reason must be string");
-				frame.reason = raw.reason;
+			const id = own(raw, "id");
+			if (!isString(id)) throw new WireDecodeError("malformed", "deny requires id string");
+			const frame: ClientFrame = { t: "deny", id };
+			const reason = own(raw, "reason");
+			if (reason !== undefined) {
+				if (!isString(reason)) throw new WireDecodeError("malformed", "deny.reason must be string");
+				frame.reason = reason;
 			}
 			return frame;
 		}
 		case "answer": {
-			if (!isString(raw.id)) throw new WireDecodeError("malformed", "answer requires id string");
-			if (raw.selected !== undefined && !isString(raw.selected)) {
+			const id = own(raw, "id");
+			if (!isString(id)) throw new WireDecodeError("malformed", "answer requires id string");
+			const selected = own(raw, "selected");
+			const custom = own(raw, "custom");
+			if (selected !== undefined && !isString(selected)) {
 				throw new WireDecodeError("malformed", "answer.selected must be string");
 			}
-			if (raw.custom !== undefined && !isString(raw.custom)) {
+			if (custom !== undefined && !isString(custom)) {
 				throw new WireDecodeError("malformed", "answer.custom must be string");
 			}
-			if ((raw.selected === undefined) === (raw.custom === undefined)) {
+			if ((selected === undefined) === (custom === undefined)) {
 				throw new WireDecodeError("malformed", "answer requires exactly one of selected or custom");
 			}
-			const frame: ClientFrame = { t: "answer", id: raw.id };
-			if (raw.selected !== undefined) frame.selected = raw.selected;
-			if (raw.custom !== undefined) frame.custom = raw.custom;
+			const frame: ClientFrame = { t: "answer", id };
+			if (selected !== undefined) frame.selected = selected;
+			if (custom !== undefined) frame.custom = custom;
 			return frame;
 		}
 		case "abort":
 			return { t: "abort" };
 		case "steer": {
-			if (!isString(raw.text)) throw new WireDecodeError("malformed", "steer requires text string");
-			const frame: ClientFrame = { t: "steer", text: raw.text };
-			const images = parseImages(raw.images, "steer.images");
+			const text = own(raw, "text");
+			if (!isString(text)) throw new WireDecodeError("malformed", "steer requires text string");
+			const frame: ClientFrame = { t: "steer", text };
+			const images = parseImages(own(raw, "images"), "steer.images");
 			if (images) frame.images = images;
 			return frame;
 		}
 		case "followUp": {
-			if (!isString(raw.text)) throw new WireDecodeError("malformed", "followUp requires text string");
-			const frame: ClientFrame = { t: "followUp", text: raw.text };
-			const images = parseImages(raw.images, "followUp.images");
+			const text = own(raw, "text");
+			if (!isString(text)) throw new WireDecodeError("malformed", "followUp requires text string");
+			const frame: ClientFrame = { t: "followUp", text };
+			const images = parseImages(own(raw, "images"), "followUp.images");
 			if (images) frame.images = images;
 			return frame;
 		}
@@ -731,10 +922,27 @@ const CLIENT_TAGS = new Set(["hello", "prompt", "approve", "deny", "answer", "ab
 
 /**
  * Encode a frame to a JSON string (no trailing newline).
- * @throws Error when the value is not JSON-serializable.
+ * Rejects non-object frames and non-finite numbers (`NaN`, `Infinity`, `-Infinity`)
+ * so encoded output never silently turns numeric fields into `null`.
+ * @throws WireDecodeError | Error when the value is not safely JSON-serializable.
  */
 export function encodeFrame(frame: WireFrame): string {
-	return JSON.stringify(frame);
+	if (!isRecord(frame)) {
+		throw new WireDecodeError("malformed", "frame must be a JSON object");
+	}
+	const json = JSON.stringify(frame, (key, value: unknown) => {
+		if (typeof value === "number" && !Number.isFinite(value)) {
+			throw new WireDecodeError(
+				"malformed",
+				`cannot encode non-finite number${key ? ` at "${key}"` : ""}: ${String(value)}`,
+			);
+		}
+		return value;
+	});
+	if (typeof json !== "string") {
+		throw new WireDecodeError("malformed", "frame cannot be encoded to JSON");
+	}
+	return json;
 }
 
 /**
@@ -746,11 +954,12 @@ export function decodeHostFrame(input: unknown): HostFrame {
 	if (!isRecord(value)) {
 		throw new WireDecodeError("not_object", "host frame must be a JSON object");
 	}
-	if (!isString(value.t)) {
+	const t = own(value, "t");
+	if (!isString(t)) {
 		throw new WireDecodeError("missing_tag", "host frame missing t");
 	}
-	if (!HOST_TAGS.has(value.t)) {
-		throw new WireDecodeError("unknown_frame", `unknown host frame t=${value.t}`, value.t);
+	if (!HOST_TAGS.has(t)) {
+		throw new WireDecodeError("unknown_frame", `unknown host frame t=${t}`, t);
 	}
 	return parseHostFrame(value);
 }
@@ -763,11 +972,12 @@ export function decodeClientFrame(input: unknown): ClientFrame {
 	if (!isRecord(value)) {
 		throw new WireDecodeError("not_object", "client frame must be a JSON object");
 	}
-	if (!isString(value.t)) {
+	const t = own(value, "t");
+	if (!isString(t)) {
 		throw new WireDecodeError("missing_tag", "client frame missing t");
 	}
-	if (!CLIENT_TAGS.has(value.t)) {
-		throw new WireDecodeError("unknown_frame", `unknown client frame t=${value.t}`, value.t);
+	if (!CLIENT_TAGS.has(t)) {
+		throw new WireDecodeError("unknown_frame", `unknown client frame t=${t}`, t);
 	}
 	return parseClientFrame(value);
 }
@@ -780,12 +990,13 @@ export function decodeFrame(input: unknown): WireFrame {
 	if (!isRecord(value)) {
 		throw new WireDecodeError("not_object", "frame must be a JSON object");
 	}
-	if (!isString(value.t)) {
+	const t = own(value, "t");
+	if (!isString(t)) {
 		throw new WireDecodeError("missing_tag", "frame missing t");
 	}
-	if (HOST_TAGS.has(value.t)) return parseHostFrame(value);
-	if (CLIENT_TAGS.has(value.t)) return parseClientFrame(value);
-	throw new WireDecodeError("unknown_frame", `unknown frame t=${value.t}`, value.t);
+	if (HOST_TAGS.has(t)) return parseHostFrame(value);
+	if (CLIENT_TAGS.has(t)) return parseClientFrame(value);
+	throw new WireDecodeError("unknown_frame", `unknown frame t=${t}`, t);
 }
 
 /** Non-throwing host decode. */

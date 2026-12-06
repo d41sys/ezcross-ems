@@ -24,83 +24,164 @@ import {
 } from "./codec.ts";
 import type { ClientFrame, HostFrame, WireFrame } from "./types.ts";
 
+export const DEFAULT_MAX_CARRY_BYTES = 4 * 1024 * 1024;
+
+export interface NdjsonDecoderOptions {
+	/** Maximum UTF-8 byte length of a single buffered/incoming NDJSON line. Defaults to 4 MiB. */
+	maxCarryBytes?: number;
+}
+
+const utf8Encoder = new TextEncoder();
+
+function utf8ByteLength(text: string): number {
+	if (text.length === 0) return 0;
+	if (typeof Buffer !== "undefined") {
+		return Buffer.byteLength(text, "utf8");
+	}
+	return utf8Encoder.encode(text).byteLength;
+}
+
 /** Encode one frame as a single NDJSON line (JSON + trailing newline). */
 export function encodeNdjsonLine(frame: WireFrame): string {
-	return `${encodeFrame(frame)}\n`;
+	const json = encodeFrame(frame);
+	if (json.includes("\n") || json.includes("\r")) {
+		throw new WireDecodeError("malformed", "encoded NDJSON frame contains unescaped line break");
+	}
+	return `${json}\n`;
 }
 
 /**
  * Incremental NDJSON parser. Chunks may split mid-line; the trailing partial
- * line is retained until the next push (or flush).
+ * line is retained until the next push (or flush), bounded by `maxCarryBytes`.
  *
- * Empty lines are skipped. Complete lines that are not valid JSON yield
- * {@link WireDecodeError} with code `invalid_json` when using the throwing
- * push helpers; use {@link NdjsonDecoder.pushRaw} for tolerant raw JSON parse.
+ * Empty lines and `\r\n` line endings are handled cleanly. Complete lines that
+ * are not valid JSON yield {@link WireDecodeError} with code `invalid_json`
+ * when using the throwing push helpers; use {@link NdjsonDecoder.pushRaw} for
+ * raw JSON parse or {@link NdjsonDecoder.tryPush} for non-throwing results.
  */
 export class NdjsonDecoder {
 	#carry = "";
+	#carryBytes = 0;
+	readonly #maxCarryBytes: number;
+
+	constructor(options: NdjsonDecoderOptions = {}) {
+		const max = options.maxCarryBytes ?? DEFAULT_MAX_CARRY_BYTES;
+		if (typeof max !== "number" || !Number.isSafeInteger(max) || max <= 0) {
+			throw new RangeError(`maxCarryBytes must be a positive safe integer, got ${String(max)}`);
+		}
+		this.#maxCarryBytes = max;
+	}
 
 	/** Bytes/text still waiting for a terminating newline. */
 	get carry(): string {
 		return this.#carry;
 	}
 
+	/** Configured maximum UTF-8 byte length for a single NDJSON line. */
+	get maxCarryBytes(): number {
+		return this.#maxCarryBytes;
+	}
+
 	/** Reset carry buffer. */
 	reset(): void {
 		this.#carry = "";
+		this.#carryBytes = 0;
 	}
 
-	/**
-	 * Push a text chunk; returns complete JSON values (not yet frame-validated).
-	 * Invalid complete lines throw {@link WireDecodeError}.
-	 */
-	pushRaw(chunk: string): unknown[] {
-		const combined = this.#carry + chunk;
-		const lines = combined.split("\n");
-		this.#carry = lines.pop() ?? "";
-		const items: unknown[] = [];
-		for (const line of lines) {
+	#overflowError(): WireDecodeError {
+		return new WireDecodeError(
+			"malformed",
+			`NDJSON line exceeds maxCarryBytes (${this.#maxCarryBytes})`,
+		);
+	}
+
+	#pushWith<T>(chunk: string, decode: (value: unknown) => T): T[] {
+		const items: T[] = [];
+		let start = 0;
+
+		while (start < chunk.length) {
+			const nl = chunk.indexOf("\n", start);
+			if (nl === -1) {
+				const rest = start === 0 ? chunk : chunk.slice(start);
+				const restBytes = utf8ByteLength(rest);
+				if (this.#carryBytes + restBytes > this.#maxCarryBytes) {
+					this.reset();
+					throw this.#overflowError();
+				}
+				this.#carry += rest;
+				this.#carryBytes += restBytes;
+				break;
+			}
+
+			const piece = chunk.slice(start, nl);
+			start = nl + 1;
+
+			const hasTrailingCr = piece.length > 0 ? piece.endsWith("\r") : this.#carry.endsWith("\r");
+			const lineBytes = this.#carryBytes + utf8ByteLength(piece) - (hasTrailingCr ? 1 : 0);
+			if (lineBytes > this.#maxCarryBytes) {
+				this.reset();
+				throw this.#overflowError();
+			}
+
+			const rawLine = this.#carry + piece;
+			this.reset();
+
+			const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
 			const trimmed = line.trim();
 			if (!trimmed) continue;
+
+			let parsed: unknown;
 			try {
-				items.push(JSON.parse(trimmed) as unknown);
+				parsed = JSON.parse(trimmed) as unknown;
 			} catch (err) {
 				throw new WireDecodeError("invalid_json", "invalid NDJSON line", err);
 			}
+			items.push(decode(parsed));
 		}
+
 		return items;
 	}
 
-	/** Push chunk and decode each complete line as any {@link WireFrame}. */
-	push(chunk: string): WireFrame[] {
-		return this.pushRaw(chunk).map((item) => decodeFrame(item));
-	}
+	#tryPushWith<T>(chunk: string, decode: (value: unknown) => DecodeResult<T>): DecodeResult<T>[] {
+		const results: DecodeResult<T>[] = [];
+		let start = 0;
 
-	/** Push chunk and decode each complete line as a {@link HostFrame}. */
-	pushHost(chunk: string): HostFrame[] {
-		return this.pushRaw(chunk).map((item) => decodeHostFrame(item));
-	}
+		while (start < chunk.length) {
+			const nl = chunk.indexOf("\n", start);
+			if (nl === -1) {
+				const rest = start === 0 ? chunk : chunk.slice(start);
+				const restBytes = utf8ByteLength(rest);
+				if (this.#carryBytes + restBytes > this.#maxCarryBytes) {
+					this.reset();
+					results.push({ ok: false, error: this.#overflowError() });
+					break;
+				}
+				this.#carry += rest;
+				this.#carryBytes += restBytes;
+				break;
+			}
 
-	/** Push chunk and decode each complete line as a {@link ClientFrame}. */
-	pushClient(chunk: string): ClientFrame[] {
-		return this.pushRaw(chunk).map((item) => decodeClientFrame(item));
-	}
+			const piece = chunk.slice(start, nl);
+			start = nl + 1;
 
-	/**
-	 * Non-throwing push: each complete line becomes a {@link DecodeResult}.
-	 * Invalid JSON lines are returned as failed results; carry still advances.
-	 */
-	tryPush(chunk: string): DecodeResult<WireFrame>[] {
-		const combined = this.#carry + chunk;
-		const lines = combined.split("\n");
-		this.#carry = lines.pop() ?? "";
-		const results: DecodeResult<WireFrame>[] = [];
-		for (const line of lines) {
+			const hasTrailingCr = piece.length > 0 ? piece.endsWith("\r") : this.#carry.endsWith("\r");
+			const lineBytes = this.#carryBytes + utf8ByteLength(piece) - (hasTrailingCr ? 1 : 0);
+			if (lineBytes > this.#maxCarryBytes) {
+				this.reset();
+				results.push({ ok: false, error: this.#overflowError() });
+				continue;
+			}
+
+			const rawLine = this.#carry + piece;
+			this.reset();
+
+			const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
 			const trimmed = line.trim();
 			if (!trimmed) continue;
+
 			try {
-				const value = JSON.parse(trimmed) as unknown;
-				results.push(tryDecodeFrame(value));
+				const parsed = JSON.parse(trimmed) as unknown;
+				results.push(decode(parsed));
 			} catch (err) {
 				results.push({
 					ok: false,
@@ -108,58 +189,149 @@ export class NdjsonDecoder {
 				});
 			}
 		}
+
 		return results;
 	}
 
-	tryPushHost(chunk: string): DecodeResult<HostFrame>[] {
-		return this.tryPush(chunk).map((r) => {
-			if (!r.ok) return r;
-			return tryDecodeHostFrame(r.frame);
-		});
+	/**
+	 * Push a text chunk; returns complete JSON values (not yet frame-validated).
+	 * Invalid complete lines or lines exceeding `maxCarryBytes` throw {@link WireDecodeError}
+	 * and leave `carry` cleared.
+	 */
+	pushRaw(chunk: string): unknown[] {
+		return this.#pushWith(chunk, (value) => value);
 	}
 
-	tryPushClient(chunk: string): DecodeResult<ClientFrame>[] {
-		return this.tryPush(chunk).map((r) => {
-			if (!r.ok) return r;
-			return tryDecodeClientFrame(r.frame);
-		});
+	/** Push chunk and decode each complete line as any {@link WireFrame}. */
+	push(chunk: string): WireFrame[] {
+		return this.#pushWith(chunk, decodeFrame);
+	}
+
+	/** Push chunk and decode each complete line as a {@link HostFrame}. */
+	pushHost(chunk: string): HostFrame[] {
+		return this.#pushWith(chunk, decodeHostFrame);
+	}
+
+	/** Push chunk and decode each complete line as a {@link ClientFrame}. */
+	pushClient(chunk: string): ClientFrame[] {
+		return this.#pushWith(chunk, decodeClientFrame);
 	}
 
 	/**
-	 * If carry holds a complete JSON value with no trailing newline (EOF),
-	 * parse and clear it. Returns null when carry is empty or incomplete JSON.
+	 * Non-throwing push: each complete line becomes a {@link DecodeResult}.
+	 * Invalid JSON lines and oversized lines are returned as failed results; carry resets cleanly.
 	 */
-	flushRaw(): unknown | null {
-		const trimmed = this.#carry.trim();
-		this.#carry = "";
-		if (!trimmed) return null;
+	tryPush(chunk: string): DecodeResult<WireFrame>[] {
+		return this.#tryPushWith(chunk, tryDecodeFrame);
+	}
+
+	tryPushHost(chunk: string): DecodeResult<HostFrame>[] {
+		return this.#tryPushWith(chunk, tryDecodeHostFrame);
+	}
+
+	tryPushClient(chunk: string): DecodeResult<ClientFrame>[] {
+		return this.#tryPushWith(chunk, tryDecodeClientFrame);
+	}
+
+	#flushRawEntry(): { hasValue: false } | { hasValue: true; value: unknown } {
+		const raw = this.#carry;
+		this.reset();
+		const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+		const trimmed = line.trim();
+		if (!trimmed) return { hasValue: false };
 		try {
-			return JSON.parse(trimmed) as unknown;
+			return { hasValue: true, value: JSON.parse(trimmed) as unknown };
 		} catch (err) {
 			throw new WireDecodeError("invalid_json", "invalid NDJSON trailing payload", err);
 		}
 	}
 
+	#tryFlushWith<T>(decode: (value: unknown) => DecodeResult<T>): DecodeResult<T> | null {
+		let entry: { hasValue: false } | { hasValue: true; value: unknown };
+		try {
+			entry = this.#flushRawEntry();
+		} catch (err) {
+			return {
+				ok: false,
+				error:
+					err instanceof WireDecodeError
+						? err
+						: new WireDecodeError("malformed", err instanceof Error ? err.message : String(err), err),
+			};
+		}
+		if (!entry.hasValue) return null;
+		return decode(entry.value);
+	}
+
+	/**
+	 * If carry holds a complete JSON value with no trailing newline (EOF),
+	 * parse and clear it. Returns null when carry is empty.
+	 */
+	flushRaw(): unknown | null {
+		const entry = this.#flushRawEntry();
+		return entry.hasValue ? entry.value : null;
+	}
+
 	flush(): WireFrame | null {
-		const value = this.flushRaw();
-		return value === null ? null : decodeFrame(value);
+		const entry = this.#flushRawEntry();
+		return entry.hasValue ? decodeFrame(entry.value) : null;
+	}
+
+	flushHost(): HostFrame | null {
+		const entry = this.#flushRawEntry();
+		return entry.hasValue ? decodeHostFrame(entry.value) : null;
+	}
+
+	flushClient(): ClientFrame | null {
+		const entry = this.#flushRawEntry();
+		return entry.hasValue ? decodeClientFrame(entry.value) : null;
+	}
+
+	tryFlush(): DecodeResult<WireFrame> | null {
+		return this.#tryFlushWith(tryDecodeFrame);
+	}
+
+	tryFlushHost(): DecodeResult<HostFrame> | null {
+		return this.#tryFlushWith(tryDecodeHostFrame);
+	}
+
+	tryFlushClient(): DecodeResult<ClientFrame> | null {
+		return this.#tryFlushWith(tryDecodeClientFrame);
 	}
 }
 
 /**
  * Split a full NDJSON buffer into frames in one shot (no carry).
+ * Enforces `direction` on every line including a trailing line without `\n`.
  * Useful for tests and offline replay.
  */
-export function decodeNdjsonBuffer(text: string, direction: "any" | "host" | "client" = "any"): WireFrame[] {
-	const decoder = new NdjsonDecoder();
-	const frames =
-		direction === "host"
-			? decoder.pushHost(text)
-			: direction === "client"
-				? decoder.pushClient(text)
-				: decoder.push(text);
-	const trailing = text.endsWith("\n") ? null : decoder.flush();
-	if (trailing) frames.push(trailing);
-	else decoder.reset();
+export function decodeNdjsonBuffer(text: string, direction: "host", options?: NdjsonDecoderOptions): HostFrame[];
+export function decodeNdjsonBuffer(text: string, direction: "client", options?: NdjsonDecoderOptions): ClientFrame[];
+export function decodeNdjsonBuffer(
+	text: string,
+	direction?: "any" | "host" | "client",
+	options?: NdjsonDecoderOptions,
+): WireFrame[];
+export function decodeNdjsonBuffer(
+	text: string,
+	direction: "any" | "host" | "client" = "any",
+	options?: NdjsonDecoderOptions,
+): WireFrame[] {
+	const decoder = new NdjsonDecoder(options);
+	if (direction === "host") {
+		const frames = decoder.pushHost(text);
+		const trailing = decoder.flushHost();
+		if (trailing !== null) frames.push(trailing);
+		return frames;
+	}
+	if (direction === "client") {
+		const frames = decoder.pushClient(text);
+		const trailing = decoder.flushClient();
+		if (trailing !== null) frames.push(trailing);
+		return frames;
+	}
+	const frames = decoder.push(text);
+	const trailing = decoder.flush();
+	if (trailing !== null) frames.push(trailing);
 	return frames;
 }

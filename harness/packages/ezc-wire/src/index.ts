@@ -23,7 +23,9 @@ export {
 	type DecodeResult,
 } from "./codec.ts";
 export {
+	DEFAULT_MAX_CARRY_BYTES,
 	NdjsonDecoder,
 	encodeNdjsonLine,
 	decodeNdjsonBuffer,
+	type NdjsonDecoderOptions,
 } from "./stream.ts";
