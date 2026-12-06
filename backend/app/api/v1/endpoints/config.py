@@ -3,10 +3,11 @@
 GET  /config          — List params for a scope
 PATCH /config/{key}  — Upsert a param (scope + scope_id in body)
 
-Authorization:
-  - global scope  : Role.ADMIN only
-  - workspace scope: workspace membership (ADMIN+)
-  - environment scope: environment ownership (MEMBER+)
+Authorization (enforced in ConfigService):
+  - global scope      : any authenticated user (read), Role.ADMIN (write)
+  - workspace scope   : workspace member (read), workspace ADMIN/OWNER (write)
+  - environment scope : environment owner (read & write)
+  - platform Role.ADMIN may read/write any existing workspace or environment
 """
 
 from __future__ import annotations
@@ -35,11 +36,18 @@ async def list_config_params(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[ConfigParameterRead]:
-    """List config parameters for the given scope."""
-    await ConfigService.authorize_scope(
-        db, user=current_user, scope=scope, scope_id=scope_id, write=False
+    """List config parameters for the given scope.
+
+    - ``scope=global`` is readable by any authenticated user.
+    - ``scope=workspace`` requires workspace membership.
+    - ``scope=environment`` requires environment ownership.
+    """
+    rows = await ConfigService.list_params_for_user(
+        db,
+        current_user,
+        scope=scope,
+        scope_id=scope_id,
     )
-    rows = await ConfigService.list_params(db, scope=scope, scope_id=scope_id)
     return [ConfigParameterRead.model_validate(r) for r in rows]
 
 
@@ -50,19 +58,20 @@ async def update_config_param(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ConfigParameterRead:
-    """Upsert a config parameter."""
-    scope = payload.scope
-    await ConfigService.authorize_scope(
-        db, user=current_user, scope=scope, scope_id=payload.scope_id, write=True
-    )
+    """Upsert a config parameter.
 
-    row = await ConfigService.set_param(
+    Authorization rules (enforced in ConfigService):
+    - ``scope=global``      → Role.ADMIN required
+    - ``scope=workspace``   → ADMIN/OWNER workspace role required
+    - ``scope=environment`` → environment ownership required
+    """
+    row = await ConfigService.set_param_for_user(
         db,
+        current_user,
         key=key,
         value=payload.value_json,
-        scope=scope,
+        scope=payload.scope,
         scope_id=payload.scope_id,
-        updated_by=current_user.id,
         description=payload.description,
     )
     return ConfigParameterRead.model_validate(row)

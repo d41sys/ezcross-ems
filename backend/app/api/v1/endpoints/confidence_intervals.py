@@ -10,9 +10,11 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.deps import get_current_user
+from app.models.user import User
 from app.services.optimization.confidence_intervals import compute_confidence_intervals
 from app.services.optimization.schemas import ProblemInputs
 
@@ -58,6 +60,7 @@ class ConfidenceIntervalResponse(BaseModel):
 )
 async def compute_confidence_intervals_endpoint(
     request: ConfidenceIntervalRequest,
+    _current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Compute confidence intervals for stochastic algorithm.
 
@@ -108,7 +111,9 @@ async def compute_confidence_intervals_endpoint(
     "/confidence-intervals/supported-algorithms",
     response_model=list[str],
 )
-async def get_supported_algorithms() -> list[str]:
+async def get_supported_algorithms(
+    _current_user: User = Depends(get_current_user),
+) -> list[str]:
     """Get list of algorithms that support confidence intervals.
 
     Returns

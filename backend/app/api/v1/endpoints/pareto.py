@@ -8,9 +8,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.deps import get_current_user
+from app.models.user import User
 from app.services.optimization.pareto_frontier import (
     compute_pareto_frontier,
     get_trade_off_recommendations,
@@ -68,6 +70,7 @@ class ParetoResponse(BaseModel):
 )
 async def compute_pareto_frontier_endpoint(
     request: ParetoRequest,
+    _current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Compute Pareto frontier from algorithm comparison results.
 

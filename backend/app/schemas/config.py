@@ -1,7 +1,9 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
+
+ConfigScope = Literal["global", "workspace", "environment"]
 
 
 class ConfigParameterRead(BaseModel):
@@ -20,8 +22,19 @@ class ConfigParameterRead(BaseModel):
 class ConfigParameterUpdate(BaseModel):
     value_json: Any
     description: str | None = None
-    scope: str = "global"
+    scope: ConfigScope = "global"
     scope_id: int | None = None
+
+    @model_validator(mode="after")
+    def validate_scope_id(self) -> Self:
+        if self.scope == "global":
+            if self.scope_id is not None:
+                raise ValueError("scope_id must be null for global scope")
+        elif self.scope_id is None or self.scope_id <= 0:
+            raise ValueError(
+                f"scope_id must be a positive integer for {self.scope!r} scope"
+            )
+        return self
 
 
 class ScopedParameters(BaseModel):

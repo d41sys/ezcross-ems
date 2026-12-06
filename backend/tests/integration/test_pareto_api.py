@@ -10,10 +10,12 @@ from httpx import AsyncClient
 @pytest.mark.asyncio
 async def test_pareto_frontier_basic(
     client: AsyncClient,
+    auth_headers: dict[str, str],
 ):
     """Test POST /pareto-frontier with basic two-objective comparison."""
     response = await client.post(
         "/api/v1/pareto-frontier",
+        headers=auth_headers,
         json={
             "algorithm_results": [
                 {
@@ -59,10 +61,12 @@ async def test_pareto_frontier_basic(
 @pytest.mark.asyncio
 async def test_pareto_frontier_single_objective(
     client: AsyncClient,
+    auth_headers: dict[str, str],
 ):
     """Test POST /pareto-frontier with single objective."""
     response = await client.post(
         "/api/v1/pareto-frontier",
+        headers=auth_headers,
         json={
             "algorithm_results": [
                 {
@@ -88,10 +92,12 @@ async def test_pareto_frontier_single_objective(
 @pytest.mark.asyncio
 async def test_pareto_frontier_cost_and_reliability(
     client: AsyncClient,
+    auth_headers: dict[str, str],
 ):
     """Test POST /pareto-frontier with cost and reliability as maximization."""
     response = await client.post(
         "/api/v1/pareto-frontier",
+        headers=auth_headers,
         json={
             "algorithm_results": [
                 {
@@ -120,10 +126,12 @@ async def test_pareto_frontier_cost_and_reliability(
 @pytest.mark.asyncio
 async def test_pareto_frontier_three_objectives(
     client: AsyncClient,
+    auth_headers: dict[str, str],
 ):
     """Test POST /pareto-frontier with three objectives."""
     response = await client.post(
         "/api/v1/pareto-frontier",
+        headers=auth_headers,
         json={
             "algorithm_results": [
                 {
@@ -165,10 +173,12 @@ async def test_pareto_frontier_three_objectives(
 @pytest.mark.asyncio
 async def test_pareto_frontier_fewer_than_two_algorithms(
     client: AsyncClient,
+    auth_headers: dict[str, str],
 ):
     """Test POST /pareto-frontier rejects fewer than 2 algorithms."""
     response = await client.post(
         "/api/v1/pareto-frontier",
+        headers=auth_headers,
         json={
             "algorithm_results": [
                 {
@@ -183,10 +193,10 @@ async def test_pareto_frontier_fewer_than_two_algorithms(
 
 
 @pytest.mark.asyncio
-async def test_pareto_frontier_no_auth_required(
+async def test_pareto_frontier_requires_auth(
     client: AsyncClient,
 ):
-    """Test POST /pareto-frontier works without authentication (public endpoint)."""
+    """Test POST /pareto-frontier rejects unauthenticated requests."""
     response = await client.post(
         "/api/v1/pareto-frontier",
         json={
@@ -203,7 +213,4 @@ async def test_pareto_frontier_no_auth_required(
         },
     )
 
-    assert response.status_code == 200
-    data = response.json()
-    assert data["num_total"] == 2
-    assert data["recommendations"]
+    assert response.status_code in (401, 403)
