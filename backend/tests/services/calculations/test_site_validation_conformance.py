@@ -302,3 +302,58 @@ class TestSiteValidationEdgeCases:
             ("INVALID_EFFICIENCY", "chp-bad-parts"),
             ("INVALID_EFFICIENCY", "hp-high-cop"),
         ]
+
+    def test_null_ids_and_carriers_coerce_to_empty_string_for_ts_parity(self) -> None:
+        null_and_omitted = validate_site_model(
+            {
+                "id": None,
+                "assets": [
+                    {"id": None, "asset_type": None},
+                    {"asset_type": "GRID"},
+                ],
+                "connections": [
+                    {
+                        "id": None,
+                        "source_id": None,
+                        "target_id": None,
+                        "carrier": None,
+                    },
+                    {},
+                ],
+            }
+        )
+        assert null_and_omitted["valid"] is False
+        assert [(i["code"], i["target_id"]) for i in null_and_omitted["issues"]] == [
+            ("CARRIER_MISMATCH", "->:"),
+            ("CARRIER_MISMATCH", "->:"),
+            ("DUPLICATE_ASSET_ID", ""),
+            ("DUPLICATE_CONNECTION", "->:"),
+            ("INVALID_ASSET_TYPE", ""),
+            ("SELF_LOOP_CONNECTION", "->:"),
+            ("SELF_LOOP_CONNECTION", "->:"),
+        ]
+        for issue in null_and_omitted["issues"]:
+            assert "None" not in issue["target_id"]
+            assert "None" not in issue["message"]
+
+        dangling_null = validate_site_model(
+            {
+                "id": "null-conn-site",
+                "assets": [{"id": "grid-1", "asset_type": "GRID"}],
+                "connections": [
+                    {
+                        "source_id": None,
+                        "target_id": "grid-1",
+                        "carrier": None,
+                    }
+                ],
+            }
+        )
+        assert dangling_null["valid"] is False
+        assert [(i["code"], i["target_id"]) for i in dangling_null["issues"]] == [
+            ("CARRIER_MISMATCH", "->grid-1:"),
+            ("DANGLING_CONNECTION", "->grid-1:"),
+        ]
+        for issue in dangling_null["issues"]:
+            assert "None" not in issue["target_id"]
+            assert "None" not in issue["message"]

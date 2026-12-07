@@ -86,6 +86,10 @@ def _is_finite_number(value: Any) -> TypeGuard[int | float]:
     )
 
 
+def _as_str(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
 def _make_issue(
     code: str,
     severity: Severity,
@@ -267,7 +271,7 @@ def validate_site_model(site: dict[str, Any]) -> dict[str, Any]:
     non_curtailable_pv_ids: list[str] = []
 
     for asset in assets:
-        asset_id = str(asset.get("id", ""))
+        asset_id = _as_str(asset.get("id"))
         if asset_id in seen_asset_ids:
             if asset_id not in duplicate_asset_ids:
                 duplicate_asset_ids.add(asset_id)
@@ -284,8 +288,12 @@ def validate_site_model(site: dict[str, Any]) -> dict[str, Any]:
         seen_asset_ids.add(asset_id)
         assets_by_id[asset_id] = asset
 
-        asset_type = asset.get("asset_type")
-        if not isinstance(asset_type, str) or asset_type not in CANONICAL_ASSET_TYPES:
+        raw_asset_type = asset.get("asset_type")
+        asset_type = _as_str(raw_asset_type)
+        if (
+            not isinstance(raw_asset_type, str)
+            or asset_type not in CANONICAL_ASSET_TYPES
+        ):
             issues.append(
                 _make_issue(
                     "INVALID_ASSET_TYPE",
@@ -323,9 +331,9 @@ def validate_site_model(site: dict[str, Any]) -> dict[str, Any]:
 
     seen_connections: set[tuple[str, str, str]] = set()
     for conn in connections:
-        source_id = str(conn.get("source_id", ""))
-        target_id = str(conn.get("target_id", ""))
-        carrier = str(conn.get("carrier", ""))
+        source_id = _as_str(conn.get("source_id"))
+        target_id = _as_str(conn.get("target_id"))
+        carrier = _as_str(conn.get("carrier"))
         raw_conn_id = conn.get("id")
         conn_id = (
             raw_conn_id
