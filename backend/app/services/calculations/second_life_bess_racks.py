@@ -957,21 +957,23 @@ class _SlopeTrickCurve:
         self.w_scale = 1.0
         self.s_scale = 1.0
 
-    def scale_self_discharge(self, alpha: float) -> None:
+    def scale_backward(self, alpha: float) -> None:
+        """Transform W_t(y) into V_t(E) = W_t(alpha * E) (contractive on slopes)."""
         if alpha == 1.0:
             return
-        self.left_x *= alpha
-        self.w_scale *= alpha
-        self.s_scale /= alpha
-        if self.w_scale < _RENORM_LOW or self.s_scale > _RENORM_HIGH:
+        self.left_x /= alpha
+        self.w_scale /= alpha
+        self.s_scale *= alpha
+
+    def maybe_renormalize(self) -> None:
+        if self.w_scale > _RENORM_HIGH or self.s_scale < _RENORM_LOW:
             self.renormalize()
 
     def prefix_width_before_slope(self, actual_slope: float) -> float:
         if not self.blocks:
             return 0.0
-        raw_target = actual_slope / self.s_scale
-        tol = 1e-13 * max(1.0, abs(raw_target))
-        threshold = raw_target - tol
+        actual_tol = 1e-13 * max(1.0, abs(actual_slope))
+        threshold = (actual_slope - actual_tol) / self.s_scale
         bi = bisect.bisect_left(self.block_max_slopes, threshold)
         raw_terms: list[float] = list(self.block_widths[:bi])
         if bi < len(self.blocks):
@@ -1008,7 +1010,8 @@ class _SlopeTrickCurve:
             else:
                 hi = mid
 
-        tol = 1e-13 * max(1.0, abs(raw_s))
+        actual_tol = 1e-13 * max(1.0, abs(actual_slope))
+        tol = actual_tol / self.s_scale
         merged = False
         if lo < len(block) and abs(block[lo][0] - raw_s) <= tol:
             block[lo][1] += raw_w
@@ -1042,8 +1045,8 @@ class _SlopeTrickCurve:
     ) -> list[float]:
         """Exact infimal convolution with convex piecewise-linear h(u).
 
-        Returns the list of breakpoints ``X_j`` in ``g`` before insertion for
-        O(1)-per-step optimal backtracking.
+        Returns the list of breakpoints ``X_j`` before insertion for O(1)-per-step
+        optimal forward primal rollout.
         """
         x_points = [
             self.left_x + self.prefix_width_before_slope(slope)
@@ -1067,7 +1070,7 @@ class _SlopeTrickCurve:
         if self.left_x < e_min:
             need_raw = (e_min - self.left_x) / self.w_scale
             dy_raw_terms: list[float] = []
-            while self.blocks and self.block_widths[0] <= need_raw + 1e-14:
+            while self.blocks and self.block_widths[0] <= need_raw:
                 popped = self.blocks.pop(0)
                 popped_w = self.block_widths.pop(0)
                 self.block_max_slopes.pop(0)
@@ -1075,12 +1078,12 @@ class _SlopeTrickCurve:
                     dy_raw_terms.append(seg[0] * seg[1])
                 need_raw = max(0.0, need_raw - popped_w)
 
-            if self.blocks and need_raw > 1e-14:
+            if self.blocks and need_raw > 0.0:
                 block = self.blocks[0]
                 drop_idx = 0
-                while drop_idx < len(block) and need_raw > 1e-14:
+                while drop_idx < len(block) and need_raw > 0.0:
                     seg = block[drop_idx]
-                    if seg[1] <= need_raw + 1e-14:
+                    if seg[1] <= need_raw:
                         dy_raw_terms.append(seg[0] * seg[1])
                         need_raw = max(0.0, need_raw - seg[1])
                         drop_idx += 1
@@ -1110,17 +1113,17 @@ class _SlopeTrickCurve:
                 self.left_x = e_max
             max_raw = max(0.0, (e_max - self.left_x) / self.w_scale)
             excess_raw = max(0.0, self.total_raw_width - max_raw)
-            while self.blocks and self.block_widths[-1] <= excess_raw + 1e-14:
+            while self.blocks and self.block_widths[-1] <= excess_raw:
                 self.blocks.pop()
                 popped_w = self.block_widths.pop()
                 self.block_max_slopes.pop()
                 excess_raw = max(0.0, excess_raw - popped_w)
 
-            if self.blocks and excess_raw > 1e-14:
+            if self.blocks and excess_raw > 0.0:
                 block = self.blocks[-1]
-                while block and excess_raw > 1e-14:
+                while block and excess_raw > 0.0:
                     seg = block[-1]
-                    if seg[1] <= excess_raw + 1e-14:
+                    if seg[1] <= excess_raw:
                         block.pop()
                         excess_raw = max(0.0, excess_raw - seg[1])
                     else:
@@ -1135,31 +1138,6 @@ class _SlopeTrickCurve:
                     self.block_max_slopes[-1] = block[-1][0]
 
             self.total_raw_width = math.fsum(self.block_widths)
-
-    def argmin_and_min(self) -> tuple[float, float]:
-        dx_raw_terms: list[float] = []
-        dy_raw_terms: list[float] = []
-        for block in self.blocks:
-            for seg in block:
-                if seg[0] < 0.0:
-                    dx_raw_terms.append(seg[1])
-                    dy_raw_terms.append(seg[0] * seg[1])
-                else:
-                    x_opt = math.fsum(
-                        [self.left_x, math.fsum(dx_raw_terms) * self.w_scale]
-                    )
-                    y_opt = math.fsum(
-                        [
-                            self.left_y,
-                            math.fsum(dy_raw_terms) * (self.w_scale * self.s_scale),
-                        ]
-                    )
-                    return x_opt, y_opt
-        x_opt = math.fsum([self.left_x, math.fsum(dx_raw_terms) * self.w_scale])
-        y_opt = math.fsum(
-            [self.left_y, math.fsum(dy_raw_terms) * (self.w_scale * self.s_scale)]
-        )
-        return x_opt, y_opt
 
 
 def _meter_cost(
@@ -1732,21 +1710,71 @@ def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         for t in range(n_steps)
     ]
 
+    # 1) Unconditionally contractive forward reachability envelope (never divides by alpha)
+    fwd_min = [0.0] * (n_steps + 1)
+    fwd_max = [0.0] * (n_steps + 1)
+    fwd_min[0] = e0
+    fwd_max[0] = e0
+    for t in range(n_steps):
+        tr = transitions[t]
+        lo_next = max(e_min, alpha * fwd_min[t] + tr["u_min"])
+        hi_next = min(e_max, alpha * fwd_max[t] + tr["u_max"])
+        if lo_next > hi_next + _FEAS_TOL:
+            raise ValueError(
+                f"Dispatch problem is infeasible at step {t}: reachable SoC range "
+                f"[{lo_next}, {hi_next}] kWh is empty"
+            )
+        if lo_next > hi_next:
+            mid = 0.5 * (lo_next + hi_next)
+            lo_next = mid
+            hi_next = mid
+        fwd_min[t + 1] = lo_next
+        fwd_max[t + 1] = hi_next
+
+    term_lo = max(fwd_min[n_steps], e_term_min)
+    term_hi = min(fwd_max[n_steps], e_term_max)
+    if term_lo > term_hi + _FEAS_TOL:
+        raise ValueError(
+            f"Initial SoC energy {e0} kWh cannot reach terminal constraint "
+            f"[{e_term_min}, {e_term_max}] kWh (forward reachable terminal range "
+            f"[{fwd_min[n_steps]}, {fwd_max[n_steps]}] kWh)"
+        )
+    if term_lo > term_hi:
+        mid = 0.5 * (term_lo + term_hi)
+        term_lo = mid
+        term_hi = mid
+
+    # 2) Backward feasibility tightening clamped strictly inside [fwd_min[t], fwd_max[t]]
     feas_min = [0.0] * (n_steps + 1)
     feas_max = [0.0] * (n_steps + 1)
-    feas_min[n_steps] = e_term_min
-    feas_max[n_steps] = e_term_max
+    feas_min[n_steps] = term_lo
+    feas_max[n_steps] = term_hi
 
     for t in range(n_steps - 1, -1, -1):
         tr = transitions[t]
-        req_min = (feas_min[t + 1] - tr["u_max"]) / alpha
-        req_max = (feas_max[t + 1] - tr["u_min"]) / alpha
-        lo_t = max(e_min, req_min)
-        hi_t = min(e_max, req_max)
-        if lo_t > hi_t + _FEAS_TOL:
+        u_min_t = tr["u_min"]
+        u_max_t = tr["u_max"]
+        if (
+            alpha * fwd_max[t] + u_max_t < feas_min[t + 1] - _FEAS_TOL
+            or alpha * fwd_min[t] + u_min_t > feas_max[t + 1] + _FEAS_TOL
+        ):
             raise ValueError(
                 f"Dispatch problem is infeasible at step {t}: terminal and feeder "
-                f"constraints leave empty feasible SoC range [{lo_t}, {hi_t}] kWh"
+                f"constraints leave empty feasible SoC range"
+            )
+        if alpha * fwd_min[t] + u_max_t >= feas_min[t + 1]:
+            lo_t = fwd_min[t]
+        else:
+            lo_t = min(
+                fwd_max[t],
+                max(fwd_min[t], (feas_min[t + 1] - u_max_t) / alpha),
+            )
+        if alpha * fwd_max[t] + u_min_t <= feas_max[t + 1]:
+            hi_t = fwd_max[t]
+        else:
+            hi_t = max(
+                fwd_min[t],
+                min(fwd_max[t], (feas_max[t + 1] - u_min_t) / alpha),
             )
         if lo_t > hi_t:
             mid = 0.5 * (lo_t + hi_t)
@@ -1755,24 +1783,20 @@ def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         feas_min[t] = lo_t
         feas_max[t] = hi_t
 
-    if e0 < feas_min[0] - _FEAS_TOL or e0 > feas_max[0] + _FEAS_TOL:
-        raise ValueError(
-            f"Initial SoC energy {e0} kWh cannot reach terminal constraint "
-            f"[{e_term_min}, {e_term_max}] kWh (feasible initial range "
-            f"[{feas_min[0]}, {feas_max[0]}] kWh)"
-        )
+    # 3) Backward Slope Trick DP: V_t(E_t) = min_u { h_t(u) + V_{t+1}(alpha * E_t + u) }
+    # Slopes contract by alpha <= 1 at each step (never overflow to +-inf/NaN).
+    curve = _SlopeTrickCurve(feas_min[n_steps], 0.0)
+    if feas_max[n_steps] > feas_min[n_steps]:
+        curve.insert_segment(0.0, feas_max[n_steps] - feas_min[n_steps])
 
-    # Forward Slope Trick DP
-    curve = _SlopeTrickCurve(e0, 0.0)
     step_records: list[
         tuple[float, float, float, float, tuple[tuple[float, float], ...]]
-    ] = []
+    ] = [(0.0, 0.0, 0.0, 0.0, ())] * n_steps
     deep_negative_steps = 0
 
-    for t in range(n_steps):
-        curve.scale_self_discharge(alpha)
-        g_left = curve.left_x
-        g_right = curve.right_x
+    for t in range(n_steps - 1, -1, -1):
+        v_left = curve.left_x
+        v_right = curve.right_x
         tr = transitions[t]
 
         u_min = tr["u_min"]
@@ -1783,64 +1807,70 @@ def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         if tr["nonconvex_deep_negative"] and tr["charge_only_info"] is not None:
             deep_negative_steps += 1
             c_u_min, c_u_max, c_h0, c_segs = tr["charge_only_info"]
-            # Prefer exact charge-only branch whenever reachable domain stays feasible
-            # within the backward terminal feasibility envelope.
+            # Prefer exact charge-only branch whenever V_t stays reachable from E_0.
             if (
-                g_left + c_u_min <= feas_max[t + 1] + _FEAS_TOL
-                and g_right + c_u_max >= feas_min[t + 1] - _FEAS_TOL
+                v_left - c_u_max <= alpha * fwd_max[t] + _FEAS_TOL
+                and v_right - c_u_min >= alpha * fwd_min[t] - _FEAS_TOL
             ):
                 u_min = c_u_min
                 u_max = c_u_max
                 h_u_min = c_h0
                 h_segments = c_segs
 
-        x_points = curve.convolve(u_min, h_u_min, h_segments)
-        step_records.append(
-            (
-                u_min,
-                u_max,
-                g_left,
-                g_right,
-                tuple((x_points[j], h_segments[j][0]) for j in range(len(h_segments))),
-            )
+        # Reflect h_t(u) -> h_tilde_t(v) = h_t(-v) on [-u_max, -u_min]
+        v_min = -u_max
+        v_max = -u_min
+        h_u_max = math.fsum([h_u_min, *(w * s for w, s in h_segments)])
+        h_tilde_segs = [(w, -s) for w, s in reversed(h_segments)]
+
+        x_points = curve.convolve(v_min, h_u_max, h_tilde_segs)
+        step_records[t] = (
+            v_min,
+            v_max,
+            v_left,
+            v_right,
+            tuple((x_points[j], h_tilde_segs[j][0]) for j in range(len(h_tilde_segs))),
         )
-        curve.clip_domain(feas_min[t + 1], feas_max[t + 1])
+        curve.scale_backward(alpha)
+        curve.clip_domain(feas_min[t], feas_max[t])
+        curve.maybe_renormalize()
 
-    e_term_opt, dp_obj_eur = curve.argmin_and_min()
+    dp_obj_eur = curve.left_y
 
-    # Exact O(T) backward reconstruction of optimal energy transitions u_t*
+    # 4) Exact O(T) unconditionally contractive forward primal rollout from e0
     u_opt = [0.0] * n_steps
-    e_next = min(feas_max[n_steps], max(feas_min[n_steps], e_term_opt))
-    for t in range(n_steps - 1, -1, -1):
-        u_min, u_max, g_left, g_right, seg_pairs = step_records[t]
-        u_cum = u_min
-        u_star = u_max
+    e_curr = e0
+    for t in range(n_steps):
+        y = alpha * e_curr
+        v_min, v_max, v_left, v_right, seg_pairs = step_records[t]
+        v_cum = v_min
+        v_star = v_max
         found = False
         for x_j, w_j in seg_pairs:
-            z_start = x_j + u_cum
-            z_end = z_start + w_j
-            if e_next <= z_start:
-                u_star = u_cum
+            y_start = x_j + v_cum
+            y_end = y_start + w_j
+            if y <= y_start:
+                v_star = v_cum
                 found = True
                 break
-            if e_next <= z_end:
-                u_star = e_next - x_j
+            if y <= y_end:
+                v_star = y - x_j
                 found = True
                 break
-            u_cum += w_j
+            v_cum += w_j
         if not found:
-            u_star = u_max
+            v_star = v_max
 
-        lo_u = max(u_min, e_next - g_right)
-        hi_u = min(u_max, e_next - g_left)
-        if lo_u <= hi_u:
-            u_star = min(hi_u, max(lo_u, u_star))
+        lo_v = max(v_min, y - v_right)
+        hi_v = min(v_max, y - v_left)
+        if lo_v <= hi_v:
+            v_star = min(hi_v, max(lo_v, v_star))
         else:
-            u_star = 0.5 * (lo_u + hi_u)
+            v_star = 0.5 * (lo_v + hi_v)
 
+        u_star = -v_star
         u_opt[t] = u_star
-        e_prev = (e_next - u_star) / alpha
-        e_next = min(feas_max[t], max(feas_min[t], e_prev))
+        e_curr = min(feas_max[t + 1], max(feas_min[t + 1], y + u_star))
 
     # Naive / uncoordinated baseline under identical terminal feasibility envelope
     u_base = [0.0] * n_steps

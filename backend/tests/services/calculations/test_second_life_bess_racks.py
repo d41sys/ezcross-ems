@@ -913,6 +913,150 @@ def test_slope_trick_block_splitting_and_highs_lp_parity() -> None:
     assert res["flexible_cost_eur"] <= res["baseline_cost_eur"] + 1e-9
 
 
+@pytest.mark.parametrize(
+    ("n_steps", "gamma"),
+    [
+        (35040, 0.025),
+        (7000, 0.10),
+        (7500, 0.10),
+    ],
+)
+def test_defect1_extreme_self_discharge_decay_no_inf_or_nan(
+    n_steps: int, gamma: float
+) -> None:
+    """Regression for Defect 1A/1C: cumulative alpha**T < 1e-308 stays exact & finite."""
+    params: dict[str, Any] = {
+        "usable_capacity_kwh": 200.0,
+        "max_charge_kw": 100.0,
+        "max_discharge_kw": 0.0,
+        "buy_prices_eur_per_kwh": [-0.05] + [0.20] * (n_steps - 1),
+        "dt_hours": 0.25,
+        "soc_min": 0.0,
+        "soc_max": 1.0,
+        "initial_soc": 0.0,
+        "charge_efficiency": 0.95,
+        "discharge_efficiency": 0.95,
+        "self_discharge_gamma": gamma,
+        "degradation_cost_eur_per_kwh": 0.02,
+    }
+    res = optimize_second_life_dispatch(params)
+    expected_cost = (-0.05 + 0.02) * 100.0 * 0.25  # -0.75 EUR exact
+    assert math.isfinite(res["dp_objective_eur"])
+    assert math.isfinite(res["flexible_cost_eur"])
+    assert abs(res["dp_objective_eur"] - expected_cost) < 1e-9
+    assert abs(res["flexible_cost_eur"] - expected_cost) < 1e-9
+    assert res["schedule"]["charge_kw"][0] == pytest.approx(100.0, abs=1e-9)
+    assert res["flexible_cost_eur"] <= res["baseline_cost_eur"] + 1e-9
+    assert res["simultaneous_charge_discharge_steps"] == 0
+
+
+def test_defect1b_long_horizon_high_decay_negative_price_regime() -> None:
+    """Regression for Defect 1B: T=8760, gamma=0.10 with sustained negative prices."""
+    params: dict[str, Any] = {
+        "usable_capacity_kwh": 200.0,
+        "max_charge_kw": 100.0,
+        "max_discharge_kw": 0.0,
+        "buy_prices_eur_per_kwh": [-0.50] * 7500 + [0.20] * 1260,
+        "dt_hours": 0.25,
+        "soc_min": 0.0,
+        "soc_max": 1.0,
+        "initial_soc": 0.0,
+        "charge_efficiency": 0.95,
+        "discharge_efficiency": 0.95,
+        "self_discharge_gamma": 0.10,
+        "degradation_cost_eur_per_kwh": 0.02,
+    }
+    res = optimize_second_life_dispatch(params)
+    assert math.isfinite(res["dp_objective_eur"])
+    assert math.isfinite(res["flexible_cost_eur"])
+    assert abs(res["dp_objective_eur"] - res["flexible_cost_eur"]) < 1e-6
+    assert res["schedule"]["charge_kw"][0] == pytest.approx(100.0, abs=1e-9)
+    assert res["flexible_cost_eur"] <= res["baseline_cost_eur"] + 1e-9
+    assert res["simultaneous_charge_discharge_steps"] == 0
+
+
+@pytest.mark.parametrize("n_steps", [200, 400])
+def test_defect2_moderate_horizon_primal_parity_under_self_discharge(
+    n_steps: int,
+) -> None:
+    """Regression for Defect 2: forward rollout eliminates alpha**(-T) split-brain."""
+    params: dict[str, Any] = {
+        "usable_capacity_kwh": 400.0,
+        "max_charge_kw": 100.0,
+        "max_discharge_kw": 0.0,
+        "buy_prices_eur_per_kwh": [-0.10] + [0.20] * (n_steps - 1),
+        "load_kw": [-60.0] * n_steps,
+        "feeder_export_cap_kw": 16.52173913043478,
+        "dt_hours": 0.25,
+        "soc_min": 0.10,
+        "soc_max": 0.90,
+        "initial_soc": 0.25,
+        "charge_efficiency": 0.92,
+        "discharge_efficiency": 0.92,
+        "self_discharge_gamma": 0.10,
+        "degradation_cost_eur_per_kwh": 0.02,
+    }
+    ok_lp, lp_obj = _solve_dispatch_highs_lp(params)
+    assert ok_lp
+    res = optimize_second_life_dispatch(params)
+    assert abs(res["dp_objective_eur"] - lp_obj) < 1e-9
+    assert abs(res["flexible_cost_eur"] - lp_obj) < 1e-9
+    if n_steps == 400:
+        assert res["flexible_cost_eur"] == pytest.approx(-243.3695652173913, abs=1e-9)
+    assert res["schedule"]["charge_kw"][0] == pytest.approx(100.0, abs=1e-9)
+    assert res["flexible_cost_eur"] <= res["baseline_cost_eur"] + 1e-9
+
+
+@pytest.mark.parametrize("n_steps", [50, 200])
+def test_defect3_boundary_max_charge_trajectory_feasibility_and_tight_rejection(
+    n_steps: int,
+) -> None:
+    """Regression for Defect 3: forward reachability prevents false infeasibility."""
+    alpha = 0.9
+    e_cap = 100.0
+    eta_c = 0.93
+    dt = 0.25
+    p_c_max = 10.0
+
+    e_end = 0.10 * e_cap
+    for _ in range(n_steps):
+        e_end = alpha * e_end + eta_c * p_c_max * dt
+    expected_exact = n_steps * (0.10 + 0.01) * p_c_max * dt
+
+    params: dict[str, Any] = {
+        "usable_capacity_kwh": e_cap,
+        "max_charge_kw": p_c_max,
+        "max_discharge_kw": 10.0,
+        "buy_prices_eur_per_kwh": [0.10] * n_steps,
+        "dt_hours": dt,
+        "soc_min": 0.0,
+        "soc_max": 1.0,
+        "initial_soc": 0.10,
+        "terminal_soc_target": e_end / e_cap,
+        "charge_efficiency": eta_c,
+        "discharge_efficiency": 0.93,
+        "self_discharge_gamma": 0.10,
+        "degradation_cost_eur_per_kwh": 0.01,
+    }
+    ok_lp, lp_obj = _solve_dispatch_highs_lp(params)
+    assert ok_lp
+    res = optimize_second_life_dispatch(params)
+    assert abs(res["dp_objective_eur"] - expected_exact) < 1e-9
+    assert abs(res["flexible_cost_eur"] - expected_exact) < 1e-9
+    # At T=200 (0.9**200 ~ 7e-10), default HiGHS simplex primal tol (1e-7) allows
+    # ~1e-7 bound slack; DP hits the exact analytical optimum within <1e-12 EUR.
+    lp_tol = 1e-9 if n_steps == 50 else 1e-6
+    assert abs(res["dp_objective_eur"] - lp_obj) < lp_tol
+    assert abs(res["flexible_cost_eur"] - lp_obj) < lp_tol
+    assert res["terminal_soc_fraction"] == pytest.approx(e_end / e_cap, abs=1e-9)
+    assert res["flexible_cost_eur"] <= res["baseline_cost_eur"] + 1e-9
+
+    # Truly infeasible terminal target slightly above max forward reachability must fail
+    infeasible_params = {**params, "terminal_soc_target": (e_end / e_cap) + 1e-4}
+    with pytest.raises(ValueError):
+        optimize_second_life_dispatch(infeasible_params)
+
+
 def test_dispatch_validation_and_infeasibility_errors() -> None:
     base: dict[str, Any] = {
         "usable_capacity_kwh": 100.0,
