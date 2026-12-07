@@ -321,24 +321,16 @@ def _compute_thermal_resistances(
 
 
 def _clamp_outlet_temperature(
-    inlet_temp_c: float,
     raw_outlet_temp_c: float,
-    ground_temp_c: float,
-    *,
-    upper_bound_c: float | None = None,
+    lower_bound_c: float,
+    upper_bound_c: float,
 ) -> tuple[float, bool]:
-    """Clamp pipe outlet temperature so fluid never crosses ground temperature."""
+    """Clamp pipe outlet temperature to the physical temperature envelope."""
     clamped = raw_outlet_temp_c
-    if inlet_temp_c >= ground_temp_c:
-        if clamped < ground_temp_c:
-            clamped = ground_temp_c
-        if upper_bound_c is not None and clamped > upper_bound_c:
-            clamped = upper_bound_c
-    else:
-        if clamped > ground_temp_c:
-            clamped = ground_temp_c
-        if clamped < inlet_temp_c:
-            clamped = inlet_temp_c
+    if clamped < lower_bound_c:
+        clamped = lower_bound_c
+    elif clamped > upper_bound_c:
+        clamped = upper_bound_c
     return clamped, clamped != raw_outlet_temp_c
 
 
@@ -653,20 +645,32 @@ def compute_buried_pipe_heat_loss(params: dict[str, Any]) -> dict[str, Any]:
         raw_return_out = return_temp_c - (linear_loss_return_w_per_m * length_m) / (
             heat_capacity_rate_w_k
         )
-        supply_outlet_temp_c, sup_clamped = _clamp_outlet_temperature(
-            supply_temp_c,
-            raw_supply_out,
-            ground_temp_c,
-            upper_bound_c=supply_temp_c
-            if supply_temp_c >= ground_temp_c
-            else ground_temp_c,
-        )
-        return_outlet_temp_c, ret_clamped = _clamp_outlet_temperature(
-            return_temp_c,
-            raw_return_out,
-            ground_temp_c,
-            upper_bound_c=supply_temp_c,
-        )
+        if r_mutual > 0.0:
+            # Coupled pipes (twin or spaced) exchange heat with both ground and each
+            # other, so physical outlets stay within the {supply, return, ground} envelope.
+            coupled_low = min(return_temp_c, ground_temp_c)
+            coupled_high = max(supply_temp_c, ground_temp_c)
+            supply_outlet_temp_c, sup_clamped = _clamp_outlet_temperature(
+                raw_supply_out,
+                coupled_low,
+                coupled_high,
+            )
+            return_outlet_temp_c, ret_clamped = _clamp_outlet_temperature(
+                raw_return_out,
+                coupled_low,
+                coupled_high,
+            )
+        else:
+            supply_outlet_temp_c, sup_clamped = _clamp_outlet_temperature(
+                raw_supply_out,
+                min(supply_temp_c, ground_temp_c),
+                max(supply_temp_c, ground_temp_c),
+            )
+            return_outlet_temp_c, ret_clamped = _clamp_outlet_temperature(
+                raw_return_out,
+                min(return_temp_c, ground_temp_c),
+                max(return_temp_c, ground_temp_c),
+            )
         outlet_clamped = sup_clamped or ret_clamped
 
     return {
@@ -1187,6 +1191,15 @@ def simulate_district_heating_network(params: dict[str, Any]) -> dict[str, Any]:
         )
 
         # Apply optional source thermal capacity cap cleanly
+        loss_scale = (
+            max_source_capacity_kw / total_loss_t
+            if (
+                max_source_capacity_kw is not None
+                and total_loss_t > max_source_capacity_kw
+                and total_loss_t > 0.0
+            )
+            else 1.0
+        )
         if max_source_capacity_kw is None or (
             total_requested_t + total_loss_t <= max_source_capacity_kw
         ):
@@ -1235,7 +1248,8 @@ def simulate_district_heating_network(params: dict[str, Any]) -> dict[str, Any]:
             p_seg = parent_seg_idx[n_idx]
             if p_seg != -1:
                 loss_s = seg_loss_t[p_seg]
-                inlet_kw = node_downstream_kw_t[n_idx] + loss_s
+                served_loss_s = loss_s * loss_scale
+                inlet_kw = node_downstream_kw_t[n_idx] + served_loss_s
                 seg_inlet_kw_t[p_seg] = inlet_kw
                 seg_loss_kwh_series[p_seg].append(loss_s * timestep_hours)
 

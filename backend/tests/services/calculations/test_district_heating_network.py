@@ -464,6 +464,56 @@ def test_buried_pipe_stagnant_and_low_flow_clamping() -> None:
     assert 10.0 <= twin_trickle["return_outlet_temp_c"] <= 60.0
 
 
+def test_buried_pipe_5gdhc_twin_mutual_cooling_and_envelope_bounds() -> None:
+    """5GDHC twin pipe supply cooling toward colder return is not clipped at inlet temp."""
+    cp = 4195.0
+    common: dict[str, Any] = {
+        "length_m": 500.0,
+        "supply_temp_c": 10.0,
+        "return_temp_c": 5.0,
+        "ground_temp_c": 12.0,
+        "inner_diameter_m": 0.10,
+        "outer_diameter_m": 0.1143,
+        "jacket_diameter_m": 0.225,
+        "water_cp_j_kg_k": cp,
+    }
+
+    # Twin pipe: strong supply->return mutual coupling cools supply below 10 C despite 12 C ground
+    twin = compute_buried_pipe_heat_loss(
+        {**common, "configuration": "twin", "mass_flow_kg_s": 0.1}
+    )
+    expected_sup_out = 10.0 - (twin["linear_loss_supply_w_per_m"] * 500.0) / (0.1 * cp)
+    assert twin["linear_loss_supply_w_per_m"] > 0.0
+    assert twin["outlet_clamped"] is False
+    assert 5.0 < twin["supply_outlet_temp_c"] < 10.0
+    assert math.isclose(twin["supply_outlet_temp_c"], expected_sup_out, rel_tol=1e-12)
+    assert 5.0 < twin["return_outlet_temp_c"] < 12.0
+
+    # Twin pipe under extreme trickle flow clamps to the {supply, return, ground} envelope [5, 12]
+    twin_trickle = compute_buried_pipe_heat_loss(
+        {**common, "configuration": "twin", "mass_flow_kg_s": 1e-4}
+    )
+    assert twin_trickle["outlet_clamped"] is True
+    assert twin_trickle["supply_outlet_temp_c"] == 5.0
+    assert twin_trickle["return_outlet_temp_c"] == 12.0
+
+    # Uncoupled single pair (r_mutual == 0) only exchanges heat with ground: bounds [inlet, ground]
+    uncoupled = compute_buried_pipe_heat_loss(
+        {**common, "configuration": "single_pair", "mass_flow_kg_s": 0.1}
+    )
+    assert uncoupled["r_mutual_m_k_w"] == 0.0
+    assert uncoupled["outlet_clamped"] is False
+    assert 10.0 < uncoupled["supply_outlet_temp_c"] < 12.0
+    assert 5.0 < uncoupled["return_outlet_temp_c"] < 12.0
+
+    uncoupled_trickle = compute_buried_pipe_heat_loss(
+        {**common, "configuration": "single_pair", "mass_flow_kg_s": 1e-4}
+    )
+    assert uncoupled_trickle["outlet_clamped"] is True
+    assert uncoupled_trickle["supply_outlet_temp_c"] == 12.0
+    assert uncoupled_trickle["return_outlet_temp_c"] == 12.0
+
+
 # ---------------------------------------------------------------------------
 # 3. Multi-Segment Radial/Tree Network Simulation & Evaluation
 # ---------------------------------------------------------------------------
@@ -604,6 +654,77 @@ def test_network_source_capacity_capping_reconciles() -> None:
     assert extreme["energy_reconciled"] is True
     assert extreme["summary"]["total_delivered_heat_kwh"] == 0.0
     assert extreme["energy_balance"]["unserved_loss_kwh"] > 0.0
+    # Root-leaving segments' thermal flow matches capped source output and central pump >= sum(seg pump)
+    extreme_seg_by_id = {seg["id"]: seg for seg in extreme["segments"]}
+    root_flow_sum = (
+        extreme_seg_by_id["trunk"]["peak_thermal_flow_kw"]
+        + extreme_seg_by_id["direct_c"]["peak_thermal_flow_kw"]
+    )
+    assert math.isclose(root_flow_sum, 1.0, rel_tol=1e-12)
+    assert extreme["summary"]["central_pump_electricity_kwh"] >= (
+        extreme["summary"]["total_pump_electricity_kwh"] - 1e-12
+    )
+    assert math.isclose(
+        math.fsum(seg["total_heat_loss_kwh"] for seg in extreme["segments"]),
+        extreme["summary"]["total_heat_loss_kwh"],
+        rel_tol=1e-12,
+    )
+
+
+def test_network_single_pipe_source_cap_below_loss_scales_hydraulics() -> None:
+    """When max_source_capacity_kw < total_loss_t, 1-pipe flow and pump power match source cap."""
+    cap_kw = 5.0
+    sim = simulate_district_heating_network(
+        {
+            "nodes": [
+                {"id": "plant", "type": "source"},
+                {"id": "sub", "type": "substation"},
+            ],
+            "segments": [
+                {
+                    "id": "p1",
+                    "from_node": "plant",
+                    "to_node": "sub",
+                    "length_m": 500.0,
+                    "inner_diameter_m": 0.10,
+                    "outer_diameter_m": 0.1143,
+                    "jacket_diameter_m": 0.225,
+                }
+            ],
+            "substation_demands_kw": {"sub": [100.0]},
+            "supply_temp_c": 90.0,
+            "return_temp_c": 50.0,
+            "ground_temp_c": 10.0,
+            "max_source_capacity_kw": cap_kw,
+            "timestep_hours": 1.0,
+        }
+    )
+
+    ts = sim["timeseries"]
+    seg = sim["segments"][0]
+    assert ts["heat_loss_kw"][0] > cap_kw
+    assert sim["energy_reconciled"] is True
+    assert sim["summary"]["total_delivered_heat_kwh"] == 0.0
+    assert math.isclose(ts["source_heat_kw"][0], cap_kw, rel_tol=1e-12)
+    assert math.isclose(
+        ts["unserved_loss_kw"][0],
+        ts["heat_loss_kw"][0] - cap_kw,
+        rel_tol=1e-12,
+    )
+    assert math.isclose(
+        seg["total_heat_loss_kwh"],
+        sim["summary"]["total_heat_loss_kwh"],
+        rel_tol=1e-12,
+    )
+    assert math.isclose(seg["peak_thermal_flow_kw"], cap_kw, rel_tol=1e-12)
+    assert math.isclose(
+        ts["pump_power_kw"][0], ts["central_pump_power_kw"][0], rel_tol=1e-12
+    )
+    assert math.isclose(
+        sim["summary"]["total_pump_electricity_kwh"],
+        sim["summary"]["central_pump_electricity_kwh"],
+        rel_tol=1e-12,
+    )
 
 
 def test_evaluate_network_generations_and_bottlenecks() -> None:
