@@ -2132,6 +2132,23 @@ def _compute_feeder_q_max_eff(
     return q_max_eff
 
 
+def _coupled_primal_cost(
+    tmp: _TMPInputs,
+    kiln: _KilnInputs,
+    sol: _CoupledSolution,
+) -> float:
+    """Exact net primal objective (EUR) of a coupled TMP + Kiln dispatch."""
+    horizon = tmp.horizon
+    dt_h = tmp.dt_h
+    terms: list[float] = []
+    for t in range(horizon):
+        terms.append(tmp.elec_prices[t] * tmp.standby_mw * dt_h)
+        terms.append(tmp.marginal_q_cost[t] * sol.q_tmp[t])
+        terms.append(kiln.c_th_e[t] * sol.q_e_mw[t] * dt_h)
+        terms.append(kiln.c_th_g[t] * sol.q_g_mw[t] * dt_h)
+    return math.fsum(terms)
+
+
 def _solve_coupled_with_feeder(
     *,
     tmp: _TMPInputs,
@@ -2160,14 +2177,14 @@ def _solve_coupled_with_feeder(
     e_hi_req = kiln.e_hi_mwh
     e_tol = _FEAS_REL_TOL * max(1.0, e_lo_req)
 
-    # Characteristic cost scale for dual perturbation and bracketing
-    max_price_scale = max(
-        1.0,
+    # Unfloored tariff scale (falls back to 1.0 only when all tariffs are identically 0.0)
+    raw_price_scale = max(
         max(abs(v) for v in kiln.c_th_e),
         max(abs(v) for v in kiln.c_th_g),
         max(abs(v) for v in tmp.marginal_q_cost)
-        / max(1e-9, min(kiln.e_cop) * tmp.specific_energy),
+        / max(1e-300, min(kiln.e_cop) * tmp.specific_energy),
     )
+    price_scale = raw_price_scale if raw_price_scale > 0.0 else 1.0
 
     def _eval_at(lam_val: float, prefer_high: bool) -> _CoupledSolution:
         return _evaluate_coupled_lagrangian(
@@ -2188,44 +2205,52 @@ def _solve_coupled_with_feeder(
             return s_a if s_a.kiln_energy_mwh >= s_b.kiln_energy_mwh else s_b
         return s_a if s_a.kiln_energy_mwh <= s_b.kiln_energy_mwh else s_b
 
-    # Lexicographic face selection at lam == 0 via symmetric dual perturbation +/- eps_zero:
-    # min L(x, -eps) strictly minimizes E(x) over the lam=0 optimal face, and
-    # min L(x, +eps) strictly maximizes E(x) over the lam=0 optimal face,
-    # regardless of multi-step chest coupling or variable electric_cop.
-    eps_zero = max(1e-12 * max_price_scale, 1e-12)
-    sol_zero_lo = _eval_extreme(-eps_zero, want_max=False)
-    sol_zero_hi = _eval_extreme(eps_zero, want_max=True)
+    def _is_energy_feasible(sol: _CoupledSolution) -> bool:
+        if sol.kiln_energy_mwh < e_lo_req - e_tol:
+            return False
+        if e_hi_req is not None and sol.kiln_energy_mwh > e_hi_req + e_tol:
+            return False
+        return True
 
-    # Case A: Optimal unconstrained face at lam == 0 overlaps [e_lo_req, e_hi_req]
-    hi_ok = e_hi_req is None or sol_zero_lo.kiln_energy_mwh <= e_hi_req + e_tol
-    lo_ok = sol_zero_hi.kiln_energy_mwh >= e_lo_req - e_tol
-    if lo_ok and hi_ok:
-        if sol_zero_lo.kiln_energy_mwh >= e_lo_req - e_tol:
-            return sol_zero_lo, 0.0, 0.0, q_max_eff, env_min, env_max
-        if e_hi_req is not None and sol_zero_hi.kiln_energy_mwh <= e_hi_req + e_tol:
-            return sol_zero_hi, 0.0, 0.0, q_max_eff, env_min, env_max
-        target_zero = e_hi_req if e_hi_req is not None else e_lo_req
-        sol_comb = _convex_combine_coupled(sol_zero_lo, sol_zero_hi, target_zero)
-        gap_zero = (
-            0.5
-            * eps_zero
-            * max(0.0, sol_zero_hi.kiln_energy_mwh - sol_zero_lo.kiln_energy_mwh)
-        )
-        return sol_comb, 0.0, gap_zero, q_max_eff, env_min, env_max
+    # Step 1: Evaluate directly at exact lam == 0.0 (zero perturbation heuristic).
+    # Both sol_z0 and sol_z1 achieve the exact unconstrained minimum c^T x over P.
+    sol_z0 = _eval_at(0.0, False)
+    if _is_energy_feasible(sol_z0):
+        return sol_z0, 0.0, 0.0, q_max_eff, env_min, env_max
+    sol_z1 = _eval_at(0.0, True)
+    if _is_energy_feasible(sol_z1):
+        return sol_z1, 0.0, 0.0, q_max_eff, env_min, env_max
 
-    if sol_zero_hi.kiln_energy_mwh < e_lo_req - e_tol:
-        # Case B: Lower bound E >= e_lo_req is binding -> lam* > 0
+    sol_zero_min = (
+        sol_z0 if sol_z0.kiln_energy_mwh <= sol_z1.kiln_energy_mwh else sol_z1
+    )
+    sol_zero_max = (
+        sol_z0 if sol_z0.kiln_energy_mwh >= sol_z1.kiln_energy_mwh else sol_z1
+    )
+    # If exact lam=0 optimal vertices already straddle [e_lo_req, e_hi_req], combine directly
+    if sol_zero_min.kiln_energy_mwh <= e_lo_req + e_tol and (
+        sol_zero_max.kiln_energy_mwh >= e_lo_req - e_tol
+    ):
+        sol_comb = _convex_combine_coupled(sol_zero_min, sol_zero_max, e_lo_req)
+        return sol_comb, 0.0, 0.0, q_max_eff, env_min, env_max
+
+    # Step 2: Determine binding constraint side and bracket lam* exponentially (up to 1e150)
+    lam_cap = 1e150
+    if sol_zero_max.kiln_energy_mwh < e_lo_req - e_tol:
+        # Case B: Lower bound E >= e_lo_req is binding -> lam* >= 0
         target_e = e_lo_req
-        lam_lo = eps_zero
-        sol_lo = sol_zero_hi
-        lam_hi = max(max_price_scale, 2.0 * eps_zero)
+        lam_lo = 0.0
+        sol_lo = sol_zero_max
+        lam_hi = price_scale
         sol_hi = _eval_extreme(lam_hi, want_max=True)
-        for _ in range(40):
+        for _ in range(300):
             if sol_hi.kiln_energy_mwh >= target_e - e_tol:
+                break
+            if lam_hi >= lam_cap:
                 break
             lam_lo = lam_hi
             sol_lo = sol_hi
-            lam_hi *= 2.0
+            lam_hi = min(lam_cap, lam_hi * 4.0)
             sol_hi = _eval_extreme(lam_hi, want_max=True)
         if sol_hi.kiln_energy_mwh < target_e - e_tol:
             raise ValueError(
@@ -2233,19 +2258,21 @@ def _solve_coupled_with_feeder(
                 f"under feeder cap ({sol_hi.kiln_energy_mwh:.6g} MWh) < required ({target_e:.6g} MWh)"
             )
     else:
-        # Case C: Upper bound E <= e_hi_req is binding -> lam* < 0
+        # Case C: Upper bound E <= e_hi_req is binding -> lam* <= 0
         assert e_hi_req is not None
         target_e = e_hi_req
-        lam_hi = -eps_zero
-        sol_hi = sol_zero_lo
-        lam_lo = -max(max_price_scale, 2.0 * eps_zero)
+        lam_hi = 0.0
+        sol_hi = sol_zero_min
+        lam_lo = -price_scale
         sol_lo = _eval_extreme(lam_lo, want_max=False)
-        for _ in range(40):
+        for _ in range(300):
             if sol_lo.kiln_energy_mwh <= target_e + e_tol:
+                break
+            if -lam_lo >= lam_cap:
                 break
             lam_hi = lam_lo
             sol_hi = sol_lo
-            lam_lo *= 2.0
+            lam_lo = -min(lam_cap, -lam_lo * 4.0)
             sol_lo = _eval_extreme(lam_lo, want_max=False)
         if sol_lo.kiln_energy_mwh > target_e + e_tol:
             raise ValueError(
@@ -2253,11 +2280,16 @@ def _solve_coupled_with_feeder(
                 f"({sol_lo.kiln_energy_mwh:.6g} MWh) > max allowed ({target_e:.6g} MWh)"
             )
 
-    # Bisect [lam_lo, lam_hi] strictly preserving E(sol_lo) <= target_e <= E(sol_hi).
-    # Never overwrite a valid bracket endpoint with a candidate that breaks the invariant.
-    for _ in range(70):
+    # Step 3: Exact bisection down to float64 ULP (or 1e-30 * price_scale when straddling 0),
+    # strictly preserving E(sol_lo) <= target_e <= E(sol_hi) at every iteration.
+    zero_lam_tol = 1e-30 * price_scale
+    for _ in range(160):
         gap_lam = lam_hi - lam_lo
-        if gap_lam <= 1e-13 * max(1.0, abs(lam_lo), abs(lam_hi)):
+        max_abs_lam = max(abs(lam_lo), abs(lam_hi))
+        if lam_lo == 0.0 or lam_hi == 0.0:
+            if gap_lam <= zero_lam_tol:
+                break
+        elif gap_lam <= 4.0 * math.ulp(max_abs_lam):
             break
         lam_mid = 0.5 * (lam_lo + lam_hi)
         if lam_mid == lam_lo or lam_mid == lam_hi:
@@ -2270,28 +2302,23 @@ def _solve_coupled_with_feeder(
             lam_hi = lam_mid
             sol_hi = sol_mid
 
-    # Safety-belt lexicographic perturbation if either bracket endpoint is outside tolerance
-    eps_end = max(
-        1e-11 * max(1.0, max_price_scale, abs(lam_lo), abs(lam_hi)),
-        16.0 * math.ulp(max(1.0, abs(lam_lo), abs(lam_hi))),
-    )
-    if sol_lo.kiln_energy_mwh > target_e + e_tol:
-        lam_lo -= eps_end
-        sol_lo = _eval_extreme(lam_lo, want_max=False)
-    if sol_hi.kiln_energy_mwh < target_e - e_tol:
-        lam_hi += eps_end
-        sol_hi = _eval_extreme(lam_hi, want_max=True)
-
     assert sol_lo.kiln_energy_mwh <= target_e + e_tol
     assert sol_hi.kiln_energy_mwh >= target_e - e_tol
 
     sol_star = _convex_combine_coupled(sol_lo, sol_hi, target_e)
     lam_star = 0.5 * (lam_lo + lam_hi)
-    gap_bound = (
-        0.25
-        * max(0.0, lam_hi - lam_lo)
-        * max(0.0, sol_hi.kiln_energy_mwh - sol_lo.kiln_energy_mwh)
+
+    # Honest duality gap bound from actual Lagrangian dual lower bounds at bracket endpoints:
+    # D(lam) = c^T x(sol) + lam * (target_e - E(sol)) <= OPT_LP for both lam_lo and lam_hi.
+    primal_star = _coupled_primal_cost(tmp, kiln, sol_star)
+    dual_lo = _coupled_primal_cost(tmp, kiln, sol_lo) + lam_lo * (
+        target_e - sol_lo.kiln_energy_mwh
     )
+    dual_hi = _coupled_primal_cost(tmp, kiln, sol_hi) + lam_hi * (
+        target_e - sol_hi.kiln_energy_mwh
+    )
+    dual_best = max(dual_lo, dual_hi)
+    gap_bound = max(0.0, primal_star - dual_best)
     return sol_star, lam_star, gap_bound, q_max_eff, env_min, env_max
 
 
