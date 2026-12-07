@@ -502,6 +502,63 @@ def test_irr_edge_cases_taxonomy() -> None:
         assert abs(_ref_npv(cfs_long, root)) < 1e-10
 
 
+def test_irr_multiple_roots_scale_invariance_and_extreme_discounting() -> None:
+    # Exact integer double-root quadratics, triple-root cubic, quadruple-root quartic
+    exact_cases: list[tuple[list[float], float]] = [
+        ([-4.0, 20.0, -25.0], 1.5),
+        ([-1.0, 10.0, -25.0], 4.0),
+        ([-1.0, 20.0, -100.0], 9.0),
+        ([8.0, -60.0, 150.0, -125.0], 1.5),
+        ([16.0, -160.0, 600.0, -1000.0, 625.0], 1.5),
+    ]
+    for cfs, expected_r in exact_cases:
+        res = evaluate_financial_metrics({"cashflows_eur": cfs})
+        assert res["irr_status"] == "unique", f"cfs={cfs}, res={res}"
+        assert res["irr"] is not None
+        assert len(res["irr_roots"]) == 1
+        assert abs(res["irr"] - expected_r) < 1e-12
+
+    # Exhaustive sweep of integer double-root quadratics -(p - q*x)^2 with p, q in [1..30]
+    for p in range(1, 30):
+        for q in range(1, 30):
+            if p == q:
+                continue
+            cfs_quad = [float(-(p * p)), float(2 * p * q), float(-(q * q))]
+            expected_rate = (float(q) / float(p)) - 1.0
+            res_q = evaluate_financial_metrics({"cashflows_eur": cfs_quad})
+            assert res_q["irr_status"] == "unique", f"p={p}, q={q}, res={res_q}"
+            assert res_q["irr"] is not None
+            assert abs(res_q["irr"] - expected_rate) < 1e-12
+
+    # Sub-1e-14 scale invariance: [-1e-15, 2e-15] -> unique IRR == 1.0 (not multiple_roots)
+    res_tiny = evaluate_financial_metrics({"cashflows_eur": [-1e-15, 2e-15]})
+    assert res_tiny["irr_status"] == "unique"
+    assert res_tiny["irr"] == pytest.approx(1.0, abs=1e-12)
+    assert len(res_tiny["irr_roots"]) == 1
+
+    # Extreme negative discount rate + long horizon -> clean ValueError (no ZeroDivisionError)
+    with pytest.raises(ValueError, match="overflow"):
+        evaluate_financial_metrics(
+            {
+                "cashflows_eur": [-100.0] + [10.0] * 400,
+                "discount_rate": -0.9,
+            }
+        )
+
+    # Extreme positive discount rate + long horizon -> clean finite outputs (no OverflowError)
+    res_high_r = evaluate_financial_metrics(
+        {
+            "cashflows_eur": [-100.0] + [10.0] * 400,
+            "discount_rate": 10.0,
+        }
+    )
+    assert math.isfinite(res_high_r["npv_eur"])
+    assert math.isfinite(res_high_r["pv_inflows_eur"])
+    assert math.isfinite(res_high_r["pv_outflows_eur"])
+    assert res_high_r["crf"] == pytest.approx(10.0, abs=1e-12)
+    assert res_high_r["discounted_payback_years"] is None
+
+
 def test_payback_edge_cases() -> None:
     # Exact fractional simple & discounted payback
     res = evaluate_financial_metrics(

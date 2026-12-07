@@ -385,24 +385,43 @@ def _validate_metric_value(value: Any, spec: _MetricSpec, context: str) -> float
 # ---------------------------------------------------------------------------
 
 
+def _discount_cashflow(
+    cf: float, t: int, discount_rate: float, log_base: float
+) -> float:
+    """Discount a single period cashflow safely without raw overflow/div-by-zero."""
+    if cf == 0.0 or t == 0 or discount_rate == 0.0:
+        return cf
+    log_denom = float(t) * log_base
+    if log_denom > 709.0:
+        return 0.0
+    if log_denom < -709.0:
+        raise ValueError(
+            "Discounting overflow: discount_rate and horizon exceed float64 range"
+        )
+    discounted = cf / ((1.0 + discount_rate) ** t)
+    if not math.isfinite(discounted):
+        raise ValueError(
+            "Discounting overflow: discounted cashflow exceeds float64 range"
+        )
+    return discounted
+
+
 def _compute_npv(cashflows: Sequence[float], discount_rate: float) -> float:
     """Compute exact Net Present Value via ``math.fsum``."""
     if discount_rate == 0.0:
         return math.fsum(cashflows)
-    one_plus_r = 1.0 + discount_rate
-    log_base = math.log(one_plus_r)
+    log_base = math.log(1.0 + discount_rate)
     terms: list[float] = []
     for t, cf in enumerate(cashflows):
         if cf == 0.0:
             continue
-        if t == 0:
-            terms.append(cf)
-            continue
-        log_denom = float(t) * log_base
-        if log_denom > 709.0:
-            continue
-        terms.append(cf / (one_plus_r**t))
-    return math.fsum(terms)
+        disc_cf = _discount_cashflow(cf, t, discount_rate, log_base)
+        if disc_cf != 0.0:
+            terms.append(disc_cf)
+    result = math.fsum(terms)
+    if not math.isfinite(result):
+        raise ValueError("NPV overflow: discounted cashflow sum exceeds float64 range")
+    return result
 
 
 def _eval_poly(coeffs: Sequence[float], u: float) -> float:
@@ -582,9 +601,10 @@ def _find_poly_roots_unit_interval(raw_coeffs: Sequence[float]) -> list[float]:
     if degree == 2:
         c0, c1, c2 = coeffs[0], coeffs[1], coeffs[2]
         disc = c1 * c1 - 4.0 * c2 * c0
-        if disc < -1e-15:
+        disc_tol = max(1e-30, 16.0 * _FLOAT_EPS * max(c1 * c1, abs(4.0 * c2 * c0)))
+        if disc < -disc_tol:
             return []
-        if disc <= 0.0:
+        if disc <= disc_tol:
             root = -c1 / (2.0 * c2)
             return [root] if 0.0 < root < 1.0 else []
         sqrt_disc = math.sqrt(disc)
@@ -605,19 +625,17 @@ def _find_poly_roots_unit_interval(raw_coeffs: Sequence[float]) -> list[float]:
         vals = [_eval_poly(coeffs, u) for u in grid]
         found: list[float] = []
 
-        # Catch exact zeros and even-multiplicity tangent roots at critical points
-        tangent_indices: set[int] = set()
+        # Catch exact zeros and multiple roots (even or odd multiplicity >= 2)
+        # at interior critical points; since P is strictly monotonic between
+        # consecutive critical points, no other root can lie in adjacent intervals.
+        multiple_root_indices: set[int] = set()
         for idx in range(1, len(grid) - 1):
-            v_mid = vals[idx]
-            if v_mid == 0.0:
+            if abs(vals[idx]) <= 1e-13:
                 found.append(grid[idx])
-                tangent_indices.add(idx)
-            elif abs(v_mid) <= 1e-13 and vals[idx - 1] * vals[idx + 1] > 0.0:
-                found.append(grid[idx])
-                tangent_indices.add(idx)
+                multiple_root_indices.add(idx)
 
         for idx in range(len(grid) - 1):
-            if idx in tangent_indices or (idx + 1) in tangent_indices:
+            if idx in multiple_root_indices or (idx + 1) in multiple_root_indices:
                 continue
             u_lo, u_hi = grid[idx], grid[idx + 1]
             f_lo, f_hi = vals[idx], vals[idx + 1]
@@ -653,11 +671,12 @@ def _polish_irr_root(cashflows: Sequence[float], rate: float) -> float:
         return rate
     try:
         f_mid = _compute_npv(cashflows, rate)
-    except (OverflowError, ZeroDivisionError):
+    except (ValueError, OverflowError, ZeroDivisionError):
         return rate
     if f_mid == 0.0:
         return rate
 
+    cf_scale = math.fsum(abs(c) for c in cashflows)
     step = max(1e-9, abs(rate) * 1e-9)
     lo = max(-1.0 + 1e-15, rate - step)
     hi = rate + step
@@ -665,10 +684,19 @@ def _polish_irr_root(cashflows: Sequence[float], rate: float) -> float:
         try:
             f_lo = _compute_npv(cashflows, lo)
             f_hi = _compute_npv(cashflows, hi)
-        except (OverflowError, ZeroDivisionError):
+        except (ValueError, OverflowError, ZeroDivisionError):
             return rate
-        if f_lo * f_hi < 0.0:
-            return _brent_root(lambda r: _compute_npv(cashflows, r), lo, hi, f_lo, f_hi)
+        # Only polish genuine simple-root crossings (not float64 noise at flat multiple roots)
+        noise_floor = 1e-12 * cf_scale
+        if f_lo * f_hi < 0.0 and (abs(f_lo) > noise_floor or abs(f_hi) > noise_floor):
+            polished = _brent_root(
+                lambda r: _compute_npv(cashflows, r), lo, hi, f_lo, f_hi
+            )
+            try:
+                if abs(_compute_npv(cashflows, polished)) < abs(f_mid):
+                    return polished
+            except (ValueError, OverflowError, ZeroDivisionError):
+                return rate
     return rate
 
 
@@ -684,7 +712,7 @@ def _dedup_irr_roots(cashflows: Sequence[float], roots: Sequence[float]) -> list
             try:
                 if abs(_compute_npv(cashflows, r)) < abs(_compute_npv(cashflows, prev)):
                     deduped[-1] = r
-            except (OverflowError, ZeroDivisionError):
+            except (ValueError, OverflowError, ZeroDivisionError):
                 pass
         else:
             deduped.append(r)
@@ -718,10 +746,9 @@ def _solve_irr(
 
     raw_rates: list[float] = []
 
-    # 1. Check r == 0.0 (x == 1.0)
-    if abs(_compute_npv(cashflows, 0.0)) <= 1e-14 * max(
-        1.0, max(abs(c) for c in cashflows)
-    ):
+    # 1. Check r == 0.0 (x == 1.0) with scale-invariant threshold
+    max_abs_cf = max(abs(c) for c in cashflows)
+    if abs(_compute_npv(cashflows, 0.0)) <= 1e-14 * max_abs_cf:
         raw_rates.append(0.0)
 
     # 2. Positive IRR roots: r > 0 <=> x in (0, 1)
@@ -737,8 +764,8 @@ def _solve_irr(
         if math.isfinite(r_cand) and r_cand > -1.0:
             raw_rates.append(_polish_irr_root(cashflows, r_cand))
 
-    # Verify each candidate actually zeros NPV within tolerance
-    cf_scale = max(1.0, math.fsum(abs(c) for c in cashflows))
+    # Verify each candidate actually zeros NPV within scale-invariant tolerance
+    cf_scale = math.fsum(abs(c) for c in cashflows)
     verified: list[float] = []
     for r in _dedup_irr_roots(cashflows, raw_rates):
         if r <= -1.0 or not math.isfinite(r):
@@ -747,7 +774,7 @@ def _solve_irr(
             res = abs(_compute_npv(cashflows, r))
             if res <= 1e-9 * cf_scale:
                 verified.append(r)
-        except (OverflowError, ZeroDivisionError):
+        except (ValueError, OverflowError, ZeroDivisionError):
             if r < 0.0 and abs(_eval_poly(norm_q, 1.0 + r)) <= 1e-9:
                 verified.append(r)
 
@@ -767,10 +794,11 @@ def _compute_payback(
     Returns ``(payback_years, is_sustained)``. Returns ``(None, False)`` when
     the cumulative discounted cashflow never recovers to ``>= 0``.
     """
-    discounted: list[float] = []
-    one_plus_r = 1.0 + discount_rate
-    for t, cf in enumerate(cashflows):
-        discounted.append(cf if discount_rate == 0.0 else cf / (one_plus_r**t))
+    log_base = 0.0 if discount_rate == 0.0 else math.log(1.0 + discount_rate)
+    discounted = [
+        _discount_cashflow(cf, t, discount_rate, log_base)
+        for t, cf in enumerate(cashflows)
+    ]
 
     cumulative: list[float] = []
     for t in range(len(discounted)):
@@ -785,13 +813,15 @@ def _compute_payback(
     if first_neg_idx is None:
         return 0.0, True
 
+    disc_scale = max((abs(v) for v in discounted), default=1.0)
+    sust_tol = 1e-12 * disc_scale
     for t in range(first_neg_idx + 1, len(cumulative)):
         if cumulative[t] >= 0.0:
             prev_cum = cumulative[t - 1]
             step_cf = discounted[t]
             frac = (-prev_cum) / step_cf if step_cf > 0.0 else 0.0
             payback = float(t - 1) + frac
-            sustained = all(c >= -1e-12 for c in cumulative[t:])
+            sustained = all(c >= -sust_tol for c in cumulative[t:])
             return payback, sustained
 
     return None, False
@@ -801,6 +831,11 @@ def _capital_recovery_factor(discount_rate: float, lifetime_years: int) -> float
     """Return exact Capital Recovery Factor (CRF) for the given rate & lifetime."""
     if discount_rate == 0.0:
         return 1.0 / float(lifetime_years)
+    log_factor = float(lifetime_years) * math.log(1.0 + discount_rate)
+    if log_factor > 709.0:
+        return discount_rate
+    if log_factor < -709.0:
+        return 0.0
     factor = (1.0 + discount_rate) ** lifetime_years
     return (discount_rate * factor) / (factor - 1.0)
 
@@ -861,25 +896,27 @@ def evaluate_financial_metrics(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     npv_eur = _compute_npv(cashflows, discount_rate)
     irr, irr_status, irr_roots, sign_changes = _solve_irr(cashflows)
-    irr_residual: float | None = (
-        abs(_compute_npv(cashflows, irr)) if irr is not None else None
-    )
+    irr_residual: float | None = None
+    if irr is not None:
+        try:
+            irr_residual = abs(_compute_npv(cashflows, irr))
+        except (ValueError, OverflowError, ZeroDivisionError):
+            irr_residual = None
 
     simple_pb, simple_pb_sustained = _compute_payback(cashflows, 0.0)
     disc_pb, disc_pb_sustained = _compute_payback(cashflows, discount_rate)
 
-    one_plus_r = 1.0 + discount_rate
+    log_base = 0.0 if discount_rate == 0.0 else math.log(1.0 + discount_rate)
     pv_inflow_terms: list[float] = []
     pv_outflow_terms: list[float] = []
     undisc_inflows: list[float] = []
     undisc_outflows: list[float] = []
     for t, cf in enumerate(cashflows):
-        disc_factor = 1.0 if discount_rate == 0.0 else (one_plus_r**t)
         if cf > 0.0:
-            pv_inflow_terms.append(cf / disc_factor)
+            pv_inflow_terms.append(_discount_cashflow(cf, t, discount_rate, log_base))
             undisc_inflows.append(cf)
         elif cf < 0.0:
-            pv_outflow_terms.append((-cf) / disc_factor)
+            pv_outflow_terms.append(_discount_cashflow(-cf, t, discount_rate, log_base))
             undisc_outflows.append(-cf)
 
     pv_inflows = math.fsum(pv_inflow_terms)
