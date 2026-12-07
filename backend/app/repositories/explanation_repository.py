@@ -9,12 +9,20 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.explanation import AIDecision, Counterfactual, ShapExplanation
 
 logger = logging.getLogger(__name__)
+
+MAX_COUNTERFACTUALS_LIMIT = 200
+MAX_AI_DECISIONS_LIMIT = 500
+
+
+def _clamp_pagination(skip: int, limit: int, *, maximum: int) -> tuple[int, int]:
+    """Clamp pagination offset and limit to safe non-negative bounds."""
+    return max(0, skip), max(0, min(limit, maximum))
 
 
 # -------------------------------------------------------------------------
@@ -30,7 +38,7 @@ async def get_latest_shap_explanation(
     result = await db.execute(
         select(ShapExplanation)
         .where(ShapExplanation.simulation_id == simulation_id)
-        .order_by(ShapExplanation.created_at.desc())
+        .order_by(ShapExplanation.created_at.desc(), ShapExplanation.id.desc())
         .limit(1)
     )
     return result.scalar_one_or_none()
@@ -45,17 +53,20 @@ async def get_shap_by_state_hash(
 
     Only returns non-expired explanations.
     """
-    now = datetime.now(UTC).replace(tzinfo=None)
+    if not state_hash or not algorithm:
+        return None
+    now = datetime.now(UTC)
     result = await db.execute(
         select(ShapExplanation)
         .where(
             ShapExplanation.state_hash == state_hash,
             ShapExplanation.algorithm == algorithm,
+            or_(
+                ShapExplanation.expires_at.is_(None),
+                ShapExplanation.expires_at > now,
+            ),
         )
-        .where(
-            (ShapExplanation.expires_at.is_(None)) | (ShapExplanation.expires_at > now)
-        )
-        .order_by(ShapExplanation.created_at.desc())
+        .order_by(ShapExplanation.created_at.desc(), ShapExplanation.id.desc())
         .limit(1)
     )
     return result.scalar_one_or_none()
@@ -74,17 +85,15 @@ async def create_shap_explanation(
 ) -> ShapExplanation:
     """Create a new SHAP explanation record with cache TTL."""
     expires_at = (
-        datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=ttl_hours)
-        if ttl_hours > 0
-        else None
+        datetime.now(UTC) + timedelta(hours=ttl_hours) if ttl_hours > 0 else None
     )
 
     explanation = ShapExplanation(
         simulation_id=simulation_id,
         algorithm=algorithm,
         state_hash=state_hash,
-        feature_importance=feature_importance,
-        top_features=top_features,
+        feature_importance=dict(feature_importance),
+        top_features=list(top_features),
         computation_time_s=computation_time_s,
         shap_method=shap_method,
         expires_at=expires_at,
@@ -112,12 +121,22 @@ async def create_shap_explanation(
 async def get_counterfactuals_by_simulation(
     db: AsyncSession,
     simulation_id: int,
+    *,
+    skip: int = 0,
+    limit: int = MAX_COUNTERFACTUALS_LIMIT,
 ) -> list[Counterfactual]:
-    """Get all counterfactual analyses for a simulation."""
+    """Get counterfactual analyses for a simulation (newest first, bounded)."""
+    safe_skip, safe_limit = _clamp_pagination(
+        skip, limit, maximum=MAX_COUNTERFACTUALS_LIMIT
+    )
+    if safe_limit == 0:
+        return []
     result = await db.execute(
         select(Counterfactual)
         .where(Counterfactual.simulation_id == simulation_id)
-        .order_by(Counterfactual.created_at.desc())
+        .order_by(Counterfactual.created_at.desc(), Counterfactual.id.desc())
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
@@ -137,13 +156,13 @@ async def create_counterfactual(
 
     counterfactual = Counterfactual(
         simulation_id=simulation_id,
-        original_params=original_params,
-        counterfactual_params=counterfactual_params,
+        original_params=dict(original_params),
+        counterfactual_params=dict(counterfactual_params),
         original_cost=original_cost,
         counterfactual_cost=counterfactual_cost,
         cost_delta=cost_delta,
         cost_delta_pct=cost_delta_pct,
-        kpi_deltas=kpi_deltas,
+        kpi_deltas=dict(kpi_deltas) if kpi_deltas is not None else None,
     )
 
     db.add(counterfactual)
@@ -173,17 +192,26 @@ async def create_ai_decision_log(
     input_parameters: dict[str, Any],
     output_decision: dict[str, Any],
     confidence_score: float | None = None,
+    *,
+    user_id: int | None = None,
+    shap_explanation_id: int | None = None,
 ) -> AIDecision:
     """Create AI decision audit log (EU AI Act compliance)."""
+    output_payload = dict(output_decision)
+    if confidence_score is not None and "confidence_score" not in output_payload:
+        output_payload["confidence_score"] = confidence_score
+
     decision = AIDecision(
         simulation_id=simulation_id,
         decision_type=decision_type,
-        algorithm_used=algorithm_used,
-        input_parameters=input_parameters,
-        output_decision=output_decision,
-        confidence_score=confidence_score,
+        algorithm=algorithm_used,
+        input_data=dict(input_parameters),
+        output_decision=output_payload,
+        shap_explanation_id=shap_explanation_id,
         human_override=False,
     )
+    if user_id is not None:
+        decision.user_id = user_id
 
     db.add(decision)
     await db.commit()
@@ -217,10 +245,11 @@ async def create_ai_decision_override(
         decision_type="optimization_override",
         algorithm="human_override",
         input_data={},
-        output_decision=new_parameters,
+        output_decision=dict(new_parameters),
         human_override=True,
         override_reason=override_reason,
         override_by_user_id=user_id,
+        override_timestamp=datetime.now(UTC),
     )
 
     db.add(decision)
@@ -240,11 +269,23 @@ async def create_ai_decision_override(
 async def get_ai_decisions_by_simulation(
     db: AsyncSession,
     simulation_id: int,
+    *,
+    user_id: int | None = None,
+    skip: int = 0,
+    limit: int = MAX_AI_DECISIONS_LIMIT,
 ) -> list[AIDecision]:
-    """Get all AI decisions for a simulation (for audit trail)."""
+    """Get AI decisions for a simulation (audit trail, newest first, bounded)."""
+    safe_skip, safe_limit = _clamp_pagination(
+        skip, limit, maximum=MAX_AI_DECISIONS_LIMIT
+    )
+    if safe_limit == 0:
+        return []
+    stmt = select(AIDecision).where(AIDecision.simulation_id == simulation_id)
+    if user_id is not None:
+        stmt = stmt.where(AIDecision.user_id == user_id)
     result = await db.execute(
-        select(AIDecision)
-        .where(AIDecision.simulation_id == simulation_id)
-        .order_by(AIDecision.decision_timestamp.desc())
+        stmt.order_by(AIDecision.decision_timestamp.desc(), AIDecision.id.desc())
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())

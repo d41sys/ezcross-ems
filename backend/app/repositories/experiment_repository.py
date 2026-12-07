@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import UTC, datetime
 from typing import Any
 
@@ -7,6 +9,19 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.enums import ExperimentStatus
 from app.models.experiment import Experiment
+
+MAX_EXPERIMENTS_LIMIT = 200
+
+
+def _clamp_pagination(skip: int, limit: int, *, maximum: int) -> tuple[int, int]:
+    """Clamp pagination offset and limit to safe non-negative bounds."""
+    return max(0, skip), max(0, min(limit, maximum))
+
+
+def _clamp_progress(progress_pct: int) -> int:
+    """Clamp progress percentage to ``[0, 100]``."""
+    return max(0, min(100, progress_pct))
+
 
 # ── Status transition validation ───────────────────────────────────────────────
 
@@ -43,7 +58,8 @@ def validate_status_transition(
     allowed_transitions = VALID_STATUS_TRANSITIONS.get(current_status, set())
     if new_status not in allowed_transitions:
         allowed_str = (
-            ", ".join(s.value for s in allowed_transitions) or "none (terminal state)"
+            ", ".join(sorted(s.value for s in allowed_transitions))
+            or "none (terminal state)"
         )
         raise ValueError(
             f"Invalid status transition: {current_status.value} → "
@@ -134,8 +150,19 @@ async def create_experiment(
     return experiment
 
 
-async def get_experiment(db: AsyncSession, experiment_id: int) -> Experiment | None:
-    result = await db.execute(select(Experiment).where(Experiment.id == experiment_id))
+async def get_experiment(
+    db: AsyncSession,
+    experiment_id: int,
+    *,
+    created_by: int | None = None,
+    workspace_id: int | None = None,
+) -> Experiment | None:
+    stmt = select(Experiment).where(Experiment.id == experiment_id)
+    if created_by is not None:
+        stmt = stmt.where(Experiment.created_by == created_by)
+    if workspace_id is not None:
+        stmt = stmt.where(Experiment.workspace_id == workspace_id)
+    result = await db.execute(stmt.limit(1))
     return result.scalar_one_or_none()
 
 
@@ -145,12 +172,17 @@ async def list_experiments(
     skip: int = 0,
     limit: int = 50,
 ) -> list[Experiment]:
+    safe_skip, safe_limit = _clamp_pagination(
+        skip, limit, maximum=MAX_EXPERIMENTS_LIMIT
+    )
+    if safe_limit == 0:
+        return []
     result = await db.execute(
         select(Experiment)
         .where(Experiment.created_by == created_by)
-        .order_by(Experiment.created_at.desc())
-        .offset(skip)
-        .limit(limit)
+        .order_by(Experiment.created_at.desc(), Experiment.id.desc())
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
@@ -160,13 +192,21 @@ async def list_experiments_by_schedule(
     schedule_id: int,
     skip: int = 0,
     limit: int = 50,
+    *,
+    created_by: int | None = None,
 ) -> list[Experiment]:
+    safe_skip, safe_limit = _clamp_pagination(
+        skip, limit, maximum=MAX_EXPERIMENTS_LIMIT
+    )
+    if safe_limit == 0:
+        return []
+    stmt = select(Experiment).where(Experiment.source_schedule_id == schedule_id)
+    if created_by is not None:
+        stmt = stmt.where(Experiment.created_by == created_by)
     result = await db.execute(
-        select(Experiment)
-        .where(Experiment.source_schedule_id == schedule_id)
-        .order_by(Experiment.created_at.desc())
-        .offset(skip)
-        .limit(limit)
+        stmt.order_by(Experiment.created_at.desc(), Experiment.id.desc())
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
@@ -175,7 +215,7 @@ async def count_experiments(db: AsyncSession, created_by: int) -> int:
     result = await db.execute(
         select(func.count(Experiment.id)).where(Experiment.created_by == created_by)
     )
-    return result.scalar_one()
+    return int(result.scalar_one() or 0)
 
 
 async def update_experiment_status(
@@ -228,9 +268,10 @@ async def update_experiment_progress(
     progress_pct: int,
     log_entry: str | None = None,
 ) -> Experiment:
-    experiment.progress_pct = progress_pct
+    experiment.progress_pct = _clamp_progress(progress_pct)
     if log_entry is not None:
-        experiment.logs = [*experiment.logs, log_entry]
+        existing_logs = list(experiment.logs or [])
+        experiment.logs = [*existing_logs, log_entry]
         flag_modified(experiment, "logs")
     await db.commit()
     await db.refresh(experiment)
@@ -244,7 +285,7 @@ async def update_experiment_results(
     progress_pct: int = 100,
 ) -> Experiment:
     experiment.results = results
-    experiment.progress_pct = progress_pct
+    experiment.progress_pct = _clamp_progress(progress_pct)
     await db.commit()
     await db.refresh(experiment)
     return experiment
