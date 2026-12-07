@@ -828,6 +828,169 @@ class TestShoreSideBessAndPv:
             substation_limit_kw=3000.0,
         )
 
+    def test_auto_peak_shave_target_respects_forward_soc_recharge_ceiling(
+        self,
+    ) -> None:
+        # Regression test: idle hours before vessel arrival must NOT assume
+        # instantaneous recharge to soc_max ignoring charge_ceiling_kw,
+        # max_charge_kw, eta_charge, PV surplus, or charge_price_limit.
+        berth = {
+            "berth_id": "B1",
+            "ops_type": "hvsc_6_6kv",
+            "max_power_kw": 2000.0,
+            "grid_frequency_hz": 50,
+            "transformer_efficiency": 1.0,
+            "sfc_efficiency": 1.0,
+            "standby_loss_kw": 0.0,
+        }
+        calls = [
+            {
+                "call_id": "C1",
+                "berth_id": "B1",
+                "vessel_type": "container",
+                "gross_tonnage": 20000.0,
+                "arrival_step": 6,
+                "departure_step": 9,
+                "berth_load_kw": 1000.0,
+                "vessel_frequency_hz": 50,
+                "ops_ready": True,
+            }
+        ]
+        default_bess = {
+            "capacity_kwh": 4000.0,
+            "max_charge_kw": 1000.0,
+            "max_discharge_kw": 1200.0,
+        }
+
+        # 1. Flat prices, default BESS (soc_min=0.1, soc_max=0.9, soc_init=0.5, eta=0.95):
+        # 6 pre-charge hours at charge_ceiling=T + initial 1600 kWh stored must cover
+        # 3 discharge hours of (1000 - T) / 0.95 => T = (3000/0.95 - 1600) / (6*0.95 + 3/0.95)
+        expected_flat = (3.0 * 1000.0 / 0.95 - 1600.0) / (6.0 * 0.95 + 3.0 / 0.95)
+        res_flat = simulate_port_cold_ironing(
+            {
+                "horizon_steps": 24,
+                "step_hours": 1.0,
+                "substation_limit_kw": 2000.0,
+                "berths": [berth],
+                "vessel_calls": calls,
+                "bess": default_bess,
+            }
+        )
+        es_flat = res_flat["energy_summary"]
+        assert res_flat["effective_peak_shave_target_kw"] == pytest.approx(
+            expected_flat, abs=1e-5
+        )
+        assert es_flat["peak_grid_import_kw"] <= 250.0 + 1e-6
+        assert es_flat["peak_grid_import_kw"] == pytest.approx(expected_flat, abs=1e-5)
+        assert es_flat["peak_demand_reduction_kw"] >= 750.0 - 1e-6
+        assert es_flat["peak_demand_reduction_kw"] == pytest.approx(
+            1000.0 - expected_flat, abs=1e-5
+        )
+        _assert_all_conservation_identities(
+            res_flat,
+            bess_capacity_kwh=4000.0,
+            eta_charge=0.95,
+            eta_discharge=0.95,
+            soc_min=0.1,
+            soc_max=0.9,
+            substation_limit_kw=2000.0,
+        )
+
+        # 2. TOU prices allowing grid charge only on 4 pre-arrival hours (t=0..3):
+        # median=0.20 => only t<4 and t>=16 qualify for grid charging.
+        tou_prices = [0.08 if (t < 4 or t >= 16) else 0.30 for t in range(24)]
+        expected_tou = (3.0 * 1000.0 / 0.95 - 1600.0) / (4.0 * 0.95 + 3.0 / 0.95)
+        res_tou = simulate_port_cold_ironing(
+            {
+                "horizon_steps": 24,
+                "step_hours": 1.0,
+                "substation_limit_kw": 2000.0,
+                "electricity_price_eur_per_kwh": tou_prices,
+                "berths": [berth],
+                "vessel_calls": calls,
+                "bess": default_bess,
+            }
+        )
+        es_tou = res_tou["energy_summary"]
+        assert res_tou["effective_peak_shave_target_kw"] > 200.0
+        assert res_tou["effective_peak_shave_target_kw"] == pytest.approx(
+            expected_tou, abs=1e-5
+        )
+        assert es_tou["peak_grid_import_kw"] <= 250.0 + 1e-6
+        assert es_tou["peak_grid_import_kw"] == pytest.approx(expected_tou, abs=1e-5)
+        assert es_tou["peak_demand_reduction_kw"] >= 750.0 - 1e-6
+        _assert_all_conservation_identities(
+            res_tou,
+            bess_capacity_kwh=4000.0,
+            eta_charge=0.95,
+            eta_discharge=0.95,
+            soc_min=0.1,
+            soc_max=0.9,
+            substation_limit_kw=2000.0,
+        )
+
+        # 3. PV surplus pre-charges BESS to soc_max before arrival -> 0 kW target is truly feasible
+        pv_pre = [1000.0 if t < 4 else 0.0 for t in range(24)]
+        res_pv = simulate_port_cold_ironing(
+            {
+                "horizon_steps": 24,
+                "step_hours": 1.0,
+                "substation_limit_kw": 2000.0,
+                "pv_generation_kw": pv_pre,
+                "berths": [berth],
+                "vessel_calls": calls,
+                "bess": default_bess,
+            }
+        )
+        assert res_pv["effective_peak_shave_target_kw"] == pytest.approx(0.0, abs=1e-9)
+        assert res_pv["energy_summary"]["peak_grid_import_kw"] == pytest.approx(
+            0.0, abs=1e-9
+        )
+        assert res_pv["energy_summary"]["peak_demand_reduction_kw"] == pytest.approx(
+            1000.0, abs=1e-9
+        )
+        _assert_all_conservation_identities(
+            res_pv,
+            bess_capacity_kwh=4000.0,
+            eta_charge=0.95,
+            eta_discharge=0.95,
+            soc_min=0.1,
+            soc_max=0.9,
+            substation_limit_kw=2000.0,
+        )
+
+        # 4. Discharge-only BESS (max_charge_kw=0) cannot recharge during idle hours
+        expected_dis_only = 1000.0 - (1600.0 * 0.95) / 3.0
+        res_dis_only = simulate_port_cold_ironing(
+            {
+                "horizon_steps": 24,
+                "step_hours": 1.0,
+                "substation_limit_kw": 2000.0,
+                "berths": [berth],
+                "vessel_calls": calls,
+                "bess": {
+                    "capacity_kwh": 4000.0,
+                    "max_charge_kw": 0.0,
+                    "max_discharge_kw": 1200.0,
+                },
+            }
+        )
+        assert res_dis_only["effective_peak_shave_target_kw"] == pytest.approx(
+            expected_dis_only, abs=1e-5
+        )
+        assert res_dis_only["energy_summary"]["peak_grid_import_kw"] == pytest.approx(
+            expected_dis_only, abs=1e-5
+        )
+        _assert_all_conservation_identities(
+            res_dis_only,
+            bess_capacity_kwh=4000.0,
+            eta_charge=0.95,
+            eta_discharge=0.95,
+            soc_min=0.1,
+            soc_max=0.9,
+            substation_limit_kw=2000.0,
+        )
+
 
 # ---------------------------------------------------------------------------
 # 4. EU FuelEU Maritime (2023/1805) Compliance & Art. 23 Penalty

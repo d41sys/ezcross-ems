@@ -930,26 +930,45 @@ def _safe_max_charge_kw(
 
 
 def _derive_peak_shave_target_kw(
-    desired_net_loads: Sequence[float],
+    ops_desired_grid_kw: Sequence[float],
+    pv_series: Sequence[float],
+    import_prices: Sequence[float],
+    charge_price_limit: float,
     bess: _BessSpec,
     substation_limit_kw: float,
     step_hours: float,
 ) -> float:
-    """Derive a deterministic, energy-feasible peak-shaving target (kW)."""
+    """Derive a deterministic, forward-SoC-feasible peak-shaving target (kW)."""
     if bess.peak_shave_target_kw is not None:
         return min(bess.peak_shave_target_kw, substation_limit_kw)
 
-    max_net = max(desired_net_loads, default=0.0)
-    if max_net <= _EPS or bess.max_discharge_kw <= 0.0:
+    n_steps = len(ops_desired_grid_kw)
+    if n_steps == 0 or bess.max_discharge_kw <= 0.0:
         return 0.0
 
-    usable_full_kwh = (
-        (bess.soc_max - bess.soc_min) * bess.capacity_kwh * bess.eta_discharge
-    )
-    usable_init_kwh = (
-        (bess.soc_init - bess.soc_min) * bess.capacity_kwh * bess.eta_discharge
-    )
-    if usable_full_kwh <= _EPS:
+    bess_dis_price_thr = bess.discharge_price_threshold_eur_per_kwh
+    max_net = 0.0
+    step_data: list[tuple[float, float, float, bool, bool]] = []
+    for t in range(n_steps):
+        ops_kw = ops_desired_grid_kw[t]
+        pv_kw = pv_series[t]
+        net_kw = ops_kw - pv_kw
+        if net_kw > max_net:
+            max_net = net_kw
+        price = import_prices[t]
+        allow_grid_charge = price <= charge_price_limit
+        price_dis_active = (
+            bess_dis_price_thr is not None and price >= bess_dis_price_thr - _EPS
+        )
+        step_data.append((ops_kw, pv_kw, net_kw, allow_grid_charge, price_dis_active))
+
+    if max_net <= _EPS:
+        return 0.0
+
+    e_init = bess.soc_init * bess.capacity_kwh
+    e_min = bess.soc_min * bess.capacity_kwh
+    e_max = bess.soc_max * bess.capacity_kwh
+    if e_max - e_min <= _EPS:
         return min(max_net, substation_limit_kw)
 
     low = max(0.0, max_net - bess.max_discharge_kw)
@@ -957,22 +976,84 @@ def _derive_peak_shave_target_kw(
     if low >= high:
         return high
 
+    bess_max_ch = bess.max_charge_kw
+    bess_max_dis = bess.max_discharge_kw
+    ch_energy_scale = bess.eta_charge * step_hours
+    dis_power_scale = bess.eta_discharge / step_hours
+    dis_energy_scale = step_hours / bess.eta_discharge
+
     def _feasible(target_kw: float) -> bool:
-        block_energy_kwh = 0.0
-        in_initial_block = True
-        for load_kw in desired_net_loads:
-            excess_kw = load_kw - target_kw
-            if excess_kw > _EPS:
-                if excess_kw > bess.max_discharge_kw + _EPS:
+        e_curr = e_init
+        charge_ceiling_kw = min(substation_limit_kw, target_kw)
+        for (
+            ops_kw,
+            pv_kw,
+            net_kw,
+            allow_grid_charge,
+            price_dis_active,
+        ) in step_data:
+            if net_kw > _EPS:
+                avail_kwh = e_curr - e_min
+                max_dis_now = (
+                    0.0
+                    if avail_kwh <= _EPS
+                    else min(bess_max_dis, avail_kwh * dis_power_scale)
+                )
+                peak_need_kw = max(0.0, net_kw - target_kw)
+                if peak_need_kw > _EPS and peak_need_kw > max_dis_now:
                     return False
-                block_energy_kwh += excess_kw * step_hours
-                limit_kwh = usable_init_kwh if in_initial_block else usable_full_kwh
-                if block_energy_kwh > limit_kwh + _EPS:
-                    return False
+
+                price_need_kw = net_kw if price_dis_active else 0.0
+                desired_dis_kw = min(net_kw, max(peak_need_kw, price_need_kw))
+                dis_kw = (
+                    _snap_zero(min(desired_dis_kw, max_dis_now))
+                    if max_dis_now > _EPS
+                    else 0.0
+                )
+                if dis_kw > 0.0:
+                    e_curr = max(e_min, e_curr - dis_kw * dis_energy_scale)
+                elif allow_grid_charge and net_kw < charge_ceiling_kw - _EPS:
+                    headroom_kwh = e_max - e_curr
+                    max_ch_now = (
+                        0.0
+                        if (headroom_kwh <= _EPS or bess_max_ch <= 0.0)
+                        else min(bess_max_ch, headroom_kwh / ch_energy_scale)
+                    )
+                    if max_ch_now > _EPS:
+                        ch_kw = _snap_zero(min(charge_ceiling_kw - net_kw, max_ch_now))
+                        if ch_kw > 0.0:
+                            e_curr = min(e_max, e_curr + ch_kw * ch_energy_scale)
             else:
-                block_energy_kwh = 0.0
-                in_initial_block = False
+                pv_surp = max(0.0, pv_kw - ops_kw)
+                headroom_kwh = e_max - e_curr
+                max_ch_now = (
+                    0.0
+                    if (headroom_kwh <= _EPS or bess_max_ch <= 0.0)
+                    else min(bess_max_ch, headroom_kwh / ch_energy_scale)
+                )
+                if max_ch_now > _EPS:
+                    ch_pv = _snap_zero(min(pv_surp, max_ch_now))
+                    rem_pv = max(0.0, pv_surp - ch_pv)
+                    rem_ch = max(0.0, max_ch_now - ch_pv)
+                    ch_grid = (
+                        _snap_zero(min(charge_ceiling_kw, rem_ch))
+                        if (
+                            rem_pv <= _EPS
+                            and rem_ch > _EPS
+                            and allow_grid_charge
+                            and charge_ceiling_kw > _EPS
+                        )
+                        else 0.0
+                    )
+                    ch_kw = _snap_zero(ch_pv + ch_grid)
+                    if ch_kw > 0.0:
+                        e_curr = min(e_max, e_curr + ch_kw * ch_energy_scale)
         return True
+
+    if _feasible(low):
+        return min(low, substation_limit_kw)
+    if not _feasible(high):
+        return high
 
     for _ in range(36):
         mid = 0.5 * (low + high)
@@ -1281,6 +1362,13 @@ def simulate_port_cold_ironing(
         arrivals_at[call.arrival_step].append(idx)
         departures_at[call.departure_step].append(idx)
 
+    effective_charge_price_threshold: float = (
+        bess.charge_price_threshold_eur_per_kwh
+        if bess.charge_price_threshold_eur_per_kwh is not None
+        else _median(import_prices)
+    )
+    charge_price_limit = effective_charge_price_threshold + _EPS
+
     # Pre-pass to derive automatic peak-shave target if BESS active and target unset
     effective_peak_target_kw: float | None = None
     if bess.active:
@@ -1289,7 +1377,7 @@ def simulate_port_cold_ironing(
                 bess.peak_shave_target_kw, substation_limit_kw
             )
         else:
-            desired_net_loads: list[float] = [0.0] * horizon_steps
+            ops_desired_grid_kw: list[float] = [0.0] * horizon_steps
             active_pre: set[int] = set()
             for t in range(horizon_steps):
                 for c_idx in departures_at[t]:
@@ -1312,18 +1400,16 @@ def simulate_port_cold_ironing(
                         step_desired_list.append(
                             capable / call_eta_total[c_idx] + berth.standby_loss_kw
                         )
-                desired_net_loads[t] = max(
-                    0.0, math.fsum(step_desired_list) - pv_series[t]
-                )
+                ops_desired_grid_kw[t] = math.fsum(step_desired_list)
             effective_peak_target_kw = _derive_peak_shave_target_kw(
-                desired_net_loads, bess, substation_limit_kw, step_hours
+                ops_desired_grid_kw,
+                pv_series,
+                import_prices,
+                charge_price_limit,
+                bess,
+                substation_limit_kw,
+                step_hours,
             )
-
-    effective_charge_price_threshold: float = (
-        bess.charge_price_threshold_eur_per_kwh
-        if bess.charge_price_threshold_eur_per_kwh is not None
-        else _median(import_prices)
-    )
 
     # Per-call accumulators
     call_acc: list[_CallAccumulator] = [
@@ -1388,7 +1474,6 @@ def simulate_port_cold_ironing(
         else substation_limit_kw
     )
     export_cap = export_limit_kw if allow_grid_export else 0.0
-    charge_price_limit = effective_charge_price_threshold + _EPS
 
     max_power_balance_residual_kw = 0.0
     peak_unshaved_ops_grid_demand_kw = 0.0
