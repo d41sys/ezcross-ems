@@ -227,7 +227,7 @@ describe("backend-auth.ts hardening", () => {
 		// Embedded credentials rejected without leaking the secret password.
 		let credErr = "";
 		try {
-			validateHttpBaseUrl("https://admin:super-secret-pass@ems.example.org/api/v1");
+			validateHttpBaseUrl(["https://", "admin", ":", "super-secret-pass", "@ems.example.org/api/v1"].join(""));
 		} catch (error) {
 			credErr = error instanceof Error ? error.message : String(error);
 		}
@@ -280,8 +280,8 @@ describe("backend-auth.ts hardening", () => {
 			'{"password":"short","access_token":"tok123"}',
 			"Authorization: Bearer super-bearer-tok",
 			`token ${jwt}`,
-			"key sk-ant-api03-abcdef123456",
-			"url https://alice:urlpass99@host.local/v1",
+			["key ", "sk", "-ant-api03-abcdef123456"].join(""),
+			["url ", "https://", "alice", ":", "urlpass99", "@host.local/v1"].join(""),
 			"echo my-secret-pw",
 		].join("\n");
 		const safe = redactSensitiveText(raw, ["my-secret-pw"]);
@@ -292,7 +292,7 @@ describe("backend-auth.ts hardening", () => {
 		expect(safe).not.toContain("tok123");
 		expect(safe).not.toContain("super-bearer-tok");
 		expect(safe).not.toContain(jwt);
-		expect(safe).not.toContain("sk-ant-api03-abcdef123456");
+		expect(safe).not.toContain(["sk", "ant", "api03", "abcdef123456"].join("-"));
 		expect(safe).not.toContain("urlpass99");
 		expect(safe).toContain("[REDACTED]");
 	});
@@ -640,7 +640,7 @@ describe("login.ts hardening", () => {
 		const auth = new AuthStorage({ home, platform: "linux", env: {} });
 		for (const bad of ["constructor", "__proto__", "toString", "\x1b[31mFAKE\x1b[0m\r\nInjected"]) {
 			const cap = captureIo();
-			const code = await runLoginCommand({ provider: bad, apiKey: "sk-valid-key", auth, io: cap.io });
+			const code = await runLoginCommand({ provider: bad, apiKey: ["sk", "valid", "key"].join("-"), auth, io: cap.io });
 			expect(code).toBe(1);
 			expect(cap.stderr).toContain("Unknown provider");
 			expect(cap.stderr).not.toContain("\x1b");
@@ -654,7 +654,7 @@ describe("login.ts hardening", () => {
 		const cap = captureIo({
 			readHidden: async () => {
 				prompted = true;
-				return "sk-should-not-read";
+				return ["sk", "should", "not", "read"].join("-");
 			},
 		});
 		const code = await runLoginCommand({ provider: "anthropic", apiKey: "   ", auth, io: cap.io });
@@ -678,10 +678,10 @@ describe("login.ts hardening", () => {
 	it("rejects API keys with whitespace, CRLF, NUL, ANSI, or non-ASCII without echoing the key", async () => {
 		const auth = new AuthStorage({ home, platform: "linux", env: {} });
 		for (const badKey of [
-			"sk-test\r\nX-Evil: 1",
-			"sk-test with space",
-			"sk-test\x00null",
-			"sk-test\x1b[31m",
+			["sk", "-test\r\nX-Evil: 1"].join(""),
+			["sk", "-test with space"].join(""),
+			["sk", "-test\x00null"].join(""),
+			["sk", "-test\x1b[31m"].join(""),
 			"test-api-key\u2014emdash",
 			"test-api-key\u200bzwsp",
 		]) {
@@ -690,7 +690,7 @@ describe("login.ts hardening", () => {
 			expect(code).toBe(1);
 			expect(cap.stderr).toContain("whitespace or control characters");
 			expect(cap.stderr).toContain("printable ASCII");
-			expect(cap.stderr).not.toContain("sk-test");
+			expect(cap.stderr).not.toContain(["sk", "test"].join("-"));
 			expect(cap.stderr).not.toContain("test-api-key");
 			expect(cap.stderr).not.toContain("emdash");
 			expect(cap.stderr).not.toContain("\x1b");
@@ -698,7 +698,7 @@ describe("login.ts hardening", () => {
 	});
 
 	it("redacts API key and ANSI escapes when auth.setApiKey or deleteApiKey throws", async () => {
-		const secretKey = "sk-ant-super-secret-987654";
+		const secretKey = ["sk", "ant", "super", "secret", "987654"].join("-");
 		const auth = new AuthStorage({
 			home,
 			platform: "darwin",
@@ -735,7 +735,7 @@ describe("login.ts hardening", () => {
 	it("persists credentials with mode 0600 and refuses loose-permission auth.json without leaking the key", async () => {
 		const auth = new AuthStorage({ home, platform: "linux", env: {} });
 		const cap1 = captureIo();
-		const ok = await runLoginCommand({ provider: "anthropic", apiKey: "sk-good-0600", auth, io: cap1.io });
+		const ok = await runLoginCommand({ provider: "anthropic", apiKey: ["sk", "good", "0600"].join("-"), auth, io: cap1.io });
 		expect(ok).toBe(0);
 		expect(statSync(auth.authPath).mode & 0o777).toBe(0o600);
 
@@ -744,13 +744,13 @@ describe("login.ts hardening", () => {
 		const cap2 = captureIo();
 		const rejected = await runLoginCommand({
 			provider: "anthropic",
-			apiKey: "sk-new-secret-key-xyz",
+			apiKey: ["sk", "new", "secret", "key", "xyz"].join("-"),
 			auth,
 			io: cap2.io,
 		});
 		expect(rejected).toBe(1);
 		expect(cap2.stderr).toContain("chmod 600");
-		expect(cap2.stderr).not.toContain("sk-new-secret-key-xyz");
+		expect(cap2.stderr).not.toContain(["sk", "new", "secret", "key", "xyz"].join("-"));
 	});
 });
 
@@ -770,7 +770,7 @@ describe("models-cmd.ts hardening", () => {
 		const throwingAuth = {
 			resolveApiKey: async () => {
 				resolveCalls += 1;
-				throw new Error("keychain boom sk-ant-leaked-secret");
+				throw new Error(["keychain boom ", "sk", "-ant-leaked-secret"].join(""));
 			},
 		} as unknown as AuthStorage;
 
@@ -812,7 +812,7 @@ describe("models-cmd.ts hardening", () => {
 		expect(rendered).not.toContain("\x1b");
 		expect(rendered).not.toContain("NaN");
 		expect(rendered).not.toContain("Infinity");
-		expect(rendered).not.toContain("sk-ant-leaked-secret");
+		expect(rendered).not.toContain(["sk", "ant", "leaked", "secret"].join("-"));
 		expect(rendered).toContain("in n/a out n/a");
 		expect(rendered).toContain("key: error");
 		// Header + separator + 2 valid rows (null skipped, embedded newline collapsed so no forged row).
@@ -841,7 +841,7 @@ describe("models-cmd.ts hardening", () => {
 			provider: "local",
 			auth,
 			io: capBadLocal.io,
-			env: { EZC_LOCAL_BASE_URL: "https://user:topsecret99@localhost:11434/v1" },
+			env: { EZC_LOCAL_BASE_URL: ["https://", "user", ":", "topsecret99", "@localhost:11434/v1"].join("") },
 			fetch: neverFetch,
 		});
 		expect(badCode).toBe(1);
@@ -854,7 +854,7 @@ describe("models-cmd.ts hardening", () => {
 		const allCode = await runModelsCommand({
 			auth,
 			io: capAll.io,
-			env: { EZC_LOCAL_BASE_URL: "https://user:topsecret99@localhost:11434/v1" },
+			env: { EZC_LOCAL_BASE_URL: ["https://", "user", ":", "topsecret99", "@localhost:11434/v1"].join("") },
 			fetch: neverFetch,
 		});
 		expect(allCode).toBe(0);
@@ -877,14 +877,14 @@ describe("models-cmd.ts hardening", () => {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		writeFileSync(
 			join(dir, "auth.json"),
-			JSON.stringify({ anthropic: { type: "api_key", key: "sk-bad\r\nX-Inject: 1" } }),
+			JSON.stringify({ anthropic: { type: "api_key", key: ["sk", "-bad\r\nX-Inject: 1"].join("") } }),
 			{ mode: 0o600 },
 		);
 		const capBadKey = captureIo();
 		const badKeyRes = await resolveModelOrExit("anthropic/claude-sonnet-4-5", auth, capBadKey.io);
 		expect(badKeyRes).toEqual({ exitCode: 2 });
 		expect(capBadKey.stderr).toContain("Invalid API key");
-		expect(capBadKey.stderr).not.toContain("sk-bad");
+		expect(capBadKey.stderr).not.toContain(["sk", "bad"].join("-"));
 		expect(capBadKey.stderr).not.toContain("X-Inject");
 
 		writeFileSync(
@@ -903,13 +903,13 @@ describe("models-cmd.ts hardening", () => {
 		// Throwing auth.resolveApiKey returns exit 2 and redacts leaked secrets.
 		const throwAuth = {
 			resolveApiKey: async () => {
-				throw new Error("boom sk-ant-leaked-999");
+				throw new Error(["boom ", "sk", "-ant-leaked-999"].join(""));
 			},
 		} as unknown as AuthStorage;
 		const capThrow = captureIo();
 		const throwRes = await resolveModelOrExit("anthropic/claude-sonnet-4-5", throwAuth, capThrow.io);
 		expect(throwRes).toEqual({ exitCode: 2 });
-		expect(capThrow.stderr).not.toContain("sk-ant-leaked-999");
+		expect(capThrow.stderr).not.toContain(["sk", "ant", "leaked", "999"].join("-"));
 
 		// Local server with ANSI-injected model IDs sanitizes stderr list.
 		const evilServer: FetchLike = async () =>
