@@ -1,48 +1,128 @@
+"""FastAPI authentication, workspace membership, and role guard dependencies."""
+
+from typing import Final
+
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import WORKSPACE_ID_HEADER
 from app.core.database import get_db
 from app.core.security import verify_token
+from app.models.enums import Role, WorkspaceRole
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 
-bearer = HTTPBearer()
+bearer: Final[HTTPBearer] = HTTPBearer()
+optional_bearer: Final[HTTPBearer] = HTTPBearer(auto_error=False)
+_BEARER_AUTH_HEADERS: Final[dict[str, str]] = {"WWW-Authenticate": "Bearer"}
+_WORKSPACE_ADMIN_ROLES: Final[frozenset[WorkspaceRole]] = frozenset(
+    {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
+)
+
+
+def _parse_user_id(raw_subject: str | None) -> int | None:
+    """Parse a JWT subject claim into a strictly positive integer user ID."""
+    if raw_subject is None or not raw_subject.isascii() or not raw_subject.isdigit():
+        return None
+    user_id = int(raw_subject)
+    return user_id if user_id > 0 else None
+
+
+async def _resolve_authenticated_user(
+    credentials: HTTPAuthorizationCredentials | None,
+    db: AsyncSession,
+) -> User:
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers=_BEARER_AUTH_HEADERS,
+        )
+    if credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication scheme",
+            headers=_BEARER_AUTH_HEADERS,
+        )
+    token = credentials.credentials.strip()
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token",
+            headers=_BEARER_AUTH_HEADERS,
+        )
+    raw_user_id = verify_token(token)
+    user_id = _parse_user_id(raw_user_id)
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token",
+            headers=_BEARER_AUTH_HEADERS,
+        )
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User not found",
+            headers=_BEARER_AUTH_HEADERS,
+        )
+    return user
 
 
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(bearer),
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    token = credentials.credentials
-    user_id = verify_token(token)
-    if user_id is None:
+    """Resolve and return the authenticated user from the Bearer JWT."""
+    return await _resolve_authenticated_user(credentials, db)
+
+
+async def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer),
+    db: AsyncSession = Depends(get_db),
+) -> User | None:
+    """Return the authenticated user when Bearer credentials are present, else None.
+
+    Fails closed with 401 when credentials are provided but invalid.
+    """
+    if credentials is None:
+        return None
+    return await _resolve_authenticated_user(credentials, db)
+
+
+async def require_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Ensure the authenticated user has the platform ADMIN role."""
+    if current_user.role != Role.ADMIN:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
         )
-    result = await db.execute(select(User).where(User.id == int(user_id)))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found"
-        )
-    return user
+    return current_user
 
 
 async def get_current_workspace(
-    x_workspace_id: int | None = Header(default=None, alias="X-Workspace-ID"),
+    x_workspace_id: int | None = Header(default=None, alias=WORKSPACE_ID_HEADER),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> tuple[Workspace, WorkspaceMember]:
-    """Reads X-Workspace-ID header, validates membership.
+    """Read X-Workspace-ID header and validate workspace existence and membership.
 
     Returns (workspace, member).
     """
     if x_workspace_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="X-Workspace-ID header required",
+            detail=f"{WORKSPACE_ID_HEADER} header required",
+        )
+    if isinstance(x_workspace_id, bool) or x_workspace_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{WORKSPACE_ID_HEADER} must be a positive integer",
         )
     result = await db.execute(select(Workspace).where(Workspace.id == x_workspace_id))
     workspace = result.scalar_one_or_none()
@@ -63,3 +143,29 @@ async def get_current_workspace(
             detail="You are not a member of this workspace",
         )
     return workspace, member
+
+
+async def require_workspace_admin(
+    workspace_and_member: tuple[Workspace, WorkspaceMember] = Depends(
+        get_current_workspace
+    ),
+) -> tuple[Workspace, WorkspaceMember]:
+    """Ensure the current user is an OWNER or ADMIN of the active workspace."""
+    workspace, member = workspace_and_member
+    if member.role not in _WORKSPACE_ADMIN_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Workspace admin privileges required",
+        )
+    return workspace, member
+
+
+__all__ = [
+    "bearer",
+    "optional_bearer",
+    "get_current_user",
+    "get_optional_current_user",
+    "require_admin",
+    "get_current_workspace",
+    "require_workspace_admin",
+]
