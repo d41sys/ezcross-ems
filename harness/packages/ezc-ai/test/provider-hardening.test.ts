@@ -198,13 +198,26 @@ describe("env-api-key and local-models hardening", () => {
 			"ftp://127.0.0.1:11434/v1",
 			"not a url",
 			"http://user:pass@localhost:11434/v1",
+			"http://:@localhost:11434/v1",
+			"http://@localhost:11434/v1",
 			"http://localhost:11434/v1?x=1",
+			"http://localhost:11434/v1?",
 			"http://localhost:11434/v1#frag",
+			"http://localhost:11434/v1#",
+			"http://localhost:11434/v1?#",
 		];
 		for (const bad of badUrls) {
 			expect(() => resolveLocalBaseUrl({ EZC_LOCAL_BASE_URL: bad })).toThrow(LocalServerError);
 			await expect(discoverLocalModels({ baseUrl: bad })).rejects.toThrow(LocalServerError);
 		}
+
+		// Canonicalizes valid URLs via parsed origin + pathname without rejecting '@' in path segments.
+		expect(resolveLocalBaseUrl({ EZC_LOCAL_BASE_URL: "HTTP://LOCALHOST:11434/proxy/../v1/" })).toBe(
+			"http://localhost:11434/v1",
+		);
+		expect(resolveLocalBaseUrl({ EZC_LOCAL_BASE_URL: "http://localhost:11434/proxy/@org/v1" })).toBe(
+			"http://localhost:11434/proxy/@org/v1",
+		);
 	});
 
 	it("handles invalid timeout, pre-aborted signal, null/malformed payloads, and body-read abort in discoverLocalModels", async () => {
@@ -367,6 +380,72 @@ describe("validation and streaming JSON hardening", () => {
 				arguments: { steps: "3.9", gain: 1.0 },
 			}),
 		).toThrow(/Validation failed/);
+	});
+
+	it("recursively strips forbidden prototype keys from returned args across arrays, records, and plain schemas", () => {
+		const assertNoForbiddenOwnKeys = (value: unknown): void => {
+			if (Array.isArray(value)) {
+				for (const item of value) assertNoForbiddenOwnKeys(item);
+				return;
+			}
+			if (value !== null && typeof value === "object") {
+				for (const forbidden of ["__proto__", "constructor", "prototype"]) {
+					expect(Object.hasOwn(value, forbidden)).toBe(false);
+				}
+				for (const nested of Object.values(value as Record<string, unknown>)) {
+					assertNoForbiddenOwnKeys(nested);
+				}
+			}
+		};
+
+		// TypeBox schema with additionalProperties: false on array items + open record.
+		const strictTool = {
+			name: "batch",
+			description: "d",
+			parameters: Type.Object(
+				{
+					items: Type.Array(Type.Object({ name: Type.String() }, { additionalProperties: false })),
+					meta: Type.Record(Type.String(), Type.Unknown()),
+				},
+				{ additionalProperties: false },
+			),
+		};
+		const nestedPolluted = JSON.parse(
+			'{"items":[{"name":"a","__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2}}],' +
+				'"meta":{"ok":1,"__proto__":{"polluted":true},"constructor":"x","prototype":"y","deep":[{"__proto__":{"p":1},"v":2}]}}',
+		) as Record<string, unknown>;
+		const validatedStrict = validateToolArguments(strictTool, {
+			type: "toolCall",
+			id: "tc-strict",
+			name: "batch",
+			arguments: nestedPolluted,
+		});
+		expect(validatedStrict).toEqual({
+			items: [{ name: "a" }],
+			meta: { ok: 1, deep: [{ v: 2 }] },
+		});
+		assertNoForbiddenOwnKeys(validatedStrict);
+
+		// Non-TypeBox plain JSON schema must also strip forbidden keys recursively.
+		const plainTool = {
+			name: "plain_nested",
+			description: "d",
+			parameters: { type: "object", properties: { nested: { type: "object" } } },
+		};
+		const plainPolluted = JSON.parse(
+			'{"dropMe":null,"__proto__":{"p":1},"nested":{"ok":true,"__proto__":{"p":2},"arr":[{"constructor":1,"prototype":2,"v":3}]}}',
+		) as Record<string, unknown>;
+		const validatedPlain = validateToolArguments(plainTool, {
+			type: "toolCall",
+			id: "tc-plain",
+			name: "plain_nested",
+			arguments: plainPolluted,
+		});
+		expect(validatedPlain).toEqual({
+			nested: { ok: true, arr: [{ v: 3 }] },
+		});
+		assertNoForbiddenOwnKeys(validatedPlain);
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 	});
 
 	it("parseStreamingJson returns {} for JSON primitives", () => {

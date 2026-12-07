@@ -27,17 +27,23 @@ function requiredKeys(schema: TSchema): string[] {
 
 const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-function safeCopyRecord(input: Record<string, unknown>): Record<string, unknown> {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function sanitizeRecord(input: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = {};
 	for (const [k, v] of Object.entries(input)) {
 		if (FORBIDDEN_ARG_KEYS.has(k)) continue;
-		out[k] = v;
+		out[k] = sanitizeArgs(v);
 	}
 	return out;
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
+function sanitizeArgs(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(sanitizeArgs);
+	if (!isPlainRecord(value)) return value;
+	return sanitizeRecord(value);
 }
 
 function coercePrimitive(value: unknown, schema: TSchema): unknown {
@@ -58,10 +64,9 @@ function coercePrimitive(value: unknown, schema: TSchema): unknown {
 	return value;
 }
 
-function coerceObject(args: unknown, schema: TSchema): unknown {
-	if (!isPlainRecord(args)) return args;
+function coerceObject(args: Record<string, unknown>, schema: TSchema): Record<string, unknown> {
 	const props = schemaProperties(schema);
-	const out = safeCopyRecord(args);
+	const out: Record<string, unknown> = { ...args };
 	if (!props) return out;
 
 	const required = new Set(requiredKeys(schema));
@@ -118,18 +123,17 @@ export function validateToolArguments(tool: Tool, toolCall: ToolCall): ToolCall[
 		);
 	}
 
-	const argsRecord: Record<string, unknown> = originalArgs ?? {};
+	const sanitized = sanitizeRecord(originalArgs ?? {});
 	const schema = tool.parameters;
 	if (!isTypeBoxSchema(schema)) {
-		// Plain JSON-schema-ish object: return safe copy after optional null strip.
-		const out = safeCopyRecord(argsRecord);
-		for (const [k, v] of Object.entries(out)) {
-			if (v === null) delete out[k];
+		// Plain JSON-schema-ish object: return sanitized copy after optional null strip.
+		for (const [k, v] of Object.entries(sanitized)) {
+			if (v === null) delete sanitized[k];
 		}
-		return out;
+		return sanitized;
 	}
 
-	const normalized = coerceObject(argsRecord, schema);
+	const normalized = coerceObject(sanitized, schema);
 	// Check against a null-prototype tree so Object.prototype keys (e.g. toString) never leak into schema checks.
 	const checkTarget = toNullProto(normalized);
 
@@ -140,5 +144,5 @@ export function validateToolArguments(tool: Tool, toolCall: ToolCall): ToolCall[
 		);
 	}
 
-	return normalized as ToolCall["arguments"];
+	return normalized;
 }

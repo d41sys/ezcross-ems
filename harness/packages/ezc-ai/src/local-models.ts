@@ -49,19 +49,21 @@ function parseHttpBaseUrl(raw: string): string {
 			`Unsupported protocol "${parsed.protocol}" for local model server URL "${raw}": only http: and https: are allowed.`,
 		);
 	}
-	if (parsed.username || parsed.password) {
+	const cleaned = raw.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "").replace(/[\t\r\n]/g, "");
+	const authority = cleaned.slice(parsed.protocol.length).replace(/^[/\\]+/, "").split(/[/\\?#]/, 1)[0] ?? "";
+	if (parsed.username || parsed.password || authority.includes("@")) {
 		throw new LocalServerError(
 			raw,
 			`Local model server URL "${raw}" must not contain embedded credentials.`,
 		);
 	}
-	if (parsed.search || parsed.hash) {
+	if (parsed.search || parsed.hash || raw.includes("?") || raw.includes("#")) {
 		throw new LocalServerError(
 			raw,
 			`Local model server URL "${raw}" must not contain a query string or fragment.`,
 		);
 	}
-	return raw.replace(/\/+$/, "");
+	return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
 }
 
 /**
