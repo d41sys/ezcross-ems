@@ -140,6 +140,26 @@ def _isa_pressure_from_altitude(altitude_m: float) -> float:
     return STANDARD_PRESSURE_PA * math.pow(base, ISA_BAROMETRIC_EXPONENT)
 
 
+def _circular_segment_area(radius: float, half_angle: float) -> float:
+    """Area of a circular segment with radius ``r`` and central angle ``2 * alpha``.
+
+    Uses a 4-term Maclaurin expansion of ``alpha - 0.5 * sin(2 * alpha)`` for
+    small ``alpha`` to avoid catastrophic cancellation near grazing contact.
+    """
+    if half_angle < 0.05:
+        a2 = half_angle * half_angle
+        return (
+            radius
+            * radius
+            * (half_angle * a2)
+            * (
+                (2.0 / 3.0)
+                - a2 * ((2.0 / 15.0) - a2 * ((4.0 / 315.0) - a2 * (2.0 / 2835.0)))
+            )
+        )
+    return radius * radius * (half_angle - 0.5 * math.sin(2.0 * half_angle))
+
+
 def _circle_overlap_area(r1: float, r2: float, distance: float) -> float:
     """Exact intersection area of two circles with radii r1, r2 at center distance d."""
     d = abs(distance)
@@ -149,20 +169,16 @@ def _circle_overlap_area(r1: float, r2: float, distance: float) -> float:
         r_min = min(r1, r2)
         return math.pi * r_min * r_min
 
-    cos_alpha_1 = (d * d + r1 * r1 - r2 * r2) / (2.0 * d * r1)
-    cos_alpha_2 = (d * d + r2 * r2 - r1 * r1) / (2.0 * d * r2)
-    cos_alpha_1 = max(-1.0, min(1.0, cos_alpha_1))
-    cos_alpha_2 = max(-1.0, min(1.0, cos_alpha_2))
+    # Kahan's numerically stable Heron formula:
+    # four_tri = 4 * Area(triangle(d, r1, r2)) = 2 * d * r1 * sin(alpha_1)
+    #          = 2 * d * r2 * sin(alpha_2)
+    a, b, c = sorted((d, r1, r2), reverse=True)
+    radicand = (a + (b + c)) * (c - (a - b)) * (c + (a - b)) * (a + (b - c))
+    four_tri = math.sqrt(max(0.0, radicand))
 
-    radicand = (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)
-    term_triangle = 0.5 * math.sqrt(max(0.0, radicand))
-    return math.fsum(
-        [
-            r1 * r1 * math.acos(cos_alpha_1),
-            r2 * r2 * math.acos(cos_alpha_2),
-            -term_triangle,
-        ]
-    )
+    alpha_1 = math.atan2(four_tri, (d - r2) * (d + r2) + r1 * r1)
+    alpha_2 = math.atan2(four_tri, (d - r1) * (d + r1) + r2 * r2)
+    return _circular_segment_area(r1, alpha_1) + _circular_segment_area(r2, alpha_2)
 
 
 def _parse_power_curve(raw_curve: Any) -> list[tuple[float, float]]:
@@ -863,6 +879,9 @@ def simulate_wind_farm_yield(payload: dict[str, Any]) -> dict[str, Any]:
     max_net_power_kw = 0.0
     wake_vel_ratio = 1.0 - jensen_velocity_deficit
     wake_power_ratio = 1.0 - wake_loss_factor
+    effective_cut_out = (
+        cut_out_speed_m_s if cut_out_speed_m_s is not None else curve[-1][0]
+    )
 
     for idx in range(step_count):
         v_norm = hub_speeds[idx] * ws_factors[idx]
@@ -880,17 +899,23 @@ def simulate_wind_farm_yield(payload: dict[str, Any]) -> dict[str, Any]:
         gross_kw = gross_single_kw * turbine_count
 
         if has_jensen_wake:
-            v_eff = v_norm * wake_vel_ratio
-            after_wake_single_kw = (
-                _evaluate_power_curve(
-                    v_eff,
-                    curve,
-                    cut_in_speed_m_s=cut_in_speed_m_s,
-                    cut_out_speed_m_s=cut_out_speed_m_s,
+            if v_norm > effective_cut_out or gross_single_kw == 0.0:
+                # Upstream turbines are feathered/idling (Ct ~= 0) and produce no wake;
+                # never let wake deceleration pull a storm wind back below cut-out.
+                v_eff = v_norm
+                after_wake_kw = 0.0
+            else:
+                v_eff = v_norm * wake_vel_ratio
+                after_wake_single_kw = (
+                    _evaluate_power_curve(
+                        v_eff,
+                        curve,
+                        cut_in_speed_m_s=cut_in_speed_m_s,
+                        cut_out_speed_m_s=cut_out_speed_m_s,
+                    )
+                    * p_factor
                 )
-                * p_factor
-            )
-            after_wake_kw = after_wake_single_kw * turbine_count
+                after_wake_kw = after_wake_single_kw * turbine_count
         else:
             v_eff = v_norm
             after_wake_kw = gross_kw * wake_power_ratio

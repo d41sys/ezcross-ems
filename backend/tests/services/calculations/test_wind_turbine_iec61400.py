@@ -480,6 +480,40 @@ class TestComputeJensenWakeVelocity:
         assert no_overlap["effective_speed_m_s"] == 10.0
         assert no_overlap["wake_contributions"][0]["overlap_fraction"] == 0.0
 
+    def test_grazing_circle_overlap_area_eliminates_cancellation(self) -> None:
+        r1 = 100.0
+        r2 = 50.0
+        # Exact 100-digit analytical intersection areas for the IEEE-754 float64
+        # distances d = 150.0 - 1e-12 and d = 150.0 - 1e-6:
+        cases = [
+            (150.0 - 1e-12, 1.0801161662866342e-17, 1e-10),
+            (150.0 - 1e-6, 1.0886621021477305e-08, 1e-7),
+        ]
+        asymp_coeff = (4.0 / 3.0) * math.sqrt((2.0 * r1 * r2) / (r1 + r2))
+        for d, exact_area, asymp_rel_tol in cases:
+            area = wt._circle_overlap_area(r1, r2, d)
+            assert area > 0.0
+            assert math.isclose(area, exact_area, rel_tol=1e-12)
+            delta = (r1 + r2) - d
+            asymp_area = asymp_coeff * (delta**1.5)
+            assert math.isclose(area, asymp_area, rel_tol=asymp_rel_tol)
+
+        # Grazing wake via public Jensen entry point:
+        # D=100 -> r_r=50; k=0.075, x=400 -> r_w=80; contact at y=130.
+        grazing = wt.compute_jensen_wake_velocity(
+            {
+                "freestream_speed_m_s": 10.0,
+                "rotor_diameter_m": 100.0,
+                "thrust_coefficient_ct": 0.8,
+                "wake_decay_k": 0.075,
+                "downwind_distances_m": [
+                    {"distance_m": 400.0, "lateral_offset_m": 130.0 - 1e-12}
+                ],
+            }
+        )
+        assert grazing["wake_contributions"][0]["overlap_fraction"] > 0.0
+        assert grazing["combined_deficit"] > 0.0
+
     def test_empty_upstreams_and_ct_boundaries(self) -> None:
         empty = wt.compute_jensen_wake_velocity(
             {
@@ -674,6 +708,72 @@ class TestSimulateWindFarmYield:
             }
         )
         assert res["net_power_kw_series"] == [0.0, 780.0, 2000.0, 0.0]
+
+    def test_jensen_wake_disabled_above_cut_out_no_phantom_generation(self) -> None:
+        # Explicit cut_out_speed_m_s=25.0 with storm speeds [26.0, 26.0]:
+        # Upstream turbines are feathered (Ct ~= 0), so wake must not pull
+        # wind back below cut-out and create phantom generation / negative loss.
+        explicit_storm = wt.simulate_wind_farm_yield(
+            {
+                "wind_speeds_m_s": [26.0, 26.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "rotor_diameter_m": 90.0,
+                "turbine_count": 3,
+                "cut_in_speed_m_s": 3.0,
+                "cut_out_speed_m_s": 25.0,
+                "jensen_wake": {
+                    "thrust_coefficient_ct": 0.8,
+                    "downwind_distances_m": [450.0],
+                },
+                "include_timeseries": True,
+            }
+        )
+        assert explicit_storm["gross_energy_kwh"] == 0.0
+        assert explicit_storm["wake_loss_kwh"] == 0.0
+        assert explicit_storm["net_energy_kwh"] == 0.0
+        assert explicit_storm["net_power_kw_series"] == [0.0, 0.0]
+        assert explicit_storm["effective_wind_speeds_m_s"] == [26.0, 26.0]
+        assert explicit_storm["all_reconciled"] is True
+
+        # Implicit cut-out (cut_out_speed_m_s omitted -> curve[-1][0] == 25.0)
+        implicit_storm = wt.simulate_wind_farm_yield(
+            {
+                "wind_speeds_m_s": [26.0, 26.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "rotor_diameter_m": 90.0,
+                "jensen_wake": {
+                    "thrust_coefficient_ct": 0.8,
+                    "downwind_distances_m": [450.0],
+                },
+                "include_timeseries": True,
+            }
+        )
+        assert implicit_storm["gross_energy_kwh"] == 0.0
+        assert implicit_storm["wake_loss_kwh"] == 0.0
+        assert implicit_storm["net_energy_kwh"] == 0.0
+        assert implicit_storm["effective_wind_speeds_m_s"] == [26.0, 26.0]
+        assert implicit_storm["all_reconciled"] is True
+
+        # Mixed operating + storm horizon preserves positive wake loss and reconciliation
+        mixed = wt.simulate_wind_farm_yield(
+            {
+                "wind_speeds_m_s": [10.0, 26.0, 27.0],
+                "power_curve": REALISTIC_2MW_CURVE,
+                "rotor_diameter_m": 90.0,
+                "cut_in_speed_m_s": 3.0,
+                "cut_out_speed_m_s": 25.0,
+                "jensen_wake": {
+                    "thrust_coefficient_ct": 0.8,
+                    "downwind_distances_m": [450.0],
+                },
+                "include_timeseries": True,
+            }
+        )
+        assert mixed["wake_loss_kwh"] > 0.0
+        assert 0.0 < mixed["net_energy_kwh"] < mixed["gross_energy_kwh"]
+        assert mixed["net_power_kw_series"][1:] == [0.0, 0.0]
+        assert mixed["effective_wind_speeds_m_s"][1:] == [26.0, 27.0]
+        assert mixed["all_reconciled"] is True
 
     def test_full_pipeline_shear_density_wake_curtailment(self) -> None:
         base_speeds = [5.0, 7.5, 9.5, 11.0]
