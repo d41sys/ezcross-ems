@@ -668,6 +668,222 @@ def test_peak_demand_tariff_staggers_batches_and_shaves_peak() -> None:
     assert res["cost_reconciled"] is True
 
 
+def test_multi_mw_site_cap_exact_sum_avoids_ulp_false_infeasibility() -> None:
+    """50 MW cap with 6 x (cap/6) jobs must succeed without float64 ULP false infeasibility."""
+    cap = 50_000.0  # 50 MW; 1 ULP (~7.28e-12) > _ABS_TOL (1e-12)
+    jobs_fixed = [
+        {
+            "job_id": f"j{i}",
+            "duration_steps": 1,
+            "power_kw": cap / 6.0,
+            "release_step": 0,
+            "deadline_step": 1,
+        }
+        for i in range(6)
+    ]
+
+    val = validate_industrial_batch_schedule(
+        {
+            "horizon_steps": 1,
+            "p_site_max_kw": cap,
+            "jobs": jobs_fixed,
+            "schedule": {f"j{i}": 0 for i in range(6)},
+        }
+    )
+    assert val["schedule_feasible"] is True
+    assert val["violations"] == []
+
+    for mode in ("baseline_asap", "optimized"):
+        sched = schedule_industrial_batches(
+            {
+                "mode": mode,
+                "electricity_price_eur_per_mwh": [50.0],
+                "p_site_max_kw": cap,
+                "jobs": jobs_fixed,
+            }
+        )
+        assert sched["schedule_feasible"] is True
+        assert sched["schedule"] == {f"j{i}": 0 for i in range(6)}
+        assert sched["peak_demand_kw"] == pytest.approx(cap, rel=1e-12)
+
+    ev = evaluate_industrial_dr(
+        {
+            "electricity_price_eur_per_mwh": [50.0],
+            "p_site_max_kw": cap,
+            "jobs": jobs_fixed,
+        }
+    )
+    assert ev["schedule_feasible"] is True
+    assert ev["cost_reconciled"] is True
+    assert ev["baseline"]["peak_demand_kw"] == pytest.approx(cap, rel=1e-12)
+    assert ev["optimized"]["peak_demand_kw"] == pytest.approx(cap, rel=1e-12)
+
+    # Multi-step price shifting under tight 50 MW cap: all 6 jobs shift to cheaper step 1
+    jobs_shift = [
+        {
+            "job_id": f"j{i}",
+            "duration_steps": 1,
+            "power_kw": cap / 6.0,
+            "release_step": 0,
+            "deadline_step": 2,
+        }
+        for i in range(6)
+    ]
+    ev_shift = evaluate_industrial_dr(
+        {
+            "electricity_price_eur_per_mwh": [100.0, 20.0],
+            "p_site_max_kw": cap,
+            "jobs": jobs_shift,
+        }
+    )
+    assert ev_shift["schedule_feasible"] is True
+    assert ev_shift["cost_reconciled"] is True
+    assert ev_shift["optimized"]["schedule"] == {f"j{i}": 1 for i in range(6)}
+    assert ev_shift["net_dr_value_eur"] == pytest.approx(
+        50.0 * (100.0 - 20.0), rel=1e-9
+    )
+
+
+def test_multi_mw_coordinate_descent_peak_step_tracking() -> None:
+    """Coordinate descent tracks tied multi-MW peak steps accurately despite float64 ULP drift."""
+    peak_kw = 50_000.0
+    # End-to-end 50 MW peak shaving with 6 x (50_000/6) jobs under a 50 MW site cap
+    params: dict[str, Any] = {
+        "electricity_price_eur_per_mwh": [50.0, 50.0, 50.0],
+        "p_site_max_kw": peak_kw,
+        "peak_tariff_eur_per_kw": 20.0,
+        "jobs": [
+            {
+                "job_id": f"furnace_{i}",
+                "duration_steps": 1,
+                "power_kw": peak_kw / 6.0,
+                "release_step": 0,
+                "deadline_step": 3,
+            }
+            for i in range(6)
+        ],
+    }
+    ev = evaluate_industrial_dr(params)
+    assert ev["schedule_feasible"] is True
+    assert ev["cost_reconciled"] is True
+    assert ev["baseline"]["peak_demand_kw"] == pytest.approx(peak_kw, rel=1e-12)
+    assert ev["optimized"]["peak_demand_kw"] == pytest.approx(peak_kw / 3.0, rel=1e-9)
+    assert ev["peak_demand_reduction_kw"] == pytest.approx(
+        2.0 * peak_kw / 3.0, rel=1e-9
+    )
+
+    # Direct coordinate-descent refinement starting from two tied ~50 MW peak steps whose
+    # incremental sums drift by opposite float64 ULPs (+7.28e-12 vs -7.28e-12 > 1e-12).
+    # Interleave job order and give step 2 a tiny energy-price edge so coordinate descent
+    # breaks the 2-peak tie and balances all 100 MW evenly across all 3 steps.
+    raw_jobs: list[dict[str, Any]] = []
+    initial_schedule: dict[str, int | None] = {}
+    for i in range(6):
+        raw_jobs.append(
+            {
+                "job_id": f"a{i}",
+                "duration_steps": 1,
+                "power_kw": peak_kw / 6.0,
+                "release_step": 0,
+                "deadline_step": 3,
+            }
+        )
+        initial_schedule[f"a{i}"] = 0
+        for j in range(2):
+            idx = 2 * i + j
+            raw_jobs.append(
+                {
+                    "job_id": f"b{idx}",
+                    "duration_steps": 1,
+                    "power_kw": peak_kw / 12.0,
+                    "release_step": 0,
+                    "deadline_step": 3,
+                }
+            )
+            initial_schedule[f"b{idx}"] = 1
+
+    horizon = 3
+    dag = mod._parse_jobs_and_dag(raw_jobs, horizon=horizon, dt_hours=1.0)
+    components = mod._find_weakly_connected_components(dag)
+    base_load = [0.0] * horizon
+    c_eff = [50.0, 50.0, 49.9]
+    ceff_prefix = [0.0, 50.0, 100.0, 149.9]
+    refined = mod._refine_coordinate_descent(
+        dag,
+        components,
+        initial_schedule,
+        c_eff=c_eff,
+        ceff_prefix=ceff_prefix,
+        base_load_kw=base_load,
+        baseline_batch_load=[peak_kw, peak_kw, 0.0],
+        p_site_max_kw=[peak_kw] * horizon,
+        step_dr_rate=[0.0] * horizon,
+        step_dr_cap=[None] * horizon,
+        has_dr_events=False,
+        peak_tariff=20.0,
+        dt_hours=1.0,
+        dt_mwh=1e-3,
+    )
+    violations, _, total_load = mod._verify_schedule_internal(
+        dag, refined, base_load, [peak_kw] * horizon, horizon
+    )
+    assert violations == []
+    # Total load is 100 MW across 3 steps -> optimal balanced peak is 33.333... MW
+    assert max(total_load) == pytest.approx(2.0 * peak_kw / 3.0, rel=1e-9)
+
+    # Also test initial peak tie where fsum(11 * 50_000/11) = 50_000 - 7.28e-12 vs 50_000.0
+    raw_jobs_ulp: list[dict[str, Any]] = []
+    init_ulp: dict[str, int | None] = {}
+    for i in range(11):
+        raw_jobs_ulp.append(
+            {
+                "job_id": f"u{i}",
+                "duration_steps": 1,
+                "power_kw": peak_kw / 11.0,
+                "release_step": 0,
+                "deadline_step": 3,
+            }
+        )
+        init_ulp[f"u{i}"] = 0
+        if i < 6:
+            raw_jobs_ulp.append(
+                {
+                    "job_id": f"v{i}",
+                    "duration_steps": 1,
+                    "power_kw": peak_kw / 6.0,
+                    "release_step": 0,
+                    "deadline_step": 3,
+                }
+            )
+            init_ulp[f"v{i}"] = 1
+
+    dag_ulp = mod._parse_jobs_and_dag(raw_jobs_ulp, horizon=horizon, dt_hours=1.0)
+    comps_ulp = mod._find_weakly_connected_components(dag_ulp)
+    c_eff_ulp = [50.0, 50.0, 49.9]
+    ceff_prefix_ulp = [0.0, 50.0, 100.0, 149.9]
+    refined_ulp = mod._refine_coordinate_descent(
+        dag_ulp,
+        comps_ulp,
+        init_ulp,
+        c_eff=c_eff_ulp,
+        ceff_prefix=ceff_prefix_ulp,
+        base_load_kw=base_load,
+        baseline_batch_load=[peak_kw, peak_kw, 0.0],
+        p_site_max_kw=[peak_kw] * horizon,
+        step_dr_rate=[0.0] * horizon,
+        step_dr_cap=[None] * horizon,
+        has_dr_events=False,
+        peak_tariff=20.0,
+        dt_hours=1.0,
+        dt_mwh=1e-3,
+    )
+    violations_ulp, _, total_load_ulp = mod._verify_schedule_internal(
+        dag_ulp, refined_ulp, base_load, [peak_kw] * horizon, horizon
+    )
+    assert violations_ulp == []
+    assert max(total_load_ulp) < peak_kw * 0.75
+
+
 # ---------------------------------------------------------------------------
 # DR event shifting, target cap, overlap & interruptible shedding
 # ---------------------------------------------------------------------------

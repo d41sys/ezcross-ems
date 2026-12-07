@@ -50,7 +50,7 @@ def _is_close(a: float, b: float, *, scale: float = 1.0) -> bool:
 
 
 def _cap_tol(cap_kw: float) -> float:
-    """Magnitude-scaled tolerance for site power-cap comparisons (kW)."""
+    """Magnitude-scaled tolerance for power-cap and peak-load comparisons (kW)."""
     return max(_ABS_TOL, _REL_TOL * abs(cap_kw))
 
 
@@ -826,7 +826,7 @@ def _fits_site_cap(
     for k in range(job.duration_steps):
         t = start + k
         cap = p_site_max_kw[t]
-        if total_load[t] + profile[k] > cap + _ABS_TOL:
+        if total_load[t] + profile[k] > cap + _cap_tol(cap):
             return False
     return True
 
@@ -1734,7 +1734,7 @@ def _refine_coordinate_descent(
             return 0.0, 0
         pk = max(cur_total_load)
         cnt = 0
-        thresh = pk - _ABS_TOL
+        thresh = pk - _cap_tol(pk)
         for val in cur_total_load:
             if val >= thresh:
                 cnt += 1
@@ -1750,7 +1750,7 @@ def _refine_coordinate_descent(
         """Subtract job from load arrays and update peak-step counter."""
         nonlocal peak_step_count
         profile = job.power_profile_kw
-        thresh = cur_peak - _ABS_TOL
+        thresh = cur_peak - _cap_tol(cur_peak)
         for k in range(job.duration_steps):
             t = start + k
             p_k = profile[k]
@@ -1773,19 +1773,20 @@ def _refine_coordinate_descent(
         for k in range(job.duration_steps):
             t = start + k
             p_k = profile[k]
-            was_at_peak = peak_tariff > 0.0 and cur_total_load[t] >= cur_peak - _ABS_TOL
+            tol = _cap_tol(cur_peak)
+            was_at_peak = peak_tariff > 0.0 and cur_total_load[t] >= cur_peak - tol
             cur_batch_load[t] += p_k
             cur_total_load[t] += p_k
             if peak_tariff > 0.0 and p_k > 0.0:
                 new_val = cur_total_load[t]
-                if new_val > cur_peak + _ABS_TOL:
+                if new_val > cur_peak + tol:
                     cur_peak = new_val
                     peak_step_count = 1
-                elif new_val >= cur_peak - _ABS_TOL:
-                    if not was_at_peak:
-                        peak_step_count += 1
+                elif new_val >= cur_peak - tol:
                     if new_val > cur_peak:
-                        cur_peak = new_val
+                        cur_peak, peak_step_count = _recompute_peak()
+                    elif not was_at_peak:
+                        peak_step_count += 1
 
     def _chain_exact_marginal_cost(
         chain: list[str],
