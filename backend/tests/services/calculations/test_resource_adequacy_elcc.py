@@ -640,6 +640,100 @@ def test_slope_trick_renormalization_and_gamma_zero_exactness() -> None:
     assert res_scalar["eens_after_mwh"] == pytest.approx(0.0, abs=1e-12)
 
 
+def test_slope_trick_subnormal_gamma_and_long_horizon_dead_segment_pruning() -> None:
+    """Regression: subnormal gamma must not corrupt heaps with NaN; long decay prunes dead segments."""
+    copt_dict = build_copt(
+        {
+            "units": [
+                {"capacity_mw": 100.0, "forced_outage_rate": 0.10},
+                {"capacity_mw": 100.0, "forced_outage_rate": 0.05},
+            ]
+        }
+    )
+    rng = random.Random(32501)
+    net_load = [rng.uniform(40.0, 235.0) for _ in range(24)]
+
+    # Subnormal and near-subnormal retention factors (including 1/gamma overflow boundary)
+    for gamma_val in (1e-315, 5.5e-309, 5.6e-309):
+        bess = {
+            "power_mw": 40.0,
+            "energy_mwh": 120.0,
+            "charge_efficiency": 0.90,
+            "discharge_efficiency": 0.92,
+            "retention_per_step": gamma_val,
+            "min_soc_mwh": 5.0,
+            "initial_soc_mwh": 60.0,
+        }
+        opt_res = dispatch_bess_adequacy(
+            {
+                "net_load_mw": net_load,
+                "copt": copt_dict,
+                "bess": bess,
+                "step_hours": 1.0,
+                "dispatch_mode": "optimal",
+            }
+        )
+        greedy_res = dispatch_bess_adequacy(
+            {
+                "net_load_mw": net_load,
+                "copt": copt_dict,
+                "bess": bess,
+                "step_hours": 1.0,
+                "dispatch_mode": "greedy",
+            }
+        )
+        highs_eens = _solve_bess_adequacy_highs_lp(net_load, copt_dict, bess, 1.0)
+        assert math.isfinite(opt_res["eens_after_mwh"])
+        assert abs(opt_res["eens_after_mwh"] - highs_eens) < 1e-9
+        assert opt_res["eens_after_mwh"] <= greedy_res["eens_after_mwh"] + 1e-9
+        _assert_bess_schedule_feasible(opt_res, net_load, bess, 1.0)
+
+    # Long horizon (T = 1,200, gamma = 0.5 => 0.5^1200 underflows to 0.0, 2^1200 overflows to inf)
+    long_load = [rng.uniform(50.0, 230.0) for _ in range(1_200)]
+    bess_long = {
+        "power_mw": 35.0,
+        "energy_mwh": 140.0,
+        "charge_efficiency": 0.92,
+        "discharge_efficiency": 0.92,
+        "retention_per_step": 0.5,
+        "initial_soc_mwh": 70.0,
+    }
+    opt_long = dispatch_bess_adequacy(
+        {
+            "net_load_mw": long_load,
+            "copt": copt_dict,
+            "bess": bess_long,
+            "step_hours": 1.0,
+            "dispatch_mode": "optimal",
+        }
+    )
+    greedy_long = dispatch_bess_adequacy(
+        {
+            "net_load_mw": long_load,
+            "copt": copt_dict,
+            "bess": bess_long,
+            "step_hours": 1.0,
+            "dispatch_mode": "greedy",
+        }
+    )
+    assert opt_long["renormalization_count"] >= 50
+    assert opt_long["eens_after_mwh"] <= greedy_long["eens_after_mwh"] + 1e-9
+    assert opt_long["eens_after_mwh"] <= opt_long["eens_before_mwh"] + 1e-9
+    _assert_bess_schedule_feasible(opt_long, long_load, bess_long, 1.0)
+
+    # Direct envelope invariant check: zero-width / inf-slope dead segments are pruned
+    env = ra_mod._TwoHeapSlopeTrick(50.0)
+    for _ in range(1_200):
+        env.scale_retention(0.5)
+        env.convolve_segments(-10.0, 10.0, [(0.0, 10.0), (1.0, 10.0)])
+        env.clamp_domain(0.0, 100.0)
+    assert len(env._seg_width) < 1_100
+    assert all(w > 0.0 and math.isfinite(w) for w in env._seg_width.values())
+    assert all(math.isfinite(m) for m in env._seg_slope.values())
+    assert all(math.isfinite(s) for s, _ in env._min_heap)
+    assert all(math.isfinite(s) for s, _ in env._max_heap)
+
+
 # ---------------------------------------------------------------------------
 # 4. Exact Bisected ELCC, Duration Scaling, Diminishing Marginal & Synergy
 # ---------------------------------------------------------------------------
@@ -677,6 +771,24 @@ def test_elcc_perfect_firm_unit_is_exactly_100_percent() -> None:
     )
     assert res_single["elcc_mw"] == pytest.approx(50.0, abs=1e-6)
     assert res_single["elcc_pct"] == pytest.approx(100.0, abs=1e-4)
+
+    # Regression: ultra-low positive base_eens < 1e-12 (12 x 100 MW, FOR=0.05, load=[110.0])
+    # must NOT short-circuit to 0% ELCC in either "eens" or "lole" mode!
+    ultra_low_units = [{"capacity_mw": 100.0, "forced_outage_rate": 0.05, "count": 12}]
+    for metric in ("eens", "lole"):
+        res_tiny = calculate_elcc(
+            {
+                "load_mw": [110.0],
+                "units": ultra_low_units,
+                "additional_units": [{"capacity_mw": 100.0, "forced_outage_rate": 0.0}],
+                "metric": metric,
+                "tolerance_mw": 1e-7,
+            }
+        )
+        assert 0.0 < res_tiny["base_eens_mwh"] < 1e-12
+        assert res_tiny["converged"] is True
+        assert res_tiny["elcc_mw"] == pytest.approx(100.0, abs=1e-5)
+        assert res_tiny["elcc_pct"] == pytest.approx(100.0, abs=1e-4)
 
 
 def test_elcc_standalone_pv_wind_and_bess_by_duration() -> None:

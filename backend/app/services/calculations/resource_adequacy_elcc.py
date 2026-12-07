@@ -50,6 +50,7 @@ _PROBABILITY_SUM_TOL: float = 1e-6
 _OUTAGE_KEY_DECIMALS: int = 12
 _RENORM_SCALE_MIN: float = 1e-6
 _RENORM_SCALE_MAX: float = 1e6
+_MIN_COUPLED_RETENTION: float = 1e-300
 _HEAP_COMPACT_SLACK: int = 256
 
 
@@ -999,7 +1000,12 @@ class _TwoHeapSlopeTrick:
         new_max: list[tuple[float, int]] = []
         for sid, stored_w in list(self._seg_width.items()):
             actual_w = stored_w * w_s
-            actual_m = self._seg_slope[sid] * m_s
+            stored_m = self._seg_slope[sid]
+            actual_m = 0.0 if stored_m == 0.0 else stored_m * m_s
+            if actual_w <= 0.0 or not math.isfinite(actual_m):
+                del self._seg_width[sid]
+                del self._seg_slope[sid]
+                continue
             self._seg_width[sid] = actual_w
             self._seg_slope[sid] = actual_m
             new_min.append((actual_m, sid))
@@ -1012,23 +1018,30 @@ class _TwoHeapSlopeTrick:
         self.slope_scale = 1.0
         self.renormalization_count += 1
 
+    def _reset_decoupled(self) -> None:
+        self._min_heap.clear()
+        self._max_heap.clear()
+        self._seg_width.clear()
+        self._seg_slope.clear()
+        self.dom_lo = 0.0
+        self.dom_hi = 0.0
+        self.width_scale = 1.0
+        self.slope_scale = 1.0
+
     def scale_retention(self, gamma: float) -> None:
-        if gamma == 0.0:
-            self._min_heap.clear()
-            self._max_heap.clear()
-            self._seg_width.clear()
-            self._seg_slope.clear()
-            self.dom_lo = 0.0
-            self.dom_hi = 0.0
-            self.width_scale = 1.0
-            self.slope_scale = 1.0
+        if gamma < _MIN_COUPLED_RETENTION:
+            self._reset_decoupled()
             return
         if gamma == 1.0:
+            return
+        next_slope_scale = self.slope_scale / gamma
+        if not math.isfinite(next_slope_scale):
+            self._reset_decoupled()
             return
         self.dom_lo *= gamma
         self.dom_hi *= gamma
         self.width_scale *= gamma
-        self.slope_scale /= gamma
+        self.slope_scale = next_slope_scale
         if self.width_scale < _RENORM_SCALE_MIN or self.slope_scale > _RENORM_SCALE_MAX:
             self._renormalize()
 
@@ -1047,7 +1060,7 @@ class _TwoHeapSlopeTrick:
                 continue
             sid = self._next_id
             self._next_id += 1
-            s_stored = slope * inv_s
+            s_stored = 0.0 if slope == 0.0 else slope * inv_s
             w_stored = width * inv_w
             self._seg_width[sid] = w_stored
             self._seg_slope[sid] = s_stored
@@ -1078,7 +1091,7 @@ class _TwoHeapSlopeTrick:
                     if w_stored is None:
                         heapq.heappop(self._min_heap)
                         continue
-                    left_cut = s_stored * self.slope_scale
+                    left_cut = 0.0 if s_stored == 0.0 else s_stored * self.slope_scale
                     if w_stored <= need_stored + 1e-14 * max(1.0, w_stored):
                         need_stored = max(0.0, need_stored - w_stored)
                         del self._seg_width[sid]
@@ -1099,7 +1112,11 @@ class _TwoHeapSlopeTrick:
                     if w_stored is None:
                         heapq.heappop(self._max_heap)
                         continue
-                    right_cut = (-neg_s_stored) * self.slope_scale
+                    right_cut = (
+                        0.0
+                        if neg_s_stored == 0.0
+                        else (-neg_s_stored) * self.slope_scale
+                    )
                     if w_stored <= need_stored + 1e-14 * max(1.0, w_stored):
                         need_stored = max(0.0, need_stored - w_stored)
                         del self._seg_width[sid]
@@ -1134,6 +1151,7 @@ def _dispatch_bess_slope_trick(
     """Exact O(T log T) two-heap Slope Trick EENS-minimizing BESS dispatch."""
     horizon = len(net_load_mw)
     gamma = bess.retention_per_step
+    gamma_dp = 0.0 if gamma < _MIN_COUPLED_RETENTION else gamma
     eta_c = bess.charge_efficiency
     eta_d = bess.discharge_efficiency
 
@@ -1147,7 +1165,7 @@ def _dispatch_bess_slope_trick(
 
     # 1. Forward DP pass (O(T log T) amortized)
     for t in range(horizon):
-        envelope.scale_retention(gamma)
+        envelope.scale_retention(gamma_dp)
         u_min, u_max, segs = _build_step_cost_segments(
             copt, net_load_mw[t], bess, step_hours
         )
@@ -1176,7 +1194,7 @@ def _dispatch_bess_slope_trick(
         if clipped > r_cut:
             clipped = r_cut
         lam_tilde[t] = clipped
-        next_lam_star = gamma * clipped
+        next_lam_star = gamma_dp * clipped
 
     # 3. Forward primal reachability under KKT complementary slackness (O(T))
     reach_lo: list[float] = [0.0] * horizon
@@ -1203,8 +1221,8 @@ def _dispatch_bess_slope_trick(
         else:
             box_lo, box_hi = e_lo, e_hi
 
-        r_lo = max(box_lo, gamma * prev_lo + u_lo)
-        r_hi = min(box_hi, gamma * prev_hi + u_hi)
+        r_lo = max(box_lo, gamma_dp * prev_lo + u_lo)
+        r_hi = min(box_hi, gamma_dp * prev_hi + u_hi)
         if r_lo > r_hi:
             mid = 0.5 * (r_lo + r_hi)
             mid = min(max(mid, e_lo), e_hi)
@@ -1219,11 +1237,11 @@ def _dispatch_bess_slope_trick(
     soc: list[float] = [0.0] * horizon
     soc[horizon - 1] = reach_lo[horizon - 1]
     for t in range(horizon - 1, 0, -1):
-        if gamma == 0.0:
+        if gamma_dp == 0.0:
             soc[t - 1] = reach_lo[t - 1]
         else:
-            lo_prev = max(reach_lo[t - 1], (soc[t] - u_hi_list[t]) / gamma)
-            hi_prev = min(reach_hi[t - 1], (soc[t] - u_lo_list[t]) / gamma)
+            lo_prev = max(reach_lo[t - 1], (soc[t] - u_hi_list[t]) / gamma_dp)
+            hi_prev = min(reach_hi[t - 1], (soc[t] - u_lo_list[t]) / gamma_dp)
             if lo_prev <= hi_prev:
                 soc[t - 1] = lo_prev
             else:
@@ -1633,7 +1651,7 @@ def calculate_resource_adequacy(params: Mapping[str, Any]) -> dict[str, Any]:
         "country_code": country_code,
         "reliability_standard_lole_hours": lole_standard,
         "lole_margin_hours": lole_standard - lole_hours,
-        "is_compliant": lole_hours <= lole_standard + 1e-12,
+        "is_compliant": lole_hours <= lole_standard * (1.0 + 1e-12),
         "copt_state_count": len(copt.outage_mw),
         "bess_dispatch": bess_summary,
     }
@@ -1688,7 +1706,7 @@ def _calibrate_base_load_to_target_lole(
     base_lole, _ = _eval_lole_eens_with_shift(
         copt, load_mw, 0.0, step_hours, None, "optimal"
     )
-    if abs(base_lole - target_lole_hours) <= 1e-12:
+    if abs(base_lole - target_lole_hours) <= 1e-12 * target_lole_hours:
         return 0.0
 
     step_size = max(copt.total_capacity_mw * 0.1, 1.0)
@@ -1746,7 +1764,7 @@ def _bisect_elcc_root(
     )
 
     if metric == "eens":
-        if eens_0 >= target_eens - 1e-12:
+        if eens_0 >= target_eens * (1.0 - 1e-12):
             return 0.0, 0, True, lole_0, eens_0
 
         lo = 0.0
@@ -1787,7 +1805,7 @@ def _bisect_elcc_root(
 
     # metric == "lole": handle staircase plateaus cleanly via [lo_root, hi_root]
     # with EENS secondary tie-breaking inside any exact LOLE plateau.
-    lole_tol = 1e-12 * max(1.0, target_lole)
+    lole_tol = 1e-12 * target_lole
     if lole_0 > target_lole + lole_tol:
         return 0.0, 0, True, lole_0, eens_0
 
