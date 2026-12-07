@@ -19,7 +19,11 @@ import '@xyflow/react/dist/style.css'
 import { Alert } from '@/components/ui'
 import { AlignmentGuides, computeSnapResult, EMPTY_ACTIVE_SNAP, type ActiveSnap, type AlignmentGuide } from './alignment-guides'
 import { computeSchematicAutoLayout } from './auto-layout'
-import { validateSchematicConnection, type SchematicConnectionCode } from './connection-rules'
+import {
+  normalizeEdgeCarrier,
+  validateSchematicConnection,
+  type SchematicConnectionCode,
+} from './connection-rules'
 import {
   buildSchematicRunResultsFromRun,
   hasSchematicRunResults,
@@ -70,6 +74,29 @@ import {
 export type { SystemConfig, PlannerLiveSnapshot, SchematicRunResults }
 
 const EMPTY_LECS: FlowLec[] = []
+
+function resolveCustomEdgeCarriers(
+  builtEdges: EnergyFlowEdge[],
+  canvasNodes: readonly EnergyFlowNode[],
+  customEdges: readonly GridCanvasCustomEdge[],
+): EnergyFlowEdge[] {
+  if (customEdges.length === 0) return builtEdges
+  const customEdgeIds = new Set(customEdges.map((edge) => edge.id))
+  const nodeById = new Map(canvasNodes.map((node) => [node.id, node]))
+
+  return builtEdges.map((edge) => {
+    if (!customEdgeIds.has(edge.id)) return edge
+    const currentCarrier = edge.data?.carrier
+    if (currentCarrier && currentCarrier !== 'conductor') return edge
+    return {
+      ...edge,
+      data: {
+        ...edge.data,
+        carrier: normalizeEdgeCarrier(edge, nodeById),
+      },
+    }
+  })
+}
 
 interface ConnectionFeedback {
   code: SchematicConnectionCode
@@ -189,16 +216,21 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
   const hoveredLecId = controlledHoveredLecId
   const activeLecId = controlledActiveLecId
 
-  const [nodes, setNodes, onNodesChange] = useNodesState<EnergyFlowNode>(buildGridCanvasNodes({
+  const initialNodes = buildGridCanvasNodes({
     buildings,
     assets,
     gridCanvasState,
     selectedNodeId,
     onOpenBuilding,
     onToggleBuildingExpanded,
-  }))
+  })
+  const [nodes, setNodes, onNodesChange] = useNodesState<EnergyFlowNode>(initialNodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState<EnergyFlowEdge>(
-    buildGridCanvasEdges(buildings, gridCanvasState.customEdges, gridCanvasState.deletedEdgeIds),
+    resolveCustomEdgeCarriers(
+      buildGridCanvasEdges(buildings, gridCanvasState.customEdges, gridCanvasState.deletedEdgeIds),
+      initialNodes,
+      gridCanvasState.customEdges,
+    ),
   )
   const latestNodesRef = useRef<EnergyFlowNode[]>(nodes)
   const latestEdgesRef = useRef<EnergyFlowEdge[]>(edges)
@@ -334,7 +366,13 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
         ? nextNodes
         : mergeGridCanvasNodeUpdates(currentNodes, nextNodes),
     )
-    setEdges(buildGridCanvasEdges(buildings, gridCanvasState.customEdges, gridCanvasState.deletedEdgeIds))
+    setEdges(
+      resolveCustomEdgeCarriers(
+        buildGridCanvasEdges(buildings, gridCanvasState.customEdges, gridCanvasState.deletedEdgeIds),
+        nextNodes,
+        gridCanvasState.customEdges,
+      ),
+    )
   }, [assets, buildings, gridCanvasState, onOpenBuilding, onToggleBuildingExpanded, positionSyncVersion, selectedNodeId, setEdges, setNodes])
 
   useEffect(() => {

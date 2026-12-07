@@ -86,6 +86,20 @@ function maxAbsFinite(values: readonly number[] | undefined): number | null {
   return found ? max : null
 }
 
+function sumPositiveFinite(values: readonly number[] | undefined): number | null {
+  if (!values || values.length === 0) return null
+  let sum = 0
+  let found = false
+  for (let i = 0; i < values.length; i += 1) {
+    const v = values[i]
+    if (Number.isFinite(v)) {
+      sum += Math.max(0, v)
+      found = true
+    }
+  }
+  return found ? sum : null
+}
+
 function formatPowerKw(kw: number): string {
   const abs = Math.abs(kw)
   if (abs >= 1000) {
@@ -373,9 +387,15 @@ export function buildSchematicRunResultsFromRun(
   const demandPeak = maxFinite(latestRun?.series?.demand) ?? liveSnapshot?.buildingDemandKw ?? null
   const importSeries = latestRun?.series?.grid_import ?? []
   const exportSeries = latestRun?.series?.grid_export ?? []
-  const netGridSeries = importSeries.map((imp, idx) => imp - (exportSeries[idx] ?? 0))
+  const gridSeriesLength = Math.max(importSeries.length, exportSeries.length)
+  const netGridSeries = Array.from(
+    { length: gridSeriesLength },
+    (_, idx) => (importSeries[idx] ?? 0) - (exportSeries[idx] ?? 0),
+  )
   const gridPeak = maxAbsFinite(netGridSeries)
-  const latestGridKw = netGridSeries.length > 0 ? (netGridSeries.at(-1) ?? 0) : null
+  const gridImportKwh = sumPositiveFinite(importSeries)
+  const lastNetGrid = netGridSeries.length > 0 ? netGridSeries.at(-1) : null
+  const latestGridKw = isFiniteNumber(lastNetGrid) ? lastNetGrid : null
   const socPct =
     latestRun?.series?.soc?.length
       ? Number(((latestRun.series.soc.at(-1) ?? 0) * 100).toFixed(1))
@@ -390,7 +410,7 @@ export function buildSchematicRunResultsFromRun(
   if (isFiniteNumber(gridPeak)) {
     nodeMetrics.gridSource = {
       powerKw: gridPeak,
-      ...(latestRun?.kpis?.Cap != null ? { energyKwh: latestRun.kpis.Cap } : {}),
+      ...(gridImportKwh != null ? { energyKwh: gridImportKwh } : {}),
     }
     edgeFlows['e-gridSource-mvBus'] = {
       flowKw: latestGridKw ?? gridPeak,
@@ -422,6 +442,7 @@ export function buildSchematicRunResultsFromRun(
       selfConsumptionPct,
       selfSufficiencyPct,
       peakImportKw: gridPeak,
+      gridImportKwh,
       pvGenerationKw: pvPeak,
       batterySocPct: socPct,
       buildingDemandKw: demandPeak,

@@ -171,7 +171,7 @@ export function getSupportedCarriers(
   return new Set<BaseCarrier>([handleCarrier])
 }
 
-function normalizeEdgeCarrier(
+export function normalizeEdgeCarrier(
   edge: ConnectionEdgeLike,
   nodeById: Map<string, ConnectionNodeLike>,
 ): BaseCarrier {
@@ -179,10 +179,12 @@ function normalizeEdgeCarrier(
   if (dataCarrier === 'heat' || dataCarrier === 'heat-conductor') {
     return 'heat'
   }
-  if (dataCarrier === 'electricity' || dataCarrier === 'conductor') {
+  if (dataCarrier === 'electricity') {
     return 'electricity'
   }
 
+  // Generic `'conductor'` (used by custom edges) and omitted carriers are ambiguous —
+  // infer from explicit handles or thermal node roles before defaulting to electricity.
   const handleCarrier = getHandleCarrier(edge.sourceHandle) ?? getHandleCarrier(edge.targetHandle)
   if (handleCarrier) {
     return handleCarrier

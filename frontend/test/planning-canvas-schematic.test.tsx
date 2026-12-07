@@ -16,11 +16,13 @@ import {
   type LayoutNodeLike,
 } from '@/components/energy-system/auto-layout'
 import {
+  buildSchematicRunResultsFromRun,
   mapRunResultsToDiagram,
   type EdgeResultOverlay,
   type NodeResultOverlay,
   type SchematicRunResults,
 } from '@/components/energy-system/diagram-results-overlay'
+import type { SimulationRowRunEntry } from '@/lib/simulation-runs'
 import type { EnergyFlowEdge, EnergyFlowNode, SystemConfig } from '@/components/energy-system/flow-types'
 import { useCanvasHistory } from '@/app/(dashboard)/environments/[id]/hooks/use-canvas-history'
 import { snapshotGridPositions } from '@/app/(dashboard)/environments/[id]/hooks/use-grid-canvas'
@@ -359,6 +361,70 @@ describe('validateSchematicConnection', () => {
     expect(heatLink).toEqual({ valid: true, carrier: 'heat' })
   })
 
+  it('infers heat carrier for generic conductor custom thermal edges, rejecting duplicate heat while allowing valid electricity on heatPump -> building-1', () => {
+    const existingCustomThermalEdges: ConnectionEdgeLike[] = [
+      {
+        id: 'custom-hp-heat-out-building-1-left',
+        source: 'hp',
+        sourceHandle: 'heat-out',
+        target: 'building-1',
+        targetHandle: 'left',
+        data: { carrier: 'conductor' },
+      },
+      {
+        id: 'custom-boiler-bottom-building-1-top',
+        source: 'boiler',
+        sourceHandle: 'bottom',
+        target: 'building-1',
+        targetHandle: 'top',
+        data: { carrier: 'conductor' },
+      },
+    ]
+
+    // Duplicate thermal edge (same direction and reverse direction) must be rejected
+    const duplicateThermalForward = validateSchematicConnection(
+      { source: 'hp', sourceHandle: 'heat-out', target: 'building-1', targetHandle: 'top' },
+      nodes,
+      existingCustomThermalEdges,
+    )
+    expect(duplicateThermalForward.valid).toBe(false)
+    if (!duplicateThermalForward.valid) {
+      expect(duplicateThermalForward.code).toBe('DUPLICATE_CONNECTION')
+      expect(duplicateThermalForward.reason).toMatch(/heat/i)
+    }
+
+    const duplicateThermalReverse = validateSchematicConnection(
+      { source: 'building-1', sourceHandle: 'left', target: 'hp', targetHandle: 'heat-out' },
+      nodes,
+      existingCustomThermalEdges,
+    )
+    expect(duplicateThermalReverse.valid).toBe(false)
+    if (!duplicateThermalReverse.valid) {
+      expect(duplicateThermalReverse.code).toBe('DUPLICATE_CONNECTION')
+      expect(duplicateThermalReverse.reason).toMatch(/heat/i)
+    }
+
+    // Duplicate thermal edge inferred from thermal node role (generic handles + conductor carrier)
+    const duplicateBoilerThermal = validateSchematicConnection(
+      { source: 'boiler', sourceHandle: 'heat-out', target: 'building-1', targetHandle: 'left' },
+      nodes,
+      existingCustomThermalEdges,
+    )
+    expect(duplicateBoilerThermal.valid).toBe(false)
+    if (!duplicateBoilerThermal.valid) {
+      expect(duplicateBoilerThermal.code).toBe('DUPLICATE_CONNECTION')
+      expect(duplicateBoilerThermal.reason).toMatch(/heat/i)
+    }
+
+    // Valid electrical edge alongside existing custom thermal edge on heatPump -> building-1 must be allowed
+    const electricalLink = validateSchematicConnection(
+      { source: 'building-1', sourceHandle: 'bottom', target: 'hp', targetHandle: 'elec-in' },
+      nodes,
+      existingCustomThermalEdges,
+    )
+    expect(electricalLink).toEqual({ valid: true, carrier: 'electricity' })
+  })
+
   it('refuses direct electrical-to-thermal connections and mismatched ports', () => {
     const pvToHeat = validateSchematicConnection(
       { source: 'pv', sourceHandle: 'elec-out', target: 'heatDemand1', targetHandle: 'heat-in' },
@@ -636,6 +702,93 @@ describe('mapRunResultsToDiagram', () => {
     expect(cleared.nodes[0].data.resultOverlay).toBeUndefined()
     expect(cleared.edges[0].data.resultOverlay).toBeUndefined()
   })
+
+  it('computes gridSource.energyKwh from grid_import series (never kpis.Cap) and preserves export-only series', () => {
+    const baseRun: SimulationRowRunEntry = {
+      runId: 7,
+      rowId: 'sim-1',
+      status: 'COMPLETED',
+      latestStatus: 'Completed',
+      algorithm: 'milp',
+      createdAt: '2026-01-01T00:00:00Z',
+      completedAt: '2026-01-01T00:05:00Z',
+      runError: null,
+      kpis: {
+        SC: 0.72,
+        SS: 0.55,
+        BESS: 1.2,
+        FP: 0.4,
+        Cap: 250,
+        Cost: 1200,
+      },
+      series: {
+        timestamps: ['t0', 't1', 't2', 't3'],
+        demand: [20, 40, 35, 25],
+        pv: [10, 25, 30, 5],
+        grid_import: [12, -3, 28, Number.NaN],
+        grid_export: [0, 4, 2, 0],
+        soc: [0.5, 0.65],
+      },
+      comparable: true,
+    }
+
+    const withImport = buildSchematicRunResultsFromRun(baseRun, null, [makeBuilding(1)])
+    expect(withImport).not.toBeNull()
+    expect(withImport!.nodeMetrics?.gridSource).toEqual({
+      powerKw: 26,
+      energyKwh: 40,
+    })
+    expect(withImport!.nodeMetrics?.gridSource?.energyKwh).not.toBe(250)
+    expect(withImport!.kpis?.gridImportKwh).toBe(40)
+
+    // Export-only series (empty grid_import) must not be dropped and must not populate energyKwh from kpis.Cap
+    const exportOnlyRun: SimulationRowRunEntry = {
+      ...baseRun,
+      kpis: { ...baseRun.kpis!, Cap: 500 },
+      series: {
+        timestamps: ['t0', 't1'],
+        demand: [10, 12],
+        pv: [28, 54.5],
+        grid_import: [],
+        grid_export: [18, 42.5],
+        soc: [0.8],
+      },
+    }
+
+    const exportOnly = buildSchematicRunResultsFromRun(exportOnlyRun, null, [makeBuilding(1)])
+    expect(exportOnly).not.toBeNull()
+    expect(exportOnly!.nodeMetrics?.gridSource).toEqual({
+      powerKw: 42.5,
+    })
+    expect(exportOnly!.nodeMetrics?.gridSource?.energyKwh).toBeUndefined()
+    expect(exportOnly!.kpis?.gridImportKwh).toBeNull()
+    expect(exportOnly!.edgeFlows?.['e-gridSource-mvBus']).toEqual({
+      flowKw: -42.5,
+      direction: 'reverse',
+    })
+
+    // Longer export series than import series preserves trailing export steps
+    const unevenRun: SimulationRowRunEntry = {
+      ...baseRun,
+      series: {
+        timestamps: ['t0', 't1'],
+        demand: [15, 5],
+        pv: [5, 40],
+        grid_import: [10],
+        grid_export: [2, 35],
+        soc: [0.7],
+      },
+    }
+    const uneven = buildSchematicRunResultsFromRun(unevenRun, null, [makeBuilding(1)])
+    expect(uneven!.nodeMetrics?.gridSource).toEqual({
+      powerKw: 35,
+      energyKwh: 10,
+    })
+    expect(uneven!.edgeFlows?.['e-gridSource-mvBus']).toEqual({
+      flowKw: -35,
+      direction: 'reverse',
+    })
+  })
 })
 
 // ── 4. EnergySystemFlow interactive integration tests ────────────────────────
@@ -723,6 +876,45 @@ describe('EnergySystemFlow schematic integration', () => {
         target: 'building-1',
       }),
     )
+  })
+
+  it('preserves inferred heat and electricity carriers on custom canvas edges without altering backbone conductors', () => {
+    render(
+      <EnergySystemFlow
+        buildings={sampleBuildings}
+        assets={sampleAssets}
+        gridCanvasState={makeGridCanvasState({
+          customEdges: [
+            {
+              id: 'custom-hp-heat-out-building-1-left',
+              source: 'hp',
+              sourceHandle: 'heat-out',
+              target: 'building-1',
+              targetHandle: 'left',
+            },
+            {
+              id: 'custom-mvBus-bottom-center-building-1-top',
+              source: 'mvBus',
+              sourceHandle: 'bottom-center',
+              target: 'building-1',
+              targetHandle: 'top',
+            },
+          ],
+        })}
+        selectedNodeId={null}
+        onNodeSelect={vi.fn()}
+        onOpenBuilding={vi.fn()}
+        onToggleBuildingExpanded={vi.fn()}
+      />,
+    )
+
+    const thermalEdge = capturedFlowProps?.edges.find((e) => e.id === 'custom-hp-heat-out-building-1-left')
+    const electricalEdge = capturedFlowProps?.edges.find((e) => e.id === 'custom-mvBus-bottom-center-building-1-top')
+    const backboneEdge = capturedFlowProps?.edges.find((e) => e.id === 'e-gridSource-mvBus')
+
+    expect(thermalEdge?.data.carrier).toBe('heat')
+    expect(electricalEdge?.data.carrier).toBe('electricity')
+    expect(backboneEdge?.data.carrier).toBe('conductor')
   })
 
   it('applies hierarchical auto layout and fits view when clicking Auto layout', () => {
