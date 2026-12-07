@@ -671,9 +671,25 @@ def _decompose_schema(
     seen: frozenset[str] = frozenset(),
 ) -> tuple[bool, list[dict[str, Any]]]:
     """Return ``(is_nullable, non_null_variants)`` for an OpenAPI 3.0/3.1 schema."""
-    resolved = _resolve_schema(schema, spec, seen)
-    if not resolved:
+    if not isinstance(schema, dict):
         return False, []
+
+    next_seen = seen
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/components/schemas/"):
+        ref_name = ref.removeprefix("#/components/schemas/")
+        if ref_name in seen:
+            return schema.get("nullable") is True, [{"$cyclic_ref": ref_name}]
+        next_seen = seen | {ref_name}
+        target = spec.get("components", {}).get("schemas", {}).get(ref_name)
+        if not isinstance(target, dict):
+            return schema.get("nullable") is True, [{}]
+        sub_null, sub_variants = _decompose_schema(target, spec, next_seen)
+        return (schema.get("nullable") is True) or sub_null, sub_variants
+
+    resolved = _resolve_schema(schema, spec, next_seen)
+    if not resolved:
+        return False, [{}]
 
     nullable = resolved.get("nullable") is True
 
@@ -682,7 +698,7 @@ def _decompose_schema(
         if isinstance(variants, list) and variants:
             non_null: list[dict[str, Any]] = []
             for variant in variants:
-                sub_null, sub_variants = _decompose_schema(variant, spec, seen)
+                sub_null, sub_variants = _decompose_schema(variant, spec, next_seen)
                 nullable = nullable or sub_null
                 non_null.extend(sub_variants)
             return nullable, non_null
@@ -765,6 +781,29 @@ def _extract_enum_values(variants: list[dict[str, Any]]) -> list[Any] | None:
     return values
 
 
+def _extract_non_null_ref(schema: Any) -> str | None:
+    """Return the single ``$ref`` inside a schema or nullable ``anyOf``/``oneOf``."""
+    if not isinstance(schema, dict):
+        return None
+    ref = schema.get("$ref")
+    if isinstance(ref, str):
+        return ref
+    for union_key in ("anyOf", "oneOf"):
+        variants = schema.get(union_key)
+        if isinstance(variants, list):
+            non_null_refs: list[str] = []
+            for variant in variants:
+                if isinstance(variant, dict) and variant.get("type") == "null":
+                    continue
+                sub_ref = _extract_non_null_ref(variant)
+                if sub_ref is None:
+                    return None
+                non_null_refs.append(sub_ref)
+            if len(non_null_refs) == 1:
+                return non_null_refs[0]
+    return None
+
+
 def _compare_schemas(
     base_schema: Any,
     cand_schema: Any,
@@ -777,14 +816,6 @@ def _compare_schemas(
     visited: frozenset[tuple[str, str]] = frozenset(),
 ) -> None:
     """Compare baseline and candidate schemas in ``'response'`` or ``'request'`` mode."""
-    base_ref = base_schema.get("$ref") if isinstance(base_schema, dict) else None
-    cand_ref = cand_schema.get("$ref") if isinstance(cand_schema, dict) else None
-    if isinstance(base_ref, str) and isinstance(cand_ref, str):
-        pair = (base_ref, cand_ref)
-        if pair in visited:
-            return
-        visited = visited | {pair}
-
     base_nullable, base_variants = _decompose_schema(base_schema, base_spec)
     cand_nullable, cand_variants = _decompose_schema(cand_schema, cand_spec)
 
@@ -848,6 +879,14 @@ def _compare_schemas(
                     f"Added unexpected response enum value(s) {added!r} at {location}"
                 )
 
+    base_ref = _extract_non_null_ref(base_schema)
+    cand_ref = _extract_non_null_ref(cand_schema)
+    if isinstance(base_ref, str) and isinstance(cand_ref, str):
+        pair = (base_ref, cand_ref)
+        if pair in visited:
+            return
+        visited = visited | {pair}
+
     # Object property checks (when single object variant on both sides)
     base_objs = [v for v in base_variants if _variant_type_name(v) == "object"]
     cand_objs = [v for v in cand_variants if _variant_type_name(v) == "object"]
@@ -903,6 +942,46 @@ def _compare_schemas(
                             issues=issues,
                             visited=visited,
                         )
+
+        base_ap = base_obj.get("additionalProperties")
+        cand_ap = cand_obj.get("additionalProperties")
+        if isinstance(base_ap, dict) and isinstance(cand_ap, dict):
+            _compare_schemas(
+                base_ap,
+                cand_ap,
+                base_spec,
+                cand_spec,
+                location=f"{location}[*]",
+                mode=mode,
+                issues=issues,
+                visited=visited,
+            )
+        elif mode == "response":
+            if isinstance(base_ap, dict) and cand_ap is True:
+                _, base_ap_variants = _decompose_schema(base_ap, base_spec)
+                base_ap_types = {_variant_type_name(v) for v in base_ap_variants}
+                if "any" not in base_ap_types:
+                    issues.append(
+                        f"Widened response additionalProperties from "
+                        f"{sorted(base_ap_types)} to unrestricted at {location}[*]"
+                    )
+        else:
+            if base_ap is True and cand_ap is False:
+                issues.append(
+                    f"Disallowed request additionalProperties at {location}[*]"
+                )
+            elif base_ap is True and isinstance(cand_ap, dict):
+                _, cand_ap_variants = _decompose_schema(cand_ap, cand_spec)
+                cand_ap_types = {_variant_type_name(v) for v in cand_ap_variants}
+                if "any" not in cand_ap_types:
+                    issues.append(
+                        f"Narrowed request additionalProperties from unrestricted to "
+                        f"{sorted(cand_ap_types)} at {location}[*]"
+                    )
+            elif isinstance(base_ap, dict) and cand_ap is False:
+                issues.append(
+                    f"Disallowed request additionalProperties at {location}[*]"
+                )
 
     # Array items / prefixItems checks
     base_arrs = [v for v in base_variants if _variant_type_name(v) == "array"]

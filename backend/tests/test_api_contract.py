@@ -362,3 +362,224 @@ def test_diff_breaking_allows_safe_additive_changes() -> None:
     }
 
     assert api_contract.diff_breaking(base, cand) == []
+
+
+def test_diff_breaking_detects_additional_properties_value_changes() -> None:
+    base = _sample_spec()
+    base["components"]["schemas"]["WorkspaceItem"]["properties"]["metrics"] = {
+        "type": "object",
+        "additionalProperties": {"type": "number"},
+    }
+    base["components"]["schemas"]["WorkspaceCreateInput"]["properties"]["params"] = {
+        "type": "object",
+        "additionalProperties": {"type": "number"},
+    }
+    base["components"]["schemas"]["WorkspaceCreateInput"]["properties"]["metadata"] = {
+        "type": "object",
+        "additionalProperties": True,
+    }
+
+    # Identical map schemas produce zero issues
+    assert api_contract.diff_breaking(base, copy.deepcopy(base)) == []
+
+    # 1. Both dict: response Record<string, number> -> Record<string, string>
+    resp_val_changed = copy.deepcopy(base)
+    resp_val_changed["components"]["schemas"]["WorkspaceItem"]["properties"][
+        "metrics"
+    ] = {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    issues = api_contract.diff_breaking(base, resp_val_changed)
+    assert any(
+        "Incompatible response type change" in msg and ".metrics[*]" in msg
+        for msg in issues
+    )
+
+    # 2. Both dict: request Record<string, number> -> Record<string, integer>
+    req_val_narrowed = copy.deepcopy(base)
+    req_val_narrowed["components"]["schemas"]["WorkspaceCreateInput"]["properties"][
+        "params"
+    ] = {
+        "type": "object",
+        "additionalProperties": {"type": "integer"},
+    }
+    issues = api_contract.diff_breaking(base, req_val_narrowed)
+    assert any(
+        "Incompatible request type change" in msg and ".params[*]" in msg
+        for msg in issues
+    )
+
+    # 3. Response dict -> True is breaking widening
+    resp_widened = copy.deepcopy(base)
+    resp_widened["components"]["schemas"]["WorkspaceItem"]["properties"]["metrics"] = {
+        "type": "object",
+        "additionalProperties": True,
+    }
+    issues = api_contract.diff_breaking(base, resp_widened)
+    assert any(
+        "Widened response additionalProperties" in msg and ".metrics[*]" in msg
+        for msg in issues
+    )
+
+    # 4. Request True -> dict is breaking narrowing
+    req_true_to_dict = copy.deepcopy(base)
+    req_true_to_dict["components"]["schemas"]["WorkspaceCreateInput"]["properties"][
+        "metadata"
+    ] = {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    issues = api_contract.diff_breaking(base, req_true_to_dict)
+    assert any(
+        "Narrowed request additionalProperties" in msg and ".metadata[*]" in msg
+        for msg in issues
+    )
+
+    # 5. Request True -> False is breaking narrowing
+    req_true_to_false = copy.deepcopy(base)
+    req_true_to_false["components"]["schemas"]["WorkspaceCreateInput"]["properties"][
+        "metadata"
+    ] = {
+        "type": "object",
+        "additionalProperties": False,
+    }
+    issues = api_contract.diff_breaking(base, req_true_to_false)
+    assert any(
+        "Disallowed request additionalProperties" in msg and ".metadata[*]" in msg
+        for msg in issues
+    )
+
+    # 6. Request dict -> False is breaking narrowing
+    req_dict_to_false = copy.deepcopy(base)
+    req_dict_to_false["components"]["schemas"]["WorkspaceCreateInput"]["properties"][
+        "params"
+    ] = {
+        "type": "object",
+        "additionalProperties": False,
+    }
+    issues = api_contract.diff_breaking(base, req_dict_to_false)
+    assert any(
+        "Disallowed request additionalProperties" in msg and ".params[*]" in msg
+        for msg in issues
+    )
+
+    # 7. Safe directions: request dict -> True (widening) & response True -> dict (narrowing)
+    safe_base = copy.deepcopy(base)
+    safe_base["components"]["schemas"]["WorkspaceItem"]["properties"]["extra"] = {
+        "type": "object",
+        "additionalProperties": True,
+    }
+    safe_cand = copy.deepcopy(safe_base)
+    safe_cand["components"]["schemas"]["WorkspaceItem"]["properties"]["extra"] = {
+        "type": "object",
+        "additionalProperties": {"type": "number"},
+    }
+    safe_cand["components"]["schemas"]["WorkspaceCreateInput"]["properties"][
+        "params"
+    ] = {
+        "type": "object",
+        "additionalProperties": True,
+    }
+    assert api_contract.diff_breaking(safe_base, safe_cand) == []
+
+
+def test_diff_breaking_handles_recursive_ref_unions_without_recursion_error() -> None:
+    base = _sample_spec()
+    base["components"]["schemas"]["RecursiveAnyOf"] = {
+        "anyOf": [
+            {"type": "string"},
+            {"$ref": "#/components/schemas/RecursiveAnyOf"},
+        ]
+    }
+    base["components"]["schemas"]["RecursiveOneOf"] = {
+        "oneOf": [
+            {"type": "integer"},
+            {"$ref": "#/components/schemas/RecursiveOneOf"},
+        ]
+    }
+    base["components"]["schemas"]["RecursiveNode"] = {
+        "type": "object",
+        "properties": {
+            "label": {"type": "string"},
+            "child": {
+                "anyOf": [
+                    {"$ref": "#/components/schemas/RecursiveNode"},
+                    {"type": "null"},
+                ]
+            },
+        },
+    }
+    base["components"]["schemas"]["WorkspaceItem"]["properties"]["expr"] = {
+        "$ref": "#/components/schemas/RecursiveAnyOf"
+    }
+    base["components"]["schemas"]["WorkspaceItem"]["properties"]["choice"] = {
+        "$ref": "#/components/schemas/RecursiveOneOf"
+    }
+    base["components"]["schemas"]["WorkspaceItem"]["properties"]["tree"] = {
+        "$ref": "#/components/schemas/RecursiveNode"
+    }
+
+    # Identical recursive schemas must terminate cleanly with zero issues
+    assert api_contract.diff_breaking(base, copy.deepcopy(base)) == []
+
+    # Breaking widening inside recursive anyOf union is still detected
+    widened_expr = copy.deepcopy(base)
+    widened_expr["components"]["schemas"]["RecursiveAnyOf"]["anyOf"].append(
+        {"type": "boolean"}
+    )
+    issues = api_contract.diff_breaking(base, widened_expr)
+    assert any(
+        "Incompatible response type change" in msg and ".expr" in msg for msg in issues
+    )
+
+    # Breaking change inside nullable recursive object is still detected
+    broken_node = copy.deepcopy(base)
+    del broken_node["components"]["schemas"]["RecursiveNode"]["properties"]["label"]
+    issues = api_contract.diff_breaking(base, broken_node)
+    assert any(
+        "Removed response property 'label'" in msg and ".tree" in msg for msg in issues
+    )
+
+
+def test_diff_breaking_catches_empty_schema_widening_and_narrowing() -> None:
+    assert api_contract._decompose_schema({}, {}) == (False, [{}])
+    assert api_contract._variant_type_name({}) == "any"
+
+    base = _sample_spec()
+    base["components"]["schemas"]["WorkspaceCreateInput"]["properties"]["payload"] = {}
+    base["components"]["schemas"]["WorkspaceItem"]["properties"]["opaque"] = {}
+
+    # 1. Response widening: string -> {} is breaking
+    resp_widened = copy.deepcopy(base)
+    resp_widened["components"]["schemas"]["WorkspaceItem"]["properties"]["name"] = {}
+    issues = api_contract.diff_breaking(base, resp_widened)
+    assert any(
+        "Incompatible response type change" in msg
+        and ".name" in msg
+        and "['string'] -> ['any']" in msg
+        for msg in issues
+    )
+
+    # 2. Request narrowing: {} -> string is breaking
+    req_narrowed = copy.deepcopy(base)
+    req_narrowed["components"]["schemas"]["WorkspaceCreateInput"]["properties"][
+        "payload"
+    ] = {"type": "string"}
+    issues = api_contract.diff_breaking(base, req_narrowed)
+    assert any(
+        "Incompatible request type change" in msg
+        and ".payload" in msg
+        and "['any'] -> ['string']" in msg
+        for msg in issues
+    )
+
+    # 3. Safe directions: response {} -> string, request string -> {}, and {} -> {}
+    safe_cand = copy.deepcopy(base)
+    safe_cand["components"]["schemas"]["WorkspaceItem"]["properties"]["opaque"] = {
+        "type": "string"
+    }
+    safe_cand["components"]["schemas"]["WorkspaceCreateInput"]["properties"][
+        "name"
+    ] = {}
+    assert api_contract.diff_breaking(base, safe_cand) == []
