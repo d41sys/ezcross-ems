@@ -1,60 +1,26 @@
-import logging
-from typing import Any
+"""Scenario CRUD and comparison HTTP endpoints."""
+
+from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import invalidate
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.models.environment import Environment
 from app.models.user import User
-from app.repositories import scenario as scenario_repo
-from app.repositories.environment import get_environment
 from app.schemas.scenario import (
-    ScenarioCompareItem,
     ScenarioCompareResponse,
     ScenarioCreate,
-    ScenarioKPIs,
     ScenarioResponse,
 )
-
-logger = logging.getLogger(__name__)
+from app.services import scenario_endpoint_service
+from app.services.scenario_endpoint_service import ScenarioServiceError
 
 router = APIRouter(tags=["scenarios"])
 
 
-async def _get_environment_or_403(
-    db: AsyncSession, environment_id: int, user_id: int
-) -> Environment:
-    environment = await get_environment(db, environment_id)
-    if environment is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Environment not found"
-        )
-    if environment.user_id != user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized"
-        )
-    return environment
-
-
-def _scenario_to_response(scenario: object) -> ScenarioResponse:
-    from app.models.scenario import Scenario as ScenarioModel
-
-    s: ScenarioModel = scenario  # type: ignore[assignment]
-    strategy_str = str(s.strategy).split(".")[-1]
-    results_kpis: ScenarioKPIs | None = None
-    if s.results:
-        results_kpis = ScenarioKPIs(**s.results)
-    return ScenarioResponse(
-        id=s.id,
-        name=s.name,
-        strategy=strategy_str,
-        parameters=s.parameters,
-        results=results_kpis,
-        environment_id=s.environment_id,
-    )
+def _to_http_error(exc: ScenarioServiceError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
 
 
 @router.post(
@@ -68,20 +34,15 @@ async def create_scenario(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ScenarioResponse:
-    await _get_environment_or_403(db, eid, current_user.id)
-    params_dict: dict[str, Any] = {}
-    if scenario_in.parameters:
-        params_dict = scenario_in.parameters.model_dump()
-    scenario = await scenario_repo.create_scenario(
-        db,
-        environment_id=eid,
-        name=scenario_in.name,
-        strategy=scenario_in.strategy,
-        parameters=params_dict if params_dict else None,
-        results=None,
-    )
-    await invalidate("environment_summary")
-    return _scenario_to_response(scenario)
+    try:
+        return await scenario_endpoint_service.create_scenario(
+            db,
+            environment_id=eid,
+            user_id=current_user.id,
+            scenario_in=scenario_in,
+        )
+    except ScenarioServiceError as exc:
+        raise _to_http_error(exc) from exc
 
 
 @router.get("/environments/{eid}/scenarios", response_model=list[ScenarioResponse])
@@ -93,11 +54,18 @@ async def list_scenarios(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[ScenarioResponse]:
-    await _get_environment_or_403(db, eid, current_user.id)
-    scenarios = await scenario_repo.get_scenarios(db, eid, skip=skip, limit=limit)
-    total = await scenario_repo.count_scenarios(db, eid)
+    try:
+        items, total = await scenario_endpoint_service.list_scenarios(
+            db,
+            environment_id=eid,
+            user_id=current_user.id,
+            skip=skip,
+            limit=limit,
+        )
+    except ScenarioServiceError as exc:
+        raise _to_http_error(exc) from exc
     response.headers["X-Total-Count"] = str(total)
-    return [_scenario_to_response(s) for s in scenarios]
+    return items
 
 
 @router.get("/scenarios/{scenario_id}", response_model=ScenarioResponse)
@@ -106,13 +74,14 @@ async def get_scenario(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ScenarioResponse:
-    scenario = await scenario_repo.get_scenario(db, scenario_id)
-    if not scenario:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found"
+    try:
+        return await scenario_endpoint_service.get_scenario(
+            db,
+            scenario_id=scenario_id,
+            user_id=current_user.id,
         )
-    await _get_environment_or_403(db, scenario.environment_id, current_user.id)
-    return _scenario_to_response(scenario)
+    except ScenarioServiceError as exc:
+        raise _to_http_error(exc) from exc
 
 
 @router.delete(
@@ -124,14 +93,14 @@ async def delete_scenario(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    scenario = await scenario_repo.get_scenario(db, scenario_id)
-    if not scenario:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Scenario not found"
+    try:
+        await scenario_endpoint_service.delete_scenario(
+            db,
+            scenario_id=scenario_id,
+            user_id=current_user.id,
         )
-    await _get_environment_or_403(db, scenario.environment_id, current_user.id)
-    await scenario_repo.delete_scenario(db, scenario)
-    await invalidate("environment_summary")
+    except ScenarioServiceError as exc:
+        raise _to_http_error(exc) from exc
 
 
 @router.get(
@@ -144,48 +113,12 @@ async def compare_scenarios(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ScenarioCompareResponse:
-    await _get_environment_or_403(db, eid, current_user.id)
-
     try:
-        scenario_ids = [int(i.strip()) for i in ids.split(",") if i.strip()]
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="ids must be a comma-separated list of integers",
+        return await scenario_endpoint_service.compare_scenarios(
+            db,
+            environment_id=eid,
+            user_id=current_user.id,
+            ids=ids,
         )
-
-    if not scenario_ids:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="At least one scenario ID is required",
-        )
-
-    compare_items: list[ScenarioCompareItem] = []
-    for sid in scenario_ids:
-        scenario = await scenario_repo.get_scenario(db, sid)
-        if not scenario:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Scenario {sid} not found",
-            )
-        if scenario.environment_id != eid:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Scenario {sid} does not belong to environment {eid}",
-            )
-        if not scenario.results:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Scenario {sid} has no computed results",
-            )
-        strategy_str = str(scenario.strategy).split(".")[-1]
-        compare_items.append(
-            ScenarioCompareItem(
-                id=scenario.id,
-                name=scenario.name,
-                strategy=strategy_str,
-                kpis=ScenarioKPIs(**scenario.results),
-            )
-        )
-
-    return ScenarioCompareResponse(scenarios=compare_items)
+    except ScenarioServiceError as exc:
+        raise _to_http_error(exc) from exc

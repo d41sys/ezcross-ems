@@ -1,82 +1,37 @@
-from __future__ import annotations
+"""Building demand and PV profile HTTP endpoints."""
 
-import csv
-import io
-from datetime import datetime
+from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.models.building import Building
 from app.models.enums import ProfileKind
 from app.models.user import User
-from app.repositories.building import get_building
-from app.repositories.building_timeseries import (
-    delete_building_timeseries,
-    list_building_timeseries,
-    upsert_building_timeseries,
-)
-from app.repositories.environment import get_environment
 from app.schemas.comparison import BuildingProfileResponse, BuildingProfileSummary
-from app.services.csv_parser import parse_demand_csv, parse_pv_generation_csv
+from app.services import building_profile_service
+from app.services.building_profile_service import BuildingProfileServiceError
 
 router = APIRouter(tags=["building-profiles"])
 
-_SUPPORTED_CONTENT_TYPES = {
-    "text/csv",
-    "application/csv",
-    "text/plain",
-    "application/vnd.ms-excel",
-    "application/octet-stream",
-}
-_TIMESTAMP_FORMATS = (
-    "%Y-%m-%d %H:%M:%S",
-    "%Y-%m-%dT%H:%M:%S",
-    "%Y-%m-%d %H:%M",
-    "%Y-%m-%dT%H:%M",
-    "%d/%m/%Y %H:%M:%S",
-    "%d/%m/%Y %H:%M",
-)
+
+def _to_http_error(exc: BuildingProfileServiceError) -> HTTPException:
+    return HTTPException(status_code=exc.status_code, detail=exc.detail)
 
 
 async def _get_building_or_404(
     db: AsyncSession,
     building_id: int,
     user_id: int,
-) -> Building:
-    building = await get_building(db, building_id)
-    if building is None:
-        raise HTTPException(status_code=404, detail="Building not found")
-    environment = await get_environment(db, building.environment_id)
-    if environment is None or environment.user_id != user_id:
-        raise HTTPException(status_code=404, detail="Building not found")
-    return building
-
-
-def _infer_year(content: bytes) -> int:
-    text = content.decode("utf-8-sig")
-    delimiter = ";" if text.count(";") > text.count(",") else ","
-    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-    for row in reader:
-        if not row:
-            continue
-        for value in row:
-            cleaned = value.strip().strip('"').strip("'")
-            for fmt in _TIMESTAMP_FORMATS:
-                try:
-                    return datetime.strptime(cleaned, fmt).year
-                except ValueError:
-                    continue
-    raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        detail="Could not infer profile year from CSV timestamps",
-    )
-
-
-def _preview(values: list[float]) -> list[float]:
-    return [float(value) for value in values[:24]]
+) -> object:
+    """Thin adapter preserved for sibling endpoints (e.g. ``comparisons``)."""
+    try:
+        return await building_profile_service.get_owned_building(
+            db, building_id=building_id, user_id=user_id
+        )
+    except BuildingProfileServiceError as exc:
+        raise _to_http_error(exc) from exc
 
 
 @router.post(
@@ -90,30 +45,17 @@ async def upload_demand_profile(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BuildingProfileResponse:
-    await _get_building_or_404(db, building_id, current_user.id)
-    if file.content_type and file.content_type not in _SUPPORTED_CONTENT_TYPES:
-        raise HTTPException(status_code=400, detail="Unsupported file type")
-    content = await file.read()
-    parsed = parse_demand_csv(content, expected_hours=8760)
-    if len(parsed.values) != 8760:
-        raise HTTPException(
-            status_code=422,
-            detail="Demand profile must contain exactly 8760 hourly values",
+    try:
+        return await building_profile_service.upload_profile(
+            db,
+            building_id=building_id,
+            user_id=current_user.id,
+            kind=ProfileKind.DEMAND,
+            content_type=file.content_type,
+            read_content=file.read,
         )
-    year = _infer_year(content)
-    series = await upsert_building_timeseries(
-        db,
-        building_id=building_id,
-        kind=ProfileKind.DEMAND,
-        year=year,
-        values=[float(value) for value in parsed.values],
-    )
-    return BuildingProfileResponse(
-        kind=series.kind,
-        year=series.year,
-        row_count=series.row_count,
-        preview=_preview(series.values),
-    )
+    except BuildingProfileServiceError as exc:
+        raise _to_http_error(exc) from exc
 
 
 @router.post(
@@ -127,29 +69,17 @@ async def upload_pv_profile(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BuildingProfileResponse:
-    await _get_building_or_404(db, building_id, current_user.id)
-    if file.content_type and file.content_type not in _SUPPORTED_CONTENT_TYPES:
-        raise HTTPException(status_code=400, detail="Unsupported file type")
-    content = await file.read()
-    parsed = parse_pv_generation_csv(content, expected_hours=8760)
-    if len(parsed.values) != 8760:
-        raise HTTPException(
-            status_code=422, detail="PV profile must contain exactly 8760 hourly values"
+    try:
+        return await building_profile_service.upload_profile(
+            db,
+            building_id=building_id,
+            user_id=current_user.id,
+            kind=ProfileKind.PV,
+            content_type=file.content_type,
+            read_content=file.read,
         )
-    year = _infer_year(content)
-    series = await upsert_building_timeseries(
-        db,
-        building_id=building_id,
-        kind=ProfileKind.PV,
-        year=year,
-        values=[float(value) for value in parsed.values],
-    )
-    return BuildingProfileResponse(
-        kind=series.kind,
-        year=series.year,
-        row_count=series.row_count,
-        preview=_preview(series.values),
-    )
+    except BuildingProfileServiceError as exc:
+        raise _to_http_error(exc) from exc
 
 
 @router.get(
@@ -161,16 +91,14 @@ async def list_profiles(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[BuildingProfileSummary]:
-    await _get_building_or_404(db, building_id, current_user.id)
-    profiles = await list_building_timeseries(db, building_id=building_id)
-    return [
-        BuildingProfileSummary(
-            kind=profile.kind,
-            year=profile.year,
-            row_count=profile.row_count,
+    try:
+        return await building_profile_service.list_profiles(
+            db,
+            building_id=building_id,
+            user_id=current_user.id,
         )
-        for profile in profiles
-    ]
+    except BuildingProfileServiceError as exc:
+        raise _to_http_error(exc) from exc
 
 
 @router.delete(
@@ -184,12 +112,13 @@ async def delete_profile(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    await _get_building_or_404(db, building_id, current_user.id)
-    deleted = await delete_building_timeseries(
-        db,
-        building_id=building_id,
-        kind=kind,
-        year=year,
-    )
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Profile not found")
+    try:
+        await building_profile_service.delete_profile(
+            db,
+            building_id=building_id,
+            user_id=current_user.id,
+            kind=kind,
+            year=year,
+        )
+    except BuildingProfileServiceError as exc:
+        raise _to_http_error(exc) from exc

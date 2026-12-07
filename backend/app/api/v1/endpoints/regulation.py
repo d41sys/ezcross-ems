@@ -1,19 +1,14 @@
-"""EU-law retrieval for the agent: a thin wrapper around ``ragkit.search``.
-
-ragkit only retrieves articles; the caller writes and cites the answer. It is an
-optional dependency, imported lazily so startup and other endpoints do not need it.
-"""
+"""EU-law retrieval HTTP endpoint wrapping ``regulation_service``."""
 
 from __future__ import annotations
 
-from typing import Any
-
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.concurrency import run_in_threadpool
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.regulation import RegulationSearchRequest, RegulationSearchResponse
+from app.services import regulation_service
+from app.services.regulation_service import RegulationServiceError
 
 router = APIRouter(prefix="/regulation", tags=["regulation"])
 
@@ -29,29 +24,6 @@ async def search_regulation(
     ran: ``False`` means the bundled corpus likely does not answer the query.
     """
     try:
-        import ragkit  # type: ignore[import-untyped]
-    except ImportError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="EU-law search is not available: ragkit is not installed",
-        ) from exc
-
-    kwargs: dict[str, Any] = {"answerable": True}
-    if data.max_tokens is not None:
-        kwargs["budget_tokens"] = data.max_tokens
-    try:
-        # ragkit is synchronous and CPU-bound; keep it off the event loop.
-        result = await run_in_threadpool(ragkit.search, data.query, **kwargs)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
-    payload: dict[str, Any] = result.to_dict()
-    score, threshold = (
-        payload.get("answerable_score"),
-        payload.get("answerable_threshold"),
-    )
-    payload["answerable"] = (
-        None if score is None or threshold is None else score >= threshold
-    )
-    return RegulationSearchResponse(**payload)
+        return await regulation_service.search_regulation(data)
+    except RegulationServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
