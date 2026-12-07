@@ -997,6 +997,91 @@ def test_depq_renormalization_overflow_counterexamples_1a_1b_1c() -> None:
     )
 
 
+def test_unified_gamma_decoupling_counterexamples_2a_2b() -> None:
+    """Regression tests for unified single-step gamma decoupling (Counterexamples 2A & 2B)."""
+    # Counterexample 2A: dt1 in (30, 34, 35, 36, 50) across free and equal_initial modes
+    for terminal_mode in ("free", "equal_initial"):
+        for dt1 in (30.0, 34.0, 35.0, 36.0, 50.0):
+            t_min_1 = 20.0 if terminal_mode == "free" else 18.0
+            params_2a: dict[str, Any] = {
+                "dni_w_m2": [0.0, 0.0],
+                "dhi_w_m2": [0.0, 0.0],
+                "solar_zenith_deg": [110.0, 110.0],
+                "solar_azimuth_deg": [0.0, 0.0],
+                "outdoor_temp_c": [18.0, 15.0],
+                "dt_hours": [1.0, dt1],
+                "occupancy": 0.0,
+                "import_price_eur_per_kwh": [0.30, 0.30],
+                "c_thermal_kwh_per_k": 1.0,
+                "ua_opaque_kw_per_k": 1.0,
+                "window_area_m2": 0.0,
+                "q_cool_max_kw": 5.0,
+                "q_heat_max_kw": 5.0,
+                "t_init_c": 18.0,
+                "t_min_c": [18.0, t_min_1],
+                "t_max_c": [25.0, 25.0],
+                "terminal_mode": terminal_mode,
+            }
+            res_2a = simulate_bipv_smart_glazing(params_2a)
+            lp_2a = _solve_reference_highs_lp(params_2a)
+            assert res_2a["diagnostics"]["decoupled_steps"] == 1
+            assert abs(res_2a["optimized"]["total_cost_eur"] - lp_2a) < 1e-9
+            assert abs(res_2a["diagnostics"]["dp_objective_eur"] - lp_2a) < 1e-9
+            assert res_2a["diagnostics"]["dispatch_economics_parity_error_eur"] < 1e-9
+            assert res_2a["diagnostics"]["max_thermal_balance_error_c"] < 1e-9
+            assert all(
+                math.isfinite(x) for x in res_2a["timeseries"]["shadow_price_eur_per_k"]
+            )
+            assert res_2a["baseline"]["thermal_feasible"] is True
+            assert (
+                res_2a["optimized"]["total_cost_eur"]
+                <= res_2a["baseline"]["total_cost_eur"] + 1e-9
+            )
+
+    # Counterexample 2B: Pure EC glazing (q_heat=q_cool=0, glare_penalty=5.0) across gamma_1 in [1e-28, 1e-12]
+    ua_tot_2b = 0.35 + (60.0 * 1.10) / 1000.0
+    c_th_2b = 1.0
+    decay_2b = ua_tot_2b / c_th_2b
+    for target_gamma in (1e-28, 1e-20, 9.9e-16, 1e-13, 1e-12):
+        dt1_2b = -math.log(target_gamma) / decay_2b
+        params_2b: dict[str, Any] = {
+            "dni_w_m2": [750.0, 0.0],
+            "dhi_w_m2": [120.0, 0.0],
+            "solar_zenith_deg": [40.0, 110.0],
+            "solar_azimuth_deg": [180.0, 0.0],
+            "outdoor_temp_c": [20.0, 20.0],
+            "dt_hours": [1.0, dt1_2b],
+            "occupancy": [1.0, 0.0],
+            "import_price_eur_per_kwh": [0.0, 0.0],
+            "export_price_eur_per_kwh": [0.0, 0.0],
+            "c_thermal_kwh_per_k": c_th_2b,
+            "ua_opaque_kw_per_k": 0.35,
+            "window_area_m2": 60.0,
+            "bipv_area_m2": 0.0,
+            "q_cool_max_kw": 0.0,
+            "q_heat_max_kw": 0.0,
+            "t_init_c": 20.0,
+            "t_min_c": [15.0, 0.0],
+            "t_max_c": [50.0, 50.0],
+            "glare_penalty_eur_per_klux_h": 5.0,
+        }
+        res_2b = simulate_bipv_smart_glazing(params_2b)
+        lp_2b = _solve_reference_highs_lp(params_2b)
+        assert res_2b["diagnostics"]["decoupled_steps"] == 1
+        assert abs(res_2b["optimized"]["total_cost_eur"] - lp_2b) < 1e-9
+        assert abs(res_2b["diagnostics"]["dp_objective_eur"] - lp_2b) < 1e-9
+        assert res_2b["diagnostics"]["dispatch_economics_parity_error_eur"] < 1e-9
+        assert res_2b["diagnostics"]["max_thermal_balance_error_c"] < 1e-9
+        assert all(
+            math.isfinite(x) for x in res_2b["timeseries"]["shadow_price_eur_per_k"]
+        )
+        assert res_2b["baseline"]["thermal_feasible"] is True
+        assert (
+            res_2b["optimized"]["total_cost_eur"]
+            <= res_2b["baseline"]["total_cost_eur"] + 1e-9
+        )
+
+
 # ---------------------------------------------------------------------------
 # 5. Glare Elimination, Discrete Control Mode, Chiller Downsizing & Fuzzing
 # ---------------------------------------------------------------------------

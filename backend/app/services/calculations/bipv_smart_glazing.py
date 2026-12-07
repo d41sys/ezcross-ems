@@ -71,9 +71,8 @@ _SCALE_RENORM_LOW: Final[float] = 1e-15
 _SCALE_RENORM_HIGH: Final[float] = 1e15
 _COLLAPSE_WIDTH_TOL: Final[float] = 1e-30
 _COLLAPSE_SLOPE_MAX: Final[float] = 1e30
-_BACKWARD_DIV_GAMMA_TOL: Final[float] = 1e-15
-_GAMMA_DECOUPLE_TOL: Final[float] = 1e-100
-_GAMMA_EXP_CUTOFF: Final[float] = -230.25850929940458  # ln(1e-100)
+_GAMMA_DECOUPLE_TOL: Final[float] = 1e-12
+_GAMMA_EXP_CUTOFF: Final[float] = math.log(_GAMMA_DECOUPLE_TOL)
 _HULL_X_TOL: Final[float] = 1e-12
 _HULL_SLOPE_TOL: Final[float] = 1e-12
 _KKT_REL_TOL: Final[float] = 1e-11
@@ -1844,18 +1843,22 @@ def _solve_coupled_glazing_hvac_dp(
     for t in range(n_steps):
         dt_t = dt_hours[t]
         z = -decay_rate * dt_t
-        if z < _GAMMA_EXP_CUTOFF:
+        if z <= _GAMMA_EXP_CUTOFF:
             gamma_t = 0.0
             one_minus_gamma = 1.0
             beta_t = 1.0 / ua_total_kw_per_k
             is_decoupled = True
         else:
             gamma_t = math.exp(z)
-            one_minus_gamma = -math.expm1(z)
-            beta_t = (dt_t / c_thermal_kwh_per_k) * _phi1(z)
-            is_decoupled = gamma_t <= _GAMMA_DECOUPLE_TOL
-            if is_decoupled:
+            if gamma_t <= _GAMMA_DECOUPLE_TOL:
                 gamma_t = 0.0
+                one_minus_gamma = 1.0
+                beta_t = 1.0 / ua_total_kw_per_k
+                is_decoupled = True
+            else:
+                one_minus_gamma = -math.expm1(z)
+                beta_t = (dt_t / c_thermal_kwh_per_k) * _phi1(z)
+                is_decoupled = False
 
         drift_t = (
             one_minus_gamma * outdoor_temp_c[t] + beta_t * internal_heat_gain_kw[t]
@@ -2017,7 +2020,7 @@ def _solve_coupled_glazing_hvac_dp(
         t_opt[n_steps - 1] = f_bounds[n_steps - 1]
 
     for t in range(n_steps - 1, 0, -1):
-        if decoupled[t] or gammas[t] <= _BACKWARD_DIV_GAMMA_TOL:
+        if decoupled[t]:
             t_opt[t - 1] = f_bounds[t - 1]
             continue
         t_curr = t_opt[t]
@@ -2146,7 +2149,7 @@ def _simulate_static_clear_baseline(
         g_next = gammas[t + 1]
         d_next = base_drifts[t + 1]
         b_next = betas[t + 1]
-        if decoupled[t + 1] or g_next <= _BACKWARD_DIV_GAMMA_TOL:
+        if decoupled[t + 1]:
             max_reach = d_next + b_next * q_heat_max_kw
             min_reach = d_next - b_next * q_cool_max_kw
             if (
