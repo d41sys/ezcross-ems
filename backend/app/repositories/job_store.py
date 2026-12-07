@@ -44,7 +44,7 @@ class JobStore(Protocol):
         kind: JobKind | None = None,
         status: JobStatus | None = None,
         schedule_id: int | None = None,
-        limit: int = 50,
+        limit: int | None = 50,
         offset: int = 0,
     ) -> tuple[list[JobResponse], int]: ...
 
@@ -125,7 +125,7 @@ class InMemoryJobStore:
         kind: JobKind | None = None,
         status: JobStatus | None = None,
         schedule_id: int | None = None,
-        limit: int = 50,
+        limit: int | None = 50,
         offset: int = 0,
     ) -> tuple[list[JobResponse], int]:
         matching = [
@@ -139,7 +139,8 @@ class InMemoryJobStore:
         ]
         matching.sort(key=lambda j: j.created_at, reverse=True)
         total = len(matching)
-        return matching[offset : offset + limit], total
+        page = matching[offset:] if limit is None else matching[offset : offset + limit]
+        return page, total
 
     async def append_event(self, job_id: str, event: JobProgressEvent) -> None:
         stored_event = event.model_copy(deep=True)
@@ -320,7 +321,7 @@ class RedisJobStore:
         kind: JobKind | None = None,
         status: JobStatus | None = None,
         schedule_id: int | None = None,
-        limit: int = 50,
+        limit: int | None = 50,
         offset: int = 0,
     ) -> tuple[list[JobResponse], int]:
         client = self._get_client()
@@ -353,7 +354,12 @@ class RedisJobStore:
                             continue
                         matching.append(job)
                     total = len(matching)
-                    return matching[offset : offset + limit], total
+                    page = (
+                        matching[offset:]
+                        if limit is None
+                        else matching[offset : offset + limit]
+                    )
+                    return page, total
                 return [], 0
             except Exception as exc:  # noqa: BLE001
                 self._log_fallback(exc)

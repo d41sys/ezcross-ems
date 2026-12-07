@@ -93,6 +93,9 @@ async def job_env() -> AsyncGenerator[
         async with TestSession() as session:
             yield session
 
+    from app.core.rate_limit import limiter as _auth_rate_limiter
+
+    _auth_rate_limiter.reset()
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_job_service] = lambda: service
 
@@ -102,6 +105,7 @@ async def job_env() -> AsyncGenerator[
         yield c, service, dispatched, revoked
 
     app.dependency_overrides.clear()
+    _auth_rate_limiter.reset()
 
 
 @pytest.mark.asyncio
@@ -991,3 +995,383 @@ async def test_redis_store_does_not_leak_to_fallback_and_memory_store_is_bounded
     remaining_ids = {j.job_id for j in items}
     assert remaining_ids == {"mem-2", "mem-3", "mem-4"}
     assert await mem_store.get_by_celery_task_id("task-mem-0") is None
+
+
+@pytest.mark.asyncio
+async def test_schedule_trigger_enforces_environment_and_dataset_ownership(
+    job_env: tuple[AsyncClient, JobService, list[str], list[str]],
+) -> None:
+    """Schedules cannot reference foreign environments, personal datasets, or non-member workspace datasets."""
+    from app.models.dataset import Dataset
+    from app.models.enums import (
+        Country,
+        DatasetCategory,
+        EnvironmentType,
+        FileType,
+        WorkspaceRole,
+    )
+    from app.models.environment import Environment
+    from app.models.experiment import Experiment
+    from app.repositories import workspace_repository
+
+    client, service, dispatched, _ = job_env
+    _, headers_a = await _register_user(client, "res-owner-a")
+    _, headers_b = await _register_user(client, "res-attacker-b")
+    _, headers_c = await _register_user(client, "res-member-c")
+
+    # Resolve user IDs via /auth/me
+    user_a_id = int(
+        (await client.get("/api/v1/auth/me", headers=headers_a)).json()["id"]
+    )
+    user_c_id = int(
+        (await client.get("/api/v1/auth/me", headers=headers_c)).json()["id"]
+    )
+
+    # User A creates Workspace A
+    ws_resp = await client.post(
+        "/api/v1/workspaces",
+        headers=headers_a,
+        json={"name": "Schedule Resource Workspace A"},
+    )
+    assert ws_resp.status_code == 201, ws_resp.text
+    ws_a_id = int(ws_resp.json()["id"])
+
+    # Seed Environment, personal Dataset, workspace Dataset, and Workspace A membership for User C
+    async with TestSession() as db:
+        await workspace_repository.add_member(
+            db, ws_a_id, user_c_id, WorkspaceRole.MEMBER
+        )
+        env_a = Environment(
+            name="Owner A Env",
+            environment_type=EnvironmentType.LEC,
+            country=Country.NL,
+            user_id=user_a_id,
+        )
+        personal_ds_a = Dataset(
+            workspace_id=None,
+            name="Owner A Personal CSV",
+            file_type=FileType.CSV,
+            category=DatasetCategory.OTHER,
+            file_path="users/a/personal.csv",
+            file_size_bytes=128,
+            uploaded_by=user_a_id,
+        )
+        ws_ds_a = Dataset(
+            workspace_id=ws_a_id,
+            name="Workspace A Shared CSV",
+            file_type=FileType.CSV,
+            category=DatasetCategory.OTHER,
+            file_path="workspaces/a/shared.csv",
+            file_size_bytes=256,
+            uploaded_by=user_a_id,
+        )
+        db.add_all([env_a, personal_ds_a, ws_ds_a])
+        await db.commit()
+        await db.refresh(env_a)
+        await db.refresh(personal_ds_a)
+        await db.refresh(ws_ds_a)
+        env_a_id = env_a.id
+        personal_ds_a_id = personal_ds_a.id
+        ws_ds_a_id = ws_ds_a.id
+
+    async def _create_and_trigger(
+        headers: dict[str, str], template_config: dict[str, Any]
+    ) -> tuple[int, int]:
+        sched_resp = await client.post(
+            "/api/v1/schedules",
+            headers=headers,
+            json={
+                "name": "Resource Check Schedule",
+                "interval_seconds": 3600,
+                "template_config": {
+                    "engine_id": "innova",
+                    "service": "forecasting",
+                    **template_config,
+                },
+            },
+        )
+        assert sched_resp.status_code == 201, sched_resp.text
+        sched_id = int(sched_resp.json()["id"])
+        trig_resp = await client.post(
+            f"/api/v1/schedules/{sched_id}/trigger", headers=headers
+        )
+        return sched_id, trig_resp.status_code
+
+    # User B (attacker) rejected on foreign environment, personal dataset, workspace dataset, and time_series_inputs
+    rejected_cases: list[tuple[dict[str, str], dict[str, Any], int]] = [
+        (headers_b, {"environment_id": env_a_id}, 403),
+        (headers_b, {"environment_id": 999_999}, 404),
+        (headers_b, {"dataset_id": personal_ds_a_id}, 403),
+        (headers_b, {"dataset_id": ws_ds_a_id}, 403),
+        (headers_b, {"dataset_id": 999_999}, 404),
+        (
+            headers_b,
+            {
+                "time_series_inputs": [
+                    {
+                        "role": "load",
+                        "dataset_id": ws_ds_a_id,
+                        "time_column": "timestamp",
+                        "value_column": "load_kw",
+                    }
+                ]
+            },
+            403,
+        ),
+        (
+            headers_b,
+            {
+                "time_series_inputs": [
+                    {
+                        "role": "load",
+                        "dataset_id": personal_ds_a_id,
+                        "time_column": "timestamp",
+                        "value_column": "load_kw",
+                    }
+                ]
+            },
+            403,
+        ),
+        # User C is a workspace member, NOT the owner of User A's personal dataset
+        (headers_c, {"dataset_id": personal_ds_a_id}, 403),
+        # Malformed IDs and structures must return 422 cleanly (never 500)
+        (headers_b, {"environment_id": "not-an-int"}, 422),
+        (headers_b, {"dataset_id": True}, 422),
+        (headers_b, {"dataset_id": 0}, 422),
+        (headers_b, {"time_series_inputs": "not-a-list"}, 422),
+        (headers_b, {"time_series_inputs": ["not-a-dict"]}, 422),
+        (
+            headers_b,
+            {"time_series_inputs": [{"role": "load", "dataset_id": -5}]},
+            422,
+        ),
+    ]
+
+    rejected_schedule_ids: list[int] = []
+    for headers, cfg, expected_status in rejected_cases:
+        sched_id, actual_status = await _create_and_trigger(headers, cfg)
+        rejected_schedule_ids.append(sched_id)
+        assert actual_status == expected_status, (
+            f"Expected {expected_status} for {cfg}, got {actual_status}"
+        )
+
+    assert dispatched == []
+
+    # Verify zero Experiment rows were created for any rejected schedule
+    async with TestSession() as db:
+        exps = (
+            (
+                await db.execute(
+                    select(Experiment).where(
+                        Experiment.source_schedule_id.in_(rejected_schedule_ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert exps == []
+
+    # Positive: User A triggers with own environment + personal dataset + workspace dataset
+    _, status_a = await _create_and_trigger(
+        headers_a,
+        {
+            "workspace_id": ws_a_id,
+            "environment_id": env_a_id,
+            "dataset_id": personal_ds_a_id,
+            "time_series_inputs": [
+                {
+                    "role": "load",
+                    "dataset_id": ws_ds_a_id,
+                    "time_column": "timestamp",
+                    "value_column": "load_kw",
+                }
+            ],
+        },
+    )
+    assert status_a == 201
+
+    # Positive: User C (member of Workspace A) triggers with Workspace A dataset (with and without explicit workspace_id)
+    sched_c_id, status_c = await _create_and_trigger(
+        headers_c,
+        {
+            "workspace_id": ws_a_id,
+            "dataset_id": ws_ds_a_id,
+        },
+    )
+    assert status_c == 201
+    _, status_c_no_ws = await _create_and_trigger(
+        headers_c,
+        {
+            "dataset_id": ws_ds_a_id,
+        },
+    )
+    assert status_c_no_ws == 201
+    assert len(dispatched) == 3
+
+    # Revoking User C's membership blocks subsequent beat dispatch via run_due_schedules
+    async with TestSession() as db:
+        member_c = await workspace_repository.get_member(db, ws_a_id, user_c_id)
+        assert member_c is not None
+        await workspace_repository.remove_member(db, member_c)
+
+        sched_c = (
+            await db.execute(
+                select(ExperimentSchedule).where(ExperimentSchedule.id == sched_c_id)
+            )
+        ).scalar_one()
+        sched_c.next_run_at = datetime.now(UTC) - timedelta(minutes=1)
+        await db.commit()
+
+        beat_jobs = await run_due_schedules(db, job_service=service)
+        assert all(j.schedule_id != sched_c_id for j in beat_jobs)
+
+        sched_c_exps = (
+            (
+                await db.execute(
+                    select(Experiment).where(
+                        Experiment.source_schedule_id == sched_c_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(sched_c_exps) == 1
+
+    assert len(dispatched) == 3
+
+
+@pytest.mark.asyncio
+async def test_terminal_job_states_are_strictly_immutable() -> None:
+    """Terminal states (COMPLETED, FAILED, CANCELLED) cannot transition or emit contradictory SSE events."""
+    service = create_in_memory_job_service(
+        dispatcher=lambda job: f"task-{job.job_id[:6]}",
+        revoker=lambda _tid: None,
+        inspector=lambda _tid: None,
+    )
+
+    # 1. FAILED -> mark_completed must be a no-op
+    failed_job = await service.start_job(user_id=1, kind=JobKind.SIMULATION)
+    await service.mark_failed(failed_job.job_id, "Solver diverged")
+    after_complete = await service.mark_completed(
+        failed_job.job_id, result={"late": True}
+    )
+    assert after_complete.status == JobStatus.FAILED
+    assert after_complete.error == "Solver diverged"
+    assert after_complete.result is None
+    failed_events = await service.store.get_events(failed_job.job_id)
+    assert [e.event for e in failed_events] == ["progress", "failed"]
+
+    # 2. COMPLETED -> mark_failed must be a no-op
+    completed_job = await service.start_job(user_id=1, kind=JobKind.FORECAST)
+    await service.mark_completed(completed_job.job_id, result={"rmse": 0.42})
+    after_fail = await service.mark_failed(completed_job.job_id, "Late worker error")
+    assert after_fail.status == JobStatus.COMPLETED
+    assert after_fail.result == {"rmse": 0.42}
+    assert after_fail.error is None
+    completed_events = await service.store.get_events(completed_job.job_id)
+    assert [e.event for e in completed_events] == ["progress", "completed"]
+
+    # 3. CANCELLED -> mark_completed and mark_failed must both be no-ops
+    cancelled_job = await service.start_job(user_id=1, kind=JobKind.OPTIMIZATION)
+    await service.cancel_job(cancelled_job.job_id, user_id=1)
+    assert (await service.mark_completed(cancelled_job.job_id)).status == (
+        JobStatus.CANCELLED
+    )
+    assert (await service.mark_failed(cancelled_job.job_id, "Late error")).status == (
+        JobStatus.CANCELLED
+    )
+    cancelled_events = await service.store.get_events(cancelled_job.job_id)
+    assert [e.event for e in cancelled_events] == ["progress", "cancelled"]
+
+
+@pytest.mark.asyncio
+async def test_list_jobs_syncs_celery_before_status_filter_and_pagination() -> None:
+    """list_jobs syncs non-terminal Celery jobs BEFORE applying status filter and offset/limit."""
+    celery_states: dict[str, dict[str, Any]] = {}
+
+    service = create_in_memory_job_service(
+        dispatcher=lambda job: f"celery-{job.job_id}",
+        revoker=lambda _tid: None,
+        inspector=lambda tid: celery_states.get(tid),
+    )
+
+    job_oldest = await service.start_job(
+        user_id=7, kind=JobKind.SIMULATION, name="oldest"
+    )
+    await asyncio.sleep(0.005)
+    job_middle = await service.start_job(
+        user_id=7, kind=JobKind.SIMULATION, name="middle"
+    )
+    await asyncio.sleep(0.005)
+    job_newest = await service.start_job(
+        user_id=7, kind=JobKind.SIMULATION, name="newest"
+    )
+
+    # Mark all three running initially
+    for job in (job_oldest, job_middle, job_newest):
+        await service.record_progress(job.job_id, 10, "running")
+
+    assert job_oldest.celery_task_id is not None
+    assert job_middle.celery_task_id is not None
+    assert job_newest.celery_task_id is not None
+
+    # Celery completes newest, fails oldest, keeps middle running
+    celery_states[job_newest.celery_task_id] = {
+        "state": "SUCCESS",
+        "info": None,
+        "ready": True,
+        "result": {"kpis": {"cost": 100.0}},
+    }
+    celery_states[job_middle.celery_task_id] = {
+        "state": "PROGRESS",
+        "info": {"percent": 60, "stage": "solving"},
+        "ready": False,
+        "result": None,
+    }
+    celery_states[job_oldest.celery_task_id] = {
+        "state": "FAILURE",
+        "info": None,
+        "ready": True,
+        "result": "Worker OOM",
+    }
+
+    # Filtering status=running must NOT return completed/failed jobs and must paginate accurately
+    running_page = await service.list_jobs(
+        user_id=7, status=JobStatus.RUNNING, limit=1, offset=0
+    )
+    assert running_page.total == 1
+    assert [j.job_id for j in running_page.items] == [job_middle.job_id]
+    assert running_page.items[0].status == JobStatus.RUNNING
+    assert running_page.items[0].progress_pct == 60
+
+    # Filtering status=completed sees newly completed Celery jobs immediately (even if called first!)
+    job_extra = await service.start_job(
+        user_id=7, kind=JobKind.SIMULATION, name="extra-completed"
+    )
+    assert job_extra.celery_task_id is not None
+    celery_states[job_extra.celery_task_id] = {
+        "state": "SUCCESS",
+        "info": None,
+        "ready": True,
+        "result": {"kpis": {"cost": 90.0}},
+    }
+
+    completed_page_1 = await service.list_jobs(
+        user_id=7, status=JobStatus.COMPLETED, limit=1, offset=0
+    )
+    assert completed_page_1.total == 2
+    assert [j.job_id for j in completed_page_1.items] == [job_extra.job_id]
+    assert completed_page_1.items[0].status == JobStatus.COMPLETED
+
+    completed_page_2 = await service.list_jobs(
+        user_id=7, status=JobStatus.COMPLETED, limit=1, offset=1
+    )
+    assert completed_page_2.total == 2
+    assert [j.job_id for j in completed_page_2.items] == [job_newest.job_id]
+
+    failed_list = await service.list_jobs(user_id=7, status=JobStatus.FAILED)
+    assert failed_list.total == 1
+    assert [j.job_id for j in failed_list.items] == [job_oldest.job_id]
+    assert failed_list.items[0].error == "Worker OOM"

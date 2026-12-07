@@ -498,17 +498,25 @@ class JobService:
         offset: int = 0,
     ) -> JobListResponse:
         """List jobs scoped strictly to ``user_id`` (and optional workspace/filters)."""
-        items, total = await self._store.list_for_user(
+        candidates, _ = await self._store.list_for_user(
             user_id,
             workspace_id=workspace_id,
             kind=kind,
-            status=status,
+            status=None,
             schedule_id=schedule_id,
-            limit=limit,
-            offset=offset,
+            limit=None,
+            offset=0,
         )
-        synced = [await self._sync_from_celery(item) for item in items]
-        return JobListResponse(items=synced, total=total)
+        filtered: list[JobResponse] = []
+        for item in candidates:
+            if item.status not in TERMINAL_JOB_STATUSES and item.celery_task_id:
+                item = await self._sync_from_celery(item)
+            if status is not None and item.status != status:
+                continue
+            filtered.append(item)
+
+        total = len(filtered)
+        return JobListResponse(items=filtered[offset : offset + limit], total=total)
 
     async def record_progress(
         self,
@@ -561,7 +569,7 @@ class JobService:
         job = await self._store.get(job_id)
         if job is None:
             raise JobNotFoundError(f"Job {job_id} not found")
-        if job.status in {JobStatus.CANCELLED, JobStatus.COMPLETED}:
+        if job.status in TERMINAL_JOB_STATUSES:
             return job
 
         now = datetime.now(UTC)
@@ -604,7 +612,7 @@ class JobService:
         job = await self._store.get(job_id)
         if job is None:
             raise JobNotFoundError(f"Job {job_id} not found")
-        if job.status in {JobStatus.CANCELLED, JobStatus.FAILED}:
+        if job.status in TERMINAL_JOB_STATUSES:
             return job
 
         now = datetime.now(UTC)
