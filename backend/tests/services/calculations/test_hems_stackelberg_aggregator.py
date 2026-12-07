@@ -1448,6 +1448,14 @@ def test_multi_day_with_explicit_daily_and_scalar_target_energy() -> None:
             },
             "sequence of floats",
         ),
+        (
+            {
+                "prices_eur_per_kwh": [0.2],
+                "preferred_demand_kw": [1.0],
+                "enforce_energy_conservation": "yes",
+            },
+            "must be a bool",
+        ),
     ],
 )
 def test_follower_validation_errors(bad_payload: Any, match: str) -> None:
@@ -1885,3 +1893,130 @@ def test_r2_regression_pure_electric_fuel_cell_no_heat_dump() -> None:
     payload_heat_led["chp"]["min_electric_kw"] = 0.2
     res_hl = solve_hems_follower_response(payload_heat_led)
     assert res_hl["chp_electric_kw"] == pytest.approx([0.2, 0.2], abs=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# 9. R3 Regression Tests for Upper-Bound, Multi-Pass & Ramp-Coupled Kinks
+# ---------------------------------------------------------------------------
+def test_r3_regression_t1_upper_bound_demand_clamped_global_optimum() -> None:
+    """T=1 uncapped non-conserving profit maximization where the d_min-clamped
+    upper boundary p=[0.90] (profit=0.36875) beats the interior local max.
+    """
+    payload: dict[str, Any] = {
+        "wholesale_prices_eur_per_kwh": [0.15],
+        "congestion_weight_eur_per_kw2h": 0.05,
+        "p_min_eur_per_kwh": 0.05,
+        "p_max_eur_per_kwh": 0.90,
+        "p_avg_max_eur_per_kwh": None,
+        "objective": "profit",
+        "households": [
+            {
+                "household_id": "hh_upper_clamp",
+                "preferred_demand_kw": [2.0],
+                "min_demand_kw": [0.5],
+                "max_demand_kw": [3.0],
+                "discomfort_weight": [0.35],
+                "enforce_energy_conservation": False,
+                "baseload_kw": [0.0],
+            }
+        ],
+    }
+    res = solve_stackelberg_aggregator_game(payload)
+    p_ours = np.asarray(res["equilibrium_prices_eur_per_kwh"], dtype=float)
+    slsqp_obj, _ = _slsqp_leader_oracle(
+        payload, extra_starts=[p_ours, np.array([0.90])]
+    )
+
+    assert res["converged"] is True
+    assert res["equilibrium_prices_eur_per_kwh"][0] == pytest.approx(0.90, abs=1e-8)
+    assert res["leader_profit_eur"] == pytest.approx(0.36875, abs=1e-8)
+    assert abs(res["leader_objective_eur"] - slsqp_obj) < 1e-8
+    assert res["max_follower_kkt_residual"] < 1e-12
+
+
+def test_r3_regression_multi_slot_pure_electric_fc_chp_kink_basins() -> None:
+    """4-slot pure-electric fuel cell with non-concave saturation kinks across
+    multiple slots must match multi-start SciPy SLSQP to < 1e-8 EUR.
+    """
+    payload: dict[str, Any] = {
+        "wholesale_prices_eur_per_kwh": [0.08, 0.15, 0.35, 0.12],
+        "congestion_weight_eur_per_kw2h": 0.02,
+        "p_min_eur_per_kwh": 0.05,
+        "p_max_eur_per_kwh": 0.65,
+        "p_avg_max_eur_per_kwh": 0.35,
+        "objective": "profit",
+        "households": [
+            {
+                "household_id": "hh_pure_fc_4",
+                "preferred_demand_kw": [2.0, 2.5, 3.5, 2.0],
+                "min_demand_kw": 0.5,
+                "max_demand_kw": 5.0,
+                "discomfort_weight": 0.15,
+                "chp": {
+                    "technology": "custom",
+                    "dispatch_mode": "power_led",
+                    "eta_e": 0.60,
+                    "eta_th": 0.0,
+                    "min_electric_kw": 0.0,
+                    "max_electric_kw": 2.0,
+                    "fuel_price_eur_per_kwh": 0.10,
+                    "om_cost_eur_per_kwh_e": 0.01,
+                    "modulation_cost_eur_per_kw2h": 0.03,
+                    "thermal_demand_kw": [0.0, 0.0, 0.0, 0.0],
+                    "allow_heat_dump": False,
+                },
+            }
+        ],
+    }
+    res = solve_stackelberg_aggregator_game(payload)
+    p_ours = np.asarray(res["equilibrium_prices_eur_per_kwh"], dtype=float)
+    slsqp_obj, _ = _slsqp_leader_oracle(payload, extra_starts=[p_ours])
+
+    assert res["converged"] is True
+    assert res["leader_profit_eur"] == pytest.approx(0.41274178, abs=1e-7)
+    assert abs(res["leader_objective_eur"] - slsqp_obj) < 1e-8
+    assert res["max_follower_kkt_residual"] < 1e-12
+
+
+def test_r3_regression_ramp_coupled_pem_chp_leaves_cap_and_converges() -> None:
+    """4-slot PEM CHP with rho > 0 whose true optimum leaves the average-price
+    cap (sum(p) < 1.0) on a coupled ramp kink must converge and match SLSQP < 1e-8 EUR.
+    """
+    payload: dict[str, Any] = {
+        "wholesale_prices_eur_per_kwh": [0.48, 0.42, 0.06, 0.05],
+        "congestion_weight_eur_per_kw2h": 0.025,
+        "p_min_eur_per_kwh": 0.05,
+        "p_max_eur_per_kwh": 0.65,
+        "p_avg_max_eur_per_kwh": 0.25,
+        "flat_tariff_eur_per_kwh": 0.25,
+        "objective": "profit",
+        "households": [
+            {
+                "household_id": "hh_ramp_pem",
+                "preferred_demand_kw": [3.0, 2.8, 1.2, 1.0],
+                "min_demand_kw": 0.3,
+                "max_demand_kw": 5.0,
+                "discomfort_weight": 0.20,
+                "chp": {
+                    "technology": "pem",
+                    "dispatch_mode": "power_led",
+                    "min_electric_kw": 0.2,
+                    "max_electric_kw": 2.5,
+                    "modulation_cost_eur_per_kw2h": 0.015,
+                    "ramp_cost_eur_per_kw2": 0.02,
+                    "fuel_price_eur_per_kwh": 0.095,
+                    "thermal_demand_kw": [4.0, 4.0, 2.0, 2.0],
+                    "allow_heat_dump": True,
+                },
+            }
+        ],
+    }
+    res = solve_stackelberg_aggregator_game(payload)
+    p_ours = np.asarray(res["equilibrium_prices_eur_per_kwh"], dtype=float)
+    slsqp_obj, _ = _slsqp_leader_oracle(payload, extra_starts=[p_ours])
+
+    assert res["converged"] is True
+    assert math.fsum(res["equilibrium_prices_eur_per_kwh"]) < 1.0 - 1e-3
+    assert res["leader_profit_eur"] == pytest.approx(0.15819995, abs=1e-7)
+    assert abs(res["leader_objective_eur"] - slsqp_obj) < 1e-8
+    assert res["max_follower_kkt_residual"] < 1e-12
