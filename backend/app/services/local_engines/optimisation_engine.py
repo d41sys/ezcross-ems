@@ -91,6 +91,19 @@ def _check_finite_number(
     return fval
 
 
+def _check_int(value: Any, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise EngineValidationError(
+            f"Input '{label}' must be an int, got {type(value).__name__}"
+        )
+    return value
+
+
+def _optional_float(inputs: dict[str, Any], key: str, default: float) -> float:
+    raw = inputs.get(key)
+    return float(raw) if raw is not None else default
+
+
 def _parse_building_input(raw: Any, idx: int) -> LECBuildingProfileInput:
     if isinstance(raw, LECBuildingProfileInput):
         return raw
@@ -110,7 +123,7 @@ def _parse_building_input(raw: Any, idx: int) -> LECBuildingProfileInput:
             f"Input 'buildings[{idx}]' fields 'demand_kw' and 'pv_kw' must be lists"
         )
     return LECBuildingProfileInput(
-        building_id=int(raw["building_id"]),
+        building_id=_check_int(raw["building_id"], f"buildings[{idx}].building_id"),
         building_name=str(raw["building_name"]),
         demand_kw=[
             _check_finite_number(v, f"buildings[{idx}].demand_kw[{i}]")
@@ -136,7 +149,7 @@ def _parse_topology_row(raw: Any, idx: int) -> LECTopologyRow:
                 f"Input 'topology[{idx}]' missing required field '{field_name}'"
             )
     return LECTopologyRow(
-        bus=int(raw["bus"]),
+        bus=_check_int(raw["bus"], f"topology[{idx}].bus"),
         name=str(raw["name"]),
         ps_limit_kw=_check_finite_number(
             raw["ps_limit_kw"], f"topology[{idx}].ps_limit_kw", min_value=0.0
@@ -262,8 +275,19 @@ class LocalOptimisationEngine:
             "pess_ramp_scale",
             "ratio_bess_used",
         ):
-            if scale_key in inputs and inputs[scale_key] is not None:
+            if inputs.get(scale_key) is not None:
                 _check_finite_number(inputs[scale_key], scale_key, min_value=0.0)
+
+        if inputs.get("default_price_eur_kwh") is not None:
+            _check_finite_number(
+                inputs["default_price_eur_kwh"], "default_price_eur_kwh"
+            )
+        if inputs.get("default_co2_factor_kg_kwh") is not None:
+            _check_finite_number(
+                inputs["default_co2_factor_kg_kwh"],
+                "default_co2_factor_kg_kwh",
+                min_value=0.0,
+            )
 
     def _validate_sizing_inputs(self, inputs: dict[str, Any]) -> None:
         if "annual_electricity_kwh" not in inputs:
@@ -387,9 +411,11 @@ class LocalOptimisationEngine:
             horizon_hours=inputs.get("horizon_hours"),
             prices_eur_kwh=inputs.get("prices_eur_kwh"),
             co2_factor_kg_kwh=inputs.get("co2_factor_kg_kwh"),
-            default_price_eur_kwh=float(inputs.get("default_price_eur_kwh", 0.22)),
-            default_co2_factor_kg_kwh=float(
-                inputs.get("default_co2_factor_kg_kwh", 0.389)
+            default_price_eur_kwh=_optional_float(
+                inputs, "default_price_eur_kwh", 0.22
+            ),
+            default_co2_factor_kg_kwh=_optional_float(
+                inputs, "default_co2_factor_kg_kwh", 0.389
             ),
         )
         cancel_token.raise_if_cancelled()
@@ -408,13 +434,13 @@ class LocalOptimisationEngine:
         dispatch_result = solve_lec_dispatch(
             profile,
             topology,
-            ps_limit_scale=float(inputs.get("ps_limit_scale", 1.0)),
-            pv_scale=float(inputs.get("pv_scale", 1.0)),
-            pd_scale=float(inputs.get("pd_scale", 1.0)),
-            ec_scale=float(inputs.get("ec_scale", 1.0)),
-            pess_limit_scale=float(inputs.get("pess_limit_scale", 1.0)),
-            pess_ramp_scale=float(inputs.get("pess_ramp_scale", 1.0)),
-            ratio_bess_used=float(inputs.get("ratio_bess_used", 1.0)),
+            ps_limit_scale=_optional_float(inputs, "ps_limit_scale", 1.0),
+            pv_scale=_optional_float(inputs, "pv_scale", 1.0),
+            pd_scale=_optional_float(inputs, "pd_scale", 1.0),
+            ec_scale=_optional_float(inputs, "ec_scale", 1.0),
+            pess_limit_scale=_optional_float(inputs, "pess_limit_scale", 1.0),
+            pess_ramp_scale=_optional_float(inputs, "pess_ramp_scale", 1.0),
+            ratio_bess_used=_optional_float(inputs, "ratio_bess_used", 1.0),
         )
         cancel_token.raise_if_cancelled()
 

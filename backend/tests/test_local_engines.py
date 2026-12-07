@@ -1284,3 +1284,126 @@ def test_submit_outside_running_event_loop_leaves_jobs_unchanged() -> None:
     assert runner.list_jobs() == []
     with pytest.raises(EngineNotFoundError):
         runner.get_status("orphan-check-job")
+
+
+# ---------------------------------------------------------------------------
+# 5. Regression tests for LEC optional None handling and strict integer IDs
+# ---------------------------------------------------------------------------
+
+
+async def test_lec_dispatch_explicit_none_optional_params_use_defaults() -> None:
+    """Explicit None on all 9 optional LEC numeric parameters falls back to defaults."""
+    base = _sample_lec_inputs(hours=24)
+    minimal_inputs: dict[str, Any] = {
+        "buildings": base["buildings"],
+        "topology": base["topology"],
+        "horizon_hours": 24,
+    }
+    none_optional_inputs: dict[str, Any] = {
+        **minimal_inputs,
+        "ps_limit_scale": None,
+        "pv_scale": None,
+        "pd_scale": None,
+        "ec_scale": None,
+        "pess_limit_scale": None,
+        "pess_ramp_scale": None,
+        "ratio_bess_used": None,
+        "default_price_eur_kwh": None,
+        "default_co2_factor_kg_kwh": None,
+    }
+
+    runner = LocalEngineJobRunner()
+    engine = LocalOptimisationEngine()
+
+    baseline = await runner.run_job(
+        engine,
+        EngineRunRequest(
+            capability="optimisation",
+            algorithm="troef_lec_dispatch",
+            inputs=minimal_inputs,
+        ),
+    )
+    with_nones = await runner.run_job(
+        engine,
+        EngineRunRequest(
+            capability="optimisation",
+            algorithm="troef_lec_dispatch",
+            inputs=none_optional_inputs,
+        ),
+    )
+
+    assert baseline.status == "completed"
+    assert with_nones.status == "completed"
+    assert with_nones.kpis == baseline.kpis
+    assert with_nones.outputs == baseline.outputs
+
+    # Negative finite electricity prices are valid in European day-ahead markets.
+    negative_price_result = await runner.run_job(
+        engine,
+        EngineRunRequest(
+            capability="optimisation",
+            algorithm="troef_lec_dispatch",
+            inputs={**minimal_inputs, "default_price_eur_kwh": -0.05},
+        ),
+    )
+    assert negative_price_result.status == "completed"
+    assert negative_price_result.outputs["dispatch"]["prices_eur_kwh"] == [-0.05] * 24
+
+
+@pytest.mark.parametrize(
+    ("key", "bad_value", "expected_fragment"),
+    [
+        ("default_price_eur_kwh", float("nan"), "must be finite"),
+        ("default_price_eur_kwh", float("inf"), "must be finite"),
+        ("default_price_eur_kwh", float("-inf"), "must be finite"),
+        ("default_price_eur_kwh", "0.22", "must be numeric"),
+        ("default_price_eur_kwh", True, "must be numeric"),
+        ("default_co2_factor_kg_kwh", -0.1, "must be >= 0.0"),
+        ("default_co2_factor_kg_kwh", float("nan"), "must be finite"),
+        ("default_co2_factor_kg_kwh", float("inf"), "must be finite"),
+        ("default_co2_factor_kg_kwh", "0.389", "must be numeric"),
+        ("default_co2_factor_kg_kwh", False, "must be numeric"),
+    ],
+)
+def test_lec_dispatch_rejects_invalid_default_price_and_co2_factor(
+    key: str,
+    bad_value: Any,
+    expected_fragment: str,
+) -> None:
+    """Invalid default_price_eur_kwh / default_co2_factor_kg_kwh raise EngineValidationError."""
+    inputs = _sample_lec_inputs(hours=24)
+    inputs[key] = bad_value
+    req = EngineRunRequest(
+        capability="optimisation",
+        algorithm="troef_lec_dispatch",
+        inputs=inputs,
+    )
+    with pytest.raises(EngineValidationError, match=expected_fragment):
+        LocalOptimisationEngine().validate_inputs(req)
+
+
+@pytest.mark.parametrize("target", ["building_id", "bus"])
+@pytest.mark.parametrize("bad_value", [None, True, False, 1.5, 1.0, "1"])
+def test_lec_dispatch_rejects_non_int_building_id_and_bus(
+    target: str,
+    bad_value: Any,
+) -> None:
+    """None, bool, float, or str for building_id or bus raise EngineValidationError."""
+    inputs = _sample_lec_inputs(hours=24)
+    if target == "building_id":
+        inputs["buildings"][0]["building_id"] = bad_value
+        expected_label = "buildings[0].building_id"
+    else:
+        inputs["topology"][0]["bus"] = bad_value
+        expected_label = "topology[0].bus"
+
+    req = EngineRunRequest(
+        capability="optimisation",
+        algorithm="troef_lec_dispatch",
+        inputs=inputs,
+    )
+    with pytest.raises(
+        EngineValidationError,
+        match=f"Input '{expected_label.replace('[', '\\[').replace(']', '\\]')}' must be an int",
+    ):
+        LocalOptimisationEngine().validate_inputs(req)
