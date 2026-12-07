@@ -686,37 +686,46 @@ def _ultimate_hotspot_gradient_k(
 def _solve_safe_load_factor(
     ambient_c: float,
     hot_spot_limit_c: float,
+    top_oil_limit_c: float,
     loss_ratio_r: float,
     delta_theta_or_k: float,
     delta_theta_hr_k: float,
     oil_exponent_x: float,
     winding_exponent_y: float,
 ) -> float:
-    """Solve steady-state load factor K where hot-spot equals hot_spot_limit_c."""
+    """Solve maximum steady-state load factor K respecting top-oil and hot-spot limits."""
+
+    def steady_top_oil(k_val: float) -> float:
+        return ambient_c + _ultimate_oil_rise_k(
+            k_val, loss_ratio_r, delta_theta_or_k, oil_exponent_x
+        )
+
+    def steady_hotspot(k_val: float) -> float:
+        return steady_top_oil(k_val) + _ultimate_hotspot_gradient_k(
+            k_val, delta_theta_hr_k, winding_exponent_y
+        )
+
     if (
-        ambient_c
-        + _ultimate_oil_rise_k(0.0, loss_ratio_r, delta_theta_or_k, oil_exponent_x)
-        >= hot_spot_limit_c
+        steady_top_oil(0.0) >= top_oil_limit_c
+        or steady_hotspot(0.0) >= hot_spot_limit_c
     ):
         return 0.0
 
-    def steady_hotspot(k_val: float) -> float:
-        return (
-            ambient_c
-            + _ultimate_oil_rise_k(
-                k_val, loss_ratio_r, delta_theta_or_k, oil_exponent_x
-            )
-            + _ultimate_hotspot_gradient_k(k_val, delta_theta_hr_k, winding_exponent_y)
-        )
-
     lo = 0.0
     hi = 1.0
-    while steady_hotspot(hi) < hot_spot_limit_c and hi < 10.0:
+    while (
+        steady_top_oil(hi) < top_oil_limit_c
+        and steady_hotspot(hi) < hot_spot_limit_c
+        and hi < 10.0
+    ):
         hi *= 2.0
 
     for _ in range(40):
         mid = 0.5 * (lo + hi)
-        if steady_hotspot(mid) <= hot_spot_limit_c:
+        if (
+            steady_top_oil(mid) <= top_oil_limit_c
+            and steady_hotspot(mid) <= hot_spot_limit_c
+        ):
             lo = mid
         else:
             hi = mid
@@ -901,6 +910,7 @@ def simulate_transformer_iec60076_7(payload: dict[str, Any]) -> dict[str, Any]:
             k_safe = _solve_safe_load_factor(
                 ambient_c=amb_c,
                 hot_spot_limit_c=hot_spot_limit_c,
+                top_oil_limit_c=top_oil_limit_c,
                 loss_ratio_r=loss_ratio_r,
                 delta_theta_or_k=delta_theta_or_k,
                 delta_theta_hr_k=delta_theta_hr_k,
@@ -1194,6 +1204,8 @@ def evaluate_grid_code_compliance(payload: dict[str, Any]) -> dict[str, Any]:
     peak_voltage_reduction_pu = (
         uncontrolled_peak_voltage_pu - controlled_peak_voltage_pu
     )
+    peak_top_oil_temp_c = float(transformer_result["peak_top_oil_temp_c"])
+    top_oil_limit_c = float(transformer_result["top_oil_limit_c"])
     peak_hot_spot_temp_c = float(transformer_result["peak_hot_spot_temp_c"])
     hot_spot_limit_c = float(transformer_result["hot_spot_limit_c"])
     export_limit_violations = int(controlled_feeder["export_limit_violation_count"])
@@ -1217,9 +1229,19 @@ def evaluate_grid_code_compliance(payload: dict[str, Any]) -> dict[str, Any]:
             f"(max excess {float(controlled_feeder['max_export_excess_kw']):.2f} kW)"
         )
     if bool(transformer_result["overload_detected"]):
+        overload_details: list[str] = []
+        if peak_hot_spot_temp_c > hot_spot_limit_c + _BOUND_EPS:
+            overload_details.append(
+                f"peak hot-spot {peak_hot_spot_temp_c:.2f} C > "
+                f"limit {hot_spot_limit_c:.2f} C"
+            )
+        if peak_top_oil_temp_c > top_oil_limit_c + _BOUND_EPS:
+            overload_details.append(
+                f"peak top-oil {peak_top_oil_temp_c:.2f} C > "
+                f"limit {top_oil_limit_c:.2f} C"
+            )
         fail_reasons.append(
-            f"Transformer thermal overload detected (peak hot-spot "
-            f"{peak_hot_spot_temp_c:.2f} C > limit {hot_spot_limit_c:.2f} C)"
+            f"Transformer thermal overload detected ({', '.join(overload_details)})"
         )
 
     if total_curtailed_energy_kwh > _EXPORT_EPS:

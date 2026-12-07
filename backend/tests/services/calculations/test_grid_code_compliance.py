@@ -506,6 +506,93 @@ def test_iec60076_7_kraft_vs_thermally_upgraded_and_overload() -> None:
     )
 
 
+def test_iec60076_7_top_oil_only_overload_curtailment_and_reason() -> None:
+    """Top-oil overload (with hot-spot within limit) computes nonzero curtailment and accurate reason."""
+    tx_cfg = {
+        "s_rated_kva": 100.0,
+        "ambient_temp_c": 42.0,
+        "thermally_upgraded": True,
+        "delta_theta_or_k": 65.0,
+        "delta_theta_hr_k": 8.0,
+    }
+    res_tx = simulate_transformer_iec60076_7({**tx_cfg, "s_load_kva": [100.0]})
+    _assert_all_finite(res_tx)
+    assert res_tx["peak_top_oil_temp_c"] == pytest.approx(107.0, abs=1e-9)
+    assert res_tx["peak_hot_spot_temp_c"] == pytest.approx(115.0, abs=1e-9)
+    assert res_tx["top_oil_limit_c"] == pytest.approx(105.0, abs=1e-9)
+    assert res_tx["hot_spot_limit_c"] == pytest.approx(120.0, abs=1e-9)
+    assert res_tx["overload_detected"] is True
+    curtail_kva = res_tx["recommended_curtailment_kva"][0]
+    assert curtail_kva > 0.0
+    assert curtail_kva < 100.0
+
+    # Applying the recommended curtailment brings top-oil back to/within limit
+    res_curtailed = simulate_transformer_iec60076_7(
+        {**tx_cfg, "s_load_kva": [100.0 - curtail_kva]}
+    )
+    assert res_curtailed["overload_detected"] is False
+    assert res_curtailed["peak_top_oil_temp_c"] == pytest.approx(105.0, abs=1e-4)
+    assert res_curtailed["peak_hot_spot_temp_c"] <= 120.0
+
+    # No-load top-oil >= top_oil_limit_c while < hot_spot_limit_c => full load shed
+    res_noload_oil = simulate_transformer_iec60076_7(
+        {
+            "s_load_kva": [100.0],
+            "s_rated_kva": 100.0,
+            "ambient_temp_c": 95.0,
+            "thermally_upgraded": True,
+            "delta_theta_or_k": 65.0,
+            "delta_theta_hr_k": 8.0,
+        }
+    )
+    assert res_noload_oil["overload_detected"] is True
+    assert res_noload_oil["recommended_curtailment_kva"][0] == pytest.approx(
+        100.0, abs=1e-9
+    )
+
+    # End-to-end orchestrator reports top-oil breach only (never a false hot-spot breach)
+    res_eval = evaluate_grid_code_compliance(
+        {
+            "p_der_avail_kw": [100.0],
+            "inverter": {
+                "s_rated_kva": 100.0,
+                "volt_var_enabled": False,
+                "volt_watt_enabled": False,
+            },
+            "feeder": {"r_ohm": 0.01, "x_ohm": 0.01, "i_max_a": 500.0},
+            "transformer": tx_cfg,
+        }
+    )
+    _assert_all_finite(res_eval)
+    assert res_eval["verdict"] == "FAIL"
+    assert res_eval["transformer"]["recommended_curtailment_kva"][0] > 0.0
+    assert (
+        "Transformer thermal overload detected (peak top-oil 107.00 C > limit 105.00 C)"
+        in res_eval["reasons"]
+    )
+    assert not any("peak hot-spot" in reason for reason in res_eval["reasons"])
+
+    # When both hot-spot and top-oil limits are exceeded, both breaches are reported
+    res_both = evaluate_grid_code_compliance(
+        {
+            "p_der_avail_kw": [100.0],
+            "inverter": {
+                "s_rated_kva": 100.0,
+                "volt_var_enabled": False,
+                "volt_watt_enabled": False,
+            },
+            "feeder": {"r_ohm": 0.01, "x_ohm": 0.01, "i_max_a": 500.0},
+            "transformer": {**tx_cfg, "delta_theta_hr_k": 20.0},
+        }
+    )
+    assert res_both["verdict"] == "FAIL"
+    assert (
+        "Transformer thermal overload detected "
+        "(peak hot-spot 127.00 C > limit 120.00 C, "
+        "peak top-oil 107.00 C > limit 105.00 C)"
+    ) in res_both["reasons"]
+
+
 # ---------------------------------------------------------------------------
 # 5. Unified 96-Step Grid-Code Compliance Orchestrator
 # ---------------------------------------------------------------------------
