@@ -60,9 +60,11 @@ class _BuildingSpec:
     soc_min: float
     soc_max: float
     soc_init: float
+    soc_terminal: float
     e_min_kwh: float
     e_max_kwh: float
     e_init_kwh: float
+    e_terminal_kwh: float
     eta_charge: float
     eta_discharge: float
     degradation_eur_per_kwh: float
@@ -230,6 +232,7 @@ def _parse_building(
         "soc_min",
         "soc_max",
         "soc_init",
+        "soc_terminal",
         "eta_charge",
         "eta_discharge",
         "degradation_eur_per_kwh",
@@ -277,6 +280,18 @@ def _parse_building(
             f"{prefix}.soc_init ({soc_init}) must lie in [{soc_min}, {soc_max}]"
         )
     soc_init_clamped = max(soc_min, min(soc_max, soc_init))
+
+    raw_soc_terminal = bess_cfg.get("soc_terminal", None)
+    if raw_soc_terminal is None:
+        soc_terminal_clamped = soc_init_clamped
+    else:
+        soc_terminal = _require_finite_float(raw_soc_terminal, f"{prefix}.soc_terminal")
+        if soc_terminal < soc_min - 1e-12 or soc_terminal > soc_max + 1e-12:
+            raise ValueError(
+                f"{prefix}.soc_terminal ({soc_terminal}) must lie in "
+                f"[{soc_min}, {soc_max}]"
+            )
+        soc_terminal_clamped = max(soc_min, min(soc_max, soc_terminal))
 
     eta_charge = _require_positive_float(
         bess_cfg.get("eta_charge", 0.95), f"{prefix}.eta_charge"
@@ -339,9 +354,11 @@ def _parse_building(
         soc_min=soc_min,
         soc_max=soc_max,
         soc_init=soc_init_clamped,
+        soc_terminal=soc_terminal_clamped,
         e_min_kwh=soc_min * capacity_kwh,
         e_max_kwh=soc_max * capacity_kwh,
         e_init_kwh=soc_init_clamped * capacity_kwh,
+        e_terminal_kwh=soc_terminal_clamped * capacity_kwh,
         eta_charge=eta_charge,
         eta_discharge=eta_discharge,
         degradation_eur_per_kwh=degradation,
@@ -1085,6 +1102,34 @@ def _stage_neg_de_general(
     return _trim_flat_ends(ms, ys)
 
 
+def _terminal_soc_reachable_bounds_kwh(
+    building: _BuildingSpec,
+    horizon: int,
+    dt_hours: float,
+) -> tuple[float, float]:
+    """Return physically reachable terminal SoC interval ``[e_lo, e_hi]`` [kWh]."""
+    if not building.has_bess:
+        return building.e_init_kwh, building.e_init_kwh
+    max_gain = horizon * dt_hours * building.eta_charge * building.max_charge_kw
+    max_drop = horizon * dt_hours * (building.max_discharge_kw / building.eta_discharge)
+    e_lo = max(building.e_min_kwh, building.e_init_kwh - max_drop)
+    e_hi = min(building.e_max_kwh, building.e_init_kwh + max_gain)
+    return e_lo, e_hi
+
+
+def _is_terminal_soc_unreachable(
+    building: _BuildingSpec,
+    horizon: int,
+    dt_hours: float,
+) -> bool:
+    """Return True if ``enforce_terminal_soc`` requests an unreachable target."""
+    if not building.enforce_terminal_soc or building.capacity_kwh <= 0.0:
+        return False
+    e_lo, e_hi = _terminal_soc_reachable_bounds_kwh(building, horizon, dt_hours)
+    tol = 1e-9 * max(1.0, building.capacity_kwh)
+    return building.e_terminal_kwh < e_lo - tol or building.e_terminal_kwh > e_hi + tol
+
+
 def _solve_building_subproblem(
     building: _BuildingSpec,
     target_kw: Sequence[float],
@@ -1169,6 +1214,10 @@ def _solve_building_subproblem(
     e_min = building.e_min_kwh
     e_max = building.e_max_kwh
     e_init = building.e_init_kwh
+    e_lo_reach, e_hi_reach = _terminal_soc_reachable_bounds_kwh(
+        building, horizon, dt_hours
+    )
+    e_terminal = max(e_lo_reach, min(e_hi_reach, building.e_terminal_kwh))
 
     v_ms: list[list[float]] = [[] for _ in range(horizon + 1)]
     v_ys: list[list[float]] = [[] for _ in range(horizon + 1)]
@@ -1180,7 +1229,7 @@ def _solve_building_subproblem(
 
     if building.enforce_terminal_soc:
         v_ms[horizon] = [0.0]
-        v_ys[horizon] = [e_init]
+        v_ys[horizon] = [e_terminal]
     else:
         v_ms[horizon] = [0.0, 0.0]
         v_ys[horizon] = [e_min, e_max]
@@ -1246,9 +1295,12 @@ def _solve_building_subproblem(
         a2, b2 = _eval_polyline_range(stage_ms[t], stage_ys[t], mu)
         lo_next = max(a1, soc[t] - b2)
         hi_next = min(b1, soc[t] - a2)
-        e_next = max(e_min, min(e_max, 0.5 * (lo_next + hi_next)))
+        step_lo = max(e_min, soc[t] - dt_hours * p_dis_max / eta_d)
+        step_hi = min(e_max, soc[t] + dt_hours * eta_c * p_ch_max)
         if t == horizon - 1 and building.enforce_terminal_soc:
-            e_next = e_init
+            e_next = max(step_lo, min(step_hi, e_terminal))
+        else:
+            e_next = max(step_lo, min(step_hi, 0.5 * (lo_next + hi_next)))
         soc[t + 1] = e_next
 
         de = e_next - soc[t]
@@ -1341,6 +1393,10 @@ def _solve_uncoordinated_building(
     e_min = building.e_min_kwh
     e_max = building.e_max_kwh
     e_init = building.e_init_kwh
+    e_lo_reach, e_hi_reach = _terminal_soc_reachable_bounds_kwh(
+        building, horizon, dt_hours
+    )
+    e_terminal = max(e_lo_reach, min(e_hi_reach, building.e_terminal_kwh))
 
     def build_lp_u_poly(t: int) -> tuple[list[float], list[float]]:
         b_t = building.base_net_kw[t]
@@ -1448,7 +1504,7 @@ def _solve_uncoordinated_building(
 
     if building.enforce_terminal_soc:
         v_ms[horizon] = [0.0]
-        v_ys[horizon] = [e_init]
+        v_ys[horizon] = [e_terminal]
     else:
         v_ms[horizon] = [0.0, 0.0]
         v_ys[horizon] = [e_min, e_max]
@@ -1484,9 +1540,12 @@ def _solve_uncoordinated_building(
         a2, b2 = _eval_polyline_range(stage_ms[t], stage_ys[t], mu)
         lo_next = max(a1, soc[t] - b2)
         hi_next = min(b1, soc[t] - a2)
-        e_next = max(e_min, min(e_max, 0.5 * (lo_next + hi_next)))
+        step_lo = max(e_min, soc[t] - dt_hours * p_dis_max / eta_d)
+        step_hi = min(e_max, soc[t] + dt_hours * eta_c * p_ch_max)
         if t == horizon - 1 and building.enforce_terminal_soc:
-            e_next = e_init
+            e_next = max(step_lo, min(step_hi, e_terminal))
+        else:
+            e_next = max(step_lo, min(step_hi, 0.5 * (lo_next + hi_next)))
         soc[t + 1] = e_next
 
         de = e_next - soc[t]
@@ -2085,7 +2144,10 @@ def solve_admm_lec_coordination(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     dispatches: list[_BuildingDispatch] = []
     converged = False
-    infeasible_detected = False
+    terminal_soc_infeasible = any(
+        _is_terminal_soc_unreachable(bld, horizon, dt) for bld in spec.buildings
+    )
+    infeasible_detected = terminal_soc_infeasible
     iterations = 0
     r_norm = 0.0
     s_norm = 0.0
@@ -2191,7 +2253,8 @@ def solve_admm_lec_coordination(payload: Mapping[str, Any]) -> dict[str, Any]:
             and s_norm <= eps_dual
             and max_step_viol <= spec.feeder_tol_kw
         ):
-            converged = True
+            if not terminal_soc_infeasible:
+                converged = True
             break
 
         # Hard-cap primal infeasibility certificate check (privacy-preserving)
@@ -2466,11 +2529,13 @@ def solve_rolling_admm_lec(payload: Mapping[str, Any]) -> dict[str, Any]:
 
         win_buildings: list[dict[str, Any]] = []
         for m, bld in enumerate(spec.buildings):
-            # Cyclic terminal SoC applies on the full horizon's final window
-            # (or every window when window has no lookahead and user requested it).
+            # Terminal SoC applies on windows reaching the full horizon end
+            # (targeting the original bld.soc_terminal, defaulting to bld.soc_init),
+            # or on every window when lookahead_steps == 0 (cyclic per window).
             enforce_term = bld.enforce_terminal_soc and (
                 lookahead_steps == 0 or solve_end == horizon
             )
+            target_soc_term = bld.soc_terminal if solve_end == horizon else bld.soc_init
             win_b: dict[str, Any] = {
                 "building_id": bld.building_id,
                 "demand_kw": list(bld.demand_kw[start:solve_end]),
@@ -2492,6 +2557,7 @@ def solve_rolling_admm_lec(payload: Mapping[str, Any]) -> dict[str, Any]:
                     "soc_min": bld.soc_min,
                     "soc_max": bld.soc_max,
                     "soc_init": current_soc_frac[m],
+                    "soc_terminal": target_soc_term,
                     "eta_charge": bld.eta_charge,
                     "eta_discharge": bld.eta_discharge,
                     "degradation_eur_per_kwh": bld.degradation_eur_per_kwh,
@@ -2615,11 +2681,13 @@ def solve_rolling_admm_lec(payload: Mapping[str, Any]) -> dict[str, Any]:
             + float(b_rep["curtailment_cost_eur"])
         )
 
-    status = (
-        "optimal"
-        if (all_converged and all_feasible)
-        else ("max_iter_reached" if all_feasible else "infeasible")
-    )
+    any_infeasible = any(w["status"] == "infeasible" for w in window_summaries)
+    if any_infeasible:
+        status = "infeasible"
+    elif all_converged and all_feasible:
+        status = "optimal"
+    else:
+        status = "max_iter_reached"
 
     return {
         "status": status,

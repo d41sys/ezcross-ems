@@ -67,6 +67,8 @@ def _solve_centralized_highs_lp(payload: Mapping[str, Any]) -> dict[str, Any]:
         smin = float(bess.get("soc_min", 0.1))
         smax = float(bess.get("soc_max", 0.9))
         sinit = float(bess.get("soc_init", 0.5))
+        raw_sterm = bess.get("soc_terminal")
+        sterm = sinit if raw_sterm is None else float(raw_sterm)
         deg = float(bess.get("degradation_eur_per_kwh", 0.0))
         cyc = bool(bess.get("enforce_terminal_soc", False))
         allow_curt = bool(b.get("allow_pv_curtailment", False))
@@ -103,7 +105,7 @@ def _solve_centralized_highs_lp(payload: Mapping[str, Any]) -> dict[str, Any]:
             if cap <= 0.0:
                 bounds.append((0.0, 0.0))
             elif cyc and t == horizon - 1:
-                bounds.append((sinit * cap, sinit * cap))
+                bounds.append((sterm * cap, sterm * cap))
             else:
                 bounds.append((smin * cap, smax * cap))
 
@@ -1183,11 +1185,268 @@ def test_rolling_with_receding_lookahead_and_partial_final_window() -> None:
     res = solve_rolling_admm_lec(payload)
 
     assert res["windows_count"] == 3
+    assert res["status"] == "optimal"
     assert res["all_windows_feasible"] is True
     assert len(res["community"]["net_power_kw"]) == 50
     assert len(res["buildings"][0]["soc_kwh"]) == 51
+    assert abs(res["buildings"][0]["soc_fraction"][-1] - 0.45) < 1e-6
     assert res["conservation"]["soc_conservation_max_error_kwh"] < 1e-10
     assert res["conservation"]["global_energy_balance_error_kwh"] < 1e-9
+
+
+def test_rolling_max_iter_reached_never_reports_infeasible() -> None:
+    """Rolling solver must report max_iter_reached (not infeasible) when max_iter hits."""
+    feasible_pl = _make_sample_payload(
+        m_buildings=2,
+        horizon=48,
+        feeder_import_limit_kw=8.5,
+        feeder_export_limit_kw=6.0,
+    )
+    feasible_pl["window_steps"] = 24
+    feasible_pl["lookahead_steps"] = 0
+
+    # With max_iter=1, unconverged windows violate the hard cap (feasible=False)
+    # but have status="max_iter_reached", never "infeasible".
+    early = solve_rolling_admm_lec({**copy.deepcopy(feasible_pl), "max_iter": 1})
+    assert early["status"] == "max_iter_reached"
+    assert early["all_windows_converged"] is False
+    assert early["all_windows_feasible"] is False
+    assert all(w["status"] == "max_iter_reached" for w in early["windows"])
+
+    # With full iteration budget, the exact same rolling problem is optimal & feasible.
+    full = solve_rolling_admm_lec({**copy.deepcopy(feasible_pl), "max_iter": 2000})
+    assert full["status"] == "optimal"
+    assert full["all_windows_converged"] is True
+    assert full["all_windows_feasible"] is True
+
+    # Genuinely infeasible hard feeder cap still reports status="infeasible".
+    infeasible_pl = {
+        **copy.deepcopy(feasible_pl),
+        "feeder_import_limit_kw": 0.5,
+        "max_iter": 500,
+    }
+    inf_res = solve_rolling_admm_lec(infeasible_pl)
+    assert inf_res["status"] == "infeasible"
+    assert inf_res["all_windows_feasible"] is False
+    assert any(w["status"] == "infeasible" for w in inf_res["windows"])
+
+
+def test_explicit_soc_terminal_matches_highs_lp_and_rejects_unreachable() -> None:
+    """Verify explicit soc_terminal matches HiGHS LP and unreachable targets report infeasible."""
+    pl: dict[str, Any] = {
+        "dt_hours": 1.0,
+        "feeder_import_limit_kw": 12.0,
+        "feeder_export_limit_kw": 8.0,
+        "import_price_eur_per_kwh": [0.10, 0.12, 0.35, 0.40, 0.15, 0.10],
+        "export_price_eur_per_kwh": [0.05] * 6,
+        "abs_tol": 1e-7,
+        "rel_tol": 1e-6,
+        "feeder_tol_kw": 1e-6,
+        "buildings": [
+            {
+                "building_id": "up_target",
+                "demand_kw": [2.0, 2.0, 4.0, 4.0, 2.0, 2.0],
+                "pv_kw": [0.0, 3.0, 4.0, 2.0, 0.0, 0.0],
+                "bess": {
+                    "capacity_kwh": 10.0,
+                    "max_charge_kw": 3.0,
+                    "max_discharge_kw": 3.0,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_init": 0.2,
+                    "soc_terminal": 0.75,
+                    "eta_charge": 0.95,
+                    "eta_discharge": 0.95,
+                    "degradation_eur_per_kwh": 0.01,
+                    "enforce_terminal_soc": True,
+                },
+            },
+            {
+                "building_id": "down_target_flat",
+                "demand_kw": [3.0, 2.0, 5.0, 5.0, 2.0, 1.0],
+                "pv_kw": [0.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+                "capacity_kwh": 12.0,
+                "max_charge_kw": 3.0,
+                "max_discharge_kw": 3.0,
+                "soc_min": 0.1,
+                "soc_max": 0.9,
+                "soc_init": 0.8,
+                "soc_terminal": 0.25,
+                "eta_charge": 0.94,
+                "eta_discharge": 0.94,
+                "degradation_eur_per_kwh": 0.01,
+                "enforce_terminal_soc": True,
+            },
+        ],
+    }
+    lp = _solve_centralized_highs_lp(pl)
+    assert lp["status"] == 0
+
+    comp = calculate_admm_lec_coordination(pl)
+    coord = comp["coordinated"]
+    assert coord["status"] == "optimal"
+    assert coord["feasible"] is True
+    assert abs(coord["buildings"][0]["soc_fraction"][-1] - 0.75) < 1e-6
+    assert abs(coord["buildings"][1]["soc_fraction"][-1] - 0.25) < 1e-6
+    rel_gap = abs(coord["community"]["total_cost_eur"] - lp["fun"]) / max(
+        1.0, abs(lp["fun"])
+    )
+    assert rel_gap < 1e-4
+
+    # Uncoordinated baseline also respects explicit soc_terminal
+    assert abs(comp["uncoordinated"]["buildings"][0]["soc_fraction"][-1] - 0.75) < 1e-6
+    assert abs(comp["uncoordinated"]["buildings"][1]["soc_fraction"][-1] - 0.25) < 1e-6
+
+    # Unreachable soc_terminal (needs +16 kWh in 1h with max charge 2 kW * 0.95 = 1.9 kWh)
+    unreach_pl: dict[str, Any] = {
+        "dt_hours": 1.0,
+        "feeder_import_limit_kw": 20.0,
+        "feeder_export_limit_kw": 20.0,
+        "import_price_eur_per_kwh": [0.20],
+        "export_price_eur_per_kwh": [0.05],
+        "buildings": [
+            {
+                "building_id": "too_far",
+                "demand_kw": [2.0],
+                "pv_kw": [0.0],
+                "bess": {
+                    "capacity_kwh": 20.0,
+                    "max_charge_kw": 2.0,
+                    "max_discharge_kw": 2.0,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_init": 0.1,
+                    "soc_terminal": 0.9,
+                    "eta_charge": 0.95,
+                    "eta_discharge": 0.95,
+                    "enforce_terminal_soc": True,
+                },
+            }
+        ],
+    }
+    unreach = solve_admm_lec_coordination(unreach_pl)
+    assert unreach["status"] == "infeasible"
+    assert unreach["feasible"] is False
+    assert unreach["converged"] is False
+    # Exact physical conservation preserved: reaches max physically possible SoC (2.0 + 1.9 = 3.9 kWh)
+    assert abs(unreach["buildings"][0]["soc_kwh"][-1] - 3.9) < 1e-9
+    assert unreach["conservation"]["soc_conservation_max_error_kwh"] < 1e-10
+    assert unreach["conservation"]["building_kirchhoff_max_error_kw"] < 1e-10
+    assert unreach["conservation"]["global_energy_balance_error_kwh"] < 1e-10
+
+
+def test_rolling_lookahead_enforces_original_soc_init_and_handles_unreachable_final_window() -> (
+    None
+):
+    """Verify rolling lookahead returns to original soc_init (not drifted window start) and detects unreachable final windows."""
+    # Case 1 (Reachable): High price in window 0 drains BESS away from soc_init=0.6;
+    # final window must return to original soc_init=0.6 (and explicit soc_terminal).
+    horizon = 48
+    prices_imp = [0.40] * 24 + [0.10] * 12 + [0.35] * 12
+    prices_exp = [0.05] * horizon
+    pl_reach: dict[str, Any] = {
+        "dt_hours": 1.0,
+        "window_steps": 24,
+        "lookahead_steps": 6,
+        "feeder_import_limit_kw": 20.0,
+        "feeder_export_limit_kw": 20.0,
+        "import_price_eur_per_kwh": prices_imp,
+        "export_price_eur_per_kwh": prices_exp,
+        "buildings": [
+            {
+                "building_id": "cyclic_b",
+                "demand_kw": [4.0] * horizon,
+                "pv_kw": [0.0] * horizon,
+                "bess": {
+                    "capacity_kwh": 20.0,
+                    "max_charge_kw": 4.0,
+                    "max_discharge_kw": 4.0,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_init": 0.6,
+                    "eta_charge": 0.95,
+                    "eta_discharge": 0.95,
+                    "degradation_eur_per_kwh": 0.01,
+                    "enforce_terminal_soc": True,
+                },
+            },
+            {
+                "building_id": "custom_term_b",
+                "demand_kw": [3.0] * horizon,
+                "pv_kw": [0.0] * horizon,
+                "bess": {
+                    "capacity_kwh": 16.0,
+                    "max_charge_kw": 4.0,
+                    "max_discharge_kw": 4.0,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_init": 0.7,
+                    "soc_terminal": 0.35,
+                    "eta_charge": 0.95,
+                    "eta_discharge": 0.95,
+                    "degradation_eur_per_kwh": 0.01,
+                    "enforce_terminal_soc": True,
+                },
+            },
+        ],
+    }
+    res_reach = solve_rolling_admm_lec(pl_reach)
+    assert res_reach["status"] == "optimal"
+    assert res_reach["all_windows_converged"] is True
+    assert res_reach["all_windows_feasible"] is True
+    # Confirm SoC actually drifted significantly during window 0 before returning!
+    b0_soc = res_reach["buildings"][0]["soc_fraction"]
+    assert abs(b0_soc[24] - 0.6) > 0.2
+    assert abs(b0_soc[-1] - 0.6) < 1e-6
+    assert abs(res_reach["buildings"][1]["soc_fraction"][-1] - 0.35) < 1e-6
+    assert res_reach["conservation"]["soc_conservation_max_error_kwh"] < 1e-10
+    assert res_reach["conservation"]["global_energy_balance_error_kwh"] < 1e-9
+
+    # Case 2 (Unreachable final window): Window 0 [0..24] (solve_end=25 < 26) drains
+    # BESS from soc_init=0.8 (32 kWh) down to soc_min=0.1 (4 kWh). Final 2-step window
+    # [24..26] can charge at most 2 * 2.0 * 0.95 = 3.8 kWh (< 28 kWh needed).
+    horizon_short = 26
+    pl_unreach: dict[str, Any] = {
+        "dt_hours": 1.0,
+        "window_steps": 24,
+        "lookahead_steps": 1,
+        "feeder_import_limit_kw": 30.0,
+        "feeder_export_limit_kw": 30.0,
+        "import_price_eur_per_kwh": [0.40] * 24 + [0.10, 0.10],
+        "export_price_eur_per_kwh": [0.05] * horizon_short,
+        "buildings": [
+            {
+                "building_id": "stranded_b",
+                "demand_kw": [4.0] * horizon_short,
+                "pv_kw": [0.0] * horizon_short,
+                "bess": {
+                    "capacity_kwh": 40.0,
+                    "max_charge_kw": 2.0,
+                    "max_discharge_kw": 4.0,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_init": 0.8,
+                    "eta_charge": 0.95,
+                    "eta_discharge": 0.95,
+                    "degradation_eur_per_kwh": 0.0,
+                    "enforce_terminal_soc": True,
+                },
+            }
+        ],
+    }
+    res_unreach = solve_rolling_admm_lec(pl_unreach)
+    assert res_unreach["windows"][0]["status"] == "optimal"
+    assert res_unreach["windows"][1]["status"] == "infeasible"
+    assert res_unreach["status"] == "infeasible"
+    assert res_unreach["all_windows_feasible"] is False
+    assert res_unreach["all_windows_converged"] is False
+    # Exact physical conservation still holds across the full stitched horizon
+    assert res_unreach["conservation"]["soc_conservation_max_error_kwh"] < 1e-10
+    assert res_unreach["conservation"]["building_kirchhoff_max_error_kw"] < 1e-10
+    assert res_unreach["conservation"]["global_energy_balance_error_kwh"] < 1e-9
+    # Battery charges at full 2.0 kW during steps 24 and 25 trying to recover toward 0.8
+    assert abs(res_unreach["buildings"][0]["charge_kw"][24] - 2.0) < 1e-6
+    assert abs(res_unreach["buildings"][0]["charge_kw"][25] - 2.0) < 1e-6
 
 
 # ---------------------------------------------------------------------------
@@ -1303,6 +1562,22 @@ def test_missing_required_fields_and_non_mapping_payload() -> None:
         {
             "demand_kw": [1.0] * 4,
             "bess": {"soc_min": 0.2, "soc_max": 0.8, "soc_init": 0.9},
+        },
+        {
+            "demand_kw": [1.0] * 4,
+            "bess": {"soc_min": 0.2, "soc_max": 0.8, "soc_terminal": 0.9},
+        },
+        {
+            "demand_kw": [1.0] * 4,
+            "bess": {"soc_min": 0.2, "soc_max": 0.8, "soc_terminal": 0.1},
+        },
+        {
+            "demand_kw": [1.0] * 4,
+            "bess": {"soc_min": 0.2, "soc_max": 0.8, "soc_terminal": math.nan},
+        },
+        {
+            "demand_kw": [1.0] * 4,
+            "bess": {"soc_min": 0.2, "soc_max": 0.8, "soc_terminal": True},
         },
         {"demand_kw": [1.0] * 4, "bess": {"eta_charge": 0.0}},
         {"demand_kw": [1.0] * 4, "bess": {"eta_charge": 1.05}},
