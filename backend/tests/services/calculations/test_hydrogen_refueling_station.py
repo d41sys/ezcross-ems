@@ -15,6 +15,7 @@ from scipy.optimize import linprog  # type: ignore[import-untyped]
 from app.services.calculations import hydrogen_refueling_station as hrs
 from app.services.calculations.hydrogen_refueling_station import (
     AFIR_ART6_MIN_DAILY_CAPACITY_KG,
+    AFIR_ART6_REQUIRED_PRESSURE_BAR,
     H2_ABEL_NOBLE_COVOLUME_M3_PER_KG,
     H2_CP_J_PER_KG_K,
     RFNBO_MAX_CARBON_INTENSITY_KG_CO2E_PER_KG_H2,
@@ -39,13 +40,15 @@ from app.services.calculations.hydrogen_refueling_station import (
 def _solve_dispatch_lp_oracle(params: dict[str, Any]) -> tuple[float, list[float]]:
     """Build and solve the exact dispatch LP independently with SciPy HiGHS.
 
-    Variables per step t in {0..T-1} (6 per step):
-        0: m_nom_t      in [0, m_nom_cap_t]
-        1: m_ov_t       in [0, m_ov_cap_t]
-        2: e_pv_t       in [0, pv_kwh_t]
-        3: e_grid_t     in [0, grid_cap_kwh_t]
-        4: u_t          in [0, demand_t]
-        5: s_{t+1}      in [s_min, s_max] (terminal step in [s_term_min, s_term_max])
+    Variables per step t in {0..T-1} (8 per step, ordered by merit-order sources a <= b):
+        0: m_nom_a_t    in [0, m1_a_cap_t]
+        1: m_nom_b_t    in [0, m1_b_cap_t]
+        2: m_ov_a_t     in [0, m2_a_cap_t]
+        3: m_ov_b_t     in [0, m2_b_cap_t]
+        4: e_a_t        in [0, e_a_cap_t]
+        5: e_b_t        in [0, e_b_cap_t]
+        6: u_t          in [0, demand_t]
+        7: s_{t+1}      in [s_min, s_max] (terminal step in [s_term_min, s_term_max])
     """
     demand: list[float] = [float(x) for x in params["demand_kg"]]
     n_steps = len(demand)
@@ -100,7 +103,8 @@ def _solve_dispatch_lp_oracle(params: dict[str, Any]) -> tuple[float, list[float
     sec_nom = el_sec_nom + comp_sec
     sec_ov = el_sec_ov + comp_sec
 
-    n_vars = 6 * n_steps
+    stride = 8
+    n_vars = stride * n_steps
     c = [0.0] * n_vars
     bounds: list[tuple[float, float]] = []
 
@@ -110,7 +114,7 @@ def _solve_dispatch_lp_oracle(params: dict[str, Any]) -> tuple[float, list[float
     b_ub: list[float] = []
 
     for t in range(n_steps):
-        base = 6 * t
+        base = stride * t
         dt = dt_series[t]
         max_el_kwh = el_max_kw * dt
         m_nom_cap = (max_el_kwh * ov_thresh) / el_sec_nom
@@ -120,51 +124,77 @@ def _solve_dispatch_lp_oracle(params: dict[str, Any]) -> tuple[float, list[float
         max_need = m_nom_cap * sec_nom + m_ov_cap * sec_ov
         g_cap_kwh = max_need + 1.0 if grid_cap_kw is None else float(grid_cap_kw) * dt
 
-        sec_2_eff = sec_ov if min(grid_prices[t], pv_prices[t]) >= 0.0 else sec_nom
+        if pv_prices[t] <= grid_prices[t]:
+            p_a, e_a_cap = pv_prices[t], pv_kwh
+            p_b, e_b_cap = grid_prices[t], g_cap_kwh
+        else:
+            p_a, e_a_cap = grid_prices[t], g_cap_kwh
+            p_b, e_b_cap = pv_prices[t], pv_kwh
+
+        sec_ov_a = sec_ov if p_a >= 0.0 else sec_nom
+        sec_ov_b = sec_ov if p_b >= 0.0 else sec_nom
+
+        m1_a_cap = min(m_nom_cap, e_a_cap / sec_nom)
+        m1_b_cap = max(0.0, m_nom_cap - m1_a_cap)
+        rem_a_after_m1 = max(0.0, e_a_cap - m1_a_cap * sec_nom)
+        m2_a_cap = min(m_ov_cap, rem_a_after_m1 / sec_ov_a)
+        m2_b_cap = max(0.0, m_ov_cap - m2_a_cap)
 
         # Objective coefficients
         c[base + 0] = var_cost
-        c[base + 1] = var_cost + ov_deg
-        c[base + 2] = pv_prices[t]
-        c[base + 3] = grid_prices[t]
-        c[base + 4] = short_pen
-        c[base + 5] = 0.0
+        c[base + 1] = var_cost
+        c[base + 2] = var_cost + ov_deg
+        c[base + 3] = var_cost + ov_deg
+        c[base + 4] = p_a
+        c[base + 5] = p_b
+        c[base + 6] = short_pen
+        c[base + 7] = 0.0
 
         s_lo_t = s_term_min if t == n_steps - 1 else s_min
         s_hi_t = s_term_max if t == n_steps - 1 else s_max
 
         bounds.extend(
             [
-                (0.0, m_nom_cap),
-                (0.0, m_ov_cap),
-                (0.0, pv_kwh),
-                (0.0, g_cap_kwh),
+                (0.0, m1_a_cap),
+                (0.0, m1_b_cap),
+                (0.0, m2_a_cap),
+                (0.0, m2_b_cap),
+                (0.0, e_a_cap),
+                (0.0, e_b_cap),
                 (0.0, demand[t]),
                 (s_lo_t, s_hi_t),
             ]
         )
 
-        # Equality 1: energy balance
-        row_e = [0.0] * n_vars
-        row_e[base + 0] = -sec_nom
-        row_e[base + 1] = -sec_2_eff
-        row_e[base + 2] = 1.0
-        row_e[base + 3] = 1.0
-        a_eq.append(row_e)
+        # Equality 1a & 1b: per-source energy balances
+        row_ea = [0.0] * n_vars
+        row_ea[base + 0] = -sec_nom
+        row_ea[base + 2] = -sec_ov_a
+        row_ea[base + 4] = 1.0
+        a_eq.append(row_ea)
+        b_eq.append(0.0)
+
+        row_eb = [0.0] * n_vars
+        row_eb[base + 1] = -sec_nom
+        row_eb[base + 3] = -sec_ov_b
+        row_eb[base + 5] = 1.0
+        a_eq.append(row_eb)
         b_eq.append(0.0)
 
         # Equality 2: storage mass balance s_{t+1} - gamma_t * s_t - eta_chg*(m1+m2) - u/eta_dis = -d/eta_dis
         gamma_t = ret_per_h**dt
         row_s = [0.0] * n_vars
-        row_s[base + 5] = 1.0
+        row_s[base + 7] = 1.0
         row_s[base + 0] = -eta_chg
         row_s[base + 1] = -eta_chg
-        row_s[base + 4] = -1.0 / eta_dis
+        row_s[base + 2] = -eta_chg
+        row_s[base + 3] = -eta_chg
+        row_s[base + 6] = -1.0 / eta_dis
         rhs_s = -demand[t] / eta_dis
         if t == 0:
             rhs_s += gamma_t * s_init
         else:
-            row_s[6 * (t - 1) + 5] = -gamma_t
+            row_s[stride * (t - 1) + 7] = -gamma_t
         a_eq.append(row_s)
         b_eq.append(rhs_s)
 
@@ -173,6 +203,8 @@ def _solve_dispatch_lp_oracle(params: dict[str, Any]) -> tuple[float, list[float
             row_min = [0.0] * n_vars
             row_min[base + 0] = -1.0
             row_min[base + 1] = -1.0
+            row_min[base + 2] = -1.0
+            row_min[base + 3] = -1.0
             a_ub.append(row_min)
             b_ub.append(-m_min)
 
@@ -190,7 +222,7 @@ def _solve_dispatch_lp_oracle(params: dict[str, Any]) -> tuple[float, list[float
         },
     )
     assert res.success, f"SciPy HiGHS oracle failed: {res.message}"
-    soc = [s_init] + [float(res.x[6 * t + 5]) for t in range(n_steps)]
+    soc = [s_init] + [float(res.x[stride * t + 7]) for t in range(n_steps)]
     return float(res.fun), soc
 
 
@@ -1103,6 +1135,367 @@ def test_randomized_dispatch_economics_parity_and_baseline_dominance() -> None:
         assert res["baseline_delta"]["cost_savings_eur"] >= -1e-6
 
     assert checked >= 100
+
+
+def test_r16_defect1_overflow_billing_symmetry_and_zero_pv_isolation() -> None:
+    """Regression test for R16 Defect 1: zero-PV isolation & symmetric overflow billing."""
+    # 1A: Zero-PV station must never suffer phantom pv_opportunity_price surcharges
+    common_zero_pv: dict[str, Any] = {
+        "h35_demand_kg": [10.0, 10.0],
+        "h70_demand_kg": [20.0, 20.0],
+        "electricity_price_eur_per_kwh": [0.10, 0.10],
+        "pv_generation_kw": [0.0, 0.0],
+        "electrolyser_max_power_kw": 3_000.0,
+        "grid_import_cap_kw": 500.0,
+        "precooler_standby_power_kw": 10.0,
+    }
+    res_pv_zero = calculate_hydrogen_refueling_station(
+        {**common_zero_pv, "pv_opportunity_price_eur_per_kwh": 0.0}
+    )
+    res_pv_high = calculate_hydrogen_refueling_station(
+        {**common_zero_pv, "pv_opportunity_price_eur_per_kwh": 5.0}
+    )
+    assert math.isclose(
+        res_pv_zero["economics"]["precooling_electricity_cost_eur"],
+        res_pv_high["economics"]["precooling_electricity_cost_eur"],
+        abs_tol=1e-12,
+    )
+    assert math.isclose(
+        res_pv_zero["economics"]["total_cost_eur"],
+        res_pv_high["economics"]["total_cost_eur"],
+        abs_tol=1e-12,
+    )
+    assert math.isclose(
+        res_pv_zero["baseline_grid_only"]["economics"]["total_cost_eur"],
+        res_pv_high["baseline_grid_only"]["economics"]["total_cost_eur"],
+        abs_tol=1e-12,
+    )
+
+    # 1B: grid_import_cap_kw=0 or forced m_min overflow never earns negative-price windfall
+    # in EITHER p_pv <= p_grid OR p_pv > p_grid branches for both production & precooling
+    for p_pv in (-0.20, -0.10, 0.0, 0.15):
+        res_zero_cap = calculate_hydrogen_refueling_station(
+            {
+                "h35_demand_kg": [5.0, 5.0],
+                "h70_demand_kg": [5.0, 5.0],
+                "electricity_price_eur_per_kwh": [-0.10, -0.10],
+                "pv_generation_kw": [0.0, 0.0],
+                "pv_opportunity_price_eur_per_kwh": p_pv,
+                "grid_import_cap_kw": 0.0,
+                "precooler_standby_power_kw": 8.0,
+            }
+        )
+        assert res_zero_cap["economics"]["precooling_electricity_cost_eur"] >= 0.0
+        assert (
+            res_zero_cap["baseline_grid_only"]["economics"][
+                "precooling_electricity_cost_eur"
+            ]
+            >= 0.0
+        )
+
+    # Forced m_min baseline overflow under p_pv <= p_grid < 0 must not earn windfall
+    res_mmin_neg = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [0.0, 0.0],
+            "h70_demand_kg": [0.0, 0.0],
+            "electricity_price_eur_per_kwh": [-0.10, -0.10],
+            "pv_generation_kw": [3_000.0, 3_000.0],
+            "pv_opportunity_price_eur_per_kwh": -0.20,
+            "electrolyser_max_power_kw": 3_000.0,
+            "electrolyser_min_load_fraction": 0.4,
+            "grid_import_cap_kw": 0.0,
+        }
+    )
+    base_neg_econ = res_mmin_neg["baseline_grid_only"]["economics"]
+    assert base_neg_econ["electrolyser_electricity_cost_eur"] >= 0.0
+    assert base_neg_econ["compression_electricity_cost_eur"] >= 0.0
+    assert base_neg_econ["precooling_electricity_cost_eur"] >= 0.0
+    assert (
+        res_mmin_neg["economics"]["total_cost_eur"]
+        <= base_neg_econ["total_cost_eur"] + 1e-6
+    )
+
+
+def test_r16_defect2_per_source_overload_sec_under_mixed_sign_prices() -> None:
+    """Regression test for R16 Defect 2: positive-priced overload keeps sec_ov when other source < 0."""
+    # 2A: Negative grid price (-0.10) with tight cap + positive PV (+0.05) supplying overload
+    dp_params: dict[str, Any] = {
+        "demand_kg": [55.0],
+        "electricity_price_eur_per_kwh": [-0.10],
+        "pv_generation_kw": [4_000.0],
+        "pv_opportunity_price_eur_per_kwh": 0.05,
+        "electrolyser_max_power_kw": 3_000.0,
+        "electrolyser_sec_nominal_kwh_per_kg": 50.0,
+        "electrolyser_sec_overload_kwh_per_kg": 60.0,
+        "overload_threshold_fraction": 0.5,
+        "grid_import_cap_kw": 500.0,
+        "storage_min_kg": 0.0,
+        "storage_max_kg": 200.0,
+        "storage_initial_kg": 0.0,
+    }
+    dp_res = optimize_electrolyser_dispatch(dp_params)
+    lp_cost, _ = _solve_dispatch_lp_oracle(dp_params)
+
+    # 10 kg nominal on grid (500 kWh @ -0.10 = -50 EUR)
+    # 20 kg nominal on PV (1,000 kWh @ 0.05 = +50 EUR)
+    # 25 kg overload on PV at sec_ov=60 (1,500 kWh @ 0.05 = +75 EUR) -> total +75 EUR
+    assert math.isclose(dp_res["grid_import_kwh"][0], 500.0, abs_tol=1e-9)
+    assert math.isclose(dp_res["pv_used_kwh"][0], 2_500.0, abs_tol=1e-9)
+    assert math.isclose(dp_res["total_cost_eur"], 75.0, abs_tol=1e-9)
+    assert abs(dp_res["total_cost_eur"] - lp_cost) < 1e-9
+
+    # 2B: Minimum load extending into overload split across negative grid and positive PV
+    dp_mmin_params: dict[str, Any] = {
+        **dp_params,
+        "demand_kg": [0.0],
+        "electrolyser_min_load_fraction": 0.8,  # 44 kg = 30 nom + 14 ov
+        "grid_import_cap_kw": 2_000.0,  # 1500 kWh nom + 500 kWh (10 kg) ov @ sec_ov_a=50
+    }
+    dp_mmin = optimize_electrolyser_dispatch(dp_mmin_params)
+    lp_mmin_cost, _ = _solve_dispatch_lp_oracle(dp_mmin_params)
+    # Remaining 4 kg overload on PV @ sec_ov_b=60 -> 240 kWh PV
+    assert math.isclose(dp_mmin["grid_import_kwh"][0], 2_000.0, abs_tol=1e-9)
+    assert math.isclose(dp_mmin["pv_used_kwh"][0], 240.0, abs_tol=1e-9)
+    assert abs(dp_mmin["total_cost_eur"] - lp_mmin_cost) < 1e-9
+
+    # 2C: Integrated HRS parity when negative PV (-0.08) + positive grid (+0.20) overload
+    res_hrs = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [20.0, 20.0],
+            "h70_demand_kg": [35.0, 35.0],
+            "electricity_price_eur_per_kwh": [0.20, 0.20],
+            "pv_generation_kw": [500.0, 500.0],
+            "pv_opportunity_price_eur_per_kwh": -0.08,
+            "electrolyser_max_power_kw": 3_000.0,
+            "electrolyser_sec_nominal_kwh_per_kg": 50.0,
+            "electrolyser_sec_overload_kwh_per_kg": 60.0,
+            "overload_threshold_fraction": 0.5,
+            "storage_terminal_min_kg": 621.69,
+        }
+    )
+    disp = res_hrs["dispatch"]
+    econ = res_hrs["economics"]
+    assert disp["summary"]["total_h2_overload_kg"] > 0.0
+    econ_prod_elec = (
+        econ["electrolyser_electricity_cost_eur"]
+        + econ["compression_electricity_cost_eur"]
+    )
+    assert abs(disp["electricity_cost_eur"] - econ_prod_elec) < 1e-9
+    assert (
+        abs(
+            disp["summary"]["total_grid_import_kwh"]
+            - econ["production_grid_import_kwh"]
+        )
+        < 1e-9
+    )
+    assert (
+        abs(
+            disp["summary"]["total_pv_used_kwh"]
+            - econ["production_pv_self_consumed_kwh"]
+        )
+        < 1e-9
+    )
+
+
+def test_r16_defect3_baseline_terminal_deficit_exposed_and_penalized() -> None:
+    """Regression test for R16 Defect 3: infeasible grid-only baseline terminal deficit."""
+    # Grid cap (200 kW) alone cannot reach storage_terminal_min_kg=750 kg, while PV+grid can
+    res = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [5.0] * 4,
+            "h70_demand_kg": [5.0] * 4,
+            "electricity_price_eur_per_kwh": [0.10] * 4,
+            "pv_generation_kw": [3_000.0] * 4,
+            "electrolyser_max_power_kw": 3_000.0,
+            "grid_import_cap_kw": 200.0,
+            "storage_terminal_min_kg": 750.0,
+        }
+    )
+    base_info = res["baseline_grid_only"]
+    expected_deficit = 750.0 - base_info["final_storage_kg"]
+
+    assert res["dispatch"]["summary"]["final_storage_kg"] >= 750.0 - 1e-6
+    assert expected_deficit > 50.0
+    assert math.isclose(
+        base_info["terminal_storage_deficit_kg"], expected_deficit, abs_tol=1e-9
+    )
+    assert base_info["economics"]["terminal_deficit_cost_eur"] > 0.0
+    assert res["economics"]["terminal_deficit_cost_eur"] == 0.0
+    assert res["economics"]["total_cost_eur"] < base_info["economics"]["total_cost_eur"]
+    assert res["baseline_delta"]["cost_savings_eur"] > 0.0
+
+    # Even with very small shortage_penalty and zero demand, infeasible baseline never beats opt
+    res_low_pen = calculate_hydrogen_refueling_station(
+        {
+            "h35_demand_kg": [0.0] * 4,
+            "h70_demand_kg": [0.0] * 4,
+            "electricity_price_eur_per_kwh": [0.50] * 4,
+            "pv_generation_kw": [3_000.0] * 4,
+            "pv_opportunity_price_eur_per_kwh": 0.50,
+            "electrolyser_max_power_kw": 3_000.0,
+            "grid_import_cap_kw": 0.0,
+            "storage_terminal_min_kg": 750.0,
+            "shortage_penalty_eur_per_kg": 1.0,
+        }
+    )
+    assert res_low_pen["baseline_grid_only"]["terminal_storage_deficit_kg"] > 100.0
+    assert res_low_pen["baseline_delta"]["cost_savings_eur"] >= -1e-6
+
+
+def test_r16_defect4_retention_underflow_guard_and_crf_numerical_stability() -> None:
+    """Regression test for R16 Defect 4: DP retention underflow guard & CRF stability."""
+    # Extreme retention underflow raises clear ValueError instead of ZeroDivisionError
+    for ret_h, dt_h in ((1e-20, 1.0), (0.5, 100.0), (0.5, 2_000.0)):
+        with pytest.raises(ValueError, match="Per-step storage retention factor"):
+            optimize_electrolyser_dispatch(
+                {
+                    "demand_kg": [10.0],
+                    "electricity_price_eur_per_kwh": [0.10],
+                    "dt_hours": dt_h,
+                    "electrolyser_max_power_kw": 1_000.0,
+                    "storage_max_kg": 100.0,
+                    "storage_retention_per_hour": ret_h,
+                }
+            )
+
+    with pytest.raises(ValueError, match="Per-step storage retention factor"):
+        calculate_hydrogen_refueling_station(
+            {
+                "h35_demand_kg": [10.0],
+                "electricity_price_eur_per_kwh": [0.10],
+                "dt_hours": 500.0,
+                "storage_retention_per_hour": 0.9,
+            }
+        )
+
+    # _capital_recovery_factor avoids ZeroDivisionError at 1e-16 and cancellation at 1e-15
+    lifetime = 15.0
+    for r in (0.0, 1e-320, 1e-16, 1e-15, 1e-12, 1e-8):
+        crf = hrs._capital_recovery_factor(r, lifetime)
+        expected = (1.0 / lifetime) + 0.5 * ((lifetime + 1.0) / lifetime) * r
+        assert math.isfinite(crf)
+        assert math.isclose(crf, expected, rel_tol=1e-13, abs_tol=1e-15)
+
+    # End-to-end station run with tiny discount rates matches r=0 without ZeroDivisionError
+    base_station = _make_standard_station_params(4)
+    res_zero = calculate_hydrogen_refueling_station(
+        {**base_station, "discount_rate": 0.0}
+    )
+    for tiny_r in (1e-16, 1e-15):
+        res_tiny = calculate_hydrogen_refueling_station(
+            {**base_station, "discount_rate": tiny_r}
+        )
+        assert math.isfinite(res_tiny["economics"]["lcoh_capex_eur_per_kg"])
+        assert math.isclose(
+            res_tiny["economics"]["capex_horizon_eur"],
+            res_zero["economics"]["capex_horizon_eur"],
+            rel_tol=1e-12,
+        )
+
+
+def test_r16_defect5_afir_art6_enforces_700_bar_pressure_requirement() -> None:
+    """Regression test for R16 Defect 5: AFIR Art. 6 enforces AFIR_ART6_REQUIRED_PRESSURE_BAR."""
+    assert AFIR_ART6_REQUIRED_PRESSURE_BAR == 700.0
+    base = _make_standard_station_params(24)
+    base["electrolyser_max_power_kw"] = 3_000.0
+    base["h70_dispenser_capacity_kg_per_h"] = 120.0
+    base["delta_p_min_bar"] = 20.0
+
+    low_pressure_banks = [
+        {
+            "name": "lp",
+            "min_pressure_bar": 50.0,
+            "max_pressure_bar": 250.0,
+            "volume_m3": 20.0,
+        },
+        {
+            "name": "mp",
+            "min_pressure_bar": 100.0,
+            "max_pressure_bar": 500.0,
+            "volume_m3": 14.0,
+        },
+    ]
+
+    # 5A: Spoofed low h70_target_pressure_bar=350 with 500-bar bank must NOT pass AFIR Art. 6
+    res_spoof_bank = calculate_hydrogen_refueling_station(
+        {
+            **base,
+            "h70_target_pressure_bar": 350.0,
+            "cascade_banks": low_pressure_banks,
+        }
+    )
+    assert res_spoof_bank["compliance"]["afir_has_h70_pressure_bank"] is False
+    assert res_spoof_bank["compliance"]["afir_rated_h70_capacity_kg_per_day"] == 0.0
+    assert res_spoof_bank["compliance"]["afir_compliant"] is False
+
+    # 5B: h70_target_pressure_bar=350 even with 900-bar HP bank must NOT pass AFIR Art. 6
+    res_spoof_target = calculate_hydrogen_refueling_station(
+        {**base, "h70_target_pressure_bar": 350.0}
+    )
+    assert res_spoof_target["compliance"]["afir_has_h70_pressure_bank"] is False
+    assert res_spoof_target["compliance"]["afir_compliant"] is False
+
+    # 5C: 700-bar target with HP bank max 710 bar (< 700 + 20) fails; 720 bar passes
+    banks_710 = [
+        {
+            "name": "lp",
+            "min_pressure_bar": 50.0,
+            "max_pressure_bar": 300.0,
+            "volume_m3": 20.0,
+        },
+        {
+            "name": "hp",
+            "min_pressure_bar": 150.0,
+            "max_pressure_bar": 710.0,
+            "volume_m3": 15.0,
+        },
+    ]
+    res_710 = calculate_hydrogen_refueling_station(
+        {**base, "h70_target_pressure_bar": 700.0, "cascade_banks": banks_710}
+    )
+    assert res_710["compliance"]["afir_has_h70_pressure_bank"] is False
+    assert res_710["compliance"]["afir_compliant"] is False
+
+    banks_720 = [
+        {
+            "name": "lp",
+            "min_pressure_bar": 50.0,
+            "max_pressure_bar": 300.0,
+            "volume_m3": 20.0,
+        },
+        {
+            "name": "hp",
+            "min_pressure_bar": 150.0,
+            "max_pressure_bar": 720.0,
+            "volume_m3": 15.0,
+        },
+    ]
+    res_720 = calculate_hydrogen_refueling_station(
+        {**base, "h70_target_pressure_bar": 700.0, "cascade_banks": banks_720}
+    )
+    assert res_720["compliance"]["afir_has_h70_pressure_bank"] is True
+    assert res_720["compliance"]["afir_compliant"] is True
+
+    # 5D: 750-bar target with 760-bar bank (< max(700, 750) + 20 = 770) fails
+    banks_760 = [
+        {
+            "name": "lp",
+            "min_pressure_bar": 50.0,
+            "max_pressure_bar": 300.0,
+            "volume_m3": 20.0,
+        },
+        {
+            "name": "hp",
+            "min_pressure_bar": 150.0,
+            "max_pressure_bar": 760.0,
+            "volume_m3": 15.0,
+        },
+    ]
+    res_760 = calculate_hydrogen_refueling_station(
+        {**base, "h70_target_pressure_bar": 750.0, "cascade_banks": banks_760}
+    )
+    assert res_760["compliance"]["afir_has_h70_pressure_bank"] is False
+    assert res_760["compliance"]["afir_compliant"] is False
 
 
 # ---------------------------------------------------------------------------
