@@ -1605,3 +1605,308 @@ def test_regression_slp_rejected_iter1_keeps_iter0_dp_metadata(
         captured[0]["t_opt_c"], rel=1e-12
     )
     assert out["optimized"]["dp_objective_eur"] != pytest.approx(999_999.0)
+
+
+# ---------------------------------------------------------------------------
+# 12. Round 16 Verifier Regression Tests (Defects 1-6)
+# ---------------------------------------------------------------------------
+def test_regression_r16_d1_zero_price_no_simultaneous_cooling_heating() -> None:
+    # Exact DP at price == 0.0 must never blend (q_cool_max, 0) with (0, q_heat_max)
+    # Case A: true du == 0 standby (t_init == t_ambient == t_min) -> zero cooling & heating
+    dp_zero = optimize_thermal_precooling_schedule(
+        {
+            "prices_eur_per_mwh": [0.0] * 24,
+            "t_ambient_c": 22.0,
+            "dt_hours": 1.0,
+            "c_thermal_kwh_per_k": 5.6,
+            "ua_amb_kw_per_k": 0.16,
+            "t_init_c": 22.0,
+            "t_min_c": 22.0,
+            "t_max_c": 30.0,
+            "q_cool_max_kw": 45.0,
+            "q_heat_max_kw": 20.0,
+            "cop_cool": 3.0,
+            "cop_heat": 0.95,
+            "base_aux_kw": 1.2,
+            "arrhenius_holding_cost_eur_per_c": 0.0,
+            "terminal_temperature_mode": "free",
+        }
+    )
+    for qc, qh in zip(dp_zero["q_cool_kw"], dp_zero["q_heat_kw"], strict=True):
+        assert min(qc, qh) == 0.0
+        assert qc == pytest.approx(0.0, abs=1e-12)
+        assert qh == pytest.approx(0.0, abs=1e-12)
+    assert dp_zero["aux_energy_kwh"] == pytest.approx(1.2 * 24.0, abs=1e-9)
+    assert dp_zero["max_thermal_balance_error_c"] < 1e-10
+
+    # Case B: full 2-node simulation at zero price across a wide [15, 30] C band must
+    # never run simultaneous cooling + heating or inflate tms_aux_kwh (~5x before fix)
+    sim_zero = simulate_bess_thermal_management(
+        {
+            "prices_eur_per_mwh": [0.0] * 24,
+            "t_ambient_c": 22.0,
+            "bess_power_kw": 0.0,
+            "t_init_c": 22.0,
+            "t_min_c": 15.0,
+            "t_max_c": 30.0,
+            "terminal_temperature_mode": "free",
+        }
+    )
+    for qc, qh in zip(
+        sim_zero["optimized"]["q_cool_kw"],
+        sim_zero["optimized"]["q_heat_kw"],
+        strict=True,
+    ):
+        assert min(qc, qh) == 0.0
+    assert (
+        sim_zero["optimized"]["tms_aux_kwh"] < 2.0 * sim_zero["baseline"]["tms_aux_kwh"]
+    )
+
+
+def test_regression_r16_d2_terminal_mode_and_feasibility_ranking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Part A: t_cool_init_c != t_init_c must still honor terminal target cfg.t_init_c
+    for mode in ("at_most_initial", "equal_initial"):
+        for t_cool_init in (15.0, 32.0):
+            out = simulate_bess_thermal_management(
+                {
+                    "prices_eur_per_mwh": [40.0, 60.0, 120.0, 200.0, 80.0, 50.0],
+                    "t_ambient_c": 32.0,
+                    "bess_power_kw": [600.0] * 6,
+                    "t_init_c": 24.0,
+                    "t_cool_init_c": t_cool_init,
+                    "t_min_c": 15.0,
+                    "t_max_c": 35.0,
+                    "terminal_temperature_mode": mode,
+                }
+            )
+            final_tc = out["optimized"]["final_cell_temp_c"]
+            if mode == "at_most_initial":
+                assert final_tc <= 24.0 + 1e-6
+            else:
+                assert abs(final_tc - 24.0) <= 1e-6
+
+    # Part B: infeasible optimized schedule with lower cost must lose to feasible baseline
+    real_solve = btm._solve_precooling_dp_exact
+
+    def _force_infeasible_dp(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        sol = real_solve(*args, **kwargs)
+        bad = dict(sol)
+        # Zero cooling on a hot day with tiny q_cool_max so terminal clamp cannot recover
+        bad["q_cool_kw"] = [0.0] * len(sol["q_cool_kw"])
+        bad["q_heat_kw"] = [0.0] * len(sol["q_heat_kw"])
+        return bad
+
+    monkeypatch.setattr(btm, "_solve_precooling_dp_exact", _force_infeasible_dp)
+    out_fb = simulate_bess_thermal_management(
+        {
+            "prices_eur_per_mwh": [500.0] * 6,
+            "t_ambient_c": 42.0,
+            "bess_power_kw": [800.0] * 6,
+            "t_init_c": 24.0,
+            "t_min_c": 15.0,
+            "t_max_c": 35.0,
+            "q_cool_max_kw": 25.0,
+            "baseline_cool_setpoint_c": 23.5,
+            "terminal_temperature_mode": "at_most_initial",
+        }
+    )
+    assert out_fb["baseline"]["final_cell_temp_c"] <= 24.0 + 1e-6
+    assert out_fb["optimized"]["final_cell_temp_c"] <= 24.0 + 1e-6
+    assert out_fb["optimized"]["total_tms_and_deg_cost_eur"] == pytest.approx(
+        out_fb["baseline"]["total_tms_and_deg_cost_eur"], rel=1e-12
+    )
+
+    # Part C: feasible SLP iter 0 must beat an infeasible cheaper SLP iter 1
+    call_count = 0
+
+    def _infeasible_iter1_dp(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        nonlocal call_count
+        sol = real_solve(*args, **kwargs)
+        call_count += 1
+        if call_count == 2:
+            bad = dict(sol)
+            bad["q_cool_kw"] = [0.0] * len(sol["q_cool_kw"])
+            bad["q_heat_kw"] = [0.0] * len(sol["q_heat_kw"])
+            return bad
+        return sol
+
+    monkeypatch.setattr(btm, "_solve_precooling_dp_exact", _infeasible_iter1_dp)
+    out_slp = simulate_bess_thermal_management(
+        {
+            "prices_eur_per_mwh": [500.0] * 6,
+            "t_ambient_c": 42.0,
+            "bess_power_kw": [800.0] * 6,
+            "t_init_c": 24.0,
+            "t_min_c": 15.0,
+            "t_max_c": 35.0,
+            "q_cool_max_kw": 25.0,
+            "baseline_cool_setpoint_c": 30.0,  # baseline infeasible for at_most_initial
+            "terminal_temperature_mode": "at_most_initial",
+        }
+    )
+    assert call_count == 2
+    assert out_slp["baseline"]["final_cell_temp_c"] > 24.0 + 1e-3
+    assert out_slp["optimized"]["final_cell_temp_c"] <= 24.0 + 1e-6
+
+
+def test_regression_r16_d3_scheduled_envelope_clamp_no_simultaneous_actuators() -> None:
+    cfg = btm._parse_container_config(
+        {
+            "t_init_c": 25.0,
+            "t_min_c": 23.0,
+            "t_max_c": 28.0,
+            "q_cool_max_kw": 60.0,
+            "q_heat_max_kw": 30.0,
+            "terminal_temperature_mode": "free",
+        },
+        n_steps=2,
+    )
+    # Step 0: excessive scheduled heating overshoots t_max_c (28 C) -> must reduce q_heat first
+    # Step 1: excessive scheduled cooling undershoots t_min_c (23 C) -> must reduce q_cool first
+    run = btm._run_two_node_trajectory(
+        cfg=cfg,
+        prices_eur_per_mwh=[100.0, 100.0],
+        t_ambient_c=[25.0, 25.0],
+        bess_power_kw=[0.0, 0.0],
+        solar_irradiance_w_m2=[0.0, 0.0],
+        dt_hours=[1.0, 1.0],
+        soc_external=None,
+        mode="scheduled",
+        sched_q_cool_kw=[0.0, 60.0],
+        sched_q_heat_kw=[30.0, 0.0],
+        include_timeseries=True,
+    )
+    for t in range(2):
+        assert min(run["q_cool_kw"][t], run["q_heat_kw"][t]) == 0.0
+        assert 23.0 - 1e-6 <= run["t_cell_c"][t] <= 28.0 + 1e-6
+    # Step 0 should have reduced heating (not run cooling alongside heating)
+    assert run["q_cool_kw"][0] == 0.0
+    assert run["q_heat_kw"][0] < 30.0
+    # Step 1 should have reduced cooling (not run heating alongside cooling)
+    assert run["q_heat_kw"][1] == 0.0
+    assert run["q_cool_kw"][1] < 60.0
+
+
+def test_regression_r16_d4_discharge_near_soc_min_first_law_conservation() -> None:
+    e_kwh = 2000.0
+    v_nom = 1000.0
+    inv_eff = 0.97
+    r_ref = 0.15
+    soc_0 = 0.08
+    soc_min = 0.05
+    dt_h = 1.0
+    t_init = 25.0
+
+    out = simulate_bess_thermal_management(
+        {
+            "prices_eur_per_mwh": [100.0],
+            "t_ambient_c": 25.0,
+            "bess_power_kw": [1000.0],
+            "dt_hours": dt_h,
+            "energy_capacity_kwh": e_kwh,
+            "nominal_dc_voltage_v": v_nom,
+            "inverter_efficiency": inv_eff,
+            "r_int_ref_ohm": r_ref,
+            "soc_min": soc_min,
+            "initial_soc": soc_0,
+            "t_init_c": t_init,
+            "terminal_temperature_mode": "free",
+        }
+    )
+    base = out["baseline"]
+    p_dis_ac = base["discharge_ac_kwh"] / dt_h
+    p_dc_bus = p_dis_ac / inv_eff
+    i_chg = -(p_dc_bus * 1000.0) / v_nom
+    chem = CHEMISTRY_PRESETS["lfp"]
+    r_est, _, _ = btm._eval_r_int_ohm(
+        t_init,
+        soc_0,
+        r_ref,
+        chem["ea_resistance_j_per_mol"],
+        chem["k_soc_lo"],
+        chem["k_soc_hi"],
+    )
+    p_ohm = (i_chg * i_chg * r_est) / 1000.0
+    max_chem_kw = (soc_0 - soc_min) * e_kwh / dt_h
+    k_ohm = (1000.0 * r_est) / (v_nom * v_nom)
+    expected_dc = (2.0 * max_chem_kw) / (
+        1.0 + math.sqrt(1.0 + 4.0 * k_ohm * max_chem_kw)
+    )
+
+    assert p_dc_bus == pytest.approx(expected_dc, rel=1e-12)
+    assert p_ohm > 0.5  # non-trivial ohmic loss must NOT be hidden
+    e_chem_depleted = (soc_0 - base["final_soc"]) * e_kwh
+    # Exact first-law conservation: DC bus output + ohmic heat == chemical energy depleted
+    assert (p_dc_bus + p_ohm) * dt_h == pytest.approx(e_chem_depleted, abs=1e-11)
+    assert base["final_soc"] == pytest.approx(soc_min, abs=1e-12)
+    # Gross RTE must reflect both inverter & ohmic losses (strictly below inv_eff)
+    assert base["gross_rte"] < inv_eff
+
+
+def test_regression_r16_d5_depq_renormalize_subnormal_width_no_inf_shadow_prices() -> (
+    None
+):
+    depq = btm._ThermalSlopeTrickDEPQ()
+    depq.push(-1.0, 1.0)
+    depq.push(1.0, 1.0)
+    for _ in range(16):
+        depq.apply_retention(1e-25)
+    assert all(math.isfinite(s) for s, _ in depq._min_heap)
+    assert all(math.isfinite(s) for s, _ in depq._max_heap)
+
+    n = 2000
+    for term_mode in ("free", "at_most_initial", "equal_initial"):
+        out = optimize_thermal_precooling_schedule(
+            {
+                "prices_eur_per_mwh": [-20.0 if i % 7 == 0 else 80.0 for i in range(n)],
+                "t_ambient_c": 25.0,
+                "dt_hours": 1.0,
+                "c_thermal_kwh_per_k": 1.0,
+                "ua_amb_kw_per_k": 0.9,
+                "t_init_c": 22.0,
+                "t_min_c": 15.0,
+                "t_max_c": 30.0,
+                "q_cool_max_kw": 30.0,
+                "q_heat_max_kw": 30.0,
+                "cop_cool": 3.0,
+                "cop_heat": 0.95,
+                "terminal_temperature_mode": term_mode,
+            }
+        )
+        assert all(math.isfinite(x) for x in out["shadow_prices_eur_per_c"])
+        assert out["max_thermal_balance_error_c"] < 1e-10
+
+
+@pytest.mark.parametrize(
+    ("name", "soc_0", "soc_rate", "p_dc_kw"),
+    [
+        ("cross_soc_1_up", 0.85, 0.50, -3000.0),
+        ("cross_soc_0_down", 0.15, -0.50, 3000.0),
+        ("cross_05_and_1_up", 0.10, 1.20, -3000.0),
+        ("cross_05_and_0_down", 0.90, -1.20, 3000.0),
+    ],
+)
+def test_regression_r16_d6_etd4rk_splits_soc_zero_and_one_clamp_knots(
+    name: str,
+    soc_0: float,
+    soc_rate: float,
+    p_dc_kw: float,
+) -> None:
+    case: dict[str, Any] = {
+        "t_cell_c": 28.0,
+        "t_cool_c": 22.0,
+        "t_ambient_c": 35.0,
+        "dt_hours": 1.0,
+        "bess_dc_power_kw": p_dc_kw,
+        "soc": soc_0,
+        "soc_rate_per_h": soc_rate,
+        "q_cool_kw": 40.0,
+        "chemistry": "nmc_811",
+    }
+    out = step_two_node_electro_thermal_ode(case)
+    ref_tc, ref_tk = _scipy_reference_two_node_ode(case)
+    assert abs(out["t_cell_end_c"] - ref_tc) < 1e-7, f"{name}: cell err"
+    assert abs(out["t_cool_end_c"] - ref_tk) < 1e-7, f"{name}: cool err"
+    assert abs(out["energy_balance_residual_kwh"]) < 1e-9, f"{name}: energy residual"
