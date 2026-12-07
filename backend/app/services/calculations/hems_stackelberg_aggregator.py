@@ -1026,9 +1026,15 @@ def _solve_follower_chp(
         )
 
     hpr = chp.eta_th / chp.eta_e  # heat-to-power ratio
-    g_th_caps = [
-        (chp.thermal_demand_kw[t] / hpr) if hpr > 0.0 else 0.0 for t in range(n)
-    ]
+    if chp.dispatch_mode == "heat_led":
+        g_th_caps = [
+            (chp.thermal_demand_kw[t] / hpr) if hpr > 0.0 else 0.0 for t in range(n)
+        ]
+    else:
+        g_th_caps = [
+            (chp.thermal_demand_kw[t] / hpr) if hpr > 0.0 else chp.max_electric_kw
+            for t in range(n)
+        ]
     c_gen = chp.fuel_price_eur_per_kwh / chp.eta_e + chp.om_cost_eur_per_kwh_e
     c_credit = (hpr / chp.boiler_efficiency) * chp.fuel_price_eur_per_kwh
     c_net = c_gen - c_credit
@@ -1984,7 +1990,7 @@ def _chp_kink_prices_for_slot(
         g_min = chp.min_electric_kw
         g_max = chp.max_electric_kw
         hpr = chp.eta_th / chp.eta_e
-        g_cap = (chp.thermal_demand_kw[t] / hpr) if hpr > 0.0 else 0.0
+        g_cap = (chp.thermal_demand_kw[t] / hpr) if hpr > 0.0 else g_max
         c_gen = chp.fuel_price_eur_per_kwh / chp.eta_e + chp.om_cost_eur_per_kwh_e
         c_credit = (hpr / chp.boiler_efficiency) * chp.fuel_price_eur_per_kwh
         c_net = c_gen - c_credit
@@ -2053,7 +2059,7 @@ def _solve_leader_from_start(
         )
         pg_norm = max((abs(pg_target[t] - p[t]) for t in range(n)), default=0.0)
 
-        if pg_norm <= 1e-10:
+        if pg_norm <= 1e-12:
             if not kink_pinned:
                 converged = True
                 break
@@ -2144,7 +2150,23 @@ def _solve_leader_from_start(
             if cand_full.objective_eur >= ev.objective_eur + 1e-14:
                 best_cand = cand_full
                 accepted = True
-            else:
+            elif cand_full.objective_eur >= ev.objective_eur - 1e-14 * max(
+                1.0, abs(ev.objective_eur)
+            ):
+                pg_cand_t = _project_capped_box(
+                    [cand_full.prices[t] + cand_full.gradient[t] for t in range(n)],
+                    eff_lo,
+                    eff_hi,
+                    sum_max,
+                )
+                pg_cand = max(
+                    (abs(pg_cand_t[t] - cand_full.prices[t]) for t in range(n)),
+                    default=0.0,
+                )
+                if pg_cand < 0.5 * pg_norm:
+                    best_cand = cand_full
+                    accepted = True
+            if not accepted:
 
                 def _ray_eval(theta: float) -> float:
                     p_try = [p[t] + theta * direction[t] for t in range(n)]
@@ -2278,6 +2300,180 @@ def _compute_par(load_kw: Sequence[float]) -> float:
     return max(abs_vals) / mean_abs
 
 
+def _one_newton_step_on_piece(
+    ev: _LeaderEval,
+    followers: Sequence[_FollowerSpec],
+    wholesale: Sequence[float],
+    beta: float,
+    dt: float,
+    p_min: Sequence[float],
+    p_max: Sequence[float],
+    sum_max: float | None,
+    objective: str,
+) -> _LeaderEval:
+    """Compute one exact active-set QP step on the current active piece."""
+    n = len(ev.prices)
+    j_mat = _build_jacobian_matrix(ev.follower_evals, n)
+    j_norm = max((abs(j_mat[i][j]) for i in range(n) for j in range(n)), default=0.0)
+    if j_norm <= 1e-15:
+        y_target = _solve_linear_capped_box(ev.gradient, p_min, p_max, sum_max)
+    else:
+        j_mult = 2.0 if objective == "profit" else 1.0
+        m_mat = [[0.0] * n for _ in range(n)]
+        max_diag = 0.0
+        for i in range(n):
+            row_j = j_mat[i]
+            for j in range(i, n):
+                j2_ij = (
+                    math.fsum(row_j[k] * j_mat[k][j] for k in range(n))
+                    if beta > 0.0
+                    else 0.0
+                )
+                val = -dt * (j_mult * row_j[j] - beta * j2_ij)
+                m_mat[i][j] = val
+                m_mat[j][i] = val
+            if m_mat[i][i] > max_diag:
+                max_diag = m_mat[i][i]
+        damp = 1e-11 * max(1.0, max_diag)
+        for i in range(n):
+            m_mat[i][i] += damp
+        y_target = _solve_active_set_qp(
+            m_mat, ev.prices, ev.gradient, p_min, p_max, sum_max
+        )
+    return _evaluate_leader(y_target, followers, wholesale, beta, dt, objective)
+
+
+def _probe_opposite_kink_basins(
+    best_ev: _LeaderEval,
+    followers: Sequence[_FollowerSpec],
+    wholesale: Sequence[float],
+    beta: float,
+    dt: float,
+    p_min: Sequence[float],
+    p_max: Sequence[float],
+    sum_max: float | None,
+    objective: str,
+) -> tuple[_LeaderEval, int, bool]:
+    """Probe the opposite side of active CHP and demand-bound kinks to escape
+    non-concave bimodal local optima and boundary-kink stalls.
+    """
+    n = len(best_ev.prices)
+    if n > 64:
+        return best_ev, 0, False
+
+    p = best_ev.prices
+    q_agg = best_ev.aggregate_load_kw
+    slot_kinks = [_chp_kink_prices_for_slot(followers, t) for t in range(n)]
+
+    # Build prioritized list of (priority, probe_prices)
+    # Priority 0: CHP kink crossings (especially where margin_t < 0)
+    # Priority 1: demand-bound unclamping probes
+    candidates: list[tuple[int, list[float]]] = []
+
+    for t in range(n):
+        span = p_max[t] - p_min[t]
+        if span <= 1e-10:
+            continue
+        margin_t = p[t] - wholesale[t] - beta * q_agg[t]
+        delta_jump = min(0.25 * span, max(0.015, 0.05 * span))
+
+        # (a) Power-led CHP kink crossings
+        for bp in slot_kinks[t]:
+            if not (p_min[t] + 1e-9 < bp < p_max[t] - 1e-9):
+                continue
+            near = abs(p[t] - bp) < 0.08
+            neg_margin_kink = margin_t < 0.02 and abs(p[t] - bp) < 0.25
+            if not (near or neg_margin_kink):
+                continue
+            p_probe = list(p)
+            if p[t] >= bp - 1e-5:
+                p_probe[t] = max(p_min[t], bp - delta_jump)
+            else:
+                p_probe[t] = min(p_max[t], bp + delta_jump)
+            p_probe = _project_capped_box(p_probe, p_min, p_max, sum_max)
+            prio = 0 if margin_t < 0.0 else 1
+            candidates.append((prio, p_probe))
+
+        # (b) Demand-bound unclamping probes
+        for fe in best_ev.follower_evals:
+            spec = fe.spec
+            if spec.max_demand_kw[t] <= spec.min_demand_kw[t] + 1e-12:
+                continue
+            lam = fe.demand.lagrange_multiplier
+            alpha_t = spec.discomfort_weight[t]
+            d_t = fe.demand.demand_kw[t]
+            if d_t <= spec.min_demand_kw[t] + _BOUND_TOL:
+                bp_d = (
+                    alpha_t * (spec.preferred_demand_kw[t] - spec.min_demand_kw[t])
+                    - lam
+                )
+                target_pt = max(p_min[t], min(p[t], bp_d) - delta_jump)
+                if target_pt < p[t] - 1e-6:
+                    p_probe = list(p)
+                    p_probe[t] = target_pt
+                    p_probe = _project_capped_box(p_probe, p_min, p_max, sum_max)
+                    candidates.append((2, p_probe))
+            elif d_t >= spec.max_demand_kw[t] - _BOUND_TOL:
+                bp_d = (
+                    alpha_t * (spec.preferred_demand_kw[t] - spec.max_demand_kw[t])
+                    - lam
+                )
+                target_pt = min(p_max[t], max(p[t], bp_d) + delta_jump)
+                if target_pt > p[t] + 1e-6:
+                    p_probe = list(p)
+                    p_probe[t] = target_pt
+                    p_probe = _project_capped_box(p_probe, p_min, p_max, sum_max)
+                    candidates.append((2, p_probe))
+
+    if not candidates:
+        return best_ev, 0, False
+
+    candidates.sort(key=lambda item: item[0])
+    # Deduplicate probes and cap count to keep annual runs fast
+    unique_probes: list[list[float]] = []
+    for _prio, pr in candidates:
+        if max(abs(pr[t] - p[t]) for t in range(n)) <= 1e-7:
+            continue
+        if any(
+            max(abs(pr[t] - prev[t]) for t in range(n)) <= 1e-5
+            for prev in unique_probes
+        ):
+            continue
+        unique_probes.append(pr)
+        if len(unique_probes) >= 12:
+            break
+
+    cur_best = best_ev
+    extra_iters = 0
+    improved_any = False
+
+    for pr in unique_probes:
+        ev_pr = _evaluate_leader(pr, followers, wholesale, beta, dt, objective)
+        # Jump straight to the opposite piece's local optimum in 1 QP step
+        ev_step = _one_newton_step_on_piece(
+            ev_pr, followers, wholesale, beta, dt, p_min, p_max, sum_max, objective
+        )
+        seed_ev = ev_step if ev_step.objective_eur >= ev_pr.objective_eur else ev_pr
+        if seed_ev.objective_eur > cur_best.objective_eur + 1e-13:
+            refined, iters_r, _conv_r = _solve_leader_from_start(
+                seed_ev.prices,
+                followers,
+                wholesale,
+                beta,
+                dt,
+                p_min,
+                p_max,
+                sum_max,
+                objective,
+            )
+            extra_iters += iters_r
+            if refined.objective_eur > cur_best.objective_eur + 1e-13:
+                cur_best = refined
+                improved_any = True
+
+    return cur_best, extra_iters, improved_any
+
+
 def _solve_single_block_game(
     followers: Sequence[_FollowerSpec],
     wholesale: Sequence[float],
@@ -2299,28 +2495,17 @@ def _solve_single_block_game(
 
     # Multi-start feasible initializations:
     # 1. Flat baseline projected onto P (guarantees leader dominance if flat is feasible)
-    start_1 = _project_capped_box(flat_prices, p_min, p_max, sum_max)
+    start_flat = _project_capped_box(flat_prices, p_min, p_max, sum_max)
 
-    # 2. Wholesale + congestion marginal-cost signal shifted to cap / midpoint
+    # 2. Unshifted Pigouvian marginal-cost start (critical for social_welfare & low-price CHP)
     mc = [wholesale[t] + beta * baseline_ev.aggregate_load_kw[t] for t in range(n)]
-    target_mean = (
-        p_avg_max
-        if p_avg_max is not None
-        else 0.5 * (math.fsum(p_min) + math.fsum(p_max)) / n
-    )
-    mc_mean = math.fsum(mc) / n
-    start_2 = _project_capped_box(
-        [mc[t] + (target_mean - mc_mean) for t in range(n)], p_min, p_max, sum_max
-    )
+    start_pigouvian = _project_capped_box(mc, p_min, p_max, sum_max)
 
-    # 3. High-low spread start proportional to baseline load deviation + wholesale
-    q_mean = math.fsum(baseline_ev.aggregate_load_kw) / n
-    w_mean = math.fsum(wholesale) / n
-    start_3 = _project_capped_box(
+    # 3. Lower-interior start (escapes T=1 & upper-boundary demand-clamped kinks)
+    upper_ref = min(p_avg_max, flat_tariff) if p_avg_max is not None else flat_tariff
+    start_lower_int = _project_capped_box(
         [
-            target_mean
-            + 0.5 * (wholesale[t] - w_mean)
-            + 0.1 * (baseline_ev.aggregate_load_kw[t] - q_mean)
+            p_min[t] + 0.25 * max(0.0, min(p_max[t], upper_ref) - p_min[t])
             for t in range(n)
         ],
         p_min,
@@ -2328,33 +2513,61 @@ def _solve_single_block_game(
         sum_max,
     )
 
-    starts = [start_1, start_2, start_3]
+    # 4. Marginal-cost signal shifted to cap / midpoint (fast start for capped profit)
+    target_mean = (
+        p_avg_max
+        if p_avg_max is not None
+        else 0.5 * (math.fsum(p_min) + math.fsum(p_max)) / n
+    )
+    mc_mean = math.fsum(mc) / n
+    start_shifted = _project_capped_box(
+        [mc[t] + (target_mean - mc_mean) for t in range(n)], p_min, p_max, sum_max
+    )
+
+    # Deduplicate identical projected starts (e.g. tight box p_min == p_max)
+    raw_starts = [start_flat, start_pigouvian, start_lower_int, start_shifted]
+    starts: list[list[float]] = []
+    for st in raw_starts:
+        if not any(
+            max(abs(st[t] - prev[t]) for t in range(n)) <= 1e-9 for prev in starts
+        ):
+            starts.append(st)
+
     best_ev: _LeaderEval | None = None
     best_iters = 0
     best_conv = False
-    first_obj: float | None = None
-    first_conv = False
+    best_pg = float("inf")
 
-    for st_idx, st in enumerate(starts):
-        if (
-            st_idx == 2
-            and first_conv
-            and best_conv
-            and first_obj is not None
-            and best_ev is not None
-            and abs(best_ev.objective_eur - first_obj) <= 1e-8
-        ):
-            break
+    for st in starts:
         cand_ev, iters, conv = _solve_leader_from_start(
             st, followers, wholesale, beta, dt, p_min, p_max, sum_max, objective
         )
-        if st_idx == 0:
-            first_obj = cand_ev.objective_eur
-            first_conv = conv
-        if best_ev is None or cand_ev.objective_eur > best_ev.objective_eur:
+        pg_c_proj = _project_capped_box(
+            [cand_ev.prices[t] + cand_ev.gradient[t] for t in range(n)],
+            p_min,
+            p_max,
+            sum_max,
+        )
+        cand_pg = max(
+            (abs(pg_c_proj[t] - cand_ev.prices[t]) for t in range(n)), default=0.0
+        )
+        if best_ev is None:
+            is_better = True
+        else:
+            obj_tol = 1e-12 * max(1.0, abs(best_ev.objective_eur))
+            if cand_ev.objective_eur > best_ev.objective_eur + obj_tol:
+                is_better = True
+            elif abs(cand_ev.objective_eur - best_ev.objective_eur) <= obj_tol:
+                is_better = (conv and not best_conv) or (
+                    conv == best_conv and cand_pg < best_pg
+                )
+            else:
+                is_better = False
+        if is_better:
             best_ev = cand_ev
             best_iters = iters
             best_conv = conv
+            best_pg = cand_pg
 
     assert best_ev is not None
     # Single targeted kink polish on the winning candidate only if not yet converged
@@ -2397,6 +2610,15 @@ def _solve_single_block_game(
                     best_ev = cand_final
                     best_iters += iters_f
                     best_conv = best_conv or conv_f
+
+    # Post-convergence opposite-side kink-crossing probe for bimodal CHP / demand kinks
+    probed_ev, probe_iters, improved = _probe_opposite_kink_basins(
+        best_ev, followers, wholesale, beta, dt, p_min, p_max, sum_max, objective
+    )
+    if improved:
+        best_ev = probed_ev
+        best_iters += probe_iters
+        best_conv = True
 
     # Verify dominance against projected flat baseline (never worse than feasible flat)
     flat_is_feasible = all(

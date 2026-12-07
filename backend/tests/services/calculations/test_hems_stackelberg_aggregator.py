@@ -137,7 +137,12 @@ def _slsqp_follower_oracle(
         )
         allow_dump = bool(chp.get("allow_heat_dump", True))
         hpr = eta_th / eta_e
-        g_cap = th / hpr if hpr > 0.0 else np.zeros(n)
+        if hpr > 0.0:
+            g_cap = th / hpr
+        elif mode == "heat_led":
+            g_cap = np.zeros(n)
+        else:
+            g_cap = np.full(n, g_max)
 
         c_gen = fuel_p / eta_e + om_c
         c_credit = (hpr / eta_b) * fuel_p
@@ -317,7 +322,9 @@ def _slsqp_leader_oracle(
         mid = np.maximum(mid, p_min)
     starts: list[np.ndarray] = [
         mid,
+        np.clip(w, p_min, p_max),
         np.clip(w + 0.12, p_min, p_max),
+        np.clip(p_min + 0.25 * (mid - p_min), p_min, p_max),
     ]
     if extra_starts:
         starts.extend(extra_starts)
@@ -1701,3 +1708,180 @@ def test_chp_strong_ramp_regime_transitions_and_direct_helpers() -> None:
 def test_game_validation_errors(bad_payload: Any, match: str) -> None:
     with pytest.raises(ValueError, match=match):
         solve_stackelberg_aggregator_game(bad_payload)
+
+
+# ---------------------------------------------------------------------------
+# 8. R2 Regression Tests for Verifier-Identified Edge Cases
+# ---------------------------------------------------------------------------
+def test_r2_regression_t1_non_conserving_demand_bound_kink() -> None:
+    """T=1 non-conserving follower clamped at d_min at p=p_avg_max must find
+    the strictly better interior optimum p ≈ 0.26976744 (profit ≈ 0.091163).
+    """
+    payload: dict[str, Any] = {
+        "wholesale_prices_eur_per_kwh": [0.12],
+        "congestion_weight_eur_per_kw2h": 0.03,
+        "p_min_eur_per_kwh": 0.05,
+        "p_max_eur_per_kwh": 0.40,
+        "p_avg_max_eur_per_kwh": 0.30,
+        "households": [
+            {
+                "household_id": "hh_elastic_t1",
+                "preferred_demand_kw": [2.0],
+                "min_demand_kw": [0.5],
+                "max_demand_kw": [3.0],
+                "discomfort_weight": 0.20,
+                "enforce_energy_conservation": False,
+            }
+        ],
+    }
+    res = solve_stackelberg_aggregator_game(payload)
+    p_ours = np.asarray(res["equilibrium_prices_eur_per_kwh"], dtype=float)
+    slsqp_obj, _ = _slsqp_leader_oracle(payload, extra_starts=[p_ours])
+
+    assert res["equilibrium_prices_eur_per_kwh"][0] == pytest.approx(
+        11.6 / 43.0, abs=1e-7
+    )
+    assert res["leader_profit_eur"] == pytest.approx(0.0911627907, abs=1e-7)
+    assert res["leader_profit_eur"] > res["baseline_leader_profit_eur"] + 4.9e-3
+    assert abs(res["leader_objective_eur"] - slsqp_obj) < 1e-9
+    assert res["max_follower_kkt_residual"] < 1e-12
+
+
+def test_r2_regression_social_welfare_sofc_power_led_uncapped() -> None:
+    """Uncapped social_welfare with SOFC power-led CHP must escape the high-price
+    CHP-saturated plateau and match multi-start SciPy SLSQP to < 1e-9 EUR.
+    """
+    payload: dict[str, Any] = {
+        "wholesale_prices_eur_per_kwh": [0.05, 0.09, 0.16, 0.14, 0.12, 0.05],
+        "congestion_weight_eur_per_kw2h": 0.0,
+        "p_min_eur_per_kwh": 0.10,
+        "p_max_eur_per_kwh": 0.54,
+        "p_avg_max_eur_per_kwh": None,
+        "objective": "social_welfare",
+        "households": [
+            {
+                "household_id": "hh_sofc_1",
+                "preferred_demand_kw": [1.0, 1.4, 2.2, 2.0, 1.6, 1.1],
+                "min_demand_kw": 0.2,
+                "max_demand_kw": 4.0,
+                "discomfort_weight": 0.20,
+                "chp": {
+                    "technology": "sofc",
+                    "dispatch_mode": "power_led",
+                    "thermal_demand_kw": [1.5, 1.8, 2.0, 1.6, 1.4, 1.2],
+                    "allow_heat_dump": True,
+                },
+            },
+            {
+                "household_id": "hh_sofc_2",
+                "preferred_demand_kw": [0.8, 1.2, 2.5, 2.1, 1.5, 0.9],
+                "min_demand_kw": 0.2,
+                "max_demand_kw": 4.0,
+                "discomfort_weight": 0.18,
+                "chp": {
+                    "technology": "sofc",
+                    "dispatch_mode": "power_led",
+                    "thermal_demand_kw": [1.2, 1.5, 1.8, 1.5, 1.3, 1.0],
+                    "allow_heat_dump": True,
+                },
+            },
+        ],
+    }
+    res = solve_stackelberg_aggregator_game(payload)
+    p_ours = np.asarray(res["equilibrium_prices_eur_per_kwh"], dtype=float)
+    slsqp_obj, _ = _slsqp_leader_oracle(payload, extra_starts=[p_ours])
+
+    # Must strictly beat the flat/saturated baseline and match SLSQP to < 1e-9 EUR
+    assert res["social_welfare_eur"] > res["baseline_social_welfare_eur"] + 0.1
+    assert abs(res["leader_objective_eur"] - slsqp_obj) < 1e-9
+    assert res["max_follower_kkt_residual"] < 1e-12
+
+
+def test_r2_regression_bimodal_non_concave_chp_kink_profit() -> None:
+    """Non-concave power-led CHP turn-on kink with negative wholesale margin
+    and binding average-price cap must find the global optimum matching SLSQP < 1e-9 EUR.
+    """
+    payload: dict[str, Any] = {
+        "wholesale_prices_eur_per_kwh": [0.06, 0.28, 0.34, 0.08],
+        "congestion_weight_eur_per_kw2h": 0.015,
+        "p_min_eur_per_kwh": 0.08,
+        "p_max_eur_per_kwh": 0.42,
+        "p_avg_max_eur_per_kwh": 0.22,
+        "objective": "profit",
+        "households": [
+            {
+                "household_id": "hh_bimodal_chp",
+                "preferred_demand_kw": [1.0, 2.2, 2.6, 1.2],
+                "min_demand_kw": 0.3,
+                "max_demand_kw": 4.0,
+                "discomfort_weight": 0.25,
+                "chp": {
+                    "technology": "sofc",
+                    "dispatch_mode": "power_led",
+                    "min_electric_kw": 0.2,
+                    "max_electric_kw": 1.6,
+                    "fuel_price_eur_per_kwh": 0.11,
+                    "modulation_cost_eur_per_kw2h": 0.04,
+                    "thermal_demand_kw": [0.4, 0.5, 0.4, 0.4],
+                    "allow_heat_dump": True,
+                },
+            },
+            {
+                "household_id": "hh_shiftable",
+                "preferred_demand_kw": [0.9, 1.8, 2.1, 1.0],
+                "min_demand_kw": 0.2,
+                "max_demand_kw": 3.5,
+                "discomfort_weight": 0.18,
+            },
+        ],
+    }
+    res = solve_stackelberg_aggregator_game(payload)
+    p_ours = np.asarray(res["equilibrium_prices_eur_per_kwh"], dtype=float)
+    slsqp_obj, _ = _slsqp_leader_oracle(payload, extra_starts=[p_ours])
+
+    assert abs(res["leader_objective_eur"] - slsqp_obj) < 1e-9
+    assert res["leader_dominance_satisfied"] is True
+    assert res["max_follower_kkt_residual"] < 1e-12
+
+
+def test_r2_regression_pure_electric_fuel_cell_no_heat_dump() -> None:
+    """Pure-electric fuel cell (eta_th == 0.0) produces zero heat so
+    allow_heat_dump == False must NOT disable power-led generation, while
+    heat_led still clamps to g_min.
+    """
+    payload_power_led: dict[str, Any] = {
+        "household_id": "hh_pure_elec_fc",
+        "prices_eur_per_kwh": [0.45, 0.45],
+        "preferred_demand_kw": [1.5, 1.5],
+        "min_demand_kw": 0.5,
+        "max_demand_kw": 3.0,
+        "chp": {
+            "technology": "custom",
+            "dispatch_mode": "power_led",
+            "eta_e": 0.55,
+            "eta_th": 0.0,
+            "min_electric_kw": 0.0,
+            "max_electric_kw": 1.5,
+            "fuel_price_eur_per_kwh": 0.09,
+            "om_cost_eur_per_kwh_e": 0.01,
+            "modulation_cost_eur_per_kw2h": 0.04,
+            "thermal_demand_kw": [0.0, 0.0],
+            "allow_heat_dump": False,
+        },
+    }
+    res = solve_hems_follower_response(payload_power_led)
+    slsqp_obj, _, slsqp_g = _slsqp_follower_oracle(payload_power_led)
+
+    assert res["chp_electric_kw"] == pytest.approx([1.5, 1.5], abs=1e-12)
+    assert res["chp_thermal_kw"] == pytest.approx([0.0, 0.0], abs=1e-12)
+    assert res["chp_heat_dumped_kw"] == pytest.approx([0.0, 0.0], abs=1e-12)
+    assert res["max_kkt_residual"] < 1e-12
+    assert abs(res["total_objective_eur"] - slsqp_obj) < 1e-11
+    assert float(np.max(np.abs(np.asarray(res["chp_electric_kw"]) - slsqp_g))) < 1e-6
+
+    # Heat-led with eta_th == 0.0 must still track thermal (clamped at g_min)
+    payload_heat_led = copy.deepcopy(payload_power_led)
+    payload_heat_led["chp"]["dispatch_mode"] = "heat_led"
+    payload_heat_led["chp"]["min_electric_kw"] = 0.2
+    res_hl = solve_hems_follower_response(payload_heat_led)
+    assert res_hl["chp_electric_kw"] == pytest.approx([0.2, 0.2], abs=1e-12)
