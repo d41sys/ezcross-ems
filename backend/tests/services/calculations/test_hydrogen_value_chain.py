@@ -512,6 +512,34 @@ class TestRFNBOCompliance:
         assert leap["rfnbo_reconciled"] is True
         assert leap["rfnbo_compliant"] is True
 
+    def test_compression_ef_defaults_to_grid_ef_series_mean(self) -> None:
+        res = evaluate_rfnbo_compliance(
+            {
+                "electrolyser_elec_kwh": [50.0] * 24,
+                "renewable_avail_kwh": [50.0] * 24,
+                "h2_produced_kg": [1.0] * 24,
+                "grid_emission_factor_series": [0.02] * 24,
+                "compression_elec_kwh": 100.0,
+            }
+        )
+        assert res["compression_emissions_kg_co2e"] == pytest.approx(2.0, rel=1e-12)
+        assert res["rfnbo_reconciled"] is True
+        assert res["rfnbo_compliant"] is True
+
+        explicit = evaluate_rfnbo_compliance(
+            {
+                "electrolyser_elec_kwh": [50.0] * 24,
+                "renewable_avail_kwh": [50.0] * 24,
+                "h2_produced_kg": [1.0] * 24,
+                "grid_emission_factor_series": [0.02] * 24,
+                "compression_elec_kwh": 100.0,
+                "compression_emission_factor_kg_co2e_per_kwh": 0.05,
+            }
+        )
+        assert explicit["compression_emissions_kg_co2e"] == pytest.approx(
+            5.0, rel=1e-12
+        )
+
 
 # ---------------------------------------------------------------------------
 # 4. Discounted LCOH & Sensitivity Tests

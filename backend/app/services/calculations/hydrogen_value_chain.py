@@ -1025,7 +1025,8 @@ def evaluate_rfnbo_compliance(params: dict[str, Any]) -> dict[str, Any]:
             - ``compression_elec_kwh`` (float, optional): Auxiliary compression energy
               (kWh, >= 0, default 0.0).
             - ``compression_emission_factor_kg_co2e_per_kwh`` (float, optional): Emission
-              factor for compression electricity (defaults to grid EF).
+              factor for compression electricity (defaults to the mean of
+              ``grid_emission_factor_series`` when provided, else scalar grid EF).
             - ``water_and_embodied_kg_co2e_per_kg_h2`` (float, optional): Water treatment
               and non-electricity lifecycle emissions (kg CO2e/kg H2, >= 0, default 0.15).
             - ``max_ghg_intensity_kg_co2e_per_kg_h2`` (float, optional): Regulatory GHG
@@ -1107,8 +1108,16 @@ def evaluate_rfnbo_compliance(params: dict[str, Any]) -> dict[str, Any]:
         "compression_elec_kwh",
         min_value=0.0,
     )
+    default_compression_ef = (
+        math.fsum(grid_ef_series) / steps
+        if raw_grid_ef_series is not None
+        else grid_ef_scalar
+    )
     compression_ef = _validate_finite_float(
-        cfg.get("compression_emission_factor_kg_co2e_per_kwh", grid_ef_scalar),
+        cfg.get(
+            "compression_emission_factor_kg_co2e_per_kwh",
+            default_compression_ef,
+        ),
         "compression_emission_factor_kg_co2e_per_kwh",
         min_value=0.0,
     )
