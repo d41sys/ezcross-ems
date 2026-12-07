@@ -532,6 +532,130 @@ class TestTESDispatchPhysics:
             <= res["baseline"]["kpis"]["unmet_cooling_kwh_th"] + 1e-9
         )
 
+    def test_overload_peak_shaving_clears_unmet_and_captures_demand_savings(
+        self,
+    ) -> None:
+        # 3 overload hours (700 kW > q_max=500 kW) -> 600 kWh_th unmet in baseline.
+        # Planner must request res - q_dir_lim (not base_direct - q_dir_lim) so
+        # direct chiller load actually drops below q_max and shaves peak import.
+        payload: dict[str, Any] = {
+            "cooling_demand_kw_th": [100.0] * 10 + [700.0, 700.0, 700.0] + [100.0] * 11,
+            "ambient_temp_c": [35.0] * 24,
+            "import_price_eur_per_kwh": [0.15] * 24,
+            "demand_charge_eur_per_kw": 32.0,
+            "chiller": {"q_max_kw_th": 500.0, "cop_nominal": 5.0},
+            "tes": {
+                "storage_type": "chilled_water",
+                "capacity_kwh_th": 2000.0,
+                "max_charge_kw_th": 300.0,
+                "max_discharge_kw_th": 400.0,
+                "eta_charge": 0.96,
+                "eta_discharge": 0.96,
+                "standby_gain_per_hour": 0.002,
+                "soc_min": 0.05,
+                "soc_max": 0.95,
+                "soc_init": 0.05,
+            },
+        }
+        res = calculate_chiller_cooling_tes(payload)
+        assert res["baseline"]["kpis"]["unmet_cooling_kwh_th"] == pytest.approx(600.0)
+        assert res["flexible"]["kpis"]["unmet_cooling_kwh_th"] == pytest.approx(
+            0.0, abs=1e-9
+        )
+        assert res["delta"]["unmet_cooling_reduction_kwh_th"] == pytest.approx(600.0)
+        assert res["delta"]["peak_grid_import_reduction_kw"] > 45.0
+        assert res["delta"]["cost_savings_eur"] > 1500.0
+        _assert_exact_balances(
+            res,
+            payload,
+            soc_min=0.05,
+            soc_max=0.95,
+            eta_charge=0.96,
+            eta_discharge=0.96,
+            step_hours=1.0,
+        )
+
+    def test_overload_arbitrage_avoids_zero_savings_overload_hours(self) -> None:
+        # Overload hours (750 kW, q_max=500, max_dis=250) leave q_dir pinned at q_max
+        # under any feasible discharge, yielding zero energy savings. Planner must
+        # direct both initial tank energy and cheap off-peak charge to the non-overload
+        # high-price hours instead of wasting TES on overload hours.
+        payload: dict[str, Any] = {
+            "cooling_demand_kw_th": [0.0] * 8 + [750.0] * 4 + [250.0] * 4,
+            "ambient_temp_c": [35.0] * 16,
+            "import_price_eur_per_kwh": [0.05] * 8 + [0.40] * 4 + [0.35] * 4,
+            "chiller": {"q_max_kw_th": 500.0, "cop_nominal": 5.0},
+            "tes": {
+                "storage_type": "chilled_water",
+                "capacity_kwh_th": 1400.0,
+                "max_charge_kw_th": 250.0,
+                "max_discharge_kw_th": 250.0,
+                "eta_charge": 0.96,
+                "eta_discharge": 0.96,
+                "standby_gain_per_hour": 0.002,
+                "soc_min": 0.05,
+                "soc_max": 0.95,
+                "soc_init": 0.20,
+            },
+        }
+        res = calculate_chiller_cooling_tes(payload)
+        flex_dis = res["flexible"]["series"]["tes_discharge_th_kw"]
+        assert flex_dis[8:12] == pytest.approx([0.0, 0.0, 0.0, 0.0], abs=1e-9)
+        assert flex_dis[12:16] == pytest.approx([250.0, 250.0, 250.0, 250.0], abs=1e-6)
+        assert res["delta"]["cost_savings_eur"] > 45.0
+        _assert_exact_balances(
+            res,
+            payload,
+            soc_min=0.05,
+            soc_max=0.95,
+            eta_charge=0.96,
+            eta_discharge=0.96,
+            step_hours=1.0,
+        )
+
+    def test_overload_arbitrage_discharge_cap_uses_residual_demand(self) -> None:
+        # When max_discharge_kw_th > q_max_kw_th on an overload hour, Pass 3 must cap
+        # discharge at min(residual_demand, max_discharge) rather than base_direct so
+        # TES can both cover the excess and displace the full direct chiller load.
+        payload: dict[str, Any] = {
+            "cooling_demand_kw_th": [0.0] * 6 + [650.0] * 2,
+            "ambient_temp_c": [35.0] * 8,
+            "import_price_eur_per_kwh": [0.02] * 6 + [0.45] * 2,
+            "chiller": {"q_max_kw_th": 500.0, "cop_nominal": 5.0},
+            "tes": {
+                "storage_type": "chilled_water",
+                "capacity_kwh_th": 2000.0,
+                "max_charge_kw_th": 400.0,
+                "max_discharge_kw_th": 650.0,
+                "eta_charge": 0.98,
+                "eta_discharge": 0.98,
+                "standby_gain_per_hour": 0.0,
+                "soc_min": 0.0,
+                "soc_max": 1.0,
+                "soc_init": 0.0,
+            },
+        }
+        res = calculate_chiller_cooling_tes(payload)
+        assert res["flexible"]["series"]["tes_discharge_th_kw"][6:8] == pytest.approx(
+            [650.0, 650.0], abs=1e-6
+        )
+        assert res["flexible"]["series"]["chiller_direct_th_kw"][6:8] == pytest.approx(
+            [0.0, 0.0], abs=1e-6
+        )
+        assert res["flexible"]["kpis"]["unmet_cooling_kwh_th"] == pytest.approx(
+            0.0, abs=1e-9
+        )
+        assert res["delta"]["cost_savings_eur"] > 80.0
+        _assert_exact_balances(
+            res,
+            payload,
+            soc_min=0.0,
+            soc_max=1.0,
+            eta_charge=0.98,
+            eta_discharge=0.98,
+            step_hours=1.0,
+        )
+
     def test_flat_payload_keys_and_determinism(self) -> None:
         flat_payload: dict[str, Any] = {
             "cooling_demand_kw_th": [50.0, 150.0, 250.0, 100.0],

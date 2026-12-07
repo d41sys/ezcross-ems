@@ -1124,10 +1124,11 @@ def _precompute_step_data(inp: _SimulationInputs) -> _PrecomputedStepData:
         if not has_tes:
             continue
 
-        if q_dir > 0.0 and tes.max_discharge_kw_th > 0.0:
-            d_probe = min(q_dir, tes.max_discharge_kw_th)
+        if res > 0.0 and tes.max_discharge_kw_th > 0.0:
+            d_probe = min(res, tes.max_discharge_kw_th)
+            q_dir_after = min(max(0.0, res - d_probe), cfg.q_max_kw_th)
             _, _, _, _, _, cost_after = _step_electrical_and_cost(
-                q_dir - d_probe,
+                q_dir_after,
                 0.0,
                 fc_e,
                 c_cw,
@@ -1581,6 +1582,8 @@ def _plan_block_dispatch(
     # Offers: [discounted_cost, local_idx, tier] where tier 0=PV, 1=grid
     charge_offers: list[tuple[float, int, int]] = []
 
+    q_max = cfg.q_max_kw_th
+    res_all = pre.residual_demand_kw
     base_direct = pre.base_chiller_direct_kw
     base_imp = pre.base_grid_import_kw
     unc_chg_hi = pre.unconstrained_chg_hi
@@ -1597,6 +1600,7 @@ def _plan_block_dispatch(
 
     for i in range(b_len):
         t = start + i
+        res_t = res_all[t]
         q_dir_base = base_direct[t]
 
         if p_cap_kw is not None and base_imp[t] > p_cap_kw + 1e-12:
@@ -1608,10 +1612,12 @@ def _plan_block_dispatch(
                 cop_chg_all[t],
                 cfg,
             )
-            r_d = min(max(0.0, q_dir_base - q_dir_lim), tes.max_discharge_kw_th)
-            if r_d > 1e-12:
-                req_dis[i] = r_d
-                has_req_dis = True
+            if q_dir_lim < q_dir_base - 1e-12:
+                r_d = min(max(0.0, res_t - q_dir_lim), tes.max_discharge_kw_th)
+                q_dir_after = min(max(0.0, res_t - r_d), q_max)
+                if r_d > 1e-12 and q_dir_after < q_dir_base - 1e-12:
+                    req_dis[i] = r_d
+                    has_req_dis = True
 
         chg_hi = unc_chg_hi[t]
         if p_cap_kw is not None and chg_hi > 0.0 and unc_max_imp[t] > p_cap_kw + 1e-12:
@@ -1714,7 +1720,9 @@ def _plan_block_dispatch(
         tc = start + ic
         td = start + idis
         q_dir_c = base_direct[tc]
-        q_dir_d = base_direct[td] - dis[idis]
+        res_d = res_all[td]
+        dis_before = dis[idis]
+        q_dir_d = min(max(0.0, res_d - dis_before), q_max)
 
         if require_cost_reduction:
             base_c_cost = _exact_step_cost(tc, q_dir_c, chg[ic], inp, pre)
@@ -1722,16 +1730,18 @@ def _plan_block_dispatch(
             base_sum = base_c_cost + base_d_cost - 1e-12
             cand_dis = d_dis
             cand_chg = cand_dis / (eta_rt * surv)
+            q_dir_d_after = min(max(0.0, res_d - (dis_before + cand_dis)), q_max)
             if (
                 _exact_step_cost(tc, q_dir_c, chg[ic] + cand_chg, inp, pre)
-                + _exact_step_cost(td, q_dir_d - cand_dis, 0.0, inp, pre)
+                + _exact_step_cost(td, q_dir_d_after, 0.0, inp, pre)
                 >= base_sum
             ):
                 cand_dis = 0.5 * d_dis
                 cand_chg = cand_dis / (eta_rt * surv)
+                q_dir_d_after = min(max(0.0, res_d - (dis_before + cand_dis)), q_max)
                 if (
                     _exact_step_cost(tc, q_dir_c, chg[ic] + cand_chg, inp, pre)
-                    + _exact_step_cost(td, q_dir_d - cand_dis, 0.0, inp, pre)
+                    + _exact_step_cost(td, q_dir_d_after, 0.0, inp, pre)
                     >= base_sum
                 ):
                     return 0.0
@@ -1816,9 +1826,19 @@ def _plan_block_dispatch(
     dis_candidates: list[tuple[float, int]] = []
     for i in range(b_len):
         t = start + i
-        cap_dis = min(base_direct[t], tes.max_discharge_kw_th) - dis[i]
+        res_t = res_all[t]
+        cap_dis = min(res_t, tes.max_discharge_kw_th) - dis[i]
         if cap_dis > 1e-12 and chg[i] <= 1e-12:
-            dis_candidates.append((dis_val_all[t], i))
+            if dis[i] > 1e-12 and res_t > q_max:
+                q_now = min(max(0.0, res_t - dis[i]), q_max)
+                q_end = min(max(0.0, res_t - (dis[i] + cap_dis)), q_max)
+                est_val_i = (
+                    _exact_step_cost(t, q_now, 0.0, inp, pre)
+                    - _exact_step_cost(t, q_end, 0.0, inp, pre)
+                ) / (cap_dis * dt)
+            else:
+                est_val_i = dis_val_all[t]
+            dis_candidates.append((est_val_i, i))
     dis_candidates.sort(key=lambda item: item[0], reverse=True)
 
     # Active-offer list compacted lazily when offers become exhausted
@@ -1828,7 +1848,8 @@ def _plan_block_dispatch(
         if chg[idis] > 1e-12:
             continue
         td = start + idis
-        rem_dis = min(base_direct[td], tes.max_discharge_kw_th) - dis[idis]
+        res_d = res_all[td]
+        rem_dis = min(res_d, tes.max_discharge_kw_th) - dis[idis]
         if rem_dis <= 1e-12:
             continue
 
@@ -1866,9 +1887,10 @@ def _plan_block_dispatch(
                 avail_tank_e = _max_tank_draw_energy(idis)
                 if avail_tank_e > 1e-12:
                     d_tank = min(rem_dis, avail_tank_e * eta_d / dt)
-                    q_dir_now = base_direct[td] - dis[idis]
+                    q_dir_now = min(max(0.0, res_d - dis[idis]), q_max)
+                    q_dir_after = min(max(0.0, res_d - (dis[idis] + d_tank)), q_max)
                     c_before = _exact_step_cost(td, q_dir_now, 0.0, inp, pre)
-                    c_after = _exact_step_cost(td, q_dir_now - d_tank, 0.0, inp, pre)
+                    c_after = _exact_step_cost(td, q_dir_after, 0.0, inp, pre)
                     if c_after < c_before - 1e-12:
                         dis[idis] += d_tank
                         _apply_tank_draw(idis, d_tank * dt / eta_d)
@@ -1884,6 +1906,8 @@ def _plan_block_dispatch(
             )
             if moved > 0.0:
                 rem_dis -= moved
+                if res_d > q_max and remaining_init_e > 1e-12:
+                    used_tank = False
                 for s in range(idis, ic, -1):
                     if e_max - e_soc[s] <= 1e-12:
                         if s > barrier:
@@ -1908,9 +1932,10 @@ def _plan_block_dispatch(
             avail_tank_e = _max_tank_draw_energy(idis)
             if avail_tank_e > 1e-12:
                 d_tank = min(rem_dis, avail_tank_e * eta_d / dt)
-                q_dir_now = base_direct[td] - dis[idis]
+                q_dir_now = min(max(0.0, res_d - dis[idis]), q_max)
+                q_dir_after = min(max(0.0, res_d - (dis[idis] + d_tank)), q_max)
                 c_before = _exact_step_cost(td, q_dir_now, 0.0, inp, pre)
-                c_after = _exact_step_cost(td, q_dir_now - d_tank, 0.0, inp, pre)
+                c_after = _exact_step_cost(td, q_dir_after, 0.0, inp, pre)
                 if c_after < c_before - 1e-12:
                     dis[idis] += d_tank
                     _apply_tank_draw(idis, d_tank * dt / eta_d)
