@@ -18,10 +18,13 @@ Capabilities:
     4. ``evaluate_weak_grid_scr``: Weak-grid Short-Circuit Ratio (SCR), co-located
        IBR Effective SCR (ESCR), Thevenin impedance, fault-current injection headroom,
        and minimum GFM capacity / virtual inertia screening.
-    5. ``calculate_grid_forming_bess``: Exact piecewise-linear concave DP (Slope Trick)
-       arbitrage co-valuation comparing full-band GFL arbitrage against headroom-reserved
-       GFM arbitrage plus stability-service tariffs over 8,760h / 35,040-step horizons
-       with zero-drift ``math.fsum`` energy conservation.
+    5. ``calculate_grid_forming_bess``: Exact continuous-state DP arbitrage co-valuation
+       (fast concave Slope-Trick DP when ``eta_d * (p - deg) <= p / eta_c`` everywhere,
+       with automatic exact piecewise-linear upper-envelope DP in non-convex negative-price
+       regimes under the single-mode inverter constraint ``c_t * d_t == 0``) comparing
+       full-band GFL arbitrage against headroom-reserved GFM arbitrage plus stability-service
+       tariffs over 8,760h / 35,040-step horizons with zero-drift ``math.fsum`` energy
+       conservation.
 """
 
 from __future__ import annotations
@@ -1228,8 +1231,477 @@ def evaluate_weak_grid_scr(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 5. Exact Piecewise-Linear Concave DP Arbitrage Solver & Headroom Co-Valuation
+# 5. Exact Continuous-State DP Arbitrage Solver & Headroom Co-Valuation
 # ---------------------------------------------------------------------------
+
+_PwlPoints = list[tuple[float, float]]
+
+
+def _eval_pwl(pts: _PwlPoints, x: float) -> float:
+    """Evaluate a continuous piecewise-linear function represented by sorted (x, y) vertices."""
+    lo = 0
+    hi = len(pts) - 1
+    if x <= pts[0][0]:
+        return pts[0][1]
+    if x >= pts[hi][0]:
+        return pts[hi][1]
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if pts[mid][0] <= x:
+            lo = mid
+        else:
+            hi = mid
+    x0, y0 = pts[lo]
+    x1, y1 = pts[hi]
+    dx = x1 - x0
+    if dx <= 0.0:
+        return y0 if y0 >= y1 else y1
+    return y0 + (y1 - y0) * ((x - x0) / dx)
+
+
+def _eval_pwl_sorted(pts: _PwlPoints, xs: Sequence[float]) -> list[float]:
+    """Evaluate continuous PWL function at sorted ascending coordinates in O(|pts| + |xs|)."""
+    m = len(pts)
+    out: list[float] = []
+    idx = 0
+    last_seg = m - 2
+    x_first, y_first = pts[0]
+    x_last, y_last = pts[-1]
+    for x in xs:
+        if x <= x_first:
+            out.append(y_first)
+            continue
+        if x >= x_last:
+            out.append(y_last)
+            continue
+        while idx < last_seg and pts[idx + 1][0] < x:
+            idx += 1
+        x0, y0 = pts[idx]
+        x1, y1 = pts[idx + 1]
+        dx = x1 - x0
+        if dx <= 0.0:
+            out.append(y0 if y0 >= y1 else y1)
+        else:
+            out.append(y0 + (y1 - y0) * ((x - x0) / dx))
+    return out
+
+
+def _simplify_pwl(pts: _PwlPoints, cap: float) -> _PwlPoints:
+    """Deduplicate near-coincident vertices and prune collinear interior breakpoints."""
+    x_tol = 1e-12 * max(1.0, cap)
+    y_first = pts[0][1]
+    y_last = pts[-1][1]
+
+    dedup: _PwlPoints = []
+    for x, y in pts:
+        if dedup and abs(x - dedup[-1][0]) <= x_tol:
+            if y > dedup[-1][1]:
+                dedup[-1] = (dedup[-1][0], y)
+        else:
+            dedup.append((x, y))
+
+    if len(dedup) <= 2:
+        return [(0.0, y_first), (cap, y_last)]
+
+    dedup[0] = (0.0, y_first)
+    dedup[-1] = (cap, y_last)
+
+    out: _PwlPoints = [dedup[0]]
+    n = len(dedup)
+    for i in range(1, n - 1):
+        x0, y0 = out[-1]
+        x1, y1 = dedup[i]
+        x2, y2 = dedup[i + 1]
+        dx01 = x1 - x0
+        dx12 = x2 - x1
+        dx02 = x2 - x0
+        if dx01 <= x_tol or dx12 <= x_tol or dx02 <= x_tol:
+            continue
+        s0 = (y1 - y0) / dx01
+        s1 = (y2 - y1) / dx12
+        slope_scale = max(1.0, abs(s0), abs(s1))
+        y_interp = y0 + (y2 - y0) * (dx01 / dx02)
+        y_scale = max(1.0, abs(y0), abs(y1), abs(y2))
+        if (
+            abs(s1 - s0) <= 1e-11 * slope_scale
+            and abs(y1 - y_interp) <= 1e-12 * y_scale
+        ):
+            continue
+        out.append((x1, y1))
+    out.append(dedup[-1])
+    return out
+
+
+def _upper_env_3_on_interval(
+    a: float,
+    b: float,
+    a0: float,
+    a1: float,
+    b0: float,
+    b1: float,
+    h: float,
+) -> _PwlPoints:
+    """Exact upper envelope of two linear segments and an optional constant h on [a, b]."""
+    dx = b - a
+    if dx <= 0.0:
+        v = a0 if a0 >= b0 else b0
+        if h > v:
+            v = h
+        return [(a, v)]
+
+    ts: list[float] = [0.0, 1.0]
+    da_ab = a0 - b0
+    db_ab = a1 - b1
+    if (da_ab > 0.0 and db_ab < 0.0) or (da_ab < 0.0 and db_ab > 0.0):
+        ts.append(da_ab / (da_ab - db_ab))
+    if h > -math.inf:
+        da_ah = a0 - h
+        db_ah = a1 - h
+        if (da_ah > 0.0 and db_ah < 0.0) or (da_ah < 0.0 and db_ah > 0.0):
+            ts.append(da_ah / (da_ah - db_ah))
+        da_bh = b0 - h
+        db_bh = b1 - h
+        if (da_bh > 0.0 and db_bh < 0.0) or (da_bh < 0.0 and db_bh > 0.0):
+            ts.append(da_bh / (da_bh - db_bh))
+
+    if len(ts) > 2:
+        ts.sort()
+
+    out: _PwlPoints = []
+    for t in ts:
+        x = a + t * dx
+        va = a0 + (a1 - a0) * t
+        vb = b0 + (b1 - b0) * t
+        v = va if va >= vb else vb
+        if h > v:
+            v = h
+        out.append((x, v))
+    return out
+
+
+def _sliding_max_right(g_pts: _PwlPoints, delta: float, cap: float) -> _PwlPoints:
+    """Compute exact PWL function M(e) = max_{x in [e, min(cap, e + delta)]} g(x) on [0, cap]."""
+    m = len(g_pts)
+    if delta <= 0.0 or m <= 1:
+        return list(g_pts)
+
+    x_tol = 1e-12 * max(1.0, cap)
+    u_tol = min(x_tol, 0.1 * delta)
+    dq_tol = min(x_tol, 0.25 * delta)
+
+    u_raw: list[float] = [p[0] for p in g_pts]
+    for x, _ in g_pts:
+        xs = x - delta
+        if u_tol < xs < cap - u_tol:
+            u_raw.append(xs)
+    u_raw.sort()
+
+    u_grid: list[float] = []
+    for x in u_raw:
+        if not u_grid or x - u_grid[-1] > u_tol:
+            u_grid.append(x)
+    u_grid[0] = 0.0
+    u_grid[-1] = cap
+
+    a_vals = _eval_pwl_sorted(g_pts, u_grid)
+    r_coords = [cap if u + delta >= cap else u + delta for u in u_grid]
+    b_vals = _eval_pwl_sorted(g_pts, r_coords)
+
+    # Monotonic deque tracking max g(x_i) over active interior breakpoints x_i in [u_{k+1}, u_k + delta]
+    dq: list[int] = []
+    dq_head = 0
+    next_enter = 0
+    res: _PwlPoints = []
+
+    for k in range(len(u_grid) - 1):
+        uk = u_grid[k]
+        uk1 = u_grid[k + 1]
+        right_lim = uk + delta + dq_tol
+        while next_enter < m and g_pts[next_enter][0] <= right_lim:
+            val = g_pts[next_enter][1]
+            while len(dq) > dq_head and g_pts[dq[-1]][1] <= val:
+                dq.pop()
+            dq.append(next_enter)
+            next_enter += 1
+        left_lim = uk1 - dq_tol
+        while dq_head < len(dq) and g_pts[dq[dq_head]][0] < left_lim:
+            dq_head += 1
+        h = g_pts[dq[dq_head]][1] if dq_head < len(dq) else -math.inf
+
+        seg = _upper_env_3_on_interval(
+            uk, uk1, a_vals[k], a_vals[k + 1], b_vals[k], b_vals[k + 1], h
+        )
+        if res:
+            res.extend(seg[1:])
+        else:
+            res.extend(seg)
+
+    return _simplify_pwl(res, cap)
+
+
+def _max_pwl(f_pts: _PwlPoints, g_pts: _PwlPoints, cap: float) -> _PwlPoints:
+    """Compute exact pointwise upper envelope max(f(e), g(e)) of two continuous PWL functions."""
+    x_tol = 1e-12 * max(1.0, cap)
+    xs: list[float] = []
+    i = 0
+    j = 0
+    nf = len(f_pts)
+    ng = len(g_pts)
+    while i < nf or j < ng:
+        if j >= ng or (i < nf and f_pts[i][0] <= g_pts[j][0]):
+            x = f_pts[i][0]
+            i += 1
+        else:
+            x = g_pts[j][0]
+            j += 1
+        if not xs or x - xs[-1] > x_tol:
+            xs.append(x)
+    xs[0] = 0.0
+    xs[-1] = cap
+
+    f_vals = _eval_pwl_sorted(f_pts, xs)
+    g_vals = _eval_pwl_sorted(g_pts, xs)
+
+    out: _PwlPoints = [(xs[0], f_vals[0] if f_vals[0] >= g_vals[0] else g_vals[0])]
+    for k in range(len(xs) - 1):
+        a = xs[k]
+        b = xs[k + 1]
+        fa = f_vals[k]
+        fb = f_vals[k + 1]
+        ga = g_vals[k]
+        gb = g_vals[k + 1]
+        da = fa - ga
+        db = fb - gb
+        if (da > 0.0 and db < 0.0) or (da < 0.0 and db > 0.0):
+            t = da / (da - db)
+            out.append((a + t * (b - a), fa + t * (fb - fa)))
+        out.append((b, fb if fb >= gb else gb))
+    return _simplify_pwl(out, cap)
+
+
+def _solve_exact_arbitrage_pwl(
+    prices: Sequence[float],
+    *,
+    dt_hours: float,
+    p_limit_mw: float,
+    e_capacity_mwh: float,
+    eta_charge: float,
+    eta_discharge: float,
+    degradation_eur_per_mwh: float,
+    soc_lo: float,
+    soc_hi: float,
+    soc_init: float,
+    include_timeseries: bool,
+) -> _ArbitrageResult:
+    """Solve exact non-convex single-mode (c_t * d_t == 0) continuous-state BESS arbitrage.
+
+    Maintains the exact continuous piecewise-linear value function ``V_t(e)`` on
+    ``[0, usable_cap]`` via sliding-window maximization and pointwise upper envelope
+    ``V_t(e) = max(V_t^{chg}(e), V_t^{dis}(e))``. Handles arbitrary negative prices
+    where ``eta_d * (p - deg) > p / eta_c`` without losing global optimality.
+    """
+    n_steps = len(prices)
+    e_lo = soc_lo * e_capacity_mwh
+    e_hi = soc_hi * e_capacity_mwh
+    usable_cap = max(0.0, e_hi - e_lo)
+    e_init = soc_init * e_capacity_mwh
+
+    delta_c = eta_charge * p_limit_mw * dt_hours
+    delta_d = (p_limit_mw * dt_hours) / eta_discharge
+    inv_eta_c = 1.0 / eta_charge
+    inv_eta_d = 1.0 / eta_discharge
+
+    # Backward pass: store normalized V_{t+1} (shifted so V(0) == 0 to avoid drift over long horizons)
+    v_curr: _PwlPoints = [(0.0, 0.0), (usable_cap, 0.0)]
+    v_next_by_step: list[_PwlPoints] = [v_curr] * n_steps
+
+    for t in range(n_steps - 1, -1, -1):
+        v_next_by_step[t] = v_curr
+        price = prices[t]
+        p_buy = price * inv_eta_c
+        p_sell = eta_discharge * (price - degradation_eur_per_mwh)
+
+        # Charge branch: V_chg(e) = p_buy * e + max_{x in [e, min(C, e + delta_c)]} (V(x) - p_buy * x)
+        g_buy: _PwlPoints = [(x, y - p_buy * x) for x, y in v_curr]
+        m_buy = _sliding_max_right(g_buy, delta_c, usable_cap)
+        v_chg: _PwlPoints = [(x, y + p_buy * x) for x, y in m_buy]
+
+        # Discharge branch via coordinate flip u = C - x:
+        # V_dis(e) = p_sell * e + max_{x in [max(0, e - delta_d), e]} (V(x) - p_sell * x)
+        g_sell_flip: _PwlPoints = [
+            (usable_cap - x, y - p_sell * x) for x, y in reversed(v_curr)
+        ]
+        m_sell_flip = _sliding_max_right(g_sell_flip, delta_d, usable_cap)
+        v_dis: _PwlPoints = [
+            (usable_cap - u, y + p_sell * (usable_cap - u))
+            for u, y in reversed(m_sell_flip)
+        ]
+
+        v_raw = _max_pwl(v_chg, v_dis, usable_cap)
+        v0 = v_raw[0][1]
+        v_curr = [(x, y - v0) for x, y in v_raw]
+
+    # Forward pass: exact single-mode policy reconstruction with Neumaier-compensated SoC tracking
+    e_rel_init = _clamp(e_init - e_lo, 0.0, usable_cap)
+    e_sum = e_rel_init
+    e_comp = 0.0
+
+    rev_steps: list[float] = []
+    gross_rev_steps: list[float] = []
+    deg_cost_steps: list[float] = []
+    chg_mwh_steps: list[float] = []
+    dis_mwh_steps: list[float] = []
+
+    dispatch_mw: list[float] | None = [] if include_timeseries else None
+    soc_series: list[float] | None = [] if include_timeseries else None
+
+    soc_min_obs = soc_init
+    soc_max_obs = soc_init
+    peak_charge_mw = 0.0
+    peak_discharge_mw = 0.0
+    eps_e = 1e-12 * max(1.0, usable_cap)
+
+    for t in range(n_steps):
+        price = prices[t]
+        p_buy = price * inv_eta_c
+        p_sell = eta_discharge * (price - degradation_eur_per_mwh)
+        v_next = v_next_by_step[t]
+        e_rel = _clamp(e_sum + e_comp, 0.0, usable_cap)
+
+        v_idle = _eval_pwl(v_next, e_rel)
+        best_val = -math.inf
+        best_mode = 0  # 0 = idle, 1 = charge, -1 = discharge
+        best_target = e_rel
+
+        # Evaluate exact charge optimum over [e_rel, min(usable_cap, e_rel + delta_c)]
+        hi_c = usable_cap if e_rel + delta_c >= usable_cap else e_rel + delta_c
+        if hi_c > e_rel + eps_e:
+            val_hi = _eval_pwl(v_next, hi_c) - p_buy * (hi_c - e_rel)
+            if val_hi > best_val:
+                best_val = val_hi
+                best_mode = 1
+                best_target = hi_c
+            for xk, yk in v_next:
+                if xk <= e_rel + eps_e:
+                    continue
+                if xk >= hi_c - eps_e:
+                    break
+                val_k = yk - p_buy * (xk - e_rel)
+                if val_k > best_val:
+                    best_val = val_k
+                    best_mode = 1
+                    best_target = xk
+
+        # Evaluate exact discharge optimum over [max(0, e_rel - delta_d), e_rel]
+        lo_d = 0.0 if e_rel - delta_d <= 0.0 else e_rel - delta_d
+        if e_rel > lo_d + eps_e:
+            val_lo = _eval_pwl(v_next, lo_d) + p_sell * (e_rel - lo_d)
+            if val_lo > best_val:
+                best_val = val_lo
+                best_mode = -1
+                best_target = lo_d
+            for xk, yk in v_next:
+                if xk <= lo_d + eps_e:
+                    continue
+                if xk >= e_rel - eps_e:
+                    break
+                val_k = yk + p_sell * (e_rel - xk)
+                if val_k > best_val:
+                    best_val = val_k
+                    best_mode = -1
+                    best_target = xk
+
+        tie_scale = max(
+            1.0,
+            abs(v_idle),
+            abs(best_val) if math.isfinite(best_val) else 0.0,
+        )
+        if best_val <= v_idle + 1e-12 * tie_scale:
+            best_mode = 0
+            best_target = e_rel
+
+        if best_mode == 1:
+            de_stored = _clamp(
+                best_target - e_rel, 0.0, min(delta_c, usable_cap - e_rel)
+            )
+            e_grid_chg = de_stored * inv_eta_c
+            p_chg = e_grid_chg / dt_hours
+            p_dis = 0.0
+            e_grid_dis = 0.0
+            gross_rev = -price * e_grid_chg
+            deg_cost = 0.0
+        elif best_mode == -1:
+            de_removed = _clamp(e_rel - best_target, 0.0, min(delta_d, e_rel))
+            de_stored = -de_removed
+            e_grid_dis = de_removed * eta_discharge
+            p_dis = e_grid_dis / dt_hours
+            p_chg = 0.0
+            e_grid_chg = 0.0
+            gross_rev = price * e_grid_dis
+            deg_cost = degradation_eur_per_mwh * e_grid_dis
+        else:
+            de_stored = 0.0
+            e_grid_chg = 0.0
+            e_grid_dis = 0.0
+            p_chg = 0.0
+            p_dis = 0.0
+            gross_rev = 0.0
+            deg_cost = 0.0
+
+        e_sum, e_comp = _neumaier_add(e_sum, e_comp, de_stored)
+        e_rel_next = _clamp(e_sum + e_comp, 0.0, usable_cap)
+        soc_now = (e_lo + e_rel_next) / e_capacity_mwh
+
+        if soc_now < soc_min_obs:
+            soc_min_obs = soc_now
+        if soc_now > soc_max_obs:
+            soc_max_obs = soc_now
+        if p_chg > peak_charge_mw:
+            peak_charge_mw = p_chg
+        if p_dis > peak_discharge_mw:
+            peak_discharge_mw = p_dis
+
+        gross_rev_steps.append(gross_rev)
+        deg_cost_steps.append(deg_cost)
+        rev_steps.append(gross_rev - deg_cost)
+        chg_mwh_steps.append(e_grid_chg)
+        dis_mwh_steps.append(e_grid_dis)
+
+        if dispatch_mw is not None and soc_series is not None:
+            dispatch_mw.append(p_dis - p_chg)
+            soc_series.append(soc_now)
+
+    total_rev = math.fsum(rev_steps)
+    total_gross_rev = math.fsum(gross_rev_steps)
+    total_deg_cost = math.fsum(deg_cost_steps)
+    total_chg_mwh = math.fsum(chg_mwh_steps)
+    total_dis_mwh = math.fsum(dis_mwh_steps)
+
+    e_final_mwh = e_lo + _clamp(e_sum + e_comp, 0.0, usable_cap)
+    soc_final = e_final_mwh / e_capacity_mwh
+    stored_net_mwh = eta_charge * total_chg_mwh - total_dis_mwh * inv_eta_d
+    residual_mwh = (e_final_mwh - e_init) - stored_net_mwh
+    losses_mwh = (1.0 - eta_charge) * total_chg_mwh + (inv_eta_d - 1.0) * total_dis_mwh
+    efc = (total_dis_mwh * inv_eta_d) / e_capacity_mwh
+
+    return _ArbitrageResult(
+        revenue_eur=total_rev,
+        gross_energy_revenue_eur=total_gross_rev,
+        degradation_cost_eur=total_deg_cost,
+        charged_grid_mwh=total_chg_mwh,
+        discharged_grid_mwh=total_dis_mwh,
+        conversion_losses_mwh=losses_mwh,
+        equivalent_full_cycles=efc,
+        soc_init=soc_init,
+        soc_final=soc_final,
+        soc_min_observed=soc_min_obs,
+        soc_max_observed=soc_max_obs,
+        peak_charge_mw=peak_charge_mw,
+        peak_discharge_mw=peak_discharge_mw,
+        energy_balance_residual_mwh=residual_mwh,
+        dispatch_mw=dispatch_mw,
+        soc_series=soc_series,
+    )
 
 
 def _solve_exact_arbitrage(
@@ -1246,11 +1718,16 @@ def _solve_exact_arbitrage(
     soc_init: float,
     include_timeseries: bool,
 ) -> _ArbitrageResult:
-    """Solve exact optimal continuous-state BESS arbitrage via Slope Trick DP.
+    """Solve exact optimal continuous-state BESS arbitrage with single-mode constraint.
 
-    Because the exact global optimum is computed on the continuous feasible box
-    ``[soc_lo, soc_hi] x [-p_limit_mw, +p_limit_mw]``, nested GFM headroom bands
-    are mathematically guaranteed to satisfy ``rev_gfm_arb <= rev_gfl_arb``.
+    Uses the fast concave Slope-Trick DP whenever ``eta_d * (p - deg) <= p / eta_c``
+    holds at every step, and dispatches automatically to the exact piecewise-linear
+    upper-envelope DP (``_solve_exact_arbitrage_pwl``) when negative prices enter the
+    non-convex regime ``eta_d * (p - deg) > p / eta_c``. Because the exact global
+    optimum is computed on the continuous feasible box
+    ``[soc_lo, soc_hi] x [-p_limit_mw, +p_limit_mw]`` with ``c_t * d_t == 0``, nested
+    GFM headroom bands are mathematically guaranteed to satisfy
+    ``rev_gfm_arb <= rev_gfl_arb``.
     """
     n_steps = len(prices)
     e_lo = soc_lo * e_capacity_mwh
@@ -1278,9 +1755,26 @@ def _solve_exact_arbitrage(
             soc_series=[soc_init] * n_steps if include_timeseries else None,
         )
 
+    inv_eta_c = 1.0 / eta_charge
+    if degradation_eur_per_mwh < 0.0 or not all(
+        eta_discharge * (p - degradation_eur_per_mwh) <= p * inv_eta_c for p in prices
+    ):
+        return _solve_exact_arbitrage_pwl(
+            prices,
+            dt_hours=dt_hours,
+            p_limit_mw=p_limit_mw,
+            e_capacity_mwh=e_capacity_mwh,
+            eta_charge=eta_charge,
+            eta_discharge=eta_discharge,
+            degradation_eur_per_mwh=degradation_eur_per_mwh,
+            soc_lo=soc_lo,
+            soc_hi=soc_hi,
+            soc_init=soc_init,
+            include_timeseries=include_timeseries,
+        )
+
     delta_c = eta_charge * p_limit_mw * dt_hours
     delta_d = (p_limit_mw * dt_hours) / eta_discharge
-    inv_eta_c = 1.0 / eta_charge
     inv_eta_d = 1.0 / eta_discharge
     width_tol = 1e-13 * usable_cap
 
@@ -1293,9 +1787,7 @@ def _solve_exact_arbitrage(
     for t in range(n_steps - 1, -1, -1):
         price = prices[t]
         p_buy = price * inv_eta_c
-        p_sell_raw = eta_discharge * (price - degradation_eur_per_mwh)
-        # Single-mode inverter constraint: forbid simultaneous charge+discharge at negative prices
-        p_sell = p_sell_raw if p_sell_raw <= p_buy else p_buy
+        p_sell = eta_discharge * (price - degradation_eur_per_mwh)
 
         # Build expanded list of segments with (delta_c, p_buy) and (delta_d, p_sell) inserted
         # in decreasing slope order while computing e_buy and e_sell thresholds.

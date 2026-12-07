@@ -575,6 +575,312 @@ def test_arbitrage_exact_hand_calculation_and_negative_prices() -> None:
     assert abs(neg_res["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-11
 
 
+def test_negative_price_non_convex_exact_global_optimality() -> None:
+    """Exact PWL upper-envelope DP finds global optimum under repeated negative prices."""
+    # Case A: Round 13 reproducer with upper SoC ceiling at soc_init=0.9 (GFL [0.0, 0.9], GFM [0.1, 0.9])
+    res_capped = calculate_grid_forming_bess(
+        {
+            "prices_eur_per_mwh": [-100.0, -100.0],
+            "dt_hours": 1.0,
+            "p_rated_mw": 100.0,
+            "e_capacity_mwh": 100.0,
+            "eta_charge": 0.9,
+            "eta_discharge": 0.9,
+            "degradation_eur_per_mwh": 0.0,
+            "soc_min": 0.0,
+            "soc_max": 0.9,
+            "soc_init": 0.9,
+            "p_headroom_mw": 10.0,
+            "soc_reserve_lo": 0.1,
+            "soc_reserve_hi": 0.0,
+            "include_timeseries": True,
+        }
+    )
+    # GFL: discharge 90 MWh stored (81 MW grid -> -8,100 EUR), charge 90 MWh stored (100 MW -> +10,000 EUR) = +1,900 EUR
+    assert res_capped["gfl_arbitrage_revenue_eur"] == pytest.approx(1900.0, abs=1e-9)
+    # GFM: discharge 80 MWh stored (72 MW grid -> -7,200 EUR), charge 80 MWh stored (88.8889 MW -> +8,888.89 EUR) = +1,688.89 EUR
+    assert res_capped["gfm_arbitrage_revenue_eur"] == pytest.approx(
+        1688.888888888889, rel=1e-6
+    )
+    assert res_capped["headroom_opportunity_cost_eur"] == pytest.approx(
+        211.111111111111, rel=1e-6
+    )
+    assert res_capped["breakeven_tariff_eur_per_mw_h"] == pytest.approx(
+        10.555555555556, rel=1e-6
+    )
+    assert (
+        res_capped["gfl_arbitrage_revenue_eur"]
+        >= res_capped["gfm_arbitrage_revenue_eur"] - 1e-6
+    )
+    assert res_capped["timeseries"]["gfl_dispatch_mw"] == pytest.approx(
+        [81.0, -100.0], abs=1e-9
+    )
+    assert res_capped["timeseries"]["gfm_dispatch_mw"] == pytest.approx(
+        [72.0, -80.0 / 0.9], abs=1e-9
+    )
+    assert (
+        abs(res_capped["gfl_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-12
+    )
+    assert (
+        abs(res_capped["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-12
+    )
+
+    # Case B: Full [0.0, 1.0] GFL band with symmetric 10% GFM SoC reserves ([0.1, 0.9]) at soc_init=0.9
+    res_full = calculate_grid_forming_bess(
+        {
+            "prices_eur_per_mwh": [-100.0, -100.0],
+            "dt_hours": 1.0,
+            "p_rated_mw": 100.0,
+            "e_capacity_mwh": 100.0,
+            "eta_charge": 0.9,
+            "eta_discharge": 0.9,
+            "degradation_eur_per_mwh": 0.0,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+            "soc_init": 0.9,
+            "p_headroom_mw": 10.0,
+            "soc_reserve_lo": 0.1,
+            "soc_reserve_hi": 0.1,
+            "include_timeseries": True,
+        }
+    )
+    # GFL: discharge 80 MWh stored (0.9->0.1, -7,200 EUR), charge 90 MWh stored (0.1->1.0, +10,000 EUR) = +2,800 EUR
+    assert res_full["gfl_arbitrage_revenue_eur"] == pytest.approx(2800.0, abs=1e-9)
+    assert res_full["gfm_arbitrage_revenue_eur"] == pytest.approx(
+        1688.888888888889, rel=1e-6
+    )
+    assert res_full["headroom_opportunity_cost_eur"] == pytest.approx(
+        1111.111111111111, rel=1e-6
+    )
+    assert res_full["timeseries"]["gfl_dispatch_mw"] == pytest.approx(
+        [72.0, -100.0], abs=1e-9
+    )
+    assert res_full["timeseries"]["gfm_dispatch_mw"] == pytest.approx(
+        [72.0, -80.0 / 0.9], abs=1e-9
+    )
+    assert abs(res_full["gfl_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-12
+    assert abs(res_full["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-12
+
+    # Case C: 4-step negative-price cycling
+    res_4 = calculate_grid_forming_bess(
+        {
+            "prices_eur_per_mwh": [-100.0, -100.0, -100.0, -100.0],
+            "dt_hours": 1.0,
+            "p_rated_mw": 100.0,
+            "e_capacity_mwh": 100.0,
+            "eta_charge": 0.9,
+            "eta_discharge": 0.9,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+            "soc_init": 0.9,
+            "p_headroom_mw": 10.0,
+            "soc_reserve_lo": 0.1,
+            "soc_reserve_hi": 0.1,
+        }
+    )
+    assert res_4["gfl_arbitrage_revenue_eur"] == pytest.approx(4700.0, abs=1e-9)
+    assert res_4["gfm_arbitrage_revenue_eur"] == pytest.approx(
+        2.0 * 1688.888888888889, rel=1e-6
+    )
+    assert abs(res_4["gfl_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-12
+    assert abs(res_4["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-12
+
+
+def test_pwl_dp_matches_exact_milp_and_concave_slope_trick() -> None:
+    """PWL upper-envelope DP matches exact single-mode MILP and concave Slope-Trick fast path."""
+    import numpy as np
+    from scipy.optimize import (  # type: ignore[import-untyped]
+        Bounds,
+        LinearConstraint,
+        milp,
+    )
+
+    def _milp_single_mode_optimum(
+        prices: list[float],
+        dt: float,
+        p_lim: float,
+        e_cap: float,
+        eta_c: float,
+        eta_d: float,
+        deg: float,
+        soc_lo: float,
+        soc_hi: float,
+        soc_init: float,
+    ) -> float:
+        n = len(prices)
+        c_obj = np.zeros(3 * n)
+        for t, price in enumerate(prices):
+            c_obj[t] = price * dt
+            c_obj[n + t] = -(price - deg) * dt
+        integrality = np.array([0] * n + [0] * n + [1] * n)
+        lb = np.zeros(3 * n)
+        ub = np.array([p_lim] * n + [p_lim] * n + [1.0] * n)
+        a_rows: list[Any] = []
+        cl: list[float] = []
+        cu: list[float] = []
+        for t in range(n):
+            r_chg = np.zeros(3 * n)
+            r_chg[t] = 1.0
+            r_chg[2 * n + t] = -p_lim
+            a_rows.append(r_chg)
+            cl.append(-np.inf)
+            cu.append(0.0)
+            r_dis = np.zeros(3 * n)
+            r_dis[n + t] = 1.0
+            r_dis[2 * n + t] = p_lim
+            a_rows.append(r_dis)
+            cl.append(-np.inf)
+            cu.append(p_lim)
+        e_init = soc_init * e_cap
+        for t in range(n):
+            r_soc = np.zeros(3 * n)
+            for k in range(t + 1):
+                r_soc[k] = eta_c * dt
+                r_soc[n + k] = -dt / eta_d
+            a_rows.append(r_soc)
+            cl.append(soc_lo * e_cap - e_init)
+            cu.append(soc_hi * e_cap - e_init)
+        sol = milp(
+            c=c_obj,
+            integrality=integrality,
+            bounds=Bounds(lb, ub),
+            constraints=LinearConstraint(np.array(a_rows), cl, cu),
+            options={"mip_rel_gap": 0.0},
+        )
+        assert sol.success
+        return float(-sol.fun)
+
+    rng = random.Random(25413)
+    for trial in range(35):
+        n_steps = rng.randint(2, 16)
+        dt_h = rng.choice([0.25, 0.5, 1.0])
+        if trial % 3 == 0:
+            prices = [rng.uniform(-160.0, -5.0) for _ in range(n_steps)]
+        elif trial % 3 == 1:
+            prices = [rng.uniform(-120.0, 140.0) for _ in range(n_steps)]
+        else:
+            prices = [
+                rng.choice([-100.0, -40.0, 0.0, 50.0, 120.0]) for _ in range(n_steps)
+            ]
+        p_rated = rng.uniform(20.0, 150.0)
+        e_cap = p_rated * rng.uniform(0.5, 4.0)
+        eta_c = rng.uniform(0.82, 0.99)
+        eta_d = rng.uniform(0.82, 0.99)
+        deg = rng.choice([0.0, rng.uniform(0.5, 12.0)])
+        soc_min = rng.uniform(0.0, 0.15)
+        soc_max = rng.uniform(0.85, 1.0)
+        res_lo = rng.uniform(0.0, 0.15)
+        res_hi = rng.uniform(0.0, 0.15)
+        soc_lo_gfm = soc_min + res_lo
+        soc_hi_gfm = soc_max - res_hi
+        soc_init = rng.choice(
+            [soc_lo_gfm, soc_hi_gfm, rng.uniform(soc_lo_gfm, soc_hi_gfm)]
+        )
+        p_hr = rng.uniform(0.05 * p_rated, 0.5 * p_rated)
+
+        res = calculate_grid_forming_bess(
+            {
+                "prices_eur_per_mwh": prices,
+                "dt_hours": dt_h,
+                "p_rated_mw": p_rated,
+                "e_capacity_mwh": e_cap,
+                "eta_charge": eta_c,
+                "eta_discharge": eta_d,
+                "degradation_eur_per_mwh": deg,
+                "soc_min": soc_min,
+                "soc_max": soc_max,
+                "soc_init": soc_init,
+                "p_headroom_mw": p_hr,
+                "soc_reserve_lo": res_lo,
+                "soc_reserve_hi": res_hi,
+                "include_timeseries": True,
+            }
+        )
+
+        milp_gfl = _milp_single_mode_optimum(
+            prices, dt_h, p_rated, e_cap, eta_c, eta_d, deg, soc_min, soc_max, soc_init
+        )
+        milp_gfm = _milp_single_mode_optimum(
+            prices,
+            dt_h,
+            p_rated - p_hr,
+            e_cap,
+            eta_c,
+            eta_d,
+            deg,
+            soc_lo_gfm,
+            soc_hi_gfm,
+            soc_init,
+        )
+
+        assert res["gfl_arbitrage_revenue_eur"] == pytest.approx(milp_gfl, abs=1e-6)
+        assert res["gfm_arbitrage_revenue_eur"] == pytest.approx(milp_gfm, abs=1e-6)
+        assert (
+            res["gfl_arbitrage_revenue_eur"] >= res["gfm_arbitrage_revenue_eur"] - 1e-6
+        )
+
+        # Verify timeseries dispatch reconciles revenue & respects single-mode + bounds
+        for key, summary_key, p_lim in [
+            ("gfl_dispatch_mw", "gfl_dispatch_summary", p_rated),
+            ("gfm_dispatch_mw", "gfm_dispatch_summary", p_rated - p_hr),
+        ]:
+            dispatch = res["timeseries"][key]
+            reconciled_rev = math.fsum(
+                (price - deg) * (p_mw * dt_h) if p_mw > 0.0 else price * (p_mw * dt_h)
+                for price, p_mw in zip(prices, dispatch, strict=True)
+            )
+            summary = res[summary_key]
+            expected_rev = (
+                summary["gross_energy_revenue_eur"] - summary["degradation_cost_eur"]
+            )
+            assert reconciled_rev == pytest.approx(expected_rev, abs=1e-8)
+            assert abs(summary["energy_balance_residual_mwh"]) < 1e-10
+            assert all(abs(p_mw) <= p_lim + 1e-8 for p_mw in dispatch)
+
+    # Cross-check: PWL DP agrees with concave Slope-Trick fast path on positive-price trials
+    for _ in range(20):
+        n_steps = rng.randint(6, 48)
+        dt_h = rng.choice([0.25, 1.0])
+        prices = [rng.uniform(0.0, 200.0) for _ in range(n_steps)]
+        p_lim = rng.uniform(20.0, 120.0)
+        e_cap = p_lim * rng.uniform(1.0, 4.0)
+        eta_c = rng.uniform(0.85, 1.0)
+        eta_d = rng.uniform(0.85, 1.0)
+        deg = rng.uniform(0.0, 10.0)
+        soc_lo = 0.1
+        soc_hi = 0.9
+        soc_init = rng.uniform(soc_lo, soc_hi)
+
+        fast_res = gfm_mod._solve_exact_arbitrage(
+            prices,
+            dt_hours=dt_h,
+            p_limit_mw=p_lim,
+            e_capacity_mwh=e_cap,
+            eta_charge=eta_c,
+            eta_discharge=eta_d,
+            degradation_eur_per_mwh=deg,
+            soc_lo=soc_lo,
+            soc_hi=soc_hi,
+            soc_init=soc_init,
+            include_timeseries=False,
+        )
+        pwl_res = gfm_mod._solve_exact_arbitrage_pwl(
+            prices,
+            dt_hours=dt_h,
+            p_limit_mw=p_lim,
+            e_capacity_mwh=e_cap,
+            eta_charge=eta_c,
+            eta_discharge=eta_d,
+            degradation_eur_per_mwh=deg,
+            soc_lo=soc_lo,
+            soc_hi=soc_hi,
+            soc_init=soc_init,
+            include_timeseries=False,
+        )
+        assert pwl_res.revenue_eur == pytest.approx(fast_res.revenue_eur, abs=1e-7)
+        assert abs(pwl_res.energy_balance_residual_mwh) < 1e-10
+
+
 def test_headroom_edge_cases_and_breakeven_tariff_identities() -> None:
     """Zero headroom, 100% headroom, SoC-only headroom, and break-even tariff identity."""
     prices = [20.0, 80.0, 15.0, 95.0, 30.0, 70.0]
