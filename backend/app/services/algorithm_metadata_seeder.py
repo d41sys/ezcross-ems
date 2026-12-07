@@ -4,12 +4,35 @@ Phase 0: Core algorithms only (Rule-based, MILP, SAC, PPO, QMIX, Hybrid-MILP).
 Experimental algorithms (MAPPO, GNN-OPF, Genetic, PSO) deferred to Phase 8+.
 """
 
+from __future__ import annotations
+
+import copy
+import math
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.explanation import AlgorithmMetadata
+
+_VALID_PRIORITIES: frozenset[str] = frozenset({"low", "medium", "high", "critical"})
+_REQUIRED_METADATA_KEYS: frozenset[str] = frozenset(
+    {
+        "name",
+        "display_name",
+        "category",
+        "scope",
+        "typical_speed_ms",
+        "optimality_pct",
+        "explainable",
+        "xai_methods",
+        "is_experimental",
+        "recommended_for",
+        "description",
+    }
+)
 
 # ---------------------------------------------------------------------------
 # Core algorithm metadata (Phase 0-6)
@@ -256,6 +279,99 @@ EXPERIMENTAL_ALGORITHMS: list[dict[str, Any]] = [
 
 
 # ---------------------------------------------------------------------------
+# Validation & internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _validate_algorithm_definitions(
+    definitions: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    seen_names: set[str] = set()
+    validated: list[dict[str, Any]] = []
+    for index, record in enumerate(definitions):
+        missing = _REQUIRED_METADATA_KEYS - set(record.keys())
+        if missing:
+            raise ValueError(
+                f"Algorithm definition at index {index} missing keys: {sorted(missing)}"
+            )
+        name = record["name"]
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(
+                f"Algorithm definition at index {index} must have a non-empty name"
+            )
+        if name in seen_names:
+            raise ValueError(f"Duplicate algorithm metadata definition: {name}")
+        seen_names.add(name)
+
+        speed_ms = record["typical_speed_ms"]
+        if isinstance(speed_ms, bool) or not isinstance(speed_ms, int) or speed_ms <= 0:
+            raise ValueError(
+                f"Algorithm '{name}' typical_speed_ms must be a positive integer"
+            )
+        optimality_pct = record["optimality_pct"]
+        if (
+            isinstance(optimality_pct, bool)
+            or not isinstance(optimality_pct, int)
+            or not (0 <= optimality_pct <= 100)
+        ):
+            raise ValueError(
+                f"Algorithm '{name}' optimality_pct must be an integer in [0, 100]"
+            )
+        validated.append(copy.deepcopy(record))
+    return validated
+
+
+def get_algorithm_metadata_definitions(
+    *, include_experimental: bool = False
+) -> list[dict[str, Any]]:
+    """Return validated defensive copies of algorithm metadata definitions."""
+    if not isinstance(include_experimental, bool):
+        raise ValueError("include_experimental must be a boolean")
+    records = list(CORE_ALGORITHMS)
+    if include_experimental:
+        records.extend(EXPERIMENTAL_ALGORITHMS)
+    return _validate_algorithm_definitions(records)
+
+
+async def _upsert_algorithm_definitions(
+    db: AsyncSession,
+    definitions: Sequence[dict[str, Any]],
+) -> None:
+    names = [str(item["name"]) for item in definitions]
+    result = await db.execute(
+        select(AlgorithmMetadata).where(AlgorithmMetadata.name.in_(names))
+    )
+    existing_by_name: dict[str, AlgorithmMetadata] = {
+        row.name: row for row in result.scalars().all()
+    }
+
+    for algo_data in definitions:
+        name = str(algo_data["name"])
+        existing = existing_by_name.get(name)
+        if existing is None:
+            db.add(AlgorithmMetadata(**copy.deepcopy(algo_data)))
+            continue
+
+        for key, value in algo_data.items():
+            if key == "name":
+                continue
+            if getattr(existing, key) != value:
+                setattr(existing, key, copy.deepcopy(value))
+
+
+def _normalize_priority(value: str, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    normalized = value.strip().lower()
+    if normalized not in _VALID_PRIORITIES:
+        raise ValueError(
+            f"Invalid {field_name}: '{value}'. "
+            f"Expected one of {sorted(_VALID_PRIORITIES)}"
+        )
+    return normalized
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -269,30 +385,19 @@ async def seed_algorithm_metadata(
         db: Database session
         include_experimental: If True, also seed experimental algorithms (Phase 8+)
 
-    Safe to call multiple times — existing rows are updated, not duplicated.
+    Safe to call multiple times — existing rows are updated in place only when
+    values differ, and concurrent insert races are retried idempotently.
     """
-    algorithms = CORE_ALGORITHMS.copy()
-    if include_experimental:
-        algorithms.extend(EXPERIMENTAL_ALGORITHMS)
-
-    for algo_data in algorithms:
-        # Check if algorithm already exists
-        result = await db.execute(
-            select(AlgorithmMetadata).where(AlgorithmMetadata.name == algo_data["name"])
-        )
-        existing = result.scalar_one_or_none()
-
-        if existing is None:
-            # Create new algorithm metadata
-            algo = AlgorithmMetadata(**algo_data)
-            db.add(algo)
-        else:
-            # Update existing algorithm metadata
-            for key, value in algo_data.items():
-                if key != "name":  # Don't update the primary key
-                    setattr(existing, key, value)
-
-    await db.commit()
+    definitions = get_algorithm_metadata_definitions(
+        include_experimental=include_experimental
+    )
+    try:
+        await _upsert_algorithm_definitions(db, definitions)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        await _upsert_algorithm_definitions(db, definitions)
+        await db.commit()
 
 
 async def get_recommended_algorithm(
@@ -308,31 +413,49 @@ async def get_recommended_algorithm(
 
     Returns the algorithm name (e.g., "sac", "milp", "qmix").
     """
+    del db
+    if (
+        isinstance(building_count, bool)
+        or not isinstance(building_count, int)
+        or building_count < 1
+    ):
+        raise ValueError("building_count must be a positive integer")
+    if not isinstance(has_battery, bool):
+        raise ValueError("has_battery must be a boolean")
+    if not isinstance(has_p2p_trading, bool):
+        raise ValueError("has_p2p_trading must be a boolean")
+    if isinstance(battery_kwh, bool) or not isinstance(battery_kwh, (int, float)):
+        raise ValueError("battery_kwh must be a finite non-negative number")
+    battery_capacity = float(battery_kwh)
+    if not math.isfinite(battery_capacity) or battery_capacity < 0.0:
+        raise ValueError("battery_kwh must be a finite non-negative number")
+
+    normalized_speed = _normalize_priority(speed_priority, "speed_priority")
+    normalized_optimality = _normalize_priority(
+        optimality_priority, "optimality_priority"
+    )
+
     # District optimization (multiple buildings)
     if building_count > 1:
-        if has_p2p_trading:
-            if optimality_priority == "critical":
-                return "district_milp"
-            return "qmix"
-        return "district_milp" if optimality_priority == "critical" else "qmix"
+        return "district_milp" if normalized_optimality == "critical" else "qmix"
 
     # Single building optimization
-    if speed_priority == "critical":
+    if normalized_speed == "critical":
         return "rule_based"
 
-    if optimality_priority == "critical":
+    if normalized_optimality == "critical":
         return "milp"
 
-    # Default recommendation: SAC for buildings with battery storage
-    if has_battery and battery_kwh >= 10.0:
+    # Default recommendation: SAC for buildings with >= 10 kWh battery storage
+    if has_battery and battery_capacity >= 10.0:
         return "sac"
 
     # PPO for discrete actions or smaller batteries
-    if has_battery and battery_kwh < 10.0:
+    if has_battery and battery_capacity < 10.0:
         return "ppo"
 
-    # MILP for small problems without battery
-    if speed_priority == "low":
+    # MILP for small problems without battery when speed is not critical
+    if normalized_speed == "low":
         return "milp"
 
     # Default: SAC
