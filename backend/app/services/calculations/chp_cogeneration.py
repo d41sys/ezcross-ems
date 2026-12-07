@@ -1048,7 +1048,10 @@ def compute_eed_primary_energy_savings(params: dict[str, Any]) -> dict[str, Any]
             ``fuel_chp_kwh``), plus optional ``ref_e_eta``, ``ref_h_eta``,
             ``fuel_type``, ``ambient_temp_c``, ``grid_loss_factor``,
             ``p_rated_kw``, ``fuel_ef_kg_per_kwh``, ``grid_ef_kg_per_kwh``,
-            ``ref_boiler_eta``, and ``ref_boiler_ef_kg_per_kwh``.
+            ``ref_boiler_eta``, and ``ref_boiler_ef_kg_per_kwh``. When
+            ``e_chp_kwh`` or ``h_chp_kwh`` is supplied alongside efficiencies,
+            ``fuel_chp_kwh`` must also be provided and consistent with
+            ``fuel_chp_kwh * eta``.
 
     Returns:
         Dictionary with ``pes_pct``, ``high_efficiency_chp``, ``eed_category``,
@@ -1118,17 +1121,19 @@ def compute_eed_primary_energy_savings(params: dict[str, Any]) -> dict[str, Any]
         )
 
     # Resolve CHP efficiencies and energy totals
+    has_e_eta = "chp_e_eta" in cfg and cfg["chp_e_eta"] is not None
+    has_h_eta = "chp_h_eta" in cfg and cfg["chp_h_eta"] is not None
+    if has_e_eta != has_h_eta:
+        raise ValueError(
+            "chp_e_eta and chp_h_eta must both be provided together or both omitted"
+        )
+    has_etas = has_e_eta and has_h_eta
+
     has_energies = ("fuel_chp_kwh" in cfg and cfg["fuel_chp_kwh"] is not None) or (
         "e_chp_kwh" in cfg
         and cfg["e_chp_kwh"] is not None
         and "h_chp_kwh" in cfg
         and cfg["h_chp_kwh"] is not None
-    )
-    has_etas = (
-        "chp_e_eta" in cfg
-        and cfg["chp_e_eta"] is not None
-        and "chp_h_eta" in cfg
-        and cfg["chp_h_eta"] is not None
     )
 
     if not has_energies and not has_etas:
@@ -1166,22 +1171,42 @@ def compute_eed_primary_energy_savings(params: dict[str, Any]) -> dict[str, Any]
                 f"chp_h_eta ({chp_h_eta}) > 1.0"
             )
         if fuel_chp_kwh is not None:
-            if e_chp_kwh is None:
-                e_chp_kwh = fuel_chp_kwh * chp_e_eta
-            elif not _is_close(
-                e_chp_kwh, fuel_chp_kwh * chp_e_eta, scale=max(fuel_chp_kwh, 1.0)
-            ):
-                raise ValueError("Inconsistent e_chp_kwh vs fuel_chp_kwh * chp_e_eta")
-            if h_chp_kwh is None:
-                h_chp_kwh = fuel_chp_kwh * chp_h_eta
-            elif not _is_close(
-                h_chp_kwh, fuel_chp_kwh * chp_h_eta, scale=max(fuel_chp_kwh, 1.0)
-            ):
-                raise ValueError("Inconsistent h_chp_kwh vs fuel_chp_kwh * chp_h_eta")
+            if fuel_chp_kwh == 0.0:
+                if (e_chp_kwh is not None and e_chp_kwh > 0.0) or (
+                    h_chp_kwh is not None and h_chp_kwh > 0.0
+                ):
+                    raise ValueError(
+                        "First-Law violation: positive energy output with zero "
+                        "fuel_chp_kwh"
+                    )
+                e_chp_kwh = 0.0
+                h_chp_kwh = 0.0
+            else:
+                if e_chp_kwh is None:
+                    e_chp_kwh = fuel_chp_kwh * chp_e_eta
+                elif not _is_close(
+                    e_chp_kwh, fuel_chp_kwh * chp_e_eta, scale=fuel_chp_kwh
+                ):
+                    raise ValueError(
+                        "Inconsistent e_chp_kwh vs fuel_chp_kwh * chp_e_eta"
+                    )
+                if h_chp_kwh is None:
+                    h_chp_kwh = fuel_chp_kwh * chp_h_eta
+                elif not _is_close(
+                    h_chp_kwh, fuel_chp_kwh * chp_h_eta, scale=fuel_chp_kwh
+                ):
+                    raise ValueError(
+                        "Inconsistent h_chp_kwh vs fuel_chp_kwh * chp_h_eta"
+                    )
         else:
+            if e_chp_kwh is not None or h_chp_kwh is not None:
+                raise ValueError(
+                    "fuel_chp_kwh is required when e_chp_kwh or h_chp_kwh is "
+                    "provided alongside efficiencies"
+                )
             fuel_chp_kwh = 0.0
-            e_chp_kwh = 0.0 if e_chp_kwh is None else e_chp_kwh
-            h_chp_kwh = 0.0 if h_chp_kwh is None else h_chp_kwh
+            e_chp_kwh = 0.0
+            h_chp_kwh = 0.0
     else:
         if fuel_chp_kwh is None or e_chp_kwh is None or h_chp_kwh is None:
             raise ValueError(

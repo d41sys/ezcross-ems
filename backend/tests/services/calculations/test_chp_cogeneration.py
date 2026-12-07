@@ -1102,3 +1102,112 @@ def test_edge_cases_and_additional_validation_branches() -> None:
         )
     with pytest.raises(ValueError):
         compute_eed_primary_energy_savings({"e_chp_kwh": 400.0, "h_chp_kwh": 450.0})
+
+
+def test_eed_rejects_missing_or_zero_fuel_with_energies() -> None:
+    """Prevent First-Law violation & fake 100% CO2/fuel savings when fuel is omitted or zero."""
+    # Positive e_chp_kwh, h_chp_kwh, or both alongside efficiencies without fuel_chp_kwh
+    for energy_override in (
+        {"e_chp_kwh": 4000.0},
+        {"h_chp_kwh": 4500.0},
+        {"e_chp_kwh": 4000.0, "h_chp_kwh": 4500.0},
+        {"e_chp_kwh": 0.0, "h_chp_kwh": 0.0},
+    ):
+        with pytest.raises(ValueError, match="fuel_chp_kwh is required"):
+            compute_eed_primary_energy_savings(
+                {"chp_e_eta": 0.40, "chp_h_eta": 0.45, **energy_override}
+            )
+
+    # Zero fuel_chp_kwh with positive energy output (including sub-1e-9 positive values)
+    for positive_override in (
+        {"e_chp_kwh": 100.0},
+        {"h_chp_kwh": 100.0},
+        {"e_chp_kwh": 5e-10},
+        {"h_chp_kwh": 5e-10},
+    ):
+        with pytest.raises(ValueError, match="First-Law"):
+            compute_eed_primary_energy_savings(
+                {
+                    "chp_e_eta": 0.40,
+                    "chp_h_eta": 0.45,
+                    "fuel_chp_kwh": 0.0,
+                    **positive_override,
+                }
+            )
+
+    # Tiny positive fuel_chp_kwh with disproportionate energy output must be rejected
+    with pytest.raises(ValueError, match="Inconsistent e_chp_kwh"):
+        compute_eed_primary_energy_savings(
+            {
+                "chp_e_eta": 0.40,
+                "chp_h_eta": 0.45,
+                "fuel_chp_kwh": 1e-12,
+                "e_chp_kwh": 5e-10,
+            }
+        )
+
+    # Partial efficiencies must be rejected even when full energy totals are provided
+    with pytest.raises(ValueError, match="chp_e_eta and chp_h_eta"):
+        compute_eed_primary_energy_savings(
+            {
+                "chp_e_eta": 0.40,
+                "e_chp_kwh": 4000.0,
+                "h_chp_kwh": 4500.0,
+                "fuel_chp_kwh": 10_000.0,
+            }
+        )
+    with pytest.raises(ValueError, match="chp_e_eta and chp_h_eta"):
+        compute_eed_primary_energy_savings(
+            {
+                "chp_h_eta": 0.45,
+                "e_chp_kwh": 4000.0,
+                "h_chp_kwh": 4500.0,
+                "fuel_chp_kwh": 10_000.0,
+            }
+        )
+
+    # Consistent efficiencies + fuel_chp_kwh + energies succeeds with exact conservation
+    consistent = compute_eed_primary_energy_savings(
+        {
+            "chp_e_eta": 0.40,
+            "chp_h_eta": 0.45,
+            "fuel_chp_kwh": 10_000.0,
+            "e_chp_kwh": 4000.0,
+            "h_chp_kwh": 4500.0,
+        }
+    )
+    assert math.isclose(consistent["fuel_chp_kwh"], 10_000.0, rel_tol=1e-12)
+    assert math.isclose(consistent["e_chp_kwh"], 4000.0, rel_tol=1e-12)
+    assert math.isclose(consistent["h_chp_kwh"], 4500.0, rel_tol=1e-12)
+    assert (
+        consistent["e_chp_kwh"] + consistent["h_chp_kwh"] <= consistent["fuel_chp_kwh"]
+    )
+    assert consistent["co2_reduction_pct"] < 100.0
+
+    # Zero-fuel idle unit with efficiencies reports zero energy & zero CO2 savings
+    idle_with_etas = compute_eed_primary_energy_savings(
+        {
+            "chp_e_eta": 0.40,
+            "chp_h_eta": 0.45,
+            "fuel_chp_kwh": 0.0,
+            "e_chp_kwh": 0.0,
+            "h_chp_kwh": 0.0,
+        }
+    )
+    assert idle_with_etas["fuel_chp_kwh"] == 0.0
+    assert idle_with_etas["e_chp_kwh"] == 0.0
+    assert idle_with_etas["h_chp_kwh"] == 0.0
+    assert idle_with_etas["primary_energy_saved_kwh"] == 0.0
+    assert idle_with_etas["co2_reduction_kg"] == 0.0
+    assert idle_with_etas["co2_reduction_pct"] == 0.0
+
+    # Efficiencies-only call still works and reports zero energy & zero CO2 savings
+    etas_only = compute_eed_primary_energy_savings(
+        {"chp_e_eta": 0.40, "chp_h_eta": 0.45}
+    )
+    assert etas_only["fuel_chp_kwh"] == 0.0
+    assert etas_only["e_chp_kwh"] == 0.0
+    assert etas_only["h_chp_kwh"] == 0.0
+    assert etas_only["primary_energy_saved_kwh"] == 0.0
+    assert etas_only["co2_reduction_kg"] == 0.0
+    assert etas_only["co2_reduction_pct"] == 0.0
