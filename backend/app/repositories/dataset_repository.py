@@ -1,10 +1,11 @@
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.dataset import Dataset
 from app.models.enums import DatasetCategory, FileType
+from app.models.workspace import WorkspaceMember
 from app.schemas.library import DatasetCreate
 
 
@@ -42,9 +43,18 @@ async def list_for_user(
     db: AsyncSession,
     uploaded_by: int,
 ) -> list[Dataset]:
+    active_workspace_ids = select(WorkspaceMember.workspace_id).where(
+        WorkspaceMember.user_id == uploaded_by
+    )
     result = await db.execute(
         select(Dataset)
-        .where(Dataset.uploaded_by == uploaded_by)
+        .where(
+            Dataset.uploaded_by == uploaded_by,
+            or_(
+                Dataset.workspace_id.is_(None),
+                Dataset.workspace_id.in_(active_workspace_ids),
+            ),
+        )
         .order_by(Dataset.created_at.desc(), Dataset.id.desc())
     )
     return list(result.scalars().all())

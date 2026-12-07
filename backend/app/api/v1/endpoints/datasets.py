@@ -12,10 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.models.dataset import Dataset
-from app.models.enums import DatasetCategory
+from app.models.enums import DatasetCategory, WorkspaceRole
 from app.models.user import User
-from app.repositories import dataset_repository
 from app.schemas.datasets import (
     DatasetInspectRead,
     DatasetPreviewResponse,
@@ -25,23 +23,6 @@ from app.schemas.datasets import (
 from app.services.library_service import LibraryService
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
-
-
-async def _get_owned(
-    dataset_id: int,
-    db: AsyncSession,
-    user: User,
-) -> Dataset:
-    ds = await dataset_repository.get_by_id(db, dataset_id)
-    if ds is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
-        )
-    if ds.uploaded_by != user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not your dataset"
-        )
-    return ds
 
 
 @router.post("", response_model=DatasetResponse, status_code=status.HTTP_201_CREATED)
@@ -76,7 +57,7 @@ async def list_datasets(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[DatasetResponse]:
-    datasets = await dataset_repository.list_for_user(db, current_user.id)
+    datasets = await LibraryService.list_datasets_for_user(db, current_user.id)
     return [DatasetResponse.model_validate(ds) for ds in datasets]
 
 
@@ -86,7 +67,9 @@ async def get_dataset(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> DatasetResponse:
-    ds = await _get_owned(dataset_id, db, current_user)
+    ds = await LibraryService.get_dataset_for_user(
+        db, dataset_id=dataset_id, user_id=current_user.id
+    )
     return DatasetResponse.model_validate(ds)
 
 
@@ -96,7 +79,9 @@ async def list_dataset_versions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[DatasetVersionRead]:
-    ds = await _get_owned(dataset_id, db, current_user)
+    ds = await LibraryService.get_dataset_for_user(
+        db, dataset_id=dataset_id, user_id=current_user.id
+    )
     return await LibraryService.list_dataset_versions(db, ds)
 
 
@@ -107,7 +92,9 @@ async def inspect_dataset(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> DatasetInspectRead:
-    ds = await _get_owned(dataset_id, db, current_user)
+    ds = await LibraryService.get_dataset_for_user(
+        db, dataset_id=dataset_id, user_id=current_user.id
+    )
     return await LibraryService.inspect_dataset(db, ds, sample_rows=rows)
 
 
@@ -118,7 +105,9 @@ async def preview_dataset(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> DatasetPreviewResponse:
-    ds = await _get_owned(dataset_id, db, current_user)
+    ds = await LibraryService.get_dataset_for_user(
+        db, dataset_id=dataset_id, user_id=current_user.id
+    )
     file_path = LibraryService.resolve_upload_path(ds.file_path)
     if not file_path.exists():
         raise HTTPException(
@@ -143,7 +132,9 @@ async def download_dataset(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> FileResponse:
-    ds = await _get_owned(dataset_id, db, current_user)
+    ds = await LibraryService.get_dataset_for_user(
+        db, dataset_id=dataset_id, user_id=current_user.id
+    )
     file_path = LibraryService.resolve_upload_path(ds.file_path)
     if not file_path.exists():
         raise HTTPException(
@@ -164,5 +155,10 @@ async def delete_dataset(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    ds = await _get_owned(dataset_id, db, current_user)
+    ds = await LibraryService.get_dataset_for_user(
+        db,
+        dataset_id=dataset_id,
+        user_id=current_user.id,
+        required_workspace_role=WorkspaceRole.MEMBER,
+    )
     await LibraryService.delete_dataset(db, ds, force=force)

@@ -17,8 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.main import app
 from app.models.dataset import Dataset
-from app.models.enums import DatasetCategory, FileType
+from app.models.enums import DatasetCategory, FileType, WorkspaceRole
 from app.models.experiment import Experiment
+from app.models.experiment_schedule import ExperimentSchedule
+from app.repositories import workspace_repository
 from app.services import forecast_task_service, library_service
 from app.services.library_service import LibraryService
 from tests.conftest import TestSession
@@ -596,3 +598,289 @@ async def test_cross_workspace_and_cross_user_dataset_access_rejected(
         assert stolen_run.status_code in (403, 404), stolen_run.text
     finally:
         await other_client.aclose()
+
+
+# ── Regression tests: workspace revocation, role downgrade, shared schedules ──
+
+
+@pytest.mark.asyncio
+async def test_removed_workspace_member_cannot_access_or_delete_uploaded_dataset(
+    auth_client: AsyncClient,
+    upload_dir: Path,
+    db: AsyncSession,
+    stub_celery_delay: list[int],
+) -> None:
+    workspace_id = (await auth_client.get("/api/v1/workspaces")).json()[0]["id"]
+    payload_v1 = _make_csv(days=3, offset=0.0)
+    payload_v2 = _make_csv(days=3, offset=10.0)
+
+    member_client = await _register_second_client()
+    try:
+        member_me = await member_client.get("/api/v1/auth/me")
+        assert member_me.status_code == 200, member_me.text
+        member_user_id = int(member_me.json()["id"])
+
+        await workspace_repository.add_member(
+            db, workspace_id, member_user_id, WorkspaceRole.MEMBER
+        )
+
+        # Member uploads v1 to the shared workspace; owner uploads v2.
+        upload_v1 = await member_client.post(
+            "/api/v1/library/datasets",
+            headers={"X-Workspace-ID": str(workspace_id)},
+            data={
+                "name": "Shared Workspace Load",
+                "file_type": "CSV",
+                "category": "DEMAND",
+            },
+            files={"file": ("shared_v1.csv", BytesIO(payload_v1), "text/csv")},
+        )
+        assert upload_v1.status_code == 201, upload_v1.text
+        dataset_id = int(upload_v1.json()["id"])
+
+        upload_v2 = await auth_client.post(
+            "/api/v1/library/datasets",
+            headers={"X-Workspace-ID": str(workspace_id)},
+            data={
+                "name": "Shared Workspace Load",
+                "file_type": "CSV",
+                "category": "DEMAND",
+            },
+            files={"file": ("shared_v2.csv", BytesIO(payload_v2), "text/csv")},
+        )
+        assert upload_v2.status_code == 201, upload_v2.text
+
+        # Sanity check: active member sees and reads their uploaded dataset.
+        listed_before = await member_client.get("/api/v1/datasets")
+        assert listed_before.status_code == 200
+        assert dataset_id in {d["id"] for d in listed_before.json()}
+
+        # Owner removes the member from the workspace.
+        remove_resp = await auth_client.delete(
+            f"/api/v1/workspaces/{workspace_id}/members/{member_user_id}"
+        )
+        assert remove_resp.status_code == 204, remove_resp.text
+
+        # Removed member must NOT see the workspace dataset in /api/v1/datasets.
+        listed_after = await member_client.get("/api/v1/datasets")
+        assert listed_after.status_code == 200
+        assert dataset_id not in {d["id"] for d in listed_after.json()}
+
+        # Removed member is blocked from all /api/v1/datasets operations (including force delete).
+        for method, path in (
+            ("GET", f"/api/v1/datasets/{dataset_id}"),
+            ("GET", f"/api/v1/datasets/{dataset_id}/versions"),
+            ("GET", f"/api/v1/datasets/{dataset_id}/inspect"),
+            ("GET", f"/api/v1/datasets/{dataset_id}/preview"),
+            ("GET", f"/api/v1/datasets/{dataset_id}/download"),
+            ("DELETE", f"/api/v1/datasets/{dataset_id}"),
+            ("DELETE", f"/api/v1/datasets/{dataset_id}?force=true"),
+        ):
+            resp = await member_client.request(method, path)
+            assert resp.status_code == 403, (method, path, resp.status_code, resp.text)
+
+        # Removed member is also blocked from referencing the dataset in runs or tasks.
+        from app.services.engine_registry import list_engines
+
+        engine_id = list_engines()[0].id
+        run_resp = await member_client.post(
+            "/api/v1/experiments",
+            json={
+                "name": "Revoked Member Run",
+                "engine_id": engine_id,
+                "service": "forecasting",
+                "dataset_id": dataset_id,
+                "target_column": "load_kw",
+                "algorithm_ids": ["lstm"],
+                "kpi_ids": ["rmse"],
+            },
+        )
+        assert run_resp.status_code == 403, run_resp.text
+
+        task_resp = await member_client.post(
+            "/api/v1/forecast-tasks",
+            json={
+                "name": "Revoked Member Task",
+                "forecast_type": "electric_demand",
+                "dataset_id": dataset_id,
+                "target_column": "load_kw",
+                "timestamp_column": "timestamp",
+            },
+        )
+        assert task_resp.status_code == 403, task_resp.text
+
+        # Dataset and its backing files remain intact for the workspace owner.
+        still_there = await auth_client.get(
+            f"/api/v1/library/datasets/{dataset_id}/inspect",
+            headers={"X-Workspace-ID": str(workspace_id)},
+        )
+        assert still_there.status_code == 200, still_there.text
+        assert len(_all_files_under(upload_dir)) == 2
+    finally:
+        await member_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_demoted_workspace_viewer_cannot_delete_uploaded_dataset(
+    auth_client: AsyncClient,
+    upload_dir: Path,
+    db: AsyncSession,
+) -> None:
+    workspace_id = (await auth_client.get("/api/v1/workspaces")).json()[0]["id"]
+    payload = _make_csv(days=2)
+
+    member_client = await _register_second_client()
+    try:
+        member_me = await member_client.get("/api/v1/auth/me")
+        assert member_me.status_code == 200, member_me.text
+        member_user_id = int(member_me.json()["id"])
+
+        await workspace_repository.add_member(
+            db, workspace_id, member_user_id, WorkspaceRole.MEMBER
+        )
+
+        upload = await member_client.post(
+            "/api/v1/library/datasets",
+            headers={"X-Workspace-ID": str(workspace_id)},
+            data={"name": "Viewer Protected", "file_type": "CSV", "category": "DEMAND"},
+            files={"file": ("viewer.csv", BytesIO(payload), "text/csv")},
+        )
+        assert upload.status_code == 201, upload.text
+        dataset_id = int(upload.json()["id"])
+
+        # Owner demotes member to VIEWER.
+        demote_resp = await auth_client.patch(
+            f"/api/v1/workspaces/{workspace_id}/members/{member_user_id}",
+            json={"role": "VIEWER"},
+        )
+        assert demote_resp.status_code == 200, demote_resp.text
+
+        # Demoted VIEWER may still read/inspect/list versions.
+        for path in (
+            f"/api/v1/datasets/{dataset_id}",
+            f"/api/v1/datasets/{dataset_id}/versions",
+            f"/api/v1/datasets/{dataset_id}/inspect",
+        ):
+            read_resp = await member_client.get(path)
+            assert read_resp.status_code == 200, (path, read_resp.status_code)
+
+        # Demoted VIEWER MUST be blocked from deleting via both /datasets and /library/datasets.
+        for path, headers in (
+            (f"/api/v1/datasets/{dataset_id}", {}),
+            (f"/api/v1/datasets/{dataset_id}?force=true", {}),
+            (
+                f"/api/v1/library/datasets/{dataset_id}",
+                {"X-Workspace-ID": str(workspace_id)},
+            ),
+            (
+                f"/api/v1/library/datasets/{dataset_id}?force=true",
+                {"X-Workspace-ID": str(workspace_id)},
+            ),
+        ):
+            del_resp = await member_client.delete(path, headers=headers)
+            assert del_resp.status_code == 403, (
+                path,
+                del_resp.status_code,
+                del_resp.text,
+            )
+
+        # Backing blob must still exist on disk.
+        assert len(_all_files_under(upload_dir)) == 1
+    finally:
+        await member_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_safe_delete_detects_other_workspace_members_experiment_schedule(
+    auth_client: AsyncClient,
+    upload_dir: Path,
+    db: AsyncSession,
+) -> None:
+    workspace_id = (await auth_client.get("/api/v1/workspaces")).json()[0]["id"]
+    payload = _make_csv(days=3)
+
+    upload = await auth_client.post(
+        "/api/v1/library/datasets",
+        headers={"X-Workspace-ID": str(workspace_id)},
+        data={
+            "name": "Scheduled Shared Load",
+            "file_type": "CSV",
+            "category": "DEMAND",
+        },
+        files={"file": ("scheduled.csv", BytesIO(payload), "text/csv")},
+    )
+    assert upload.status_code == 201, upload.text
+    dataset_id = int(upload.json()["id"])
+
+    member_client = await _register_second_client()
+    outsider_client = await _register_second_client()
+    try:
+        member_id = int((await member_client.get("/api/v1/auth/me")).json()["id"])
+        outsider_id = int((await outsider_client.get("/api/v1/auth/me")).json()["id"])
+
+        await workspace_repository.add_member(
+            db, workspace_id, member_id, WorkspaceRole.MEMBER
+        )
+
+        # Another workspace member owns a schedule referencing the shared dataset.
+        member_sched = ExperimentSchedule(
+            owner_id=member_id,
+            name="Nightly Member Forecast",
+            template_config={"dataset_id": dataset_id, "service": "forecasting"},
+            interval_seconds=3600,
+            enabled=True,
+        )
+        # Unrelated outsider outside the workspace must not leak or block deletion.
+        outsider_sched = ExperimentSchedule(
+            owner_id=outsider_id,
+            name="Outsider Spoof Schedule",
+            template_config={"dataset_id": dataset_id, "service": "forecasting"},
+            interval_seconds=3600,
+            enabled=True,
+        )
+        db.add_all([member_sched, outsider_sched])
+        await db.commit()
+        await db.refresh(member_sched)
+        await db.refresh(outsider_sched)
+
+        # Inspect reports the workspace member's schedule, not the outsider's.
+        inspect_resp = await auth_client.get(
+            f"/api/v1/library/datasets/{dataset_id}/inspect",
+            headers={"X-Workspace-ID": str(workspace_id)},
+        )
+        assert inspect_resp.status_code == 200, inspect_resp.text
+        in_use_keys = {
+            (r["entity_type"], r["entity_id"]) for r in inspect_resp.json()["in_use_by"]
+        }
+        assert ("experiment_schedule", member_sched.id) in in_use_keys
+        assert ("experiment_schedule", outsider_sched.id) not in in_use_keys
+
+        # Safe delete MUST refuse with 409 Conflict and preserve the blob.
+        refused_lib = await auth_client.delete(
+            f"/api/v1/library/datasets/{dataset_id}",
+            headers={"X-Workspace-ID": str(workspace_id)},
+        )
+        assert refused_lib.status_code == 409, refused_lib.text
+        refused_refs = {
+            (r["entity_type"], r["entity_id"])
+            for r in refused_lib.json()["detail"]["references"]
+        }
+        assert ("experiment_schedule", member_sched.id) in refused_refs
+        assert ("experiment_schedule", outsider_sched.id) not in refused_refs
+        assert len(_all_files_under(upload_dir)) == 1
+
+        # Safe delete via /api/v1/datasets also refuses with 409 Conflict.
+        refused_user = await auth_client.delete(f"/api/v1/datasets/{dataset_id}")
+        assert refused_user.status_code == 409, refused_user.text
+        assert len(_all_files_under(upload_dir)) == 1
+
+        # Explicit force=true succeeds and unlinks the physical blob.
+        forced = await auth_client.delete(
+            f"/api/v1/library/datasets/{dataset_id}?force=true",
+            headers={"X-Workspace-ID": str(workspace_id)},
+        )
+        assert forced.status_code == 204, forced.text
+        assert len(_all_files_under(upload_dir)) == 0
+    finally:
+        await member_client.aclose()
+        await outsider_client.aclose()

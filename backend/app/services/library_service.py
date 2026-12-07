@@ -18,7 +18,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.dataset import Dataset
-from app.models.enums import DatasetCategory, FileType
+from app.models.enums import DatasetCategory, FileType, WorkspaceRole
 from app.models.experiment import Experiment
 from app.models.experiment_schedule import ExperimentSchedule
 from app.models.forecast_task import ForecastTask
@@ -30,6 +30,7 @@ from app.schemas.library import (
     DatasetReferenceRead,
     DatasetVersionRead,
 )
+from app.services import workspace_service
 from app.services.dataset_validation import (
     DatasetValidationError,
     validate_dataset_frame,
@@ -471,12 +472,14 @@ class LibraryService:
         """Find active entities referencing *dataset_id* across tasks, runs, schedules."""
         refs: list[DatasetReferenceRead] = []
         seen_keys: set[tuple[str, int]] = set()
+        referencing_task_ids: set[int] = set()
 
         # 1. Forecast tasks referencing this dataset
         task_result = await db.execute(
             select(ForecastTask).where(ForecastTask.dataset_id == dataset_id)
         )
         for task in task_result.scalars().all():
+            referencing_task_ids.add(task.id)
             key = ("forecast_task", task.id)
             if key not in seen_keys:
                 seen_keys.add(key)
@@ -511,17 +514,23 @@ class LibraryService:
                     )
                 )
 
+        workspace_member_ids = (
+            select(WorkspaceMember.user_id).where(
+                WorkspaceMember.workspace_id == workspace_id
+            )
+            if workspace_id is not None
+            else None
+        )
+
         # 3. Experiments referencing this dataset via role-based time_series_inputs
         ts_stmt = select(Experiment)
-        if workspace_id is not None and owner_id is not None:
+        if workspace_id is not None and workspace_member_ids is not None:
             ts_stmt = ts_stmt.where(
                 or_(
                     Experiment.workspace_id == workspace_id,
-                    Experiment.created_by == owner_id,
+                    Experiment.created_by.in_(workspace_member_ids),
                 )
             )
-        elif workspace_id is not None:
-            ts_stmt = ts_stmt.where(Experiment.workspace_id == workspace_id)
         elif owner_id is not None:
             ts_stmt = ts_stmt.where(Experiment.created_by == owner_id)
 
@@ -552,15 +561,26 @@ class LibraryService:
 
         # 4. Experiment schedules referencing this dataset in template_config
         sched_stmt = select(ExperimentSchedule)
-        if owner_id is not None:
+        if workspace_id is not None and workspace_member_ids is not None:
+            sched_stmt = sched_stmt.where(
+                ExperimentSchedule.owner_id.in_(workspace_member_ids)
+            )
+        elif owner_id is not None:
             sched_stmt = sched_stmt.where(ExperimentSchedule.owner_id == owner_id)
         sched_result = await db.execute(sched_stmt)
         for sched in sched_result.scalars().all():
             cfg = sched.template_config or {}
             cfg_inputs = cfg.get("time_series_inputs") or []
-            uses_dataset = cfg.get("dataset_id") == dataset_id or any(
-                isinstance(item, dict) and item.get("dataset_id") == dataset_id
-                for item in cfg_inputs
+            uses_dataset = (
+                cfg.get("dataset_id") == dataset_id
+                or any(
+                    isinstance(item, dict) and item.get("dataset_id") == dataset_id
+                    for item in cfg_inputs
+                )
+                or (
+                    sched.forecast_task_id is not None
+                    and sched.forecast_task_id in referencing_task_ids
+                )
             )
             if uses_dataset:
                 key = ("experiment_schedule", sched.id)
@@ -700,22 +720,80 @@ class LibraryService:
             )
 
     @staticmethod
+    async def list_datasets_for_user(
+        db: AsyncSession,
+        user_id: int,
+    ) -> list[Dataset]:
+        """List personal datasets and workspace datasets from active memberships."""
+        return await dataset_repository.list_for_user(db, user_id)
+
+    @staticmethod
+    async def _get_workspace_membership(
+        db: AsyncSession,
+        workspace_id: int,
+        user_id: int,
+    ) -> WorkspaceMember | None:
+        member_result = await db.execute(
+            select(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id == user_id,
+            )
+        )
+        return member_result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_dataset_for_user(
+        db: AsyncSession,
+        *,
+        dataset_id: int,
+        user_id: int,
+        required_workspace_role: WorkspaceRole = WorkspaceRole.VIEWER,
+    ) -> Dataset:
+        """Fetch *dataset_id* and enforce personal ownership or active workspace role.
+
+        Workspace datasets (``workspace_id is not None``) always require an active
+        ``WorkspaceMember`` row with at least *required_workspace_role*; original
+        ``uploaded_by`` never bypasses membership removal or role downgrade.
+        """
+        dataset = await dataset_repository.get_by_id(db, dataset_id)
+        if dataset is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Dataset not found",
+            )
+        if dataset.workspace_id is not None:
+            member = await LibraryService._get_workspace_membership(
+                db, dataset.workspace_id, user_id
+            )
+            if member is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Not authorized to access this dataset",
+                )
+            workspace_service.check_permission(member, required_workspace_role)
+            return dataset
+
+        if dataset.uploaded_by != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not your dataset",
+            )
+        return dataset
+
+    @staticmethod
     async def _user_can_access_dataset(
         db: AsyncSession,
         dataset: Dataset,
         user_id: int,
     ) -> bool:
-        if dataset.uploaded_by == user_id:
-            return True
-        if dataset.workspace_id is None:
-            return False
-        member_result = await db.execute(
-            select(WorkspaceMember.id).where(
-                WorkspaceMember.workspace_id == dataset.workspace_id,
-                WorkspaceMember.user_id == user_id,
+        if dataset.workspace_id is not None:
+            return (
+                await LibraryService._get_workspace_membership(
+                    db, dataset.workspace_id, user_id
+                )
+                is not None
             )
-        )
-        return member_result.scalar_one_or_none() is not None
+        return dataset.uploaded_by == user_id
 
     @staticmethod
     async def resolve_dataset_provenance_for_run(
