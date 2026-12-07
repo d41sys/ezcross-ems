@@ -9,16 +9,33 @@
 
 import type { AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream } from "../types.ts";
 
+export interface EventStreamIterator<T> extends AsyncIterableIterator<T> {
+	next(): Promise<IteratorResult<T>>;
+	return(value?: unknown): Promise<IteratorResult<T>>;
+	throw(err?: unknown): Promise<IteratorResult<T>>;
+	[Symbol.asyncIterator](): EventStreamIterator<T>;
+}
+
+interface Waiter<T> {
+	resolve: (value: IteratorResult<T>) => void;
+	reject: (err: unknown) => void;
+}
+
+function createAbortError(reason?: unknown): unknown {
+	if (reason !== undefined) return reason;
+	const err = new Error("Stream aborted");
+	err.name = "AbortError";
+	return err;
+}
+
 export class EventStream<T, R = T> implements AsyncIterable<T> {
 	queue: T[] = [];
 	#queueHead = 0;
-	waiting: Array<{
-		resolve: (value: IteratorResult<T>) => void;
-		reject: (err: unknown) => void;
-	}> = [];
+	waiting: Array<Waiter<T>> = [];
 	done = false;
 	resultSettled = false;
 	#failed = false;
+	#aborted = false;
 	#error: unknown;
 	finalResultPromise: Promise<R>;
 	resolveFinalResult!: (result: R) => void;
@@ -37,46 +54,115 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 		this.extractResult = extractResult;
 	}
 
-	push(event: T): void {
-		if (this.done) return;
+	get failed(): boolean {
+		return this.#failed;
+	}
 
-		if (this.isComplete(event)) {
-			this.done = true;
-			this.resultSettled = true;
-			this.resolveFinalResult(this.extractResult(event));
+	get aborted(): boolean {
+		return this.#aborted;
+	}
+
+	#hasQueued(): boolean {
+		return this.#queueHead < this.queue.length;
+	}
+
+	#shiftQueue(): T | undefined {
+		if (this.#queueHead >= this.queue.length) return undefined;
+		const value = this.queue[this.#queueHead] as T;
+		// Clear consumed slot so references can be GC'd prior to compaction.
+		this.queue[this.#queueHead] = undefined as unknown as T;
+		this.#queueHead++;
+		if (this.#queueHead >= this.queue.length) {
+			this.queue.length = 0;
+			this.#queueHead = 0;
+		} else if (this.#queueHead > 64 && this.#queueHead * 2 > this.queue.length) {
+			this.queue = this.queue.slice(this.#queueHead);
+			this.#queueHead = 0;
 		}
+		return value;
+	}
 
-		const waiter = this.waiting.shift();
-		if (waiter) {
-			waiter.resolve({ value: event, done: false });
-		} else {
-			this.queue.push(event);
-		}
-
-		if (this.done) {
-			while (this.waiting.length > 0) {
-				const w = this.waiting.shift()!;
-				w.resolve({ value: undefined as unknown as T, done: true });
-			}
+	#drainQueueToWaiters(): void {
+		while (this.#hasQueued() && this.waiting.length > 0) {
+			const waiter = this.waiting.shift()!;
+			const value = this.#shiftQueue() as T;
+			waiter.resolve({ value, done: false });
 		}
 	}
 
-	end(result?: R): void {
-		this.done = true;
-		if (result !== undefined) {
-			this.resultSettled = true;
-			this.resolveFinalResult(result);
-		} else if (!this.resultSettled) {
-			this.resultSettled = true;
-			this.rejectFinalResult(new Error("Stream ended without a final result"));
-		}
+	#flushWaitersDone(): void {
 		while (this.waiting.length > 0) {
 			const waiter = this.waiting.shift()!;
 			waiter.resolve({ value: undefined as unknown as T, done: true });
 		}
 	}
 
+	#flushWaitersError(err: unknown): void {
+		while (this.waiting.length > 0) {
+			const waiter = this.waiting.shift()!;
+			waiter.reject(err);
+		}
+	}
+
+	push(event: T): void {
+		if (this.done) return;
+
+		let completed = false;
+		let extracted: R | undefined;
+		try {
+			completed = Boolean(this.isComplete(event));
+			if (completed) {
+				extracted = this.extractResult(event);
+			}
+		} catch (err) {
+			this.fail(err);
+			return;
+		}
+
+		// Guard against re-entrant end()/fail()/abort() inside callbacks.
+		if (this.done) return;
+
+		if (completed) {
+			this.done = true;
+			if (!this.resultSettled) {
+				this.resultSettled = true;
+				this.resolveFinalResult(extracted as R);
+			}
+		}
+
+		if (this.#hasQueued()) {
+			this.queue.push(event);
+			this.#drainQueueToWaiters();
+		} else {
+			const waiter = this.waiting.shift();
+			if (waiter) {
+				waiter.resolve({ value: event, done: false });
+			} else {
+				this.queue.push(event);
+			}
+		}
+
+		if (this.done) {
+			this.#flushWaitersDone();
+		}
+	}
+
+	end(result?: R): void {
+		if (this.done) return;
+		this.done = true;
+		if (!this.resultSettled) {
+			this.resultSettled = true;
+			if (result !== undefined) {
+				this.resolveFinalResult(result);
+			} else {
+				this.rejectFinalResult(new Error("Stream ended without a final result"));
+			}
+		}
+		this.#flushWaitersDone();
+	}
+
 	fail(err: unknown): void {
+		if (this.done) return;
 		this.done = true;
 		this.#failed = true;
 		this.#error = err;
@@ -84,41 +170,83 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 			this.resultSettled = true;
 			this.rejectFinalResult(err);
 		}
-		while (this.waiting.length > 0) {
-			const waiter = this.waiting.shift()!;
-			waiter.reject(err);
-		}
+		this.#flushWaitersError(err);
+	}
+
+	abort(reason?: unknown): void {
+		if (this.done) return;
+		this.#aborted = true;
+		this.fail(createAbortError(reason));
 	}
 
 	result(): Promise<R> {
 		return this.finalResultPromise;
 	}
 
-	async *[Symbol.asyncIterator](): AsyncIterator<T> {
-		while (true) {
-			if (this.#queueHead < this.queue.length) {
-				const value = this.queue[this.#queueHead++]!;
-				// Compact consumed head periodically.
-				if (this.#queueHead > 64 && this.#queueHead * 2 > this.queue.length) {
-					this.queue = this.queue.slice(this.#queueHead);
-					this.#queueHead = 0;
+	[Symbol.asyncIterator](): EventStreamIterator<T> {
+		let closed = false;
+		const ownWaiters = new Set<Waiter<T>>();
+
+		const detachOwnWaiters = (): void => {
+			if (ownWaiters.size === 0) return;
+			const pending = [...ownWaiters];
+			ownWaiters.clear();
+			for (const waiter of pending) {
+				const idx = this.waiting.indexOf(waiter);
+				if (idx !== -1) this.waiting.splice(idx, 1);
+				waiter.resolve({ value: undefined as unknown as T, done: true });
+			}
+		};
+
+		const iterator: EventStreamIterator<T> = {
+			next: (): Promise<IteratorResult<T>> => {
+				if (closed) {
+					return Promise.resolve({ value: undefined as unknown as T, done: true });
 				}
-				yield value;
-				continue;
-			}
-			if (this.done) {
-				if (this.#failed) throw this.#error;
-				return;
-			}
-			const next = await new Promise<IteratorResult<T>>((resolve, reject) => {
-				this.waiting.push({ resolve, reject });
-			});
-			if (next.done) {
-				if (this.#failed) throw this.#error;
-				return;
-			}
-			yield next.value;
-		}
+				if (this.#hasQueued()) {
+					const value = this.#shiftQueue() as T;
+					return Promise.resolve({ value, done: false });
+				}
+				if (this.done) {
+					closed = true;
+					if (this.#failed) {
+						return Promise.reject(this.#error);
+					}
+					return Promise.resolve({ value: undefined as unknown as T, done: true });
+				}
+				return new Promise<IteratorResult<T>>((resolve, reject) => {
+					const waiter: Waiter<T> = {
+						resolve: (res) => {
+							ownWaiters.delete(waiter);
+							if (res.done) closed = true;
+							resolve(res);
+						},
+						reject: (err) => {
+							ownWaiters.delete(waiter);
+							closed = true;
+							reject(err);
+						},
+					};
+					ownWaiters.add(waiter);
+					this.waiting.push(waiter);
+				});
+			},
+			return: (value?: unknown): Promise<IteratorResult<T>> => {
+				closed = true;
+				detachOwnWaiters();
+				return Promise.resolve({ value: value as T, done: true });
+			},
+			throw: (err?: unknown): Promise<IteratorResult<T>> => {
+				closed = true;
+				detachOwnWaiters();
+				return Promise.reject(err);
+			},
+			[Symbol.asyncIterator]() {
+				return iterator;
+			},
+		};
+
+		return iterator;
 	}
 }
 
@@ -128,7 +256,7 @@ export class AssistantMessageEventStreamImpl
 {
 	constructor() {
 		super(
-			(event) => event.type === "done" || event.type === "error",
+			(event) => event != null && (event.type === "done" || event.type === "error"),
 			(event) => {
 				if (event.type === "done") return event.message;
 				if (event.type === "error") return event.error;
