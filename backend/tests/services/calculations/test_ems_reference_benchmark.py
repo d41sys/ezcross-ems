@@ -437,6 +437,197 @@ def test_infeasible_grid_limit_and_external_mismatch_detection() -> None:
     assert bad_rep["external_schedules"]["broken_solver"]["feasible"] is False
 
 
+def test_asymmetric_storage_variable_costs_match_lp_objective() -> None:
+    """Asymmetric charge/discharge costs match LP objective_value within 1e-9 EUR."""
+    scenario = get_reference_scenario("reference_office_24h")
+
+    for ch_cost, dis_cost in [(0.0, 0.10), (0.10, 0.0), (0.02, 0.09)]:
+        pypsa_res = solve_pypsa_reference_lp(
+            {
+                "scenario": scenario,
+                "cyclic_state_of_charge": False,
+                "standing_loss": 0.0,
+                "marginal_cost_store": ch_cost,
+                "marginal_cost_dispatch": dis_cost,
+                "include_schedule": True,
+            }
+        )
+        oemof_res = solve_oemof_solph_reference_lp(
+            {
+                "scenario": scenario,
+                "balanced": False,
+                "loss_rate": 0.0,
+                "inflow_variable_cost": ch_cost,
+                "outflow_variable_cost": dis_cost,
+                "include_schedule": True,
+            }
+        )
+        assert pypsa_res["feasible"] is True
+        assert oemof_res["feasible"] is True
+        assert pypsa_res["objective_value"] is not None
+        assert oemof_res["objective_value"] is not None
+
+        # Verify schedule has non-zero asymmetric charge/discharge energy
+        sched = pypsa_res["schedule"]
+        tot_ch = sum(sched["battery_charge_kw"])
+        tot_dis = sum(sched["battery_discharge_kw"])
+        assert abs(tot_ch - tot_dis) > 1e-3
+
+        assert (
+            abs(pypsa_res["objective_value"] - pypsa_res["kpis"]["total_cost_eur"])
+            < 1e-9
+        )
+        assert (
+            abs(oemof_res["objective_value"] - oemof_res["kpis"]["total_cost_eur"])
+            < 1e-9
+        )
+        assert (
+            abs(
+                pypsa_res["kpis"]["total_cost_eur"]
+                - oemof_res["kpis"]["total_cost_eur"]
+            )
+            < 1e-9
+        )
+
+        # Direct evaluate_dispatch_schedule calls (both payload keys and kwargs)
+        eval_payload = evaluate_dispatch_schedule(
+            {
+                "scenario": scenario,
+                "schedule": sched,
+                "charge_variable_cost_eur_per_kwh": ch_cost,
+                "discharge_variable_cost_eur_per_kwh": dis_cost,
+            }
+        )
+        eval_kwargs = evaluate_dispatch_schedule(
+            {"scenario": scenario, "schedule": sched},
+            charge_variable_cost_eur_per_kwh=ch_cost,
+            discharge_variable_cost_eur_per_kwh=dis_cost,
+        )
+        assert (
+            abs(eval_payload["kpis"]["total_cost_eur"] - pypsa_res["objective_value"])
+            < 1e-9
+        )
+        assert (
+            abs(eval_kwargs["kpis"]["total_cost_eur"] - pypsa_res["objective_value"])
+            < 1e-9
+        )
+
+    # Reject negative asymmetric variable costs in evaluate_dispatch_schedule
+    dummy_schedule = {
+        "grid_import_kw": [0.0] * 24,
+        "grid_export_kw": [0.0] * 24,
+        "battery_charge_kw": [0.0] * 24,
+        "battery_discharge_kw": [0.0] * 24,
+        "soc_kwh": [9.0] * 24,
+    }
+    with pytest.raises(ValueError, match="charge_variable_cost_eur_per_kwh"):
+        evaluate_dispatch_schedule(
+            {
+                "scenario": scenario,
+                "schedule": dummy_schedule,
+                "charge_variable_cost_eur_per_kwh": -0.01,
+            }
+        )
+    with pytest.raises(ValueError, match="discharge_variable_cost_eur_per_kwh"):
+        evaluate_dispatch_schedule(
+            {
+                "scenario": scenario,
+                "schedule": dummy_schedule,
+                "discharge_variable_cost_eur_per_kwh": math.nan,
+            }
+        )
+
+
+def test_tight_grid_infeasible_conventions_handled_without_value_error() -> None:
+    """Tight grid feasible under free SoC but infeasible under cyclic SoC does not crash."""
+    tight_grid_sc: dict[str, Any] = {
+        "name": "tight_grid_free_feasible_cyclic_infeasible",
+        "dt_hours": 1.0,
+        "demand_kw": [10.0, 10.0],
+        "pv_kw": [0.0, 0.0],
+        "import_prices_eur_per_kwh": [0.20, 0.25],
+        "export_prices_eur_per_kwh": [0.05, 0.05],
+        "grid_import_limit_kw": 9.0,
+        "grid_export_limit_kw": 9.0,
+        "battery": {
+            "capacity_kwh": 10.0,
+            "max_charge_kw": 5.0,
+            "max_discharge_kw": 5.0,
+            "soc_min": 0.1,
+            "soc_max": 0.9,
+            "soc_initial": 0.5,
+            "charge_efficiency": 0.95,
+            "discharge_efficiency": 0.95,
+        },
+        "native_conventions": {
+            "standing_loss_per_hour": 0.001,
+            "degradation_cost_eur_per_kwh": 0.02,
+            "demand_charge_eur_per_kw": 1.0,
+            "allow_pv_curtailment_native": True,
+        },
+    }
+
+    report = compare_ems_tool_results({"scenario": tight_grid_sc})
+    agree = report["harmonized_agreement"]
+    assert agree["all_lp_feasible"] is True
+    assert agree["all_lp_agree"] is True
+    assert agree["pypsa_vs_oemof_native_diff_eur"] is None
+
+    deltas = report["convention_deltas"]
+    assert deltas["status"] == "partial"
+    assert isinstance(deltas["baseline_cost_eur"], float)
+
+    oat = deltas["one_at_a_time_deltas"]
+    for key in ("cyclic_soc", "pypsa_periodic_wrap"):
+        assert oat[key]["feasible"] is False
+        assert oat[key]["status"] == "infeasible"
+        assert oat[key]["delta_eur"] is None
+
+    assert oat["objective_export_min"]["feasible"] is False
+    assert oat["objective_export_min"]["status"] == "infeasible"
+    assert oat["objective_export_min"]["delta_eur"] is None
+    assert oat["objective_export_min"]["free_feasible"] is True
+    assert oat["objective_export_min"]["cyclic_feasible"] is False
+    assert isinstance(
+        oat["objective_export_min"]["free_terminal_bill_delta_eur"], float
+    )
+    assert oat["objective_export_min"]["cyclic_bill_delta_eur"] is None
+    assert oat["objective_export_min"]["pure_objective_delta_given_cyclic_eur"] is None
+
+    for key in ("standing_loss", "degradation_cost", "demand_charge", "pv_curtailment"):
+        assert oat[key]["feasible"] is True
+        assert isinstance(oat[key]["delta_eur"], float)
+
+    for wf_name, wf in deltas["waterfalls"].items():
+        assert wf["feasible"] is False, wf_name
+        assert wf["status"] == "infeasible", wf_name
+        assert wf["delta_eur"] is None, wf_name
+        assert wf["total_delta_eur"] is None, wf_name
+        assert wf["unexplained_residual_eur"] is None, wf_name
+        assert all(step["delta_eur"] is None for step in wf["steps"]), wf_name
+
+    # Also verify OAT standing_loss infeasibility does not raise
+    loss_infeasible_sc = {
+        **tight_grid_sc,
+        "name": "tight_grid_standing_loss_infeasible",
+        "battery": {
+            **tight_grid_sc["battery"],
+            "soc_initial": 0.32,  # 3.2 kWh -> barely covers 2 / 0.95 = 2.105 kWh above 1.0 kWh min
+        },
+        "native_conventions": {
+            **tight_grid_sc["native_conventions"],
+            "standing_loss_per_hour": 0.25,
+        },
+    }
+    loss_deltas = decompose_convention_deltas({"scenario": loss_infeasible_sc})
+    assert loss_deltas["status"] == "partial"
+    assert loss_deltas["one_at_a_time_deltas"]["standing_loss"]["feasible"] is False
+    assert (
+        loss_deltas["one_at_a_time_deltas"]["standing_loss"]["status"] == "infeasible"
+    )
+    assert loss_deltas["one_at_a_time_deltas"]["standing_loss"]["delta_eur"] is None
+
+
 # ---------------------------------------------------------------------------
 # 3. 120 randomized fuzz trials checking conservation, agreement & dominance
 # ---------------------------------------------------------------------------

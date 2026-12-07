@@ -662,7 +662,12 @@ def _battery_bounds_kwh(battery: dict[str, float]) -> tuple[float, float, float,
     )
 
 
-def evaluate_dispatch_schedule(payload: dict[str, Any]) -> dict[str, Any]:
+def evaluate_dispatch_schedule(
+    payload: dict[str, Any],
+    *,
+    charge_variable_cost_eur_per_kwh: float | None = None,
+    discharge_variable_cost_eur_per_kwh: float | None = None,
+) -> dict[str, Any]:
     """Verify residuals, constraint satisfaction, and KPIs for any dispatch schedule."""
     if not isinstance(payload, dict):
         raise ValueError("payload must be a dictionary")
@@ -725,6 +730,30 @@ def evaluate_dispatch_schedule(payload: dict[str, Any]) -> dict[str, Any]:
     degradation_cost = _require_non_negative_float(
         payload.get("degradation_cost_eur_per_kwh", 0.0),
         "degradation_cost_eur_per_kwh",
+    )
+    raw_charge_var_cost = (
+        charge_variable_cost_eur_per_kwh
+        if charge_variable_cost_eur_per_kwh is not None
+        else payload.get("charge_variable_cost_eur_per_kwh")
+    )
+    raw_discharge_var_cost = (
+        discharge_variable_cost_eur_per_kwh
+        if discharge_variable_cost_eur_per_kwh is not None
+        else payload.get("discharge_variable_cost_eur_per_kwh")
+    )
+    c_ch = (
+        0.5 * degradation_cost
+        if raw_charge_var_cost is None
+        else _require_non_negative_float(
+            raw_charge_var_cost, "charge_variable_cost_eur_per_kwh"
+        )
+    )
+    c_dis = (
+        0.5 * degradation_cost
+        if raw_discharge_var_cost is None
+        else _require_non_negative_float(
+            raw_discharge_var_cost, "discharge_variable_cost_eur_per_kwh"
+        )
     )
     demand_charge = _require_non_negative_float(
         payload.get("demand_charge_eur_per_kw", 0.0), "demand_charge_eur_per_kw"
@@ -802,7 +831,9 @@ def evaluate_dispatch_schedule(payload: dict[str, Any]) -> dict[str, Any]:
     peak_export_kw = max(ge)
     demand_charge_cost_eur = demand_charge * peak_import_kw
     throughput_kwh = math.fsum(dt * 0.5 * (bc[t] + bd[t]) for t in range(horizon))
-    degradation_cost_eur = degradation_cost * throughput_kwh
+    degradation_cost_eur = math.fsum(
+        dt * (c_ch * bc[t] + c_dis * bd[t]) for t in range(horizon)
+    )
     total_cost_eur = energy_cost_eur + demand_charge_cost_eur + degradation_cost_eur
 
     total_import_kwh = math.fsum(dt * gi[t] for t in range(horizon))
@@ -912,6 +943,8 @@ def _format_lp_result(
     conventions: dict[str, Any],
     model_stats: dict[str, Any],
     include_schedule: bool,
+    charge_variable_cost_eur_per_kwh: float | None = None,
+    discharge_variable_cost_eur_per_kwh: float | None = None,
 ) -> dict[str, Any]:
     if status != "optimal" or schedule is None:
         return {
@@ -941,7 +974,9 @@ def _format_lp_result(
             ),
             "cyclic_soc": conventions.get("cyclic_soc", False),
             "cyclic_mode": conventions.get("cyclic_mode", "fixed_terminal"),
-        }
+        },
+        charge_variable_cost_eur_per_kwh=charge_variable_cost_eur_per_kwh,
+        discharge_variable_cost_eur_per_kwh=discharge_variable_cost_eur_per_kwh,
     )
     result: dict[str, Any] = {
         "tool": tool,
@@ -1275,6 +1310,8 @@ def solve_pypsa_reference_lp(payload: dict[str, Any]) -> dict[str, Any]:
             "n_ub_constraints": 0,
         },
         include_schedule=include_schedule,
+        charge_variable_cost_eur_per_kwh=marginal_cost_store,
+        discharge_variable_cost_eur_per_kwh=marginal_cost_dispatch,
     )
 
 
@@ -1457,6 +1494,8 @@ def solve_oemof_solph_reference_lp(payload: dict[str, Any]) -> dict[str, Any]:
             "n_ub_constraints": 0,
         },
         include_schedule=include_schedule,
+        charge_variable_cost_eur_per_kwh=inflow_variable_cost,
+        discharge_variable_cost_eur_per_kwh=outflow_variable_cost,
     )
 
 
@@ -1675,13 +1714,83 @@ def _extract_total_cost(result: dict[str, Any]) -> float:
     return float(kpis["total_cost_eur"])
 
 
-def _extract_energy_cost(result: dict[str, Any]) -> float:
+def _extract_total_cost_optional(result: dict[str, Any]) -> float | None:
+    if not result.get("feasible"):
+        return None
     kpis = result.get("kpis")
     if not isinstance(kpis, dict):
-        raise ValueError(
-            f"Tool {result.get('tool')} failed with status {result.get('status')}"
-        )
+        return None
+    return float(kpis["total_cost_eur"])
+
+
+def _extract_energy_cost_optional(result: dict[str, Any]) -> float | None:
+    if not result.get("feasible"):
+        return None
+    kpis = result.get("kpis")
+    if not isinstance(kpis, dict):
+        return None
     return float(kpis["energy_cost_eur"])
+
+
+def _delta_or_none(target: float | None, reference: float | None) -> float | None:
+    if target is None or reference is None:
+        return None
+    return target - reference
+
+
+def _build_waterfall(
+    *,
+    base_cost: float,
+    target_res: dict[str, Any],
+    target_cost: float | None,
+    step_specs: list[tuple[str, dict[str, Any], float | None, float | None]],
+) -> dict[str, Any]:
+    """Assemble an additive waterfall, propagating None cleanly if any step is infeasible."""
+    steps: list[dict[str, Any]] = []
+    all_steps_feasible = True
+    for factor, step_res, step_cost, prev_cost in step_specs:
+        step_feasible = bool(step_res.get("feasible")) and step_cost is not None
+        delta = _delta_or_none(step_cost, prev_cost) if step_feasible else None
+        if not step_feasible or delta is None:
+            all_steps_feasible = False
+        steps.append(
+            {
+                "factor": factor,
+                "feasible": step_feasible,
+                "status": str(step_res.get("status", "error")),
+                "delta_eur": delta,
+            }
+        )
+
+    target_feasible = bool(target_res.get("feasible")) and target_cost is not None
+    total_delta = _delta_or_none(target_cost, base_cost) if target_feasible else None
+    wf_feasible = target_feasible and all_steps_feasible
+    if wf_feasible and total_delta is not None:
+        wf_sum = math.fsum(float(s["delta_eur"]) for s in steps)
+        residual: float | None = abs(total_delta - wf_sum)
+    else:
+        residual = None
+
+    if not target_feasible:
+        wf_status = str(target_res.get("status", "infeasible"))
+    elif wf_feasible:
+        wf_status = "optimal"
+    else:
+        wf_status = next(
+            (str(s["status"]) for s in steps if not s["feasible"]),
+            "infeasible",
+        )
+
+    return {
+        "feasible": wf_feasible,
+        "status": wf_status,
+        "baseline_eur": base_cost,
+        "target_eur": target_cost,
+        "delta_eur": total_delta,
+        "total_delta_eur": total_delta,
+        "steps": steps,
+        "unexplained_residual_eur": residual,
+    }
 
 
 def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1690,6 +1799,8 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
     Computes both one-at-a-time (OAT) deltas from the harmonized ``ezcross-ems``
     baseline and exact step-by-step cumulative waterfalls whose increments sum
     to ``native_tool_cost - harmonized_base_cost`` with ``< 1e-9 EUR`` residual.
+    Tightened variants that become infeasible are reported cleanly with
+    ``feasible=False``, ``status``, and ``delta_eur=None``.
     """
     if not isinstance(payload, dict):
         raise ValueError("payload must be a dictionary")
@@ -1727,7 +1838,7 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "standing_loss": 0.0,
         }
     )
-    oat_cyclic_cost = _extract_total_cost(oat_cyclic)
+    oat_cyclic_cost = _extract_total_cost_optional(oat_cyclic)
 
     # (a2) PyPSA periodic wrap (E[-1] == E[H-1], optimal periodic start)
     oat_periodic = solve_pypsa_reference_lp(
@@ -1738,7 +1849,7 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "standing_loss": 0.0,
         }
     )
-    oat_periodic_cost = _extract_total_cost(oat_periodic)
+    oat_periodic_cost = _extract_total_cost_optional(oat_periodic)
 
     # (b) Standing self-discharge loss
     oat_loss = solve_pypsa_reference_lp(
@@ -1748,7 +1859,7 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "standing_loss": standing_loss,
         }
     )
-    oat_loss_cost = _extract_total_cost(oat_loss)
+    oat_loss_cost = _extract_total_cost_optional(oat_loss)
 
     # (c) Battery throughput degradation cost
     oat_deg = solve_emhass_reopt_reference_lp(
@@ -1760,8 +1871,8 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "allow_pv_curtailment": False,
         }
     )
-    oat_deg_total = _extract_total_cost(oat_deg)
-    oat_deg_energy = _extract_energy_cost(oat_deg)
+    oat_deg_total = _extract_total_cost_optional(oat_deg)
+    oat_deg_energy = _extract_energy_cost_optional(oat_deg)
 
     # (d) Peak demand charge
     oat_dc = solve_emhass_reopt_reference_lp(
@@ -1773,20 +1884,24 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "allow_pv_curtailment": False,
         }
     )
-    oat_dc_total = _extract_total_cost(oat_dc)
-    oat_dc_energy = _extract_energy_cost(oat_dc)
-    oat_dc_peak = float(oat_dc["kpis"]["peak_import_kw"])
+    oat_dc_total = _extract_total_cost_optional(oat_dc)
+    oat_dc_energy = _extract_energy_cost_optional(oat_dc)
+    oat_dc_peak: float | None = (
+        float(oat_dc["kpis"]["peak_import_kw"])
+        if oat_dc["feasible"] and isinstance(oat_dc.get("kpis"), dict)
+        else None
+    )
 
     # (e) Objective choice: export-minimizing vs cost-minimizing
     oat_export_free = solve_ezcross_reference_lp(
         {"scenario": scenario, "objective_mode": "export_min", "cyclic_soc": False}
     )
-    oat_export_free_bill = _extract_energy_cost(oat_export_free)
+    oat_export_free_bill = _extract_energy_cost_optional(oat_export_free)
 
     oat_export_cyclic = solve_ezcross_reference_lp(
         {"scenario": scenario, "objective_mode": "export_min", "cyclic_soc": True}
     )
-    oat_export_cyclic_bill = _extract_energy_cost(oat_export_cyclic)
+    oat_export_cyclic_bill = _extract_energy_cost_optional(oat_export_cyclic)
 
     # (f) PV curtailment option (material under negative export prices)
     oat_curtail = solve_emhass_reopt_reference_lp(
@@ -1798,7 +1913,7 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "allow_pv_curtailment": True,
         }
     )
-    oat_curtail_cost = _extract_total_cost(oat_curtail)
+    oat_curtail_cost = _extract_total_cost_optional(oat_curtail)
 
     # --- Cumulative additive waterfalls to native defaults ---
     # Waterfall 1: Harmonized -> PyPSA native (cyclic + standing_loss)
@@ -1810,15 +1925,21 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "standing_loss": standing_loss,
         }
     )
-    pypsa_native_cost = _extract_total_cost(pypsa_native)
-    wf_pypsa_steps: list[dict[str, Any]] = [
-        {"factor": "cyclic_terminal_soc", "delta_eur": oat_cyclic_cost - base_cost},
-        {
-            "factor": "standing_loss_given_cyclic",
-            "delta_eur": pypsa_native_cost - oat_cyclic_cost,
-        },
-    ]
-    wf_pypsa_sum = math.fsum(s["delta_eur"] for s in wf_pypsa_steps)
+    pypsa_native_cost = _extract_total_cost_optional(pypsa_native)
+    wf_pypsa = _build_waterfall(
+        base_cost=base_cost,
+        target_res=pypsa_native,
+        target_cost=pypsa_native_cost,
+        step_specs=[
+            ("cyclic_terminal_soc", oat_cyclic, oat_cyclic_cost, base_cost),
+            (
+                "standing_loss_given_cyclic",
+                pypsa_native,
+                pypsa_native_cost,
+                oat_cyclic_cost,
+            ),
+        ],
+    )
 
     # Waterfall 2: Harmonized -> oemof.solph native (balanced + loss_rate)
     oemof_native = solve_oemof_solph_reference_lp(
@@ -1828,15 +1949,21 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "loss_rate": standing_loss,
         }
     )
-    oemof_native_cost = _extract_total_cost(oemof_native)
-    wf_oemof_steps: list[dict[str, Any]] = [
-        {"factor": "balanced_terminal_soc", "delta_eur": oat_cyclic_cost - base_cost},
-        {
-            "factor": "loss_rate_given_balanced",
-            "delta_eur": oemof_native_cost - oat_cyclic_cost,
-        },
-    ]
-    wf_oemof_sum = math.fsum(s["delta_eur"] for s in wf_oemof_steps)
+    oemof_native_cost = _extract_total_cost_optional(oemof_native)
+    wf_oemof = _build_waterfall(
+        base_cost=base_cost,
+        target_res=oemof_native,
+        target_cost=oemof_native_cost,
+        step_specs=[
+            ("balanced_terminal_soc", oat_cyclic, oat_cyclic_cost, base_cost),
+            (
+                "loss_rate_given_balanced",
+                oemof_native,
+                oemof_native_cost,
+                oat_cyclic_cost,
+            ),
+        ],
+    )
 
     # Waterfall 3: Harmonized -> EMHASS/REopt native
     # Base -> +cyclic -> +degradation -> +demand_charge -> [+pv_curtailment]
@@ -1849,7 +1976,7 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "allow_pv_curtailment": False,
         }
     )
-    cost_cyc_deg = _extract_total_cost(step_cyc_deg)
+    cost_cyc_deg = _extract_total_cost_optional(step_cyc_deg)
 
     step_cyc_deg_dc = solve_emhass_reopt_reference_lp(
         {
@@ -1860,7 +1987,7 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
             "allow_pv_curtailment": False,
         }
     )
-    cost_cyc_deg_dc = _extract_total_cost(step_cyc_deg_dc)
+    cost_cyc_deg_dc = _extract_total_cost_optional(step_cyc_deg_dc)
 
     if allow_curtail:
         emhass_native = solve_emhass_reopt_reference_lp(
@@ -1872,140 +1999,170 @@ def decompose_convention_deltas(payload: dict[str, Any]) -> dict[str, Any]:
                 "allow_pv_curtailment": True,
             }
         )
-        emhass_native_cost = _extract_total_cost(emhass_native)
+        emhass_native_cost = _extract_total_cost_optional(emhass_native)
     else:
+        emhass_native = step_cyc_deg_dc
         emhass_native_cost = cost_cyc_deg_dc
 
-    wf_emhass_steps: list[dict[str, Any]] = [
-        {"factor": "cyclic_terminal_soc", "delta_eur": oat_cyclic_cost - base_cost},
-        {
-            "factor": "battery_degradation_cost",
-            "delta_eur": cost_cyc_deg - oat_cyclic_cost,
-        },
-        {
-            "factor": "peak_demand_charge",
-            "delta_eur": cost_cyc_deg_dc - cost_cyc_deg,
-        },
+    emhass_step_specs: list[tuple[str, dict[str, Any], float | None, float | None]] = [
+        ("cyclic_terminal_soc", oat_cyclic, oat_cyclic_cost, base_cost),
+        ("battery_degradation_cost", step_cyc_deg, cost_cyc_deg, oat_cyclic_cost),
+        ("peak_demand_charge", step_cyc_deg_dc, cost_cyc_deg_dc, cost_cyc_deg),
     ]
     if allow_curtail:
-        wf_emhass_steps.append(
-            {
-                "factor": "pv_curtailment_option",
-                "delta_eur": emhass_native_cost - cost_cyc_deg_dc,
-            }
+        emhass_step_specs.append(
+            (
+                "pv_curtailment_option",
+                emhass_native,
+                emhass_native_cost,
+                cost_cyc_deg_dc,
+            )
         )
-    wf_emhass_sum = math.fsum(s["delta_eur"] for s in wf_emhass_steps)
+    wf_emhass = _build_waterfall(
+        base_cost=base_cost,
+        target_res=emhass_native,
+        target_cost=emhass_native_cost,
+        step_specs=emhass_step_specs,
+    )
 
     # Waterfall 4: Harmonized -> ezcross-engine MILPDispatch (cyclic + export_min)
-    wf_engine_steps: list[dict[str, Any]] = [
-        {"factor": "cyclic_terminal_soc", "delta_eur": oat_cyclic_cost - base_cost},
-        {
-            "factor": "export_min_vs_cost_min_objective",
-            "delta_eur": oat_export_cyclic_bill - oat_cyclic_cost,
+    wf_engine = _build_waterfall(
+        base_cost=base_cost,
+        target_res=oat_export_cyclic,
+        target_cost=oat_export_cyclic_bill,
+        step_specs=[
+            ("cyclic_terminal_soc", oat_cyclic, oat_cyclic_cost, base_cost),
+            (
+                "export_min_vs_cost_min_objective",
+                oat_export_cyclic,
+                oat_export_cyclic_bill,
+                oat_cyclic_cost,
+            ),
+        ],
+    )
+
+    one_at_a_time_deltas: dict[str, dict[str, Any]] = {
+        "cyclic_soc": {
+            "feasible": bool(oat_cyclic["feasible"]),
+            "status": oat_cyclic["status"],
+            "delta_eur": _delta_or_none(oat_cyclic_cost, base_cost),
+            "cost_eur": oat_cyclic_cost,
+            "base_terminal_soc_depletion_kwh": init_soc - base_term_soc,
         },
-    ]
-    wf_engine_sum = math.fsum(s["delta_eur"] for s in wf_engine_steps)
+        "pypsa_periodic_wrap": {
+            "feasible": bool(oat_periodic["feasible"]),
+            "status": oat_periodic["status"],
+            "delta_eur": _delta_or_none(oat_periodic_cost, base_cost),
+            "cost_eur": oat_periodic_cost,
+            "optimal_periodic_soc_kwh": (
+                float(oat_periodic["kpis"]["terminal_soc_kwh"])
+                if oat_periodic["feasible"]
+                and isinstance(oat_periodic.get("kpis"), dict)
+                else None
+            ),
+        },
+        "standing_loss": {
+            "feasible": bool(oat_loss["feasible"]),
+            "status": oat_loss["status"],
+            "standing_loss_per_hour": standing_loss,
+            "delta_eur": _delta_or_none(oat_loss_cost, base_cost),
+            "cost_eur": oat_loss_cost,
+        },
+        "degradation_cost": {
+            "feasible": bool(oat_deg["feasible"]),
+            "status": oat_deg["status"],
+            "degradation_cost_eur_per_kwh": degradation_cost,
+            "delta_eur": _delta_or_none(oat_deg_total, base_cost),
+            "total_cost_delta_eur": _delta_or_none(oat_deg_total, base_cost),
+            "energy_bill_delta_eur": _delta_or_none(oat_deg_energy, base_cost),
+            "degradation_charge_eur": (
+                float(oat_deg["kpis"]["degradation_cost_eur"])
+                if oat_deg["feasible"] and isinstance(oat_deg.get("kpis"), dict)
+                else None
+            ),
+            "cycles_base": float(base_res["kpis"]["battery_cycles"]),
+            "cycles_with_degradation": (
+                float(oat_deg["kpis"]["battery_cycles"])
+                if oat_deg["feasible"] and isinstance(oat_deg.get("kpis"), dict)
+                else None
+            ),
+            "simultaneous_battery_kw_base": float(
+                base_res["residuals"]["max_simultaneous_battery_kw"]
+            ),
+            "simultaneous_battery_kw_with_degradation": (
+                float(oat_deg["residuals"]["max_simultaneous_battery_kw"])
+                if oat_deg["feasible"] and isinstance(oat_deg.get("residuals"), dict)
+                else None
+            ),
+        },
+        "demand_charge": {
+            "feasible": bool(oat_dc["feasible"]),
+            "status": oat_dc["status"],
+            "demand_charge_eur_per_kw": demand_charge,
+            "delta_eur": _delta_or_none(oat_dc_total, base_cost),
+            "total_cost_delta_eur": _delta_or_none(oat_dc_total, base_cost),
+            "energy_bill_delta_eur": _delta_or_none(oat_dc_energy, base_cost),
+            "demand_charge_cost_eur": (
+                float(oat_dc["kpis"]["demand_charge_cost_eur"])
+                if oat_dc["feasible"] and isinstance(oat_dc.get("kpis"), dict)
+                else None
+            ),
+            "peak_import_kw_base": base_peak,
+            "peak_import_kw_with_charge": oat_dc_peak,
+            "peak_shaving_kw": (
+                base_peak - oat_dc_peak if oat_dc_peak is not None else None
+            ),
+        },
+        "objective_export_min": {
+            "feasible": bool(oat_export_free["feasible"])
+            and bool(oat_export_cyclic["feasible"]),
+            "status": (
+                oat_export_cyclic["status"]
+                if not oat_export_cyclic["feasible"]
+                else oat_export_free["status"]
+            ),
+            "free_feasible": bool(oat_export_free["feasible"]),
+            "free_status": oat_export_free["status"],
+            "cyclic_feasible": bool(oat_export_cyclic["feasible"]),
+            "cyclic_status": oat_export_cyclic["status"],
+            "delta_eur": _delta_or_none(oat_export_cyclic_bill, base_cost),
+            "free_terminal_bill_delta_eur": _delta_or_none(
+                oat_export_free_bill, base_cost
+            ),
+            "cyclic_bill_delta_eur": _delta_or_none(oat_export_cyclic_bill, base_cost),
+            "pure_objective_delta_given_cyclic_eur": _delta_or_none(
+                oat_export_cyclic_bill, oat_cyclic_cost
+            ),
+            "export_min_cyclic_bill_eur": oat_export_cyclic_bill,
+        },
+        "pv_curtailment": {
+            "feasible": bool(oat_curtail["feasible"]),
+            "status": oat_curtail["status"],
+            "delta_eur": _delta_or_none(oat_curtail_cost, base_cost),
+            "cost_eur": oat_curtail_cost,
+            "curtailed_kwh": (
+                float(oat_curtail["kpis"]["total_pv_curtailed_kwh"])
+                if oat_curtail["feasible"] and isinstance(oat_curtail.get("kpis"), dict)
+                else None
+            ),
+        },
+    }
+
+    waterfalls: dict[str, dict[str, Any]] = {
+        "pypsa_native": wf_pypsa,
+        "oemof_solph_native": wf_oemof,
+        "emhass_reopt_native": wf_emhass,
+        "ezcross_engine_export_min": wf_engine,
+    }
+    all_variants_feasible = all(
+        bool(entry["feasible"]) for entry in one_at_a_time_deltas.values()
+    ) and all(bool(wf["feasible"]) for wf in waterfalls.values())
 
     return {
-        "status": "optimal",
+        "status": "optimal" if all_variants_feasible else "partial",
         "baseline_cost_eur": base_cost,
-        "one_at_a_time_deltas": {
-            "cyclic_soc": {
-                "delta_eur": oat_cyclic_cost - base_cost,
-                "cost_eur": oat_cyclic_cost,
-                "base_terminal_soc_depletion_kwh": init_soc - base_term_soc,
-            },
-            "pypsa_periodic_wrap": {
-                "delta_eur": oat_periodic_cost - base_cost,
-                "cost_eur": oat_periodic_cost,
-                "optimal_periodic_soc_kwh": float(
-                    oat_periodic["kpis"]["terminal_soc_kwh"]
-                ),
-            },
-            "standing_loss": {
-                "standing_loss_per_hour": standing_loss,
-                "delta_eur": oat_loss_cost - base_cost,
-                "cost_eur": oat_loss_cost,
-            },
-            "degradation_cost": {
-                "degradation_cost_eur_per_kwh": degradation_cost,
-                "total_cost_delta_eur": oat_deg_total - base_cost,
-                "energy_bill_delta_eur": oat_deg_energy - base_cost,
-                "degradation_charge_eur": float(
-                    oat_deg["kpis"]["degradation_cost_eur"]
-                ),
-                "cycles_base": float(base_res["kpis"]["battery_cycles"]),
-                "cycles_with_degradation": float(oat_deg["kpis"]["battery_cycles"]),
-                "simultaneous_battery_kw_base": float(
-                    base_res["residuals"]["max_simultaneous_battery_kw"]
-                ),
-                "simultaneous_battery_kw_with_degradation": float(
-                    oat_deg["residuals"]["max_simultaneous_battery_kw"]
-                ),
-            },
-            "demand_charge": {
-                "demand_charge_eur_per_kw": demand_charge,
-                "total_cost_delta_eur": oat_dc_total - base_cost,
-                "energy_bill_delta_eur": oat_dc_energy - base_cost,
-                "demand_charge_cost_eur": float(
-                    oat_dc["kpis"]["demand_charge_cost_eur"]
-                ),
-                "peak_import_kw_base": base_peak,
-                "peak_import_kw_with_charge": oat_dc_peak,
-                "peak_shaving_kw": base_peak - oat_dc_peak,
-            },
-            "objective_export_min": {
-                "free_terminal_bill_delta_eur": oat_export_free_bill - base_cost,
-                "cyclic_bill_delta_eur": oat_export_cyclic_bill - base_cost,
-                "pure_objective_delta_given_cyclic_eur": (
-                    oat_export_cyclic_bill - oat_cyclic_cost
-                ),
-                "export_min_cyclic_bill_eur": oat_export_cyclic_bill,
-            },
-            "pv_curtailment": {
-                "delta_eur": oat_curtail_cost - base_cost,
-                "cost_eur": oat_curtail_cost,
-                "curtailed_kwh": float(oat_curtail["kpis"]["total_pv_curtailed_kwh"]),
-            },
-        },
-        "waterfalls": {
-            "pypsa_native": {
-                "baseline_eur": base_cost,
-                "target_eur": pypsa_native_cost,
-                "total_delta_eur": pypsa_native_cost - base_cost,
-                "steps": wf_pypsa_steps,
-                "unexplained_residual_eur": abs(
-                    (pypsa_native_cost - base_cost) - wf_pypsa_sum
-                ),
-            },
-            "oemof_solph_native": {
-                "baseline_eur": base_cost,
-                "target_eur": oemof_native_cost,
-                "total_delta_eur": oemof_native_cost - base_cost,
-                "steps": wf_oemof_steps,
-                "unexplained_residual_eur": abs(
-                    (oemof_native_cost - base_cost) - wf_oemof_sum
-                ),
-            },
-            "emhass_reopt_native": {
-                "baseline_eur": base_cost,
-                "target_eur": emhass_native_cost,
-                "total_delta_eur": emhass_native_cost - base_cost,
-                "steps": wf_emhass_steps,
-                "unexplained_residual_eur": abs(
-                    (emhass_native_cost - base_cost) - wf_emhass_sum
-                ),
-            },
-            "ezcross_engine_export_min": {
-                "baseline_eur": base_cost,
-                "target_eur": oat_export_cyclic_bill,
-                "total_delta_eur": oat_export_cyclic_bill - base_cost,
-                "steps": wf_engine_steps,
-                "unexplained_residual_eur": abs(
-                    (oat_export_cyclic_bill - base_cost) - wf_engine_sum
-                ),
-            },
-        },
+        "one_at_a_time_deltas": one_at_a_time_deltas,
+        "waterfalls": waterfalls,
     }
 
 
@@ -2187,6 +2344,12 @@ def compare_ems_tool_results(payload: dict[str, Any]) -> dict[str, Any]:
                 "standing_loss_per_hour": ext_spec.get("standing_loss_per_hour", 0.0),
                 "degradation_cost_eur_per_kwh": ext_spec.get(
                     "degradation_cost_eur_per_kwh", 0.0
+                ),
+                "charge_variable_cost_eur_per_kwh": ext_spec.get(
+                    "charge_variable_cost_eur_per_kwh"
+                ),
+                "discharge_variable_cost_eur_per_kwh": ext_spec.get(
+                    "discharge_variable_cost_eur_per_kwh"
                 ),
                 "demand_charge_eur_per_kw": ext_spec.get(
                     "demand_charge_eur_per_kw", 0.0
