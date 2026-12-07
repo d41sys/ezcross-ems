@@ -1228,3 +1228,157 @@ class TestLoggingHardening:
         bad_level: Any = None
         logging_mod.setup_logging(bad_level)
         assert root.level == logging.INFO
+
+
+class TestRound17CoreHardeningRegressions:
+    """Regressions for Round 17 deep PR review findings (310-1 through 310-6)."""
+
+    def test_bounded_memory_storage_thread_safe_and_enforces_max_keys(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        storage = rate_limit_mod.BoundedMemoryStorage(max_keys=50)
+        errors: list[Exception] = []
+        max_seen = 0
+
+        def worker(tid: int) -> None:
+            nonlocal max_seen
+            try:
+                for i in range(60):
+                    storage.incr(f"k-{tid}-{i}", expiry=60)
+                    cur = len(storage.storage)
+                    if cur > max_seen:
+                        max_seen = cur
+            except Exception as exc:  # pragma: no cover - regression guard
+                errors.append(exc)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = [pool.submit(worker, t) for t in range(8)]
+            for fut in futs:
+                fut.result()
+
+        assert errors == []
+        assert len(storage.storage) <= 50
+        assert max_seen <= 50
+
+    @pytest.mark.asyncio
+    async def test_check_redis_rate_limit_preserves_count_on_post_incr_ttl_error(
+        self,
+    ) -> None:
+        from redis.exceptions import TimeoutError as RedisTimeoutError
+
+        class _FlakyTtlRedis:
+            def __init__(self) -> None:
+                self.count = 0
+
+            async def incr(self, _key: str) -> int:
+                self.count += 1
+                return self.count
+
+            async def ttl(self, _key: str) -> int:
+                if self.count >= 3:
+                    raise RedisTimeoutError("ttl timed out")
+                return 60
+
+            async def expire(self, _key: str, _window: int) -> bool:
+                return True
+
+        client = _FlakyTtlRedis()
+        results = [
+            await rate_limit_mod.check_redis_rate_limit(
+                client, "r17-ttl-key", limit=2, window_seconds=60
+            )
+            for _ in range(3)
+        ]
+        assert results == [(True, 1), (True, 0), (False, 0)]
+
+    def test_validate_limit_string_rejects_per_zero_window(self) -> None:
+        with pytest.raises(ValueError, match="positive"):
+            rate_limit_mod.validate_limit_string("10 per 0 minute")
+        with pytest.raises(ValueError, match="positive"):
+            rate_limit_mod.validate_limit_string("5 per 00 seconds")
+
+    def test_json_dict_cookie_and_auth_redaction_preserves_trailing_context(
+        self,
+    ) -> None:
+        json_pw = _dummy_val("jsonpw")
+        dict_pw = _dummy_val("dictpw")
+        api_key = "-".join(("sk", "live", "r17", "9999"))
+        drf_tok = _dummy_val("drftok")
+        sess_cookie = _dummy_val("sesscookie")
+        bearer_tok = _dummy_val("btok")
+
+        json_msg = f'Failed payload {{"password": "{json_pw}", "api_key": "{api_key}"}}'
+        dict_msg = f"Dict repr {{'password': '{dict_pw}', 'token': '{drf_tok}'}}"
+        hdr_msg = (
+            f"Authorization: Token {drf_tok} X-API-Key: {api_key} "
+            f"Cookie: theme=dark; session_id={sess_cookie}"
+        )
+        ctx_msg = f"Authorization: Bearer {bearer_tok} user_id=42 path=/api/v1/projects"
+
+        fmt = logging_mod.JSONFormatter()
+        for msg in (json_msg, dict_msg, hdr_msg, ctx_msg):
+            rec = logging.LogRecord(
+                name="test.r17",
+                level=logging.INFO,
+                pathname=__file__,
+                lineno=1,
+                msg=msg,
+                args=(),
+                exc_info=None,
+            )
+            logged = fmt.format(rec)
+            err = errors_mod.ErrorResponse(
+                error_code="BAD_REQUEST", message=msg
+            ).model_dump_json()
+            for secret in (json_pw, dict_pw, api_key, drf_tok, sess_cookie, bearer_tok):
+                assert secret not in logged
+                assert secret not in err
+
+        ctx_rec = logging.LogRecord(
+            name="test.r17",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg=ctx_msg,
+            args=(),
+            exc_info=None,
+        )
+        logged_ctx = json.loads(fmt.format(ctx_rec))["message"]
+        assert "user_id=42 path=/api/v1/projects" in logged_ctx
+
+    def test_security_handles_inf_exp_and_lone_surrogates(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import base64
+        import hashlib
+        import hmac
+
+        header_b64 = (
+            base64.urlsafe_b64encode(b'{"alg":"HS256","typ":"JWT"}')
+            .rstrip(b"=")
+            .decode("ascii")
+        )
+        payload_b64 = (
+            base64.urlsafe_b64encode(b'{"sub":"1","type":"access","exp":1e500}')
+            .rstrip(b"=")
+            .decode("ascii")
+        )
+        signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+        sig = hmac.new(
+            security_mod.settings.SECRET_KEY.encode("utf-8"),
+            signing_input,
+            hashlib.sha256,
+        ).digest()
+        sig_b64 = base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+        inf_tok = f"{header_b64}.{payload_b64}.{sig_b64}"
+
+        assert security_mod.verify_token(inf_tok) is None
+
+        hashed = security_mod.hash_password("ValidPass123!")
+        assert security_mod.verify_password("\ud800", hashed) is False
+        monkeypatch.setattr(
+            security_mod.settings, "EZC_SERVER_SECRET", "expected-secret"
+        )
+        assert security_mod.server_secret_matches("\ud800") is False
+        monkeypatch.setattr(security_mod.settings, "EZC_SERVER_SECRET", "\ud800")
+        assert security_mod.server_secret_matches("actual-secret") is False

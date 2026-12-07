@@ -27,8 +27,18 @@ DEFAULT_MAX_MEMORY_BUCKETS = 10_000
 _MAX_CLIENT_IP_LENGTH = 64
 _MAX_REDIS_KEY_LENGTH = 256
 _SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
-# limits.parse_many silently coerces "10/0minute" to "10/1minute"; reject explicitly.
-_NON_POSITIVE_WINDOW_RE = re.compile(r"/\s*(?:0+(?:\b|[^0-9])|-\d+)")
+# limits.parse_many silently coerces "10/0minute" and "10 per 0 minute" to 1 minute; reject explicitly.
+_NON_POSITIVE_WINDOW_RE = re.compile(
+    r"(?i)(?:/|(?<![a-z])per(?![a-z]))\s*(?:0+(?:\b|[^0-9])|-\d+)"
+)
+
+_REDIS_INCR_WITH_TTL_LUA = """
+local current = redis.call('INCR', KEYS[1])
+if current == 1 or redis.call('TTL', KEYS[1]) == -1 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1]))
+end
+return current
+"""
 
 
 def _has_control_chars(value: str) -> bool:
@@ -112,8 +122,11 @@ class BoundedMemoryStorage(MemoryStorage):
                 self.locks.pop(expired_key, None)
 
             while len(self.storage) >= self.max_keys:
+                keys = list(self.storage.keys())
+                if not keys:
+                    return
                 victim = min(
-                    self.storage.keys(),
+                    keys,
                     key=lambda k: self.expirations.get(k, 0.0),
                 )
                 self.storage.pop(victim, None)
@@ -131,8 +144,9 @@ class BoundedMemoryStorage(MemoryStorage):
         ):
             raise ValueError("expiry must be a positive finite number")
 
-        self._evict_if_needed(key, time.time())
-        return int(super().incr(key, expiry, amount))
+        with self._evict_lock:
+            self._evict_if_needed(key, time.time())
+            return int(super().incr(key, expiry, amount))
 
     def reset(self) -> int | None:
         with self._evict_lock:
@@ -206,26 +220,50 @@ async def check_redis_rate_limit(
         raise ValueError("window_seconds must be a positive integer")
 
     redis_key = f"ratelimit:{key}"
+    count: int | None = None
     try:
-        count = int(await redis_client.incr(redis_key))
-        if count == 1:
-            await redis_client.expire(redis_key, window_seconds)
-        else:
-            ttl = await redis_client.ttl(redis_key)
-            if ttl == -1:
-                logger.warning("Healing missing TTL on rate limit key %s", redis_key)
-                await redis_client.expire(redis_key, window_seconds)
-    except (aioredis.RedisError, OSError):
-        logger.warning(
-            "Redis unavailable during rate limit check for %s; using bounded in-memory fallback",
-            redis_key,
-        )
-        store = (
-            fallback_storage
-            if fallback_storage is not None
-            else _redis_fallback_storage
-        )
-        count = store.incr(redis_key, float(window_seconds))
+        eval_fn = getattr(redis_client, "eval", None)
+        if callable(eval_fn):
+            try:
+                count = int(
+                    await eval_fn(
+                        _REDIS_INCR_WITH_TTL_LUA, 1, redis_key, window_seconds
+                    )
+                )
+            except (NotImplementedError, aioredis.ResponseError):
+                count = None
 
+        if count is None:
+            count = int(await redis_client.incr(redis_key))
+            try:
+                if count == 1:
+                    await redis_client.expire(redis_key, window_seconds)
+                else:
+                    ttl = await redis_client.ttl(redis_key)
+                    if ttl == -1:
+                        logger.warning(
+                            "Healing missing TTL on rate limit key %s", redis_key
+                        )
+                        await redis_client.expire(redis_key, window_seconds)
+            except (aioredis.RedisError, OSError):
+                logger.warning(
+                    "Redis TTL/EXPIRE failed after INCR for %s; enforcing authoritative Redis count %d",
+                    redis_key,
+                    count,
+                )
+    except (aioredis.RedisError, OSError):
+        if count is None:
+            logger.warning(
+                "Redis unavailable during rate limit check for %s; using bounded in-memory fallback",
+                redis_key,
+            )
+            store = (
+                fallback_storage
+                if fallback_storage is not None
+                else _redis_fallback_storage
+            )
+            count = store.incr(redis_key, float(window_seconds))
+
+    assert count is not None
     remaining = max(0, limit - count)
     return count <= limit, remaining

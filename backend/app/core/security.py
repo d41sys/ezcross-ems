@@ -141,7 +141,7 @@ def verify_token(token: str, *, expected_type: str = TOKEN_TYPE_ACCESS) -> str |
                 "require_sub": True,
             },
         )
-    except (JWTError, ValueError, TypeError):
+    except (JWTError, ValueError, TypeError, OverflowError, UnicodeEncodeError):
         return None
 
     if not isinstance(payload, dict):
@@ -154,9 +154,14 @@ def verify_token(token: str, *, expected_type: str = TOKEN_TYPE_ACCESS) -> str |
             return None
 
     token_type = payload.get("type")
-    if not isinstance(token_type, str) or not secrets.compare_digest(
-        token_type.encode("utf-8"), expected_type.encode("utf-8")
-    ):
+    if not isinstance(token_type, str):
+        return None
+    try:
+        if not secrets.compare_digest(
+            token_type.encode("utf-8"), expected_type.encode("utf-8")
+        ):
+            return None
+    except UnicodeEncodeError:
         return None
 
     raw_sub = payload.get("sub")
@@ -175,8 +180,13 @@ def server_secret_matches(candidate: str | None) -> bool:
         return False
     if not isinstance(candidate, str) or not candidate:
         return False
-    # Compare UTF-8 bytes so non-ASCII inputs never raise TypeError.
-    return secrets.compare_digest(candidate.encode("utf-8"), expected.encode("utf-8"))
+    # Compare UTF-8 bytes so non-ASCII inputs never raise TypeError; reject lone surrogates.
+    try:
+        return secrets.compare_digest(
+            candidate.encode("utf-8"), expected.encode("utf-8")
+        )
+    except UnicodeEncodeError:
+        return False
 
 
 def hash_password(password: str) -> str:
@@ -205,10 +215,10 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
     if len(plain) > MAX_PASSWORD_BYTES:
         return False
-    plain_bytes = plain.encode("utf-8")
-    if len(plain_bytes) > MAX_PASSWORD_BYTES:
-        return False
     try:
+        plain_bytes = plain.encode("utf-8")
+        if len(plain_bytes) > MAX_PASSWORD_BYTES:
+            return False
         return bcrypt.checkpw(plain_bytes, hashed.encode("utf-8"))
-    except ValueError:
+    except (ValueError, UnicodeEncodeError):
         return False

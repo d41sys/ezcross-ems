@@ -29,15 +29,45 @@ _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 _CONTROL_EXCEPT_NEWLINE_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]")
 
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\b")
-_SENSITIVE_HEADER_RE = re.compile(
-    r"(?i)\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie|"
-    r"X-API-Key|X-EZC-Server-Secret)\s*:\s*([^\r\n,;'\"}\]]+)"
+_COOKIE_SEGMENT = (
+    r"""(?:[^\s;,'"\r\n)}\]]|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')+"""
+)
+_COOKIE_HEADER_RE = re.compile(
+    rf"""(?i)(?P<prefix>(?:(?P<kq>["'])(?:Cookie|Set-Cookie)(?P=kq)|\b(?:Cookie|Set-Cookie)\b)[ \t]*[=:][ \t]*)"""
+    rf"""(?:(?P<dq>"(?:\\.|[^"\\\r\n])*")|(?P<sq>'(?:\\.|[^'\\\r\n])*')|"""
+    rf"""(?!\[REDACTED\]){_COOKIE_SEGMENT}(?:[ \t]*;[ \t]*{_COOKIE_SEGMENT})*;?)"""
+)
+_AUTH_PARAM_SEGMENT = (
+    r"""(?:[^\s,;'"\r\n)}\]]|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')+"""
+)
+_AUTH_KV_PARAM = r"""[A-Za-z_][A-Za-z0-9_.-]*=(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,;'"\r\n)}\]]+)"""
+_AUTH_HEADER_RE = re.compile(
+    rf"""(?i)(?P<prefix>(?:(?P<kq>["'])(?:Proxy-Authorization|Authorization)(?P=kq)|\b(?:Proxy-Authorization|Authorization)\b)[ \t]*[=:][ \t]*)"""
+    rf"""(?:(?P<dq>"(?:\\.|[^"\\\r\n])*")|(?P<sq>'(?:\\.|[^'\\\r\n])*')|"""
+    rf"""(?!\[REDACTED\])(?:"""
+    rf"""(?:Digest|OAuth|AWS4-HMAC-SHA256|Hawk|MAC|SCRAM-SHA-256)[ \t]+{_AUTH_PARAM_SEGMENT}(?:[ \t]*,[ \t]*{_AUTH_PARAM_SEGMENT})*|"""
+    rf"""[A-Za-z][A-Za-z0-9_-]*[ \t]+{_AUTH_KV_PARAM}(?:[ \t]*,[ \t]*{_AUTH_KV_PARAM})+|"""
+    rf"""[A-Za-z][A-Za-z0-9_-]*[ \t]+(?![A-Za-z_][A-Za-z0-9_.-]*=[^=\s]|[A-Za-z][A-Za-z0-9_-]*:(?:[ \t]|$))"""
+    rf"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,;'"\r\n)}}\]]+)|"""
+    rf"""[^\s,;'"\r\n)}}\]]+))"""
+)
+_SINGLE_HEADER_RE = re.compile(
+    r"""(?i)(?P<prefix>(?:(?P<kq>["'])(?:X-API-Key|X-EZC-Server-Secret)(?P=kq)|\b(?:X-API-Key|X-EZC-Server-Secret)\b)[ \t]*[=:][ \t]*)"""
+    r"""(?:(?P<dq>"(?:\\.|[^"\\\r\n])*")|(?P<sq>'(?:\\.|[^'\\\r\n])*')|(?!\[REDACTED\])[^\s,;'"\r\n)}\]]+)"""
 )
 _AUTH_SCHEME_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
 _URL_CRED_RE = re.compile(r"(://[^/\s:@]+:)([^/\s@]+)(@)")
+_INLINE_SECRET_KEYS = (
+    r"(?:(?:[A-Za-z0-9_-]*[_-])?(?:password|passwd|pwd|secret|token|"
+    r"api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key|"
+    r"client[_-]?secret|session[_-]?id|access[_-]?key|credential|"
+    r"database[_-]?url|connection[_-]?string|dsn)"
+    r"|[A-Za-z0-9]+(?:password|passwd|secret|token|apikey|accesstoken|"
+    r"refreshtoken|privatekey|clientsecret|sessionid|accesskey))"
+)
 _INLINE_SECRET_RE = re.compile(
-    r"(?i)\b(password|passwd|pwd|secret|token|api_key|apikey|access_token|"
-    r"refresh_token|private_key)\s*([=:])\s*([^\s,;'\")}\]]+)"
+    rf"""(?i)(?P<prefix>(?:(?P<kq>["']){_INLINE_SECRET_KEYS}(?P=kq)|\b{_INLINE_SECRET_KEYS}\b)[ \t]*[=:][ \t]*)"""
+    r"""(?:(?P<dq>"(?:\\.|[^"\\\r\n])*")|(?P<sq>'(?:\\.|[^'\\\r\n])*')|(?!\[REDACTED\])[^\s,;'"\r\n)}\]]+)"""
 )
 
 _SENSITIVE_KEY_TOKENS: tuple[str, ...] = (
@@ -81,13 +111,24 @@ def _is_sensitive_key(key: str) -> bool:
     return any(tok in normalized for tok in _SENSITIVE_KEY_TOKENS)
 
 
+def _replace_secret(match: re.Match[str]) -> str:
+    prefix = match.group("prefix")
+    if match.group("dq") is not None:
+        return f'{prefix}"{REDACTED}"'
+    if match.group("sq") is not None:
+        return f"{prefix}'{REDACTED}'"
+    return f"{prefix}{REDACTED}"
+
+
 def _sanitize_str(value: str, *, allow_newlines: bool = False) -> str:
     cleaned = _ANSI_ESCAPE_RE.sub("", value)
-    cleaned = _SENSITIVE_HEADER_RE.sub(rf"\1: {REDACTED}", cleaned)
+    cleaned = _COOKIE_HEADER_RE.sub(_replace_secret, cleaned)
+    cleaned = _AUTH_HEADER_RE.sub(_replace_secret, cleaned)
+    cleaned = _SINGLE_HEADER_RE.sub(_replace_secret, cleaned)
     cleaned = _JWT_RE.sub(REDACTED, cleaned)
     cleaned = _AUTH_SCHEME_RE.sub(rf"\1 {REDACTED}", cleaned)
     cleaned = _URL_CRED_RE.sub(rf"\1{REDACTED}\3", cleaned)
-    cleaned = _INLINE_SECRET_RE.sub(rf"\1\2{REDACTED}", cleaned)
+    cleaned = _INLINE_SECRET_RE.sub(_replace_secret, cleaned)
     if allow_newlines:
         cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
         cleaned = _CONTROL_EXCEPT_NEWLINE_RE.sub(" ", cleaned)
