@@ -11,14 +11,17 @@
  */
 
 import type { Asker, QuestionAnswer, QuestionRequest } from "@ezcross/ezc-harness";
-import type { Io } from "./io.ts";
+import { formatError, type Io } from "./io.ts";
 
 const ANSWERED_BY = "cli:user";
 
 function formatQuestion(request: QuestionRequest): string {
-	const lines = [`? ${request.question}`];
-	for (const issue of request.confirmIssues ?? []) lines.push(`  ! ${issue.id}: ${issue.message}`);
-	request.options.forEach((option, index) => {
+	const question = typeof request.question === "string" ? request.question : "";
+	const lines = [`? ${question}`];
+	const confirmIssues = Array.isArray(request.confirmIssues) ? request.confirmIssues : [];
+	for (const issue of confirmIssues) lines.push(`  ! ${issue.id}: ${issue.message}`);
+	const options = Array.isArray(request.options) ? request.options : [];
+	options.forEach((option, index) => {
 		const hint = index === request.recommended ? " (recommended)" : "";
 		const detail = option.description ? ` - ${option.description}` : "";
 		lines.push(`  ${index + 1}) ${option.label}${hint}${detail}`);
@@ -28,26 +31,66 @@ function formatQuestion(request: QuestionRequest): string {
 
 export function makeAsker(io: Io): Asker {
 	return async (request, signal) => {
+		if (signal?.aborted) return { cancelled: true };
+
+		const options = Array.isArray(request.options) ? request.options : [];
 		io.stdout(formatQuestion(request));
-		const prompt = request.options.length > 0 ? `Number (1-${request.options.length}) or your own answer: ` : "Your answer: ";
+		const prompt = options.length > 0 ? `Number (1-${options.length}) or your own answer: ` : "Your answer: ";
+
+		let settledByAbort = false;
+		let onAbort: (() => void) | undefined;
 		const cancelled = new Promise<null>(resolve => {
-			if (signal?.aborted) resolve(null);
-			signal?.addEventListener("abort", () => resolve(null), { once: true });
-		});
-		for (;;) {
-			const line = await Promise.race([io.readLine(prompt), cancelled]);
-			if (line === null) return { cancelled: true };
-			const text = line.trim();
-			if (text.length === 0) continue;
-			if (/^\d+$/.test(text)) {
-				const option = request.options[Number(text) - 1];
-				if (option) return { selected: option.label, answeredBy: ANSWERED_BY } satisfies QuestionAnswer;
-				if (request.options.length > 0) {
-					io.stdout(`No option ${text}.\n`);
-					continue;
-				}
+			onAbort = () => {
+				settledByAbort = true;
+				resolve(null);
+			};
+			if (signal?.aborted) {
+				onAbort();
+			} else {
+				signal?.addEventListener("abort", onAbort, { once: true });
 			}
-			return { custom: text, answeredBy: ANSWERED_BY } satisfies QuestionAnswer;
+		});
+
+		try {
+			for (;;) {
+				if (signal?.aborted) return { cancelled: true };
+				const readPromise = io.readLine(prompt);
+				// Ensure a rejection on an abandoned read after abort does not become an unhandled rejection.
+				readPromise.then(
+					() => undefined,
+					error => {
+						if (settledByAbort) {
+							io.stderr(`[asker] abandoned input read failed: ${formatError(error)}\n`);
+						}
+					},
+				);
+
+				let line: string | null;
+				try {
+					line = await Promise.race([readPromise, cancelled]);
+				} catch (error) {
+					io.stderr(`[asker] input read error: ${formatError(error)}\n`);
+					return { cancelled: true };
+				}
+
+				if (line === null || signal?.aborted) return { cancelled: true };
+				const text = line.trim();
+				if (text.length === 0) continue;
+				if (/^\d+$/.test(text)) {
+					const choice = Number(text);
+					if (Number.isSafeInteger(choice) && choice >= 1 && choice <= options.length) {
+						const option = options[choice - 1];
+						if (option) return { selected: option.label, answeredBy: ANSWERED_BY } satisfies QuestionAnswer;
+					}
+					if (options.length > 0) {
+						io.stdout(`No option ${text}.\n`);
+						continue;
+					}
+				}
+				return { custom: text, answeredBy: ANSWERED_BY } satisfies QuestionAnswer;
+			}
+		} finally {
+			if (onAbort) signal?.removeEventListener("abort", onAbort);
 		}
 	};
 }

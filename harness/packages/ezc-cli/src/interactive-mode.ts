@@ -10,7 +10,7 @@
  */
 
 import type { AgentSession } from "@ezcross/ezc-harness";
-import type { Io } from "./io.ts";
+import { formatError, type Io } from "./io.ts";
 import { createSessionRenderer } from "./render.ts";
 
 export interface InteractiveModeOptions {
@@ -23,7 +23,7 @@ export interface InteractiveModeOptions {
 
 /**
  * Read lines until EOF or `/quit`. Ctrl-C aborts the active run; a second
- * Ctrl-C while idle exits.
+ * Ctrl-C exits.
  */
 export async function runInteractiveMode(options: InteractiveModeOptions): Promise<number> {
 	const { session, io } = options;
@@ -33,22 +33,47 @@ export async function runInteractiveMode(options: InteractiveModeOptions): Promi
 		traceFile: options.traceFile,
 	});
 	const unsubscribe = session.subscribe(event => {
-		renderer.handle(event);
+		try {
+			renderer.handle(event);
+		} catch (error) {
+			io.stderr(`[chat] render error: ${formatError(error)}\n`);
+		}
 	});
 
 	let busy = false;
 	let exitRequested = false;
 	let sigintCount = 0;
 
+	let resolveExit: (() => void) | undefined;
+	const exitWait = new Promise<null>(resolve => {
+		resolveExit = () => resolve(null);
+	});
+
+	const safeAbort = () => {
+		try {
+			session.abort();
+		} catch (error) {
+			io.stderr(`[chat] abort error: ${formatError(error)}\n`);
+		}
+	};
+
 	const onSigInt = () => {
 		sigintCount += 1;
 		if (busy) {
+			if (sigintCount >= 2) {
+				exitRequested = true;
+				resolveExit?.();
+				io.stderr("\n^C exiting...\n");
+				safeAbort();
+				return;
+			}
 			io.stderr("\n^C aborting run (Ctrl-C again to exit)\n");
-			session.abort();
+			safeAbort();
 			return;
 		}
 		if (sigintCount >= 2) {
 			exitRequested = true;
+			resolveExit?.();
 			io.stderr("\n");
 			return;
 		}
@@ -56,7 +81,9 @@ export async function runInteractiveMode(options: InteractiveModeOptions): Promi
 	};
 	process.on("SIGINT", onSigInt);
 
-	io.stdout(`ezc chat — model ${session.model.provider}/${session.model.id} — /quit to exit\n`);
+	const provider = session.model?.provider ?? "unknown";
+	const modelId = session.model?.id ?? "unknown";
+	io.stdout(`ezc chat — model ${provider}/${modelId} — /quit to exit\n`);
 
 	try {
 		if (options.initialPrompt?.trim()) {
@@ -64,14 +91,32 @@ export async function runInteractiveMode(options: InteractiveModeOptions): Promi
 			sigintCount = 0;
 			try {
 				await session.prompt(options.initialPrompt.trim());
+			} catch (error) {
+				io.stderr(`${formatError(error)}\n`);
 			} finally {
 				busy = false;
 			}
 		}
 
 		while (!exitRequested) {
-			const line = await io.readLine("> ");
-			if (line === null) break;
+			const readPromise = io.readLine("> ");
+			readPromise.then(
+				() => undefined,
+				error => {
+					if (exitRequested) {
+						io.stderr(`[chat] abandoned input read failed: ${formatError(error)}\n`);
+					}
+				},
+			);
+
+			let line: string | null;
+			try {
+				line = await Promise.race([readPromise, exitWait]);
+			} catch (error) {
+				io.stderr(`[chat] input error: ${formatError(error)}\n`);
+				break;
+			}
+			if (line === null || exitRequested) break;
 			const text = line.trim();
 			if (!text) continue;
 			if (text === "/quit" || text === "/exit") break;
@@ -81,7 +126,7 @@ export async function runInteractiveMode(options: InteractiveModeOptions): Promi
 			try {
 				await session.prompt(text);
 			} catch (error) {
-				io.stderr(`${error instanceof Error ? error.message : String(error)}\n`);
+				io.stderr(`${formatError(error)}\n`);
 			} finally {
 				busy = false;
 			}
@@ -89,8 +134,17 @@ export async function runInteractiveMode(options: InteractiveModeOptions): Promi
 		}
 	} finally {
 		process.off("SIGINT", onSigInt);
-		await session.close();
-		unsubscribe();
+		try {
+			await session.close();
+		} catch (closeError) {
+			io.stderr(`[chat] failed to close session: ${formatError(closeError)}\n`);
+		} finally {
+			try {
+				unsubscribe();
+			} catch (unsubError) {
+				io.stderr(`[chat] unsubscribe error: ${formatError(unsubError)}\n`);
+			}
+		}
 	}
 
 	return 0;

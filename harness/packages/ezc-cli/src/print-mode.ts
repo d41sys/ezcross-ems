@@ -8,7 +8,7 @@
  */
 
 import type { AgentSession, SessionStopReason } from "@ezcross/ezc-harness";
-import type { Io } from "./io.ts";
+import { formatError, type Io, safeJsonStringify } from "./io.ts";
 import { createSessionRenderer } from "./render.ts";
 
 export interface PrintModeOptions {
@@ -33,36 +33,76 @@ export async function runPrintMode(options: PrintModeOptions): Promise<number> {
 		traceFile: options.traceFile,
 	});
 	const unsubscribe = options.session.subscribe(event => {
-		renderer.handle(event);
+		try {
+			renderer.handle(event);
+		} catch (error) {
+			options.io.stderr(`[print-mode] render error: ${formatError(error)}\n`);
+		}
 	});
 
-	let outcome: SessionStopReason;
+	const onSigInt = () => {
+		options.io.stderr("\n^C aborting run\n");
+		try {
+			options.session.abort();
+		} catch (error) {
+			options.io.stderr(`[print-mode] abort error: ${formatError(error)}\n`);
+		}
+	};
+	process.on("SIGINT", onSigInt);
+
+	let outcome: SessionStopReason = "error";
+	let promptFailed = false;
+	let closeFailed = false;
 	try {
 		outcome = await options.session.prompt(options.prompt);
+	} catch (error) {
+		promptFailed = true;
+		options.io.stderr(`${formatError(error)}\n`);
 	} finally {
-		await options.session.close();
-		unsubscribe();
+		process.off("SIGINT", onSigInt);
+		try {
+			await options.session.close();
+		} catch (closeError) {
+			closeFailed = true;
+			options.io.stderr(`[print-mode] failed to close session: ${formatError(closeError)}\n`);
+		} finally {
+			try {
+				unsubscribe();
+			} catch (unsubError) {
+				options.io.stderr(`[print-mode] unsubscribe error: ${formatError(unsubError)}\n`);
+			}
+		}
 	}
 
+	if (promptFailed) return 1;
+
+	const messages = Array.isArray(options.session.messages) ? options.session.messages : [];
 	if (options.json) {
 		options.io.stdout(
-			`${JSON.stringify({
+			`${safeJsonStringify({
 				type: "transcript",
 				outcome,
-				messages: options.session.messages,
+				messages,
 			})}\n`,
 		);
 	} else if (!renderer.lastAssistantText()) {
 		// Renderer already printed streaming/non-streaming text when present.
-		const last = [...options.session.messages].reverse().find(m => m.role === "assistant");
-		if (last && last.role === "assistant") {
-			const text = last.content
-				.filter(b => b.type === "text")
+		const last = [...messages].reverse().find(m => m && m.role === "assistant");
+		if (last && last.role === "assistant" && Array.isArray(last.content)) {
+			const blocks: readonly unknown[] = last.content;
+			const text = blocks
+				.filter(
+					(b): b is { type: "text"; text: string } =>
+						b !== null &&
+						typeof b === "object" &&
+						(b as { type?: unknown }).type === "text" &&
+						typeof (b as { text?: unknown }).text === "string",
+				)
 				.map(b => b.text)
 				.join("");
 			if (text) options.io.stdout(`${text}\n`);
 		}
 	}
 
-	return FAIL_REASONS[outcome] ? 1 : 0;
+	return closeFailed || Object.hasOwn(FAIL_REASONS, outcome) ? 1 : 0;
 }
