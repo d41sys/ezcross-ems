@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,14 @@ DEFAULT_PRICE_CSV = str(
 )  # price not used by runner; reuse demand as placeholder
 
 
+def _as_dict(value: Any, name: str) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a mapping, got {type(value).__name__}")
+    return value
+
+
 def _get_str(d: dict[str, Any], key: str, default: str = "") -> str:
     v = d.get(key)
     return v if isinstance(v, str) else default
@@ -34,18 +43,62 @@ def _get_str(d: dict[str, Any], key: str, default: str = "") -> str:
 
 def _get_float(d: dict[str, Any], key: str, default: float = 0.0) -> float:
     v = d.get(key)
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        raise ValueError(f"Field '{key}' must be a finite number, not bool")
     if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, str):
-        try:
-            return float(v)
-        except ValueError:
+        parsed = float(v)
+    elif isinstance(v, str):
+        stripped = v.strip()
+        if not stripped:
             return default
-    return default
+        try:
+            parsed = float(stripped)
+        except ValueError as exc:
+            raise ValueError(
+                f"Field '{key}' must be a finite number, got {v!r}"
+            ) from exc
+    else:
+        raise ValueError(
+            f"Field '{key}' must be a finite number, got {type(v).__name__}"
+        )
+    if not math.isfinite(parsed):
+        raise ValueError(f"Field '{key}' must be finite, got {v!r}")
+    return parsed
 
 
 def _get_int(d: dict[str, Any], key: str, default: int = 0) -> int:
-    return int(_get_float(d, key, float(default)))
+    v = d.get(key)
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        raise ValueError(f"Field '{key}' must be an integer, not bool")
+    if isinstance(v, int):
+        return v
+    parsed = _get_float(d, key, float(default))
+    if not parsed.is_integer():
+        raise ValueError(f"Field '{key}' must be an integer, got {v!r}")
+    return int(parsed)
+
+
+def _resolve_csv_path(raw_value: Any, default: str, field_name: str) -> str:
+    if raw_value is None:
+        return default
+    if not isinstance(raw_value, str):
+        raise ValueError(
+            f"{field_name} must be a path string, got {type(raw_value).__name__}"
+        )
+    stripped = raw_value.strip()
+    if not stripped:
+        return default
+    if "\x00" in stripped:
+        raise ValueError(f"{field_name} must not contain null bytes")
+    if ".." in Path(stripped).parts:
+        raise ValueError(
+            f"{field_name} must not contain parent-directory traversal ('..')"
+        )
+    return stripped
 
 
 def map_metadata_to_runtime_input(
@@ -60,19 +113,34 @@ def map_metadata_to_runtime_input(
     - Uploaded CSV paths are used when available; default files are used otherwise.
     - Dormant fields are preserved in hidden_fields without being discarded.
     """
-    building_info: dict[str, Any] = metadata.get("building_info") or {}
-    asset_files: dict[str, Any] = metadata.get("asset_files") or {}
+    if not isinstance(simulation_row, dict):
+        raise ValueError("simulation_row must be a mapping")
+    meta = _as_dict(metadata, "metadata")
+    building_info = _as_dict(meta.get("building_info"), "building_info")
+    asset_files = _as_dict(meta.get("asset_files"), "asset_files")
 
-    demand_upload = asset_files.get("electricity_demand_csv") or {}
-    pv_upload = asset_files.get("pv_generation_csv") or {}
+    demand_upload = _as_dict(
+        asset_files.get("electricity_demand_csv"), "electricity_demand_csv"
+    )
+    pv_upload = _as_dict(asset_files.get("pv_generation_csv"), "pv_generation_csv")
 
-    demand_csv_path = _get_str(demand_upload, "path") or DEFAULT_DEMAND_CSV
-    pv_csv_path = _get_str(pv_upload, "path") or DEFAULT_PRODUCTION_CSV
+    demand_csv_path = _resolve_csv_path(
+        demand_upload.get("path"), DEFAULT_DEMAND_CSV, "demand_csv_path"
+    )
+    pv_csv_path = _resolve_csv_path(
+        pv_upload.get("path"), DEFAULT_PRODUCTION_CSV, "pv_csv_path"
+    )
 
     # Efficiency values in the metadata are percentages (e.g. 95.0).
     # The solver expects fractions (0..1).
     charge_eff_pct = _get_float(simulation_row, "chargeEff", 95.0)
     disch_eff_pct = _get_float(simulation_row, "dischargeEff", 95.0)
+    if not (0.0 < charge_eff_pct <= 100.0):
+        raise ValueError(f"Field 'chargeEff' must be in (0, 100], got {charge_eff_pct}")
+    if not (0.0 < disch_eff_pct <= 100.0):
+        raise ValueError(
+            f"Field 'dischargeEff' must be in (0, 100], got {disch_eff_pct}"
+        )
 
     hidden_fields: dict[str, Any] = {
         "use_thermal_demand": building_info.get("useThermalDemand", True),
@@ -135,30 +203,51 @@ def map_metadata_to_runtime(
     Raises:
         ValueError: when *simulation_row_id* is not found in ``metadata``.
     """
+    meta = _as_dict(metadata, "metadata")
+    if not isinstance(simulation_row_id, str) or not simulation_row_id.strip():
+        raise ValueError("simulation_row_id must be a non-empty string")
+
     # ── Locate the requested simulation row ──────────────────────────────────
-    rows: list[dict[str, Any]] = metadata.get("simulation_rows") or []
-    row = next((r for r in rows if r.get("id") == simulation_row_id), None)
+    raw_rows = meta.get("simulation_rows")
+    if raw_rows is None:
+        rows: list[Any] = []
+    elif isinstance(raw_rows, list):
+        rows = raw_rows
+    else:
+        raise ValueError("simulation_rows must be a list")
+
+    row = next(
+        (r for r in rows if isinstance(r, dict) and r.get("id") == simulation_row_id),
+        None,
+    )
     if row is None:
         raise ValueError(f"Simulation row '{simulation_row_id}' not found in metadata")
 
     # ── Resolve CSV file paths (uploaded > env-var default) ──────────────────
-    asset_files: dict[str, Any] = metadata.get("asset_files") or {}
-    demand_csv = (asset_files.get("electricity_demand_csv") or {}).get(
-        "filePath"
-    ) or _DEFAULT_DEMAND_PATH
-    pv_csv = (asset_files.get("pv_generation_csv") or {}).get(
-        "filePath"
-    ) or _DEFAULT_PV_PATH
-    price_csv = _DEFAULT_PRICE_PATH
+    asset_files = _as_dict(meta.get("asset_files"), "asset_files")
+    demand_entry = _as_dict(
+        asset_files.get("electricity_demand_csv"), "electricity_demand_csv"
+    )
+    pv_entry = _as_dict(asset_files.get("pv_generation_csv"), "pv_generation_csv")
+
+    demand_csv = _resolve_csv_path(
+        demand_entry.get("filePath"), _DEFAULT_DEMAND_PATH, "demand_csv_path"
+    )
+    pv_csv = _resolve_csv_path(
+        pv_entry.get("filePath"), _DEFAULT_PV_PATH, "pv_csv_path"
+    )
+    price_csv = _resolve_csv_path(
+        _DEFAULT_PRICE_PATH, DEFAULT_PRICE_CSV, "price_csv_path"
+    )
 
     # ── Collect hidden / dormant fields ──────────────────────────────────────
     hidden: dict[str, Any] = {}
     if row.get("batSocInit") is not None:
-        hidden["bat_soc_init"] = float(row["batSocInit"])
+        hidden["bat_soc_init"] = _get_float(row, "batSocInit", 0.0)
     if row.get("batRamp") is not None:
-        hidden["bat_ramp"] = float(row["batRamp"])
+        hidden["bat_ramp"] = _get_float(row, "batRamp", 0.0)
 
-    building_info: dict[str, Any] = metadata.get("building_info") or {}
+    building_info = _as_dict(meta.get("building_info"), "building_info")
     if building_info.get("useThermalDemand") is not None:
         hidden["use_thermal_demand"] = building_info["useThermalDemand"]
     if building_info.get("weatherAddress"):
