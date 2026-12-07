@@ -1461,6 +1461,8 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
     site_summaries: list[dict[str, Any]] = []
     load_by_zone: dict[str, list[float]] = {}
     load_zones_ordered: list[str] = []
+    physical_load_by_zone: dict[str, list[float]] = {}
+    physical_zones_ordered: list[str] = []
 
     for idx, site in enumerate(raw_sites):
         if not isinstance(site, Mapping):
@@ -1476,6 +1478,13 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
         )
         load_mwh = [p * dt_hours for p in load_mw]
         site_total_mwh = math.fsum(load_mwh)
+
+        if zone not in physical_load_by_zone:
+            physical_load_by_zone[zone] = [0.0] * horizon
+            physical_zones_ordered.append(zone)
+        phys_acc = physical_load_by_zone[zone]
+        for t in range(horizon):
+            phys_acc[t] += load_mwh[t]
 
         if eff_zone not in load_by_zone:
             load_by_zone[eff_zone] = [0.0] * horizon
@@ -1498,6 +1507,13 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
         0
     ]
     load_zone_set = set(load_zones_ordered)
+    physical_zone_totals = {
+        z: math.fsum(physical_load_by_zone[z]) for z in physical_zones_ordered
+    }
+    primary_physical_zone = sorted(
+        physical_zones_ordered, key=lambda z: (-physical_zone_totals[z], z)
+    )[0]
+    physical_zone_set = set(physical_zones_ordered)
 
     # --- 2. Validate & filter contracted renewable assets ---
     raw_assets = payload.get("renewable_assets", ())
@@ -1512,6 +1528,7 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
     asset_summaries: list[dict[str, Any]] = []
     total_re_gen_parts: list[float] = []
     non_additional_gen_parts: list[float] = []
+    physical_zone_unmatched_parts: list[float] = []
     additionality_ineligible_parts: list[float] = []
     zone_mismatch_parts: list[float] = []
     ppa_fixed_cost_parts: list[float] = []
@@ -1521,7 +1538,7 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
             raise ValueError(f"renewable_assets[{idx}] must be a mapping")
         asset_id = str(asset.get("asset_id", f"asset-{idx}"))
         technology = str(asset.get("technology", "renewable"))
-        asset_zone = str(asset.get("bidding_zone", primary_zone))
+        asset_zone = str(asset.get("bidding_zone", primary_physical_zone))
         additional = _as_bool(
             asset.get("additional", True), f"renewable_assets[{idx}].additional"
         )
@@ -1546,6 +1563,17 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
 
         if not additional:
             non_additional_gen_parts.append(asset_total_mwh)
+
+        physical_matched_zone = _resolve_zone_correlation(
+            asset_zone=asset_zone,
+            load_zones=physical_zone_set,
+            interconnected=interconnected_zones,
+            direct_connection=direct_conn,
+            require_zone_match=True,
+            primary_load_zone=primary_physical_zone,
+        )
+        if physical_matched_zone is None:
+            physical_zone_unmatched_parts.append(asset_total_mwh)
 
         passes_add = (not require_additionality) or additional
         matched_zone = _resolve_zone_correlation(
@@ -1594,6 +1622,7 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
     total_load_mwh = math.fsum(zone_load_totals.values())
     total_renewable_generation_mwh = math.fsum(total_re_gen_parts)
     non_additional_generation_mwh = math.fsum(non_additional_gen_parts)
+    physical_zone_unmatched_mwh = math.fsum(physical_zone_unmatched_parts)
     additionality_ineligible_mwh = math.fsum(additionality_ineligible_parts)
     zone_mismatch_mwh = math.fsum(zone_mismatch_parts)
     total_eligible_renewable_mwh = math.fsum(
@@ -1645,9 +1674,40 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
         ),
         "market.goo_shortfall_penalty_eur_mwh",
     )
-    residual_ef_by_zone = _resolve_residual_mix_by_zone(
-        market_cfg.get("residual_mix_gco2_kwh"), load_zones_ordered, horizon
-    )
+    raw_residual_ef = market_cfg.get("residual_mix_gco2_kwh")
+    if (
+        not require_zone_match
+        and isinstance(raw_residual_ef, Mapping)
+        and "PORTFOLIO" not in raw_residual_ef
+    ):
+        phys_ef = _resolve_residual_mix_by_zone(
+            raw_residual_ef, physical_zones_ordered, horizon
+        )
+        n_phys_zones = float(len(physical_zones_ordered))
+        portfolio_ef: list[float] = []
+        for t in range(horizon):
+            total_l_t = math.fsum(
+                physical_load_by_zone[z][t] for z in physical_zones_ordered
+            )
+            if total_l_t > 0.0:
+                ef_t = (
+                    math.fsum(
+                        physical_load_by_zone[z][t] * phys_ef[z][t]
+                        for z in physical_zones_ordered
+                    )
+                    / total_l_t
+                )
+            else:
+                ef_t = (
+                    math.fsum(phys_ef[z][t] for z in physical_zones_ordered)
+                    / n_phys_zones
+                )
+            portfolio_ef.append(ef_t)
+        residual_ef_by_zone = {"PORTFOLIO": portfolio_ef}
+    else:
+        residual_ef_by_zone = _resolve_residual_mix_by_zone(
+            raw_residual_ef, load_zones_ordered, horizon
+        )
 
     carbon_cost_per_mwh_by_zone: dict[str, list[float]] = {
         z: [carbon_price * (residual_ef_by_zone[z][t] / 1000.0) for t in range(horizon)]
@@ -2186,7 +2246,7 @@ def evaluate_corporate_goo_portfolio(payload: Mapping[str, Any]) -> dict[str, An
             "require_additionality": require_additionality,
             "require_bidding_zone_match": require_zone_match,
             "all_contracted_assets_additional": non_additional_generation_mwh == 0.0,
-            "all_contracted_assets_zone_matched": zone_mismatch_mwh == 0.0,
+            "all_contracted_assets_zone_matched": physical_zone_unmatched_mwh == 0.0,
             "rfnbo_compliant": rfnbo_compliant,
             "rfnbo_non_compliance_reasons": rfnbo_reasons,
         },

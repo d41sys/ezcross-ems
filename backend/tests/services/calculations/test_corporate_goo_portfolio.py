@@ -1261,6 +1261,136 @@ def test_explicit_storage_zone_and_default_fallback() -> None:
     )
 
 
+def test_require_bidding_zone_match_false_preserves_per_zone_residual_mix_ef() -> None:
+    """Regression test: require_bidding_zone_match=False must resolve per-zone EF on real site zones."""
+    # Single physical zone ("NL") with 20 MWh unmatched load, EF=400 g/kWh, carbon=100 EUR/tCO2
+    res_single = evaluate_corporate_goo_portfolio(
+        {
+            "dt_hours": 1.0,
+            "load_sites": [
+                {"site_id": "nl-1", "bidding_zone": "NL", "load_mw": [10.0, 10.0]},
+            ],
+            "renewable_assets": [],
+            "market": {
+                "wholesale_price_eur_mwh": [50.0, 50.0],
+                "residual_mix_gco2_kwh": {"NL": 400.0},
+                "carbon_price_eur_tco2": 100.0,
+            },
+            "compliance": {
+                "require_bidding_zone_match": False,
+                "require_additionality": True,
+            },
+        }
+    )
+    assert res_single["accounting"][
+        "baseline_residual_emissions_tco2"
+    ] == pytest.approx(8.0)
+    assert res_single["economics"]["baseline_breakdown"][
+        "carbon_cost_eur"
+    ] == pytest.approx(800.0)
+    assert res_single["economics"]["optimized_breakdown"][
+        "carbon_cost_eur"
+    ] == pytest.approx(800.0)
+
+    # Multi-zone load-weighted EF:
+    # Step 0: NL load=15 (EF=400), BE load=5 (EF=200) -> weighted EF = (6000+1000)/20 = 350 g/kWh
+    #         20 MWh unmatched -> 7.0 tCO2 -> 700 EUR carbon cost
+    # Step 1: NL load=0, BE load=0 -> unweighted mean EF = (400+200)/2 = 300 g/kWh (0 unmatched)
+    # Step 2: NL load=5 (EF=400), BE load=5 (EF=200) -> weighted EF = 300 g/kWh, 10 MWh -> 3.0 tCO2
+    # Total emissions = 10.0 tCO2, total carbon cost = 1000.0 EUR
+    res_multi = evaluate_corporate_goo_portfolio(
+        {
+            "dt_hours": 1.0,
+            "load_sites": [
+                {"site_id": "nl-1", "bidding_zone": "NL", "load_mw": [15.0, 0.0, 5.0]},
+                {"site_id": "be-1", "bidding_zone": "BE", "load_mw": [5.0, 0.0, 5.0]},
+            ],
+            "renewable_assets": [],
+            "market": {
+                "wholesale_price_eur_mwh": [50.0, 50.0, 50.0],
+                "residual_mix_gco2_kwh": {"NL": 400.0, "BE": 200.0},
+                "carbon_price_eur_tco2": 100.0,
+            },
+            "compliance": {
+                "require_bidding_zone_match": False,
+                "require_additionality": True,
+            },
+        }
+    )
+    assert res_multi["accounting"]["baseline_residual_emissions_tco2"] == pytest.approx(
+        10.0
+    )
+    assert res_multi["economics"]["baseline_breakdown"][
+        "carbon_cost_eur"
+    ] == pytest.approx(1000.0)
+
+
+def test_asset_failing_both_additionality_and_zone_sets_both_compliance_flags_false() -> (
+    None
+):
+    """Regression test: dual-failing asset must set all_contracted_assets_zone_matched=False without double-counting."""
+    res = evaluate_corporate_goo_portfolio(
+        {
+            "dt_hours": 1.0,
+            "load_sites": [
+                {"site_id": "nl-dc", "bidding_zone": "NL", "load_mw": [10.0, 10.0]},
+            ],
+            "renewable_assets": [
+                {
+                    "asset_id": "fr-legacy-wind",
+                    "technology": "wind_onshore",
+                    "bidding_zone": "FR",
+                    "generation_mw": [5.0, 5.0],
+                    "additional": False,
+                },
+            ],
+            "market": {
+                "wholesale_price_eur_mwh": [80.0, 80.0],
+                "residual_mix_gco2_kwh": {"NL": 400.0},
+                "carbon_price_eur_tco2": 100.0,
+            },
+            "compliance": {
+                "require_bidding_zone_match": True,
+                "require_additionality": True,
+            },
+        }
+    )
+    port = res["portfolio"]
+    comp = res["compliance"]
+    assert (
+        port["assets"][0]["ineligibility_reason"] == "non_additional_and_zone_mismatch"
+    )
+    assert port["additionality_ineligible_mwh"] == pytest.approx(10.0)
+    assert port["zone_mismatch_mwh"] == pytest.approx(0.0)
+    assert port["total_ineligible_mwh"] == pytest.approx(10.0)
+    assert comp["all_contracted_assets_additional"] is False
+    assert comp["all_contracted_assets_zone_matched"] is False
+
+    # Also verify physical zone-mismatch flag stays False even when require_bidding_zone_match=False
+    res_relaxed = evaluate_corporate_goo_portfolio(
+        {
+            "dt_hours": 1.0,
+            "load_sites": [
+                {"site_id": "nl-dc", "bidding_zone": "NL", "load_mw": [10.0, 10.0]},
+            ],
+            "renewable_assets": [
+                {
+                    "asset_id": "fr-new-wind",
+                    "bidding_zone": "FR",
+                    "generation_mw": [5.0, 5.0],
+                    "additional": True,
+                },
+            ],
+            "compliance": {
+                "require_bidding_zone_match": False,
+                "require_additionality": True,
+            },
+        }
+    )
+    assert res_relaxed["compliance"]["all_contracted_assets_additional"] is True
+    assert res_relaxed["compliance"]["all_contracted_assets_zone_matched"] is False
+
+
 # ---------------------------------------------------------------------------
 # 6. Strict Input Validation Tests
 # ---------------------------------------------------------------------------
