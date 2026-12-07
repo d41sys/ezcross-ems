@@ -7,6 +7,9 @@ Falls back to SHAP feature importance for complex cases.
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,10 +22,66 @@ from app.services.explanation.templates import ExplanationContext, ExplanationTe
 logger = logging.getLogger(__name__)
 
 
+def _require_non_negative_int(value: object, field_name: str) -> int:
+    """Validate that a value is a non-negative integer (rejecting bool)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field_name} must be an integer, got {type(value).__name__}")
+    if value < 0:
+        raise ValueError(f"{field_name} must be non-negative, got {value}")
+    return value
+
+
+def _coerce_finite_float(
+    value: object,
+    *,
+    field_name: str,
+    default: float = 0.0,
+) -> float:
+    """Coerce a numeric value to a finite float, falling back to default on None."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a finite number, got bool")
+    if isinstance(value, int | float):
+        parsed = float(value)
+    elif isinstance(value, str):
+        try:
+            parsed = float(value)
+        except ValueError as exc:
+            raise ValueError(
+                f"{field_name} must be a finite number, got {value!r}"
+            ) from exc
+    else:
+        raise ValueError(
+            f"{field_name} must be a finite number, got {type(value).__name__}"
+        )
+    if not math.isfinite(parsed):
+        raise ValueError(f"{field_name} must be finite, got {value!r}")
+    return parsed
+
+
+def _coerce_optional_finite_float(
+    value: object,
+    *,
+    field_name: str,
+) -> float | None:
+    """Coerce an optional numeric value to a finite float or None."""
+    if value is None:
+        return None
+    return _coerce_finite_float(value, field_name=field_name)
+
+
+def _is_non_string_sequence(value: object) -> bool:
+    """Return True if value is a Sequence other than str/bytes/bytearray."""
+    return isinstance(value, Sequence) and not isinstance(
+        value, str | bytes | bytearray
+    )
+
+
 class ExplanationService:
     """Service for generating natural language explanations."""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
     async def explain_hour(
@@ -32,20 +91,34 @@ class ExplanationService:
         level: str = "simple",
     ) -> dict[str, Any]:
         """Generate natural language explanation for a specific hour."""
+        _require_non_negative_int(hour, "hour")
+        if level not in ExplanationTemplate.VALID_LEVELS:
+            raise ValueError(
+                f"Invalid explanation level {level!r}; "
+                f"expected one of {sorted(ExplanationTemplate.VALID_LEVELS)}"
+            )
+
         simulation = await get_simulation(self.db, simulation_id)
         if simulation is None:
             raise ValueError(f"Simulation {simulation_id} not found")
 
-        if simulation.status.value != "COMPLETED":
+        status_value = (
+            simulation.status.value
+            if hasattr(simulation.status, "value")
+            else str(simulation.status)
+        )
+        if status_value != "COMPLETED":
             raise ValueError(
-                f"Simulation {simulation_id} not completed "
-                f"(status={simulation.status.value})"
+                f"Simulation {simulation_id} not completed (status={status_value})"
             )
 
         if simulation.dispatch is None or simulation.kpis is None:
             raise ValueError(f"Simulation {simulation_id} has no dispatch or KPIs")
 
-        if hour < 0 or hour >= len(simulation.dispatch):
+        if not isinstance(simulation.dispatch, list):
+            raise ValueError(f"Simulation {simulation_id} has malformed dispatch data")
+
+        if hour >= len(simulation.dispatch):
             raise ValueError(
                 f"Hour {hour} out of range "
                 f"(dispatch has {len(simulation.dispatch)} hours)"
@@ -72,15 +145,22 @@ class ExplanationService:
                 "explanation": explanation_text,
                 "template_used": template_category,
                 "used_fallback": False,
-                "context": context.__dict__ if level == "detailed" else None,
+                "context": asdict(context) if level == "detailed" else None,
             }
 
-        except Exception as e:
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
             logger.warning(
-                "Template generation failed for simulation=%d hour=%d: %s",
+                "Template generation failed for simulation=%d hour=%d (%s): %s",
                 simulation_id,
                 hour,
-                str(e),
+                type(exc).__name__,
+                exc,
+                extra={
+                    "simulation_id": simulation_id,
+                    "hour": hour,
+                    "level": level,
+                    "error_type": type(exc).__name__,
+                },
             )
             return await self._fallback_to_shap(simulation_id, hour)
 
@@ -88,7 +168,16 @@ class ExplanationService:
         """Fallback to SHAP feature importance when templates fail."""
         shap_explanation = await get_latest_shap_explanation(self.db, simulation_id)
 
-        if shap_explanation is None:
+        raw_top_features = (
+            shap_explanation.top_features if shap_explanation is not None else None
+        )
+        top_features = (
+            [str(f) for f in raw_top_features[:3]]
+            if _is_non_string_sequence(raw_top_features) and raw_top_features
+            else []
+        )
+
+        if shap_explanation is None or not top_features:
             return {
                 "simulation_id": simulation_id,
                 "hour": hour,
@@ -103,14 +192,28 @@ class ExplanationService:
                 "context": None,
             }
 
-        top_features = shap_explanation.top_features[:3]
-        feature_importance = shap_explanation.feature_importance
+        raw_importance = shap_explanation.feature_importance
+        feature_importance: Mapping[str, Any] = (
+            raw_importance if isinstance(raw_importance, Mapping) else {}
+        )
 
         explanation_parts = [
             f"At hour {hour}:00, the key decision drivers were:",
         ]
         for idx, feature in enumerate(top_features, 1):
-            importance = feature_importance.get(feature, 0.0)
+            raw_val = feature_importance.get(feature, 0.0)
+            try:
+                importance = _coerce_finite_float(
+                    raw_val, field_name=f"feature_importance.{feature}", default=0.0
+                )
+            except ValueError as exc:
+                logger.warning(
+                    "Invalid SHAP importance for simulation=%d feature=%s: %s",
+                    simulation_id,
+                    feature,
+                    exc,
+                )
+                importance = 0.0
             explanation_parts.append(
                 f"{idx}. {feature.replace('_', ' ').title()}: "
                 f"{abs(importance):.1%} importance"
@@ -132,6 +235,7 @@ class ExplanationService:
 
     def _build_context(self, simulation: Simulation, hour: int) -> ExplanationContext:
         """Build explanation context from simulation dispatch data."""
+        _require_non_negative_int(hour, "hour")
         if simulation.dispatch is None or not isinstance(simulation.dispatch, list):
             raise ValueError(f"Simulation {simulation.id} has no dispatch data")
 
@@ -139,20 +243,60 @@ class ExplanationService:
             raise ValueError(f"Hour {hour} out of range for dispatch data")
 
         dispatch_hour = simulation.dispatch[hour]
+        if not isinstance(dispatch_hour, Mapping):
+            raise ValueError(
+                f"Simulation {simulation.id} dispatch entry at hour {hour} "
+                "must be a mapping"
+            )
 
-        pv_kw = dispatch_hour.get("pv_kw", 0.0)
-        battery_charge_kw = dispatch_hour.get("battery_charge_kw", 0.0)
-        battery_discharge_kw = dispatch_hour.get("battery_discharge_kw", 0.0)
-        grid_import_kw = dispatch_hour.get("grid_import_kw", 0.0)
-        grid_export_kw = dispatch_hour.get("grid_export_kw", 0.0)
-        battery_soc = dispatch_hour.get("battery_soc")
+        pv_kw = _coerce_finite_float(
+            dispatch_hour.get("pv_kw"), field_name="pv_kw", default=0.0
+        )
+        battery_charge_kw = _coerce_finite_float(
+            dispatch_hour.get("battery_charge_kw"),
+            field_name="battery_charge_kw",
+            default=0.0,
+        )
+        battery_discharge_kw = _coerce_finite_float(
+            dispatch_hour.get("battery_discharge_kw"),
+            field_name="battery_discharge_kw",
+            default=0.0,
+        )
+        grid_import_kw = _coerce_finite_float(
+            dispatch_hour.get("grid_import_kw"),
+            field_name="grid_import_kw",
+            default=0.0,
+        )
+        grid_export_kw = _coerce_finite_float(
+            dispatch_hour.get("grid_export_kw"),
+            field_name="grid_export_kw",
+            default=0.0,
+        )
+        battery_soc = _coerce_optional_finite_float(
+            dispatch_hour.get("battery_soc"), field_name="battery_soc"
+        )
 
-        forecast_data = simulation.forecast_data or {}
-        import_prices = forecast_data.get("import_prices", [])
-        price = import_prices[hour] if hour < len(import_prices) else 0.20
+        raw_forecast = simulation.forecast_data
+        forecast_data: Mapping[str, Any] = (
+            raw_forecast if isinstance(raw_forecast, Mapping) else {}
+        )
+        import_prices = forecast_data.get("import_prices")
+        if _is_non_string_sequence(import_prices) and hour < len(import_prices):
+            price = _coerce_finite_float(
+                import_prices[hour], field_name="import_prices", default=0.20
+            )
+        else:
+            price = 0.20
 
-        demand_forecast = forecast_data.get("demand_forecast", [])
-        demand_kw = demand_forecast[hour] if hour < len(demand_forecast) else 0.0
+        demand_forecast = forecast_data.get("demand_forecast")
+        if _is_non_string_sequence(demand_forecast) and hour < len(demand_forecast):
+            demand_kw = _coerce_finite_float(
+                demand_forecast[hour], field_name="demand_forecast", default=0.0
+            )
+        else:
+            demand_kw = _coerce_finite_float(
+                dispatch_hour.get("demand_kw"), field_name="demand_kw", default=0.0
+            )
 
         if battery_discharge_kw > 0.1:
             action = "discharge"
@@ -165,6 +309,8 @@ class ExplanationService:
             power_kw = 0.0
 
         cost_impact = grid_import_kw * price - grid_export_kw * price * 0.7
+        if not math.isfinite(cost_impact):
+            raise ValueError("Computed cost_impact is non-finite")
 
         return ExplanationContext(
             hour=hour,
@@ -203,6 +349,28 @@ class ExplanationService:
         Returns:
             Dictionary with recommended algorithm, confidence, and rationale
         """
+        _require_non_negative_int(num_assets, "num_assets")
+        if not isinstance(has_battery, bool):
+            raise ValueError(
+                f"has_battery must be a bool, got {type(has_battery).__name__}"
+            )
+        if battery_capacity_kwh is not None:
+            cap = _coerce_finite_float(
+                battery_capacity_kwh, field_name="battery_capacity_kwh"
+            )
+            if cap < 0.0:
+                raise ValueError(
+                    f"battery_capacity_kwh must be non-negative, got {cap}"
+                )
+        if isinstance(horizon_hours, bool) or not isinstance(horizon_hours, int):
+            raise ValueError(
+                f"horizon_hours must be an integer, got {type(horizon_hours).__name__}"
+            )
+        if horizon_hours <= 0:
+            raise ValueError(f"horizon_hours must be positive, got {horizon_hours}")
+        if not isinstance(optimization_goal, str) or not optimization_goal.strip():
+            raise ValueError("optimization_goal must be a non-empty string")
+
         # Decision tree for recommendation
         if num_assets == 0:
             return {
@@ -211,7 +379,7 @@ class ExplanationService:
                 "rationale": "No controllable assets - rule-based is sufficient.",
             }
 
-        elif num_assets == 1 and has_battery:
+        if num_assets == 1 and has_battery:
             # Single building with battery
             if optimization_goal == "speed":
                 return {
@@ -222,7 +390,7 @@ class ExplanationService:
                         "(<10ms) with near-optimal performance."
                     ),
                 }
-            elif optimization_goal == "cost":
+            if optimization_goal == "cost":
                 return {
                     "algorithm": "milp",
                     "confidence": 0.90,
@@ -231,17 +399,17 @@ class ExplanationService:
                         "within acceptable time (<5s for 8760 hours)."
                     ),
                 }
-            else:  # balanced
-                return {
-                    "algorithm": "sac",
-                    "confidence": 0.80,
-                    "rationale": (
-                        "SAC balances speed and optimality for single-building "
-                        "scenarios. Use MILP if maximum cost reduction is critical."
-                    ),
-                }
+            # balanced
+            return {
+                "algorithm": "sac",
+                "confidence": 0.80,
+                "rationale": (
+                    "SAC balances speed and optimality for single-building "
+                    "scenarios. Use MILP if maximum cost reduction is critical."
+                ),
+            }
 
-        elif num_assets == 1 and not has_battery:
+        if num_assets == 1 and not has_battery:
             # Single building without battery (e.g., PV only)
             return {
                 "algorithm": "rule_based",
@@ -252,7 +420,7 @@ class ExplanationService:
                 ),
             }
 
-        elif num_assets > 1 and num_assets <= 5:
+        if 1 < num_assets <= 5:
             # Small multi-asset scenario
             if optimization_goal == "speed":
                 return {
@@ -263,32 +431,23 @@ class ExplanationService:
                         "with fast inference. For guaranteed optimality, use MILP."
                     ),
                 }
-            else:
-                return {
-                    "algorithm": "milp",
-                    "confidence": 0.85,
-                    "rationale": (
-                        f"{num_assets} assets. MILP provides optimal dispatch with "
-                        "asset coordination. Runtime: 1-10 seconds."
-                    ),
-                }
-
-        elif num_assets > 5:
-            # Large multi-asset scenario
             return {
-                "algorithm": "sac",
-                "confidence": 0.75,
+                "algorithm": "milp",
+                "confidence": 0.85,
                 "rationale": (
-                    f"{num_assets} assets. SAC scales well to larger problems "
-                    "with sub-second inference. MILP may be slow for complex scenarios."
+                    f"{num_assets} assets. MILP provides optimal dispatch with "
+                    "asset coordination. Runtime: 1-10 seconds."
                 ),
             }
 
-        # Default fallback
+        # Large multi-asset scenario (num_assets > 5)
         return {
             "algorithm": "sac",
-            "confidence": 0.70,
-            "rationale": "Default recommendation for general-purpose optimization.",
+            "confidence": 0.75,
+            "rationale": (
+                f"{num_assets} assets. SAC scales well to larger problems "
+                "with sub-second inference. MILP may be slow for complex scenarios."
+            ),
         }
 
     @staticmethod
@@ -314,8 +473,8 @@ class ExplanationService:
     @staticmethod
     def explain_hour_static(
         hour: int,
-        dispatch: dict[str, Any],
-        prices: list[float],
+        dispatch: Mapping[str, Any],
+        prices: Sequence[float],
         level: str = "simple",
     ) -> dict[str, Any]:
         """Generate explanation for a specific hour (static, no DB required).
@@ -329,8 +488,29 @@ class ExplanationService:
         Returns:
             Dictionary with explanation text, template used, and confidence
         """
-        battery_charge = dispatch.get("battery_charge_kw", 0)
-        battery_discharge = dispatch.get("battery_discharge_kw", 0)
+        _require_non_negative_int(hour, "hour")
+        if not isinstance(dispatch, Mapping):
+            raise TypeError(
+                f"dispatch must be a mapping, got {type(dispatch).__name__}"
+            )
+        if not _is_non_string_sequence(prices):
+            raise TypeError(f"prices must be a sequence, got {type(prices).__name__}")
+        if level not in ExplanationTemplate.VALID_LEVELS:
+            raise ValueError(
+                f"Invalid explanation level {level!r}; "
+                f"expected one of {sorted(ExplanationTemplate.VALID_LEVELS)}"
+            )
+
+        battery_charge = _coerce_finite_float(
+            dispatch.get("battery_charge_kw"),
+            field_name="battery_charge_kw",
+            default=0.0,
+        )
+        battery_discharge = _coerce_finite_float(
+            dispatch.get("battery_discharge_kw"),
+            field_name="battery_discharge_kw",
+            default=0.0,
+        )
 
         if battery_discharge > 0:
             action = "discharge"
@@ -340,9 +520,13 @@ class ExplanationService:
             power_kw = battery_charge
         else:
             action = "idle"
-            power_kw = 0
+            power_kw = 0.0
 
-        price = prices[hour] if hour < len(prices) else 0.25
+        price = (
+            _coerce_finite_float(prices[hour], field_name="prices", default=0.25)
+            if hour < len(prices)
+            else 0.25
+        )
 
         if action == "discharge":
             cost_impact = -power_kw * price
@@ -351,17 +535,36 @@ class ExplanationService:
         else:
             cost_impact = 0.0
 
+        if not math.isfinite(cost_impact):
+            raise ValueError("Computed cost_impact is non-finite")
+
+        soc = _coerce_optional_finite_float(
+            dispatch.get("battery_soc"), field_name="battery_soc"
+        )
+        demand_kw = _coerce_finite_float(
+            dispatch.get("demand_kw"), field_name="demand_kw", default=0.0
+        )
+        pv_kw = _coerce_finite_float(
+            dispatch.get("pv_kw"), field_name="pv_kw", default=0.0
+        )
+        grid_import_kw = _coerce_finite_float(
+            dispatch.get("grid_import_kw"), field_name="grid_import_kw", default=0.0
+        )
+        grid_export_kw = _coerce_finite_float(
+            dispatch.get("grid_export_kw"), field_name="grid_export_kw", default=0.0
+        )
+
         explanation_context = ExplanationContext(
             hour=hour,
             price=price,
-            soc=dispatch.get("battery_soc"),
+            soc=soc,
             action=action,
             power_kw=power_kw,
             cost_impact=cost_impact,
-            demand_kw=dispatch.get("demand_kw", 0),
-            pv_kw=dispatch.get("pv_kw", 0),
-            grid_import_kw=dispatch.get("grid_import_kw", 0),
-            grid_export_kw=dispatch.get("grid_export_kw", 0),
+            demand_kw=demand_kw,
+            pv_kw=pv_kw,
+            grid_import_kw=grid_import_kw,
+            grid_export_kw=grid_export_kw,
         )
 
         explanation_text = ExplanationTemplate.generate(explanation_context, level)
@@ -376,30 +579,43 @@ class ExplanationService:
             "level": level,
             "state_snapshot": {
                 "price": price,
-                "soc": dispatch.get("battery_soc"),
+                "soc": soc,
                 "action": action,
-                "grid_import": dispatch.get("grid_import_kw", 0),
-                "grid_export": dispatch.get("grid_export_kw", 0),
+                "grid_import": grid_import_kw,
+                "grid_export": grid_export_kw,
             },
         }
 
     @staticmethod
     def explain_simulation(
-        dispatch_schedule: list[dict[str, Any]],
-        prices: list[float],
+        dispatch_schedule: Sequence[Mapping[str, Any]],
+        prices: Sequence[float],
         level: str = "simple",
     ) -> list[dict[str, Any]]:
         """Generate explanations for all hours in a simulation.
 
         Args:
-            dispatch_schedule: List of dispatch data per hour
+            dispatch_schedule: Sequence of dispatch data per hour
             prices: Hourly price schedule
             level: "simple" or "detailed"
 
         Returns:
             List of hourly explanations
         """
-        explanations = []
+        if not _is_non_string_sequence(dispatch_schedule):
+            raise TypeError(
+                "dispatch_schedule must be a sequence, "
+                f"got {type(dispatch_schedule).__name__}"
+            )
+        if not _is_non_string_sequence(prices):
+            raise TypeError(f"prices must be a sequence, got {type(prices).__name__}")
+        if level not in ExplanationTemplate.VALID_LEVELS:
+            raise ValueError(
+                f"Invalid explanation level {level!r}; "
+                f"expected one of {sorted(ExplanationTemplate.VALID_LEVELS)}"
+            )
+
+        explanations: list[dict[str, Any]] = []
         for hour, dispatch in enumerate(dispatch_schedule):
             try:
                 explanation = ExplanationService.explain_hour_static(
@@ -409,6 +625,11 @@ class ExplanationService:
                     level=level,
                 )
                 explanations.append(explanation)
-            except (KeyError, IndexError):
-                continue
+            except (KeyError, IndexError, ValueError, TypeError) as exc:
+                logger.warning(
+                    "Skipping hour=%d during batch simulation explanation (%s): %s",
+                    hour,
+                    type(exc).__name__,
+                    exc,
+                )
         return explanations
