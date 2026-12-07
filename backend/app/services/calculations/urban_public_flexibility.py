@@ -75,6 +75,8 @@ _DEFAULT_SHORTAGE_PENALTY_EUR_PER_PACK: float = 5.0
 _EPS_WIDTH: float = 1e-12
 _EPS_FEAS: float = 1e-8
 _RENORM_THRESHOLD: float = 1e-100
+_MIN_ACTIVE_WIDTH: float = 1e-250
+_MAX_ACTIVE_SLOPE: float = 1e250
 
 
 # ---------------------------------------------------------------------------
@@ -1093,12 +1095,12 @@ def _build_feeder_step_spec(
         # Overlap with [s_lo, s_hi] yields a charging segment for p_c - p_c_lo
         ov_start = max(seg_start, s_lo)
         ov_end = min(seg_end, s_hi)
-        if ov_end - ov_start > _EPS_WIDTH:
+        if ov_end > ov_start:
             width_kwh = (ov_end - ov_start) * energy_per_kw
-            if width_kwh > _EPS_WIDTH:
+            if width_kwh > 0.0:
                 chg_segments.append((m_cost / eta_c, 0, width_kwh, False))
 
-    if q_max_kwh > _EPS_WIDTH:
+    if q_max_kwh > 0.0:
         # Tie-break 1 puts shortage after equal-cost charging so SLA is preferred
         chg_segments.append((c_short_eur_kwh, 1, q_max_kwh, True))
 
@@ -1161,28 +1163,6 @@ def _recover_feeder_dispatch(
     return p_imp_kw, p_exp_kw, r_l_kw, p_curt_kw
 
 
-def _split_v_into_u_and_q(
-    spec: _FeederStepSpec,
-    v_kwh: float,
-) -> tuple[float, float]:
-    """Split optimal total energy addition ``v_kwh`` into ``(u_kwh, q_kwh)``."""
-    delta = max(0.0, v_kwh - spec.v_lo_kwh)
-    u_add_terms: list[float] = [spec.u_lo_kwh]
-    q_terms: list[float] = []
-    for width, _, is_q in spec.segments:
-        if delta <= 0.0:
-            break
-        take = width if width < delta else delta
-        if is_q:
-            q_terms.append(take)
-        else:
-            u_add_terms.append(take)
-        delta -= take
-    u_kwh = max(spec.u_lo_kwh, min(spec.u_hi_kwh, math.fsum(u_add_terms)))
-    q_kwh = max(0.0, min(spec.q_max_kwh, math.fsum(q_terms)))
-    return u_kwh, q_kwh
-
-
 def _compute_feasibility_envelope(
     specs: list[_FeederStepSpec],
     demands_kwh: list[float],
@@ -1191,31 +1171,65 @@ def _compute_feasibility_envelope(
     s_init: float,
     alpha: float,
 ) -> tuple[list[float], list[float]]:
-    """Compute exact backward terminal-feasibility state envelope ``[E_lo, E_hi]``."""
+    """Compute forward-backward terminal-feasibility state envelope ``[E_lo, E_hi]``.
+
+    Pass 1 propagates the unconditionally contractive forward reachable tube
+    ``[f_lo, f_hi]`` to verify global feasibility without ``1 / alpha`` ULP blowup.
+    Pass 2 propagates backward reachability while checking step-(t+1) reachability
+    before dividing by ``alpha`` and clamping strictly within ``[f_lo, f_hi]``.
+    """
     n_steps = len(specs)
-    e_lo = [0.0] * (n_steps + 1)
-    e_hi = [0.0] * (n_steps + 1)
-    e_lo[n_steps] = s_min[n_steps]
-    e_hi[n_steps] = s_max[n_steps]
-    if e_lo[n_steps] > e_hi[n_steps] + _EPS_FEAS:
+    if s_min[n_steps] > s_max[n_steps] + _EPS_FEAS:
         raise ValueError("Terminal inventory lower bound exceeds upper bound.")
 
-    for t in range(n_steps - 1, -1, -1):
-        req_lo = (e_lo[t + 1] + demands_kwh[t] - specs[t].v_hi_kwh) / alpha
-        req_hi = (e_hi[t + 1] + demands_kwh[t] - specs[t].v_lo_kwh) / alpha
-        lo_bound = s_init if t == 0 else s_min[t]
-        hi_bound = s_init if t == 0 else s_max[t]
-        e_lo[t] = max(lo_bound, req_lo)
-        e_hi[t] = min(hi_bound, req_hi)
-        if e_lo[t] > e_hi[t] + _EPS_FEAS:
+    f_lo = [0.0] * (n_steps + 1)
+    f_hi = [0.0] * (n_steps + 1)
+    f_lo[0] = s_init
+    f_hi[0] = s_init
+
+    for t in range(n_steps):
+        next_lo = alpha * f_lo[t] + specs[t].v_lo_kwh - demands_kwh[t]
+        next_hi = alpha * f_hi[t] + specs[t].v_hi_kwh - demands_kwh[t]
+        lo_val = max(s_min[t + 1], next_lo)
+        hi_val = min(s_max[t + 1], next_hi)
+        if lo_val > hi_val + _EPS_FEAS:
             raise ValueError(
-                f"Infeasible swap-cabinet inventory trajectory at step {t}: "
-                f"required state [{e_lo[t]:.6f}, {e_hi[t]:.6f}] kWh is empty."
+                f"Infeasible swap-cabinet inventory trajectory at step {t + 1}: "
+                f"reachable state [{next_lo:.6f}, {next_hi:.6f}] kWh does not "
+                f"intersect bounds [{s_min[t + 1]:.6f}, {s_max[t + 1]:.6f}] kWh."
             )
-        if e_lo[t] > e_hi[t]:
-            mid = 0.5 * (e_lo[t] + e_hi[t])
-            e_lo[t] = mid
-            e_hi[t] = mid
+        if lo_val > hi_val:
+            snap = min(next_hi, max(next_lo, 0.5 * (lo_val + hi_val)))
+            lo_val = snap
+            hi_val = snap
+        f_lo[t + 1] = lo_val
+        f_hi[t + 1] = hi_val
+
+    e_lo = [0.0] * (n_steps + 1)
+    e_hi = [0.0] * (n_steps + 1)
+    e_lo[n_steps] = f_lo[n_steps]
+    e_hi[n_steps] = f_hi[n_steps]
+
+    for t in range(n_steps - 1, -1, -1):
+        max_reach = alpha * f_hi[t] + specs[t].v_hi_kwh - demands_kwh[t]
+        min_reach = alpha * f_lo[t] + specs[t].v_lo_kwh - demands_kwh[t]
+        if e_lo[t + 1] >= max_reach:
+            req_lo = f_hi[t]
+        else:
+            req_lo = (e_lo[t + 1] + demands_kwh[t] - specs[t].v_hi_kwh) / alpha
+        if e_hi[t + 1] <= min_reach:
+            req_hi = f_lo[t]
+        else:
+            req_hi = (e_hi[t + 1] + demands_kwh[t] - specs[t].v_lo_kwh) / alpha
+
+        lo_val = max(f_lo[t], min(f_hi[t], req_lo))
+        hi_val = min(f_hi[t], max(f_lo[t], req_hi))
+        if lo_val > hi_val:
+            mid = 0.5 * (lo_val + hi_val)
+            lo_val = mid
+            hi_val = mid
+        e_lo[t] = lo_val
+        e_hi[t] = hi_val
 
     return e_lo, e_hi
 
@@ -1234,6 +1248,13 @@ class _DispatchTrajectory:
     dp_optimal_cost_eur: float
 
 
+def _safe_real_slope(norm_s: float, scale: float, inv_scale: float) -> float:
+    """Convert normalized slope ``norm_s`` to real slope without float64 overflow."""
+    if abs(norm_s) >= _MAX_ACTIVE_SLOPE * scale:
+        return -_MAX_ACTIVE_SLOPE if norm_s < 0.0 else _MAX_ACTIVE_SLOPE
+    return norm_s * inv_scale
+
+
 def _solve_joint_slope_trick_dp(
     specs: list[_FeederStepSpec],
     demands_kwh: list[float],
@@ -1246,45 +1267,79 @@ def _solve_joint_slope_trick_dp(
 ) -> _DispatchTrajectory:
     """Solve exact joint municipal feeder + swap-cabinet LP via $O(T \\log T)$ Slope Trick DP."""
     n_steps = len(specs)
-    # Verify global feasibility upfront
+    # Verify global feasibility upfront via contractive forward-backward envelope
     _compute_feasibility_envelope(specs, demands_kwh, s_min, s_max, s_init, alpha)
 
     # Dual-heap Slope Trick state with lazy self-discharge scaling:
     # Real slope = norm_slope / scale; real width = norm_width * scale.
+    # Notice norm_slope * norm_width == real_slope * real_width is scale-invariant!
     min_heap: list[tuple[float, int]] = []
     max_heap: list[tuple[float, int]] = []
     widths: dict[int, float] = {}
+    orig_widths: dict[int, float] = {}
     slopes: dict[int, float] = {}
+    # Metadata per segment: (step_idx, original_width_kwh, is_shortage)
+    seg_meta: dict[int, tuple[int, float, bool]] = {}
     next_seg_id = 0
     scale = 1.0
 
     dom_l = s_init
     dom_r = s_init
     base_cost_terms: list[float] = []
+    u_used_terms: list[list[float]] = [[] for _ in range(n_steps)]
+    q_used_terms: list[list[float]] = [[] for _ in range(n_steps)]
 
     m_l_minus: list[float] = [-math.inf] * n_steps
     m_r_plus: list[float] = [math.inf] * n_steps
 
+    def _credit_segment(seg_id: int, take_norm: float) -> None:
+        step_idx, orig_kwh, is_q = seg_meta[seg_id]
+        orig_n = orig_widths[seg_id]
+        used_kwh = (take_norm / orig_n) * orig_kwh if orig_n > 0.0 else 0.0
+        if is_q:
+            q_used_terms[step_idx].append(used_kwh)
+        else:
+            u_used_terms[step_idx].append(used_kwh)
+
     def _renormalize() -> None:
-        nonlocal scale, min_heap, max_heap, widths, slopes
+        nonlocal scale, min_heap, max_heap, widths, orig_widths, slopes, seg_meta
+        nonlocal dom_l, dom_r
         inv_scale = 1.0 / scale
         new_widths: dict[int, float] = {}
+        new_orig_widths: dict[int, float] = {}
         new_slopes: dict[int, float] = {}
+        new_meta: dict[int, tuple[int, float, bool]] = {}
         new_min: list[tuple[float, int]] = []
         new_max: list[tuple[float, int]] = []
         for seg_id, w_norm in widths.items():
-            if w_norm > 0.0:
-                real_w = w_norm * scale
-                if real_w > _EPS_WIDTH:
-                    real_s = slopes[seg_id] * inv_scale
-                    new_widths[seg_id] = real_w
-                    new_slopes[seg_id] = real_s
-                    new_min.append((real_s, seg_id))
-                    new_max.append((-real_s, seg_id))
+            if w_norm <= 0.0:
+                continue
+            norm_s = slopes[seg_id]
+            real_w = w_norm * scale
+            slope_overflows = abs(norm_s) >= _MAX_ACTIVE_SLOPE * scale
+            if real_w <= _MIN_ACTIVE_WIDTH or slope_overflows:
+                # Preserve exact scale-invariant cost integral (norm_s * w_norm)
+                # for decoupled negative-slope segments so dp == flexible always.
+                if norm_s < 0.0:
+                    base_cost_terms.append(norm_s * w_norm)
+                    _credit_segment(seg_id, w_norm)
+                    dom_l += real_w
+                else:
+                    dom_r = max(dom_l, dom_r - real_w)
+                continue
+            real_s = norm_s * inv_scale
+            new_widths[seg_id] = real_w
+            new_orig_widths[seg_id] = orig_widths[seg_id] * scale
+            new_slopes[seg_id] = real_s
+            new_meta[seg_id] = seg_meta[seg_id]
+            new_min.append((real_s, seg_id))
+            new_max.append((-real_s, seg_id))
         heapq.heapify(new_min)
         heapq.heapify(new_max)
         widths = new_widths
+        orig_widths = new_orig_widths
         slopes = new_slopes
+        seg_meta = new_meta
         min_heap = new_min
         max_heap = new_max
         scale = 1.0
@@ -1308,8 +1363,8 @@ def _solve_joint_slope_trick_dp(
         # 3. Infimal convolution with PWL convex segments of G_t
         inv_scale = 1.0 / scale
         added_width_terms: list[float] = []
-        for seg_w, seg_slope, _ in spec.segments:
-            if seg_w <= _EPS_WIDTH:
+        for seg_w, seg_slope, is_q in spec.segments:
+            if seg_w <= 0.0:
                 continue
             seg_id = next_seg_id
             next_seg_id += 1
@@ -1317,163 +1372,124 @@ def _solve_joint_slope_trick_dp(
             norm_w = seg_w * inv_scale
             slopes[seg_id] = norm_s
             widths[seg_id] = norm_w
+            orig_widths[seg_id] = norm_w
+            seg_meta[seg_id] = (t, seg_w, is_q)
             heapq.heappush(min_heap, (norm_s, seg_id))
             heapq.heappush(max_heap, (-norm_s, seg_id))
             added_width_terms.append(seg_w)
         dom_r += math.fsum(added_width_terms)
 
         # 4. Clamp to state bounds [s_min[t+1], s_max[t+1]]
+        # Snap within _EPS_FEAS when float64 contractive fixed-point rounding places
+        # dom_r slightly below s_min[t+1] (already validated feasible above).
         lo_t = s_min[t + 1]
         hi_t = s_max[t + 1]
+        if lo_t > dom_r and lo_t - dom_r <= _EPS_FEAS:
+            lo_t = dom_r
+        if hi_t < dom_l and dom_l - hi_t <= _EPS_FEAS:
+            hi_t = dom_l
+        if hi_t < lo_t:
+            hi_t = lo_t
 
         trim_left = lo_t - dom_l
-        if trim_left > _EPS_WIDTH:
+        if trim_left > 0.0:
             rem = trim_left
             last_l_slope = -math.inf
-            while rem > _EPS_WIDTH and min_heap:
+            while rem > 0.0 and min_heap:
                 norm_s, seg_id = min_heap[0]
                 w_norm = widths.get(seg_id, 0.0)
                 if w_norm <= 0.0:
                     heapq.heappop(min_heap)
                     continue
                 real_w = w_norm * scale
-                real_s = norm_s * inv_scale
-                if real_w <= rem + _EPS_WIDTH:
-                    take = min(real_w, rem)
-                    base_cost_terms.append(real_s * take)
-                    rem -= take
-                    if take > _EPS_WIDTH:
-                        last_l_slope = real_s
+                real_s = _safe_real_slope(norm_s, scale, inv_scale)
+                if real_w <= rem:
+                    base_cost_terms.append(norm_s * w_norm)
+                    _credit_segment(seg_id, w_norm)
+                    rem -= real_w
+                    last_l_slope = real_s
                     widths[seg_id] = 0.0
                     heapq.heappop(min_heap)
                 else:
-                    base_cost_terms.append(real_s * rem)
+                    take_norm = min(w_norm, rem * inv_scale)
+                    base_cost_terms.append(norm_s * take_norm)
+                    _credit_segment(seg_id, take_norm)
                     last_l_slope = real_s
-                    widths[seg_id] = w_norm - rem * inv_scale
+                    widths[seg_id] = w_norm - take_norm
                     rem = 0.0
             m_l_minus[t] = last_l_slope
             dom_l = lo_t
         else:
             m_l_minus[t] = -math.inf
-            if dom_l < lo_t:
-                dom_l = lo_t
 
-        trim_right = dom_r - hi_t
-        if trim_right > _EPS_WIDTH:
-            rem = trim_right
+        if hi_t <= lo_t:
+            # Point domain (remaining width == 0): drain every active segment so
+            # no tiny decayed segment survives into the terminal negative-slope drain.
             last_r_slope = math.inf
-            while rem > _EPS_WIDTH and max_heap:
-                neg_norm_s, seg_id = max_heap[0]
+            while max_heap:
+                neg_norm_s, seg_id = heapq.heappop(max_heap)
                 w_norm = widths.get(seg_id, 0.0)
                 if w_norm <= 0.0:
-                    heapq.heappop(max_heap)
                     continue
-                real_w = w_norm * scale
-                real_s = -neg_norm_s * inv_scale
-                if real_w <= rem + _EPS_WIDTH:
-                    take = min(real_w, rem)
-                    rem -= take
-                    if take > _EPS_WIDTH:
-                        last_r_slope = real_s
-                    widths[seg_id] = 0.0
-                    heapq.heappop(max_heap)
-                else:
-                    last_r_slope = real_s
-                    widths[seg_id] = w_norm - rem * inv_scale
-                    rem = 0.0
+                last_r_slope = _safe_real_slope(-neg_norm_s, scale, inv_scale)
+                widths[seg_id] = 0.0
             m_r_plus[t] = last_r_slope
             dom_r = hi_t
         else:
-            m_r_plus[t] = math.inf
-            if dom_r > hi_t:
+            trim_right = dom_r - hi_t
+            if trim_right > 0.0:
+                rem = trim_right
+                last_r_slope = math.inf
+                while rem > 0.0 and max_heap:
+                    neg_norm_s, seg_id = max_heap[0]
+                    w_norm = widths.get(seg_id, 0.0)
+                    if w_norm <= 0.0:
+                        heapq.heappop(max_heap)
+                        continue
+                    real_w = w_norm * scale
+                    real_s = _safe_real_slope(-neg_norm_s, scale, inv_scale)
+                    if real_w <= rem:
+                        rem -= real_w
+                        last_r_slope = real_s
+                        widths[seg_id] = 0.0
+                        heapq.heappop(max_heap)
+                    else:
+                        take_norm = min(w_norm, rem * inv_scale)
+                        last_r_slope = real_s
+                        widths[seg_id] = w_norm - take_norm
+                        rem = 0.0
+                m_r_plus[t] = last_r_slope
                 dom_r = hi_t
+            else:
+                m_r_plus[t] = math.inf
 
-    # Compute exact optimal DP value F_T(s_T^*) by integrating negative remaining slopes
-    inv_scale = 1.0 / scale
+    # Integrate all remaining negative-slope segments at terminal step T
     while min_heap:
         norm_s, seg_id = heapq.heappop(min_heap)
         w_norm = widths.get(seg_id, 0.0)
         if w_norm <= 0.0:
             continue
-        real_s = norm_s * inv_scale
-        if real_s >= 0.0:
+        if norm_s >= 0.0:
             break
-        real_w = w_norm * scale
-        base_cost_terms.append(real_s * real_w)
+        base_cost_terms.append(norm_s * w_norm)
+        _credit_segment(seg_id, w_norm)
         widths[seg_id] = 0.0
     dp_optimal_cost = math.fsum(base_cost_terms)
 
-    # Exact O(T) backward co-state pass:
+    # Exact O(T) backward co-state pass for shadow prices:
     # mu_T = 0; lam_{t+1} = clip(mu_{t+1}, m_l_minus[t], m_r_plus[t]); mu_t = alpha * lam_{t+1}
     lam = [0.0] * n_steps
     mu_next = 0.0
-    a_state = [0.0] * (n_steps + 1)
-    b_state = [0.0] * (n_steps + 1)
-    a_state[0] = s_init
-    b_state[0] = s_init
-
     for t in range(n_steps - 1, -1, -1):
-        lo_s = m_l_minus[t]
-        hi_s = m_r_plus[t]
         lam_t = mu_next
-        if lam_t < lo_s:
-            lam_t = lo_s
-        if lam_t > hi_s:
-            lam_t = hi_s
+        if lam_t < m_l_minus[t]:
+            lam_t = m_l_minus[t]
+        if lam_t > m_r_plus[t]:
+            lam_t = m_r_plus[t]
         lam[t] = lam_t
-
-        dual_tol = 1e-11 * max(1.0, abs(lam_t), abs(mu_next))
-        if lam_t - mu_next > dual_tol:
-            # Lower bound s_{t+1} >= s_min[t+1] strictly active
-            a_state[t + 1] = s_min[t + 1]
-            b_state[t + 1] = s_min[t + 1]
-        elif mu_next - lam_t > dual_tol:
-            # Upper bound s_{t+1} <= s_max[t+1] strictly active
-            a_state[t + 1] = s_max[t + 1]
-            b_state[t + 1] = s_max[t + 1]
-        else:
-            a_state[t + 1] = s_min[t + 1]
-            b_state[t + 1] = s_max[t + 1]
         mu_next = alpha * lam_t
 
-    # Determine KKT-optimal control intervals [v_opt_lo[t], v_opt_hi[t]]
-    v_opt_lo = [0.0] * n_steps
-    v_opt_hi = [0.0] * n_steps
-    for t in range(n_steps):
-        spec = specs[t]
-        lam_t = lam[t]
-        lo_terms: list[float] = [spec.v_lo_kwh]
-        hi_terms: list[float] = [spec.v_lo_kwh]
-        for width, slope, _ in spec.segments:
-            slope_tol = 1e-11 * max(1.0, abs(lam_t), abs(slope))
-            if slope < lam_t - slope_tol:
-                lo_terms.append(width)
-                hi_terms.append(width)
-            elif slope <= lam_t + slope_tol:
-                hi_terms.append(width)
-        v_opt_lo[t] = max(spec.v_lo_kwh, min(spec.v_hi_kwh, math.fsum(lo_terms)))
-        v_opt_hi[t] = max(v_opt_lo[t], min(spec.v_hi_kwh, math.fsum(hi_terms)))
-
-    # O(T) backward reachability envelope inside KKT-optimal sets
-    e_lo = [0.0] * (n_steps + 1)
-    e_hi = [0.0] * (n_steps + 1)
-    e_lo[n_steps] = a_state[n_steps]
-    e_hi[n_steps] = b_state[n_steps]
-    for t in range(n_steps - 1, -1, -1):
-        req_lo = (e_lo[t + 1] + demands_kwh[t] - v_opt_hi[t]) / alpha
-        req_hi = (e_hi[t + 1] + demands_kwh[t] - v_opt_lo[t]) / alpha
-        lo_val = max(a_state[t], req_lo)
-        hi_val = min(b_state[t], req_hi)
-        if lo_val > hi_val:
-            mid = 0.5 * (lo_val + hi_val)
-            lo_val = max(
-                s_min[t] if t > 0 else s_init, min(s_max[t] if t > 0 else s_init, mid)
-            )
-            hi_val = lo_val
-        e_lo[t] = lo_val
-        e_hi[t] = hi_val
-
-    # O(T) forward primal trajectory extraction
+    # Exact O(T) forward primal rollout directly from segment usage (zero / alpha division!)
     soc_kwh = [0.0] * (n_steps + 1)
     soc_kwh[0] = s_init
     p_c_kw = [0.0] * n_steps
@@ -1487,19 +1503,15 @@ def _solve_joint_slope_trick_dp(
     inv_energy_per_kw = 1.0 / (eta_c * dt_hours)
     for t in range(n_steps):
         spec = specs[t]
-        s_curr = soc_kwh[t]
-        v_req_lo = max(v_opt_lo[t], e_lo[t + 1] + demands_kwh[t] - alpha * s_curr)
-        v_req_hi = min(v_opt_hi[t], e_hi[t + 1] + demands_kwh[t] - alpha * s_curr)
-        if v_req_lo > v_req_hi:
-            v_star = max(spec.v_lo_kwh, min(spec.v_hi_kwh, 0.5 * (v_req_lo + v_req_hi)))
-        else:
-            v_star = v_req_lo
-
-        u_star, q_star = _split_v_into_u_and_q(spec, v_star)
+        u_star = max(
+            spec.u_lo_kwh,
+            min(spec.u_hi_kwh, spec.u_lo_kwh + math.fsum(u_used_terms[t])),
+        )
+        q_star = max(0.0, min(spec.q_max_kwh, math.fsum(q_used_terms[t])))
         pc = max(spec.p_c_lo_kw, min(spec.p_c_hi_kw, u_star * inv_energy_per_kw))
         p_imp, p_exp, r_l, p_curt = _recover_feeder_dispatch(spec, pc)
 
-        s_next = alpha * s_curr + (pc * eta_c * dt_hours) + q_star - demands_kwh[t]
+        s_next = alpha * soc_kwh[t] + (pc * eta_c * dt_hours) + q_star - demands_kwh[t]
         if s_next < s_min[t + 1] and s_min[t + 1] - s_next <= _EPS_FEAS:
             s_next = s_min[t + 1]
         elif s_next > s_max[t + 1] and s_next - s_max[t + 1] <= _EPS_FEAS:

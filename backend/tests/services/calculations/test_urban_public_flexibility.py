@@ -1356,3 +1356,287 @@ def test_non_curtailable_pv_surplus_forced_cabinet_absorption_lp_parity() -> Non
     )
     assert abs(kpis["flexible_cost_eur"] - lp_cost) < 1e-11
     assert abs(kpis["dp_optimal_cost_eur"] - lp_cost) < 1e-11
+
+
+# ---------------------------------------------------------------------------
+# 7. Slope Trick numerical-stability regression tests (Defects 1, 2A, 2B, 3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("n_steps", "dt_hours", "gamma_hr", "neg_steps"),
+    [
+        (500, 1.0, 0.50, 10),
+        (8_760, 1.0, 0.10, 10),
+        (35_040, 0.25, 0.12, 20),
+        (24, 1.0, 1.0 - 1e-15, 10),
+    ],
+)
+def test_defect1_renormalize_preserves_decoupled_negative_slope_integral(
+    n_steps: int,
+    dt_hours: float,
+    gamma_hr: float,
+    neg_steps: int,
+) -> None:
+    """_renormalize() must preserve exact negative-slope cost integrals without split-brain."""
+    prices = [-0.50] * neg_steps + [0.20] * (n_steps - neg_steps)
+    out = calculate_swap_cabinet_flexibility(
+        {
+            "dt_hours": dt_hours,
+            "num_bays": 200,
+            "pack_capacity_kwh": 2.0,
+            "slot_charge_rate_kw": 1.0,
+            "cabinet_feeder_cap_kw": 10.0,
+            "charging_efficiency": 1.0,
+            "self_discharge_rate_per_hour": gamma_hr,
+            "returned_pack_soc_fraction": 0.0,
+            "swap_demand_packs": [0.0] * n_steps,
+            "min_reserve_packs": 0.0,
+            "initial_soc_kwh": 0.0,
+            "allow_shortage": False,
+            "import_price_eur_kwh": prices,
+        }
+    )
+    k = out["kpis"]
+    expected_cost = -0.50 * 10.0 * dt_hours * neg_steps
+    assert math.isfinite(k["dp_optimal_cost_eur"])
+    assert math.isfinite(k["flexible_cost_eur"])
+    assert abs(k["dp_optimal_cost_eur"] - k["flexible_cost_eur"]) < 1e-9
+    assert k["flexible_cost_eur"] == pytest.approx(expected_cost, abs=1e-9)
+    assert k["flexible_cost_eur"] <= k["baseline_cost_eur"] + 1e-9
+
+
+def test_defect2a_decayed_negative_segment_trimmed_at_fixed_zero_terminal() -> None:
+    """Repro 2A: T=50, alpha=0.5, term=[0,0], prices=[-1.0]+[0.20]*49 -> exact 0.0 EUR."""
+    n_steps = 50
+    prices = [-1.0] + [0.20] * (n_steps - 1)
+    out = calculate_swap_cabinet_flexibility(
+        {
+            "dt_hours": 1.0,
+            "num_bays": 50,
+            "pack_capacity_kwh": 2.0,
+            "slot_charge_rate_kw": 1.0,
+            "cabinet_feeder_cap_kw": 10.0,
+            "charging_efficiency": 1.0,
+            "self_discharge_rate_per_hour": 0.5,
+            "returned_pack_soc_fraction": 0.0,
+            "swap_demand_packs": [0.0] * n_steps,
+            "min_reserve_packs": 0.0,
+            "initial_soc_kwh": 0.0,
+            "terminal_soc_min_kwh": 0.0,
+            "terminal_soc_max_kwh": 0.0,
+            "allow_shortage": False,
+            "import_price_eur_kwh": prices,
+        }
+    )
+    k = out["kpis"]
+    ser = out["series"]
+
+    lp_cost = _solve_joint_reference_lp(
+        n_steps=n_steps,
+        dt_hours=1.0,
+        p_l_max_kw=[0.0] * n_steps,
+        r_l_max_kw=[0.0] * n_steps,
+        c_dr_eur_kwh=[0.0] * n_steps,
+        pv_kw=[0.0] * n_steps,
+        allow_pv_curtailment=True,
+        imp_cap_kw=[10.0] * n_steps,
+        exp_cap_kw=[0.0] * n_steps,
+        pi_imp=prices,
+        pi_exp=[min(0.0, p) for p in prices],
+        p_c_cap_kw=[10.0] * n_steps,
+        eta_c=1.0,
+        alpha=0.5,
+        s_init=0.0,
+        s_min=[0.0] * (n_steps + 1),
+        s_max=[0.0] + [100.0] * (n_steps - 1) + [0.0],
+        demands_kwh=[0.0] * n_steps,
+        q_max_kwh=[0.0] * n_steps,
+        c_short_eur_kwh=5.0,
+    )
+
+    assert lp_cost == pytest.approx(0.0, abs=1e-12)
+    assert abs(k["flexible_cost_eur"] - lp_cost) < 1e-9
+    assert abs(k["dp_optimal_cost_eur"] - lp_cost) < 1e-9
+    assert ser["flexible_charge_kw"][0] == pytest.approx(0.0, abs=1e-12)
+    assert ser["shadow_price_eur_kwh"][0] == pytest.approx(-1.0, abs=1e-9)
+    assert k["flexible_cost_eur"] <= k["baseline_cost_eur"] + 1e-9
+
+
+def test_defect2b_tiny_terminal_demand_with_decayed_negative_segment() -> None:
+    """Repro 2B: T=60, alpha=0.5, demands=[0]*59+[1e-13], prices=[-1]+[10]*59 -> -10.0 EUR."""
+    n_steps = 60
+    prices = [-1.0] + [10.0] * (n_steps - 1)
+    demands = [0.0] * (n_steps - 1) + [1e-13]
+    out = calculate_swap_cabinet_flexibility(
+        {
+            "dt_hours": 1.0,
+            "num_bays": 100,
+            "pack_capacity_kwh": 1.0,
+            "slot_charge_rate_kw": 1.0,
+            "cabinet_feeder_cap_kw": 10.0,
+            "charging_efficiency": 1.0,
+            "self_discharge_rate_per_hour": 0.5,
+            "returned_pack_soc_fraction": 0.0,
+            "swap_demand_packs": demands,
+            "min_reserve_packs": 0.0,
+            "initial_soc_kwh": 0.0,
+            "terminal_soc_min_kwh": 0.0,
+            "terminal_soc_max_kwh": 0.0,
+            "allow_shortage": False,
+            "import_price_eur_kwh": prices,
+        }
+    )
+    k = out["kpis"]
+
+    lp_cost = _solve_joint_reference_lp(
+        n_steps=n_steps,
+        dt_hours=1.0,
+        p_l_max_kw=[0.0] * n_steps,
+        r_l_max_kw=[0.0] * n_steps,
+        c_dr_eur_kwh=[0.0] * n_steps,
+        pv_kw=[0.0] * n_steps,
+        allow_pv_curtailment=True,
+        imp_cap_kw=[10.0] * n_steps,
+        exp_cap_kw=[0.0] * n_steps,
+        pi_imp=prices,
+        pi_exp=[min(0.0, p) for p in prices],
+        p_c_cap_kw=[10.0] * n_steps,
+        eta_c=1.0,
+        alpha=0.5,
+        s_init=0.0,
+        s_min=[0.0] * (n_steps + 1),
+        s_max=[0.0] + [100.0] * (n_steps - 1) + [0.0],
+        demands_kwh=demands,
+        q_max_kwh=[0.0] * n_steps,
+        c_short_eur_kwh=5.0,
+    )
+
+    assert lp_cost == pytest.approx(-10.0, abs=1e-9)
+    assert abs(k["flexible_cost_eur"] - lp_cost) < 1e-9
+    assert abs(k["dp_optimal_cost_eur"] - lp_cost) < 1e-9
+    assert k["flexible_cost_eur"] == pytest.approx(-10.0, abs=1e-9)
+    assert k["flexible_cost_eur"] <= k["baseline_cost_eur"] + 1e-9
+
+
+def test_defect3_equilibrium_terminal_targets_and_true_infeasibility() -> None:
+    """Repro 3: Equilibrium terminal targets must stay feasible; truly unreachable fails."""
+    # Case 3A: alpha=0.99, T=8760, u_max=10.0, s_init=0.0, terminal=1000.0 - 1e-12
+    n_long = 8_760
+    out_3a = calculate_swap_cabinet_flexibility(
+        {
+            "dt_hours": 1.0,
+            "num_bays": 1_000,
+            "pack_capacity_kwh": 2.0,
+            "slot_charge_rate_kw": 1.0,
+            "cabinet_feeder_cap_kw": 10.0,
+            "charging_efficiency": 1.0,
+            "self_discharge_rate_per_hour": 0.01,
+            "returned_pack_soc_fraction": 0.0,
+            "swap_demand_packs": [0.0] * n_long,
+            "min_reserve_packs": 0.0,
+            "initial_soc_kwh": 0.0,
+            "terminal_soc_min_kwh": 1000.0 - 1e-12,
+            "terminal_soc_max_kwh": 1000.0 - 1e-12,
+            "allow_shortage": False,
+            "import_price_eur_kwh": [0.20] * n_long,
+        }
+    )
+    k_3a = out_3a["kpis"]
+    assert abs(k_3a["dp_optimal_cost_eur"] - k_3a["flexible_cost_eur"]) < 1e-9
+    assert k_3a["flexible_cost_eur"] <= k_3a["baseline_cost_eur"] + 1e-9
+    assert k_3a["terminal_soc_kwh"] == pytest.approx(1000.0 - 1e-12, abs=1e-8)
+
+    # Case 3B: alpha=0.8, T=200, u_max=10.0, s_init=0.0, terminal=50.0
+    n_med = 200
+    out_3b = calculate_swap_cabinet_flexibility(
+        {
+            "dt_hours": 1.0,
+            "num_bays": 100,
+            "pack_capacity_kwh": 2.0,
+            "slot_charge_rate_kw": 1.0,
+            "cabinet_feeder_cap_kw": 10.0,
+            "charging_efficiency": 1.0,
+            "self_discharge_rate_per_hour": 0.2,
+            "returned_pack_soc_fraction": 0.0,
+            "swap_demand_packs": [0.0] * n_med,
+            "min_reserve_packs": 0.0,
+            "initial_soc_kwh": 0.0,
+            "terminal_soc_min_kwh": 50.0,
+            "terminal_soc_max_kwh": 50.0,
+            "allow_shortage": False,
+            "import_price_eur_kwh": [0.20] * n_med,
+        }
+    )
+    k_3b = out_3b["kpis"]
+    assert abs(k_3b["dp_optimal_cost_eur"] - k_3b["flexible_cost_eur"]) < 1e-9
+    assert k_3b["flexible_cost_eur"] <= k_3b["baseline_cost_eur"] + 1e-9
+    assert k_3b["terminal_soc_kwh"] == pytest.approx(50.0, abs=1e-8)
+
+    # Exact HiGHS LP parity on well-conditioned sub-equilibrium target (50.0 - 1e-3)
+    target_lp = 50.0 - 1e-3
+    out_3b_lp = calculate_swap_cabinet_flexibility(
+        {
+            "dt_hours": 1.0,
+            "num_bays": 100,
+            "pack_capacity_kwh": 2.0,
+            "slot_charge_rate_kw": 1.0,
+            "cabinet_feeder_cap_kw": 10.0,
+            "charging_efficiency": 1.0,
+            "self_discharge_rate_per_hour": 0.2,
+            "returned_pack_soc_fraction": 0.0,
+            "swap_demand_packs": [0.0] * n_med,
+            "min_reserve_packs": 0.0,
+            "initial_soc_kwh": 0.0,
+            "terminal_soc_min_kwh": target_lp,
+            "terminal_soc_max_kwh": target_lp,
+            "allow_shortage": False,
+            "import_price_eur_kwh": [0.20] * n_med,
+        }
+    )
+    lp_3b = _solve_joint_reference_lp(
+        n_steps=n_med,
+        dt_hours=1.0,
+        p_l_max_kw=[0.0] * n_med,
+        r_l_max_kw=[0.0] * n_med,
+        c_dr_eur_kwh=[0.0] * n_med,
+        pv_kw=[0.0] * n_med,
+        allow_pv_curtailment=True,
+        imp_cap_kw=[10.0] * n_med,
+        exp_cap_kw=[0.0] * n_med,
+        pi_imp=[0.20] * n_med,
+        pi_exp=[0.0] * n_med,
+        p_c_cap_kw=[10.0] * n_med,
+        eta_c=1.0,
+        alpha=0.8,
+        s_init=0.0,
+        s_min=[0.0] * n_med + [target_lp],
+        s_max=[0.0] + [200.0] * (n_med - 1) + [target_lp],
+        demands_kwh=[0.0] * n_med,
+        q_max_kwh=[0.0] * n_med,
+        c_short_eur_kwh=5.0,
+    )
+    assert abs(out_3b_lp["kpis"]["flexible_cost_eur"] - lp_3b) < 1e-9
+    assert abs(out_3b_lp["kpis"]["dp_optimal_cost_eur"] - lp_3b) < 1e-9
+
+    # Truly infeasible target (1000.0 + 1e-4) MUST still raise ValueError
+    with pytest.raises(ValueError, match="Infeasible"):
+        calculate_swap_cabinet_flexibility(
+            {
+                "dt_hours": 1.0,
+                "num_bays": 1_000,
+                "pack_capacity_kwh": 2.0,
+                "slot_charge_rate_kw": 1.0,
+                "cabinet_feeder_cap_kw": 10.0,
+                "charging_efficiency": 1.0,
+                "self_discharge_rate_per_hour": 0.01,
+                "returned_pack_soc_fraction": 0.0,
+                "swap_demand_packs": [0.0] * n_long,
+                "min_reserve_packs": 0.0,
+                "initial_soc_kwh": 0.0,
+                "terminal_soc_min_kwh": 1000.0 + 1e-4,
+                "terminal_soc_max_kwh": 1000.0 + 1e-4,
+                "allow_shortage": False,
+                "import_price_eur_kwh": [0.20] * n_long,
+            }
+        )
