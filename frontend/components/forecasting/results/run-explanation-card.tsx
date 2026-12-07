@@ -183,25 +183,33 @@ export function RunExplanationCard({
   const loadingBlocks = blocksKey !== null && loadedBlocksKey !== blocksKey
   const activeBlocks = blocksKey !== null && loadedBlocksKey === blocksKey ? blocks : EMPTY_BLOCKS
 
-  const loadArtifacts = useCallback(async (): Promise<ExplanationArtifact[] | null> => {
-    if (!token || !fetchKey) return null
-    setError(null)
-    try {
-      const loaded = await listExplanations(experimentId, token)
-      setArtifacts(loaded)
-      setLoadedKey(fetchKey)
-      onArtifactsUpdated?.(loaded)
-      return loaded
-    } catch (err) {
-      setError(
-        err instanceof Error && err.message
-          ? `Could not load stored explanation: ${err.message}`
-          : 'Could not load stored explanation for this run.',
-      )
-      setLoadedKey(fetchKey)
-      return null
-    }
-  }, [experimentId, fetchKey, onArtifactsUpdated, token])
+  const loadArtifacts = useCallback(
+    async (options?: { clearError?: boolean }): Promise<ExplanationArtifact[] | null> => {
+      if (!token || !fetchKey) return null
+      const clearError = options?.clearError ?? true
+      if (clearError) {
+        setError(null)
+      }
+      try {
+        const loaded = await listExplanations(experimentId, token)
+        setArtifacts(loaded)
+        setLoadedKey(fetchKey)
+        onArtifactsUpdated?.(loaded)
+        return loaded
+      } catch (err) {
+        if (clearError) {
+          setError(
+            err instanceof Error && err.message
+              ? `Could not load stored explanation: ${err.message}`
+              : 'Could not load stored explanation for this run.',
+          )
+        }
+        setLoadedKey(fetchKey)
+        return null
+      }
+    },
+    [experimentId, fetchKey, onArtifactsUpdated, token],
+  )
 
   useEffect(() => {
     if (!fetchKey || !token) return
@@ -267,7 +275,7 @@ export function RunExplanationCard({
             ? `Explanation generation failed: ${triggered.error}`
             : 'Explanation generation failed. Please try again.',
         )
-        await loadArtifacts()
+        await loadArtifacts({ clearError: false })
         return
       }
       await loadArtifacts()
@@ -372,7 +380,7 @@ export function RunExplanationCard({
           </div>
         ) : !readyArtifact ? (
           <div className="flex flex-col gap-3 border border-dashed border-(--border-default) p-3.5">
-            {latestArtifact?.status === 'failed' && latestArtifact.error && (
+            {latestArtifact?.status === 'failed' && latestArtifact.error && !error && (
               <Alert
                 variant="danger"
                 size="compact"

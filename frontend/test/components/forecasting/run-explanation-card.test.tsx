@@ -243,6 +243,43 @@ describe('RunExplanationCard', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/Workspace required/i)
   })
+
+  it('preserves the failure alert when refreshing a run that already has a ready v1 artifact fails', async () => {
+    const user = userEvent.setup()
+    const v1Ready = makeArtifact({ id: 101, version: 1, status: 'ready' })
+    const v2Failed = makeArtifact({
+      id: 102,
+      version: 2,
+      status: 'failed',
+      error: 'Validation window has insufficient rows',
+    })
+    mockListExplanations
+      .mockResolvedValueOnce([v1Ready])
+      .mockResolvedValueOnce([v2Failed, v1Ready])
+    mockTriggerExplanation.mockResolvedValue({
+      artifact_id: 102,
+      status: 'failed',
+      version: 2,
+      error: 'Validation window has insufficient rows',
+    })
+
+    render(<RunExplanationCard experimentId={42} token="test-token" />)
+
+    expect(await screen.findByText('v1')).toBeInTheDocument()
+    const refreshButton = screen.getByRole('button', { name: 'Refresh explanation' })
+    await user.click(refreshButton)
+
+    await waitFor(() => {
+      expect(mockTriggerExplanation).toHaveBeenCalledWith(42, 'test-token', true)
+      expect(mockListExplanations).toHaveBeenCalledTimes(2)
+    })
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      /Explanation generation failed: Validation window has insufficient rows/i,
+    )
+    expect(screen.getByText('v1')).toBeInTheDocument()
+  })
 })
 
 describe('ForecastRunView explanation integration', () => {
