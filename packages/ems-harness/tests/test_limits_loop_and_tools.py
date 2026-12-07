@@ -335,6 +335,28 @@ def test_dispatch_tool_unknown_non_object_denied_and_handler_crash(monkeypatch: 
     assert "RuntimeError" in body["message"]
 
 
+def test_branch_name_validation_aligned_with_artifacts() -> None:
+    task = TASKS["d1-dso-import-cap"]
+    session = Session.start(task.id, task.scenario)
+
+    # Leading underscore/hyphen and trailing newline are rejected up front at the branch tool boundary
+    for bad_name in ("_alt", "-exp", "alt\n", "a" * 33):
+        ok_fork, err_fork = _call(session, "branch", {"op": "fork", "name": bad_name})
+        assert not ok_fork and err_fork["error"] == "invalid_arguments"
+        ok_sw, err_sw = _call(session, "branch", {"op": "switch", "name": bad_name})
+        assert not ok_sw and err_sw["error"] == "invalid_arguments"
+        assert session.store.active == "main"
+
+    # Alphanumeric-leading names with underscore/hyphen succeed in both branch and run_dispatch
+    for good_name in ("alt_1", "exp-2"):
+        ok_fork, br = _call(session, "branch", {"op": "fork", "name": good_name})
+        assert ok_fork and br["active_branch"] == good_name
+        ok_run, run_out = _call(session, "run_dispatch")
+        assert ok_run and run_out["branch"] == good_name
+        ok_sw, back = _call(session, "branch", {"op": "switch", "name": "main"})
+        assert ok_sw and back["active_branch"] == "main"
+
+
 # ── Providers (ScriptedClient & OpenAICompatClient with MockTransport) ───────
 
 

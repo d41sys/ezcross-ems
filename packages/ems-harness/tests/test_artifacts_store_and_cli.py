@@ -126,11 +126,12 @@ def test_binding_windows_handles_trailing_open_span() -> None:
 
 def test_scenario_store_validation_collision_and_branch_isolation() -> None:
     base = TASKS["d7-reserve-cancelled"].scenario
-    # Invalid initial branch name
-    with pytest.raises(EditError) as bad_init:
-        ScenarioStore(base=base, active="../bad")
-    assert bad_init.value.code == "invalid_branch"
-    assert bad_init.value.as_dict()["hint"]
+    # Invalid initial branch name (including leading underscore/hyphen disallowed by artifact ids)
+    for bad_init_name in ("../bad", "_alt", "-exp"):
+        with pytest.raises(EditError) as bad_init:
+            ScenarioStore(base=base, active=bad_init_name)
+        assert bad_init.value.code == "invalid_branch"
+        assert "[a-z0-9]" in bad_init.value.as_dict()["hint"]
 
     # EditError without hint omits "hint" key
     assert "hint" not in EditError("code", "msg").as_dict()
@@ -188,13 +189,15 @@ def test_scenario_store_validation_collision_and_branch_isolation() -> None:
     assert store.current.constraint("ops.evening_reserve") is None
 
     # fork & switch errors and branch isolation
-    for bad_branch in ("", "../bad", "UPPER", "bad\x00b", "main\n", "a" * 33):
+    for bad_branch in ("", "../bad", "UPPER", "bad\x00b", "main\n", "_alt", "-exp", "a" * 33):
         with pytest.raises(EditError) as err_fb:
             store.fork(bad_branch)
         assert err_fb.value.code == "invalid_branch"
+        assert "starting with [a-z0-9]" in err_fb.value.hint
         with pytest.raises(EditError) as err_sb:
             store.switch(bad_branch)
         assert err_sb.value.code == "invalid_branch"
+        assert "starting with [a-z0-9]" in err_sb.value.hint
 
     with pytest.raises(EditError) as err_exists:
         store.fork("main")

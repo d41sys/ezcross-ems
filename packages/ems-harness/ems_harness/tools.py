@@ -22,7 +22,7 @@ from ems_harness.artifacts import ArtifactStore, read_slice, run_summary
 from ems_harness.playbooks import PlaybookLibrary
 from ems_harness.scenario import SERIES_FIELDS, ConstraintKind, Scenario
 from ems_harness.solver import solve_dispatch
-from ems_harness.store import EditError, ScenarioStore
+from ems_harness.store import _SAFE_BRANCH, EditError, ScenarioStore
 from ems_harness.validator import execute, summarise_violations
 
 Tier = Literal["allow", "approve", "deny"]
@@ -158,7 +158,13 @@ class ReportInfeasible(BaseModel):
 
 class Branch(BaseModel):
     op: Literal["fork", "switch"]
-    name: str = Field(pattern=r"^[a-z0-9_\-]{1,32}$")
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9_\-]{0,31}$")
+
+    @model_validator(mode="after")
+    def _check_safe_branch(self) -> Branch:
+        if not _SAFE_BRANCH.match(self.name):
+            raise ValueError("branch name must be 1-32 chars of [a-z0-9_-], starting with [a-z0-9]")
+        return self
 
 
 class ReadPlaybook(BaseModel):

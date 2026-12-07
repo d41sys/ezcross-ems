@@ -14,7 +14,8 @@ from pydantic import ValidationError
 
 from ems_harness.scenario import Constraint, ConstraintKind, Scenario
 
-_SAFE_BRANCH = re.compile(r"\A[a-z0-9_\-]{1,32}\Z")
+_SAFE_BRANCH = re.compile(r"\A[a-z0-9][a-z0-9_\-]{0,31}\Z")
+_BRANCH_HINT = "use 1-32 chars of [a-z0-9_-], starting with [a-z0-9]"
 _SAFE_CONSTRAINT_ID = re.compile(r"\A[a-z0-9][a-z0-9_.\-]{0,63}\Z")
 
 
@@ -44,7 +45,7 @@ class ScenarioStore:
 
     def __post_init__(self) -> None:
         if not _SAFE_BRANCH.match(self.active):
-            raise EditError("invalid_branch", f"invalid branch name {self.active!r}", "use 1-32 chars of [a-z0-9_-]")
+            raise EditError("invalid_branch", f"invalid branch name {self.active!r}", _BRANCH_HINT)
         self.branches.setdefault(self.active, [self.base])
 
     @property
@@ -130,7 +131,7 @@ class ScenarioStore:
 
     def fork(self, name: str) -> None:
         if not name or "\x00" in name or not _SAFE_BRANCH.match(name):
-            raise EditError("invalid_branch", f"invalid branch name {name!r}", "use 1-32 chars of [a-z0-9_-]")
+            raise EditError("invalid_branch", f"invalid branch name {name!r}", _BRANCH_HINT)
         if name in self.branches:
             raise EditError("branch_exists", f"branch {name!r} exists", "use branch op='switch'")
         self.branches[name] = [self.current]
@@ -138,7 +139,7 @@ class ScenarioStore:
 
     def switch(self, name: str) -> None:
         if not name or "\x00" in name or not _SAFE_BRANCH.match(name):
-            raise EditError("invalid_branch", f"invalid branch name {name!r}", "use 1-32 chars of [a-z0-9_-]")
+            raise EditError("invalid_branch", f"invalid branch name {name!r}", _BRANCH_HINT)
         if name not in self.branches:
             raise EditError("unknown_branch", f"no branch {name!r}", f"branches: {sorted(self.branches)}")
         self.active = name
