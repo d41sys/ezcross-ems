@@ -41,7 +41,12 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.optimize import Bounds as _Bounds  # type: ignore[import-untyped]
+from scipy.optimize import (  # type: ignore[import-untyped]
+    LinearConstraint as _LinearConstraint,
+)
 from scipy.optimize import linprog as _linprog  # type: ignore[import-untyped]
+from scipy.optimize import milp as _milp  # type: ignore[import-untyped]
 from scipy.sparse import csc_matrix as _csc_matrix  # type: ignore[import-untyped]
 
 # ---------------------------------------------------------------------------
@@ -69,6 +74,8 @@ _DEFAULT_PARETO_LAMBDAS: tuple[float, ...] = (0.0, 0.25, 0.5, 0.75, 1.0)
 
 _PROB_SUM_TOL: float = 1e-6
 _ZERO_SNAP_TOL: float = 1e-11
+_SIMUL_TOL: float = 1e-9
+_MILP_REL_GAP: float = 1e-9
 _NONNEG_DIFF_TOL: float = 1e-6
 _VALID_TERMINAL_MODES: frozenset[str] = frozenset(
     {"free", "cyclic", "at_least_initial"}
@@ -696,8 +703,298 @@ def compute_discrete_cvar(
 
 
 # ---------------------------------------------------------------------------
-# Sparse LP core solver
+# Sparse LP / conditional MILP core solver
 # ---------------------------------------------------------------------------
+def _find_simultaneous_battery_pairs(
+    sol: NDArray[np.float64],
+    *,
+    num_scenarios: int,
+    horizon_steps: int,
+    first_stage_vars: int,
+    vars_per_scenario: int,
+) -> list[tuple[int, int]]:
+    """Return ``(s, t)`` pairs where battery charge and discharge both exceed ``_SIMUL_TOL``."""
+    violations: list[tuple[int, int]] = []
+    for s_idx in range(num_scenarios):
+        base = first_stage_vars + s_idx * vars_per_scenario
+        ch_base = base + 3 * horizon_steps
+        dis_base = base + 4 * horizon_steps
+        for t in range(horizon_steps):
+            if (
+                float(sol[ch_base + t]) > _SIMUL_TOL
+                and float(sol[dis_base + t]) > _SIMUL_TOL
+            ):
+                violations.append((s_idx, t))
+    return violations
+
+
+def _prescreen_mutual_exclusion_pairs(
+    spec: _ProblemSpec,
+    initial_violations: Sequence[tuple[int, int]],
+) -> set[tuple[int, int]]:
+    """Pre-screen ``(s, t)`` pairs where lossy waste-heat cycling can lower cost."""
+    bat = spec.battery
+    eta_rt = bat.charge_efficiency * bat.discharge_efficiency
+    # Simultaneous ch/dis with delta_dis = eta_rt * delta_ch holds SoC constant while
+    # absorbing (1 - eta_rt) * delta_ch; this reduces cost whenever marginal price <= threshold.
+    waste_heat_threshold = (
+        -bat.degradation_eur_per_kwh * (1.0 + eta_rt) / (1.0 - eta_rt) + 1e-9
+    )
+    pairs: set[tuple[int, int]] = set(initial_violations)
+    for s_idx, scen in enumerate(spec.scenarios):
+        for t in range(spec.horizon_steps):
+            min_price = min(
+                scen.da_import_price[t],
+                scen.da_export_price[t],
+                scen.imb_deficit_price[t],
+                scen.imb_surplus_price[t],
+            )
+            if min_price <= waste_heat_threshold:
+                pairs.add((s_idx, t))
+            elif scen.pv_kw[t] > 0.0 and (
+                not spec.allow_pv_curtailment
+                or (
+                    spec.pv_curtailment_cost_eur_per_kwh > 0.0
+                    and -spec.pv_curtailment_cost_eur_per_kwh <= waste_heat_threshold
+                )
+            ):
+                pairs.add((s_idx, t))
+    return pairs
+
+
+def _solve_milp_with_binary_pairs(
+    *,
+    spec: _ProblemSpec,
+    c: NDArray[np.float64],
+    bounds: Sequence[tuple[float | None, float | None]],
+    eq_rows: Sequence[int],
+    eq_cols: Sequence[int],
+    eq_data: Sequence[float],
+    b_eq: NDArray[np.float64],
+    eq_row_count: int,
+    ub_rows: Sequence[int],
+    ub_cols: Sequence[int],
+    ub_data: Sequence[float],
+    b_ub_list: Sequence[float],
+    ub_row_count: int,
+    first_stage_vars: int,
+    vars_per_scenario: int,
+    binary_pairs: Sequence[tuple[int, int]],
+) -> tuple[NDArray[np.float64] | None, NDArray[np.float64] | None, float, int, str]:
+    """Solve the dispatch MILP with binary mutual-exclusion vars on ``binary_pairs``."""
+    T = spec.horizon_steps
+    bat = spec.battery
+    total_vars = len(bounds)
+    n_bin = len(binary_pairs)
+    milp_vars = total_vars + n_bin
+
+    c_milp = np.zeros(milp_vars, dtype=np.float64)
+    c_milp[:total_vars] = c
+
+    integrality = np.zeros(milp_vars, dtype=np.int8)
+    integrality[total_vars:] = 1
+
+    lb = np.empty(milp_vars, dtype=np.float64)
+    ub = np.empty(milp_vars, dtype=np.float64)
+    for col_idx, (lo, hi) in enumerate(bounds):
+        lb[col_idx] = -np.inf if lo is None else lo
+        ub[col_idx] = np.inf if hi is None else hi
+    lb[total_vars:] = 0.0
+    ub[total_vars:] = 1.0
+
+    A_eq_milp = _csc_matrix(
+        (eq_data, (eq_rows, eq_cols)), shape=(eq_row_count, milp_vars)
+    )
+    eq_con = _LinearConstraint(A_eq_milp, b_eq, b_eq)
+
+    m_ub_rows = list(ub_rows)
+    m_ub_cols = list(ub_cols)
+    m_ub_data = list(ub_data)
+    m_b_ub = list(b_ub_list)
+    m_row = ub_row_count
+
+    for k, (s_idx, t) in enumerate(binary_pairs):
+        z_col = total_vars + k
+        base = first_stage_vars + s_idx * vars_per_scenario
+        ch_col = base + 3 * T + t
+        dis_col = base + 4 * T + t
+        # p_ch[s, t] <= max_charge_kw * z[s, t]
+        m_ub_rows.extend((m_row, m_row))
+        m_ub_cols.extend((ch_col, z_col))
+        m_ub_data.extend((1.0, -bat.max_charge_kw))
+        m_b_ub.append(0.0)
+        m_row += 1
+        # p_dis[s, t] <= max_discharge_kw * (1 - z[s, t])
+        m_ub_rows.extend((m_row, m_row))
+        m_ub_cols.extend((dis_col, z_col))
+        m_ub_data.extend((1.0, bat.max_discharge_kw))
+        m_b_ub.append(bat.max_discharge_kw)
+        m_row += 1
+
+    A_ub_milp = _csc_matrix(
+        (m_ub_data, (m_ub_rows, m_ub_cols)),
+        shape=(m_row, milp_vars),
+    )
+    b_ub_arr = np.array(m_b_ub, dtype=np.float64)
+    ub_con = _LinearConstraint(
+        A_ub_milp,
+        np.full(m_row, -np.inf, dtype=np.float64),
+        b_ub_arr,
+    )
+
+    res = _milp(
+        c=c_milp,
+        integrality=integrality,
+        bounds=_Bounds(lb=lb, ub=ub),
+        constraints=[eq_con, ub_con],
+        options={"mip_rel_gap": _MILP_REL_GAP},
+    )
+    if not res.success or res.x is None or not bool(np.all(np.isfinite(res.x))):
+        return None, None, math.nan, int(res.status), str(res.message)
+    sol = np.asarray(res.x[:total_vars], dtype=np.float64)
+    z_vals = np.asarray(res.x[total_vars:], dtype=np.float64)
+    return sol, z_vals, float(res.fun), int(res.status), str(res.message)
+
+
+def _solve_lp_with_battery_exclusivity(
+    *,
+    spec: _ProblemSpec,
+    c: NDArray[np.float64],
+    bounds: Sequence[tuple[float | None, float | None]],
+    A_eq: Any,
+    b_eq: NDArray[np.float64],
+    eq_rows: Sequence[int],
+    eq_cols: Sequence[int],
+    eq_data: Sequence[float],
+    eq_row_count: int,
+    A_ub: Any,
+    b_ub: NDArray[np.float64] | None,
+    ub_rows: Sequence[int],
+    ub_cols: Sequence[int],
+    ub_data: Sequence[float],
+    b_ub_list: Sequence[float],
+    ub_row_count: int,
+    first_stage_vars: int,
+    vars_per_scenario: int,
+) -> tuple[NDArray[np.float64] | None, float, str]:
+    """Solve fast HiGHS LP; re-solve via HiGHS MILP only if lossy battery cycles."""
+    res = _linprog(
+        c,
+        A_ub=A_ub,
+        b_ub=b_ub,
+        A_eq=A_eq,
+        b_eq=b_eq,
+        bounds=bounds,
+        method="highs",
+    )
+    if not res.success or res.x is None or not bool(np.all(np.isfinite(res.x))):
+        return (
+            None,
+            math.nan,
+            f"Stochastic dispatch LP failed to solve (status={res.status}): "
+            f"{res.message}",
+        )
+
+    sol: NDArray[np.float64] = np.asarray(res.x, dtype=np.float64)
+    fun = float(res.fun)
+
+    bat = spec.battery
+    can_waste_heat = (
+        bat.capacity_kwh > 0.0
+        and bat.max_charge_kw > 0.0
+        and bat.max_discharge_kw > 0.0
+        and bat.charge_efficiency * bat.discharge_efficiency < 1.0 - 1e-12
+    )
+    if not can_waste_heat:
+        return sol, fun, ""
+
+    S = len(spec.scenarios)
+    T = spec.horizon_steps
+    violations = _find_simultaneous_battery_pairs(
+        sol,
+        num_scenarios=S,
+        horizon_steps=T,
+        first_stage_vars=first_stage_vars,
+        vars_per_scenario=vars_per_scenario,
+    )
+    if not violations:
+        return sol, fun, ""
+
+    # LP relaxation exhibited unphysical simultaneous charging and discharging.
+    # Re-solve as a HiGHS MILP with binary mutual-exclusion variables on
+    # pre-screened waste-heat-prone (s, t) pairs, expanding lazily if needed.
+    binary_pairs = _prescreen_mutual_exclusion_pairs(spec, violations)
+    while True:
+        ordered_pairs = sorted(binary_pairs)
+        milp_sol, z_vals, milp_fun, milp_status, milp_msg = (
+            _solve_milp_with_binary_pairs(
+                spec=spec,
+                c=c,
+                bounds=bounds,
+                eq_rows=eq_rows,
+                eq_cols=eq_cols,
+                eq_data=eq_data,
+                b_eq=b_eq,
+                eq_row_count=eq_row_count,
+                ub_rows=ub_rows,
+                ub_cols=ub_cols,
+                ub_data=ub_data,
+                b_ub_list=b_ub_list,
+                ub_row_count=ub_row_count,
+                first_stage_vars=first_stage_vars,
+                vars_per_scenario=vars_per_scenario,
+                binary_pairs=ordered_pairs,
+            )
+        )
+        if milp_sol is None or z_vals is None:
+            return (
+                None,
+                math.nan,
+                f"Stochastic dispatch MILP failed to solve (status={milp_status}): "
+                f"{milp_msg}",
+            )
+
+        remaining = _find_simultaneous_battery_pairs(
+            milp_sol,
+            num_scenarios=S,
+            horizon_steps=T,
+            first_stage_vars=first_stage_vars,
+            vars_per_scenario=vars_per_scenario,
+        )
+        new_pairs = [pair for pair in remaining if pair not in binary_pairs]
+        if new_pairs:
+            binary_pairs.update(new_pairs)
+            continue
+
+        if remaining:
+            # Polish via fixed-mode continuous LP if HiGHS integrality tolerance
+            # left tiny simultaneous leakage on a large-M binary constraint.
+            polished_bounds = list(bounds)
+            for k, (s_idx, t) in enumerate(ordered_pairs):
+                base = first_stage_vars + s_idx * vars_per_scenario
+                if float(z_vals[k]) >= 0.5:
+                    polished_bounds[base + 4 * T + t] = (0.0, 0.0)
+                else:
+                    polished_bounds[base + 3 * T + t] = (0.0, 0.0)
+            res_pol = _linprog(
+                c,
+                A_ub=A_ub,
+                b_ub=b_ub,
+                A_eq=A_eq,
+                b_eq=b_eq,
+                bounds=polished_bounds,
+                method="highs",
+            )
+            if (
+                res_pol.success
+                and res_pol.x is not None
+                and bool(np.all(np.isfinite(res_pol.x)))
+            ):
+                return np.asarray(res_pol.x, dtype=np.float64), float(res_pol.fun), ""
+
+        return milp_sol, milp_fun, ""
+
+
 def _solve_core_lp(
     spec: _ProblemSpec,
     *,
@@ -706,7 +1003,7 @@ def _solve_core_lp(
     fixed_da_sell: Sequence[float] | None = None,
     initial_soc_kwh_by_scenario: Sequence[float] | None = None,
 ) -> dict[str, Any]:
-    """Assemble and solve the two-stage sparse HiGHS LP."""
+    """Assemble and solve the two-stage sparse HiGHS LP (with conditional MILP exclusivity)."""
     T = spec.horizon_steps
     S = len(spec.scenarios)
     dt = spec.dt_hours
@@ -961,29 +1258,35 @@ def _solve_core_lp(
         for s_idx, scen in enumerate(spec.scenarios):
             c[cvar_base + 1 + s_idx] = cvar_scale * scen.probability
 
-    res = _linprog(
-        c,
-        A_ub=A_ub,
-        b_ub=b_ub,
+    sol, obj_fun, err_msg = _solve_lp_with_battery_exclusivity(
+        spec=spec,
+        c=c,
+        bounds=bounds,
         A_eq=A_eq,
         b_eq=b_eq,
-        bounds=bounds,
-        method="highs",
+        eq_rows=eq_rows,
+        eq_cols=eq_cols,
+        eq_data=eq_data,
+        eq_row_count=eq_row,
+        A_ub=A_ub,
+        b_ub=b_ub,
+        ub_rows=ub_rows,
+        ub_cols=ub_cols,
+        ub_data=ub_data,
+        b_ub_list=b_ub_list,
+        ub_row_count=ub_row,
+        first_stage_vars=first_stage_vars,
+        vars_per_scenario=vars_per_scenario,
     )
-    if not res.success or res.x is None or not bool(np.all(np.isfinite(res.x))):
-        raise ValueError(
-            f"Stochastic dispatch LP failed to solve (status={res.status}): "
-            f"{res.message}"
-        )
-
-    sol: NDArray[np.float64] = np.asarray(res.x, dtype=np.float64)
+    if sol is None:
+        raise ValueError(err_msg)
 
     # Lexicographic Pareto tie-breaking for pure CVaR (risk_aversion == 1.0):
     # non-tail scenarios carry zero weight under pure CVaR, so minimize E[cost]
     # subject to keeping CVaR_alpha <= cvar_star to eliminate arbitrary waste
     # in non-tail scenarios while preserving exact CVaR optimality.
     if risk_aversion == 1.0 and S > 1:
-        cvar_star = float(res.fun)
+        cvar_star = obj_fun
         tie_ub_rows = list(ub_rows)
         tie_ub_cols = list(ub_cols)
         tie_ub_data = list(ub_data)
@@ -1010,21 +1313,27 @@ def _solve_core_lp(
             base = first_stage_vars + s_idx * vars_per_scenario
             c_tie[base + 8 * T] = scen.probability
 
-        res_tie = _linprog(
-            c_tie,
-            A_ub=A_ub_tie,
-            b_ub=b_ub_tie,
+        cand_sol, _, _ = _solve_lp_with_battery_exclusivity(
+            spec=spec,
+            c=c_tie,
+            bounds=bounds,
             A_eq=A_eq,
             b_eq=b_eq,
-            bounds=bounds,
-            method="highs",
+            eq_rows=eq_rows,
+            eq_cols=eq_cols,
+            eq_data=eq_data,
+            eq_row_count=eq_row,
+            A_ub=A_ub_tie,
+            b_ub=b_ub_tie,
+            ub_rows=tie_ub_rows,
+            ub_cols=tie_ub_cols,
+            ub_data=tie_ub_data,
+            b_ub_list=tie_b_ub,
+            ub_row_count=tie_row + 1,
+            first_stage_vars=first_stage_vars,
+            vars_per_scenario=vars_per_scenario,
         )
-        if (
-            res_tie.success
-            and res_tie.x is not None
-            and bool(np.all(np.isfinite(res_tie.x)))
-        ):
-            cand_sol = np.asarray(res_tie.x, dtype=np.float64)
+        if cand_sol is not None:
             cand_cvar = float(cand_sol[cvar_base]) + inv_tail * math.fsum(
                 scen.probability * float(cand_sol[cvar_base + 1 + s_idx])
                 for s_idx, scen in enumerate(spec.scenarios)
@@ -1120,6 +1429,15 @@ def _extract_solution(
         p_dis_kw: list[float] = [
             max(0.0, _clamp_zero(float(sol[base + 4 * T + t]))) for t in range(T)
         ]
+        if (
+            bat.capacity_kwh > 0.0
+            and abs(bat.charge_efficiency * bat.discharge_efficiency - 1.0) <= 1e-12
+        ):
+            for t in range(T):
+                if p_ch_kw[t] > 0.0 and p_dis_kw[t] > 0.0:
+                    common_bat = min(p_ch_kw[t], p_dis_kw[t])
+                    p_ch_kw[t] = _clamp_zero(p_ch_kw[t] - common_bat)
+                    p_dis_kw[t] = _clamp_zero(p_dis_kw[t] - common_bat)
         soc_kwh: list[float] = [
             max(0.0, _clamp_zero(float(sol[base + 5 * T + t]))) for t in range(T)
         ]

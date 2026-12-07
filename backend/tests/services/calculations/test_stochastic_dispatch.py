@@ -689,6 +689,264 @@ class TestPhysicalFeaturesAndEdgeCases:
             assert s_out["demand_charge_eur"] == pytest.approx(
                 0.50 * s_out["peak_import_kw"], abs=1e-7
             )
+            for ch, dis in zip(
+                s_out["battery_charge_kw"],
+                s_out["battery_discharge_kw"],
+                strict=True,
+            ):
+                assert ch * dis == 0.0
+
+    def test_negative_price_full_battery_forbids_simultaneous_charge_discharge(
+        self,
+    ) -> None:
+        """Round 13 reproducer: full lossy battery must not burn energy as waste heat."""
+        payload: dict[str, Any] = {
+            "dt_hours": 1.0,
+            "grid_import_limit_kw": 100.0,
+            "grid_export_limit_kw": 100.0,
+            "da_import_price_eur_per_kwh": [-0.20],
+            "da_export_price_eur_per_kwh": [-0.20],
+            "imb_deficit_price_eur_per_kwh": [-0.20],
+            "imb_surplus_price_eur_per_kwh": [-0.20],
+            "battery": {
+                "capacity_kwh": 100.0,
+                "max_charge_kw": 50.0,
+                "max_discharge_kw": 50.0,
+                "charge_efficiency": 0.90,
+                "discharge_efficiency": 0.90,
+                "soc_min_fraction": 0.10,
+                "soc_max_fraction": 0.90,
+                "initial_soc_fraction": 0.90,
+                "degradation_eur_per_kwh": 0.0,
+            },
+            "scenarios": [
+                {
+                    "scenario_id": "s0",
+                    "probability": 1.0,
+                    "demand_kw": [0.0],
+                    "pv_kw": [0.0],
+                }
+            ],
+        }
+
+        res = solve_stochastic_dispatch(payload)
+        s0 = res["scenarios"][0]
+        assert s0["battery_charge_kw"] == [0.0]
+        assert s0["battery_discharge_kw"] == [0.0]
+        assert s0["total_cost_eur"] == pytest.approx(0.0, abs=1e-9)
+        assert s0["battery_soc_kwh"] == pytest.approx([90.0], abs=1e-9)
+        assert s0["max_energy_balance_residual_kw"] < 1e-9
+        assert s0["max_soc_residual_kwh"] < 1e-9
+
+        calc = calculate_stochastic_dispatch(payload)
+        assert calc["dispatch"]["scenarios"][0]["battery_charge_kw"] == [0.0]
+        assert calc["dispatch"]["scenarios"][0]["battery_discharge_kw"] == [0.0]
+        assert calc["dispatch"]["expected_cost_eur"] == pytest.approx(0.0, abs=1e-9)
+        assert calc["stochastic_value"]["ws_expected_cost_eur"] == pytest.approx(
+            0.0, abs=1e-9
+        )
+        assert calc["stochastic_value"]["eev_expected_cost_eur"] == pytest.approx(
+            0.0, abs=1e-9
+        )
+
+        rolling = solve_rolling_stochastic_dispatch(dict(payload, block_steps=1))
+        assert rolling["scenarios"][0]["battery_charge_kw"] == [0.0]
+        assert rolling["scenarios"][0]["battery_discharge_kw"] == [0.0]
+        assert rolling["expected_cost_eur"] == pytest.approx(0.0, abs=1e-9)
+
+    @pytest.mark.parametrize("risk_aversion", [0.0, 0.5, 1.0])
+    def test_multi_step_negative_prices_enforce_mutual_exclusion_everywhere(
+        self, risk_aversion: float
+    ) -> None:
+        """Multi-step/multi-scenario negative prices guarantee p_ch * p_dis == 0 on all paths."""
+        payload: dict[str, Any] = {
+            "dt_hours": 1.0,
+            "grid_import_limit_kw": 120.0,
+            "grid_export_limit_kw": 100.0,
+            "risk_aversion": risk_aversion,
+            "cvar_alpha": 0.75,
+            "battery": {
+                "capacity_kwh": 100.0,
+                "max_charge_kw": 50.0,
+                "max_discharge_kw": 50.0,
+                "charge_efficiency": 0.90,
+                "discharge_efficiency": 0.90,
+                "soc_min_fraction": 0.10,
+                "soc_max_fraction": 0.90,
+                "initial_soc_fraction": 0.90,
+                "degradation_eur_per_kwh": 0.0,
+            },
+            "scenarios": [
+                {
+                    "scenario_id": "deep_negative",
+                    "probability": 0.6,
+                    "demand_kw": [0.0, 5.0, 10.0, 15.0],
+                    "pv_kw": [0.0, 0.0, 5.0, 0.0],
+                    "da_import_price_eur_per_kwh": [-0.25, -0.20, -0.15, 0.20],
+                    "da_export_price_eur_per_kwh": [-0.25, -0.20, -0.15, 0.18],
+                    "imb_deficit_price_eur_per_kwh": [-0.15, -0.12, -0.05, 0.35],
+                    "imb_surplus_price_eur_per_kwh": [-0.30, -0.25, -0.20, 0.05],
+                },
+                {
+                    "scenario_id": "mild_negative_tail",
+                    "probability": 0.4,
+                    "demand_kw": [20.0, 30.0, 45.0, 50.0],
+                    "pv_kw": [0.0, 0.0, 0.0, 0.0],
+                    "da_import_price_eur_per_kwh": [-0.18, -0.10, 0.30, 0.45],
+                    "da_export_price_eur_per_kwh": [-0.20, -0.12, 0.25, 0.40],
+                    "imb_deficit_price_eur_per_kwh": [-0.05, 0.05, 0.55, 0.70],
+                    "imb_surplus_price_eur_per_kwh": [-0.25, -0.18, 0.05, 0.05],
+                },
+            ],
+        }
+
+        calc = calculate_stochastic_dispatch(payload)
+        sv = calc["stochastic_value"]
+        assert sv["evpi_eur"] >= 0.0
+        assert sv["vss_eur"] >= 0.0
+        for sol_key in ("dispatch", "rp_neutral"):
+            for s_out in calc[sol_key]["scenarios"]:
+                assert s_out["max_energy_balance_residual_kw"] < 1e-7
+                assert s_out["max_soc_residual_kwh"] < 1e-7
+                for ch, dis in zip(
+                    s_out["battery_charge_kw"],
+                    s_out["battery_discharge_kw"],
+                    strict=True,
+                ):
+                    assert ch * dis == 0.0
+
+        rolling = solve_rolling_stochastic_dispatch(dict(payload, block_steps=2))
+        for s_out in rolling["scenarios"]:
+            assert s_out["max_energy_balance_residual_kw"] < 1e-7
+            assert s_out["max_soc_residual_kwh"] < 1e-7
+            for ch, dis in zip(
+                s_out["battery_charge_kw"],
+                s_out["battery_discharge_kw"],
+                strict=True,
+            ):
+                assert ch * dis == 0.0
+
+        if risk_aversion == 0.5:
+            frontier = compute_cvar_pareto_frontier(payload, lambdas=[0.0, 0.5, 1.0])
+            assert frontier["is_expected_cost_monotone"] is True
+            assert frontier["is_cvar_monotone"] is True
+
+    def test_pure_cvar_tie_breaker_enforces_exclusivity_in_non_tail_scenario(
+        self,
+    ) -> None:
+        """Pure CVaR (lambda=1.0) tie-breaker must also prevent non-tail waste-heat cycling."""
+        payload: dict[str, Any] = {
+            "dt_hours": 1.0,
+            "grid_import_limit_kw": 100.0,
+            "grid_export_limit_kw": 100.0,
+            "risk_aversion": 1.0,
+            "cvar_alpha": 0.80,
+            "battery": {
+                "capacity_kwh": 100.0,
+                "max_charge_kw": 50.0,
+                "max_discharge_kw": 50.0,
+                "charge_efficiency": 0.90,
+                "discharge_efficiency": 0.90,
+                "soc_min_fraction": 0.10,
+                "soc_max_fraction": 0.90,
+                "initial_soc_fraction": 0.90,
+                "degradation_eur_per_kwh": 0.0,
+            },
+            "scenarios": [
+                {
+                    "scenario_id": "non_tail_neg",
+                    "probability": 0.8,
+                    "demand_kw": [0.0, 0.0],
+                    "pv_kw": [0.0, 0.0],
+                    "da_import_price_eur_per_kwh": [0.10, 0.10],
+                    "da_export_price_eur_per_kwh": [0.10, 0.10],
+                    "imb_deficit_price_eur_per_kwh": [-0.20, -0.20],
+                    "imb_surplus_price_eur_per_kwh": [-0.20, -0.20],
+                },
+                {
+                    "scenario_id": "tail_pos",
+                    "probability": 0.2,
+                    "demand_kw": [50.0, 50.0],
+                    "pv_kw": [0.0, 0.0],
+                    "da_import_price_eur_per_kwh": [0.50, 0.50],
+                    "da_export_price_eur_per_kwh": [0.50, 0.50],
+                    "imb_deficit_price_eur_per_kwh": [0.80, 0.80],
+                    "imb_surplus_price_eur_per_kwh": [0.10, 0.10],
+                },
+            ],
+        }
+        res = solve_stochastic_dispatch(payload)
+        for s_out in res["scenarios"]:
+            assert s_out["max_energy_balance_residual_kw"] < 1e-7
+            assert s_out["max_soc_residual_kwh"] < 1e-7
+            for ch, dis in zip(
+                s_out["battery_charge_kw"],
+                s_out["battery_discharge_kw"],
+                strict=True,
+            ):
+                assert ch * dis == 0.0
+
+    def test_excess_pv_curtailment_does_not_burn_waste_heat_in_battery(self) -> None:
+        """Even under positive prices, costly/disallowed PV curtailment cannot exploit waste heat."""
+        payload: dict[str, Any] = {
+            "dt_hours": 1.0,
+            "grid_import_limit_kw": 100.0,
+            "grid_export_limit_kw": 0.0,
+            "da_import_price_eur_per_kwh": [0.10],
+            "da_export_price_eur_per_kwh": [0.10],
+            "imb_deficit_price_eur_per_kwh": [0.20],
+            "imb_surplus_price_eur_per_kwh": [0.05],
+            "allow_pv_curtailment": True,
+            "pv_curtailment_cost_eur_per_kwh": 0.50,
+            "battery": {
+                "capacity_kwh": 100.0,
+                "max_charge_kw": 50.0,
+                "max_discharge_kw": 50.0,
+                "charge_efficiency": 0.90,
+                "discharge_efficiency": 0.90,
+                "soc_min_fraction": 0.10,
+                "soc_max_fraction": 0.90,
+                "initial_soc_fraction": 0.90,
+            },
+            "scenarios": [
+                {
+                    "scenario_id": "s0",
+                    "probability": 1.0,
+                    "demand_kw": [0.0],
+                    "pv_kw": [20.0],
+                }
+            ],
+        }
+        res = solve_stochastic_dispatch(payload)
+        s0 = res["scenarios"][0]
+        assert s0["battery_charge_kw"] == [0.0]
+        assert s0["battery_discharge_kw"] == [0.0]
+        assert s0["pv_curtailment_kw"] == pytest.approx([20.0], abs=1e-7)
+        assert s0["total_cost_eur"] == pytest.approx(10.0, abs=1e-7)
+
+        infeasible_pv = copy.deepcopy(payload)
+        infeasible_pv["allow_pv_curtailment"] = False
+        infeasible_pv["scenarios"][0]["pv_kw"] = [5.0]
+        with pytest.raises(ValueError, match="failed to solve"):
+            solve_stochastic_dispatch(infeasible_pv)
+
+    def test_non_negative_prices_stay_on_fast_lp_path_without_milp(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """MILP fallback must incur zero calls on standard non-negative price problems."""
+        milp_calls = 0
+        real_milp = getattr(sd, "_milp")
+
+        def _counting_milp(*args: Any, **kwargs: Any) -> Any:
+            nonlocal milp_calls
+            milp_calls += 1
+            return real_milp(*args, **kwargs)
+
+        monkeypatch.setattr(sd, "_milp", _counting_milp)
+        payload = _base_payload(risk_aversion=0.5, cvar_alpha=0.90)
+        res = calculate_stochastic_dispatch(payload)
+        assert res["status"] == "optimal"
+        assert milp_calls == 0
 
     def test_caller_payload_is_never_mutated(self) -> None:
         payload = _base_payload(risk_aversion=0.5, cvar_alpha=0.80)
@@ -861,6 +1119,10 @@ class TestRandomizedFuzzInvariants:
                         assert (
                             s_out["battery_discharge_kw"][t]
                             <= float(battery["max_discharge_kw"]) + 1e-6
+                        )
+                        assert not (
+                            s_out["battery_charge_kw"][t] > 1e-9
+                            and s_out["battery_discharge_kw"][t] > 1e-9
                         )
 
 
