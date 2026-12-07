@@ -1428,16 +1428,14 @@ def _run_hp_tank_simulation(
         e_past_overhead = 0.0
 
         if in_pasteurization:
-            # Stage A: HP preheats up to t_hp_max_supply_c (or boost target
-            # if no aux heater is installed and HP is allowed up to t_max_c).
-            hp_only_target_c = (
-                top_aux_cap_c if pasteurization_scope == "top" else past_boost_target_c
+            # Stage A: HP preheats up to the pasteurization target, always capped
+            # by t_hp_max_supply_c (even when no aux heater is installed).
+            hp_target_c = (
+                top_aux_cap_c
+                if (p_aux_max_kw == 0.0 and pasteurization_scope == "top")
+                else past_boost_target_c
             )
-            hp_cap_temp = (
-                min(past_boost_target_c, t_hp_max_supply_c)
-                if p_aux_max_kw > 0.0
-                else hp_only_target_c
-            )
+            hp_cap_temp = min(hp_target_c, t_hp_max_supply_c)
             if pasteurization_scope == "all":
                 stop_idx = n - 1
             elif p_aux_max_kw > 0.0:
@@ -1554,12 +1552,15 @@ def _run_hp_tank_simulation(
                     in_pasteurization = False
                     hold_accumulated_hours = 0.0
                     next_due_hour += pasteurization_interval_hours
-            elif elapsed_hours >= next_due_hour - 1e-9:
-                # Cycle deadline elapsed without reaching target: close window
-                # so underpowered heaters cannot lock into runaway resistance heat.
-                in_pasteurization = False
+            else:
+                # EN 806 / ISSO 55.1 requires a contiguous hold above target;
+                # any step below pasteurization_temp_c resets hold progress.
                 hold_accumulated_hours = 0.0
-                next_due_hour += pasteurization_interval_hours
+                if elapsed_hours >= next_due_hour - 1e-9:
+                    # Cycle deadline elapsed without completing hold: close window
+                    # so underpowered heaters cannot lock into runaway resistance heat.
+                    in_pasteurization = False
+                    next_due_hour += pasteurization_interval_hours
 
         t_low_ref = min(t_low_ref, temps[-1])
         t_high_ref = max(t_high_ref, temps[0])
@@ -1779,17 +1780,6 @@ def evaluate_stratified_tes_hp_system(params: dict[str, Any]) -> dict[str, Any]:
     if max(t_return_series) >= t_charge_target_c:
         raise ValueError("t_return_c must be strictly less than t_charge_target_c")
 
-    t_hp_max_raw = cfg_in.get("t_hp_max_supply_c")
-    if t_hp_max_raw is None:
-        t_hp_max_supply_c = t_charge_target_c
-    else:
-        t_hp_max_supply_c = _validate_finite_float(
-            t_hp_max_raw,
-            "t_hp_max_supply_c",
-            min_value=t_charge_target_c,
-            max_value=t_max_c,
-        )
-
     cop_min = _validate_finite_float(
         cfg_in.get("cop_min", _DEFAULT_COP_MIN),
         "cop_min",
@@ -1813,6 +1803,17 @@ def evaluate_stratified_tes_hp_system(params: dict[str, Any]) -> dict[str, Any]:
         max_value=1.0,
         strict_min=True,
     )
+
+    t_hp_max_raw = cfg_in.get("t_hp_max_supply_c")
+    if t_hp_max_raw is None:
+        t_hp_max_supply_c = t_max_c if p_aux_max_kw == 0.0 else t_charge_target_c
+    else:
+        t_hp_max_supply_c = _validate_finite_float(
+            t_hp_max_raw,
+            "t_hp_max_supply_c",
+            min_value=t_charge_target_c,
+            max_value=t_max_c,
+        )
 
     pasteurization_enabled = _validate_bool(
         cfg_in.get("pasteurization_enabled", True),

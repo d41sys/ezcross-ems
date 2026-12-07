@@ -627,6 +627,111 @@ def test_legionella_short_horizon_and_underpowered_noncompliance() -> None:
     assert res_fail["pasteurization_compliance_rate"] == 0.0
 
 
+@pytest.mark.parametrize("scope", ["all", "top"])
+def test_hp_max_supply_cap_enforced_when_aux_zero_and_defaulted_when_omitted(
+    scope: str,
+) -> None:
+    """Explicit t_hp_max_supply_c is enforced without aux; omitted defaults to t_max_c."""
+    base: dict[str, Any] = {
+        "num_nodes": 6,
+        "volume_l": 300.0,
+        "initial_temp_c": 45.0,
+        "t_min_c": 15.0,
+        "t_return_c": 15.0,
+        "t_max_c": 85.0,
+        "t_charge_target_c": 50.0,
+        "t_charge_trigger_c": 45.0,
+        "p_hp_elec_max_kw": 8.0,
+        "p_aux_max_kw": 0.0,
+        "q_discharge_kw": [0.5] * 24,
+        "pasteurization_enabled": True,
+        "pasteurization_interval_hours": 24.0,
+        "pasteurization_temp_c": 65.0,
+        "pasteurization_hold_hours": 1.0,
+        "pasteurization_scope": scope,
+    }
+
+    # Explicit cap at 50 C with no aux must never exceed 50 C and must fail 65 C cycle
+    res_capped = evaluate_stratified_tes_hp_system({**base, "t_hp_max_supply_c": 50.0})
+    assert res_capped["energy_reconciled"] is True
+    assert max(res_capped["stratified"]["top_temp_c_series"]) <= 50.0 + 1e-9
+    assert max(res_capped["mixed_baseline"]["top_temp_c_series"]) <= 50.0 + 1e-9
+    assert res_capped["stratified"]["total_aux_elec_kwh"] == 0.0
+    assert res_capped["pasteurization_cycles_scheduled"] == 1
+    assert res_capped["pasteurization_cycles_completed"] == 0
+    assert res_capped["pasteurization_compliant"] is False
+
+    # Omitting t_hp_max_supply_c with p_aux_max_kw == 0.0 keeps backward-compatible
+    # HP-only pasteurization up to t_max_c.
+    res_omitted = evaluate_stratified_tes_hp_system(base)
+    assert res_omitted["energy_reconciled"] is True
+    assert res_omitted["stratified"]["total_aux_elec_kwh"] == 0.0
+    assert res_omitted["pasteurization_cycles_completed"] == 1
+    assert res_omitted["pasteurization_compliant"] is True
+    assert max(res_omitted["stratified"]["top_temp_c_series"]) >= 65.0 - 1e-6
+
+
+def test_legionella_hold_requires_contiguous_duration() -> None:
+    """EN 806 / ISSO 55.1 hold resets on dip below target; non-contiguous spikes fail."""
+    common: dict[str, Any] = {
+        "num_nodes": 4,
+        "volume_l": 500.0,
+        "initial_temp_c": 55.0,
+        "t_min_c": 15.0,
+        "t_return_c": 15.0,
+        "t_charge_target_c": 55.0,
+        "t_charge_trigger_c": 50.0,
+        "p_hp_elec_max_kw": 2.0,
+        "p_aux_max_kw": 6.0,
+        "pasteurization_enabled": True,
+        "pasteurization_interval_hours": 24.0,
+        "pasteurization_temp_c": 60.0,
+        "pasteurization_hold_hours": 2.0,
+        "pasteurization_scope": "all",
+    }
+
+    # Window spans t=19..23 (elapsed 20..24h). Two isolated 1h spikes >= 60 C at
+    # t=19 and t=21 separated by a heavy draw at t=20 dropping bottom below 40 C.
+    interrupted_load = [0.2] * 24
+    interrupted_load[19] = 0.0
+    interrupted_load[20] = 30.0
+    interrupted_load[21] = 0.0
+    interrupted_load[22] = 30.0
+    interrupted_load[23] = 30.0
+
+    res_noncontig = evaluate_stratified_tes_hp_system(
+        {**common, "q_discharge_kw": interrupted_load}
+    )
+    window_bottom = res_noncontig["stratified"]["bottom_temp_c_series"][19:]
+    assert window_bottom[0] >= 60.0 - 1e-6
+    assert window_bottom[1] < 40.0
+    assert window_bottom[2] >= 60.0 - 1e-6
+    assert res_noncontig["energy_reconciled"] is True
+    assert res_noncontig["pasteurization_cycles_scheduled"] == 1
+    assert res_noncontig["pasteurization_cycles_completed"] == 0
+    assert res_noncontig["pasteurization_compliant"] is False
+
+    # Contiguous 2h hold after an earlier mid-window dip succeeds
+    recovered_load = [0.2] * 24
+    recovered_load[19] = 0.0
+    recovered_load[20] = 30.0
+    recovered_load[21] = 0.0
+    recovered_load[22] = 0.0
+    recovered_load[23] = 30.0
+
+    res_contig = evaluate_stratified_tes_hp_system(
+        {**common, "q_discharge_kw": recovered_load}
+    )
+    rec_bottom = res_contig["stratified"]["bottom_temp_c_series"][19:]
+    assert rec_bottom[0] >= 60.0 - 1e-6
+    assert rec_bottom[1] < 40.0
+    assert rec_bottom[2] >= 60.0 - 1e-6
+    assert rec_bottom[3] >= 60.0 - 1e-6
+    assert res_contig["energy_reconciled"] is True
+    assert res_contig["pasteurization_cycles_completed"] == 1
+    assert res_contig["pasteurization_compliant"] is True
+
+
 # ---------------------------------------------------------------------------
 # 7. Full-Year 8,760h & 15-Minute MTU 35,040-Step Conservation Tests
 # ---------------------------------------------------------------------------
