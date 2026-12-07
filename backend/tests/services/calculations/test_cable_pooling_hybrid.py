@@ -517,6 +517,183 @@ def test_edge_cases_wind_only_pv_only_zero_export_and_determinism() -> None:
     assert res_deg_soc["financial_summary"]["bess_value_uplift_eur"] == 0.0
 
 
+@pytest.mark.parametrize("coupling", ["ac", "dc"])
+@pytest.mark.parametrize("bess_power_kw", [100.0, 200.0, 300.0])
+def test_discharge_inversion_respects_sequential_bus_order_and_ecap(
+    coupling: str, bess_power_kw: float
+) -> None:
+    """Export price > import price cannot bypass site-load offset on discharge."""
+    # Step 0 has 100 kW site load (p_imp=0.10, p_exp=0.30); usable BESS energy is
+    # 80 kWh (soc_min=0.1, soc_max=0.9, soc_init=0.9, 100 kWh nominal). Because
+    # discharge must offset all 100 kW of site load before any surplus can be
+    # exported, the 0.30 EUR/kWh export tier is unreachable even when power >= 200 kW.
+    # Optimal dispatch waits to discharge all 80 kWh at step 1 (p_exp=0.20) -> 16.0 EUR.
+    res = simulate_cable_pooling_hybrid(
+        {
+            "pv_dc_kw": [0.0, 0.0],
+            "wind_ac_kw": [0.0, 0.0],
+            "site_load_kw": [100.0, 0.0],
+            "pv_inverter_ac_max_kw": 300.0,
+            "eta_inverter": 1.0,
+            "grid_export_limit_kw": 200.0,
+            "grid_import_limit_kw": 200.0,
+            "export_price_eur_per_kwh": [0.30, 0.20],
+            "import_price_eur_per_kwh": [0.10, 0.20],
+            "bess_coupling": coupling,
+            "bess_energy_kwh": 100.0,
+            "bess_power_kw": bess_power_kw,
+            "soc_min": 0.1,
+            "soc_max": 0.9,
+            "soc_init": 0.9,
+            "eta_charge": 1.0,
+            "eta_discharge": 1.0,
+        }
+    )
+
+    assert res["conservation"]["all_balances_conserved"] is True
+    assert res["financial_summary"]["bess_value_uplift_eur"] == pytest.approx(
+        16.0, abs=1e-9
+    )
+    assert res["timeseries"]["bess_ac_discharge_kw"] == pytest.approx(
+        [0.0, 80.0], abs=1e-9
+    )
+
+
+def test_charge_inversion_respects_sequential_bus_order_and_ecap() -> None:
+    """Import price < export price cannot bypass diverted wind export on charge."""
+    # Step 0 has 100 kW wind export at p_exp=0.20 and p_imp=0.05. With e_cap=100 kWh
+    # (even with 200 kW charge power), charging must divert all 100 kW of wind export
+    # at 0.20 EUR/kWh before importing from the grid at 0.05 EUR/kWh. It must NOT
+    # charge at step 0 to sell at step 1 (0.12); instead it stays idle in steps 0-1
+    # and cycles step 2 (0.00) -> step 3 (0.30) for 30.0 EUR uplift (not 22.0 EUR).
+    res = simulate_cable_pooling_hybrid(
+        {
+            "pv_dc_kw": [0.0, 0.0, 0.0, 0.0],
+            "wind_ac_kw": [100.0, 0.0, 100.0, 0.0],
+            "grid_export_limit_kw": 200.0,
+            "grid_import_limit_kw": 200.0,
+            "export_price_eur_per_kwh": [0.20, 0.12, 0.0, 0.30],
+            "import_price_eur_per_kwh": [0.05, 0.12, 0.10, 0.30],
+            "bess_coupling": "ac",
+            "bess_energy_kwh": 100.0,
+            "bess_power_kw": 200.0,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+            "soc_init": 0.0,
+            "eta_charge": 1.0,
+            "eta_discharge": 1.0,
+            "allow_grid_charging": True,
+        }
+    )
+
+    assert res["conservation"]["all_balances_conserved"] is True
+    assert res["financial_summary"]["bess_value_uplift_eur"] == pytest.approx(
+        30.0, abs=1e-9
+    )
+    assert res["timeseries"]["bess_ac_charge_kw"] == pytest.approx(
+        [0.0, 0.0, 100.0, 0.0], abs=1e-9
+    )
+    assert res["timeseries"]["bess_ac_discharge_kw"] == pytest.approx(
+        [0.0, 0.0, 0.0, 100.0], abs=1e-9
+    )
+
+
+def test_pava_inverted_tier_crossing_only_when_net_profitable() -> None:
+    """Crossing an unfavorable inner tier happens only when outer tier makes net gain > 0."""
+    # Discharge inversion: load=100 @ p_imp=0.10, export @ p_exp=0.50, next step=0.20.
+    # At s=150 kWh: crossing load (+10) + 50 kWh export (+25) = +35 > +30 waiting.
+    res_cross_dis = simulate_cable_pooling_hybrid(
+        {
+            "pv_dc_kw": [0.0, 0.0],
+            "wind_ac_kw": [0.0, 0.0],
+            "site_load_kw": [100.0, 0.0],
+            "grid_export_limit_kw": 200.0,
+            "grid_import_limit_kw": 200.0,
+            "export_price_eur_per_kwh": [0.50, 0.20],
+            "import_price_eur_per_kwh": [0.10, 0.20],
+            "bess_coupling": "ac",
+            "bess_energy_kwh": 150.0,
+            "bess_power_kw": 200.0,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+            "soc_init": 1.0,
+            "eta_charge": 1.0,
+            "eta_discharge": 1.0,
+            "allow_grid_charging": False,
+        }
+    )
+    assert res_cross_dis["conservation"]["all_balances_conserved"] is True
+    assert res_cross_dis["financial_summary"]["bess_value_uplift_eur"] == pytest.approx(
+        35.0, abs=1e-9
+    )
+    assert res_cross_dis["timeseries"]["bess_ac_discharge_kw"] == pytest.approx(
+        [150.0, 0.0], abs=1e-9
+    )
+
+    # Same parameters but s_init=100/150 (only 100 kWh stored, cannot reach export):
+    # must NOT discharge into the 0.10 load tier; waits for step 1 (0.20) -> 20.0 EUR.
+    res_block_dis = simulate_cable_pooling_hybrid(
+        {
+            "pv_dc_kw": [0.0, 0.0],
+            "wind_ac_kw": [0.0, 0.0],
+            "site_load_kw": [100.0, 0.0],
+            "grid_export_limit_kw": 200.0,
+            "grid_import_limit_kw": 200.0,
+            "export_price_eur_per_kwh": [0.50, 0.20],
+            "import_price_eur_per_kwh": [0.10, 0.20],
+            "bess_coupling": "ac",
+            "bess_energy_kwh": 150.0,
+            "bess_power_kw": 200.0,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+            "soc_init": 100.0 / 150.0,
+            "eta_charge": 1.0,
+            "eta_discharge": 1.0,
+            "allow_grid_charging": False,
+        }
+    )
+    assert res_block_dis["conservation"]["all_balances_conserved"] is True
+    assert res_block_dis["financial_summary"]["bess_value_uplift_eur"] == pytest.approx(
+        20.0, abs=1e-9
+    )
+    assert res_block_dis["timeseries"]["bess_ac_discharge_kw"] == pytest.approx(
+        [0.0, 100.0], abs=1e-9
+    )
+
+    # Charge inversion: wind=100 @ p_exp=0.20, grid @ p_imp=0.05, next step=0.17.
+    # With e_cap=150 and s=0: crossing 100 kW export (-20) + 50 kW grid (-2.5) = -22.5,
+    # selling 150 at 0.17 (+25.5) -> +3.0 EUR net gain.
+    res_cross_chg = simulate_cable_pooling_hybrid(
+        {
+            "pv_dc_kw": [0.0, 0.0],
+            "wind_ac_kw": [100.0, 0.0],
+            "grid_export_limit_kw": 200.0,
+            "grid_import_limit_kw": 200.0,
+            "export_price_eur_per_kwh": [0.20, 0.17],
+            "import_price_eur_per_kwh": [0.05, 0.17],
+            "bess_coupling": "ac",
+            "bess_energy_kwh": 150.0,
+            "bess_power_kw": 200.0,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+            "soc_init": 0.0,
+            "eta_charge": 1.0,
+            "eta_discharge": 1.0,
+            "allow_grid_charging": True,
+        }
+    )
+    assert res_cross_chg["conservation"]["all_balances_conserved"] is True
+    assert res_cross_chg["financial_summary"]["bess_value_uplift_eur"] == pytest.approx(
+        3.0, abs=1e-9
+    )
+    assert res_cross_chg["timeseries"]["bess_ac_charge_kw"] == pytest.approx(
+        [150.0, 0.0], abs=1e-9
+    )
+    assert res_cross_chg["timeseries"]["bess_ac_discharge_kw"] == pytest.approx(
+        [0.0, 150.0], abs=1e-9
+    )
+
+
 # ---------------------------------------------------------------------------
 # 4. >= 180 Randomized dominance & conservation fuzz trials (200 trials)
 # ---------------------------------------------------------------------------

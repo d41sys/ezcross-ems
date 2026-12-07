@@ -178,8 +178,12 @@ class _BaselineResult:
 
 @dataclass(frozen=True)
 class _StepTiers:
-    charge_tiers: list[tuple[float, float]]  # (soc_kwh_cap, cost_eur_per_soc_kwh)
-    discharge_tiers: list[tuple[float, float]]  # (soc_kwh_cap, val_eur_per_soc_kwh)
+    # PAVA-monotone (soc_kwh_cap, cost_or_val_eur_per_soc_kwh) for backward DP
+    charge_tiers: list[tuple[float, float]]
+    discharge_tiers: list[tuple[float, float]]
+    # Physical sequential (soc_kwh_cap, cost_or_val_eur_per_soc_kwh) for forward step
+    raw_charge_tiers: list[tuple[float, float]]
+    raw_discharge_tiers: list[tuple[float, float]]
     max_charge_soc_kwh: float
     max_discharge_soc_kwh: float
     allow_ac_to_dc_step: bool
@@ -783,10 +787,24 @@ def _eval_optimal_charge(
     next_w: list[float],
     next_v: list[float],
 ) -> tuple[float, float]:
-    """Return ``(optimal_u_soc_kwh, marginal_net_gain_eur)`` moving right from ``s``."""
+    """Return ``(optimal_u_soc_kwh, marginal_net_gain_eur)`` moving right from ``s``.
+
+    Evaluates exact cumulative net gain sequentially along physical ``tiers`` so
+    non-convex (inverted) outer tiers are only reached after crossing and paying
+    every inner tier first.
+    """
     room = min(max_u, e_cap - s)
     if room <= 1e-15 or not tiers:
         return 0.0, 0.0
+
+    # Suffix minimum cost for exact early exit once V'_{t+1} cannot beat any later tier
+    n_tiers = len(tiers)
+    min_rem_cost = [0.0] * n_tiers
+    running_min = tiers[-1][1]
+    for i in range(n_tiers - 1, -1, -1):
+        if tiers[i][1] < running_min:
+            running_min = tiers[i][1]
+        min_rem_cost[i] = running_min
 
     # Locate segment containing position s
     pos = 0.0
@@ -800,14 +818,16 @@ def _eval_optimal_charge(
     seg_rem = (pos + next_w[seg_idx]) - s
 
     u_total = 0.0
-    gain = 0.0
+    best_u = 0.0
+    best_gain = 0.0
+    delta_since_best = 0.0
+    dipped = False
     t_idx = 0
-    n_tiers = len(tiers)
     t_rem, t_cost = tiers[0]
 
     while room > 1e-15 and seg_idx < n_seg and t_idx < n_tiers:
         mv = next_v[seg_idx]
-        if mv <= t_cost + 1e-12:
+        if mv <= min_rem_cost[t_idx] + 1e-12:
             break
         take = room
         if seg_rem < take:
@@ -816,7 +836,15 @@ def _eval_optimal_charge(
             take = t_rem
         if take > 0.0:
             u_total += take
-            gain += take * (mv - t_cost)
+            delta_since_best += take * (mv - t_cost)
+            if mv > t_cost + 1e-12:
+                if not dipped or delta_since_best > 1e-12:
+                    best_u = u_total
+                    best_gain += delta_since_best
+                    delta_since_best = 0.0
+                    dipped = False
+            elif delta_since_best < 0.0:
+                dipped = True
             room -= take
             seg_rem -= take
             t_rem -= take
@@ -829,7 +857,7 @@ def _eval_optimal_charge(
             if t_idx < n_tiers:
                 t_rem, t_cost = tiers[t_idx]
 
-    return u_total, gain
+    return best_u, best_gain
 
 
 def _eval_optimal_discharge(
@@ -839,10 +867,24 @@ def _eval_optimal_discharge(
     next_w: list[float],
     next_v: list[float],
 ) -> tuple[float, float]:
-    """Return ``(optimal_d_soc_kwh, marginal_net_gain_eur)`` moving left from ``s``."""
+    """Return ``(optimal_d_soc_kwh, marginal_net_gain_eur)`` moving left from ``s``.
+
+    Evaluates exact cumulative net gain sequentially along physical ``tiers`` so
+    non-concave (inverted) outer tiers are only reached after crossing every
+    inner tier first.
+    """
     avail = min(max_d, s)
     if avail <= 1e-15 or not tiers:
         return 0.0, 0.0
+
+    # Suffix maximum value for exact early exit once no later tier can beat V'_{t+1}
+    n_tiers = len(tiers)
+    max_rem_val = [0.0] * n_tiers
+    running_max = tiers[-1][1]
+    for i in range(n_tiers - 1, -1, -1):
+        if tiers[i][1] > running_max:
+            running_max = tiers[i][1]
+        max_rem_val[i] = running_max
 
     # Locate segment immediately to the left of s
     pos = 0.0
@@ -858,14 +900,16 @@ def _eval_optimal_discharge(
         seg_rem = s - pos
 
     d_total = 0.0
-    gain = 0.0
+    best_d = 0.0
+    best_gain = 0.0
+    delta_since_best = 0.0
+    dipped = False
     t_idx = 0
-    n_tiers = len(tiers)
     t_rem, t_val = tiers[0]
 
     while avail > 1e-15 and seg_idx >= 0 and t_idx < n_tiers:
         mv = next_v[seg_idx]
-        if t_val <= mv + 1e-12:
+        if max_rem_val[t_idx] <= mv + 1e-12:
             break
         take = avail
         if seg_rem < take:
@@ -874,7 +918,15 @@ def _eval_optimal_discharge(
             take = t_rem
         if take > 0.0:
             d_total += take
-            gain += take * (t_val - mv)
+            delta_since_best += take * (t_val - mv)
+            if t_val > mv + 1e-12:
+                if not dipped or delta_since_best > 1e-12:
+                    best_d = d_total
+                    best_gain += delta_since_best
+                    delta_since_best = 0.0
+                    dipped = False
+            elif delta_since_best < 0.0:
+                dipped = True
             avail -= take
             seg_rem -= take
             t_rem -= take
@@ -887,15 +939,82 @@ def _eval_optimal_discharge(
             if t_idx < n_tiers:
                 t_rem, t_val = tiers[t_idx]
 
-    return d_total, gain
+    return best_d, best_gain
 
 
 # ---------------------------------------------------------------------------
 # Tier construction and forward physical dispatch
 # ---------------------------------------------------------------------------
+def _cap_sequential_tiers(
+    raw_tiers: list[tuple[float, float]], cap: float
+) -> list[tuple[float, float]]:
+    """Truncate sequential tiers in physical order at reachable capacity ``cap``."""
+    capped: list[tuple[float, float]] = []
+    rem = cap
+    for w, price in raw_tiers:
+        if rem <= 1e-15:
+            break
+        take = min(w, rem)
+        if take > 1e-15:
+            capped.append((take, price))
+            rem -= take
+    return capped
+
+
+def _pava_nondecreasing(
+    tiers: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Apply Pool-Adjacent-Violators (greatest convex minorant) to charge tiers.
+
+    Merges adjacent sequential tiers whenever ``c_{k+1} <= c_k`` using width-
+    weighted average cost so marginal charge costs are non-decreasing and no
+    outer tier can be valued without crossing/paying the inner tier first.
+    """
+    pooled: list[tuple[float, float]] = []
+    for w, c in tiers:
+        if w <= 1e-15:
+            continue
+        cur_w, cur_c = w, c
+        while pooled and cur_c <= pooled[-1][1] + 1e-12:
+            prev_w, prev_c = pooled.pop()
+            tot_w = prev_w + cur_w
+            cur_c = (prev_w * prev_c + cur_w * cur_c) / tot_w
+            cur_w = tot_w
+        pooled.append((cur_w, cur_c))
+    return pooled
+
+
+def _pava_nonincreasing_positive(
+    tiers: list[tuple[float, float]],
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
+    """Apply Pool-Adjacent-Violators (least concave majorant) to discharge tiers.
+
+    Merges adjacent sequential tiers whenever ``v_{k+1} >= v_k`` using width-
+    weighted average value, then drops any trailing blocks with non-positive
+    average value. Returns ``(pooled_positive_tiers, matching_raw_prefix)``.
+    """
+    pooled: list[tuple[float, float, int]] = []
+    for idx, (w, v) in enumerate(tiers, start=1):
+        if w <= 1e-15:
+            continue
+        cur_w, cur_v, cur_end = w, v, idx
+        while pooled and cur_v >= pooled[-1][1] - 1e-12:
+            prev_w, prev_v, _ = pooled.pop()
+            tot_w = prev_w + cur_w
+            cur_v = (prev_w * prev_v + cur_w * cur_v) / tot_w
+            cur_w = tot_w
+        pooled.append((cur_w, cur_v, cur_end))
+
+    kept = [(w, v, end) for (w, v, end) in pooled if v > 0.0]
+    if not kept:
+        return [], []
+    return [(w, v) for (w, v, _) in kept], tiers[: kept[-1][2]]
+
+
 def _build_step_tiers(
     inp: _ValidatedInputs,
     base: _BaselineResult,
+    e_cap: float,
     peak_import_cap: float | None,
     peak_export_cap: float | None,
     shave_bonus_eur_per_kwh: float,
@@ -943,7 +1062,7 @@ def _build_step_tiers(
         # ----- Charge tiers -----
         raw_chg: list[tuple[float, float]] = []
         allow_ac_to_dc_step = False
-        max_u_soc = p_chg_max * eta_c_eff * dt
+        max_u_soc = min(p_chg_max * eta_c_eff * dt, e_cap)
 
         if not is_dc:
             # AC-coupled BESS
@@ -1045,17 +1164,10 @@ def _build_step_tiers(
                         )
                         rem_ac_rect -= u6_ac
 
-        # Sort charge tiers by ascending cost and enforce total cap
-        raw_chg.sort(key=lambda item: item[1])
-        chg_tiers: list[tuple[float, float]] = []
-        rem_u = max_u_soc
-        for w, c in raw_chg:
-            if rem_u <= 1e-15:
-                break
-            take = min(w, rem_u)
-            if take > 1e-15:
-                chg_tiers.append((take, c))
-                rem_u -= take
+        # Preserve physical sequential bus order, cap by power & reachable e_cap,
+        # and apply PAVA convex-hull pooling for inverted downstream charge tiers.
+        raw_chg_capped = _cap_sequential_tiers(raw_chg, max_u_soc)
+        chg_tiers = _pava_nondecreasing(raw_chg_capped)
         actual_max_u = math.fsum(w for w, _ in chg_tiers)
 
         # ----- Discharge tiers -----
@@ -1069,9 +1181,11 @@ def _build_step_tiers(
             eta_d_to_ac = eta_d_eff
 
         raw_dis: list[tuple[float, float]] = []
-        # Tier 1a (peak-shaving portion of load displacement, if active)
+        # Tier 1: Offset site load import first (peak-shaving portion, then rest).
+        # Include even if v_load <= 0 so outer export tiers cannot bypass load offset.
         load_dis_cap = min(max_dis_ac, g_imp_base)
-        if load_dis_cap > 1e-15:
+        rem_dis_ac = max(0.0, max_dis_ac - load_dis_cap)
+        if load_dis_cap > 1e-15 and eta_d_to_ac > 0.0:
             if (
                 peak_import_cap is not None
                 and shave_bonus_eur_per_kwh > 0.0
@@ -1080,41 +1194,37 @@ def _build_step_tiers(
                 shave_ac = min(load_dis_cap, g_imp_base - peak_import_cap)
                 non_shave_ac = load_dis_cap - shave_ac
                 v_shave = (p_imp - c_deg + shave_bonus_eur_per_kwh) * eta_d_to_ac
-                if shave_ac > 1e-15 and v_shave > 0.0:
+                if shave_ac > 1e-15:
                     raw_dis.append((shave_ac * dt / eta_d_to_ac, v_shave))
                 v_load = (p_imp - c_deg) * eta_d_to_ac
-                if non_shave_ac > 1e-15 and v_load > 0.0:
+                if non_shave_ac > 1e-15:
                     raw_dis.append((non_shave_ac * dt / eta_d_to_ac, v_load))
             else:
                 v_load = (p_imp - c_deg) * eta_d_to_ac
-                if v_load > 0.0:
-                    raw_dis.append((load_dis_cap * dt / eta_d_to_ac, v_load))
+                raw_dis.append((load_dis_cap * dt / eta_d_to_ac, v_load))
 
-        # Tier 2 (grid export within remaining export headroom)
+        # Tier 2: Grid export surplus using remaining AC discharge power & headroom
         exp_headroom = max(0.0, eff_exp_cap - g_exp_base)
-        exp_dis_cap = min(max_dis_ac, exp_headroom)
+        exp_dis_cap = min(rem_dis_ac, exp_headroom)
         v_exp = (p_exp - c_deg) * eta_d_to_ac
-        if exp_dis_cap > 1e-15 and v_exp > 0.0:
+        if exp_dis_cap > 1e-15 and v_exp > 0.0 and eta_d_to_ac > 0.0:
             raw_dis.append((exp_dis_cap * dt / eta_d_to_ac, v_exp))
 
-        # Sort discharge tiers by descending value and enforce total AC discharge cap
-        raw_dis.sort(key=lambda item: item[1], reverse=True)
-        max_d_soc = max_dis_ac * dt / eta_d_to_ac if eta_d_to_ac > 0.0 else 0.0
-        dis_tiers: list[tuple[float, float]] = []
-        rem_d = max_d_soc
-        for w, v in raw_dis:
-            if rem_d <= 1e-15:
-                break
-            take = min(w, rem_d)
-            if take > 1e-15:
-                dis_tiers.append((take, v))
-                rem_d -= take
+        # Preserve physical sequential bus order, cap by power & reachable e_cap,
+        # and apply PAVA concave-hull pooling for inverted downstream discharge tiers.
+        max_d_soc = (
+            min(max_dis_ac * dt / eta_d_to_ac, e_cap) if eta_d_to_ac > 0.0 else 0.0
+        )
+        raw_dis_capped = _cap_sequential_tiers(raw_dis, max_d_soc)
+        dis_tiers, raw_dis_kept = _pava_nonincreasing_positive(raw_dis_capped)
         actual_max_d = math.fsum(w for w, _ in dis_tiers)
 
         all_tiers.append(
             _StepTiers(
                 charge_tiers=chg_tiers,
                 discharge_tiers=dis_tiers,
+                raw_charge_tiers=raw_chg_capped,
+                raw_discharge_tiers=raw_dis_kept,
                 max_charge_soc_kwh=actual_max_u,
                 max_discharge_soc_kwh=actual_max_d,
                 allow_ac_to_dc_step=allow_ac_to_dc_step,
@@ -1199,7 +1309,7 @@ def _run_bellman_dispatch(
         return _run_zero_bess_dispatch(inp, base)
 
     tiers_list = _build_step_tiers(
-        inp, base, peak_import_cap, peak_export_cap, shave_bonus_eur_per_kwh
+        inp, base, e_cap, peak_import_cap, peak_export_cap, shave_bonus_eur_per_kwh
     )
 
     # Backward pass: store next-step marginal value curve (widths, vals) for each t
@@ -1270,14 +1380,14 @@ def _run_bellman_dispatch(
         u_opt, u_gain = _eval_optimal_charge(
             s,
             e_cap,
-            tiers.charge_tiers,
+            tiers.raw_charge_tiers,
             tiers.max_charge_soc_kwh,
             next_w_table[t],
             next_v_table[t],
         )
         d_opt, d_gain = _eval_optimal_discharge(
             s,
-            tiers.discharge_tiers,
+            tiers.raw_discharge_tiers,
             tiers.max_discharge_soc_kwh,
             next_w_table[t],
             next_v_table[t],
