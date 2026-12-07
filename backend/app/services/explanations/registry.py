@@ -49,6 +49,13 @@ _BUILTIN_CAPABILITIES: dict[str, ProviderCapability] = {
 }
 
 
+_COMPATIBLE_ADAPTER_WORKLOADS: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "forecasting": ("forecasting_sequence",),
+    }
+)
+
+
 def _validate_provider_key(provider_id: Any) -> str:
     if not isinstance(provider_id, str):
         raise TypeError(f"provider_id must be a str, got {type(provider_id).__name__}.")
@@ -139,28 +146,23 @@ class ProviderRegistry:
         if not isinstance(workload, str) or not workload.strip():
             return None
 
-        # Forecasting routes to time_shap when the adapter supports maskable inputs.
-        if workload == "forecasting":
-            time_shap = self._providers.get("time_shap")
-            if (
-                time_shap is not None
-                and time_shap.adapter_check is not None
-                and time_shap.adapter_check in adapters
-            ):
-                return "time_shap"
-            if "temporal_perturbation" in self._providers:
-                return "temporal_perturbation"
+        # Prefer a provider whose workload and adapter_check match the request,
+        # checking exact workload matches before compatible specialized sub-workloads
+        # (e.g., "forecasting_sequence" providers such as TimeSHAP for "forecasting").
+        candidate_workloads = (
+            workload,
+            *_COMPATIBLE_ADAPTER_WORKLOADS.get(workload, ()),
+        )
+        for candidate_workload in candidate_workloads:
+            for name, capability in self._providers.items():
+                if (
+                    capability.workload == candidate_workload
+                    and capability.adapter_check is not None
+                    and capability.adapter_check in adapters
+                ):
+                    return name
 
-        # Prefer a provider whose adapter_check matches the provided adapter capabilities.
-        for name, capability in self._providers.items():
-            if (
-                capability.workload == workload
-                and capability.adapter_check is not None
-                and capability.adapter_check in adapters
-            ):
-                return name
-
-        # Fall back to a provider for the workload requiring no special adapter check.
+        # Fall back to a provider for the exact workload requiring no special adapter check.
         for name, capability in self._providers.items():
             if capability.workload == workload and capability.adapter_check is None:
                 return name

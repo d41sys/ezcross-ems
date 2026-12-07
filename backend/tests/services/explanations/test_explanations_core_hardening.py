@@ -800,6 +800,56 @@ class TestRegistryHardening:
             with pytest.raises(exc):
                 select_provider("forecasting", bad_adapters)  # type: ignore[arg-type]
 
+    def test_forecasting_custom_adapter_provider_and_workload_respect(self) -> None:
+        # 1. Custom forecasting provider with adapter_check="gradients" is reachable
+        reg = ProviderRegistry.default()
+        reg.register(
+            "grad_forecast",
+            ProviderCapability(
+                workload="forecasting",
+                required_evidence=frozenset({"feature_time_attribution"}),
+                adapter_check="gradients",
+            ),
+        )
+        assert reg.select_provider("forecasting", {"gradients"}) == "grad_forecast"
+
+        # 2. Default forecasting selection still selects time_shap for maskable_inputs
+        # and temporal_perturbation for None or unmatched capabilities.
+        assert reg.select_provider("forecasting", {"maskable_inputs"}) == "time_shap"
+        assert reg.select_provider("forecasting", None) == "temporal_perturbation"
+        assert (
+            reg.select_provider("forecasting", {"unmatched_cap"})
+            == "temporal_perturbation"
+        )
+        assert select_provider("forecasting", {"maskable_inputs"}) == "time_shap"
+        assert select_provider("forecasting", None) == "temporal_perturbation"
+        assert (
+            select_provider("forecasting", {"unmatched_cap"}) == "temporal_perturbation"
+        )
+
+        # 3. Overriding time_shap / temporal_perturbation with a different workload
+        # must not mistakenly match "forecasting".
+        overridden = ProviderRegistry(
+            {
+                "time_shap": ProviderCapability(
+                    workload="optimisation",
+                    required_evidence=frozenset({"objective_decomposition"}),
+                    adapter_check="maskable_inputs",
+                ),
+                "temporal_perturbation": ProviderCapability(
+                    workload="learned_control",
+                    required_evidence=frozenset({"reward_decomposition"}),
+                ),
+            }
+        )
+        assert overridden.select_provider("forecasting", {"maskable_inputs"}) is None
+        assert overridden.select_provider("forecasting", None) is None
+        assert (
+            overridden.select_provider("optimisation", {"maskable_inputs"})
+            == "time_shap"
+        )
+        assert overridden.select_provider("learned_control") == "temporal_perturbation"
+
 
 # =============================================================================
 # 4. forecasting_evidence.py
