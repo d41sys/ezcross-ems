@@ -1631,6 +1631,417 @@ def test_regression_infeasible_v2g_fallback_caps_feeder_and_tracks_actual_delive
     assert res_3b["avoided_diesel_gse_liters"] == pytest.approx(18.4 * 0.34, abs=1e-9)
 
 
+def test_regression_r16_d1_feeder_export_limit_dominance_and_unidir_relief() -> None:
+    """R16 Defect 1: export-violating ASAP never overwrites export-feasible schedule; unidir relieves export."""
+    # Part A: V2G schedule respects feeder_export_limit_kw=20 even though ASAP earns more
+    # illegal export revenue (base_cost < flex_cost); dominance fallback must NOT revert to ASAP.
+    res_v2g = schedule_egse_and_aircraft_charging(
+        {
+            "import_prices_eur_per_kwh": [0.10, 0.30],
+            "export_prices_eur_per_kwh": [0.05, 0.28],
+            "base_net_load_kw": [0.0, -100.0],
+            "feeder_export_limit_kw": 20.0,
+            "egse_sessions": [
+                {
+                    "session_id": "V2G-EXP-GUARD",
+                    "equipment_type": "pushback_tug",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "battery_capacity_kwh": 200.0,
+                    "soc_init": 0.30,
+                    "soc_target": 0.70,
+                    "soc_min": 0.20,
+                    "soc_max": 0.95,
+                    "p_charge_max_kw": 100.0,
+                    "p_discharge_max_kw": 100.0,
+                    "charge_efficiency": 1.0,
+                    "discharge_efficiency": 1.0,
+                    "v2g_enabled": True,
+                }
+            ],
+        }
+    )
+    # ASAP charges 80 kW at t=0, leaving t=1 exporting 100 kW (> 20 kW limit)
+    assert res_v2g["baseline_total_net_load_kw"][1] == pytest.approx(-100.0, abs=1e-9)
+    # Flexible V2G absorbs >= 80 kW at t=1 so net export stays <= 20 kW
+    assert -res_v2g["flexible_total_net_load_kw"][1] <= 20.0 + 1e-9
+    assert res_v2g["unserved_turnaround_energy_kwh"] == 0.0
+
+    # Part B: Unidirectional session shifts charging to the higher-priced PV surplus slot
+    # to satisfy mandatory export-relief charging under feeder_export_limit_kw.
+    res_unidir = schedule_egse_and_aircraft_charging(
+        {
+            "import_prices_eur_per_kwh": [0.05, 0.30],
+            "export_prices_eur_per_kwh": [0.02, 0.25],
+            "base_net_load_kw": [0.0, -150.0],
+            "feeder_export_limit_kw": 50.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-EXP-RELIEF",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "energy_kwh": 100.0,
+                    "p_max_kw": 100.0,
+                    "charge_efficiency": 1.0,
+                }
+            ],
+        }
+    )
+    assert res_unidir["baseline_total_net_load_kw"] == pytest.approx(
+        [100.0, -150.0], abs=1e-9
+    )
+    assert res_unidir["flexible_total_net_load_kw"] == pytest.approx(
+        [0.0, -50.0], abs=1e-9
+    )
+    assert max(-v for v in res_unidir["flexible_total_net_load_kw"]) <= 50.0 + 1e-9
+    assert res_unidir["unserved_turnaround_energy_kwh"] == 0.0
+
+
+def test_regression_r16_d2_pre_bess_feeder_assist_import_export_and_retry() -> None:
+    """R16 Defect 2: reachable BESS assist (import & export) and tightened retry prevent false infeasibility."""
+    # Part A: BESS sitting at emergency_reserve_soc must NOT advertise phantom discharge assist at t=0.
+    res_reserve = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.05, 0.30],
+            "terminal_base_load_kw": [100.0, 0.0],
+            "feeder_import_limit_kw": 100.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-RESERVE",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "energy_kwh": 80.0,
+                    "p_max_kw": 80.0,
+                    "charge_efficiency": 1.0,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 200.0,
+                "p_charge_max_kw": 100.0,
+                "p_discharge_max_kw": 100.0,
+                "soc_init": 0.25,
+                "soc_min": 0.10,
+                "emergency_reserve_soc": 0.25,
+                "soc_max": 0.90,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+            },
+        }
+    )
+    assert max(res_reserve["profiles"]["flexible_grid_import_kw"]) <= 100.0 + 1e-9
+    assert res_reserve["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+    assert (
+        min(res_reserve["flexible"]["bess_dispatch"]["soc_trajectory"]) >= 0.25 - 1e-9
+    )
+
+    # Part B: Export direction — BESS charge assist lets V2G succeed under tight feeder_export_limit_kw.
+    res_export = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.15, 0.30],
+            "export_prices_eur_per_kwh": [0.10, 0.20],
+            "pv_generation_kw": [150.0, 0.0],
+            "terminal_base_load_kw": [0.0, 50.0],
+            "feeder_import_limit_kw": 120.0,
+            "feeder_export_limit_kw": 20.0,
+            "egse_sessions": [
+                {
+                    "session_id": "V2G-EXPORT-ASSIST",
+                    "equipment_type": "pushback_tug",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "battery_capacity_kwh": 100.0,
+                    "soc_init": 0.50,
+                    "soc_target": 0.70,
+                    "soc_min": 0.20,
+                    "soc_max": 0.95,
+                    "p_charge_max_kw": 40.0,
+                    "p_discharge_max_kw": 40.0,
+                    "charge_efficiency": 1.0,
+                    "discharge_efficiency": 1.0,
+                    "v2g_enabled": True,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 400.0,
+                "p_charge_max_kw": 100.0,
+                "p_discharge_max_kw": 100.0,
+                "soc_init": 0.30,
+                "soc_min": 0.10,
+                "soc_max": 0.90,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+            },
+        }
+    )
+    assert max(res_export["profiles"]["flexible_grid_export_kw"]) <= 20.0 + 1e-9
+    assert max(res_export["profiles"]["flexible_grid_import_kw"]) <= 120.0 + 1e-9
+    assert res_export["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+
+    # Part C: Multi-step import energy exhaustion — BESS has only 10 kWh above soc_min
+    # across two tight steps; tightened assist retry finds exact feasible schedule.
+    res_retry_imp = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.05, 0.05, 0.30],
+            "terminal_base_load_kw": [100.0, 100.0, 0.0],
+            "feeder_import_limit_kw": 100.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-RETRY-IMP",
+                    "t_arr": 0,
+                    "t_dep": 3,
+                    "energy_kwh": 20.0,
+                    "p_max_kw": 20.0,
+                    "charge_efficiency": 1.0,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 50.0,
+                "p_discharge_max_kw": 50.0,
+                "soc_init": 0.30,
+                "soc_min": 0.20,
+                "soc_max": 0.90,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+            },
+        }
+    )
+    assert max(res_retry_imp["profiles"]["flexible_grid_import_kw"]) <= 100.0 + 1e-9
+    assert res_retry_imp["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+
+    # Part D: Multi-step export energy exhaustion — BESS has only 10 kWh headroom below soc_max
+    # across two PV surplus steps; tightened export assist retry finds exact feasible schedule.
+    res_retry_exp = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.35, 0.35, 0.05],
+            "export_prices_eur_per_kwh": [0.30, 0.30, 0.05],
+            "pv_generation_kw": [115.0, 115.0, 0.0],
+            "feeder_export_limit_kw": 100.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-RETRY-EXP",
+                    "t_arr": 0,
+                    "t_dep": 3,
+                    "energy_kwh": 20.0,
+                    "p_max_kw": 20.0,
+                    "charge_efficiency": 1.0,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 50.0,
+                "p_discharge_max_kw": 50.0,
+                "soc_init": 0.80,
+                "soc_min": 0.20,
+                "soc_max": 0.90,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+            },
+        }
+    )
+    assert max(res_retry_exp["profiles"]["flexible_grid_export_kw"]) <= 100.0 + 1e-9
+    assert res_retry_exp["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+
+
+def test_regression_r16_d3_maxflow_fallback_for_heterogeneous_cap_feasibility() -> None:
+    """R16 Defect 3: bipartite max-flow recovers exact feasibility when EDF fails on heterogeneous caps."""
+    res = schedule_egse_and_aircraft_charging(
+        {
+            "import_prices_eur_per_kwh": [0.10, 0.20, 0.30],
+            "base_net_load_kw": [0.0, 0.0, 0.0],
+            "feeder_import_limit_kw": 100.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-TIGHT-CAP",
+                    "t_arr": 0,
+                    "t_dep": 3,
+                    "energy_kwh": 180.0,
+                    "p_max_kw": 60.0,
+                    "charge_efficiency": 1.0,
+                },
+                {
+                    "session_id": "AC-EARLY-DEADLINE",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "energy_kwh": 80.0,
+                    "p_max_kw": 100.0,
+                    "charge_efficiency": 1.0,
+                },
+            ],
+        }
+    )
+    assert res["unserved_turnaround_energy_kwh"] == 0.0
+    assert res["flexible_total_net_load_kw"] == pytest.approx(
+        [100.0, 100.0, 60.0], abs=1e-9
+    )
+    by_id = {s["session_id"]: s for s in res["sessions"]}
+    assert by_id["AC-TIGHT-CAP"]["power_kw"] == pytest.approx(
+        [60.0, 60.0, 60.0], abs=1e-9
+    )
+    assert by_id["AC-EARLY-DEADLINE"]["power_kw"] == pytest.approx(
+        [40.0, 40.0], abs=1e-9
+    )
+
+    # Also verify non-unit dt_hours with 3 heterogeneous sessions where EDF fails
+    res_var_dt = schedule_egse_and_aircraft_charging(
+        {
+            "import_prices_eur_per_kwh": [0.15, 0.10, 0.25, 0.20],
+            "dt_hours": [0.5, 1.0, 0.5, 1.0],
+            "base_net_load_kw": [0.0, 0.0, 0.0, 0.0],
+            "feeder_import_limit_kw": 100.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "S-LONG-TIGHT",
+                    "t_arr": 0,
+                    "t_dep": 4,
+                    "energy_kwh": 180.0,  # 60 kW * (0.5+1.0+0.5+1.0) = 180 kWh
+                    "p_max_kw": 60.0,
+                    "charge_efficiency": 1.0,
+                },
+                {
+                    "session_id": "S-MID-FAST",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "energy_kwh": 60.0,  # 40 kW * (0.5+1.0) = 60 kWh
+                    "p_max_kw": 100.0,
+                    "charge_efficiency": 1.0,
+                },
+                {
+                    "session_id": "S-LATE-FAST",
+                    "t_arr": 2,
+                    "t_dep": 4,
+                    "energy_kwh": 60.0,  # 40 kW * (0.5+1.0) = 60 kWh
+                    "p_max_kw": 100.0,
+                    "charge_efficiency": 1.0,
+                },
+            ],
+        }
+    )
+    assert res_var_dt["unserved_turnaround_energy_kwh"] == 0.0
+    assert max(res_var_dt["flexible_total_net_load_kw"]) <= 100.0 + 1e-9
+
+
+def test_regression_r16_d4_relaxed_baseline_no_illegal_arbitrage() -> None:
+    """R16 Defect 4: feeder_relaxed_soc_feasible baseline never uses slack for non-bottleneck arbitrage."""
+    # t=0 is the only bottleneck (ASAP puts 40 kW onto 60 kW base -> 100 kW, leaving 0 headroom
+    # while BESS with self_discharge=0.50 MUST charge 10 kW at t=0 to hold soc_min=0.20).
+    # t=1 (cheap 0.01 EUR/kWh, at import cap 100) and t=2 (expensive 0.90 EUR/kWh, export cap 0)
+    # create a massive arbitrage spread that uniform slack would illegally exploit!
+    res = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.20, 0.01, 0.90, 0.20],
+            "export_prices_eur_per_kwh": [0.20, 0.01, 0.90, 0.20],
+            "terminal_base_load_kw": [60.0, 50.0, 0.0, 20.0],
+            "feeder_import_limit_kw": 100.0,
+            "feeder_export_limit_kw": 0.0,
+            "peak_demand_charge_eur_per_kw": 0.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "AC-NO-ARB",
+                    "t_arr": 0,
+                    "t_dep": 4,
+                    "energy_kwh": 40.0,
+                    "p_max_kw": 40.0,
+                    "charge_efficiency": 1.0,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 25.0,
+                "p_discharge_max_kw": 25.0,
+                "soc_init": 0.20,
+                "soc_min": 0.20,
+                "soc_max": 0.95,
+                "soc_terminal_min": 0.20,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+                "self_discharge_per_hour": 0.50,
+            },
+        }
+    )
+    assert res["baseline"]["bess_mode"] == "feeder_relaxed_soc_feasible"
+    assert res["baseline"]["soc_feasible"] is True
+    assert res["baseline"]["feeder_feasible"] is False
+    # Bottleneck violation occurs ONLY at t=0 (10 kW), with ZERO illegal violation at t=1, 2, 3
+    base_imp = res["profiles"]["baseline_grid_import_kw"]
+    base_exp = res["profiles"]["baseline_grid_export_kw"]
+    assert base_imp[0] == pytest.approx(110.0, abs=1e-6)
+    assert base_imp[1] <= 100.0 + 1e-6
+    assert base_imp[2] <= 100.0 + 1e-6
+    assert base_imp[3] <= 100.0 + 1e-6
+    assert max(base_exp) <= 1e-6
+    assert res["baseline"]["max_feeder_violation_kw"] == pytest.approx(10.0, abs=1e-6)
+    # Flexible strictly dominates baseline (baseline never illegally beats flexible via arbitrage)
+    assert res["flexible"]["total_cost_eur"] <= res["baseline"]["total_cost_eur"] + 1e-9
+    assert res["kpis"]["total_opex_savings_eur"] >= -1e-9
+
+
+def test_regression_r16_d5_gamma_underflow_raises_value_error() -> None:
+    """R16 Defect 5: retention factor underflow raises ValueError instead of ZeroDivisionError."""
+    # Exact underflow to 0.0: (1 - 0.99) ** 1000 == 0.0
+    with pytest.raises(ValueError, match="Retention factor"):
+        optimize_airport_bess_dispatch(
+            {
+                "net_load_kw": [50.0, 50.0],
+                "import_prices_eur_per_kwh": [0.20, 0.20],
+                "dt_hours": 1000.0,
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 50.0,
+                "p_discharge_max_kw": 50.0,
+                "soc_init": 0.50,
+                "self_discharge_per_hour": 0.99,
+            }
+        )
+
+    # Sub-floor non-zero retention factor: 0.5 ** 50 ~= 8.88e-16 < 1e-12
+    with pytest.raises(ValueError, match="Retention factor"):
+        optimize_airport_bess_dispatch(
+            {
+                "net_load_kw": [50.0, 50.0],
+                "import_prices_eur_per_kwh": [0.20, 0.20],
+                "dt_hours": 50.0,
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 50.0,
+                "p_discharge_max_kw": 50.0,
+                "soc_init": 0.50,
+                "self_discharge_per_hour": 0.50,
+            }
+        )
+
+    # Same guard applies in full microgrid simulation API
+    with pytest.raises(ValueError, match="Retention factor"):
+        simulate_airport_egse_microgrid(
+            {
+                "import_prices_eur_per_kwh": [0.20, 0.20],
+                "dt_hours": 1000.0,
+                "bess": {
+                    "capacity_kwh": 100.0,
+                    "p_charge_max_kw": 50.0,
+                    "p_discharge_max_kw": 50.0,
+                    "soc_init": 0.50,
+                    "self_discharge_per_hour": 0.99,
+                },
+            }
+        )
+
+    # Above-floor retention factor succeeds cleanly without numerical errors
+    ok_res = optimize_airport_bess_dispatch(
+        {
+            "net_load_kw": [20.0, 20.0],
+            "import_prices_eur_per_kwh": [0.15, 0.25],
+            "dt_hours": 10.0,
+            "capacity_kwh": 100.0,
+            "p_charge_max_kw": 50.0,
+            "p_discharge_max_kw": 50.0,
+            "soc_init": 0.50,
+            "soc_min": 0.10,
+            "soc_max": 0.95,
+            "self_discharge_per_hour": 0.50,
+        }
+    )
+    assert math.isfinite(ok_res["total_cost_eur"])
+
+
 # ---------------------------------------------------------------------------
 # 7. Exhaustive Input Validation (NaN, ±Inf, bool, ranges, deadline infeasibility)
 # ---------------------------------------------------------------------------

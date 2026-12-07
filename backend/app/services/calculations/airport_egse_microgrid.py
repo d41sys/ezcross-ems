@@ -94,6 +94,8 @@ _EGSE_DIESEL_L_PER_KWH: dict[str, float] = {
 _NUM_TOL: float = 1e-12
 _FEAS_TOL: float = 1e-9
 _RENORM_THRESHOLD: float = 1e-6
+_MIN_RETENTION_FACTOR: float = 1e-12
+_MAINT_VIOL_WEIGHT: float = 1e6
 
 
 # ---------------------------------------------------------------------------
@@ -926,6 +928,167 @@ def _recover_step_dispatch(
     return best_pc, best_pd, g_imp, g_exp
 
 
+def _compute_maintenance_step_hull(
+    net_load_kw: float,
+    dt: float,
+    p_c_max: float,
+    p_d_max: float,
+    eta_c: float,
+    eta_d: float,
+    g_lo: float,
+    g_hi: float,
+    target_g_lo: float,
+    target_g_hi: float,
+    act_weight: float,
+) -> _StepHull | None:
+    """Compute exact lower convex hull for price-blind minimal-violation SoC maintenance."""
+    u_lo = g_lo - net_load_kw
+    u_hi = g_hi - net_load_kw
+    if u_lo > u_hi + 1e-13:
+        return None
+    if u_lo > u_hi:
+        mid = 0.5 * (u_lo + u_hi)
+        u_lo = mid
+        u_hi = mid
+
+    u_exp = target_g_lo - net_load_kw
+    u_imp = target_g_hi - net_load_kw
+    inv_eta_d = 1.0 / eta_d
+    candidates: list[tuple[float, float]] = []
+
+    def _collect_strip(s_lo: float, s_hi: float) -> None:
+        if s_lo > s_hi + 1e-13:
+            return
+        if s_lo > s_hi:
+            m = 0.5 * (s_lo + s_hi)
+            s_lo = m
+            s_hi = m
+        for pc, pd in _strip_rect_vertices(p_c_max, p_d_max, s_lo, s_hi):
+            de = (eta_c * pc - inv_eta_d * pd) * dt
+            g = net_load_kw + pc - pd
+            v_imp = max(0.0, g - target_g_hi) if math.isfinite(target_g_hi) else 0.0
+            v_exp = max(0.0, target_g_lo - g) if math.isfinite(target_g_lo) else 0.0
+            cost = (_MAINT_VIOL_WEIGHT * (v_imp + v_exp) + act_weight * (pc + pd)) * dt
+            candidates.append((de, cost))
+
+    if math.isfinite(u_exp):
+        _collect_strip(u_lo, min(u_hi, u_exp))
+    _collect_strip(max(u_lo, u_exp), min(u_hi, u_imp))
+    if math.isfinite(u_imp):
+        _collect_strip(max(u_lo, u_imp), u_hi)
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda pt: (pt[0], pt[1]))
+    dedup: list[tuple[float, float]] = [candidates[0]]
+    for x, y in candidates[1:]:
+        prev_x, prev_y = dedup[-1]
+        if abs(x - prev_x) <= 1e-13 * max(1.0, abs(x), abs(prev_x)):
+            if y < prev_y:
+                dedup[-1] = (prev_x, y)
+        else:
+            dedup.append((x, y))
+
+    hull: list[tuple[float, float]] = []
+    for pt in dedup:
+        while len(hull) >= 2:
+            x0, y0 = hull[-2]
+            x1, y1 = hull[-1]
+            x2, y2 = pt
+            s01 = (y1 - y0) / (x1 - x0)
+            s12 = (y2 - y1) / (x2 - x1)
+            if s12 <= s01 + 1e-13 * max(1.0, abs(s01), abs(s12)):
+                hull.pop()
+            else:
+                break
+        hull.append(pt)
+
+    segments: list[tuple[float, float]] = []
+    for idx in range(len(hull) - 1):
+        x0, y0 = hull[idx]
+        x1, y1 = hull[idx + 1]
+        width = x1 - x0
+        if width > 1e-15:
+            segments.append(((y1 - y0) / width, width))
+
+    return _StepHull(
+        de_min=hull[0][0],
+        de_max=hull[-1][0],
+        cost_at_min=hull[0][1],
+        segments=tuple(segments),
+    )
+
+
+def _recover_maintenance_step_dispatch(
+    delta_e: float,
+    net_load_kw: float,
+    dt: float,
+    p_c_max: float,
+    p_d_max: float,
+    eta_c: float,
+    eta_d: float,
+    g_lo: float,
+    g_hi: float,
+    target_g_lo: float,
+    target_g_hi: float,
+    act_weight: float,
+) -> tuple[float, float, float, float]:
+    """Recover exact minimal-violation SoC-maintenance (p_c, p_d, g_imp, g_exp)."""
+    delta_rate = delta_e / dt
+    inv_eta_c = 1.0 / eta_c
+    inv_eta_d = 1.0 / eta_d
+    alpha = inv_eta_c * inv_eta_d - 1.0
+
+    pd_lo = max(0.0, -eta_d * delta_rate)
+    pd_hi = min(p_d_max, eta_d * (eta_c * p_c_max - delta_rate))
+
+    base_g = net_load_kw + delta_rate * inv_eta_c
+    if alpha > 1e-15:
+        if math.isfinite(g_lo):
+            pd_lo = max(pd_lo, (g_lo - base_g) / alpha)
+        if math.isfinite(g_hi):
+            pd_hi = min(pd_hi, (g_hi - base_g) / alpha)
+
+    if pd_lo > pd_hi:
+        mid = 0.5 * (pd_lo + pd_hi)
+        pd_lo = max(0.0, min(p_d_max, mid))
+        pd_hi = pd_lo
+
+    cand_pds: list[float] = [pd_lo, pd_hi]
+    if alpha > 1e-15:
+        if math.isfinite(target_g_hi):
+            pd_imp = (target_g_hi - base_g) / alpha
+            if pd_lo < pd_imp < pd_hi:
+                cand_pds.append(pd_imp)
+        if math.isfinite(target_g_lo):
+            pd_exp = (target_g_lo - base_g) / alpha
+            if pd_lo < pd_exp < pd_hi:
+                cand_pds.append(pd_exp)
+
+    best_cost = math.inf
+    best_pc = 0.0
+    best_pd = 0.0
+    for pd_cand in cand_pds:
+        pd = max(0.0, min(p_d_max, pd_cand))
+        pc = max(0.0, min(p_c_max, (delta_rate + pd * inv_eta_d) * inv_eta_c))
+        g = net_load_kw + pc - pd
+        v_imp = max(0.0, g - target_g_hi) if math.isfinite(target_g_hi) else 0.0
+        v_exp = max(0.0, target_g_lo - g) if math.isfinite(target_g_lo) else 0.0
+        cost = (_MAINT_VIOL_WEIGHT * (v_imp + v_exp) + act_weight * (pc + pd)) * dt
+        if cost < best_cost - 1e-15 or (
+            abs(cost - best_cost) <= 1e-15 and pd < best_pd
+        ):
+            best_cost = cost
+            best_pc = pc
+            best_pd = pd
+
+    g_net = net_load_kw + best_pc - best_pd
+    g_imp = g_net if g_net > 0.0 else 0.0
+    g_exp = -g_net if g_net < 0.0 else 0.0
+    return best_pc, best_pd, g_imp, g_exp
+
+
 def _step_de_bounds(
     net_load_kw: float,
     dt: float,
@@ -1022,6 +1185,32 @@ def _check_bess_feasibility(
     return True
 
 
+def _compute_retention_factors(
+    self_discharge_per_hour: float,
+    dt_hours: Sequence[float],
+) -> list[float]:
+    """Compute per-step BESS energy retention factors gamma_t = (1 - r)^dt.
+
+    Rejects extreme self-discharge / step-duration combinations whose retention
+    factor underflows below ``_MIN_RETENTION_FACTOR`` (preventing division by
+    zero or overflow during Slope Trick renormalization).
+    """
+    if self_discharge_per_hour == 0.0:
+        return [1.0] * len(dt_hours)
+    base = 1.0 - self_discharge_per_hour
+    gammas: list[float] = []
+    for idx, dt in enumerate(dt_hours):
+        g = base**dt
+        if not math.isfinite(g) or g < _MIN_RETENTION_FACTOR:
+            raise ValueError(
+                f"Retention factor (1 - self_discharge_per_hour)**dt_hours[{idx}] = {g:.3e} "
+                f"is below numerical floor {_MIN_RETENTION_FACTOR:.0e}; "
+                "reduce self_discharge_per_hour or dt_hours"
+            )
+        gammas.append(g)
+    return gammas
+
+
 def _solve_bess_fixed_peak(
     net_load_kw: Sequence[float],
     import_prices: Sequence[float],
@@ -1032,6 +1221,10 @@ def _solve_bess_fixed_peak(
     feeder_imp_limits: Sequence[float] | None,
     feeder_exp_limits: Sequence[float] | None,
     peak_cap_kw: float | None,
+    *,
+    maintenance_mode: bool = False,
+    maintenance_feeder_imp: Sequence[float] | None = None,
+    maintenance_feeder_exp: Sequence[float] | None = None,
 ) -> _SinglePassSolution:
     """Exact O(T log T) two-heap Slope Trick Bellman DP with periodic renormalization."""
     horizon = len(net_load_kw)
@@ -1205,24 +1398,56 @@ def _solve_bess_fixed_peak(
         g_lo_list[t] = g_lo
         g_hi_list[t] = g_hi
 
-        hull = _compute_step_hull(
-            net_load_kw[t],
-            import_prices[t],
-            export_prices[t],
-            dt_hours[t],
-            cfg.p_charge_max_kw,
-            cfg.p_discharge_max_kw,
-            cfg.eta_charge,
-            cfg.eta_discharge,
-            cfg.charge_degradation_eur_per_kwh,
-            cfg.discharge_degradation_eur_per_kwh,
-            g_lo,
-            g_hi,
-        )
+        if maintenance_mode:
+            target_g_hi = (
+                maintenance_feeder_imp[t]
+                if maintenance_feeder_imp is not None
+                else math.inf
+            )
+            target_g_lo = (
+                -maintenance_feeder_exp[t]
+                if maintenance_feeder_exp is not None
+                else -math.inf
+            )
+            act_weight = 1.0 + 1e-4 * (t / max(1, horizon))
+            hull = _compute_maintenance_step_hull(
+                net_load_kw[t],
+                dt_hours[t],
+                cfg.p_charge_max_kw,
+                cfg.p_discharge_max_kw,
+                cfg.eta_charge,
+                cfg.eta_discharge,
+                g_lo,
+                g_hi,
+                target_g_lo,
+                target_g_hi,
+                act_weight,
+            )
+        else:
+            hull = _compute_step_hull(
+                net_load_kw[t],
+                import_prices[t],
+                export_prices[t],
+                dt_hours[t],
+                cfg.p_charge_max_kw,
+                cfg.p_discharge_max_kw,
+                cfg.eta_charge,
+                cfg.eta_discharge,
+                cfg.charge_degradation_eur_per_kwh,
+                cfg.discharge_degradation_eur_per_kwh,
+                g_lo,
+                g_hi,
+            )
         if hull is None:
             return _infeasible_solution()
 
-        gamma_cum *= gammas[t]
+        gamma_t = gammas[t]
+        if not math.isfinite(gamma_t) or gamma_t < _MIN_RETENTION_FACTOR:
+            raise ValueError(
+                f"Retention factor gammas[{t}] = {gamma_t:.3e} is below numerical floor "
+                f"{_MIN_RETENTION_FACTOR:.0e}"
+            )
+        gamma_cum *= gamma_t
         if gamma_cum < _RENORM_THRESHOLD:
             _renormalize()
 
@@ -1308,21 +1533,48 @@ def _solve_bess_fixed_peak(
             e_next = box_hi
             de_t = e_next - gammas[t] * e_prev
 
-        pc, pd, g_imp, g_exp = _recover_step_dispatch(
-            de_t,
-            net_load_kw[t],
-            import_prices[t],
-            export_prices[t],
-            dt_hours[t],
-            cfg.p_charge_max_kw,
-            cfg.p_discharge_max_kw,
-            cfg.eta_charge,
-            cfg.eta_discharge,
-            cfg.charge_degradation_eur_per_kwh,
-            cfg.discharge_degradation_eur_per_kwh,
-            g_lo_list[t],
-            g_hi_list[t],
-        )
+        if maintenance_mode:
+            target_g_hi = (
+                maintenance_feeder_imp[t]
+                if maintenance_feeder_imp is not None
+                else math.inf
+            )
+            target_g_lo = (
+                -maintenance_feeder_exp[t]
+                if maintenance_feeder_exp is not None
+                else -math.inf
+            )
+            act_weight = 1.0 + 1e-4 * (t / max(1, horizon))
+            pc, pd, g_imp, g_exp = _recover_maintenance_step_dispatch(
+                de_t,
+                net_load_kw[t],
+                dt_hours[t],
+                cfg.p_charge_max_kw,
+                cfg.p_discharge_max_kw,
+                cfg.eta_charge,
+                cfg.eta_discharge,
+                g_lo_list[t],
+                g_hi_list[t],
+                target_g_lo,
+                target_g_hi,
+                act_weight,
+            )
+        else:
+            pc, pd, g_imp, g_exp = _recover_step_dispatch(
+                de_t,
+                net_load_kw[t],
+                import_prices[t],
+                export_prices[t],
+                dt_hours[t],
+                cfg.p_charge_max_kw,
+                cfg.p_discharge_max_kw,
+                cfg.eta_charge,
+                cfg.eta_discharge,
+                cfg.charge_degradation_eur_per_kwh,
+                cfg.discharge_degradation_eur_per_kwh,
+                g_lo_list[t],
+                g_hi_list[t],
+            )
 
         # Recompute exact e_next from recovered (pc, pd) for zero conservation drift
         e_next_exact = (
@@ -1863,7 +2115,7 @@ def optimize_airport_bess_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         cfg.get("feeder_export_limit_kw"), "feeder_export_limit_kw", horizon
     )
 
-    gammas = [(1.0 - bess_cfg.self_discharge_per_hour) ** dt for dt in dt_hours]
+    gammas = _compute_retention_factors(bess_cfg.self_discharge_per_hour, dt_hours)
     sol, peak_iters = _solve_bess_with_peak_charge(
         net_load,
         import_prices,
@@ -2205,8 +2457,13 @@ def _fill_single_session_under_cap(
     export_prices: Sequence[float],
     dt_hours: Sequence[float],
     slot_caps: Sequence[float],
+    feeder_exp_limits: Sequence[float] | None = None,
 ) -> tuple[list[float], float, float]:
     """Exact optimal allocation for one unidirectional session under fixed per-slot power caps.
+
+    When ``feeder_exp_limits`` is provided, mandatory export-relief charging
+    ``max(0, -(rem_load[t] + feeder_exp_limits[t]))`` is prioritized strictly
+    ahead of unconstrained price/PV allocation.
 
     Returns (powers_in_window, delivered_ac_kwh, energy_cost_delta_eur).
     """
@@ -2218,31 +2475,42 @@ def _fill_single_session_under_cap(
     if target_ac <= 1e-15:
         return powers, 0.0, 0.0
 
-    # Each slot splits into up to 2 linear cost segments:
-    # 1) Absorbing PV surplus (rem_load < 0) at marginal price export_prices[t]
-    # 2) Importing from grid (rem_load + p >= 0) at marginal price import_prices[t]
-    # Tuple: (price, rem_load, offset, seg_power_cap_kw)
-    segs: list[tuple[float, float, int, float]] = []
+    # Each slot splits into up to 3 linear cost segments with priority tiers:
+    # Tier 0: Mandatory export-relief charging (rem_load + p <= -feeder_exp_limit) at export_prices[t]
+    # Tier 1a: Absorbing remaining PV surplus (rem_load < 0) at marginal price export_prices[t]
+    # Tier 1b: Importing from grid (rem_load + p >= 0) at marginal price import_prices[t]
+    # Tuple: (priority_tier, price, rem_load, offset, seg_power_cap_kw)
+    segs: list[tuple[int, float, float, int, float]] = []
     for offset in range(w):
         t = a + offset
         cap = slot_caps[offset]
         if cap <= 1e-15:
             continue
         rl = rem_load[t]
-        if rl < 0.0:
-            pv_room = min(cap, -rl)
+        exp_relief = 0.0
+        if feeder_exp_limits is not None:
+            exp_need = -(rl + feeder_exp_limits[t])
+            if exp_need > 1e-15:
+                exp_relief = min(cap, exp_need)
+                segs.append((0, export_prices[t], rl, offset, exp_relief))
+        rem_cap = cap - exp_relief
+        if rem_cap <= 1e-15:
+            continue
+        rl_after = rl + exp_relief
+        if rl_after < 0.0:
+            pv_room = min(rem_cap, -rl_after)
             if pv_room > 1e-15:
-                segs.append((export_prices[t], rl, offset, pv_room))
-            imp_room = cap - pv_room
+                segs.append((1, export_prices[t], rl_after, offset, pv_room))
+            imp_room = rem_cap - pv_room
             if imp_room > 1e-15:
-                segs.append((import_prices[t], 0.0, offset, imp_room))
+                segs.append((1, import_prices[t], 0.0, offset, imp_room))
         else:
-            segs.append((import_prices[t], rl, offset, cap))
+            segs.append((1, import_prices[t], rl_after, offset, rem_cap))
 
-    segs.sort(key=lambda item: (item[0], item[1], item[2]))
+    segs.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
     rem_e = target_ac
     cost_terms: list[float] = []
-    for price, _rl, offset, cap_kw in segs:
+    for _tier, price, _rl, offset, cap_kw in segs:
         if rem_e <= 1e-15:
             break
         dt = dt_hours[a + offset]
@@ -2263,10 +2531,11 @@ def _optimize_single_unidir_session(
     export_prices: Sequence[float],
     dt_hours: Sequence[float],
     feeder_imp_limits: Sequence[float] | None,
+    feeder_exp_limits: Sequence[float] | None,
     peak_charge: float,
     other_peak_kw: float,
 ) -> tuple[list[float], float]:
-    """Optimize one unidirectional session against energy tariff + peak demand charge."""
+    """Optimize one unidirectional session against energy tariff, feeder caps & peak charge."""
     a = sess.t_arr
     d = sess.t_dep
     w = d - a
@@ -2281,7 +2550,13 @@ def _optimize_single_unidir_session(
         base_caps.append(cap)
 
     p_uncon, deliv_uncon, cost_uncon = _fill_single_session_under_cap(
-        sess, rem_load, import_prices, export_prices, dt_hours, base_caps
+        sess,
+        rem_load,
+        import_prices,
+        export_prices,
+        dt_hours,
+        base_caps,
+        feeder_exp_limits=feeder_exp_limits,
     )
     if peak_charge == 0.0 or deliv_uncon <= 1e-15:
         return p_uncon, deliv_uncon
@@ -2325,7 +2600,13 @@ def _optimize_single_unidir_session(
             min(base_caps[idx], max(0.0, m_val - rem_load[a + idx])) for idx in range(w)
         ]
         p_try, deliv_try, c_try = _fill_single_session_under_cap(
-            sess, rem_load, import_prices, export_prices, dt_hours, caps
+            sess,
+            rem_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            caps,
+            feeder_exp_limits=feeder_exp_limits,
         )
         if deliv_try < deliv_uncon - 1e-9:
             return math.inf, p_try, deliv_try
@@ -2427,6 +2708,159 @@ def _edf_allocate_unidir(
 
     delivered = [max(0.0, sessions[i].required_ac_kwh - rem_ac[i]) for i in range(n)]
     return profiles, delivered
+
+
+def _maxflow_allocate_unidir(
+    sessions: Sequence[_ShiftableSession],
+    base_net_load: Sequence[float],
+    dt_hours: Sequence[float],
+    feeder_imp_limits: Sequence[float],
+) -> tuple[list[list[float]], list[float]]:
+    """Exact bipartite max-flow (iterative Dinic) for heterogeneous-cap feasibility.
+
+    Models ``source -> session -> slot -> sink`` with energy capacities (kWh),
+    guaranteeing maximum aggregate delivered energy across heterogeneous
+    per-session power caps and aggregate feeder import limits.
+    """
+    horizon = len(base_net_load)
+    n = len(sessions)
+    source = 0
+    sess_offset = 1
+    slot_offset = 1 + n
+    sink = 1 + n + horizon
+    num_nodes = sink + 1
+    eps = 1e-12
+
+    adj: list[list[int]] = [[] for _ in range(num_nodes)]
+    edge_to: list[int] = []
+    edge_cap: list[float] = []
+
+    def _add_edge(u: int, v: int, cap: float) -> int:
+        fwd = len(edge_to)
+        edge_to.append(v)
+        edge_cap.append(cap)
+        adj[u].append(fwd)
+        edge_to.append(u)
+        edge_cap.append(0.0)
+        adj[v].append(fwd + 1)
+        return fwd
+
+    slot_cap_kwh: list[float] = [
+        max(0.0, feeder_imp_limits[t] - base_net_load[t]) * dt_hours[t]
+        for t in range(horizon)
+    ]
+    for t in range(horizon):
+        if slot_cap_kwh[t] > eps:
+            _add_edge(slot_offset + t, sink, slot_cap_kwh[t])
+
+    sess_slot_edges: list[list[tuple[int, int]]] = [[] for _ in range(n)]
+    for i, s in enumerate(sessions):
+        req_e = s.required_ac_kwh
+        if req_e <= eps:
+            continue
+        u_sess = sess_offset + i
+        _add_edge(source, u_sess, req_e)
+        for offset in range(s.t_dep - s.t_arr):
+            t = s.t_arr + offset
+            sc = slot_cap_kwh[t]
+            if sc <= eps:
+                continue
+            c_edge = min(req_e, s.p_charge_max_kw * dt_hours[t], sc)
+            if c_edge > eps:
+                fwd = _add_edge(u_sess, slot_offset + t, c_edge)
+                sess_slot_edges[i].append((offset, fwd))
+
+    # Iterative Dinic max-flow (strongly polynomial, zero recursion)
+    while True:
+        level = [-1] * num_nodes
+        level[source] = 0
+        queue: list[int] = [source]
+        q_head = 0
+        while q_head < len(queue):
+            u = queue[q_head]
+            q_head += 1
+            next_lvl = level[u] + 1
+            for e in adj[u]:
+                if edge_cap[e] > eps:
+                    v = edge_to[e]
+                    if level[v] == -1:
+                        level[v] = next_lvl
+                        queue.append(v)
+        if level[sink] == -1:
+            break
+
+        ptr = [0] * num_nodes
+        path_nodes: list[int] = [source]
+        path_edges: list[int] = []
+        while path_nodes:
+            u = path_nodes[-1]
+            if u == sink:
+                min_cap = math.inf
+                for e in path_edges:
+                    if edge_cap[e] < min_cap:
+                        min_cap = edge_cap[e]
+                first_sat = len(path_edges) - 1
+                for idx_e, e in enumerate(path_edges):
+                    rem_c = edge_cap[e] - min_cap
+                    if rem_c <= eps:
+                        edge_cap[e] = 0.0
+                        if idx_e < first_sat:
+                            first_sat = idx_e
+                    else:
+                        edge_cap[e] = rem_c
+                    edge_cap[e ^ 1] += min_cap
+                del path_nodes[first_sat + 1 :]
+                del path_edges[first_sat:]
+                continue
+
+            deg = len(adj[u])
+            p_idx = ptr[u]
+            advanced = False
+            while p_idx < deg:
+                e = adj[u][p_idx]
+                if edge_cap[e] > eps:
+                    v = edge_to[e]
+                    if level[v] == level[u] + 1:
+                        ptr[u] = p_idx
+                        path_edges.append(e)
+                        path_nodes.append(v)
+                        advanced = True
+                        break
+                p_idx += 1
+            if not advanced:
+                ptr[u] = deg
+                level[u] = -1
+                path_nodes.pop()
+                if path_edges:
+                    path_edges.pop()
+                    ptr[path_nodes[-1]] += 1
+
+    profiles: list[list[float]] = [[0.0] * (s.t_dep - s.t_arr) for s in sessions]
+    delivered: list[float] = [0.0] * n
+    for i, s in enumerate(sessions):
+        e_terms: list[float] = []
+        for offset, fwd in sess_slot_edges[i]:
+            flow_kwh = edge_cap[fwd ^ 1]
+            if flow_kwh > 0.0:
+                dt = dt_hours[s.t_arr + offset]
+                profiles[i][offset] = flow_kwh / dt
+                e_terms.append(flow_kwh)
+        delivered[i] = min(s.required_ac_kwh, math.fsum(e_terms))
+    return profiles, delivered
+
+
+def _export_excess_kwh(
+    net_load: Sequence[float],
+    feeder_exp_limits: Sequence[float] | None,
+    dt_hours: Sequence[float],
+) -> float:
+    """Total energy (kWh) by which negative net load violates feeder export limits."""
+    if feeder_exp_limits is None:
+        return 0.0
+    return math.fsum(
+        max(0.0, -v - lim) * dt
+        for v, lim, dt in zip(net_load, feeder_exp_limits, dt_hours, strict=True)
+    )
 
 
 def _evaluate_load_cost(
@@ -2638,10 +3072,22 @@ def _schedule_sessions_core(
     # 2) Coordinated smart charging for unidirectional sessions
     n_unidir = len(unidir_sessions)
     if feeder_imp_limits is not None and n_unidir > 0:
-        # Start from EDF to maximize aggregate feeder-cap feasibility
+        # Start from EDF, falling back to exact bipartite max-flow when heterogeneous caps
+        # leave unserved energy under EDF.
         flex_unidir_profiles, flex_unidir_deliv_ac = _edf_allocate_unidir(
             unidir_sessions, base_net_load, dt_hours, feeder_imp_limits
         )
+        has_edf_unserved = any(
+            s.required_ac_kwh - deliv > _FEAS_TOL
+            for s, deliv in zip(unidir_sessions, flex_unidir_deliv_ac, strict=True)
+        )
+        if has_edf_unserved:
+            mf_profiles, mf_deliv_ac = _maxflow_allocate_unidir(
+                unidir_sessions, base_net_load, dt_hours, feeder_imp_limits
+            )
+            if math.fsum(mf_deliv_ac) > math.fsum(flex_unidir_deliv_ac) + _FEAS_TOL:
+                flex_unidir_profiles = mf_profiles
+                flex_unidir_deliv_ac = mf_deliv_ac
     else:
         flex_unidir_profiles = [list(p) for p in base_unidir_profiles]
         flex_unidir_deliv_ac = list(base_unidir_delivered_ac)
@@ -2662,10 +3108,17 @@ def _schedule_sessions_core(
                 i,
             ),
         )
+        prev_exp_viol = _export_excess_kwh(agg_load, feeder_exp_limits, dt_hours)
         prev_obj = _evaluate_load_cost(
             agg_load, import_prices, export_prices, dt_hours, peak_charge
         )
-        max_passes = 6 if peak_charge > 0.0 or feeder_imp_limits is not None else 2
+        max_passes = (
+            6
+            if peak_charge > 0.0
+            or feeder_imp_limits is not None
+            or feeder_exp_limits is not None
+            else 2
+        )
         for _ in range(max_passes):
             for idx in order:
                 s = unidir_sessions[idx]
@@ -2692,6 +3145,7 @@ def _schedule_sessions_core(
                     export_prices,
                     dt_hours,
                     feeder_imp_limits,
+                    feeder_exp_limits,
                     peak_charge,
                     other_peak,
                 )
@@ -2707,11 +3161,13 @@ def _schedule_sessions_core(
                         (agg_load[s.t_arr + offset], kw)
                     )
 
+            cur_exp_viol = _export_excess_kwh(agg_load, feeder_exp_limits, dt_hours)
             cur_obj = _evaluate_load_cost(
                 agg_load, import_prices, export_prices, dt_hours, peak_charge
             )
-            if prev_obj - cur_obj <= 1e-9:
+            if abs(cur_exp_viol - prev_exp_viol) <= 1e-9 and prev_obj - cur_obj <= 1e-9:
                 break
+            prev_exp_viol = cur_exp_viol
             prev_obj = cur_obj
 
     # Verify aggregate unserved energy on unidirectional sessions
@@ -2853,9 +3309,14 @@ def _schedule_sessions_core(
     )
     base_feeder_ok = True
     if feeder_imp_limits is not None:
-        base_feeder_ok = all(
+        base_feeder_ok = base_feeder_ok and all(
             v <= lim + _FEAS_TOL
             for v, lim in zip(base_total_net_load, feeder_imp_limits, strict=True)
+        )
+    if feeder_exp_limits is not None:
+        base_feeder_ok = base_feeder_ok and all(
+            -v <= lim + _FEAS_TOL
+            for v, lim in zip(base_total_net_load, feeder_exp_limits, strict=True)
         )
     if base_feeder_ok and flex_cost > base_cost + 1e-9:
         flex_aircraft_kw = list(base_aircraft_kw)
@@ -3108,7 +3569,13 @@ def _solve_baseline_bess_with_min_feeder_slack(
     feeder_imp: Sequence[float] | None,
     feeder_exp: Sequence[float] | None,
 ) -> tuple[_SinglePassSolution, float]:
-    """Solve baseline BESS with minimum uniform feeder-cap slack to meet SoC constraints."""
+    """Solve minimal-violation SoC-maintenance baseline BESS without price arbitrage.
+
+    Computes the minimum minimax feeder-cap slack needed for SoC feasibility, then
+    solves a price-blind minimal-violation / minimal-throughput Slope Trick DP
+    bounded by that slack so non-bottleneck steps never incur feeder violations or
+    opportunistic price arbitrage.
+    """
     max_imp_excess = 0.0
     if feeder_imp is not None:
         for nl, lim in zip(net_load, feeder_imp, strict=True):
@@ -3124,6 +3591,13 @@ def _solve_baseline_bess_with_min_feeder_slack(
 
     lo = 0.0
     hi = max(max_imp_excess, max_exp_excess) + 1.0
+    imp_hi = [lim + hi for lim in feeder_imp] if feeder_imp is not None else None
+    exp_hi = [lim + hi for lim in feeder_exp] if feeder_exp is not None else None
+    if not _check_bess_feasibility(
+        net_load, dt_hours, gammas, bess_cfg, imp_hi, exp_hi, peak_cap_kw=None
+    ):
+        return _infeasible_solution(), 0.0
+
     for _ in range(56):
         if hi - lo <= 1e-12 * max(1.0, hi):
             break
@@ -3140,7 +3614,7 @@ def _solve_baseline_bess_with_min_feeder_slack(
     slack = hi
     rel_imp = [lim + slack for lim in feeder_imp] if feeder_imp is not None else None
     rel_exp = [lim + slack for lim in feeder_exp] if feeder_exp is not None else None
-    sol, _ = _solve_bess_with_peak_charge(
+    sol = _solve_bess_fixed_peak(
         net_load,
         import_prices,
         export_prices,
@@ -3149,9 +3623,13 @@ def _solve_baseline_bess_with_min_feeder_slack(
         bess_cfg,
         rel_imp,
         rel_exp,
+        peak_cap_kw=None,
+        maintenance_mode=True,
+        maintenance_feeder_imp=feeder_imp,
+        maintenance_feeder_exp=feeder_exp,
     )
     if not sol.feasible:
-        sol, _ = _solve_bess_with_peak_charge(
+        sol = _solve_bess_fixed_peak(
             net_load,
             import_prices,
             export_prices,
@@ -3160,6 +3638,10 @@ def _solve_baseline_bess_with_min_feeder_slack(
             bess_cfg,
             None,
             None,
+            peak_cap_kw=None,
+            maintenance_mode=True,
+            maintenance_feeder_imp=feeder_imp,
+            maintenance_feeder_exp=feeder_exp,
         )
 
     max_viol = 0.0
@@ -3173,6 +3655,82 @@ def _solve_baseline_bess_with_min_feeder_slack(
                 if g > lim:
                     max_viol = max(max_viol, g - lim)
     return sol, max_viol
+
+
+def _estimate_bess_feeder_assist(
+    base_fixed_net_load: Sequence[float],
+    dt_hours: Sequence[float],
+    gammas: Sequence[float],
+    bess_cfg: _BessConfig,
+    feeder_imp: Sequence[float] | None,
+    feeder_exp: Sequence[float] | None,
+    *,
+    has_unidir: bool,
+    has_v2g: bool,
+) -> tuple[list[float], list[float]]:
+    """Compute per-step reachable BESS import (discharge) & export (charge) assist (kW).
+
+    Caps each step's advertised assist by both inverter power rating and reachable
+    battery energy above ``effective_soc_min`` (for discharge) or below ``soc_max``
+    (for charge), preventing phantom assist when the BESS starts at an SoC bound.
+    """
+    horizon = len(base_fixed_net_load)
+    if bess_cfg.capacity_kwh <= 0.0:
+        return [0.0] * horizon, [0.0] * horizon
+
+    e_min = bess_cfg.effective_soc_min * bess_cfg.capacity_kwh
+    e_max = bess_cfg.soc_max * bess_cfg.capacity_kwh
+    e_term_min = bess_cfg.soc_terminal_min * bess_cfg.capacity_kwh
+    e_term_max = bess_cfg.soc_terminal_max * bess_cfg.capacity_kwh
+    e_hi = bess_cfg.soc_init * bess_cfg.capacity_kwh
+    e_lo = e_hi
+
+    imp_assist: list[float] = [0.0] * horizon
+    exp_assist: list[float] = [0.0] * horizon
+
+    for t in range(horizon):
+        dt = dt_hours[t]
+        g_t = gammas[t]
+        box_lo = e_term_min if t == horizon - 1 else e_min
+        box_hi = e_term_max if t == horizon - 1 else e_max
+
+        avail_dis_batt = max(0.0, g_t * e_hi - box_lo)
+        imp_assist[t] = min(
+            bess_cfg.p_discharge_max_kw,
+            (avail_dis_batt * bess_cfg.eta_discharge) / dt,
+        )
+
+        avail_chg_batt = max(0.0, box_hi - g_t * e_lo)
+        exp_assist[t] = min(
+            bess_cfg.p_charge_max_kw,
+            avail_chg_batt / (bess_cfg.eta_charge * dt),
+        )
+
+        if feeder_imp is not None and not has_v2g:
+            max_chg_kw = min(
+                bess_cfg.p_charge_max_kw,
+                max(0.0, feeder_imp[t] - base_fixed_net_load[t]),
+            )
+        else:
+            max_chg_kw = bess_cfg.p_charge_max_kw
+        e_hi = min(
+            box_hi,
+            max(box_lo, g_t * e_hi + bess_cfg.eta_charge * max_chg_kw * dt),
+        )
+
+        if feeder_exp is not None and not has_unidir and not has_v2g:
+            max_dis_kw = min(
+                bess_cfg.p_discharge_max_kw,
+                max(0.0, feeder_exp[t] + base_fixed_net_load[t]),
+            )
+        else:
+            max_dis_kw = bess_cfg.p_discharge_max_kw
+        e_lo = max(
+            box_lo,
+            min(box_hi, g_t * e_lo - (max_dis_kw / bess_cfg.eta_discharge) * dt),
+        )
+
+    return imp_assist, exp_assist
 
 
 def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -3331,13 +3889,42 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
         allow_unserved_energy=allow_unserved,
     )
 
-    # Allow BESS discharge headroom when checking pre-BESS feeder limit during charging
-    charging_feeder_imp: list[float] | None = None
-    if feeder_imp is not None:
-        bess_assist = (
-            bess_cfg.p_discharge_max_kw if bess_cfg.capacity_kwh > 0.0 else 0.0
+    gammas = _compute_retention_factors(bess_cfg.self_discharge_per_hour, dt_hours)
+
+    # Allow reachable BESS discharge (import) & charge (export) headroom during pre-BESS charging
+    imp_assist, exp_assist = _estimate_bess_feeder_assist(
+        base_fixed_net_load,
+        dt_hours,
+        gammas,
+        bess_cfg,
+        feeder_imp,
+        feeder_exp,
+        has_unidir=len(unidir_sessions) > 0,
+        has_v2g=len(v2g_sessions) > 0,
+    )
+
+    def _scaled_charging_limits(
+        imp_scale: float, exp_scale: float
+    ) -> tuple[list[float] | None, list[float] | None]:
+        c_imp = (
+            [
+                lim + imp_scale * assist
+                for lim, assist in zip(feeder_imp, imp_assist, strict=True)
+            ]
+            if feeder_imp is not None
+            else None
         )
-        charging_feeder_imp = [lim + bess_assist for lim in feeder_imp]
+        c_exp = (
+            [
+                lim + exp_scale * assist
+                for lim, assist in zip(feeder_exp, exp_assist, strict=True)
+            ]
+            if feeder_exp is not None
+            else None
+        )
+        return c_imp, c_exp
+
+    charging_feeder_imp, charging_feeder_exp = _scaled_charging_limits(1.0, 1.0)
 
     sched = _schedule_sessions_core(
         base_fixed_net_load,
@@ -3347,7 +3934,7 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
         unidir_sessions,
         v2g_sessions,
         charging_feeder_imp,
-        feeder_exp,
+        charging_feeder_exp,
         bess_cfg.peak_demand_charge_eur_per_kw,
         allow_unserved_energy=allow_unserved,
     )
@@ -3355,8 +3942,6 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
     baseline_net_load: list[float] = sched["baseline_total_net_load_kw"]
     flexible_net_load: list[float] = sched["flexible_total_net_load_kw"]
     v2g_deg_cost: float = sched["v2g_degradation_cost_eur"]
-
-    gammas = [(1.0 - bess_cfg.self_discharge_per_hour) ** dt for dt in dt_hours]
 
     # 3) Solve exact BESS dispatch on flexible load AND evaluate baseline strictly
     flex_bess_sol, flex_peak_iters = _solve_bess_with_peak_charge(
@@ -3369,6 +3954,69 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
         feeder_imp,
         feeder_exp,
     )
+
+    # If multi-step BESS energy coupling makes the pre-BESS assisted schedule infeasible
+    # under strict feeder caps, re-run charging with tightened / zero BESS assist.
+    if (
+        not flex_bess_sol.feasible
+        and bess_cfg.capacity_kwh > 0.0
+        and (feeder_imp is not None or feeder_exp is not None)
+    ):
+        has_imp_assist = feeder_imp is not None and any(a > 1e-12 for a in imp_assist)
+        has_exp_assist = feeder_exp is not None and any(a > 1e-12 for a in exp_assist)
+        if has_imp_assist or has_exp_assist:
+            tried_scales: set[tuple[float, float]] = {(1.0, 1.0)}
+            for raw_i, raw_e in (
+                (0.5, 0.5),
+                (0.0, 1.0),
+                (1.0, 0.0),
+                (0.25, 0.25),
+                (0.0, 0.5),
+                (0.5, 0.0),
+                (0.0, 0.0),
+            ):
+                eff_pair = (
+                    raw_i if has_imp_assist else 1.0,
+                    raw_e if has_exp_assist else 1.0,
+                )
+                if eff_pair in tried_scales:
+                    continue
+                tried_scales.add(eff_pair)
+                cand_imp, cand_exp = _scaled_charging_limits(eff_pair[0], eff_pair[1])
+                try:
+                    cand_sched = _schedule_sessions_core(
+                        base_fixed_net_load,
+                        import_prices,
+                        export_prices,
+                        dt_hours,
+                        unidir_sessions,
+                        v2g_sessions,
+                        cand_imp,
+                        cand_exp,
+                        bess_cfg.peak_demand_charge_eur_per_kw,
+                        allow_unserved_energy=allow_unserved,
+                    )
+                except ValueError:
+                    continue
+                cand_flex_load: list[float] = cand_sched["flexible_total_net_load_kw"]
+                cand_bess_sol, cand_peak_iters = _solve_bess_with_peak_charge(
+                    cand_flex_load,
+                    import_prices,
+                    export_prices,
+                    dt_hours,
+                    gammas,
+                    bess_cfg,
+                    feeder_imp,
+                    feeder_exp,
+                )
+                if cand_bess_sol.feasible:
+                    sched = cand_sched
+                    flexible_net_load = cand_flex_load
+                    v2g_deg_cost = cand_sched["v2g_degradation_cost_eur"]
+                    flex_bess_sol = cand_bess_sol
+                    flex_peak_iters = cand_peak_iters
+                    break
+
     base_bess_sol, base_peak_iters = _solve_bess_with_peak_charge(
         baseline_net_load,
         import_prices,
