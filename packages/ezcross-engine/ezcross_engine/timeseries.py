@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_right
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 import pandas as pd  # type: ignore[import-untyped]
@@ -24,6 +24,11 @@ PositiveInt = Annotated[int, BeforeValidator(_reject_bool), Field(gt=0)]
 
 def _is_tz_aware(ts: datetime) -> bool:
     return ts.tzinfo is not None and ts.utcoffset() is not None
+
+
+def _to_utc(ts: datetime) -> datetime:
+    """Normalize tz-aware timestamps to UTC for exact elapsed-time arithmetic."""
+    return ts.astimezone(UTC) if _is_tz_aware(ts) else ts
 
 
 class TimeSeries(BaseModel):
@@ -55,10 +60,11 @@ class TimeSeries(BaseModel):
             )
 
         expected_delta = timedelta(minutes=self.cadence_minutes)
+        norm_stamps = tuple(_to_utc(ts) for ts in self.timestamps)
         bad_deltas = {
-            (self.timestamps[i + 1] - self.timestamps[i]).total_seconds() / 60.0
-            for i in range(len(self.timestamps) - 1)
-            if (self.timestamps[i + 1] - self.timestamps[i]) != expected_delta
+            (norm_stamps[i + 1] - norm_stamps[i]).total_seconds() / 60.0
+            for i in range(len(norm_stamps) - 1)
+            if (norm_stamps[i + 1] - norm_stamps[i]) != expected_delta
         }
         if bad_deltas:
             raise ValueError(
@@ -161,7 +167,7 @@ class TimeSeries(BaseModel):
             if method == "mean":
                 resampled = series.resample(rule).mean()
             else:
-                resampled = series.resample(rule).ffill()
+                resampled = series.resample(rule, origin="start").ffill()
             return self.from_pandas(
                 resampled,
                 unit=self.unit,
@@ -179,9 +185,20 @@ class TimeSeries(BaseModel):
         timestamps: list[datetime] = []
         values: list[float] = []
         for ts, value in zip(self.timestamps, self.values, strict=True):
-            for step in range(factor):
-                timestamps.append(ts + timedelta(minutes=cadence_minutes * step))
-                values.append(value)
+            if _is_tz_aware(ts):
+                base_utc = ts.astimezone(UTC)
+                tz = ts.tzinfo
+                for step in range(factor):
+                    timestamps.append(
+                        (
+                            base_utc + timedelta(minutes=cadence_minutes * step)
+                        ).astimezone(tz)
+                    )
+                    values.append(value)
+            else:
+                for step in range(factor):
+                    timestamps.append(ts + timedelta(minutes=cadence_minutes * step))
+                    values.append(value)
         return TimeSeries(
             timestamps=tuple(timestamps),
             values=tuple(values),
@@ -214,9 +231,10 @@ class TimeSeries(BaseModel):
                 "Cannot align timezone-aware and timezone-naive TimeSeries"
             )
 
+        src_norm = tuple(_to_utc(ts) for ts in self.timestamps)
         values: list[float] = []
         for timestamp in other.timestamps:
-            idx = bisect_right(self.timestamps, timestamp) - 1
+            idx = bisect_right(src_norm, _to_utc(timestamp)) - 1
             if idx < 0:
                 idx = 0
             values.append(self.values[idx])

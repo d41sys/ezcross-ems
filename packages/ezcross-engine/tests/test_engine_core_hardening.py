@@ -1263,3 +1263,67 @@ class TestResultsHardening:
 
         # Ensure math.isfinite holds on all valid KPIs
         assert all(math.isfinite(v) for v in sol_opt.scalars.values())
+
+
+class TestRound18TimeSeriesRegressions:
+    """Regressions for Round 18: offset ffill downsampling and DST elapsed deltas."""
+
+    def test_ffill_downsampling_with_quarter_hour_offset_has_no_leading_nan(
+        self,
+    ) -> None:
+        from datetime import UTC
+
+        start = datetime(2024, 1, 1, 0, 15, tzinfo=UTC)
+        stamps = tuple(start + timedelta(minutes=15 * i) for i in range(8))
+        ts = TimeSeries(
+            timestamps=stamps,
+            values=(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0),
+            unit="kW",
+            cadence_minutes=15,
+            kind="load",
+        )
+        down = ts.resample(60, method="ffill")
+        assert down.cadence_minutes == 60
+        assert down.length() == 2
+        assert down.timestamps[0] == start
+        assert all(math.isfinite(v) for v in down.values)
+
+    def test_dst_spring_forward_and_fall_back_consistency_and_upsampling(
+        self,
+    ) -> None:
+        from datetime import UTC
+        from zoneinfo import ZoneInfo
+
+        ams = ZoneInfo("Europe/Amsterdam")
+
+        # Spring forward: 00:00..03:00 UTC -> local 01:00+01, 03:00+02, 04:00+02
+        spring_utc = [datetime(2024, 3, 31, h, 0, tzinfo=UTC) for h in range(4)]
+        spring_ams = tuple(t.astimezone(ams) for t in spring_utc)
+        ts_spring = TimeSeries(
+            timestamps=spring_ams,
+            values=(10.0, 20.0, 30.0, 40.0),
+            unit="kW",
+            cadence_minutes=60,
+            kind="load",
+        )
+        up_spring = ts_spring.resample(15, method="ffill")
+        assert up_spring.length() == 16
+        assert up_spring.cadence_minutes == 15
+
+        # Fall back: 00:00..03:00 UTC -> local 02:00+02, 02:00+01, 03:00+01, 04:00+01
+        fall_utc = [datetime(2024, 10, 27, h, 0, tzinfo=UTC) for h in range(4)]
+        fall_ams = tuple(t.astimezone(ams) for t in fall_utc)
+        ts_fall = TimeSeries(
+            timestamps=fall_ams,
+            values=(1.0, 2.0, 3.0, 4.0),
+            unit="kW",
+            cadence_minutes=60,
+            kind="load",
+        )
+        up_fall = ts_fall.resample(15, method="ffill")
+        assert up_fall.length() == 16
+        assert up_fall.cadence_minutes == 15
+        # Alignment across fall-back distinguishes fold=0 (+02) from fold=1 (+01)
+        aligned = ts_fall.aligned_to(up_fall)
+        assert aligned.values[:4] == (1.0, 1.0, 1.0, 1.0)
+        assert aligned.values[4:8] == (2.0, 2.0, 2.0, 2.0)
