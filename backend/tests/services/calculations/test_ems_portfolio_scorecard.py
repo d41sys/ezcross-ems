@@ -654,6 +654,110 @@ def test_r3_near_tangent_polynomials_tiny_crf_and_escalation_overflow() -> None:
         )
 
 
+def test_r4_extreme_scale_irr_scorecard_and_hypot_topsis() -> None:
+    # 1. Normalized IRR at +/- 1e308 without OverflowError
+    r_zero = evaluate_financial_metrics(
+        {"cashflows_eur": [-1e308, 1e308], "discount_rate": 0.0}
+    )
+    assert r_zero["irr_status"] == "unique"
+    assert r_zero["irr"] == pytest.approx(0.0, abs=1e-12)
+    assert r_zero["npv_eur"] == pytest.approx(0.0)
+
+    r_half = evaluate_financial_metrics(
+        {"cashflows_eur": [-1e308, 1.5e308], "discount_rate": 0.0}
+    )
+    assert r_half["irr_status"] == "unique"
+    assert r_half["irr"] == pytest.approx(0.5, abs=1e-12)
+    assert r_half["bcr"] == pytest.approx(1.5, rel=1e-12)
+    assert r_half["roi_pct"] == pytest.approx(50.0, rel=1e-12)
+
+    # 2. Scorecard zero +/-inf leak on extreme relative ratio & clean ValueError on fsum overflow
+    sc_rel = evaluate_scenario_scorecard(
+        {
+            "baseline": {"electricity_markets": {"peak_demand_kw": 1e-308}},
+            "scenario": {"electricity_markets": {"peak_demand_kw": 1e20}},
+        }
+    )
+    peak = sc_rel["pillars"]["electricity_markets"]["metrics"]["peak_demand_kw"]
+    assert peak["relative_delta_pct"] is None
+    assert peak["improvement_pct"] is None
+    assert peak["relative_status"] == "relative_overflow"
+    assert math.isfinite(peak["delta"])
+
+    with pytest.raises(ValueError, match="overflow"):
+        evaluate_scenario_scorecard(
+            {
+                "baseline": {
+                    "electricity_markets": {
+                        "energy_cost_eur": 1e308,
+                        "imbalance_cost_eur": 1e308,
+                    }
+                },
+                "scenario": {"electricity_markets": {"energy_cost_eur": 0.0}},
+            }
+        )
+
+    # MAC overflow returns None + explicit mac_status="overflow" (never +/-inf)
+    sc_mac = evaluate_scenario_scorecard(
+        {
+            "baseline": {
+                "electricity_markets": {"energy_cost_eur": 1e20},
+                "carbon_24_7_cfe": {"total_tco2e": 2e-308},
+            },
+            "scenario": {
+                "electricity_markets": {"energy_cost_eur": 0.0},
+                "carbon_24_7_cfe": {"total_tco2e": 1e-308},
+            },
+        }
+    )
+    carb = sc_mac["financial_summary"]["carbon_abatement"]
+    assert carb["computed_mac_eur_per_tco2e"] is None
+    assert carb["mac_status"] == "overflow"
+    assert "computed_mac_eur_per_tco2e" not in sc_mac["kpi_vector"]
+
+    # 3. Overflow/underflow-safe math.hypot TOPSIS & weighted-sum at 1e200, 1e-200, 1e-308, +/-1e308
+    for scale in (1e200, 1e-200, 1e-308):
+        mcda_res = rank_scenarios_mcda(
+            {
+                "scenarios": [
+                    {"scenario_id": "A", "metrics": {"m1": 1.0 * scale, "m2": 2.0}},
+                    {"scenario_id": "B", "metrics": {"m1": 2.0 * scale, "m2": 1.0}},
+                ],
+                "criteria": [
+                    {"name": "m1", "weight": 0.9, "direction": "benefit"},
+                    {"name": "m2", "weight": 0.1, "direction": "benefit"},
+                ],
+            }
+        )
+        assert mcda_res["topsis"]["leaderboard"][0]["scenario_id"] == "B"
+        assert mcda_res["topsis"]["ranks"] == {"B": 1, "A": 2}
+        assert mcda_res["weighted_sum_vector"]["ranks"] == {"B": 1, "A": 2}
+        for sid in ("A", "B"):
+            c_i = mcda_res["topsis"]["closeness_coefficients"][sid]
+            assert math.isfinite(c_i) and 0.0 <= c_i <= 1.0
+
+    # Extreme span +/- 1e308 across multiple scenarios (even where raw L2 norm > 1.79e308)
+    mcda_huge = rank_scenarios_mcda(
+        {
+            "scenarios": [
+                {"scenario_id": "s1", "metrics": {"x": -1e308, "y": 1e308}},
+                {"scenario_id": "s2", "metrics": {"x": 1e308, "y": 1e308}},
+                {"scenario_id": "s3", "metrics": {"x": 1e308, "y": 1e308}},
+                {"scenario_id": "s4", "metrics": {"x": 1e308, "y": 1e308}},
+            ],
+            "criteria": [
+                {"name": "x", "weight": 0.5, "direction": "benefit"},
+                {"name": "y", "weight": 0.5, "direction": "cost"},
+            ],
+        }
+    )
+    for sid in ("s1", "s2", "s3", "s4"):
+        assert math.isfinite(mcda_huge["topsis"]["closeness_coefficients"][sid])
+        assert math.isfinite(mcda_huge["weighted_sum_minmax"]["scores"][sid])
+        assert math.isfinite(mcda_huge["weighted_sum_vector"]["scores"][sid])
+    assert mcda_huge["topsis"]["ranks"]["s1"] == 4
+
+
 def test_payback_edge_cases() -> None:
     # Exact fractional simple & discounted payback
     res = evaluate_financial_metrics(

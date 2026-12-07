@@ -677,42 +677,42 @@ def _find_poly_roots_unit_interval(raw_coeffs: Sequence[float]) -> list[float]:
     return _dedup_sorted_roots(found_hi)
 
 
-def _polish_irr_root(cashflows: Sequence[float], rate: float) -> float:
+def _polish_irr_root(norm_cfs: Sequence[float], rate: float) -> float:
     """Polish candidate IRR directly on ``_compute_npv`` via local Brent bracket."""
     if rate <= -1.0 or not math.isfinite(rate):
         return rate
     try:
-        f_mid = _compute_npv(cashflows, rate)
+        f_mid = _compute_npv(norm_cfs, rate)
     except (ValueError, OverflowError, ZeroDivisionError):
         return rate
     if f_mid == 0.0:
         return rate
 
-    cf_scale = math.fsum(abs(c) for c in cashflows)
+    cf_scale = _safe_fsum([abs(c) for c in norm_cfs], "irr_scale")
     step = max(1e-9, abs(rate) * 1e-9)
     lo = max(-1.0 + 1e-15, rate - step)
     hi = rate + step
     if lo < hi:
         try:
-            f_lo = _compute_npv(cashflows, lo)
-            f_hi = _compute_npv(cashflows, hi)
+            f_lo = _compute_npv(norm_cfs, lo)
+            f_hi = _compute_npv(norm_cfs, hi)
         except (ValueError, OverflowError, ZeroDivisionError):
             return rate
         # Only polish genuine simple-root crossings (not float64 noise at flat multiple roots)
         noise_floor = 1e-12 * cf_scale
         if f_lo * f_hi < 0.0 and (abs(f_lo) > noise_floor or abs(f_hi) > noise_floor):
             polished = _brent_root(
-                lambda r: _compute_npv(cashflows, r), lo, hi, f_lo, f_hi
+                lambda r: _compute_npv(norm_cfs, r), lo, hi, f_lo, f_hi
             )
             try:
-                if abs(_compute_npv(cashflows, polished)) < abs(f_mid):
+                if abs(_compute_npv(norm_cfs, polished)) < abs(f_mid):
                     return polished
             except (ValueError, OverflowError, ZeroDivisionError):
                 return rate
     return rate
 
 
-def _dedup_irr_roots(cashflows: Sequence[float], roots: Sequence[float]) -> list[float]:
+def _dedup_irr_roots(norm_cfs: Sequence[float], roots: Sequence[float]) -> list[float]:
     """Deduplicate sorted IRR roots, keeping the lowest-|NPV| representative."""
     if not roots:
         return []
@@ -722,7 +722,7 @@ def _dedup_irr_roots(cashflows: Sequence[float], roots: Sequence[float]) -> list
         prev = deduped[-1]
         if abs(r - prev) <= _ROOT_DEDUP_REL_TOL * max(1.0, abs(r), abs(prev)):
             try:
-                if abs(_compute_npv(cashflows, r)) < abs(_compute_npv(cashflows, prev)):
+                if abs(_compute_npv(norm_cfs, r)) < abs(_compute_npv(norm_cfs, prev)):
                     deduped[-1] = r
             except (ValueError, OverflowError, ZeroDivisionError):
                 pass
@@ -747,50 +747,54 @@ def _solve_irr(
     if sign_changes == 0:
         return None, "no_root", [], 0
 
+    # Normalize cashflows by max(|cf|) so all IRR arithmetic is strictly scale-
+    # invariant and immune to float64 summation overflow (even at +/- 1e308).
+    max_abs_cf = max(abs(c) for c in cashflows)
+    norm_cfs = [c / max_abs_cf for c in cashflows]
+
     # Strip leading/trailing zeros for reciprocal polynomial formulation:
     # P(x) = sum_{j=0}^d a_j x^j where x = 1 / (1 + r)
     #   x in (0, 1)  <=> r > 0
     #   x == 1       <=> r == 0
     #   y = 1/x in (0, 1) <=> r = y - 1 in (-1, 0), roots of Q(y) = sum a_{d-j} y^j
-    norm_p = _normalize_poly(cashflows)
+    norm_p = _normalize_poly(norm_cfs)
     if len(norm_p) < 2:
         return None, "no_root", [], sign_changes
 
     raw_rates: list[float] = []
 
-    # 1. Check r == 0.0 (x == 1.0) with scale-invariant threshold
-    max_abs_cf = max(abs(c) for c in cashflows)
-    if abs(_compute_npv(cashflows, 0.0)) <= 1e-14 * max_abs_cf:
+    # 1. Check r == 0.0 (x == 1.0) on normalized cashflows
+    if abs(_compute_npv(norm_cfs, 0.0)) <= 1e-14:
         raw_rates.append(0.0)
 
     # 2. Positive IRR roots: r > 0 <=> x in (0, 1)
     for x_root in _find_poly_roots_unit_interval(norm_p):
         r_cand = (1.0 / x_root) - 1.0
         if math.isfinite(r_cand) and r_cand > -1.0:
-            raw_rates.append(_polish_irr_root(cashflows, r_cand))
+            raw_rates.append(_polish_irr_root(norm_cfs, r_cand))
 
     # 3. Negative IRR roots: r in (-1, 0) <=> y = 1 + r in (0, 1)
     norm_q = list(reversed(norm_p))
     for y_root in _find_poly_roots_unit_interval(norm_q):
         r_cand = y_root - 1.0
         if math.isfinite(r_cand) and r_cand > -1.0:
-            raw_rates.append(_polish_irr_root(cashflows, r_cand))
+            raw_rates.append(_polish_irr_root(norm_cfs, r_cand))
 
     # Verify each candidate actually zeros NPV within scale-invariant tolerance
-    cf_scale = math.fsum(abs(c) for c in cashflows)
+    cf_scale = _safe_fsum([abs(c) for c in norm_cfs], "irr_scale")
     verified: list[float] = []
-    for r in _dedup_irr_roots(cashflows, raw_rates):
+    for r in _dedup_irr_roots(norm_cfs, raw_rates):
         if r <= -1.0 or not math.isfinite(r):
             continue
         try:
-            res = abs(_compute_npv(cashflows, r))
+            res = abs(_compute_npv(norm_cfs, r))
             if res <= 1e-9 * cf_scale:
                 verified.append(r)
         except (ValueError, OverflowError, ZeroDivisionError):
             if r < 0.0 and abs(_eval_poly(norm_q, 1.0 + r)) <= 1e-9:
                 verified.append(r)
 
-    roots = _dedup_irr_roots(cashflows, verified)
+    roots = _dedup_irr_roots(norm_cfs, verified)
     if len(roots) == 0:
         return None, "no_root", [], sign_changes
     if len(roots) == 1:
@@ -1052,7 +1056,9 @@ def _parse_pillar_snapshot(
                 if k in pillar_values
             ]
             if scopes and "total_tco2e" not in pillar_values:
-                pillar_values["total_tco2e"] = math.fsum(scopes)
+                pillar_values["total_tco2e"] = _safe_fsum(
+                    scopes, f"{side}.carbon_24_7_cfe.total_tco2e"
+                )
 
         parsed_metrics[pillar] = pillar_values
 
@@ -1078,9 +1084,9 @@ def _compute_metric_delta(
             "relative_status": "missing_data",
         }
 
-    delta = scenario_val - baseline_val
+    delta = _safe_fsum([scenario_val, -baseline_val], f"metric.{spec.name}.delta")
     if spec.polarity == "cost":
-        improvement = baseline_val - scenario_val
+        improvement = -delta
     else:
         improvement = delta
 
@@ -1094,9 +1100,16 @@ def _compute_metric_delta(
         )
     else:
         denom = abs(baseline_val)
-        rel_delta_pct = (delta / denom) * 100.0
-        imp_pct = (improvement / denom) * 100.0
-        rel_status = "computed"
+        raw_rel_delta = (delta / denom) * 100.0
+        raw_imp_pct = (improvement / denom) * 100.0
+        if math.isfinite(raw_rel_delta) and math.isfinite(raw_imp_pct):
+            rel_delta_pct = raw_rel_delta
+            imp_pct = raw_imp_pct
+            rel_status = "computed"
+        else:
+            rel_delta_pct = None
+            imp_pct = None
+            rel_status = "relative_overflow"
 
     return {
         "unit": spec.unit,
@@ -1189,7 +1202,7 @@ def evaluate_scenario_scorecard(payload: Mapping[str, Any]) -> dict[str, Any]:
                 s_c = sv if sv is not None else 0.0
                 base_cost_flows.append(b_c)
                 scen_cost_flows.append(s_c)
-                saving = b_c - s_c
+                saving = _safe_fsum([b_c, -s_c], f"{pillar}.{spec.name}.saving")
                 cost_saving_terms.append(saving)
                 p_cost_savings.append(saving)
             elif spec.cashflow_role == "revenue_flow" and (
@@ -1199,16 +1212,18 @@ def evaluate_scenario_scorecard(payload: Mapping[str, Any]) -> dict[str, Any]:
                 s_r = sv if sv is not None else 0.0
                 base_rev_flows.append(b_r)
                 scen_rev_flows.append(s_r)
-                gain = s_r - b_r
+                gain = _safe_fsum([s_r, -b_r], f"{pillar}.{spec.name}.gain")
                 rev_gain_terms.append(gain)
                 p_rev_gains.append(gain)
 
-        p_cs = math.fsum(p_cost_savings)
-        p_rg = math.fsum(p_rev_gains)
+        p_cs = _safe_fsum(p_cost_savings, f"{pillar}.cost_savings")
+        p_rg = _safe_fsum(p_rev_gains, f"{pillar}.revenue_gain")
         pillar_cashflow_contrib[pillar] = {
             "cost_savings_eur": p_cs,
             "revenue_gain_eur": p_rg,
-            "net_annual_savings_eur": math.fsum([p_cs, p_rg]),
+            "net_annual_savings_eur": _safe_fsum(
+                [p_cs, p_rg], f"{pillar}.net_annual_savings"
+            ),
         }
 
         expected_cnt = len(specs)
@@ -1245,25 +1260,40 @@ def evaluate_scenario_scorecard(payload: Mapping[str, Any]) -> dict[str, Any]:
                     if k in side_vals
                 ]
                 if scope_vals and "total_tco2e" in side_vals:
+                    scope_total = _safe_fsum(
+                        scope_vals, f"{side_name}.carbon_24_7_cfe.scopes"
+                    )
                     pillar_entry[f"{side_name}_scope_reconciliation_residual_tco2e"] = (
-                        side_vals["total_tco2e"] - math.fsum(scope_vals)
+                        _safe_fsum(
+                            [side_vals["total_tco2e"], -scope_total],
+                            f"{side_name}.carbon_24_7_cfe.residual",
+                        )
                     )
         pillars_out[pillar] = pillar_entry
 
     # Exact monetary reconciliation
-    baseline_total_cost = math.fsum(base_cost_flows)
-    scenario_total_cost = math.fsum(scen_cost_flows)
-    baseline_total_revenue = math.fsum(base_rev_flows)
-    scenario_total_revenue = math.fsum(scen_rev_flows)
+    baseline_total_cost = _safe_fsum(base_cost_flows, "baseline_total_annual_cost")
+    scenario_total_cost = _safe_fsum(scen_cost_flows, "scenario_total_annual_cost")
+    baseline_total_revenue = _safe_fsum(base_rev_flows, "baseline_total_annual_revenue")
+    scenario_total_revenue = _safe_fsum(scen_rev_flows, "scenario_total_annual_revenue")
 
-    baseline_net_position = math.fsum([baseline_total_revenue, -baseline_total_cost])
-    scenario_net_position = math.fsum([scenario_total_revenue, -scenario_total_cost])
+    baseline_net_position = _safe_fsum(
+        [baseline_total_revenue, -baseline_total_cost], "baseline_net_position"
+    )
+    scenario_net_position = _safe_fsum(
+        [scenario_total_revenue, -scenario_total_cost], "scenario_net_position"
+    )
 
-    total_cost_savings = math.fsum(cost_saving_terms)
-    total_revenue_gain = math.fsum(rev_gain_terms)
-    annual_net_savings = math.fsum([total_cost_savings, total_revenue_gain])
-    reconciliation_residual = annual_net_savings - (
-        scenario_net_position - baseline_net_position
+    total_cost_savings = _safe_fsum(cost_saving_terms, "total_cost_savings")
+    total_revenue_gain = _safe_fsum(rev_gain_terms, "total_revenue_gain")
+    annual_net_savings = _safe_fsum(
+        [total_cost_savings, total_revenue_gain], "annual_net_savings"
+    )
+    net_pos_diff = _safe_fsum(
+        [scenario_net_position, -baseline_net_position], "net_position_delta"
+    )
+    reconciliation_residual = _safe_fsum(
+        [annual_net_savings, -net_pos_diff], "reconciliation_residual"
     )
 
     cashflow_reconciliation: dict[str, Any] = {
@@ -1303,11 +1333,13 @@ def evaluate_scenario_scorecard(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     base_capex = base_metrics["finance"].get("capex_eur", 0.0)
     scen_capex = scen_metrics["finance"].get("capex_eur", 0.0)
-    incremental_capex = scen_capex - base_capex
+    incremental_capex = _safe_fsum([scen_capex, -base_capex], "incremental_capex")
 
     base_salvage = base_metrics["finance"].get("salvage_value_eur", 0.0)
     scen_salvage = scen_metrics["finance"].get("salvage_value_eur", 0.0)
-    incremental_salvage = scen_salvage - base_salvage
+    incremental_salvage = _safe_fsum(
+        [scen_salvage, -base_salvage], "incremental_salvage"
+    )
 
     explicit_cfs = scen_fin_meta.get("cashflows_eur")
     if explicit_cfs is not None:
@@ -1349,14 +1381,21 @@ def evaluate_scenario_scorecard(payload: Mapping[str, Any]) -> dict[str, Any]:
     base_co2 = base_metrics["carbon_24_7_cfe"].get("total_tco2e")
     scen_co2 = scen_metrics["carbon_24_7_cfe"].get("total_tco2e")
     abated_tco2e: float | None = (
-        base_co2 - scen_co2 if base_co2 is not None and scen_co2 is not None else None
+        _safe_fsum([base_co2, -scen_co2], "abated_tco2e")
+        if base_co2 is not None and scen_co2 is not None
+        else None
     )
     computed_mac: float | None = None
     mac_status = "missing_emissions_data"
     if abated_tco2e is not None:
         if abated_tco2e > 0.0:
-            computed_mac = (-fin_result["annualized_net_value_eur"]) / abated_tco2e
-            mac_status = "computed"
+            raw_mac = (-fin_result["annualized_net_value_eur"]) / abated_tco2e
+            if math.isfinite(raw_mac):
+                computed_mac = raw_mac
+                mac_status = "computed"
+            else:
+                computed_mac = None
+                mac_status = "overflow"
         else:
             mac_status = "no_abatement"
 
@@ -1485,6 +1524,19 @@ def _competition_ranks(
     return ranks, leaderboard
 
 
+def _normalize_column_l2(col: Sequence[float]) -> list[float]:
+    """Overflow/underflow-safe L2 column normalization via ``math.hypot``."""
+    denom = math.hypot(*col)
+    if denom == 0.0:
+        return [0.0] * len(col)
+    if not math.isfinite(denom):
+        col_scale = max(abs(v) for v in col)
+        scaled = [v / col_scale for v in col]
+        scaled_denom = math.hypot(*scaled)
+        return [v / scaled_denom for v in scaled]
+    return [v / denom for v in col]
+
+
 def _compute_weighted_sum_minmax(
     scenario_ids: Sequence[str],
     crit_names: Sequence[str],
@@ -1504,6 +1556,16 @@ def _compute_weighted_sum_minmax(
         if span == 0.0:
             for i in range(m):
                 norm_matrix[i][j] = 1.0
+        elif not math.isfinite(span):
+            half_min = c_min * 0.5
+            half_max = c_max * 0.5
+            half_span = half_max - half_min
+            if directions[j] == "benefit":
+                for i in range(m):
+                    norm_matrix[i][j] = (matrix[i][j] * 0.5 - half_min) / half_span
+            else:
+                for i in range(m):
+                    norm_matrix[i][j] = (half_max - matrix[i][j] * 0.5) / half_span
         elif directions[j] == "benefit":
             for i in range(m):
                 norm_matrix[i][j] = (matrix[i][j] - c_min) / span
@@ -1512,7 +1574,8 @@ def _compute_weighted_sum_minmax(
                 norm_matrix[i][j] = (c_max - matrix[i][j]) / span
 
     scores = [
-        math.fsum(weights[j] * norm_matrix[i][j] for j in range(n)) for i in range(m)
+        _safe_fsum([weights[j] * norm_matrix[i][j] for j in range(n)], "ws_minmax")
+        for i in range(m)
     ]
     ranks, leaderboard = _competition_ranks(scenario_ids, scores)
     return {
@@ -1538,11 +1601,9 @@ def _compute_weighted_sum_vector(
     norm_matrix: list[list[float]] = [[0.0] * n for _ in range(m)]
 
     for j in range(n):
-        norm_sq = math.fsum(matrix[i][j] * matrix[i][j] for i in range(m))
-        denom = math.sqrt(norm_sq)
-        if denom > 0.0:
-            for i in range(m):
-                norm_matrix[i][j] = matrix[i][j] / denom
+        norm_col = _normalize_column_l2([matrix[i][j] for i in range(m)])
+        for i in range(m):
+            norm_matrix[i][j] = norm_col[i]
 
     scores: list[float] = []
     for i in range(m):
@@ -1552,7 +1613,7 @@ def _compute_weighted_sum_vector(
             else (-weights[j] * norm_matrix[i][j])
             for j in range(n)
         ]
-        scores.append(math.fsum(terms))
+        scores.append(_safe_fsum(terms, "ws_vector"))
 
     ranks, leaderboard = _competition_ranks(scenario_ids, scores)
     return {
@@ -1579,12 +1640,10 @@ def _compute_topsis(
     weighted_matrix: list[list[float]] = [[0.0] * n for _ in range(m)]
 
     for j in range(n):
-        norm_sq = math.fsum(matrix[i][j] * matrix[i][j] for i in range(m))
-        denom = math.sqrt(norm_sq)
-        if denom > 0.0:
-            w_over_d = weights[j] / denom
-            for i in range(m):
-                weighted_matrix[i][j] = matrix[i][j] * w_over_d
+        norm_col = _normalize_column_l2([matrix[i][j] for i in range(m)])
+        w_j = weights[j]
+        for i in range(m):
+            weighted_matrix[i][j] = w_j * norm_col[i]
 
     ideal_pos: list[float] = []
     ideal_neg: list[float] = []
@@ -1603,15 +1662,11 @@ def _compute_topsis(
     degenerate_all_equal = True
 
     for i in range(m):
-        dp = math.sqrt(
-            math.fsum((weighted_matrix[i][j] - ideal_pos[j]) ** 2 for j in range(n))
-        )
-        dm = math.sqrt(
-            math.fsum((weighted_matrix[i][j] - ideal_neg[j]) ** 2 for j in range(n))
-        )
+        dp = math.hypot(*(weighted_matrix[i][j] - ideal_pos[j] for j in range(n)))
+        dm = math.hypot(*(weighted_matrix[i][j] - ideal_neg[j] for j in range(n)))
         d_plus.append(dp)
         d_minus.append(dm)
-        total_d = math.fsum([dp, dm])
+        total_d = _safe_fsum([dp, dm], "topsis_distance")
         if total_d > 0.0:
             degenerate_all_equal = False
             c_i = min(1.0, max(0.0, dm / total_d))
@@ -1784,7 +1839,7 @@ def _compute_oat_sensitivity(
             else:
                 perturbed[j] = max(0.0, base_weights[j] + signed_delta)
 
-            w_total = math.fsum(perturbed)
+            w_total = _safe_fsum(perturbed, "oat_weights")
             if w_total <= 0.0:
                 # Only possible if single criterion reduced to 0; keep normalized base
                 norm_w = list(base_weights)
@@ -1938,7 +1993,7 @@ def rank_scenarios_mcda(payload: Mapping[str, Any]) -> dict[str, Any]:
         raw_weights.append(weight)
         directions.append(direction)
 
-    weight_total = math.fsum(raw_weights)
+    weight_total = _safe_fsum(raw_weights, "criteria_weights")
     if weight_total <= 0.0:
         raise ValueError("Total criteria weight must be > 0.0")
     norm_weights = [w / weight_total for w in raw_weights]
@@ -2135,9 +2190,12 @@ def evaluate_ems_portfolio_scorecard(payload: Mapping[str, Any]) -> dict[str, An
         ordered_ids,
         key=lambda sid: (scorecards[sid]["financial_summary"]["npv_eur"], sid),
     )
-    avg_coverage = math.fsum(
-        scorecards[sid]["coverage"]["overall_metric_coverage_ratio"]
-        for sid in ordered_ids
+    avg_coverage = _safe_fsum(
+        [
+            scorecards[sid]["coverage"]["overall_metric_coverage_ratio"]
+            for sid in ordered_ids
+        ],
+        "mean_metric_coverage_ratio",
     ) / float(len(ordered_ids))
 
     return {
