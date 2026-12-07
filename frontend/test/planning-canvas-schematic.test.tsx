@@ -714,6 +714,7 @@ describe('mapRunResultsToDiagram', () => {
       completedAt: '2026-01-01T00:05:00Z',
       runError: null,
       kpis: {
+        row_id: 'sim-1',
         SC: 0.72,
         SS: 0.55,
         BESS: 1.2,
@@ -722,11 +723,13 @@ describe('mapRunResultsToDiagram', () => {
         Cost: 1200,
       },
       series: {
-        timestamps: ['t0', 't1', 't2', 't3'],
         demand: [20, 40, 35, 25],
         pv: [10, 25, 30, 5],
         grid_import: [12, -3, 28, Number.NaN],
         grid_export: [0, 4, 2, 0],
+        battery_charge: [0, 0, 0, 0],
+        battery_discharge: [0, 0, 0, 0],
+        net_load: [10, 15, 5, 20],
         soc: [0.5, 0.65],
       },
       comparable: true,
@@ -746,11 +749,13 @@ describe('mapRunResultsToDiagram', () => {
       ...baseRun,
       kpis: { ...baseRun.kpis!, Cap: 500 },
       series: {
-        timestamps: ['t0', 't1'],
         demand: [10, 12],
         pv: [28, 54.5],
         grid_import: [],
         grid_export: [18, 42.5],
+        battery_charge: [0, 0],
+        battery_discharge: [0, 0],
+        net_load: [-18, -42.5],
         soc: [0.8],
       },
     }
@@ -771,11 +776,13 @@ describe('mapRunResultsToDiagram', () => {
     const unevenRun: SimulationRowRunEntry = {
       ...baseRun,
       series: {
-        timestamps: ['t0', 't1'],
         demand: [15, 5],
         pv: [5, 40],
         grid_import: [10],
         grid_export: [2, 35],
+        battery_charge: [0, 0],
+        battery_discharge: [0, 0],
+        net_load: [10, -35],
         soc: [0.7],
       },
     }
