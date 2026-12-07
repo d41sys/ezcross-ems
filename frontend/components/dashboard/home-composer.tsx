@@ -46,6 +46,7 @@ import {
   Textarea,
   ToggleGroup,
   UsageMeterIcon,
+  useFilePicker,
   type ModelProvider,
   type WorkbenchIcon,
 } from '@/components/ui'
@@ -172,7 +173,6 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
   const wrapperRef = useRef<HTMLDivElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   // WebKit fires the confirming Enter keydown after `compositionend`; the reset waits a tick.
   const composingRef = useRef(false)
@@ -340,7 +340,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
     }
   }
 
-  const handleFilesSelected = (files: FileList | null) => {
+  const handleFilesSelected = (files: FileList | File[] | null) => {
     if (!files || files.length === 0) return
     const next = Array.from(files)
     setAttachments((prev) => {
@@ -348,6 +348,13 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
       return [...prev, ...next.filter((f) => !seen.has(`${f.name}:${f.size}`))]
     })
   }
+
+  const filePicker = useFilePicker({
+    multiple: true,
+    accept: '.csv,.json,.txt,.md,.pdf,.xlsx,.png,.jpg,.jpeg',
+    inputLabel: 'Upload attachment',
+    onFilesSelect: (files) => handleFilesSelected(files),
+  })
 
   const handleDragOver = (event: DragEvent<HTMLFormElement>) => {
     if (!event.dataTransfer?.types?.includes('Files')) return
@@ -576,7 +583,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                     size="bare"
                     aria-label={`Remove attachment ${file.name}`}
                     onClick={() => setAttachments((prev) => prev.filter((f) => !(f.name === file.name && f.size === file.size)))}
-                    className="ml-0.5 inline-flex size-4 items-center justify-center rounded-full text-(--text-muted) transition-colors hover:text-(--text-default)"
+                    className="ml-0.5 inline-flex size-4 items-center justify-center rounded-full text-(--text-muted) transition-colors hover:text-(--text-default) [&_svg]:size-3"
                   >
                     <CloseWorkbenchIcon className="size-3" aria-hidden="true" />
                   </Button>
@@ -743,19 +750,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
         </div>
 
         {/* Hidden file input for Attach */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept=".csv,.json,.txt,.md,.pdf,.xlsx,.png,.jpg,.jpeg"
-          className="sr-only"
-          aria-hidden="true"
-          tabIndex={-1}
-          onChange={(event) => {
-            handleFilesSelected(event.target.files)
-            event.target.value = ''
-          }}
-        />
+        {filePicker.input}
 
         {/* ── ZONE 3: Bottom Perimeter Action Rail ───────────────────────────────── */}
         <div className="flex items-center justify-between gap-2 px-2.5 pt-0.5 pb-2">
@@ -767,7 +762,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               size="icon-sm"
               aria-label="Attach file"
               title="Attach CSV, JSON, PDF, or image"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={filePicker.open}
               className="size-7 rounded-lg text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
             >
               <AttachFileIcon aria-hidden="true" className="size-4" />

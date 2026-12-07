@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import type { EChartsOption } from 'echarts'
+import type { EChartsOption, TooltipComponentFormatterCallbackParams } from 'echarts'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { ChartCard } from '@/components/ui'
 import { useChartTheme } from '@/hooks/use-chart-theme'
@@ -15,12 +15,78 @@ export interface ParetoPoint {
   metrics?: Record<string, number>
 }
 
+type ParetoMetric = 'cost_eur' | 'runtime_s' | 'emissions_kg'
+
 interface ParetoFrontierPlotProps {
   points: ParetoPoint[]
-  xMetric?: 'cost_eur' | 'runtime_s' | 'emissions_kg'
-  yMetric?: 'cost_eur' | 'runtime_s' | 'emissions_kg'
+  xMetric?: ParetoMetric
+  yMetric?: ParetoMetric
   title?: string
   height?: number
+}
+
+const METRIC_LABELS: Record<ParetoMetric, string> = {
+  cost_eur: 'Cost (EUR)',
+  runtime_s: 'Runtime (seconds)',
+  emissions_kg: 'Emissions (kg CO₂)',
+}
+
+function getFiniteCoord(point: ParetoPoint, metric: ParetoMetric): number | null {
+  let raw: number | undefined
+  switch (metric) {
+    case 'cost_eur':
+      raw = point.cost_eur
+      break
+    case 'runtime_s':
+      raw = point.runtime_s
+      break
+    case 'emissions_kg':
+      raw = point.emissions_kg ?? 0
+      break
+  }
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+}
+
+function isFinitePair(value: unknown): value is [number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 2 &&
+    typeof value[0] === 'number' &&
+    typeof value[1] === 'number' &&
+    Number.isFinite(value[0]) &&
+    Number.isFinite(value[1])
+  )
+}
+
+function extractParetoTooltipData(
+  params: TooltipComponentFormatterCallbackParams,
+): { algorithm: string; coords: [number, number]; status: 'optimal' | 'dominated' | null } | null {
+  const item = Array.isArray(params) ? params[0] : params
+  if (!item) return null
+
+  const rawData = item.data
+  let algorithm = 'Unknown'
+  let status: 'optimal' | 'dominated' | null = null
+  let coords: [number, number] | null = null
+
+  if (typeof rawData === 'object' && rawData !== null && !Array.isArray(rawData)) {
+    if ('algorithm' in rawData && typeof rawData.algorithm === 'string' && rawData.algorithm.length > 0) {
+      algorithm = rawData.algorithm
+    }
+    if ('status' in rawData && (rawData.status === 'optimal' || rawData.status === 'dominated')) {
+      status = rawData.status
+    }
+    if ('value' in rawData && isFinitePair(rawData.value)) {
+      coords = rawData.value
+    }
+  }
+
+  if (coords === null && isFinitePair(item.value)) {
+    coords = item.value
+  }
+
+  if (coords === null) return null
+  return { algorithm, coords, status }
 }
 
 export function ParetoFrontierPlot({
@@ -31,20 +97,28 @@ export function ParetoFrontierPlot({
   height = 400,
 }: ParetoFrontierPlotProps) {
   const ct = useChartTheme()
+
+  const validPoints = useMemo(
+    () =>
+      points.filter(
+        (point) =>
+          getFiniteCoord(point, xMetric) !== null && getFiniteCoord(point, yMetric) !== null,
+      ),
+    [points, xMetric, yMetric],
+  )
+
   const option: EChartsOption = useMemo(() => {
     const optimalColor = ct.success
     const dominatedColor = ct.status.gray
-    const paretoPoints = points.filter((p) => !p.is_dominated)
-    const dominatedPoints = points.filter((p) => p.is_dominated)
+    const paretoPoints = validPoints.filter((p) => !p.is_dominated)
+    const dominatedPoints = validPoints.filter((p) => p.is_dominated)
 
-    const getCoord = (point: ParetoPoint, metric: string): number => {
-      if (metric === 'emissions_kg') return point.emissions_kg ?? 0
-      return point[metric as keyof ParetoPoint] as number
-    }
+    const coord = (point: ParetoPoint, metric: ParetoMetric): number =>
+      getFiniteCoord(point, metric) ?? 0
 
     // Draw Pareto frontier line connecting optimal points (sorted by x)
     const sortedPareto = [...paretoPoints].sort(
-      (a, b) => getCoord(a, xMetric) - getCoord(b, xMetric),
+      (a, b) => coord(a, xMetric) - coord(b, xMetric),
     )
 
     const series: NonNullable<EChartsOption['series']> = [
@@ -54,7 +128,7 @@ export function ParetoFrontierPlot({
             {
               name: 'Pareto frontier',
               type: 'line' as const,
-              data: sortedPareto.map((p) => [getCoord(p, xMetric), getCoord(p, yMetric)]),
+              data: sortedPareto.map((p) => [coord(p, xMetric), coord(p, yMetric)]),
               smooth: false,
               symbol: 'none',
               lineStyle: {
@@ -71,8 +145,9 @@ export function ParetoFrontierPlot({
         name: 'Pareto optimal',
         type: 'scatter',
         data: paretoPoints.map((p) => ({
-          value: [getCoord(p, xMetric), getCoord(p, yMetric)],
+          value: [coord(p, xMetric), coord(p, yMetric)],
           algorithm: p.algorithm,
+          status: 'optimal',
         })),
         symbolSize: 14,
         itemStyle: {
@@ -87,8 +162,9 @@ export function ParetoFrontierPlot({
         name: 'Dominated',
         type: 'scatter',
         data: dominatedPoints.map((p) => ({
-          value: [getCoord(p, xMetric), getCoord(p, yMetric)],
+          value: [coord(p, xMetric), coord(p, yMetric)],
           algorithm: p.algorithm,
+          status: 'dominated',
         })),
         symbolSize: 10,
         itemStyle: {
@@ -100,33 +176,30 @@ export function ParetoFrontierPlot({
       },
     ]
 
-    const metricLabels: Record<string, string> = {
-      cost_eur: 'Cost (EUR)',
-      runtime_s: 'Runtime (seconds)',
-      emissions_kg: 'Emissions (kg CO₂)',
-    }
-
     return {
       tooltip: {
         trigger: 'item',
         textStyle: { fontSize: 12 },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        formatter: (params: any) => {
-          const algo = params.data?.algorithm || 'Unknown'
-          const isPareto = !dominatedPoints.find((d) => d.algorithm === algo)
+        formatter: (params: TooltipComponentFormatterCallbackParams) => {
+          const parsed = extractParetoTooltipData(params)
+          if (!parsed) return ''
+          const isPareto =
+            parsed.status !== null
+              ? parsed.status === 'optimal'
+              : !dominatedPoints.some((d) => d.algorithm === parsed.algorithm)
           const statusBadge = isPareto
             ? `<span style="color:${optimalColor};">● Pareto optimal</span>`
             : `<span style="color:${dominatedColor};">● Dominated</span>`
 
           return `
             <div style="padding: 8px;">
-              <div style="font-weight: bold; margin-bottom: 4px;">${algo}</div>
+              <div style="font-weight: bold; margin-bottom: 4px;">${parsed.algorithm}</div>
               <div>${statusBadge}</div>
               <div style="margin-top: 4px;">
-                ${metricLabels[xMetric]}: <strong>${params.value[0].toFixed(2)}</strong>
+                ${METRIC_LABELS[xMetric]}: <strong>${parsed.coords[0].toFixed(2)}</strong>
               </div>
               <div>
-                ${metricLabels[yMetric]}: <strong>${params.value[1].toFixed(2)}</strong>
+                ${METRIC_LABELS[yMetric]}: <strong>${parsed.coords[1].toFixed(2)}</strong>
               </div>
             </div>
           `
@@ -139,7 +212,7 @@ export function ParetoFrontierPlot({
       },
       xAxis: {
         type: 'value',
-        name: metricLabels[xMetric],
+        name: METRIC_LABELS[xMetric],
         nameLocation: 'center',
         nameGap: 30,
         nameTextStyle: { fontSize: 12 },
@@ -147,7 +220,7 @@ export function ParetoFrontierPlot({
       },
       yAxis: {
         type: 'value',
-        name: metricLabels[yMetric],
+        name: METRIC_LABELS[yMetric],
         nameLocation: 'center',
         nameGap: 50,
         nameTextStyle: { fontSize: 12 },
@@ -161,10 +234,10 @@ export function ParetoFrontierPlot({
       },
       series,
     }
-  }, [points, xMetric, yMetric, ct])
+  }, [validPoints, xMetric, yMetric, ct])
 
-  const paretoCount = points.filter((p) => !p.is_dominated).length
-  const dominatedCount = points.filter((p) => p.is_dominated).length
+  const paretoCount = validPoints.filter((p) => !p.is_dominated).length
+  const dominatedCount = validPoints.filter((p) => p.is_dominated).length
 
   return (
     <ChartCard
@@ -174,7 +247,7 @@ export function ParetoFrontierPlot({
         { label: 'Optimal', value: paretoCount, color: '--success-solid', shape: 'dot' },
         { label: 'Dominated', value: dominatedCount, color: '--status-gray', shape: 'dot' },
       ]}
-      empty={points.length === 0 ? 'No completed runs' : false}
+      empty={validPoints.length === 0 ? 'No completed runs' : false}
       height={height}
     >
       <div role="img" aria-label={`Pareto frontier plot: ${paretoCount} optimal solutions and ${dominatedCount} dominated solutions`}>
