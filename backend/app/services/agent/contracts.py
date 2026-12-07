@@ -47,7 +47,10 @@ def _validate_finite_float(
 ) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{field_name} must be a number, got {type(value).__name__}")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{field_name} must be finite, got {value!r}") from exc
     if not math.isfinite(number):
         raise ValueError(f"{field_name} must be finite, got {value!r}")
     if number < min_value:

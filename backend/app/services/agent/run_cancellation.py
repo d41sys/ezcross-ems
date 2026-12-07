@@ -93,10 +93,16 @@ def _extract_experiment_id(payload: object, run_id: int) -> int | None:
             )
             return None
         return raw_id
-    if isinstance(raw_id, str) and raw_id.strip().isdigit():
-        parsed = int(raw_id.strip())
-        if parsed > 0:
-            return parsed
+    if isinstance(raw_id, str):
+        stripped = raw_id.strip()
+        if stripped.isascii() and stripped.isdigit():
+            try:
+                parsed = int(stripped)
+            except ValueError:
+                pass
+            else:
+                if parsed > 0:
+                    return parsed
     logger.warning(
         "Skipping malformed experiment_id %r in experiment_created event for run %d",
         raw_id,

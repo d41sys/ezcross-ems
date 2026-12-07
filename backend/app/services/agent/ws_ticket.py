@@ -156,21 +156,27 @@ async def redeem_ws_ticket(
         raise
 
     stored_hash = data.get("ticket_hash")
-    if not isinstance(stored_hash, str) or not hmac.compare_digest(
-        stored_hash, _hash_ticket(ticket)
+    if (
+        not isinstance(stored_hash, str)
+        or not stored_hash.isascii()
+        or not hmac.compare_digest(stored_hash, _hash_ticket(ticket))
     ):
         logger.warning("Corrupt ws-ticket payload: ticket hash mismatch")
         raise WsTicketError("Corrupt ticket payload", code="ticket_corrupt")
 
     raw_exp = data.get("exp")
-    if (
-        isinstance(raw_exp, bool)
-        or not isinstance(raw_exp, (int, float))
-        or not math.isfinite(float(raw_exp))
-    ):
+    if isinstance(raw_exp, bool) or not isinstance(raw_exp, (int, float)):
         logger.warning("Corrupt ws-ticket payload: invalid expiry")
         raise WsTicketError("Corrupt ticket payload", code="ticket_corrupt")
-    if time.time() > float(raw_exp):
+    try:
+        exp = float(raw_exp)
+    except OverflowError as exc:
+        logger.warning("Corrupt ws-ticket payload: expiry overflow")
+        raise WsTicketError("Corrupt ticket payload", code="ticket_corrupt") from exc
+    if not math.isfinite(exp):
+        logger.warning("Corrupt ws-ticket payload: invalid expiry")
+        raise WsTicketError("Corrupt ticket payload", code="ticket_corrupt")
+    if time.time() > exp:
         raise WsTicketError("Ticket expired", code="ticket_expired")
 
     if expected_user_id is not None and user_id != expected_user_id:

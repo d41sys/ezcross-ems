@@ -276,7 +276,7 @@ class TestContractsHardening:
             ReasoningSummary(summary="   ")
         with pytest.raises(ValueError, match="duration_s must be >= 0.0"):
             ReasoningSummary(summary="ok", duration_s=-0.1)
-        for bad in (math.nan, math.inf, -math.inf):
+        for bad in (math.nan, math.inf, -math.inf, 10**400, -(10**400)):
             with pytest.raises(ValueError, match="duration_s must be finite"):
                 ReasoningSummary(summary="ok", duration_s=bad)
         with pytest.raises(TypeError, match="duration_s must be a number"):
@@ -384,8 +384,11 @@ class TestContractsHardening:
             ValueError, match=f"temperature must be <= {MAX_TEMPERATURE}"
         ):
             GatewayRequest(profile="lead", messages=valid_msgs, temperature=2.5)
-        with pytest.raises(ValueError, match="temperature must be finite"):
-            GatewayRequest(profile="lead", messages=valid_msgs, temperature=math.nan)
+        for bad_temp in (math.nan, 10**400, -(10**400)):
+            with pytest.raises(ValueError, match="temperature must be finite"):
+                GatewayRequest(
+                    profile="lead", messages=valid_msgs, temperature=bad_temp
+                )
         with pytest.raises(TypeError, match="idempotency_key must be a str"):
             GatewayRequest(
                 profile="lead",
@@ -550,6 +553,45 @@ class TestToolRegistryHardening:
             "optimisation",
         ]
 
+    def test_tool_definitions_snapshot_isolates_schema_across_all_access_paths(
+        self,
+    ) -> None:
+        # __getitem__ returns an isolated copy on every access.
+        first = TOOL_DEFINITIONS["run_experiment"]
+        first.input_schema["required"].clear()
+        first.input_schema["properties"]["service"]["enum"].append("mutated")
+
+        second = TOOL_DEFINITIONS["run_experiment"]
+        assert second.input_schema["required"] == [
+            "engine_id",
+            "service",
+            "algorithm_ids",
+            "kpi_ids",
+        ]
+        assert second.input_schema["properties"]["service"]["enum"] == [
+            "forecasting",
+            "optimisation",
+        ]
+
+        # .get(), .values(), and .items() also return isolated copies.
+        got = TOOL_DEFINITIONS.get("run_experiment")
+        assert got is not None
+        got.input_schema["required"].clear()
+        for defn in TOOL_DEFINITIONS.values():
+            if defn.name == "run_experiment":
+                defn.input_schema["required"].clear()
+        for name, defn in TOOL_DEFINITIONS.items():
+            if name == "run_experiment":
+                defn.input_schema["required"].clear()
+
+        assert TOOL_DEFINITIONS["run_experiment"].input_schema["required"] == [
+            "engine_id",
+            "service",
+            "algorithm_ids",
+            "kpi_ids",
+        ]
+        assert ["run_experiment"] not in TOOL_DEFINITIONS  # type: ignore[comparison-overlap]
+
     def test_lookup_and_allow_handle_malformed_or_unhashable_inputs(self) -> None:
         assert get_tool_definition("") is None
         assert get_tool_definition(None) is None  # type: ignore[arg-type]
@@ -651,6 +693,79 @@ class TestToolRegistryHardening:
             {
                 "type": "object",
                 "properties": {"x": {"type": "number", "minimum": math.nan}},
+            },
+            {
+                "type": "object",
+                "properties": {"x": {"type": "string", "enum": []}},
+            },
+            {
+                "type": "object",
+                "properties": {"x": {"type": "string", "enum": "not-a-list"}},
+            },
+            {
+                "type": "object",
+                "properties": {"x": {"type": "string"}},
+                "additionalProperties": "false",
+            },
+            {
+                "type": "object",
+                "properties": {"x": {"type": "string"}},
+                "additionalProperties": 0,
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "matrix": {
+                        "type": "array",
+                        "items": {"type": "array", "items": "not-a-dict"},
+                    }
+                },
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "matrix": {
+                        "type": "array",
+                        "items": {"type": "array", "items": {"type": "bogus"}},
+                    }
+                },
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "tags": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": []},
+                    }
+                },
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "cfg": {
+                        "type": "object",
+                        "additionalProperties": "no",
+                    }
+                },
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "cfg": {
+                        "type": "object",
+                        "properties": {"flag": {"type": "invalid"}},
+                    }
+                },
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "cfg": {
+                        "type": "object",
+                        "properties": {"flag": {"type": "boolean"}},
+                        "required": ["missing"],
+                    }
+                },
             },
             {1: "non-str-key"},
         ]
@@ -772,6 +887,78 @@ class TestToolRegistryHardening:
                     "kpi_ids": ["rmse"],
                 },
             )
+
+    def test_enum_never_conflates_bool_with_int_and_number_handles_huge_int(
+        self,
+    ) -> None:
+        registry = ToolRegistry(
+            definitions=(
+                ToolDefinition(
+                    name="typed_tool",
+                    description="Test JSON-aware enum, nested schemas, and huge ints.",
+                    input_schema={
+                        "type": "object",
+                        "properties": {
+                            "int_enum": {
+                                "type": ["boolean", "integer"],
+                                "enum": [1, 2],
+                            },
+                            "bool_enum": {
+                                "type": ["boolean", "integer"],
+                                "enum": [False],
+                            },
+                            "nested_enum": {
+                                "type": "array",
+                                "items": {"type": ["boolean", "integer"]},
+                                "enum": [[1]],
+                            },
+                            "big_num": {"type": "number"},
+                            "grid": {
+                                "type": "array",
+                                "items": {
+                                    "type": "array",
+                                    "items": {"type": "string", "enum": ["a", "b"]},
+                                },
+                            },
+                        },
+                        "additionalProperties": False,
+                    },
+                    authorization="auto_read",
+                    profiles=frozenset({"lead"}),
+                ),
+            )
+        )
+
+        # Valid values including >308-digit int for "number" and nested 2D array.
+        ok = registry.validate_arguments(
+            "typed_tool",
+            {
+                "int_enum": 1,
+                "bool_enum": False,
+                "nested_enum": [1],
+                "big_num": 10**400,
+                "grid": [["a", "b"]],
+            },
+        )
+        assert ok["big_num"] == 10**400
+
+        # Negative huge int is also a valid JSON number (no OverflowError).
+        ok_neg = registry.validate_arguments("typed_tool", {"big_num": -(10**400)})
+        assert ok_neg["big_num"] == -(10**400)
+
+        # bool must NOT match integer enum members and vice versa.
+        with pytest.raises(ValueError, match="not in allowed enum"):
+            registry.validate_arguments("typed_tool", {"int_enum": True})
+        with pytest.raises(ValueError, match="not in allowed enum"):
+            registry.validate_arguments("typed_tool", {"bool_enum": 0})
+        with pytest.raises(ValueError, match="not in allowed enum"):
+            registry.validate_arguments("typed_tool", {"nested_enum": [True]})
+        # bool still rejected for "number" schema.
+        with pytest.raises(ValueError, match="expected type"):
+            registry.validate_arguments("typed_tool", {"big_num": True})
+        # Deep nested items enum enforced.
+        with pytest.raises(ValueError, match="not in allowed enum"):
+            registry.validate_arguments("typed_tool", {"grid": [["a", "c"]]})
 
 
 # ── 4. ws_ticket.py hardening tests ──────────────────────────────────────────
@@ -990,6 +1177,38 @@ class TestWsTicketHardening:
                     "email": "a@tue.nl",
                     "ticket_hash": valid_hash,
                     "exp": "never",
+                }
+            ),
+            json.dumps(
+                {
+                    "user_id": 1,
+                    "email": "a@tue.nl",
+                    "ticket_hash": "é" * 64,
+                    "exp": clock[0] + 60,
+                }
+            ),
+            json.dumps(
+                {
+                    "user_id": 1,
+                    "email": "a@tue.nl",
+                    "ticket_hash": "🔒",
+                    "exp": clock[0] + 60,
+                }
+            ),
+            json.dumps(
+                {
+                    "user_id": 1,
+                    "email": "a@tue.nl",
+                    "ticket_hash": valid_hash,
+                    "exp": 10**400,
+                }
+            ),
+            json.dumps(
+                {
+                    "user_id": 1,
+                    "email": "a@tue.nl",
+                    "ticket_hash": valid_hash,
+                    "exp": -(10**400),
                 }
             ),
             '{"user_id": 1, "email": "a@tue.nl", "ticket_hash": "'
@@ -1255,6 +1474,10 @@ class TestRunCancellationHardening:
             {"experiment_id": 1.5},
             {"experiment_id": "not-an-int"},
             {"experiment_id": "0"},
+            {"experiment_id": "²"},
+            {"experiment_id": "①"},
+            {"experiment_id": "١٢٣"},
+            {"experiment_id": "9" * 5000},
             {"experiment_id": 101},
             {"experiment_id": "102"},
             {"experiment_id": 101},  # duplicate
@@ -1280,6 +1503,22 @@ class TestRunCancellationHardening:
         assert running_exp.completed_at is None
         assert "ORDER BY experiments.id" in db.executed_sql[1]
         assert "FOR UPDATE" in db.executed_sql[1]
+
+    def test_extract_experiment_id_rejects_unicode_and_oversized_digits(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level("WARNING", logger="app.services.agent.run_cancellation"):
+            for bad_str in ("²", "①", "١٢٣", "9" * 5000):
+                assert (
+                    run_cancellation._extract_experiment_id(
+                        {"experiment_id": bad_str}, run_id=77
+                    )
+                    is None
+                )
+        assert len(caplog.records) == 4
+        assert all(
+            "Skipping malformed experiment_id" in r.message for r in caplog.records
+        )
 
     @pytest.mark.asyncio
     async def test_count_running_children_and_non_running_conversation(self) -> None:

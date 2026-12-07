@@ -10,7 +10,7 @@ from __future__ import annotations
 import copy
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
@@ -58,6 +58,59 @@ def _validate_schema_type_spec(type_spec: object, path: str) -> None:
     raise ValueError(f"{path} must declare a valid JSON Schema 'type'")
 
 
+def _json_equal(a: object, b: object) -> bool:
+    """JSON-type-aware equality that never conflates bool with int/float."""
+    if isinstance(a, bool) != isinstance(b, bool):
+        return False
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(
+            _json_equal(x, y) for x, y in zip(a, b, strict=True)
+        )
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_json_equal(a[k], b[k]) for k in a)
+    return bool(a == b)
+
+
+def _validate_property_schema(prop_schema: object, path: str) -> None:
+    if not isinstance(prop_schema, dict):
+        raise ValueError(f"{path} must be a schema dict")
+    _validate_schema_type_spec(prop_schema.get("type"), f"{path}.type")
+    if "enum" in prop_schema:
+        enum_values = prop_schema["enum"]
+        if not isinstance(enum_values, list) or not enum_values:
+            raise ValueError(f"{path}.enum must be a non-empty list")
+    if "additionalProperties" in prop_schema and not isinstance(
+        prop_schema["additionalProperties"], bool
+    ):
+        raise ValueError(f"{path}.additionalProperties must be a bool")
+    if "items" in prop_schema:
+        _validate_property_schema(prop_schema["items"], f"{path}.items")
+    if "properties" in prop_schema:
+        nested_props = prop_schema["properties"]
+        if not isinstance(nested_props, dict):
+            raise ValueError(f"{path}.properties must be a dict")
+        for nested_name, nested_schema in nested_props.items():
+            if not isinstance(nested_name, str) or not nested_name.strip():
+                raise ValueError(f"{path}.properties names must be non-empty strings")
+            _validate_property_schema(nested_schema, f"{path}.properties.{nested_name}")
+    if "required" in prop_schema:
+        nested_required = prop_schema["required"]
+        if not isinstance(nested_required, list):
+            raise ValueError(f"{path}.required must be a list of property names")
+        nested_props_map = prop_schema.get("properties")
+        seen_req: set[str] = set()
+        for req_name in nested_required:
+            if not isinstance(req_name, str) or not req_name.strip():
+                raise ValueError(f"{path}.required entries must be non-empty str")
+            if isinstance(nested_props_map, dict) and req_name not in nested_props_map:
+                raise ValueError(
+                    f"{path}.required references undeclared property {req_name!r}"
+                )
+            if req_name in seen_req:
+                raise ValueError(f"{path}.required has duplicate property {req_name!r}")
+            seen_req.add(req_name)
+
+
 def _validate_input_schema(schema: object) -> dict[str, Any]:
     if not isinstance(schema, dict):
         raise TypeError(f"input_schema must be a dict, got {type(schema).__name__}")
@@ -67,26 +120,14 @@ def _validate_input_schema(schema: object) -> dict[str, Any]:
     properties = schema.get("properties")
     if not isinstance(properties, dict):
         raise ValueError("input_schema must declare a 'properties' dict")
+    if "additionalProperties" in schema and not isinstance(
+        schema["additionalProperties"], bool
+    ):
+        raise ValueError("input_schema.additionalProperties must be a bool")
     for prop_name, prop_schema in properties.items():
         if not isinstance(prop_name, str) or not prop_name.strip():
             raise ValueError("input_schema property names must be non-empty strings")
-        if not isinstance(prop_schema, dict):
-            raise ValueError(
-                f"input_schema.properties.{prop_name} must be a schema dict"
-            )
-        _validate_schema_type_spec(
-            prop_schema.get("type"), f"input_schema.properties.{prop_name}.type"
-        )
-        if "items" in prop_schema:
-            items = prop_schema["items"]
-            if not isinstance(items, dict):
-                raise ValueError(
-                    f"input_schema.properties.{prop_name}.items must be a schema dict"
-                )
-            _validate_schema_type_spec(
-                items.get("type"),
-                f"input_schema.properties.{prop_name}.items.type",
-            )
+        _validate_property_schema(prop_schema, f"input_schema.properties.{prop_name}")
     if "required" in schema:
         required = schema["required"]
         if not isinstance(required, list):
@@ -115,11 +156,11 @@ def _matches_json_type(value: object, type_name: str) -> bool:
     if type_name == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if type_name == "number":
-        return (
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(float(value))
-        )
+        if isinstance(value, bool):
+            return False
+        if isinstance(value, int):
+            return True
+        return isinstance(value, float) and math.isfinite(value)
     if type_name == "string":
         return isinstance(value, str)
     if type_name == "array":
@@ -139,12 +180,26 @@ def _validate_value_against_prop(
         raise ValueError(
             f"{path} expected type {type_spec!r}, got {type(value).__name__}"
         )
-    if "enum" in prop_schema and value not in prop_schema["enum"]:
+    if "enum" in prop_schema and not any(
+        _json_equal(value, allowed) for allowed in prop_schema["enum"]
+    ):
         raise ValueError(f"{path} value {value!r} not in allowed enum")
     if isinstance(value, list) and "items" in prop_schema:
         item_schema = prop_schema["items"]
         for idx, item in enumerate(value):
             _validate_value_against_prop(item, item_schema, f"{path}[{idx}]")
+    if isinstance(value, dict):
+        nested_props: dict[str, dict[str, Any]] | None = prop_schema.get("properties")
+        nested_required: list[str] = prop_schema.get("required", [])
+        for req in nested_required:
+            if req not in value:
+                raise ValueError(f"{path} missing required property {req!r}")
+        allow_extra = prop_schema.get("additionalProperties", True)
+        for key, item in value.items():
+            if nested_props is not None and key in nested_props:
+                _validate_value_against_prop(item, nested_props[key], f"{path}.{key}")
+            elif allow_extra is False:
+                raise ValueError(f"{path} received unexpected property {key!r}")
 
 
 @dataclass(frozen=True)
@@ -189,6 +244,32 @@ class ToolDefinition:
             authorization=self.authorization,
             profiles=self.profiles,
         )
+
+
+class _ToolDefinitionSnapshot(Mapping[str, ToolDefinition]):
+    """Read-only mapping returning an isolated copy on every lookup/iteration."""
+
+    __slots__ = ("_items",)
+
+    def __init__(self, items: Mapping[str, ToolDefinition]) -> None:
+        self._items: dict[str, ToolDefinition] = {
+            name: defn.copy() for name, defn in items.items()
+        }
+
+    def __getitem__(self, key: str) -> ToolDefinition:
+        return self._items[key].copy()
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and key in self._items
+
+    def __repr__(self) -> str:
+        return f"_ToolDefinitionSnapshot({sorted(self._items)!r})"
 
 
 class ToolRegistry:
@@ -294,7 +375,7 @@ class ToolRegistry:
 
     def snapshot_definitions(self) -> Mapping[str, ToolDefinition]:
         """Return a read-only view of registered tool definitions."""
-        return MappingProxyType({k: v.copy() for k, v in self._tools.items()})
+        return _ToolDefinitionSnapshot(self._tools)
 
     def snapshot_profile_policy(self) -> Mapping[str, frozenset[str]]:
         """Return a read-only mapping of profile → allowed tool names."""
