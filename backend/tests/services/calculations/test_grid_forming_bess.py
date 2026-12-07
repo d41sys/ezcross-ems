@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import math
 import random
+import time
 from pathlib import Path
 from typing import Any
 
@@ -881,6 +882,224 @@ def test_pwl_dp_matches_exact_milp_and_concave_slope_trick() -> None:
         assert abs(pwl_res.energy_balance_residual_mwh) < 1e-10
 
 
+def test_full_reserve_tiny_usable_cap_and_micro_scale_bess_no_crash() -> None:
+    """100%-reserved float-residue band (1e-15 < usable_cap <= 1e-12) and micro BESS never crash."""
+    # Exact Defect 1 reproducer: (0.9 - 0.7) - 0.2 = 5.55e-17 -> usable_cap ≈ 2.84e-14
+    res = calculate_grid_forming_bess(
+        {
+            "prices_eur_per_mwh": [-100.0, -100.0],
+            "e_capacity_mwh": 400.0,
+            "soc_min": 0.0,
+            "soc_max": 0.9,
+            "soc_reserve_lo": 0.2,
+            "soc_reserve_hi": 0.7,
+            "soc_init": 0.2,
+            "include_timeseries": True,
+        }
+    )
+    assert res["gfl_arbitrage_revenue_eur"] > 0.0
+    assert res["gfm_arbitrage_revenue_eur"] == 0.0
+    assert res["timeseries"]["gfm_dispatch_mw"] == [0.0, 0.0]
+    assert res["timeseries"]["gfm_soc"] == [0.2, 0.2]
+    assert abs(res["gfl_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-12
+    assert abs(res["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-12
+
+    # Direct PWL solver defensive guard on sub-1e-12 and zero usable_cap
+    for soc_hi in (0.9 - 0.7, 0.2):
+        direct = gfm_mod._solve_exact_arbitrage_pwl(
+            [-100.0, -100.0],
+            dt_hours=1.0,
+            p_limit_mw=80.0,
+            e_capacity_mwh=400.0,
+            eta_charge=0.95,
+            eta_discharge=0.95,
+            degradation_eur_per_mwh=0.0,
+            soc_lo=0.2,
+            soc_hi=soc_hi,
+            soc_init=0.2,
+            include_timeseries=True,
+        )
+        assert math.isfinite(direct.revenue_eur)
+        assert abs(direct.energy_balance_residual_mwh) < 1e-12
+
+    # Micro-scale BESS (1 Wh = 1e-6 MWh and 1 mWh = 1e-9 MWh) scale linearly under negative prices
+    micro_revs: list[float] = []
+    for e_cap in (1e-6, 1e-9):
+        m_res = calculate_grid_forming_bess(
+            {
+                "prices_eur_per_mwh": [-100.0, 50.0, -80.0, 120.0],
+                "p_rated_mw": e_cap,
+                "e_capacity_mwh": e_cap,
+                "p_headroom_mw": 0.2 * e_cap,
+                "soc_min": 0.1,
+                "soc_max": 0.9,
+                "soc_reserve_lo": 0.05,
+                "soc_reserve_hi": 0.05,
+                "soc_init": 0.5,
+            }
+        )
+        assert (
+            m_res["gfl_arbitrage_revenue_eur"]
+            > m_res["gfm_arbitrage_revenue_eur"]
+            > 0.0
+        )
+        assert abs(m_res["gfl_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-15
+        assert abs(m_res["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-15
+        micro_revs.append(m_res["gfl_arbitrage_revenue_eur"])
+    assert micro_revs[1] == pytest.approx(micro_revs[0] * 1e-3, rel=1e-9)
+
+    # Sub-tolerance pico-MWh capacity short-circuits cleanly to zero
+    pico_res = calculate_grid_forming_bess(
+        {
+            "prices_eur_per_mwh": [-100.0, -100.0],
+            "p_rated_mw": 1e-13,
+            "e_capacity_mwh": 1e-13,
+            "p_headroom_mw": 0.0,
+            "soc_min": 0.1,
+            "soc_max": 0.9,
+            "soc_reserve_lo": 0.0,
+            "soc_reserve_hi": 0.0,
+            "soc_init": 0.5,
+        }
+    )
+    assert pico_res["gfl_arbitrage_revenue_eur"] == 0.0
+    assert pico_res["gfm_arbitrage_revenue_eur"] == 0.0
+
+
+def test_compress_pwl_and_sustained_negative_price_15min_runtime_bounds() -> None:
+    """PWL vertex compression & sustained 168h/long-horizon 15-min negative prices stay fast and exact."""
+    # Direct unit test of _compress_pwl: passthrough <= budget, deterministic reduction > budget
+    cap = 100.0
+    pts_small = [(0.0, 0.0), (50.0, 10.0), (cap, 5.0)]
+    assert gfm_mod._compress_pwl(pts_small, cap, max_points=8) == pts_small
+
+    pts_dense = [
+        (cap * i / 400.0, math.sin(2.0 * math.pi * i / 400.0) * 50.0)
+        for i in range(401)
+    ]
+    reduced_a = gfm_mod._compress_pwl(pts_dense, cap, max_points=32)
+    reduced_b = gfm_mod._compress_pwl(pts_dense, cap, max_points=32)
+    assert reduced_a == reduced_b
+    assert len(reduced_a) == 32
+    assert reduced_a[0] == (0.0, pts_dense[0][1])
+    assert reduced_a[-1] == (cap, pts_dense[-1][1])
+    assert all(reduced_a[i][0] < reduced_a[i + 1][0] for i in range(len(reduced_a) - 1))
+
+    # Sustained 168h (672 steps, 15-min) negative-price runs for 4h and 10h BESS
+    scenarios = [
+        (42, -150.0, -5.0, 672, 0.25, 100.0, 400.0, 20.0, 727500.261671),
+        (42, -100.0, -50.0, 672, 0.25, 10.0, 100.0, 2.0, 34417.708254),
+    ]
+    for seed, p_lo, p_hi, n_steps, dt_h, p_mw, e_mwh, p_hr, milp_gfl_ref in scenarios:
+        rng = random.Random(seed)
+        prices = [rng.uniform(p_lo, p_hi) for _ in range(n_steps)]
+        t0 = time.perf_counter()
+        res = calculate_grid_forming_bess(
+            {
+                "prices_eur_per_mwh": prices,
+                "dt_hours": dt_h,
+                "p_rated_mw": p_mw,
+                "e_capacity_mwh": e_mwh,
+                "eta_charge": 0.91,
+                "eta_discharge": 0.93,
+                "soc_min": 0.1,
+                "soc_max": 0.9,
+                "soc_init": 0.5,
+                "p_headroom_mw": p_hr,
+                "soc_reserve_lo": 0.05,
+                "soc_reserve_hi": 0.05,
+                "include_timeseries": True,
+            }
+        )
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 3.0, f"168h negative-price run took {elapsed:.2f}s"
+        assert res["gfl_arbitrage_revenue_eur"] == pytest.approx(milp_gfl_ref, rel=1e-6)
+        assert (
+            res["gfl_arbitrage_revenue_eur"] >= res["gfm_arbitrage_revenue_eur"] - 1e-8
+        )
+        assert abs(res["gfl_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-9
+        assert abs(res["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-9
+
+        ts = res["timeseries"]
+        for d_key, s_key, p_lim, s_lo, s_hi, rev_key in [
+            ("gfl_dispatch_mw", "gfl_soc", p_mw, 0.1, 0.9, "gfl_arbitrage_revenue_eur"),
+            (
+                "gfm_dispatch_mw",
+                "gfm_soc",
+                p_mw - p_hr,
+                0.15,
+                0.85,
+                "gfm_arbitrage_revenue_eur",
+            ),
+        ]:
+            dispatch = ts[d_key]
+            socs = ts[s_key]
+            assert all(abs(p_val) <= p_lim + 1e-8 for p_val in dispatch)
+            assert all(s_lo - 1e-9 <= s_val <= s_hi + 1e-9 for s_val in socs)
+            reconciled = math.fsum(
+                price * (p_val * dt_h)
+                for price, p_val in zip(prices, dispatch, strict=True)
+            )
+            assert reconciled == pytest.approx(res[rev_key], abs=1e-7)
+
+    # Long-horizon 2,000-step 15-min & 8,760h hourly negative-price + adversarial drift runs
+    rng_long = random.Random(42)
+    prices_2000 = [rng_long.uniform(-150.0, -5.0) for _ in range(2000)]
+    t0 = time.perf_counter()
+    res_2000 = calculate_grid_forming_bess(
+        {
+            "prices_eur_per_mwh": prices_2000,
+            "dt_hours": 0.25,
+            "p_rated_mw": 100.0,
+            "e_capacity_mwh": 400.0,
+            "eta_charge": 0.91,
+            "eta_discharge": 0.93,
+            "soc_min": 0.1,
+            "soc_max": 0.9,
+            "soc_init": 0.5,
+            "p_headroom_mw": 20.0,
+            "soc_reserve_lo": 0.05,
+            "soc_reserve_hi": 0.05,
+        }
+    )
+    assert time.perf_counter() - t0 < 5.0
+    assert (
+        res_2000["gfl_arbitrage_revenue_eur"]
+        > res_2000["gfm_arbitrage_revenue_eur"]
+        > 0.0
+    )
+    assert abs(res_2000["gfl_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-9
+    assert abs(res_2000["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-9
+
+    # Adversarial monotone-drift 10h negative prices (actively exercises _compress_pwl)
+    drift_prices = [-50.0 - 0.1 * i for i in range(672)]
+    t0 = time.perf_counter()
+    res_drift = calculate_grid_forming_bess(
+        {
+            "prices_eur_per_mwh": drift_prices,
+            "dt_hours": 0.25,
+            "p_rated_mw": 10.0,
+            "e_capacity_mwh": 100.0,
+            "eta_charge": 0.91,
+            "eta_discharge": 0.93,
+            "soc_min": 0.1,
+            "soc_max": 0.9,
+            "soc_init": 0.5,
+            "p_headroom_mw": 2.0,
+            "soc_reserve_lo": 0.05,
+            "soc_reserve_hi": 0.05,
+        }
+    )
+    assert time.perf_counter() - t0 < 8.0
+    assert (
+        res_drift["gfl_arbitrage_revenue_eur"]
+        > res_drift["gfm_arbitrage_revenue_eur"]
+        > 0.0
+    )
+    assert abs(res_drift["gfl_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-9
+    assert abs(res_drift["gfm_dispatch_summary"]["energy_balance_residual_mwh"]) < 1e-9
+
+
 def test_headroom_edge_cases_and_breakeven_tariff_identities() -> None:
     """Zero headroom, 100% headroom, SoC-only headroom, and break-even tariff identity."""
     prices = [20.0, 80.0, 15.0, 95.0, 30.0, 70.0]
@@ -1285,7 +1504,14 @@ def test_module_purity_stdlib_only_and_zero_bare_sum() -> None:
     source_path = Path(gfm_mod.__file__)
     tree = ast.parse(source_path.read_text(encoding="utf-8"))
 
-    allowed_modules = {"__future__", "collections.abc", "dataclasses", "math", "typing"}
+    allowed_modules = {
+        "__future__",
+        "collections.abc",
+        "dataclasses",
+        "heapq",
+        "math",
+        "typing",
+    }
     imported: set[str] = set()
     bare_sum_calls: list[int] = []
 

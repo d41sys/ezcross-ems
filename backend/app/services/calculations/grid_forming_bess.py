@@ -29,6 +29,7 @@ Capabilities:
 
 from __future__ import annotations
 
+import heapq
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -88,6 +89,7 @@ _SECONDS_PER_HOUR: float = 3600.0
 _SQRT_3: float = math.sqrt(3.0)
 _VALID_CONTROL_MODES: frozenset[str] = frozenset({"gfm", "gfl", "none"})
 _MISSING: object = object()
+_MAX_PWL_POINTS: int = 256
 
 
 # ---------------------------------------------------------------------------
@@ -1263,16 +1265,17 @@ def _eval_pwl_sorted(pts: _PwlPoints, xs: Sequence[float]) -> list[float]:
     """Evaluate continuous PWL function at sorted ascending coordinates in O(|pts| + |xs|)."""
     m = len(pts)
     out: list[float] = []
+    out_append = out.append
     idx = 0
     last_seg = m - 2
     x_first, y_first = pts[0]
     x_last, y_last = pts[-1]
     for x in xs:
         if x <= x_first:
-            out.append(y_first)
+            out_append(y_first)
             continue
         if x >= x_last:
-            out.append(y_last)
+            out_append(y_last)
             continue
         while idx < last_seg and pts[idx + 1][0] < x:
             idx += 1
@@ -1280,36 +1283,61 @@ def _eval_pwl_sorted(pts: _PwlPoints, xs: Sequence[float]) -> list[float]:
         x1, y1 = pts[idx + 1]
         dx = x1 - x0
         if dx <= 0.0:
-            out.append(y0 if y0 >= y1 else y1)
+            out_append(y0 if y0 >= y1 else y1)
         else:
-            out.append(y0 + (y1 - y0) * ((x - x0) / dx))
+            out_append(y0 + (y1 - y0) * ((x - x0) / dx))
     return out
 
 
 def _simplify_pwl(pts: _PwlPoints, cap: float) -> _PwlPoints:
     """Deduplicate near-coincident vertices and prune collinear interior breakpoints."""
-    x_tol = 1e-12 * max(1.0, cap)
+    if not pts:
+        return [(0.0, 0.0), (cap, 0.0)]
+    if len(pts) == 1:
+        y_only = pts[0][1]
+        return [(0.0, y_only), (cap, y_only)]
+
+    x_tol = 1e-12 * cap
     y_first = pts[0][1]
     y_last = pts[-1][1]
 
     dedup: _PwlPoints = []
+    dedup_append = dedup.append
+    last_x = 0.0
+    last_y = 0.0
+    has_last = False
+    y_min = y_first
+    y_max = y_first
     for x, y in pts:
-        if dedup and abs(x - dedup[-1][0]) <= x_tol:
-            if y > dedup[-1][1]:
-                dedup[-1] = (dedup[-1][0], y)
+        if y < y_min:
+            y_min = y
+        if y > y_max:
+            y_max = y
+        if has_last and (x - last_x if x >= last_x else last_x - x) <= x_tol:
+            if y > last_y:
+                last_y = y
+                dedup[-1] = (last_x, y)
         else:
-            dedup.append((x, y))
+            dedup_append((x, y))
+            last_x = x
+            last_y = y
+            has_last = True
 
-    if len(dedup) <= 2:
+    n = len(dedup)
+    if n <= 2:
         return [(0.0, y_first), (cap, y_last)]
 
     dedup[0] = (0.0, y_first)
     dedup[-1] = (cap, y_last)
 
+    y_span = y_max - y_min
+    y_abs = max(abs(y_min), abs(y_max))
+    y_tol = 1e-12 * (y_span if y_span > 1e-12 * y_abs else y_abs)
+
     out: _PwlPoints = [dedup[0]]
-    n = len(dedup)
+    out_append = out.append
+    x0, y0 = dedup[0]
     for i in range(1, n - 1):
-        x0, y0 = out[-1]
         x1, y1 = dedup[i]
         x2, y2 = dedup[i + 1]
         dx01 = x1 - x0
@@ -1317,91 +1345,134 @@ def _simplify_pwl(pts: _PwlPoints, cap: float) -> _PwlPoints:
         dx02 = x2 - x0
         if dx01 <= x_tol or dx12 <= x_tol or dx02 <= x_tol:
             continue
-        s0 = (y1 - y0) / dx01
-        s1 = (y2 - y1) / dx12
-        slope_scale = max(1.0, abs(s0), abs(s1))
-        y_interp = y0 + (y2 - y0) * (dx01 / dx02)
-        y_scale = max(1.0, abs(y0), abs(y1), abs(y2))
-        if (
-            abs(s1 - s0) <= 1e-11 * slope_scale
-            and abs(y1 - y_interp) <= 1e-12 * y_scale
-        ):
+        dy = y1 - (y0 + (y2 - y0) * (dx01 / dx02))
+        if dy < 0.0:
+            dy = -dy
+        if dy <= y_tol:
             continue
-        out.append((x1, y1))
-    out.append(dedup[-1])
+        out_append((x1, y1))
+        x0 = x1
+        y0 = y1
+    out_append(dedup[-1])
     return out
 
 
-def _upper_env_3_on_interval(
-    a: float,
-    b: float,
-    a0: float,
-    a1: float,
-    b0: float,
-    b1: float,
-    h: float,
+def _compress_pwl(
+    pts: _PwlPoints, cap: float, max_points: int = _MAX_PWL_POINTS
 ) -> _PwlPoints:
-    """Exact upper envelope of two linear segments and an optional constant h on [a, b]."""
-    dx = b - a
-    if dx <= 0.0:
-        v = a0 if a0 >= b0 else b0
-        if h > v:
-            v = h
-        return [(a, v)]
+    """Deterministically reduce PWL vertices to at most ``max_points`` via min vertical error.
 
-    ts: list[float] = [0.0, 1.0]
-    da_ab = a0 - b0
-    db_ab = a1 - b1
-    if (da_ab > 0.0 and db_ab < 0.0) or (da_ab < 0.0 and db_ab > 0.0):
-        ts.append(da_ab / (da_ab - db_ab))
-    if h > -math.inf:
-        da_ah = a0 - h
-        db_ah = a1 - h
-        if (da_ah > 0.0 and db_ah < 0.0) or (da_ah < 0.0 and db_ah > 0.0):
-            ts.append(da_ah / (da_ah - db_ah))
-        da_bh = b0 - h
-        db_bh = b1 - h
-        if (da_bh > 0.0 and db_bh < 0.0) or (da_bh < 0.0 and db_bh > 0.0):
-            ts.append(da_bh / (da_bh - db_bh))
+    Triggered only when ``len(pts) > max_points``. Uses a lazy-deletion min-heap over
+    interior vertices ordered by vertical chord deviation (preserving endpoints at
+    ``0.0`` and ``cap``) so short/normal horizons remain untouched and exact while
+    sustained multi-day negative-price horizons stay strictly bounded in time and memory.
+    """
+    n = len(pts)
+    if n <= max_points or max_points < 2:
+        return pts
 
-    if len(ts) > 2:
-        ts.sort()
+    prev_idx = list(range(-1, n - 1))
+    next_idx = list(range(1, n + 1))
+    alive = [True] * n
+    version = [0] * n
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
 
-    out: _PwlPoints = []
-    for t in ts:
-        x = a + t * dx
-        va = a0 + (a1 - a0) * t
-        vb = b0 + (b1 - b0) * t
-        v = va if va >= vb else vb
-        if h > v:
-            v = h
-        out.append((x, v))
-    return out
+    heap: list[tuple[float, int, int]] = []
+    heap_append = heap.append
+    for i in range(1, n - 1):
+        dx = xs[i + 1] - xs[i - 1]
+        if dx > 0.0:
+            err = ys[i] - (
+                ys[i - 1] + (ys[i + 1] - ys[i - 1]) * ((xs[i] - xs[i - 1]) / dx)
+            )
+            if err < 0.0:
+                err = -err
+        else:
+            err = 0.0
+        heap_append((err, i, 0))
+
+    heapq.heapify(heap)
+    heappop = heapq.heappop
+    heappush = heapq.heappush
+    remaining = n
+
+    while remaining > max_points and heap:
+        _, idx, ver = heappop(heap)
+        if not alive[idx] or ver != version[idx]:
+            continue
+        alive[idx] = False
+        remaining -= 1
+        li = prev_idx[idx]
+        ri = next_idx[idx]
+        next_idx[li] = ri
+        prev_idx[ri] = li
+
+        if li > 0:
+            next_ver = version[li] + 1
+            version[li] = next_ver
+            pl = prev_idx[li]
+            dx = xs[ri] - xs[pl]
+            if dx > 0.0:
+                err = ys[li] - (ys[pl] + (ys[ri] - ys[pl]) * ((xs[li] - xs[pl]) / dx))
+                if err < 0.0:
+                    err = -err
+            else:
+                err = 0.0
+            heappush(heap, (err, li, next_ver))
+
+        if ri < n - 1:
+            next_ver = version[ri] + 1
+            version[ri] = next_ver
+            nr = next_idx[ri]
+            dx = xs[nr] - xs[li]
+            if dx > 0.0:
+                err = ys[ri] - (ys[li] + (ys[nr] - ys[li]) * ((xs[ri] - xs[li]) / dx))
+                if err < 0.0:
+                    err = -err
+            else:
+                err = 0.0
+            heappush(heap, (err, ri, next_ver))
+
+    reduced = [pts[i] for i in range(n) if alive[i]]
+    reduced[0] = (0.0, pts[0][1])
+    reduced[-1] = (cap, pts[-1][1])
+    return reduced
 
 
 def _sliding_max_right(g_pts: _PwlPoints, delta: float, cap: float) -> _PwlPoints:
     """Compute exact PWL function M(e) = max_{x in [e, min(cap, e + delta)]} g(x) on [0, cap]."""
     m = len(g_pts)
-    if delta <= 0.0 or m <= 1:
+    if delta <= 0.0 or cap <= 0.0 or m <= 1:
         return list(g_pts)
 
-    x_tol = 1e-12 * max(1.0, cap)
-    u_tol = min(x_tol, 0.1 * delta)
-    dq_tol = min(x_tol, 0.25 * delta)
+    x_tol = 1e-12 * cap
+    u_tol = x_tol if x_tol <= 0.1 * delta else 0.1 * delta
+    dq_tol = x_tol if x_tol <= 0.25 * delta else 0.25 * delta
+    hi_cut = cap - u_tol
 
     u_raw: list[float] = [p[0] for p in g_pts]
+    u_raw_append = u_raw.append
     for x, _ in g_pts:
         xs = x - delta
-        if u_tol < xs < cap - u_tol:
-            u_raw.append(xs)
+        if u_tol < xs < hi_cut:
+            u_raw_append(xs)
     u_raw.sort()
 
     u_grid: list[float] = []
+    u_grid_append = u_grid.append
+    prev_u = 0.0
+    has_u = False
     for x in u_raw:
-        if not u_grid or x - u_grid[-1] > u_tol:
-            u_grid.append(x)
-    u_grid[0] = 0.0
-    u_grid[-1] = cap
+        if not has_u or x - prev_u > u_tol:
+            u_grid_append(x)
+            prev_u = x
+            has_u = True
+    if len(u_grid) < 2:
+        u_grid = [0.0, cap]
+    else:
+        u_grid[0] = 0.0
+        u_grid[-1] = cap
 
     a_vals = _eval_pwl_sorted(g_pts, u_grid)
     r_coords = [cap if u + delta >= cap else u + delta for u in u_grid]
@@ -1409,9 +1480,13 @@ def _sliding_max_right(g_pts: _PwlPoints, delta: float, cap: float) -> _PwlPoint
 
     # Monotonic deque tracking max g(x_i) over active interior breakpoints x_i in [u_{k+1}, u_k + delta]
     dq: list[int] = []
+    dq_append = dq.append
+    dq_pop = dq.pop
     dq_head = 0
     next_enter = 0
     res: _PwlPoints = []
+    res_append = res.append
+    neg_inf = -math.inf
 
     for k in range(len(u_grid) - 1):
         uk = u_grid[k]
@@ -1420,33 +1495,97 @@ def _sliding_max_right(g_pts: _PwlPoints, delta: float, cap: float) -> _PwlPoint
         while next_enter < m and g_pts[next_enter][0] <= right_lim:
             val = g_pts[next_enter][1]
             while len(dq) > dq_head and g_pts[dq[-1]][1] <= val:
-                dq.pop()
-            dq.append(next_enter)
+                dq_pop()
+            dq_append(next_enter)
             next_enter += 1
         left_lim = uk1 - dq_tol
         while dq_head < len(dq) and g_pts[dq[dq_head]][0] < left_lim:
             dq_head += 1
-        h = g_pts[dq[dq_head]][1] if dq_head < len(dq) else -math.inf
+        h = g_pts[dq[dq_head]][1] if dq_head < len(dq) else neg_inf
 
-        seg = _upper_env_3_on_interval(
-            uk, uk1, a_vals[k], a_vals[k + 1], b_vals[k], b_vals[k + 1], h
-        )
-        if res:
-            res.extend(seg[1:])
-        else:
-            res.extend(seg)
+        a0 = a_vals[k]
+        a1 = a_vals[k + 1]
+        b0 = b_vals[k]
+        b1 = b_vals[k + 1]
+        dx = uk1 - uk
+
+        if k == 0:
+            v0 = a0 if a0 >= b0 else b0
+            if h > v0:
+                v0 = h
+            res_append((uk, v0))
+
+        if dx > 0.0:
+            t1 = -1.0
+            t2 = -1.0
+            t3 = -1.0
+            cnt = 0
+            da_ab = a0 - b0
+            db_ab = a1 - b1
+            if (da_ab > 0.0 and db_ab < 0.0) or (da_ab < 0.0 and db_ab > 0.0):
+                t1 = da_ab / (da_ab - db_ab)
+                cnt = 1
+            if h > neg_inf:
+                da_ah = a0 - h
+                db_ah = a1 - h
+                if (da_ah > 0.0 and db_ah < 0.0) or (da_ah < 0.0 and db_ah > 0.0):
+                    tc = da_ah / (da_ah - db_ah)
+                    if cnt == 0:
+                        t1 = tc
+                    else:
+                        t2 = tc
+                    cnt += 1
+                da_bh = b0 - h
+                db_bh = b1 - h
+                if (da_bh > 0.0 and db_bh < 0.0) or (da_bh < 0.0 and db_bh > 0.0):
+                    tc = da_bh / (da_bh - db_bh)
+                    if cnt == 0:
+                        t1 = tc
+                    elif cnt == 1:
+                        t2 = tc
+                    else:
+                        t3 = tc
+                    cnt += 1
+            if cnt > 0:
+                if cnt == 1:
+                    ts_iter: tuple[float, ...] = (t1,)
+                elif cnt == 2:
+                    ts_iter = (t1, t2) if t1 <= t2 else (t2, t1)
+                else:
+                    if t1 > t2:
+                        t1, t2 = t2, t1
+                    if t2 > t3:
+                        t2, t3 = t3, t2
+                    if t1 > t2:
+                        t1, t2 = t2, t1
+                    ts_iter = (t1, t2, t3)
+                for tc in ts_iter:
+                    va = a0 + (a1 - a0) * tc
+                    vb = b0 + (b1 - b0) * tc
+                    v = va if va >= vb else vb
+                    if h > v:
+                        v = h
+                    res_append((uk + tc * dx, v))
+
+            v1 = a1 if a1 >= b1 else b1
+            if h > v1:
+                v1 = h
+            res_append((uk1, v1))
 
     return _simplify_pwl(res, cap)
 
 
 def _max_pwl(f_pts: _PwlPoints, g_pts: _PwlPoints, cap: float) -> _PwlPoints:
     """Compute exact pointwise upper envelope max(f(e), g(e)) of two continuous PWL functions."""
-    x_tol = 1e-12 * max(1.0, cap)
+    x_tol = 1e-12 * cap
     xs: list[float] = []
+    xs_append = xs.append
     i = 0
     j = 0
     nf = len(f_pts)
     ng = len(g_pts)
+    prev_x = 0.0
+    has_x = False
     while i < nf or j < ng:
         if j >= ng or (i < nf and f_pts[i][0] <= g_pts[j][0]):
             x = f_pts[i][0]
@@ -1454,15 +1593,21 @@ def _max_pwl(f_pts: _PwlPoints, g_pts: _PwlPoints, cap: float) -> _PwlPoints:
         else:
             x = g_pts[j][0]
             j += 1
-        if not xs or x - xs[-1] > x_tol:
-            xs.append(x)
-    xs[0] = 0.0
-    xs[-1] = cap
+        if not has_x or x - prev_x > x_tol:
+            xs_append(x)
+            prev_x = x
+            has_x = True
+    if len(xs) < 2:
+        xs = [0.0, cap]
+    else:
+        xs[0] = 0.0
+        xs[-1] = cap
 
     f_vals = _eval_pwl_sorted(f_pts, xs)
     g_vals = _eval_pwl_sorted(g_pts, xs)
 
     out: _PwlPoints = [(xs[0], f_vals[0] if f_vals[0] >= g_vals[0] else g_vals[0])]
+    out_append = out.append
     for k in range(len(xs) - 1):
         a = xs[k]
         b = xs[k + 1]
@@ -1474,8 +1619,8 @@ def _max_pwl(f_pts: _PwlPoints, g_pts: _PwlPoints, cap: float) -> _PwlPoints:
         db = fb - gb
         if (da > 0.0 and db < 0.0) or (da < 0.0 and db > 0.0):
             t = da / (da - db)
-            out.append((a + t * (b - a), fa + t * (fb - fa)))
-        out.append((b, fb if fb >= gb else gb))
+            out_append((a + t * (b - a), fa + t * (fb - fa)))
+        out_append((b, fb if fb >= gb else gb))
     return _simplify_pwl(out, cap)
 
 
@@ -1538,6 +1683,8 @@ def _solve_exact_arbitrage_pwl(
         ]
 
         v_raw = _max_pwl(v_chg, v_dis, usable_cap)
+        if len(v_raw) > _MAX_PWL_POINTS:
+            v_raw = _compress_pwl(v_raw, usable_cap, _MAX_PWL_POINTS)
         v0 = v_raw[0][1]
         v_curr = [(x, y - v0) for x, y in v_raw]
 
@@ -1559,7 +1706,7 @@ def _solve_exact_arbitrage_pwl(
     soc_max_obs = soc_init
     peak_charge_mw = 0.0
     peak_discharge_mw = 0.0
-    eps_e = 1e-12 * max(1.0, usable_cap)
+    eps_e = 1e-12 * usable_cap
 
     for t in range(n_steps):
         price = prices[t]
@@ -1612,9 +1759,10 @@ def _solve_exact_arbitrage_pwl(
                     best_target = xk
 
         tie_scale = max(
-            1.0,
             abs(v_idle),
             abs(best_val) if math.isfinite(best_val) else 0.0,
+            abs(p_buy) * usable_cap,
+            abs(p_sell) * usable_cap,
         )
         if best_val <= v_idle + 1e-12 * tie_scale:
             best_mode = 0
@@ -1735,7 +1883,7 @@ def _solve_exact_arbitrage(
     usable_cap = max(0.0, e_hi - e_lo)
     e_init = soc_init * e_capacity_mwh
 
-    if p_limit_mw == 0.0 or usable_cap <= 1e-15:
+    if p_limit_mw == 0.0 or usable_cap <= 1e-12 * max(1.0, e_capacity_mwh):
         return _ArbitrageResult(
             revenue_eur=0.0,
             gross_energy_revenue_eur=0.0,
@@ -1889,7 +2037,7 @@ def _solve_exact_arbitrage(
     soc_max_obs = soc_init
     peak_charge_mw = 0.0
     peak_discharge_mw = 0.0
-    eps_e = 1e-12 * max(1.0, usable_cap)
+    eps_e = 1e-12 * usable_cap
 
     for t in range(n_steps):
         price = prices[t]
