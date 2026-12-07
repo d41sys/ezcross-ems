@@ -532,6 +532,83 @@ class TestHybridMeritOrderAndAssets:
         assert res["hybrid"]["unmet_heat_kwh_th"] < res["baseline"]["unmet_heat_kwh_th"]
         assert res["conservation"]["all_balanced"] is True
 
+    def test_tes_selected_when_eliminating_unmet_heat_at_identical_cost(self) -> None:
+        # Case A regression: pre-charged TES eliminates 100 kWh_th unmet heat while
+        # gas boiler still runs at full 500 kW_th capacity (identical total cost).
+        res = simulate_industrial_fuel_switching(
+            {
+                "heat_demand_kw_th": [600.0],
+                "electricity_price_eur_per_kwh": 0.10,
+                "gas_price_eur_per_kwh": 0.05,
+                "eua_price_eur_per_tco2": 80.0,
+                "gas_boiler": {"max_th_kw": 500.0},
+                "tes": {
+                    "capacity_kwh_th": 500.0,
+                    "max_charge_kw_th": 200.0,
+                    "max_discharge_kw_th": 100.0,
+                    "eta_charge": 1.0,
+                    "eta_discharge": 1.0,
+                    "standby_loss_per_hour": 0.0,
+                    "soc_min": 0.0,
+                    "soc_max": 1.0,
+                    "soc_init": 0.5,
+                },
+                "ets_cbam": {"year": 2034},
+            }
+        )
+        assert res["metadata"]["selected_strategy"] == "hybrid_tes"
+        assert res["baseline"]["unmet_heat_kwh_th"] == pytest.approx(100.0)
+        assert res["hybrid"]["unmet_heat_kwh_th"] == pytest.approx(0.0, abs=1e-12)
+        assert res["hybrid"]["tes_discharge_kwh_th"] == pytest.approx(100.0)
+        assert res["hybrid"]["total_cost_eur"] == pytest.approx(
+            res["baseline"]["total_cost_eur"]
+        )
+        assert res["comparison"]["dominance_satisfied"] is True
+        assert res["conservation"]["all_balanced"] is True
+
+    def test_tes_selected_when_offpeak_charging_reduces_unmet_heat_at_higher_cost(
+        self,
+    ) -> None:
+        # Case B regression: empty TES charges 50 kWh_th off-peak at step 0 and
+        # discharges 48.02 kWh_th at step 1, cutting unmet heat from 50.0 -> 1.98 kWh_th
+        # despite strictly higher total cost than infeasible direct dispatch.
+        base_cfg: dict[str, Any] = {
+            "heat_demand_kw_th": [200.0, 800.0],
+            "electricity_price_eur_per_kwh": [0.02, 0.25],
+            "gas_price_eur_per_kwh": 0.06,
+            "eua_price_eur_per_tco2": 100.0,
+            "gas_boiler": {"max_th_kw": 500.0},
+            "electric_boiler": {"max_th_kw": 250.0, "eta_elec_boiler": 0.99},
+            "ets_cbam": {"year": 2034},
+        }
+        no_tes = simulate_industrial_fuel_switching(base_cfg)
+        with_tes = simulate_industrial_fuel_switching(
+            {
+                **base_cfg,
+                "tes": {
+                    "capacity_kwh_th": 500.0,
+                    "max_charge_kw_th": 50.0,
+                    "max_discharge_kw_th": 100.0,
+                    "eta_charge": 0.98,
+                    "eta_discharge": 0.98,
+                    "standby_loss_per_hour": 0.0,
+                    "soc_min": 0.0,
+                    "soc_max": 1.0,
+                    "soc_init": 0.0,
+                },
+            }
+        )
+        assert no_tes["hybrid"]["unmet_heat_kwh_th"] == pytest.approx(50.0)
+        assert with_tes["metadata"]["selected_strategy"] == "hybrid_tes"
+        assert with_tes["hybrid"]["unmet_heat_kwh_th"] == pytest.approx(1.98, abs=1e-9)
+        assert with_tes["hybrid"]["tes_charge_kwh_th"] == pytest.approx(50.0)
+        assert with_tes["hybrid"]["tes_discharge_kwh_th"] == pytest.approx(
+            48.02, abs=1e-9
+        )
+        assert with_tes["hybrid"]["total_cost_eur"] > no_tes["hybrid"]["total_cost_eur"]
+        assert with_tes["comparison"]["dominance_satisfied"] is True
+        assert with_tes["conservation"]["all_balanced"] is True
+
     def test_zero_demand_and_compact_output(self) -> None:
         res = simulate_industrial_fuel_switching(
             {

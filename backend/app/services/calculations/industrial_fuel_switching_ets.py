@@ -2223,12 +2223,26 @@ def _run_tes_hybrid(
     )
 
 
+def _is_better_dispatch(cand: _DispatchResult, best: _DispatchResult) -> bool:
+    """Return True if ``cand`` improves on ``best`` lexicographically.
+
+    Minimizes unmet thermal demand first, then total compliance-adjusted cost.
+    """
+    unmet_tol = _tol(max(1.0, best.unmet_heat_kwh, cand.unmet_heat_kwh))
+    if cand.unmet_heat_kwh < best.unmet_heat_kwh - unmet_tol:
+        return True
+    if cand.unmet_heat_kwh > best.unmet_heat_kwh + unmet_tol:
+        return False
+    cost_tol = _tol(max(1.0, abs(best.total_cost_eur), abs(cand.total_cost_eur)))
+    return cand.total_cost_eur < best.total_cost_eur - cost_tol
+
+
 def _optimize_for_shadow_and_cap(
     inputs: _ValidatedInputs,
     shadow_multiplier: float,
     peak_grid_cap_kw: float | None,
 ) -> _DispatchResult:
-    """Evaluate direct hybrid (and TES hybrid if enabled) and return the cheaper one."""
+    """Evaluate direct hybrid (and TES hybrid if enabled) and return the best one."""
     need_tes = inputs.tes.enabled and (
         inputs.tes.max_charge_kw_th > 0.0 or inputs.tes.max_discharge_kw_th > 0.0
     )
@@ -2249,11 +2263,7 @@ def _optimize_for_shadow_and_cap(
                 peak_grid_cap_kw,
                 h_hours,
             )
-            if cand.unmet_heat_kwh <= best.unmet_heat_kwh + _tol(
-                max(1.0, best.unmet_heat_kwh)
-            ) and cand.total_cost_eur < best.total_cost_eur - _tol(
-                max(1.0, abs(best.total_cost_eur))
-            ):
+            if _is_better_dispatch(cand, best):
                 best = cand
     return best
 
@@ -2275,10 +2285,7 @@ def _optimize_dispatch(
             p_raw = unconstrained.peak_grid_import_kw
             for frac in (0.0, 0.25, 0.5, 0.75):
                 cand = _optimize_for_shadow_and_cap(inputs, alpha, p_raw * frac)
-                if (
-                    cand.unmet_heat_kwh <= best_c.unmet_heat_kwh + 1e-9
-                    and cand.total_cost_eur < best_c.total_cost_eur
-                ):
+                if _is_better_dispatch(cand, best_c):
                     best_c = cand
         return best_c
 
@@ -2291,10 +2298,7 @@ def _optimize_dispatch(
         and best.covered_emissions_tco2 < ets.free_allocation_tco2
     ):
         cand_zero = _best_over_caps(0.0)
-        if (
-            cand_zero.unmet_heat_kwh <= best.unmet_heat_kwh + 1e-9
-            and cand_zero.total_cost_eur < best.total_cost_eur
-        ):
+        if _is_better_dispatch(cand_zero, best):
             best = cand_zero
 
         if cand_zero.covered_emissions_tco2 > ets.free_allocation_tco2:
@@ -2304,10 +2308,7 @@ def _optimize_dispatch(
             for _ in range(iters):
                 mid = 0.5 * (lo + hi)
                 cand_mid = _best_over_caps(mid)
-                if (
-                    cand_mid.unmet_heat_kwh <= best.unmet_heat_kwh + 1e-9
-                    and cand_mid.total_cost_eur < best.total_cost_eur
-                ):
+                if _is_better_dispatch(cand_mid, best):
                     best = cand_mid
                 if cand_mid.covered_emissions_tco2 > ets.free_allocation_tco2:
                     lo = mid
@@ -2315,9 +2316,10 @@ def _optimize_dispatch(
                     hi = mid
 
     # Dominance guarantee: gas-only baseline is always a valid feasible fallback
-    # when baseline serves the same or greater demand.
-    if (
-        baseline.unmet_heat_kwh <= best.unmet_heat_kwh + 1e-9
+    # when baseline serves strictly more demand, or equal demand at lower cost.
+    baseline_unmet_tol = _tol(max(1.0, best.unmet_heat_kwh, baseline.unmet_heat_kwh))
+    if baseline.unmet_heat_kwh < best.unmet_heat_kwh - baseline_unmet_tol or (
+        baseline.unmet_heat_kwh <= best.unmet_heat_kwh + baseline_unmet_tol
         and baseline.total_cost_eur < best.total_cost_eur
     ):
         return _DispatchResult(
@@ -3111,10 +3113,12 @@ def simulate_industrial_fuel_switching(
     )
 
     cost_tol = _tol(max(1.0, abs(baseline.total_cost_eur), abs(hybrid.total_cost_eur)))
+    unmet_tol = _tol(max(1.0, baseline.unmet_heat_kwh, hybrid.unmet_heat_kwh))
     dominance_satisfied = (
-        hybrid.total_cost_eur <= baseline.total_cost_eur + cost_tol
+        hybrid.unmet_heat_kwh <= baseline.unmet_heat_kwh + unmet_tol
+        and hybrid.total_cost_eur <= baseline.total_cost_eur + cost_tol
         if baseline.unmet_heat_kwh <= 1e-9
-        else hybrid.unmet_heat_kwh <= baseline.unmet_heat_kwh + 1e-9
+        else hybrid.unmet_heat_kwh <= baseline.unmet_heat_kwh + unmet_tol
     )
 
     macc_curve = _build_macc_curve(inputs, hybrid)
