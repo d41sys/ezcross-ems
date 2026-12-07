@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import json
 import math
 import random
 from pathlib import Path
@@ -571,6 +572,11 @@ def test_voltage_collapse_returns_non_converged_cleanly() -> None:
     res = solve_three_phase_power_flow(net)
     assert res["converged"] is False
     assert res["summary"]["en_50160_compliant"] is False
+    assert res["residuals"]["max_kcl_err_a"] is None
+    assert res["residuals"]["max_kvl_err_pu"] is None
+    assert res["residuals"]["power_balance_error_kw"] is None
+    assert res["residuals"]["power_balance_error_kvar"] is None
+    json.dumps(res, allow_nan=False)
 
 
 # ---------------------------------------------------------------------------
@@ -1651,13 +1657,19 @@ def test_timeseries_non_convergence_and_violation_counters() -> None:
         }
     )
     assert res["all_converged"] is False
-    assert math.isnan(res["baseline_series"]["slack_p_kw"][0])
+    assert res["converged_steps"] == 1
+    assert res["baseline_summary"]["converged_steps"] == 1
+    assert res["balanced_summary"]["converged_steps"] == 1
+    assert res["baseline_series"]["slack_p_kw"][0] is None
+    assert res["balanced_series"]["slack_p_kw"][0] is None
+    assert res["baseline_series"]["slack_p_kw"][1] is not None
     assert math.isfinite(res["baseline_series"]["slack_p_kw"][1])
     assert res["baseline_summary"]["voltage_violation_steps"] >= 1
     assert res["baseline_summary"]["phase_overload_steps"] >= 1
     assert res["baseline_summary"]["neutral_overload_steps"] >= 1
     assert res["balanced_summary"]["phase_overload_steps"] >= 1
     assert res["balanced_summary"]["neutral_overload_steps"] >= 1
+    json.dumps(res, allow_nan=False)
 
     # Also test optimize_phase_balancing_dispatch on a non-converged snapshot
     collapse_net = _make_lv_feeder_5bus(
@@ -1668,6 +1680,7 @@ def test_timeseries_non_convergence_and_violation_counters() -> None:
     )
     assert opt_fail["baseline"]["converged"] is False
     assert opt_fail["comparison"]["en_50160_compliance_rescued"] is False
+    json.dumps(opt_fail, allow_nan=False)
 
 
 def test_indefinite_impedance_matrices_rejected() -> None:
@@ -1787,3 +1800,212 @@ def test_bess_per_inverter_dt_hours_mismatch_respects_soc_bounds() -> None:
     assert d_chg["p_net_kw"] == pytest.approx(-(5.0 / (0.95 * 4.0)), rel=1e-10)
     assert d_chg["soc_after_kwh"] <= 45.0 + 1e-12
     assert d_chg["soc_after_kwh"] == pytest.approx(45.0, abs=1e-10)
+
+
+def test_timeseries_pv_constant_power_unaffected_by_bus_zip_factors() -> None:
+    """PV generation in time-series mode must be constant-power and not scaled by bus ZIP factors."""
+    # Pure constant-impedance (zip_z=1.0) bus with zero gross load and 10 kW PV on phase A
+    net_pure_pv = {
+        "buses": [
+            {"bus_id": 0},
+            {"bus_id": 1, "zip_z": 1.0, "zip_i": 0.0, "zip_p": 0.0},
+        ],
+        "branches": [
+            {
+                "from_bus": 0,
+                "to_bus": 1,
+                "r1_ohm_per_km": 0.6,
+                "x1_ohm_per_km": 0.08,
+                "r0_ohm_per_km": 1.8,
+                "x0_ohm_per_km": 0.24,
+                "length_km": 0.5,
+            }
+        ],
+    }
+    res_pv = calculate_three_phase_unbalanced_pf(
+        {
+            "network": net_pure_pv,
+            "profiles": {1: {"p_a_kw": [0.0], "pv_a_kw": [10.0]}},
+            "include_step_details": True,
+        }
+    )
+    assert res_pv["all_converged"] is True
+    bus1_base = res_pv["step_details"][0]["baseline"]["buses"][1]
+    assert bus1_base["v_a_pu"] > 1.01
+    assert bus1_base["p_eff_a_kw"] == pytest.approx(-10.0, abs=1e-6)
+
+    # Combined gross ZIP load + PV + controllable phase-balancing inverter on same bus
+    res_combo = calculate_three_phase_unbalanced_pf(
+        {
+            "network": net_pure_pv,
+            "profiles": {
+                1: {
+                    "p_a_kw": [5.0],
+                    "p_b_kw": [2.0],
+                    "p_c_kw": [2.0],
+                    "pv_a_kw": [10.0],
+                }
+            },
+            "inverters": [
+                {
+                    "inverter_id": "INV-ZIP-PV",
+                    "bus_id": 1,
+                    "s_max_phase_kva": 6.0,
+                    "zero_net_active_power": True,
+                }
+            ],
+            "include_step_details": True,
+        }
+    )
+    assert res_combo["all_converged"] is True
+    step0 = res_combo["step_details"][0]
+    b1_base = step0["baseline"]["buses"][1]
+    b1_bal = step0["balanced"]["buses"][1]
+    disp0 = step0["dispatches"][0]
+
+    # Baseline: only gross load (5 kW) is scaled by V_pu^2; PV (-10 kW) stays constant-power
+    expected_base_pa = 5.0 * (b1_base["v_a_pu"] ** 2) - 10.0
+    assert b1_base["p_eff_a_kw"] == pytest.approx(expected_base_pa, abs=1e-9)
+
+    # Balanced: only gross load (5 kW) is scaled by V_pu^2; both PV and inverter are constant-power
+    expected_bal_pa = 5.0 * (b1_bal["v_a_pu"] ** 2) - 10.0 - disp0["p_a_kw"]
+    assert b1_bal["p_eff_a_kw"] == pytest.approx(expected_bal_pa, abs=1e-9)
+    assert res_combo["max_kcl_err_a"] < 1e-9
+    assert res_combo["max_power_balance_error_kw"] < 1e-9
+
+
+def test_timeseries_non_converged_order_independence_json_safety_and_step_details() -> (
+    None
+):
+    """Non-converged steps must emit JSON-safe None, order-independent summaries, and full step_details."""
+    net = _make_lv_feeder_5bus()
+
+    # 1. Without inverters: [5000, 10] vs [10, 5000]
+    res_fail_first = calculate_three_phase_unbalanced_pf(
+        {
+            "network": net,
+            "profiles": {
+                3: {
+                    "p_a_kw": [5000.0, 10.0],
+                    "p_b_kw": [5000.0, 2.0],
+                    "p_c_kw": [5000.0, 2.0],
+                }
+            },
+            "include_step_details": True,
+        }
+    )
+    res_ok_first = calculate_three_phase_unbalanced_pf(
+        {
+            "network": net,
+            "profiles": {
+                3: {
+                    "p_a_kw": [10.0, 5000.0],
+                    "p_b_kw": [2.0, 5000.0],
+                    "p_c_kw": [2.0, 5000.0],
+                }
+            },
+            "include_step_details": True,
+        }
+    )
+    json.dumps(res_fail_first, allow_nan=False)
+    json.dumps(res_ok_first, allow_nan=False)
+
+    assert res_fail_first["all_converged"] is False
+    assert res_ok_first["all_converged"] is False
+    assert res_fail_first["converged_steps"] == 1
+    assert res_ok_first["converged_steps"] == 1
+    assert len(res_fail_first["step_details"]) == 2
+    assert len(res_ok_first["step_details"]) == 2
+    assert res_fail_first["step_details"][0]["step"] == 0
+    assert res_fail_first["step_details"][0]["baseline"]["converged"] is False
+    assert res_fail_first["step_details"][1]["step"] == 1
+    assert res_fail_first["step_details"][1]["baseline"]["converged"] is True
+    assert res_ok_first["step_details"][0]["baseline"]["converged"] is True
+    assert res_ok_first["step_details"][1]["baseline"]["converged"] is False
+    assert res_fail_first["baseline_series"]["slack_p_kw"][0] is None
+    assert res_ok_first["baseline_series"]["slack_p_kw"][1] is None
+    assert res_fail_first["baseline_summary"] == res_ok_first["baseline_summary"]
+
+    # 2. With phase-balancing inverter: [5000, 10] vs [10, 5000]
+    invs = [{"bus_id": 3, "s_max_phase_kva": 8.0, "zero_net_active_power": True}]
+    res_inv_a = calculate_three_phase_unbalanced_pf(
+        {
+            "network": net,
+            "profiles": {
+                3: {
+                    "p_a_kw": [5000.0, 10.0],
+                    "p_b_kw": [5000.0, 2.0],
+                    "p_c_kw": [5000.0, 2.0],
+                }
+            },
+            "inverters": invs,
+            "include_step_details": True,
+        }
+    )
+    res_inv_b = calculate_three_phase_unbalanced_pf(
+        {
+            "network": net,
+            "profiles": {
+                3: {
+                    "p_a_kw": [10.0, 5000.0],
+                    "p_b_kw": [2.0, 5000.0],
+                    "p_c_kw": [2.0, 5000.0],
+                }
+            },
+            "inverters": invs,
+            "include_step_details": True,
+        }
+    )
+    json.dumps(res_inv_a, allow_nan=False)
+    json.dumps(res_inv_b, allow_nan=False)
+
+    assert len(res_inv_a["step_details"]) == 2
+    assert len(res_inv_b["step_details"]) == 2
+    assert res_inv_a["baseline_summary"] == res_inv_b["baseline_summary"]
+    assert res_inv_a["balanced_summary"] == res_inv_b["balanced_summary"]
+    assert res_inv_a["comparison"] == res_inv_b["comparison"]
+
+    # 3. Zero converged steps: all summary aggregates return None and JSON-safe
+    res_all_fail = calculate_three_phase_unbalanced_pf(
+        {
+            "network": net,
+            "profiles": {
+                3: {
+                    "p_a_kw": [5000.0, 5000.0],
+                    "p_b_kw": [5000.0, 5000.0],
+                    "p_c_kw": [5000.0, 5000.0],
+                }
+            },
+            "inverters": invs,
+            "include_step_details": True,
+        }
+    )
+    json.dumps(res_all_fail, allow_nan=False)
+
+    assert res_all_fail["all_converged"] is False
+    assert res_all_fail["converged_steps"] == 0
+    assert res_all_fail["max_kcl_err_a"] is None
+    assert res_all_fail["max_kvl_err_pu"] is None
+    assert res_all_fail["max_power_balance_error_kw"] is None
+    assert len(res_all_fail["step_details"]) == 2
+    assert res_all_fail["step_details"][0]["baseline"]["converged"] is False
+    assert res_all_fail["step_details"][1]["baseline"]["converged"] is False
+    bs_fail = res_all_fail["baseline_summary"]
+    os_fail = res_all_fail["balanced_summary"]
+    comp_fail = res_all_fail["comparison"]
+    assert bs_fail["converged_steps"] == 0
+    assert bs_fail["total_slack_energy_kwh"] is None
+    assert bs_fail["total_load_energy_kwh"] is None
+    assert bs_fail["total_loss_energy_kwh"] is None
+    assert bs_fail["energy_balance_error_kwh"] is None
+    assert bs_fail["peak_vuf_pct"] is None
+    assert bs_fail["peak_neutral_current_a"] is None
+    assert bs_fail["min_voltage_pu"] is None
+    assert bs_fail["max_voltage_pu"] is None
+    assert os_fail["converged_steps"] == 0
+    assert os_fail["total_loss_energy_kwh"] is None
+    assert os_fail["peak_vuf_pct"] is None
+    assert comp_fail["energy_loss_reduction_kwh"] is None
+    assert comp_fail["energy_loss_relative_reduction_pct"] is None
+    assert comp_fail["peak_vuf_reduction_pct"] is None
+    assert comp_fail["peak_neutral_current_reduction_a"] is None

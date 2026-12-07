@@ -993,9 +993,9 @@ def _compute_nodal_currents_and_powers(
 ) -> tuple[list[Complex3], list[Complex3], bool]:
     """Compute nodal load+shunt-inverter currents (A) and effective complex powers (VA).
 
-    ZIP voltage-dependence applies only to native bus loads; controllable inverter
-    injections (``const_p_inj_kw``, ``const_q_inj_kvar``) are constant-power injections
-    subtracted directly from net nodal demand.
+    ZIP voltage-dependence applies only to native bus loads; constant-power
+    injections (``const_p_inj_kw``, ``const_q_inj_kvar`` — e.g. PV generation and
+    controllable inverters) are subtracted directly from net nodal demand.
     """
     v_nom = net.v_nom_ln_v
     min_v_abs = 1e-6 * v_nom
@@ -1391,17 +1391,25 @@ def _format_pf_result(net: _CompiledNetwork, res: _BFSResult) -> dict[str, Any]:
         return {
             "converged": False,
             "iterations": res.iterations,
-            "max_mismatch_pu": res.max_mismatch_pu,
+            "max_mismatch_pu": (
+                res.max_mismatch_pu if math.isfinite(res.max_mismatch_pu) else None
+            ),
             "base_kv_ll": net.base_kv_ll,
             "v_nom_ln_v": v_nom,
             "slack_bus_id": net.slack_bus_id,
             "slack_voltage_pu": net.slack_voltage_pu,
             "residuals": {
-                "max_kcl_err_a": res.max_kcl_err_a,
-                "max_kvl_err_v": res.max_kvl_err_v,
-                "max_kvl_err_pu": res.max_kvl_err_pu,
-                "power_balance_error_kw": math.inf,
-                "power_balance_error_kvar": math.inf,
+                "max_kcl_err_a": (
+                    res.max_kcl_err_a if math.isfinite(res.max_kcl_err_a) else None
+                ),
+                "max_kvl_err_v": (
+                    res.max_kvl_err_v if math.isfinite(res.max_kvl_err_v) else None
+                ),
+                "max_kvl_err_pu": (
+                    res.max_kvl_err_pu if math.isfinite(res.max_kvl_err_pu) else None
+                ),
+                "power_balance_error_kw": None,
+                "power_balance_error_kvar": None,
             },
             "summary": {
                 "en_50160_compliant": False,
@@ -1868,10 +1876,17 @@ def _aggregate_inverter_injections(
     inverters: Sequence[_InverterSpec],
     disp_p: Sequence[tuple[float, float, float]],
     disp_q: Sequence[tuple[float, float, float]],
+    base_const_p_inj_kw: Sequence[tuple[float, float, float]] | None = None,
 ) -> tuple[list[tuple[float, float, float]], list[tuple[float, float, float]]]:
-    """Aggregate per-bus constant-power inverter injections (kW, kvar)."""
+    """Aggregate per-bus constant-power injections (base PV + controllable inverters) in kW, kvar."""
     p_acc: list[list[list[float]]] = [[[] for _ in range(3)] for _ in range(n_buses)]
     q_acc: list[list[list[float]]] = [[[] for _ in range(3)] for _ in range(n_buses)]
+    if base_const_p_inj_kw is not None:
+        for i in range(n_buses):
+            for ph in range(3):
+                val = base_const_p_inj_kw[i][ph]
+                if val != 0.0:
+                    p_acc[i][ph].append(val)
     for m, inv in enumerate(inverters):
         b = inv.bus_idx
         for ph in range(3):
@@ -1933,6 +1948,7 @@ def _optimize_dispatch_core(
     baseline_res: _BFSResult,
     max_opt_iterations: int = _DEFAULT_OPT_MAX_ITERATIONS,
     opt_tolerance_kva: float = _DEFAULT_OPT_TOLERANCE_KVA,
+    base_const_p_inj_kw: Sequence[tuple[float, float, float]] | None = None,
 ) -> tuple[
     _BFSResult,
     list[tuple[float, float, float]],
@@ -1981,7 +1997,11 @@ def _optimize_dispatch_core(
     has_nonzero_net = any(abs(x) > 1e-12 for x in p_net_clamped)
     if has_nonzero_net:
         p_inj, q_inj = _aggregate_inverter_injections(
-            n_buses, inverters, disp_p, disp_q
+            n_buses,
+            inverters,
+            disp_p,
+            disp_q,
+            base_const_p_inj_kw=base_const_p_inj_kw,
         )
         cur_res = _solve_bfs_core(
             net,
@@ -2099,7 +2119,11 @@ def _optimize_dispatch_core(
                 break
 
             p_inj, q_inj = _aggregate_inverter_injections(
-                n_buses, inverters, cand_disp_p, cand_disp_q
+                n_buses,
+                inverters,
+                cand_disp_p,
+                cand_disp_q,
+                base_const_p_inj_kw=base_const_p_inj_kw,
             )
             cand_res = _solve_bfs_core(
                 net,
@@ -2355,6 +2379,25 @@ def _parse_bus_id_key(key: Any) -> int:
     raise ValueError(f"Invalid bus_id key type {type(key).__name__} in profiles")
 
 
+def _finite_values(series: Sequence[float | None]) -> list[float]:
+    return [v for v in series if v is not None and math.isfinite(v)]
+
+
+def _finite_sum(series: Sequence[float | None]) -> float | None:
+    vals = _finite_values(series)
+    return math.fsum(vals) if vals else None
+
+
+def _finite_max(series: Sequence[float | None]) -> float | None:
+    vals = _finite_values(series)
+    return max(vals) if vals else None
+
+
+def _finite_min(series: Sequence[float | None]) -> float | None:
+    vals = _finite_values(series)
+    return min(vals) if vals else None
+
+
 def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Run three-phase unbalanced LV power flow & optional active phase-balancing dispatch.
 
@@ -2507,31 +2550,36 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
                 inv_p_net_profiles.append([scalar] * n_steps)
 
     has_inverters = len(inv_specs) > 0
+    has_pv_profiles = any(
+        series is not None for bus_s in bus_pv_series for series in bus_s
+    )
     n_buses = len(compiled.buses)
 
     # Accumulators
-    b_slack_p: list[float] = []
-    b_load_p: list[float] = []
-    b_loss_p: list[float] = []
-    b_max_vuf: list[float] = []
-    b_max_in: list[float] = []
-    b_min_v: list[float] = []
-    b_max_v: list[float] = []
+    b_slack_p: list[float | None] = []
+    b_load_p: list[float | None] = []
+    b_loss_p: list[float | None] = []
+    b_max_vuf: list[float | None] = []
+    b_max_in: list[float | None] = []
+    b_min_v: list[float | None] = []
+    b_max_v: list[float | None] = []
     b_compliant: list[bool] = []
+    b_converged_steps = 0
     b_vuf_viol_steps = 0
     b_v_viol_steps = 0
     b_n_over_steps = 0
     b_p_over_steps = 0
     b_ok_steps = 0
 
-    o_slack_p: list[float] = []
-    o_load_p: list[float] = []
-    o_loss_p: list[float] = []
-    o_max_vuf: list[float] = []
-    o_max_in: list[float] = []
-    o_min_v: list[float] = []
-    o_max_v: list[float] = []
+    o_slack_p: list[float | None] = []
+    o_load_p: list[float | None] = []
+    o_loss_p: list[float | None] = []
+    o_max_vuf: list[float | None] = []
+    o_max_in: list[float | None] = []
+    o_min_v: list[float | None] = []
+    o_max_v: list[float | None] = []
     o_compliant: list[bool] = []
+    o_converged_steps = 0
     o_vuf_viol_steps = 0
     o_v_viol_steps = 0
     o_n_over_steps = 0
@@ -2539,16 +2587,16 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
     o_ok_steps = 0
 
     all_converged = True
-    max_kcl_err_a = 0.0
-    max_kvl_err_pu = 0.0
-    max_p_bal_err_kw = 0.0
+    max_kcl_err_a: float | None = None
+    max_kvl_err_pu: float | None = None
+    max_p_bal_err_kw: float | None = None
 
     soc_cur: list[float | None] = [inv.soc_init_kwh for inv in inv_specs]
     soc_series: list[list[float]] = [[] for _ in inv_specs]
     bess_chg_ac_terms: list[list[float]] = [[] for _ in inv_specs]
     bess_dis_ac_terms: list[list[float]] = [[] for _ in inv_specs]
     bess_loss_terms: list[list[float]] = [[] for _ in inv_specs]
-    o_base_load_p_eff: list[float] = []
+    o_base_load_p_eff: list[float | None] = []
     step_details: list[dict[str, Any]] = []
 
     prev_base_v: Sequence[Complex3] | None = None
@@ -2556,58 +2604,96 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
     for t in range(n_steps):
         step_p: list[tuple[float, float, float]] = []
         step_q: list[tuple[float, float, float]] = []
+        step_pv: list[tuple[float, float, float]] | None = (
+            [] if has_pv_profiles else None
+        )
         for i in range(n_buses):
             bus = compiled.buses[i]
             p_vals: list[float] = []
             q_vals: list[float] = []
+            pv_vals: list[float] = []
             for ph in range(3):
                 ps = bus_p_series[i][ph]
                 p_ld = bus.p_kw[ph] if ps is None else ps[t]
-                pvs = bus_pv_series[i][ph]
-                pv_gen = 0.0 if pvs is None else pvs[t]
-                p_vals.append(math.fsum((p_ld, -pv_gen)))
+                p_vals.append(p_ld)
+                if step_pv is not None:
+                    pvs = bus_pv_series[i][ph]
+                    pv_vals.append(0.0 if pvs is None else pvs[t])
 
                 qs = bus_q_series[i][ph]
                 q_vals.append(bus.q_kvar[ph] if qs is None else qs[t])
             step_p.append((p_vals[0], p_vals[1], p_vals[2]))
             step_q.append((q_vals[0], q_vals[1], q_vals[2]))
+            if step_pv is not None:
+                step_pv.append((pv_vals[0], pv_vals[1], pv_vals[2]))
 
-        base_res = _solve_bfs_core(compiled, step_p, step_q, init_voltages=prev_base_v)
+        base_res = _solve_bfs_core(
+            compiled,
+            step_p,
+            step_q,
+            init_voltages=prev_base_v,
+            const_p_inj_kw=step_pv,
+        )
         if not base_res.converged:
             all_converged = False
             prev_base_v = None
-            b_slack_p.append(math.nan)
-            b_load_p.append(math.nan)
-            b_loss_p.append(math.nan)
-            b_max_vuf.append(math.nan)
-            b_max_in.append(math.nan)
-            b_min_v.append(math.nan)
-            b_max_v.append(math.nan)
+            b_slack_p.append(None)
+            b_load_p.append(None)
+            b_loss_p.append(None)
+            b_max_vuf.append(None)
+            b_max_in.append(None)
+            b_min_v.append(None)
+            b_max_v.append(None)
             b_compliant.append(False)
             if has_inverters:
-                o_slack_p.append(math.nan)
-                o_load_p.append(math.nan)
-                o_loss_p.append(math.nan)
-                o_max_vuf.append(math.nan)
-                o_max_in.append(math.nan)
-                o_min_v.append(math.nan)
-                o_max_v.append(math.nan)
+                o_slack_p.append(None)
+                o_load_p.append(None)
+                o_loss_p.append(None)
+                o_max_vuf.append(None)
+                o_max_in.append(None)
+                o_min_v.append(None)
+                o_max_v.append(None)
                 o_compliant.append(False)
-                o_base_load_p_eff.append(math.nan)
+                o_base_load_p_eff.append(None)
+                soc_before_t = list(soc_cur)
                 for m in range(len(inv_specs)):
                     soc_val = soc_cur[m]
                     if soc_val is not None:
                         soc_series[m].append(soc_val)
+                if include_step_details:
+                    step_details.append(
+                        {
+                            "step": t,
+                            "baseline": _format_pf_result(compiled, base_res),
+                            "balanced": _format_pf_result(compiled, base_res),
+                            "dispatches": _format_dispatches(
+                                inv_specs,
+                                [(0.0, 0.0, 0.0)] * len(inv_specs),
+                                [(0.0, 0.0, 0.0)] * len(inv_specs),
+                                soc_before_t,
+                                soc_before_t,
+                                [0.0] * len(inv_specs),
+                            ),
+                        }
+                    )
+            elif include_step_details:
+                step_details.append(
+                    {
+                        "step": t,
+                        "baseline": _format_pf_result(compiled, base_res),
+                    }
+                )
             continue
 
+        b_converged_steps += 1
         prev_base_v = base_res.voltages
-        if base_res.max_kcl_err_a > max_kcl_err_a:
+        if max_kcl_err_a is None or base_res.max_kcl_err_a > max_kcl_err_a:
             max_kcl_err_a = base_res.max_kcl_err_a
-        if base_res.max_kvl_err_pu > max_kvl_err_pu:
+        if max_kvl_err_pu is None or base_res.max_kvl_err_pu > max_kvl_err_pu:
             max_kvl_err_pu = base_res.max_kvl_err_pu
 
         bm = _compute_pf_metrics_compact(compiled, base_res)
-        if bm["power_balance_error_kw"] > max_p_bal_err_kw:
+        if max_p_bal_err_kw is None or bm["power_balance_error_kw"] > max_p_bal_err_kw:
             max_p_bal_err_kw = bm["power_balance_error_kw"]
 
         b_slack_p.append(bm["slack_p_kw"])
@@ -2644,17 +2730,52 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
                 base_res,
                 max_opt_iterations=max_opt_iters,
                 opt_tolerance_kva=opt_tol,
+                base_const_p_inj_kw=step_pv,
             )
             if not bal_res.converged:
                 all_converged = False
-            else:
-                if bal_res.max_kcl_err_a > max_kcl_err_a:
-                    max_kcl_err_a = bal_res.max_kcl_err_a
-                if bal_res.max_kvl_err_pu > max_kvl_err_pu:
-                    max_kvl_err_pu = bal_res.max_kvl_err_pu
+                o_slack_p.append(None)
+                o_load_p.append(None)
+                o_loss_p.append(None)
+                o_max_vuf.append(None)
+                o_max_in.append(None)
+                o_min_v.append(None)
+                o_max_v.append(None)
+                o_compliant.append(False)
+                o_base_load_p_eff.append(None)
+                for m in range(len(inv_specs)):
+                    soc_val = soc_cur[m]
+                    if soc_val is not None:
+                        soc_series[m].append(soc_val)
+                if include_step_details:
+                    step_details.append(
+                        {
+                            "step": t,
+                            "baseline": _format_pf_result(compiled, base_res),
+                            "balanced": _format_pf_result(compiled, bal_res),
+                            "dispatches": _format_dispatches(
+                                inv_specs,
+                                [(0.0, 0.0, 0.0)] * len(inv_specs),
+                                [(0.0, 0.0, 0.0)] * len(inv_specs),
+                                soc_before_t,
+                                soc_before_t,
+                                [0.0] * len(inv_specs),
+                            ),
+                        }
+                    )
+                continue
+
+            o_converged_steps += 1
+            if max_kcl_err_a is None or bal_res.max_kcl_err_a > max_kcl_err_a:
+                max_kcl_err_a = bal_res.max_kcl_err_a
+            if max_kvl_err_pu is None or bal_res.max_kvl_err_pu > max_kvl_err_pu:
+                max_kvl_err_pu = bal_res.max_kvl_err_pu
 
             om = _compute_pf_metrics_compact(compiled, bal_res)
-            if om["power_balance_error_kw"] > max_p_bal_err_kw:
+            if (
+                max_p_bal_err_kw is None
+                or om["power_balance_error_kw"] > max_p_bal_err_kw
+            ):
                 max_p_bal_err_kw = om["power_balance_error_kw"]
 
             o_slack_p.append(om["slack_p_kw"])
@@ -2717,32 +2838,47 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
                 }
             )
 
-    # Aggregate baseline energies
-    b_slack_kwh = math.fsum(b_slack_p) * dt_hours
-    b_load_kwh = math.fsum(b_load_p) * dt_hours
-    b_loss_kwh = math.fsum(b_loss_p) * dt_hours
-    b_energy_err_kwh = abs(math.fsum((b_slack_kwh, -b_load_kwh, -b_loss_kwh)))
+    # Aggregate baseline energies strictly over converged/finite steps
+    b_slack_sum = _finite_sum(b_slack_p)
+    b_load_sum = _finite_sum(b_load_p)
+    b_loss_sum = _finite_sum(b_loss_p)
+    b_slack_kwh: float | None = (
+        b_slack_sum * dt_hours if b_slack_sum is not None else None
+    )
+    b_load_kwh: float | None = b_load_sum * dt_hours if b_load_sum is not None else None
+    b_loss_kwh: float | None = b_loss_sum * dt_hours if b_loss_sum is not None else None
+    b_energy_err_kwh: float | None = (
+        abs(math.fsum((b_slack_kwh, -b_load_kwh, -b_loss_kwh)))
+        if b_slack_kwh is not None and b_load_kwh is not None and b_loss_kwh is not None
+        else None
+    )
+    b_peak_vuf = _finite_max(b_max_vuf)
+    b_peak_in = _finite_max(b_max_in)
+    b_min_v_val = _finite_min(b_min_v)
+    b_max_v_val = _finite_max(b_max_v)
 
     baseline_summary: dict[str, Any] = {
+        "converged_steps": b_converged_steps,
         "total_slack_energy_kwh": b_slack_kwh,
         "total_load_energy_kwh": b_load_kwh,
         "total_loss_energy_kwh": b_loss_kwh,
         "energy_balance_error_kwh": b_energy_err_kwh,
-        "peak_vuf_pct": max(b_max_vuf),
+        "peak_vuf_pct": b_peak_vuf,
         "vuf_violation_steps": b_vuf_viol_steps,
         "voltage_violation_steps": b_v_viol_steps,
         "neutral_overload_steps": b_n_over_steps,
         "phase_overload_steps": b_p_over_steps,
         "en_50160_compliant_steps": b_ok_steps,
         "en_50160_compliance_pct": (b_ok_steps / n_steps) * 100.0,
-        "peak_neutral_current_a": max(b_max_in),
-        "min_voltage_pu": min(b_min_v),
-        "max_voltage_pu": max(b_max_v),
+        "peak_neutral_current_a": b_peak_in,
+        "min_voltage_pu": b_min_v_val,
+        "max_voltage_pu": b_max_v_val,
     }
 
     result: dict[str, Any] = {
         "mode": "timeseries",
         "n_steps": n_steps,
+        "converged_steps": o_converged_steps if has_inverters else b_converged_steps,
         "dt_hours": dt_hours,
         "all_converged": all_converged,
         "max_kcl_err_a": max_kcl_err_a,
@@ -2762,10 +2898,25 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
     }
 
     if has_inverters:
-        o_slack_kwh = math.fsum(o_slack_p) * dt_hours
-        o_net_load_kwh = math.fsum(o_load_p) * dt_hours
-        o_loss_kwh = math.fsum(o_loss_p) * dt_hours
-        o_energy_err_kwh = abs(math.fsum((o_slack_kwh, -o_net_load_kwh, -o_loss_kwh)))
+        o_slack_sum = _finite_sum(o_slack_p)
+        o_load_sum = _finite_sum(o_load_p)
+        o_loss_sum = _finite_sum(o_loss_p)
+        o_slack_kwh: float | None = (
+            o_slack_sum * dt_hours if o_slack_sum is not None else None
+        )
+        o_net_load_kwh: float | None = (
+            o_load_sum * dt_hours if o_load_sum is not None else None
+        )
+        o_loss_kwh: float | None = (
+            o_loss_sum * dt_hours if o_loss_sum is not None else None
+        )
+        o_energy_err_kwh: float | None = (
+            abs(math.fsum((o_slack_kwh, -o_net_load_kwh, -o_loss_kwh)))
+            if o_slack_kwh is not None
+            and o_net_load_kwh is not None
+            and o_loss_kwh is not None
+            else None
+        )
 
         bess_summaries: list[dict[str, Any]] = []
         total_bess_net_inj_terms: list[float] = []
@@ -2813,30 +2964,55 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
             )
 
         total_bess_net_inj_kwh = math.fsum(total_bess_net_inj_terms)
-        o_gross_load_kwh = math.fsum(o_base_load_p_eff) * dt_hours
+        o_gross_sum = _finite_sum(o_base_load_p_eff)
+        o_gross_load_kwh: float | None = (
+            o_gross_sum * dt_hours if o_gross_sum is not None else None
+        )
+        o_peak_vuf = _finite_max(o_max_vuf)
+        o_peak_in = _finite_max(o_max_in)
+        o_min_v_val = _finite_min(o_min_v)
+        o_max_v_val = _finite_max(o_max_v)
 
         balanced_summary: dict[str, Any] = {
+            "converged_steps": o_converged_steps,
             "total_slack_energy_kwh": o_slack_kwh,
             "total_load_energy_kwh": o_net_load_kwh,
             "total_gross_load_energy_kwh": o_gross_load_kwh,
             "total_bess_net_injected_kwh": total_bess_net_inj_kwh,
             "total_loss_energy_kwh": o_loss_kwh,
             "energy_balance_error_kwh": o_energy_err_kwh,
-            "peak_vuf_pct": max(o_max_vuf),
+            "peak_vuf_pct": o_peak_vuf,
             "vuf_violation_steps": o_vuf_viol_steps,
             "voltage_violation_steps": o_v_viol_steps,
             "neutral_overload_steps": o_n_over_steps,
             "phase_overload_steps": o_p_over_steps,
             "en_50160_compliant_steps": o_ok_steps,
             "en_50160_compliance_pct": (o_ok_steps / n_steps) * 100.0,
-            "peak_neutral_current_a": max(o_max_in),
-            "min_voltage_pu": min(o_min_v),
-            "max_voltage_pu": max(o_max_v),
+            "peak_neutral_current_a": o_peak_in,
+            "min_voltage_pu": o_min_v_val,
+            "max_voltage_pu": o_max_v_val,
         }
 
-        loss_red_kwh = math.fsum((b_loss_kwh, -o_loss_kwh))
-        loss_rel_pct = (
-            (loss_red_kwh / b_loss_kwh) * 100.0 if b_loss_kwh > 1e-12 else 0.0
+        loss_red_kwh: float | None
+        loss_rel_pct: float | None
+        if b_loss_kwh is not None and o_loss_kwh is not None:
+            loss_red_kwh = math.fsum((b_loss_kwh, -o_loss_kwh))
+            loss_rel_pct = (
+                (loss_red_kwh / b_loss_kwh) * 100.0 if b_loss_kwh > 1e-12 else 0.0
+            )
+        else:
+            loss_red_kwh = None
+            loss_rel_pct = None
+
+        peak_vuf_red: float | None = (
+            b_peak_vuf - o_peak_vuf
+            if b_peak_vuf is not None and o_peak_vuf is not None
+            else None
+        )
+        peak_in_red: float | None = (
+            b_peak_in - o_peak_in
+            if b_peak_in is not None and o_peak_in is not None
+            else None
         )
 
         result["balanced_summary"] = balanced_summary
@@ -2853,12 +3029,8 @@ def calculate_three_phase_unbalanced_pf(payload: Mapping[str, Any]) -> dict[str,
         result["comparison"] = {
             "energy_loss_reduction_kwh": loss_red_kwh,
             "energy_loss_relative_reduction_pct": loss_rel_pct,
-            "peak_vuf_reduction_pct": baseline_summary["peak_vuf_pct"]
-            - balanced_summary["peak_vuf_pct"],
-            "peak_neutral_current_reduction_a": baseline_summary[
-                "peak_neutral_current_a"
-            ]
-            - balanced_summary["peak_neutral_current_a"],
+            "peak_vuf_reduction_pct": peak_vuf_red,
+            "peak_neutral_current_reduction_a": peak_in_red,
             "vuf_violation_steps_eliminated": b_vuf_viol_steps - o_vuf_viol_steps,
             "voltage_violation_steps_eliminated": b_v_viol_steps - o_v_viol_steps,
             "en_50160_compliant_steps_gained": o_ok_steps - b_ok_steps,
