@@ -246,12 +246,12 @@ def _read_csv(
             has_header = True
             break
 
-    # Also treat as header if first row has non-numeric or non-finite first value
+    # Also treat as header if first row has a non-numeric first value.
+    # Non-finite float literals (inf, -inf, Infinity, nan, 1e500) parse via float()
+    # and remain in data_rows so validation rejects them instead of dropping row 0.
     if not has_header:
         try:
-            first_val = float(first_row[0].replace(",", ".").strip())
-            if not math.isfinite(first_val):
-                has_header = True
+            float(first_row[0].replace(",", ".").strip())
         except ValueError:
             has_header = True
 

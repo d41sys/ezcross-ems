@@ -628,6 +628,25 @@ class TestCsvParserHardening:
         with pytest.raises(ValueError, match="Non-finite"):
             parse_pv_generation_csv(pv_payload)
 
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            b"inf\n10.0\n20.0\n",
+            b"-inf\n10.0\n20.0\n",
+            b"Infinity\n10.0\n20.0\n",
+            b"nan\n10.0\n20.0\n",
+            b"1e500\n10.0\n20.0\n",
+        ],
+    )
+    def test_headerless_non_finite_row0_is_not_discarded_as_header(
+        self, payload: bytes
+    ) -> None:
+        with pytest.raises(ValueError):
+            parse_demand_csv(payload)
+
+        with pytest.raises(ValueError):
+            parse_pv_generation_csv(payload)
+
     @pytest.mark.parametrize("missing", ["", "nan", "NaN", "null", "None"])
     def test_parse_value_treats_missing_markers_as_nan_and_parsers_reject(
         self, missing: str
