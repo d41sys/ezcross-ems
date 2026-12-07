@@ -1267,7 +1267,7 @@ export function validateSiteModel(
 
       if (
         typeof asset.asset_type !== 'string' ||
-        !(asset.asset_type in ASSET_TYPE_SPECS)
+        !Object.hasOwn(ASSET_TYPE_SPECS, asset.asset_type)
       ) {
         errors.push({
           path: `${prefix}.asset_type`,
@@ -1341,7 +1341,7 @@ export function validateSiteModel(
 
       if (
         typeof conn.connection_type !== 'string' ||
-        !(conn.connection_type in CONNECTION_TYPE_SPECS)
+        !Object.hasOwn(CONNECTION_TYPE_SPECS, conn.connection_type)
       ) {
         errors.push({
           path: `${prefix}.connection_type`,
@@ -1456,13 +1456,13 @@ export function updateViewLayout(
 function inferConnectionType(edge: Record<string, unknown>): ConnectionTypeV1 {
   if (typeof edge.carrier === 'string') {
     const normalized = edge.carrier.trim().toLowerCase()
-    if (normalized in CARRIER_TO_CONNECTION_TYPE) {
+    if (Object.hasOwn(CARRIER_TO_CONNECTION_TYPE, normalized)) {
       return CARRIER_TO_CONNECTION_TYPE[normalized]
     }
   }
   if (
     typeof edge.connection_type === 'string' &&
-    edge.connection_type in CONNECTION_TYPE_SPECS
+    Object.hasOwn(CONNECTION_TYPE_SPECS, edge.connection_type)
   ) {
     return edge.connection_type as ConnectionTypeV1
   }
@@ -1699,10 +1699,10 @@ export function toGridCanvasStateV3(
       if (typeof conn.params.rated_capacity_kw === 'number') {
         edge.max_capacity_kw = conn.params.rated_capacity_kw
       }
-      if (conn.id in edgeWaypoints) {
+      if (Object.hasOwn(edgeWaypoints, conn.id)) {
         edge.waypoints = deepClone(edgeWaypoints[conn.id])
       }
-      if (conn.id in preservedEdgeFields) {
+      if (Object.hasOwn(preservedEdgeFields, conn.id)) {
         for (const [k, v] of Object.entries(preservedEdgeFields[conn.id])) {
           edge[k] = deepClone(v)
         }

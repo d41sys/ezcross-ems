@@ -948,4 +948,103 @@ describe('site-model-v1', () => {
       }),
     ).toThrow(/cable_type/)
   })
+
+  it('guards plain-object lookups against Object.prototype keys', () => {
+    // validateSiteModel: asset_type: 'toString' and connection_type: 'constructor'
+    const protoModel = {
+      ...createSiteModel(makeBefoSiteInput()),
+      assets: [
+        {
+          id: 'asset-proto',
+          asset_type: 'toString',
+          name: 'Proto Asset',
+          params: {},
+        },
+      ],
+      connections: [
+        {
+          id: 'conn-proto',
+          connection_type: 'constructor',
+          source_id: 'grid-main',
+          target_id: 'asset-proto',
+          params: {},
+        },
+      ],
+    }
+
+    const res = validateSiteModel(protoModel)
+    expect(res.valid).toBe(false)
+    expect(res.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: 'assets[0].asset_type',
+          code: 'UNKNOWN_ASSET_TYPE',
+        }),
+        expect.objectContaining({
+          path: 'connections[0].connection_type',
+          code: 'UNKNOWN_CONNECTION_TYPE',
+        }),
+      ]),
+    )
+
+    // inferConnectionType (via fromGridCanvasStateV3): carrier: 'constructor' & connection_type: 'valueOf'
+    const doc = fromGridCanvasStateV3(makeBefoSiteInput(), {
+      layoutVersion: 3,
+      customEdges: [
+        {
+          id: 'e-proto-carrier',
+          source: 'grid-main',
+          sourceHandle: 'out',
+          target: 'pv-roof',
+          targetHandle: 'in',
+          carrier: 'constructor',
+        } as unknown as NonNullable<
+          GridCanvasStateV3Input['customEdges']
+        >[number],
+        {
+          id: 'e-proto-conntype',
+          source: 'grid-main',
+          sourceHandle: 'out',
+          target: 'bess-1',
+          targetHandle: 'in',
+          connection_type: 'valueOf',
+        } as unknown as NonNullable<
+          GridCanvasStateV3Input['customEdges']
+        >[number],
+      ],
+    })
+
+    expect(doc.siteModel.connections).toHaveLength(2)
+    expect(doc.siteModel.connections[0].connection_type).toBe('ELECTRIC_AC')
+    expect(typeof doc.siteModel.connections[0].connection_type).toBe('string')
+    expect(doc.siteModel.connections[1].connection_type).toBe('ELECTRIC_AC')
+    expect(typeof doc.siteModel.connections[1].connection_type).toBe('string')
+
+    // toGridCanvasStateV3: conn.id: 'toString' must not leak Object.prototype.toString as waypoints
+    const siteWithProtoConnId = createSiteModel({
+      ...makeBefoSiteInput(),
+      connections: [
+        {
+          id: 'toString',
+          connection_type: 'ELECTRIC_AC',
+          source_id: 'grid-main',
+          target_id: 'pv-roof',
+          params: { rated_capacity_kw: 100 },
+        },
+      ],
+    })
+    const emptyLayouts = createViewLayouts({
+      schematic: {
+        edgeWaypoints: {},
+        preservedEdgeFields: {},
+      },
+    })
+
+    const v3Out = toGridCanvasStateV3(siteWithProtoConnId, emptyLayouts)
+    expect(v3Out.customEdges).toHaveLength(1)
+    const convertedEdge = v3Out.customEdges[0]
+    expect(convertedEdge.id).toBe('toString')
+    expect(Object.hasOwn(convertedEdge, 'waypoints')).toBe(false)
+    expect(convertedEdge.waypoints).toBeUndefined()
+  })
 })
