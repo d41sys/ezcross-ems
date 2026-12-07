@@ -630,6 +630,84 @@ class TestBiogasGasometerAndCHP:
         assert res["flexible"]["summary"]["peak_grid_import_kw"] <= 120.0 + 1e-9
         assert res["kpis"]["cost_dominant"] is True
 
+    def test_polish_adjacent_pumping_preserves_grid_import_limit_and_savings(
+        self,
+    ) -> None:
+        # Round-10 reproducer: nonlinear friction polishing must enforce grid_import_limit_kw
+        # instead of pushing cheap-hour flow above the feeder cap and reverting to baseline.
+        payload = {
+            "step_hours": 1.0,
+            "water_demand_m3_per_h": [50.0, 180.0, 50.0, 180.0],
+            "electricity_price_eur_per_kwh": [0.05, 0.50, 0.05, 0.50],
+            "demand_charge_eur_per_kw": 0.0,
+            "grid_import_limit_kw": 30.0,
+            "pump": {
+                "h_static_m": 40.0,
+                "k_friction_h2_per_m5": 1e-3,
+                "q_max_m3_per_h": 200.0,
+                "q_min_m3_per_h": 0.0,
+            },
+            "reservoir": {
+                "capacity_m3": 2000.0,
+                "v_min_m3": 200.0,
+                "v_fire_reserve_m3": 600.0,
+                "v_max_m3": 1900.0,
+                "v_init_m3": 1100.0,
+            },
+        }
+        res = simulate_water_pumping_flexibility(payload)
+        assert res["baseline"]["summary"]["peak_grid_import_kw"] > 30.0
+        assert res["flexible"]["summary"]["peak_grid_import_kw"] <= 30.0 + 1e-6
+        assert res["kpis"]["cost_savings_eur"] > 25.0
+        assert res["kpis"]["cost_dominant"] is True
+        assert res["kpis"]["fire_reserve_respected"] is True
+
+    def test_pump_q_min_projection_respects_grid_import_limit(self) -> None:
+        # Discrete q_min projection must not push carry volume above grid_import_limit_kw.
+        payload = _base_payload(
+            horizon=4,
+            demand=[85.0, 85.0, 85.0, 85.0],
+            prices=[0.20, 0.05, 0.05, 0.50],
+            demand_charge_eur_per_kw=0.0,
+            grid_import_limit_kw=30.0,
+            pump_overrides={"q_min_m3_per_h": 100.0},
+        )
+        res = simulate_water_pumping_flexibility(payload)
+        assert res["baseline"]["summary"]["peak_grid_import_kw"] > 30.0
+        assert res["flexible"]["summary"]["peak_grid_import_kw"] <= 30.0 + 1e-6
+        assert res["kpis"]["cost_savings_eur"] > 5.0
+        for q_val in res["flexible"]["timeseries"]["pump_flow_m3_per_h"]:
+            assert q_val == 0.0 or q_val >= 100.0 - 1e-6
+
+    def test_biogas_b_min_projection_preserves_grid_import_limit_shaving(
+        self,
+    ) -> None:
+        # Small CHP import-limit shave (< 0.5 * b_min) must round up to b_min when feasible.
+        payload = _base_payload(
+            horizon=4,
+            demand=[0.0] * 4,
+            prices=[0.50, 0.01, 0.50, 0.50],
+            aux_load_kw=[80.0, 125.0, 80.0, 80.0],
+            demand_charge_eur_per_kw=0.0,
+            grid_import_limit_kw=120.0,
+            pump_overrides={"h_static_m": 40.0, "k_friction_h2_per_m5": 0.0},
+            biogas={
+                "inflow_nm3_per_h": [10.0] * 4,
+                "gasometer_capacity_nm3": 600.0,
+                "g_min_nm3": 50.0,
+                "g_max_nm3": 550.0,
+                "g_init_nm3": 300.0,
+                "chp_p_elec_max_kw": 100.0,
+                "chp_p_elec_min_kw": 40.0,
+                "chp_var_om_eur_per_kwh": 0.05,
+            },
+        )
+        res = simulate_water_pumping_flexibility(payload)
+        assert res["flexible"]["summary"]["peak_grid_import_kw"] <= 120.0 + 1e-6
+        assert res["kpis"]["cost_savings_eur"] > 2.0
+        for ce in res["flexible"]["timeseries"]["chp_elec_kw"]:
+            assert ce == 0.0 or ce >= 40.0 - 1e-6
+
     def test_biogas_chp_shaves_electrical_peak_and_respects_min_load_and_no_export(
         self,
     ) -> None:

@@ -1483,6 +1483,7 @@ def _project_pump_q_min(
     q_served: list[float],
     inp: _SimulationInput,
     v_target_end: float,
+    chp_elec_kw: Sequence[float] | None = None,
 ) -> list[float]:
     """Project continuous pump flows onto ``{0} U [q_min, q_max]`` preserving feasibility."""
     q_min = inp.pump.q_min_m3_per_h
@@ -1497,36 +1498,70 @@ def _project_pump_q_min(
     v_max = res.v_max_m3
     q_max = inp.pump.q_max_m3_per_h
     q_min_vol = q_min * dt
-    q_max_vol = q_max * dt
     vol_tol = _scaled_tol(res.capacity_m3, rel=1e-11, abs_tol=1e-11)
 
-    # Exact backward feasible-interval propagation for discrete action set {0} U [q_min, q_max]
-    feasible_sets: list[list[tuple[float, float]]] = [[] for _ in range(n + 1)]
-    feasible_sets[n] = [(v_target_end, v_max)]
-    for t in range(n - 1, -1, -1):
-        d_vol = q_served[t] * dt
-        prev_intervals: list[tuple[float, float]] = []
-        for a, b in feasible_sets[t + 1]:
-            # Branch 1: pump OFF (q = 0) -> v - d_vol in [a, b]
-            lo0 = max(v_min_eff, a + d_vol)
-            hi0 = min(v_max, b + d_vol)
-            if lo0 <= hi0 + 1e-12:
-                prev_intervals.append((lo0, max(lo0, hi0)))
-            # Branch 2: pump ON (q in [q_min, q_max]) -> v + q*dt - d_vol in [a, b]
-            lo1 = max(v_min_eff, a + d_vol - q_max_vol)
-            hi1 = min(v_max, b + d_vol - q_min_vol)
-            if lo1 <= hi1 + 1e-12:
-                prev_intervals.append((lo1, max(lo1, hi1)))
-        merged = _merge_intervals(prev_intervals)
-        if len(merged) > 64:
-            # Keep widest intervals if pathological fixed-speed step fragments
-            merged.sort(key=lambda iv: iv[1] - iv[0], reverse=True)
-            merged = _merge_intervals(merged[:64])
-        feasible_sets[t] = merged
+    def _build_feasible_sets(
+        q_hi_per_step: Sequence[float],
+    ) -> list[list[tuple[float, float]]]:
+        sets: list[list[tuple[float, float]]] = [[] for _ in range(n + 1)]
+        sets[n] = [(v_target_end, v_max)]
+        for t_idx in range(n - 1, -1, -1):
+            d_vol = q_served[t_idx] * dt
+            q_hi_t = q_hi_per_step[t_idx]
+            q_hi_vol = q_hi_t * dt
+            prev_intervals: list[tuple[float, float]] = []
+            for a, b in sets[t_idx + 1]:
+                # Branch 1: pump OFF (q = 0) -> v - d_vol in [a, b]
+                lo0 = max(v_min_eff, a + d_vol)
+                hi0 = min(v_max, b + d_vol)
+                if lo0 <= hi0 + 1e-12:
+                    prev_intervals.append((lo0, max(lo0, hi0)))
+                # Branch 2: pump ON (q in [q_min, q_hi_t]) -> v + q*dt - d_vol in [a, b]
+                if q_hi_t + 1e-12 >= q_min:
+                    lo1 = max(v_min_eff, a + d_vol - q_hi_vol)
+                    hi1 = min(v_max, b + d_vol - q_min_vol)
+                    if lo1 <= hi1 + 1e-12:
+                        prev_intervals.append((lo1, max(lo1, hi1)))
+            merged = _merge_intervals(prev_intervals)
+            if len(merged) > 64:
+                # Keep widest intervals if pathological fixed-speed step fragments
+                merged.sort(key=lambda iv: iv[1] - iv[0], reverse=True)
+                merged = _merge_intervals(merged[:64])
+            sets[t_idx] = merged
+        return sets
 
-    discrete_feasible = any(
-        a - vol_tol <= v_init <= b + vol_tol for a, b in feasible_sets[0]
-    )
+    # Exact backward feasible-interval propagation for discrete action set {0} U [q_min, q_hi_t],
+    # honoring grid_import_limit_kw whenever a discrete feasible schedule exists within it.
+    q_hi_active: list[float] = [q_max] * n
+    feasible_sets: list[list[tuple[float, float]]] = []
+    discrete_feasible = False
+
+    if inp.grid_import_limit_kw is not None:
+        imp_lim = inp.grid_import_limit_kw
+        q_lim_per_step: list[float] = []
+        for t_idx in range(n):
+            chp_t = chp_elec_kw[t_idx] if chp_elec_kw is not None else 0.0
+            p_lim_t = (
+                imp_lim + inp.pv_generation_kw[t_idx] + chp_t - inp.aux_load_kw[t_idx]
+            )
+            if p_lim_t <= 0.0:
+                q_lim_per_step.append(0.0)
+            else:
+                ql = _invert_pump_power_to_flow(p_lim_t, inp.pump)
+                if _pump_power_fast(ql, inp.pump) > p_lim_t and ql > 0.0:
+                    ql = math.nextafter(ql, 0.0)
+                q_lim_per_step.append(ql)
+        lim_sets = _build_feasible_sets(q_lim_per_step)
+        if any(a - vol_tol <= v_init <= b + vol_tol for a, b in lim_sets[0]):
+            q_hi_active = q_lim_per_step
+            feasible_sets = lim_sets
+            discrete_feasible = True
+
+    if not discrete_feasible:
+        feasible_sets = _build_feasible_sets(q_hi_active)
+        discrete_feasible = any(
+            a - vol_tol <= v_init <= b + vol_tol for a, b in feasible_sets[0]
+        )
 
     # Fallback continuous suffix bounds only if no discrete schedule exists from v_init
     v_req_min: list[float] = [v_min_eff] * (n + 1)
@@ -1563,23 +1598,25 @@ def _project_pump_q_min(
                 a - vol_tol <= v_zero <= b + vol_tol for a, b in next_set
             )
 
+            q_hi_t = q_hi_active[t]
             best_q_on: float | None = None
             best_on_dist = math.inf
-            for a, b in next_set:
-                qa = max(q_min, d + (a - v) / dt)
-                qb = min(q_max, d + (b - v) / dt)
-                if qa > qb + vol_tol / dt:
-                    continue
-                if qa > qb:
-                    mid = min(q_max, max(q_min, 0.5 * (qa + qb)))
-                    qa = mid
-                    qb = mid
-                q_cand = min(qb, max(qa, desired))
-                q_cand = min(q_max, max(q_min, q_cand))
-                dist = abs(q_cand - desired)
-                if dist < best_on_dist:
-                    best_on_dist = dist
-                    best_q_on = q_cand
+            if q_hi_t + 1e-12 >= q_min:
+                for a, b in next_set:
+                    qa = max(q_min, d + (a - v) / dt)
+                    qb = min(q_hi_t, d + (b - v) / dt)
+                    if qa > qb + vol_tol / dt:
+                        continue
+                    if qa > qb:
+                        mid = min(q_hi_t, max(q_min, 0.5 * (qa + qb)))
+                        qa = mid
+                        qb = mid
+                    q_cand = min(qb, max(qa, desired))
+                    q_cand = min(q_hi_t, max(q_min, q_cand))
+                    dist = abs(q_cand - desired)
+                    if dist < best_on_dist:
+                        best_on_dist = dist
+                        best_q_on = q_cand
 
             if can_zero and best_q_on is not None:
                 q_chosen = 0.0 if desired <= 0.5 * best_q_on else best_q_on
@@ -1650,6 +1687,40 @@ def _polish_adjacent_pumping(
     v_min_eff = inp.reservoir.v_min_effective_m3
     v_max = inp.reservoir.v_max_m3
     chp_om = inp.biogas.chp_var_om_eur_per_kwh if inp.biogas is not None else 0.0
+    imp_lim = inp.grid_import_limit_kw
+    cap_pen_per_kwh = (
+        (inp.demand_charge_eur_per_kw + 1e3) / dt
+        if import_cap_per_step is not None
+        else 0.0
+    )
+    imp_lim_penalty = (
+        max(
+            1e4,
+            100.0 * max(abs(p) for p in inp.import_price_eur_per_kwh)
+            + cap_pen_per_kwh
+            + 1e4,
+        )
+        if imp_lim is not None
+        else 0.0
+    )
+
+    q_lim: list[float] | None = None
+    if imp_lim is not None:
+        q_lim = []
+        for t_idx in range(n):
+            p_lim_t = (
+                imp_lim
+                + inp.pv_generation_kw[t_idx]
+                + chp_elec_kw[t_idx]
+                - inp.aux_load_kw[t_idx]
+            )
+            if p_lim_t <= 0.0:
+                q_lim.append(0.0)
+            else:
+                ql = _invert_pump_power_to_flow(p_lim_t, pump)
+                if _pump_power_fast(ql, pump) > p_lim_t and ql > 0.0:
+                    ql = math.nextafter(ql, 0.0)
+                q_lim.append(ql)
 
     q = list(q_pump)
     _, v_traj, _ = _reconstruct_reservoir_trajectory(
@@ -1676,6 +1747,8 @@ def _polish_adjacent_pumping(
             base_c += (imp - import_cap_per_step[t_idx]) * (
                 inp.demand_charge_eur_per_kw + 1e3
             )
+        if imp_lim is not None and imp > imp_lim:
+            base_c += (imp - imp_lim) * imp_lim_penalty * dt
         return base_c
 
     for t in range(n - 1):
@@ -1690,6 +1763,13 @@ def _polish_adjacent_pumping(
             q_max - q[t + 1],
             (v_traj[t + 1] - v_min_eff) / dt,
         )
+        if (
+            q_lim is not None
+            and q[t] <= q_lim[t] + 1e-12
+            and q[t + 1] <= q_lim[t + 1] + 1e-12
+        ):
+            max_pos_dq = min(max_pos_dq, max(0.0, q_lim[t] - q[t]))
+            max_neg_dq = min(max_neg_dq, max(0.0, q_lim[t + 1] - q[t + 1]))
         if max_pos_dq <= 1e-12 and max_neg_dq <= 1e-12:
             continue
 
@@ -1734,6 +1814,11 @@ def _polish_adjacent_pumping(
                 f2 = _step_obj(t, q[t] + x2) + _step_obj(t + 1, q[t + 1] - x2)
         best_dq = x1 if f1 <= f2 else x2
         best_f = f1 if f1 <= f2 else f2
+        edge_dq = hi if lo == 0.0 else lo
+        edge_f = _step_obj(t, q[t] + edge_dq) + _step_obj(t + 1, q[t + 1] - edge_dq)
+        if edge_f < best_f:
+            best_dq = edge_dq
+            best_f = edge_f
         if best_f < c0 - 1e-13:
             q[t] += best_dq
             q[t + 1] -= best_dq
@@ -1791,7 +1876,7 @@ def _optimize_pumping_pass(
     exp_lim = inp.grid_export_limit_kw
     imp_lim = inp.grid_import_limit_kw
     imp_lim_penalty = (
-        max(1e4, 100.0 * max(abs(p) for p in imp_prices) + 1e4)
+        max(1e4, 100.0 * max(abs(p) for p in imp_prices) + cap_penalty_per_kwh + 1e4)
         if imp_lim is not None
         else 0.0
     )
@@ -1921,7 +2006,7 @@ def _optimize_pumping_pass(
                         v_check[k] -= cut_vol
 
     if pump.q_min_m3_per_h > 0.0:
-        q_opt = _project_pump_q_min(q_opt, q_served, inp, v_target_end)
+        q_opt = _project_pump_q_min(q_opt, q_served, inp, v_target_end, chp_elec_kw)
     elif is_nonlinear:
         q_opt = _polish_adjacent_pumping(
             q_opt, q_served, chp_elec_kw, inp, import_cap_per_step
@@ -1985,6 +2070,7 @@ def _project_biogas_b_min(
     step_hours: float,
     g_target_end: float,
     b_export_cap: Sequence[float] | None = None,
+    need_imp_shave: Sequence[bool] | None = None,
 ) -> tuple[list[float], list[float]]:
     """Project continuous CHP biogas flow onto ``{0} U [b_min, b_max]`` with causal flaring."""
     b_min = biogas.b_chp_min_nm3_per_h
@@ -2022,7 +2108,8 @@ def _project_biogas_b_min(
             b_cap = min(b_cap, b_export_cap[t])
         bc = min(b_cap, max(0.0, b_chp_cont[t]))
         if 0.0 < bc < b_min:
-            if b_min <= b_cap and bc >= 0.5 * b_min:
+            must_shave = need_imp_shave is not None and need_imp_shave[t]
+            if b_min <= b_cap and (bc >= 0.5 * b_min or must_shave):
                 bc = b_min
             else:
                 bc = 0.0
@@ -2237,8 +2324,15 @@ def _optimize_biogas_pass(
                 max(0.0, pump_elec_kw[t] + aux_load[t] + exp_lim) / elec_yield
                 for t in range(n)
             ]
+        need_imp_shave: list[bool] | None = None
+        if imp_lim is not None:
+            lim_tol = _scaled_tol(max(imp_lim, 1.0))
+            need_imp_shave = [
+                (pump_elec_kw[t] + aux_load[t] - pv_gen[t]) > imp_lim + lim_tol
+                for t in range(n)
+            ]
         b_chp, b_flare = _project_biogas_b_min(
-            b_chp, biogas, dt, g_target_end, b_exp_cap
+            b_chp, biogas, dt, g_target_end, b_exp_cap, need_imp_shave
         )
     else:
         b_flare = _reconstruct_causal_flare(b_chp, biogas, dt)
