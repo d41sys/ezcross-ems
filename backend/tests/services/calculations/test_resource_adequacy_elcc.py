@@ -1612,3 +1612,58 @@ def test_module_ast_purity_stdlib_only_and_no_bare_sum() -> None:
     assert found_imports <= allowed_imports, (
         f"Unexpected imports in calculation module: {found_imports - allowed_imports}"
     )
+
+
+def test_round18_elcc_zero_contribution_and_saturated_lole_regressions() -> None:
+    """Regressions for Round 18: zero-contribution daytime PV and saturated LOLE."""
+    # 1) Zero-contribution daytime PV (firm baseload covers daytime, all risk at night)
+    res_zero = calculate_elcc(
+        {
+            "load_mw": [20.0, 100.0, 20.0, 100.0],
+            "units": [
+                {"name": "Firm", "capacity_mw": 30.0, "forced_outage_rate": 0.0},
+                {"name": "Peaker", "capacity_mw": 60.0, "forced_outage_rate": 0.1},
+            ],
+            "pv_profile_mw": [50.0, 0.0, 50.0, 0.0],
+            "pv_nameplate_mw": 50.0,
+            "metric": "lole",
+        }
+    )
+    assert res_zero["elcc_mw"] == pytest.approx(0.0, abs=1e-9)
+    assert res_zero["converged"] is True
+
+    # 2) Saturated LOLE (every hour has LOLP == 1.0) with empty BESS -> bounded, 0.0
+    res_sat = calculate_elcc(
+        {
+            "load_mw": [120.0, 130.0, 125.0, 140.0],
+            "units": [{"name": "G1", "capacity_mw": 80.0, "forced_outage_rate": 0.05}],
+            "bess": {
+                "power_mw": 20.0,
+                "energy_mwh": 40.0,
+                "initial_soc_mwh": 0.0,
+                "min_soc_mwh": 0.0,
+            },
+            "metric": "lole",
+        }
+    )
+    assert res_sat["elcc_mw"] == pytest.approx(0.0, abs=1e-9)
+    assert res_sat["converged"] is True
+    assert res_sat["iterations"] < 100
+
+    # 3) Saturated LOLE with genuinely helpful BESS -> falls back to EENS, bounded > 0
+    res_sat_pos = calculate_elcc(
+        {
+            "load_mw": [120.0, 130.0, 125.0, 140.0],
+            "units": [{"name": "G1", "capacity_mw": 80.0, "forced_outage_rate": 0.05}],
+            "bess": {
+                "power_mw": 20.0,
+                "energy_mwh": 40.0,
+                "initial_soc_mwh": 40.0,
+                "min_soc_mwh": 0.0,
+            },
+            "metric": "lole",
+        }
+    )
+    assert 0.0 < res_sat_pos["elcc_mw"] <= 20.0
+    assert res_sat_pos["converged"] is True
+    assert res_sat_pos["iterations"] < 120

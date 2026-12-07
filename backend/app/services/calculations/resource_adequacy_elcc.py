@@ -1806,8 +1806,27 @@ def _bisect_elcc_root(
     # metric == "lole": handle staircase plateaus cleanly via [lo_root, hi_root]
     # with EENS secondary tie-breaking inside any exact LOLE plateau.
     lole_tol = 1e-12 * target_lole
-    if lole_0 > target_lole + lole_tol:
+    eens_tol = 1e-12 * target_eens
+    if lole_0 > target_lole + lole_tol or (
+        lole_0 >= target_lole - lole_tol and eens_0 >= target_eens - eens_tol
+    ):
         return 0.0, 0, True, lole_0, eens_0
+
+    max_lole = len(res_net_load) * step_hours
+    if target_lole >= max_lole - lole_tol:
+        return _bisect_elcc_root(
+            res_copt=res_copt,
+            res_net_load=res_net_load,
+            step_hours=step_hours,
+            bess=bess,
+            dispatch_mode=dispatch_mode,
+            metric="eens",
+            target_lole=target_lole,
+            target_eens=target_eens,
+            nameplate_mw=nameplate_mw,
+            tolerance_mw=tolerance_mw,
+            max_iterations=max_iterations,
+        )
 
     hi_bracket = max(nameplate_mw, 1.0)
     iters = 0
@@ -1864,7 +1883,11 @@ def _bisect_elcc_root(
         _, eens_hi = _eval_lole_eens_with_shift(
             res_copt, res_net_load, hi_root, step_hours, bess, dispatch_mode
         )
-        if eens_lo <= target_eens <= eens_hi:
+        if eens_lo > target_eens:
+            elcc_mw = lo_root
+        elif eens_hi < target_eens:
+            elcc_mw = hi_root
+        else:
             p_lo, p_hi = lo_root, hi_root
             for _ in range(max_iterations):
                 if p_hi - p_lo <= tolerance_mw:
@@ -1879,8 +1902,6 @@ def _bisect_elcc_root(
                 else:
                     p_hi = mid
             elcc_mw = 0.5 * (p_lo + p_hi)
-        else:
-            elcc_mw = 0.5 * (lo_root + hi_root)
 
     lole_m, eens_m = _eval_lole_eens_with_shift(
         res_copt, res_net_load, elcc_mw, step_hours, bess, dispatch_mode
