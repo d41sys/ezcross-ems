@@ -275,12 +275,13 @@ class RuleExtractor:
             if tree.children_left[node_id] == tree.children_right[node_id]:
                 # Leaf node - get predicted action
                 leaf_samples = int(tree.n_node_samples[node_id])
-                action_idx = int(np.argmax(tree.value[node_id]))
-                action = self._action_labels.get(action_idx, "unknown")
+                val_row = tree.value[node_id][0]
+                action_col = int(np.argmax(val_row))
+                action_class = int(self._tree.classes_[action_col])
+                action = self._action_labels.get(action_class, "unknown")
+                val_sum = float(np.sum(val_row))
                 confidence = (
-                    float(tree.value[node_id][0][action_idx] / leaf_samples)
-                    if leaf_samples > 0
-                    else 0.0
+                    float(val_row[action_col] / val_sum) if val_sum > 0.0 else 0.0
                 )
 
                 rules.append(

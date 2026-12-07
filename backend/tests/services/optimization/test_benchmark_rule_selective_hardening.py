@@ -569,6 +569,35 @@ class TestRuleExtractorHardening:
             for cond in rule["conditions"]:
                 assert cond["feature"] in {"soc", "demand"}
 
+    def test_extract_rules_maps_classes_and_normalizes_confidence_when_class_zero_absent(
+        self,
+    ) -> None:
+        extractor = RuleExtractor(max_depth=2)
+        fidelity = extractor.fit_from_policy(
+            lambda s: 2 if s[0] > 0.5 else 1,
+            n_samples=500,
+        )
+        assert fidelity == pytest.approx(1.0)
+
+        rules = extractor.extract_rules()
+        assert len(rules) == 2
+
+        by_operator: dict[str, dict[str, Any]] = {}
+        for rule in rules:
+            assert rule["action"] != "idle"
+            assert rule["confidence"] == pytest.approx(1.0)
+            assert len(rule["conditions"]) == 1
+            cond = rule["conditions"][0]
+            assert cond["feature"] == "price"
+            assert cond["value"] == pytest.approx(0.5, abs=0.05)
+            by_operator[cond["operator"]] = rule
+
+        assert set(by_operator.keys()) == {"<=", ">"}
+        assert by_operator["<="]["action"] == "charge"
+        assert by_operator[">"]["action"] == "discharge"
+        assert by_operator["<="]["confidence"] == pytest.approx(1.0)
+        assert by_operator[">"]["confidence"] == pytest.approx(1.0)
+
     def test_unfitted_and_malformed_rules_guards(self) -> None:
         extractor = RuleExtractor(max_depth=2)
         with pytest.raises(ValueError, match="No tree fitted"):
