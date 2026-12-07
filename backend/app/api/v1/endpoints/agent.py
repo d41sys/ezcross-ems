@@ -1,21 +1,18 @@
 """Agent conversation and planning API endpoints.
 
-Thin handlers — business logic lives in ConversationService.
+Thin HTTP adapter — workspace resolution, transaction commits, WebSocket
+tickets, and conversation orchestration live in ``AgentEndpointService`` and
+``AgentWsTicketService``.
 """
 
 from __future__ import annotations
 
-import logging
-from typing import Any
+from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.core.security import server_secret_matches
 from app.models.user import User
-from app.repositories import workspace_repository
 from app.schemas.agent import (
     ConversationCreate,
     ConversationHistoryResponse,
@@ -29,31 +26,53 @@ from app.schemas.agent import (
     WsTicketRedeemResponse,
     WsTicketResponse,
 )
-from app.services.agent.conversation_service import (
-    ConversationService,
-    PlanConflictError,
+from app.services.agent_endpoint_service import (
+    AgentEndpointError,
+    AgentEndpointService,
+    AgentPlanConflictError,
+    AgentRunNotFoundError,
+    AgentServiceUnavailableError,
+    AgentUnauthorizedError,
+    AgentValidationError,
+    AgentWsTicketService,
+    ConversationNotFoundError,
+    WorkspaceNotFoundError,
+    get_agent_endpoint_service,
+    get_agent_ws_ticket_service,
 )
-from app.services.agent.ws_ticket import (
-    TICKET_TTL_SECONDS,
-    WsTicketError,
-    issue_ws_ticket,
-    redeem_ws_ticket,
-)
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
 
-async def _resolve_workspace_id(db: AsyncSession, user_id: int) -> int:
-    """Return the user's first workspace or raise 404."""
-    workspaces = await workspace_repository.list_for_user(db, user_id)
-    if not workspaces:
+def _raise_http_error(exc: AgentEndpointError) -> NoReturn:
+    """Translate typed agent domain exceptions into FastAPI HTTPExceptions."""
+    if isinstance(
+        exc,
+        (WorkspaceNotFoundError, ConversationNotFoundError, AgentRunNotFoundError),
+    ):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No workspace found for user",
-        )
-    return workspaces[0].id
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    if isinstance(exc, AgentPlanConflictError):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    if isinstance(exc, AgentValidationError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    if isinstance(exc, AgentServiceUnavailableError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    if isinstance(exc, AgentUnauthorizedError):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)
+        ) from exc
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Agent request failed",
+    ) from exc
 
 
 @router.get(
@@ -62,16 +81,16 @@ async def _resolve_workspace_id(db: AsyncSession, user_id: int) -> int:
 )
 async def list_conversations_endpoint(
     include_archived: bool = False,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> list[ConversationResponse]:
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
-    return await svc.list_conversations(
-        current_user.id,
-        workspace_id,
-        include_archived=include_archived,
-    )
+    try:
+        return await service.list_conversations(
+            current_user.id,
+            include_archived=include_archived,
+        )
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.post(
@@ -81,14 +100,13 @@ async def list_conversations_endpoint(
 )
 async def create_conversation_endpoint(
     payload: ConversationCreate | None = None,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> ConversationResponse:
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
-    result = await svc.create_conversation(current_user.id, workspace_id, payload)
-    await db.commit()
-    return result
+    try:
+        return await service.create_conversation(current_user.id, payload)
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.get(
@@ -97,17 +115,13 @@ async def create_conversation_endpoint(
 )
 async def get_conversation_endpoint(
     conversation_id: int,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> ConversationResponse:
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
-    conv = await svc.get_conversation(conversation_id, current_user.id, workspace_id)
-    if conv is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found"
-        )
-    return conv
+    try:
+        return await service.get_conversation(conversation_id, current_user.id)
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.patch(
@@ -117,20 +131,15 @@ async def get_conversation_endpoint(
 async def update_conversation_endpoint(
     conversation_id: int,
     payload: ConversationUpdate,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> ConversationResponse:
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
-    updated = await svc.update_conversation(
-        conversation_id, current_user.id, workspace_id, payload
-    )
-    if updated is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found"
+    try:
+        return await service.update_conversation(
+            conversation_id, current_user.id, payload
         )
-    await db.commit()
-    return updated
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.delete(
@@ -139,19 +148,13 @@ async def update_conversation_endpoint(
 )
 async def delete_conversation_endpoint(
     conversation_id: int,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> None:
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
-    deleted = await svc.delete_conversation(
-        conversation_id, current_user.id, workspace_id
-    )
-    if not deleted:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found"
-        )
-    await db.commit()
+    try:
+        await service.delete_conversation(conversation_id, current_user.id)
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.get(
@@ -160,17 +163,13 @@ async def delete_conversation_endpoint(
 )
 async def get_conversation_history_endpoint(
     conversation_id: int,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> ConversationHistoryResponse:
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
-    history = await svc.get_history(conversation_id, current_user.id, workspace_id)
-    if history is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found"
-        )
-    return history
+    try:
+        return await service.get_conversation_history(conversation_id, current_user.id)
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.post(
@@ -181,28 +180,13 @@ async def get_conversation_history_endpoint(
 async def send_message_endpoint(
     conversation_id: int,
     payload: MessageCreate,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
     try:
-        turn = await svc.send_message(
-            conversation_id,
-            payload.content,
-            current_user.id,
-            workspace_id,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-
-    await db.commit()
-    return {
-        "messages": [m.model_dump() for m in turn.messages],
-        "cards": [c.model_dump() for c in turn.cards],
-        "questions": turn.questions,
-        "plan": turn.plan.model_dump() if turn.plan else None,
-    }
+        return await service.send_message(conversation_id, current_user.id, payload)
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.post(
@@ -212,20 +196,13 @@ async def send_message_endpoint(
 )
 async def create_plan_endpoint(
     conversation_id: int,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> PlanResponse:
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
     try:
-        result = await svc.create_plan(conversation_id, current_user.id, workspace_id)
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(e),
-        )
-    await db.commit()
-    return result
+        return await service.create_plan(conversation_id, current_user.id)
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.post(
@@ -236,33 +213,16 @@ async def approve_plan_endpoint(
     conversation_id: int,
     plan_id: int,
     payload: PlanApproveRequest,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> PlanApprovalResponse:
     """Approve the reviewed plan version and start its run (idempotent)."""
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
     try:
-        return await svc.approve_plan(
-            conversation_id,
-            plan_id,
-            current_user.id,
-            workspace_id,
-            plan_version=payload.plan_version,
-            plan_hash=payload.plan_hash,
+        return await service.approve_plan(
+            conversation_id, plan_id, current_user.id, payload
         )
-    except PlanConflictError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(e),
-        )
-    except RuntimeError as e:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(e),
-        )
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.post(
@@ -273,7 +233,7 @@ async def approve_plan_endpoint(
 async def cancel_run_endpoint(
     conversation_id: int,
     run_id: int,
-    db: AsyncSession = Depends(get_db),
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
     current_user: User = Depends(get_current_user),
 ) -> RunCancelResponse:
     """Request cancellation of an agent run (idempotent).
@@ -287,14 +247,10 @@ async def cancel_run_endpoint(
     cancelled. Children already running finish; ``run.running_children``
     reports how many.
     """
-    workspace_id = await _resolve_workspace_id(db, current_user.id)
-    svc = ConversationService(db)
     try:
-        return await svc.cancel_run(
-            conversation_id, run_id, current_user.id, workspace_id
-        )
-    except LookupError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+        return await service.cancel_run(conversation_id, run_id, current_user.id)
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.post(
@@ -303,11 +259,17 @@ async def cancel_run_endpoint(
     status_code=status.HTTP_201_CREATED,
 )
 async def issue_ws_ticket_endpoint(
+    ws_service: AgentWsTicketService = Depends(get_agent_ws_ticket_service),
     current_user: User = Depends(get_current_user),
 ) -> WsTicketResponse:
     """Issue a single-use, 60s ticket the browser redeems via ezc-server hello."""
-    ticket = await issue_ws_ticket(user_id=current_user.id, email=current_user.email)
-    return WsTicketResponse(ticket=ticket, expires_in=TICKET_TTL_SECONDS)
+    try:
+        return await ws_service.issue_ticket(
+            user_id=current_user.id,
+            email=current_user.email,
+        )
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.post(
@@ -317,22 +279,13 @@ async def issue_ws_ticket_endpoint(
 async def redeem_ws_ticket_endpoint(
     ticket: str,
     x_ezc_server_secret: str | None = Header(default=None, alias="X-EZC-Server-Secret"),
+    ws_service: AgentWsTicketService = Depends(get_agent_ws_ticket_service),
 ) -> WsTicketRedeemResponse:
     """Redeem a ticket for ezc-server. Protected by the shared server secret."""
-    if not server_secret_matches(x_ezc_server_secret):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid server secret",
-        )
     try:
-        redeemed = await redeem_ws_ticket(ticket)
-    except WsTicketError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
-        ) from exc
-    return WsTicketRedeemResponse(
-        user_id=redeemed.user_id,
-        email=redeemed.email,
-        access_token=redeemed.access_token,
-    )
+        return await ws_service.redeem_ticket(
+            ticket,
+            server_secret=x_ezc_server_secret,
+        )
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)

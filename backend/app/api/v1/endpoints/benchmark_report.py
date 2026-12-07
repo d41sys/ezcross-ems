@@ -1,12 +1,12 @@
 """Benchmark report API endpoint for algorithm comparison exports.
 
-Phase 6: Generate CSV, chart PNG, and shareable links from comparison results.
+Thin HTTP adapter — report generation, CSV/PNG packaging, link decoding, and
+typed error handling live in ``BenchmarkReportService``.
 """
 
 from __future__ import annotations
 
-import logging
-from typing import Any
+from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
@@ -14,13 +14,20 @@ from pydantic import BaseModel, Field
 
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.services.benchmark_report_service import (
+    BenchmarkChartUnavailableError,
+    BenchmarkReportError,
+    BenchmarkReportGenerationError,
+    BenchmarkReportService,
+    BenchmarkReportValidationError,
+    InvalidShareableLinkError,
+)
 from app.services.optimization.benchmark_report import (
     decode_shareable_link,
     generate_benchmark_report,
 )
 
 router = APIRouter(tags=["benchmark-report"])
-logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +89,42 @@ class ShareableLinkDecodeResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
+# Dependency & error translation
+# ---------------------------------------------------------------------------
+
+
+def _get_service() -> BenchmarkReportService:
+    """Resolve BenchmarkReportService using module-level generator/decoder hooks."""
+    return BenchmarkReportService(
+        report_generator=generate_benchmark_report,
+        link_decoder=decode_shareable_link,
+    )
+
+
+def _raise_http_error(exc: BenchmarkReportError) -> NoReturn:
+    """Translate typed benchmark report domain exceptions into HTTPExceptions."""
+    if isinstance(
+        exc,
+        (
+            BenchmarkReportValidationError,
+            BenchmarkChartUnavailableError,
+            InvalidShareableLinkError,
+        ),
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    if isinstance(exc, BenchmarkReportGenerationError):
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+        ) from exc
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail="Benchmark report request failed",
+    ) from exc
+
+
+# ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
 
@@ -93,31 +136,15 @@ class ShareableLinkDecodeResponse(BaseModel):
 )
 async def generate_report_endpoint(
     request: BenchmarkReportRequest,
+    service: BenchmarkReportService = Depends(_get_service),
     current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Generate a benchmark report from algorithm comparison results.
-
-    Returns report metadata including summary, CSV availability,
-    chart availability, and shareable link.
-
-    Use the /benchmark-report/csv and /benchmark-report/chart endpoints
-    to download the actual files.
-    """
+    """Generate a benchmark report from algorithm comparison results."""
+    results = [r.model_dump() for r in request.algorithm_results]
     try:
-        results = [r.model_dump() for r in request.algorithm_results]
-        report = generate_benchmark_report(results, request.base_url)
-        return report.to_dict()
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
-    except Exception:
-        logger.exception("Benchmark report generation failed")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Benchmark report generation failed",
-        )
+        return service.generate_report_metadata(results, request.base_url)
+    except BenchmarkReportError as exc:
+        _raise_http_error(exc)
 
 
 @router.post(
@@ -126,33 +153,23 @@ async def generate_report_endpoint(
 )
 async def generate_csv_endpoint(
     request: BenchmarkReportRequest,
+    service: BenchmarkReportService = Depends(_get_service),
     current_user: User = Depends(get_current_user),
 ) -> Response:
-    """Download benchmark comparison as CSV file.
-
-    Returns a CSV file with all algorithm metrics for spreadsheet analysis.
-    """
+    """Download benchmark comparison as CSV file."""
+    results = [r.model_dump() for r in request.algorithm_results]
     try:
-        results = [r.model_dump() for r in request.algorithm_results]
-        report = generate_benchmark_report(results, request.base_url)
-        return Response(
-            content=report.csv_content,
-            media_type="text/csv",
-            headers={
-                "Content-Disposition": ("attachment; filename=benchmark-report.csv"),
-            },
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
-    except Exception:
-        logger.exception("CSV generation failed")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="CSV generation failed",
-        )
+        payload = service.generate_csv_export(results, request.base_url)
+    except BenchmarkReportError as exc:
+        _raise_http_error(exc)
+
+    return Response(
+        content=payload.content,
+        media_type=payload.media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename={payload.filename}",
+        },
+    )
 
 
 @router.post(
@@ -161,46 +178,23 @@ async def generate_csv_endpoint(
 )
 async def generate_chart_endpoint(
     request: BenchmarkReportRequest,
+    service: BenchmarkReportService = Depends(_get_service),
     current_user: User = Depends(get_current_user),
 ) -> Response:
-    """Download benchmark comparison as PNG chart.
-
-    Returns a 3-panel bar chart comparing algorithms across cost, runtime,
-    and constraint violations.
-    """
+    """Download benchmark comparison as PNG chart."""
+    results = [r.model_dump() for r in request.algorithm_results]
     try:
-        results = [r.model_dump() for r in request.algorithm_results]
-        report = generate_benchmark_report(results, request.base_url)
+        payload = service.generate_chart_export(results, request.base_url)
+    except BenchmarkReportError as exc:
+        _raise_http_error(exc)
 
-        if report.chart_png is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Chart generation requires matplotlib and valid numeric data. "
-                    "Ensure algorithms have non-null cost and runtime values."
-                ),
-            )
-
-        return Response(
-            content=report.chart_png,
-            media_type="image/png",
-            headers={
-                "Content-Disposition": ("attachment; filename=benchmark-chart.png"),
-            },
-        )
-    except HTTPException:
-        raise
-    except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(e),
-        )
-    except Exception:
-        logger.exception("Chart generation failed")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Chart generation failed",
-        )
+    return Response(
+        content=payload.content,
+        media_type=payload.media_type,
+        headers={
+            "Content-Disposition": f"attachment; filename={payload.filename}",
+        },
+    )
 
 
 @router.post(
@@ -210,18 +204,11 @@ async def generate_chart_endpoint(
 )
 async def decode_shareable_link_endpoint(
     request: ShareableLinkDecodeRequest,
+    service: BenchmarkReportService = Depends(_get_service),
     current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Decode a shareable comparison link back to its algorithm data.
-
-    Useful for reconstructing comparison views from shared URLs.
-    """
-    result = decode_shareable_link(request.url)
-
-    if result is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or tampered shareable link",
-        )
-
-    return result
+    """Decode a shareable comparison link back to its algorithm data."""
+    try:
+        return service.decode_link(request.url)
+    except BenchmarkReportError as exc:
+        _raise_http_error(exc)
