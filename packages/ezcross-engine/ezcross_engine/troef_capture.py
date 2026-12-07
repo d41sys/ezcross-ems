@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
-
 
 CaptureDict = Mapping[str, Any]
 
@@ -28,15 +28,164 @@ TRACKED_FIELDS: tuple[tuple[str, str], ...] = (
     ("discharge_efficiency_pct", "Discharge Efficiency (%)"),
 )
 
+_NUMERIC_SOURCE_KEYS: frozenset[str] = frozenset(
+    {
+        "sim_power_contract",
+        "bu_power_contract",
+        "sim_pv_factor",
+        "sim_bat_cap",
+        "bat_init_cap",
+        "sim_bat_lim",
+        "bat_limit_rate",
+        "sim_bat_power_use",
+        "bat_power_use",
+        "sim_bat_cycle",
+        "bat_cycle",
+        "sim_bat_soc_min",
+        "bat_soc_min",
+        "sim_bat_soc_max",
+        "bat_soc_max",
+        "sim_bat_soc_last",
+        "bat_soc_last",
+        "sim_bat_ch_eff",
+        "bat_eff_ch",
+        "sim_bat_disch_eff",
+        "bat_eff_dis",
+    }
+)
 
-def _stringify(value: Any) -> str:
-    return "" if value is None else str(value)
+# (min_value, max_value, strict_min)
+_NUMERIC_FIELD_BOUNDS: dict[str, tuple[float, float | None, bool]] = {
+    "power_contract_kw": (0.0, None, False),
+    "pv_factor": (0.0, None, False),
+    "battery_capacity_kwh": (0.0, None, False),
+    "battery_limit_kw": (0.0, None, False),
+    "battery_power_use_pct": (0.0, 100.0, False),
+    "battery_cycle": (0.0, None, False),
+    "soc_min_pct": (0.0, 100.0, False),
+    "soc_max_pct": (0.0, 100.0, False),
+    "soc_last_pct": (0.0, 100.0, False),
+    "charge_efficiency_pct": (0.0, 100.0, True),
+    "discharge_efficiency_pct": (0.0, 100.0, True),
+}
+
+_WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _stringify(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(
+            f"Non-finite float value is not allowed in TROEF capture: {value!r}"
+        )
+    return str(value)
 
 
 def _lookup(source: CaptureDict, key: str) -> tuple[str, bool]:
     if key in source:
-        return _stringify(source[key]), True
+        raw = source[key]
+        if key in _NUMERIC_SOURCE_KEYS and isinstance(raw, bool):
+            raise ValueError(
+                f"Boolean value is not allowed for numeric TROEF field '{key}'"
+            )
+        return _stringify(raw), True
     return "", False
+
+
+def _validate_mapping(value: object, name: str) -> CaptureDict:
+    if not isinstance(value, Mapping):
+        raise TypeError(f"'{name}' must be a mapping, got {type(value).__name__}")
+    return value
+
+
+def _extract_section(parent: CaptureDict, key: str) -> CaptureDict:
+    section = parent.get(key)
+    if section is None:
+        return {}
+    return _validate_mapping(section, f"building_response['{key}']")
+
+
+def _validate_capture_file_path(raw_path: str, field_name: str) -> str:
+    if not raw_path:
+        return ""
+    if "\x00" in raw_path or "\n" in raw_path or "\r" in raw_path:
+        raise ValueError(f"'{field_name}' contains forbidden control characters")
+    stripped = raw_path.strip()
+    if (
+        stripped.startswith(("/", "\\"))
+        or _WINDOWS_DRIVE_RE.match(stripped) is not None
+    ):
+        raise ValueError(f"'{field_name}' must be a relative path, got {raw_path!r}")
+    segments = [seg for seg in re.split(r"[/\\]+", stripped) if seg]
+    if ".." in segments:
+        raise ValueError(
+            f"Path traversal ('..') is not allowed in '{field_name}': {raw_path!r}"
+        )
+    return raw_path
+
+
+def _parse_bounded_float(
+    raw: str,
+    field: str,
+    *,
+    min_value: float,
+    max_value: float | None,
+    strict_min: bool,
+) -> float:
+    try:
+        parsed = float(raw.strip())
+    except ValueError as exc:
+        raise ValueError(
+            f"TROEF capture field '{field}' must be numeric, got {raw!r}"
+        ) from exc
+    if not math.isfinite(parsed):
+        raise ValueError(f"TROEF capture field '{field}' must be finite, got {raw!r}")
+    if strict_min and parsed <= min_value:
+        raise ValueError(
+            f"TROEF capture field '{field}' must be > {min_value}, got {parsed}"
+        )
+    if not strict_min and parsed < min_value:
+        raise ValueError(
+            f"TROEF capture field '{field}' must be >= {min_value}, got {parsed}"
+        )
+    if max_value is not None and parsed > max_value:
+        raise ValueError(
+            f"TROEF capture field '{field}' must be <= {max_value}, got {parsed}"
+        )
+    return parsed
+
+
+def _validate_resolved_numeric_fields(resolved: Mapping[str, str]) -> None:
+    parsed_values: dict[str, float] = {}
+    for field, (min_val, max_val, strict_min) in _NUMERIC_FIELD_BOUNDS.items():
+        raw = resolved.get(field, "")
+        if not raw.strip():
+            continue
+        parsed_values[field] = _parse_bounded_float(
+            raw,
+            field,
+            min_value=min_val,
+            max_value=max_val,
+            strict_min=strict_min,
+        )
+
+    soc_min = parsed_values.get("soc_min_pct")
+    soc_max = parsed_values.get("soc_max_pct")
+    soc_last = parsed_values.get("soc_last_pct")
+    if soc_min is not None and soc_max is not None and soc_min > soc_max:
+        raise ValueError(
+            f"soc_min_pct ({soc_min}) must not exceed soc_max_pct ({soc_max})"
+        )
+    if soc_last is not None:
+        if soc_min is not None and soc_last < soc_min:
+            raise ValueError(
+                f"soc_last_pct ({soc_last}) must not be below soc_min_pct ({soc_min})"
+            )
+        if soc_max is not None and soc_last > soc_max:
+            raise ValueError(
+                f"soc_last_pct ({soc_last}) must not exceed soc_max_pct ({soc_max})"
+            )
 
 
 def normalize_retrofit_label(value: str | None) -> str:
@@ -53,17 +202,26 @@ def normalize_retrofit_label(value: str | None) -> str:
 
 
 def parse_runtime_log(log_text: str) -> dict[str, Any]:
+    if not isinstance(log_text, str):
+        raise TypeError(f"log_text must be a string, got {type(log_text).__name__}")
     missing_files = sorted(
-        set(
+        {
             match.group(1)
-            for match in re.finditer(r"([A-Z]:\\[^\n]+?) does not exist\. Using default file\.", log_text)
-        )
+            for match in re.finditer(
+                r"([A-Z]:\\[^\r\n]+?) does not exist\. Using default file\.",
+                log_text,
+            )
+        }
     )
-    mid_values = [int(match.group(1)) for match in re.finditer(r"mid:\s*(\d+)", log_text)]
+    mid_values = [
+        int(match.group(1)) for match in re.finditer(r"mid:\s*(\d+)", log_text)
+    ]
     runtime: dict[str, Any] = {
         "missing_files": missing_files,
         "used_default_inputs": bool(missing_files),
-        "date_parse_warning_count": len(re.findall(r"Warning: Failed to parse date value", log_text)),
+        "date_parse_warning_count": len(
+            re.findall(r"Warning: Failed to parse date value", log_text)
+        ),
         "mid_count": len(mid_values),
         "mid_max": max(mid_values) if mid_values else None,
     }
@@ -76,7 +234,7 @@ def parse_runtime_log(log_text: str) -> dict[str, Any]:
         ("Group Buildings", r"Group Buildings"),
         ("Weather Address", r"Weather Address"),
     ):
-        match = re.search(rf"{pattern}\s*:\s*(.+)", log_text)
+        match = re.search(rf"{pattern}[ \t]*:[ \t]*([^\r\n]+)", log_text)
         if match:
             runtime[label] = match.group(1).strip()
     return runtime
@@ -124,7 +282,13 @@ def _resolve_field(
         )
     if field == "retrofit_package":
         resolved = _pick_present(
-            ((_lookup(runtime, "Retrofit Package")[0], "Retrofit Package" in runtime), True),
+            (
+                (
+                    _lookup(runtime, "Retrofit Package")[0],
+                    "Retrofit Package" in runtime,
+                ),
+                True,
+            ),
             (_lookup(simulation_row, "sim_retrofit_select"), True),
             (_lookup(simulation_data, "bu_retrofit_select"), False),
             (_lookup(building, "bu_retrofit_select"), False),
@@ -132,7 +296,10 @@ def _resolve_field(
         return normalize_retrofit_label(resolved)
     if field == "retrofit_params":
         return _pick_present(
-            ((_lookup(runtime, "Retrofit Params")[0], "Retrofit Params" in runtime), True),
+            (
+                (_lookup(runtime, "Retrofit Params")[0], "Retrofit Params" in runtime),
+                True,
+            ),
             (_lookup(simulation_row, "sim_retrofit_params"), True),
             (_lookup(simulation_data, "bu_retrofit_params"), False),
             (_lookup(building, "bu_retrofit_params"), False),
@@ -215,19 +382,34 @@ def build_capture_summary(
     simulation_data: CaptureDict,
     runtime_log: str,
 ) -> dict[str, Any]:
-    building = building_response.get("building", {})
-    battery = building_response.get("battery", {})
-    pv = building_response.get("pv", {})
+    building_response = _validate_mapping(building_response, "building_response")
+    simulation_row = _validate_mapping(simulation_row, "simulation_row")
+    simulation_data = _validate_mapping(simulation_data, "simulation_data")
+
+    building = _extract_section(building_response, "building")
+    battery = _extract_section(building_response, "battery")
+    pv = _extract_section(building_response, "pv")
     runtime = parse_runtime_log(runtime_log)
 
     resolved: dict[str, str] = {
         "simulation_id": _stringify(simulation_row.get("sim_id")),
-        "configured_demand_file": _stringify(building.get("bu_demand_file")),
-        "configured_pv_file": _stringify(pv.get("pv_file")),
-        "configured_param_file": _stringify(building.get("bu_building_param_file")),
+        "configured_demand_file": _validate_capture_file_path(
+            _stringify(building.get("bu_demand_file")), "bu_demand_file"
+        ),
+        "configured_pv_file": _validate_capture_file_path(
+            _stringify(pv.get("pv_file")), "pv_file"
+        ),
+        "configured_param_file": _validate_capture_file_path(
+            _stringify(building.get("bu_building_param_file")),
+            "bu_building_param_file",
+        ),
     }
     for field, _label in TRACKED_FIELDS:
-        resolved[field] = _resolve_field(runtime, simulation_row, simulation_data, building, battery, field)
+        resolved[field] = _resolve_field(
+            runtime, simulation_row, simulation_data, building, battery, field
+        )
+
+    _validate_resolved_numeric_fields(resolved)
 
     source_rows = [
         {
@@ -256,21 +438,30 @@ def build_capture_summary(
     if runtime["used_default_inputs"]:
         observations.append(
             "TROEF configured building-specific demand/PV files in the UI, "
-            "but the runtime log shows those files were missing and TROEF fell back to defaults."
+            "but the runtime log shows those files were missing and TROEF "
+            "fell back to defaults."
         )
     if runtime["date_parse_warning_count"]:
         observations.append(
-            "The runtime log contains date parsing warnings, which suggests TROEF saw "
-            "stringified timestamp arrays or trailing NaN values in at least one input path."
+            "The runtime log contains date parsing warnings, which suggests "
+            "TROEF saw stringified timestamp arrays or trailing NaN values in "
+            "at least one input path."
         )
-    if normalize_retrofit_label(_stringify(building.get("bu_retrofit_select"))) != resolved["retrofit_package"]:
+    if (
+        normalize_retrofit_label(_stringify(building.get("bu_retrofit_select")))
+        != resolved["retrofit_package"]
+    ):
         observations.append(
-            "The building response default retrofit package does not match the executed simulation/runtime package."
+            "The building response default retrofit package does not match "
+            "the executed simulation/runtime package."
         )
-    if _stringify(simulation_data.get("bu_retrofit_select")) != _stringify(simulation_row.get("sim_retrofit_select")):
+    if _stringify(simulation_data.get("bu_retrofit_select")) != _stringify(
+        simulation_row.get("sim_retrofit_select")
+    ):
         observations.append(
-            "The `simulation data` payload disagrees with the selected simulation row, so it should be treated as "
-            "editable form state rather than the executed run configuration."
+            "The `simulation data` payload disagrees with the selected "
+            "simulation row, so it should be treated as editable form state "
+            "rather than the executed run configuration."
         )
 
     return {
@@ -281,14 +472,18 @@ def build_capture_summary(
     }
 
 
-def _capture_row_from_building(building: CaptureDict, battery: CaptureDict, pv: CaptureDict) -> dict[str, str]:
+def _capture_row_from_building(
+    building: CaptureDict, battery: CaptureDict, pv: CaptureDict
+) -> dict[str, str]:
     return {
         "building_name": _stringify(building.get("bu_name")),
         "group_buildings": _stringify(building.get("bu_group_building_name")),
         "weather_address": _stringify(building.get("bu_weather_address")),
         "is_thermal": _stringify(building.get("bu_is_thermal")),
         "model_to_simulation": _stringify(building.get("bu_model_to_simulation")),
-        "retrofit_package": normalize_retrofit_label(_stringify(building.get("bu_retrofit_select"))),
+        "retrofit_package": normalize_retrofit_label(
+            _stringify(building.get("bu_retrofit_select"))
+        ),
         "retrofit_params": _stringify(building.get("bu_retrofit_params")),
         "power_contract_kw": _stringify(building.get("bu_power_contract")),
         "pv_factor": "1.00" if _stringify(pv.get("pv_id")) else "",
@@ -310,8 +505,12 @@ def _capture_row_from_simulation(simulation_row: CaptureDict) -> dict[str, str]:
         "group_buildings": "",
         "weather_address": "",
         "is_thermal": _stringify(simulation_row.get("sim_is_thermal")),
-        "model_to_simulation": _stringify(simulation_row.get("sim_model_to_simulation")),
-        "retrofit_package": normalize_retrofit_label(_stringify(simulation_row.get("sim_retrofit_select"))),
+        "model_to_simulation": _stringify(
+            simulation_row.get("sim_model_to_simulation")
+        ),
+        "retrofit_package": normalize_retrofit_label(
+            _stringify(simulation_row.get("sim_retrofit_select"))
+        ),
         "retrofit_params": _stringify(simulation_row.get("sim_retrofit_params")),
         "power_contract_kw": _stringify(simulation_row.get("sim_power_contract")),
         "pv_factor": _stringify(simulation_row.get("sim_pv_factor")),
@@ -333,8 +532,12 @@ def _capture_row_from_simulation_data(simulation_data: CaptureDict) -> dict[str,
         "group_buildings": _stringify(simulation_data.get("bu_group_building_name")),
         "weather_address": _stringify(simulation_data.get("bu_weather_address")),
         "is_thermal": _stringify(simulation_data.get("bu_is_thermal")),
-        "model_to_simulation": _stringify(simulation_data.get("bu_model_to_simulation")),
-        "retrofit_package": normalize_retrofit_label(_stringify(simulation_data.get("bu_retrofit_select"))),
+        "model_to_simulation": _stringify(
+            simulation_data.get("bu_model_to_simulation")
+        ),
+        "retrofit_package": normalize_retrofit_label(
+            _stringify(simulation_data.get("bu_retrofit_select"))
+        ),
         "retrofit_params": _stringify(simulation_data.get("bu_retrofit_params")),
         "power_contract_kw": _stringify(simulation_data.get("bu_power_contract")),
         "pv_factor": "",
@@ -357,7 +560,9 @@ def _capture_row_from_runtime(runtime: dict[str, Any]) -> dict[str, str]:
         "weather_address": _stringify(runtime.get("Weather Address")),
         "is_thermal": _stringify(runtime.get("Is Thermal")),
         "model_to_simulation": _stringify(runtime.get("Model to Simulate")),
-        "retrofit_package": normalize_retrofit_label(_stringify(runtime.get("Retrofit Package"))),
+        "retrofit_package": normalize_retrofit_label(
+            _stringify(runtime.get("Retrofit Package"))
+        ),
         "retrofit_params": _stringify(runtime.get("Retrofit Params")),
         "power_contract_kw": "",
         "pv_factor": "",
