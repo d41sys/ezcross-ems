@@ -1057,6 +1057,96 @@ def test_defect3_boundary_max_charge_trajectory_feasibility_and_tight_rejection(
         optimize_second_life_dispatch(infeasible_params)
 
 
+@pytest.mark.parametrize(
+    "gamma",
+    [1.0 - 1e-12, 1.0 - 1e-15, math.nextafter(1.0, 0.0)],
+)
+@pytest.mark.parametrize(
+    ("soc_min", "p_c_max"),
+    [(0.0, 100.0), (0.10, 200.0)],
+)
+def test_r3_extreme_gamma_near_one_right_clip_no_cancellation(
+    gamma: float, soc_min: float, p_c_max: float
+) -> None:
+    """Regression for R3 bug 1: right-clip avoids cancellation when alpha -> 0."""
+    params: dict[str, Any] = {
+        "usable_capacity_kwh": 100.0,
+        "max_charge_kw": p_c_max,
+        "max_discharge_kw": 100.0,
+        "buy_prices_eur_per_kwh": [0.20, -0.10, 0.25],
+        "dt_hours": 0.25,
+        "soc_min": soc_min,
+        "soc_max": 0.90,
+        "initial_soc": 0.50,
+        "charge_efficiency": 0.95,
+        "discharge_efficiency": 0.95,
+        "self_discharge_gamma": gamma,
+        "degradation_cost_eur_per_kwh": 0.02,
+    }
+    ok_lp, lp_obj = _solve_dispatch_highs_lp(params)
+    assert ok_lp
+    res = optimize_second_life_dispatch(params)
+    assert math.isfinite(res["dp_objective_eur"])
+    assert math.isfinite(res["flexible_cost_eur"])
+    assert abs(res["dp_objective_eur"] - lp_obj) < 1e-9
+    assert abs(res["flexible_cost_eur"] - lp_obj) < 1e-9
+    assert res["flexible_cost_eur"] <= res["baseline_cost_eur"] + 1e-9
+    assert res["simultaneous_charge_discharge_steps"] == 0
+
+
+def test_r3_extreme_gamma_matches_exact_negative_3_25_benchmark() -> None:
+    """Verify exact -3.25 EUR HiGHS LP parity across extreme gamma near 1.0."""
+    for gamma in (1.0 - 1e-12, 1.0 - 1e-15, math.nextafter(1.0, 0.0)):
+        params: dict[str, Any] = {
+            "usable_capacity_kwh": 100.0,
+            "max_charge_kw": 50.0,
+            "max_discharge_kw": 50.0,
+            "buy_prices_eur_per_kwh": [0.20, -0.10, 0.30],
+            "dt_hours": 1.0,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+            "initial_soc": 0.50,
+            "charge_efficiency": 0.95,
+            "discharge_efficiency": 0.95,
+            "self_discharge_gamma": gamma,
+            "degradation_cost_eur_per_kwh": 0.035,
+        }
+        ok_lp, lp_obj = _solve_dispatch_highs_lp(params)
+        assert ok_lp
+        assert lp_obj == pytest.approx(-3.25, abs=1e-9)
+        res = optimize_second_life_dispatch(params)
+        assert abs(res["dp_objective_eur"] - lp_obj) < 1e-9
+        assert abs(res["flexible_cost_eur"] - lp_obj) < 1e-9
+        assert res["flexible_cost_eur"] <= res["baseline_cost_eur"] + 1e-9
+
+
+def test_r3_deeply_negative_charge_only_guard_scaled_by_alpha() -> None:
+    """Regression for R3 bug 2: pre-scale charge-only guard respects alpha scaling."""
+    params: dict[str, Any] = {
+        "usable_capacity_kwh": 100.0,
+        "max_charge_kw": 50.0,
+        "max_discharge_kw": 50.0,
+        "buy_prices_eur_per_kwh": [-2.0],
+        "dt_hours": 1.0,
+        "soc_min": 0.0,
+        "soc_max": 1.0,
+        "initial_soc": 0.50,
+        "terminal_soc_target": (0.05 * 50.0 - 5e-9) / 100.0,
+        "charge_efficiency": 0.95,
+        "discharge_efficiency": 0.95,
+        "self_discharge_gamma": 0.95,
+        "degradation_cost_eur_per_kwh": 0.02,
+    }
+    ok_milp, milp_obj = _solve_dispatch_highs_milp_no_simul(params)
+    assert ok_milp
+    res = optimize_second_life_dispatch(params)
+    assert math.isfinite(res["dp_objective_eur"])
+    assert math.isfinite(res["flexible_cost_eur"])
+    assert abs(res["flexible_cost_eur"] - milp_obj) < 1e-9
+    assert res["simultaneous_charge_discharge_steps"] == 0
+    assert res["flexible_cost_eur"] <= res["baseline_cost_eur"] + 1e-9
+
+
 def test_dispatch_validation_and_infeasibility_errors() -> None:
     base: dict[str, Any] = {
         "usable_capacity_kwh": 100.0,

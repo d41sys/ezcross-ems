@@ -1112,32 +1112,75 @@ class _SlopeTrickCurve:
             if self.left_x > e_max:
                 self.left_x = e_max
             max_raw = max(0.0, (e_max - self.left_x) / self.w_scale)
-            excess_raw = max(0.0, self.total_raw_width - max_raw)
-            while self.blocks and self.block_widths[-1] <= excess_raw:
-                self.blocks.pop()
-                popped_w = self.block_widths.pop()
-                self.block_max_slopes.pop()
-                excess_raw = max(0.0, excess_raw - popped_w)
-
-            if self.blocks and excess_raw > 0.0:
-                block = self.blocks[-1]
-                while block and excess_raw > 0.0:
-                    seg = block[-1]
-                    if seg[1] <= excess_raw:
-                        block.pop()
-                        excess_raw = max(0.0, excess_raw - seg[1])
+            if max_raw <= 0.0:
+                self.blocks.clear()
+                self.block_widths.clear()
+                self.block_max_slopes.clear()
+                self.total_raw_width = 0.0
+            elif max_raw < 0.5 * self.total_raw_width:
+                # Walk from the left to prevent catastrophic cancellation in
+                # (total_raw_width - max_raw) when gamma -> 1 (alpha -> 0).
+                keep_raw = max_raw
+                new_blocks: list[list[list[float]]] = []
+                new_widths: list[float] = []
+                new_max_slopes: list[float] = []
+                for bi, block in enumerate(self.blocks):
+                    bw = self.block_widths[bi]
+                    if bw <= keep_raw:
+                        new_blocks.append(block)
+                        new_widths.append(bw)
+                        new_max_slopes.append(self.block_max_slopes[bi])
+                        keep_raw -= bw
+                        if keep_raw <= 0.0:
+                            break
                     else:
-                        seg[1] -= excess_raw
-                        excess_raw = 0.0
-                if not block:
+                        kept_block: list[list[float]] = []
+                        for seg in block:
+                            if seg[1] <= keep_raw:
+                                kept_block.append(seg)
+                                keep_raw -= seg[1]
+                                if keep_raw <= 0.0:
+                                    break
+                            else:
+                                kept_block.append([seg[0], keep_raw])
+                                keep_raw = 0.0
+                                break
+                        if kept_block:
+                            new_blocks.append(kept_block)
+                            new_widths.append(math.fsum(s[1] for s in kept_block))
+                            new_max_slopes.append(kept_block[-1][0])
+                        break
+                self.blocks = new_blocks
+                self.block_widths = new_widths
+                self.block_max_slopes = new_max_slopes
+                self.total_raw_width = math.fsum(self.block_widths)
+            else:
+                excess_raw = max(0.0, self.total_raw_width - max_raw)
+                while self.blocks and self.block_widths[-1] <= excess_raw:
                     self.blocks.pop()
-                    self.block_widths.pop()
+                    popped_w = self.block_widths.pop()
                     self.block_max_slopes.pop()
-                else:
-                    self.block_widths[-1] = math.fsum(seg[1] for seg in block)
-                    self.block_max_slopes[-1] = block[-1][0]
+                    excess_raw = max(0.0, excess_raw - popped_w)
 
-            self.total_raw_width = math.fsum(self.block_widths)
+                if self.blocks and excess_raw > 0.0:
+                    block = self.blocks[-1]
+                    while block and excess_raw > 0.0:
+                        seg = block[-1]
+                        if seg[1] <= excess_raw:
+                            block.pop()
+                            excess_raw = max(0.0, excess_raw - seg[1])
+                        else:
+                            seg[1] -= excess_raw
+                            excess_raw = 0.0
+                    if not block:
+                        self.blocks.pop()
+                        self.block_widths.pop()
+                        self.block_max_slopes.pop()
+                    else:
+                        self.block_widths[-1] = math.fsum(seg[1] for seg in block)
+                        self.block_max_slopes[-1] = block[-1][0]
+
+                self.total_raw_width = math.fsum(self.block_widths)
 
 
 def _meter_cost(
@@ -1807,10 +1850,11 @@ def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         if tr["nonconvex_deep_negative"] and tr["charge_only_info"] is not None:
             deep_negative_steps += 1
             c_u_min, c_u_max, c_h0, c_segs = tr["charge_only_info"]
-            # Prefer exact charge-only branch whenever V_t stays reachable from E_0.
+            # Prefer exact charge-only branch only when V_t remains feasible
+            # inside [feas_min[t], feas_max[t]] after dividing by alpha.
             if (
-                v_left - c_u_max <= alpha * fwd_max[t] + _FEAS_TOL
-                and v_right - c_u_min >= alpha * fwd_min[t] - _FEAS_TOL
+                v_left - c_u_max <= alpha * feas_max[t]
+                and v_right - c_u_min >= alpha * feas_min[t]
             ):
                 u_min = c_u_min
                 u_max = c_u_max
