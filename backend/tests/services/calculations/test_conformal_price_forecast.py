@@ -6,6 +6,7 @@ import ast
 import inspect
 import math
 import random
+import time
 from typing import Any
 
 import pytest
@@ -940,6 +941,140 @@ class TestConformalBessArbitrage:
                     assert sched["soc_trajectory"][-1] == pytest.approx(
                         soc_init, abs=1e-7
                     )
+
+    def test_168h_15min_sustained_negative_price_no_knot_explosion(self) -> None:
+        """Regression: 168h (672-step, 15-min) sustained negative prices stay fast & exact."""
+        rng = random.Random(16815)
+        n_steps = 672
+        p_hat = [rng.uniform(-0.15, -0.005) for _ in range(n_steps)]
+        p_lo = [p - rng.uniform(0.005, 0.025) for p in p_hat]
+        p_hi = [p + rng.uniform(0.005, 0.025) for p in p_hat]
+        p_act = [p + rng.uniform(-0.02, 0.02) for p in p_hat]
+
+        bess_configs = [
+            (100.0, 10.0, 10.0, False),  # 10h symmetric BESS
+            (100.0, 25.0, 17.0, True),  # 4h asymmetric BESS
+            (100.0, 10.0, 7.3, False),  # 10h asymmetric BESS
+        ]
+        for cap, p_ch, p_dis, enforce_term in bess_configs:
+            t0 = time.perf_counter()
+            res = evaluate_conformal_bess_arbitrage(
+                {
+                    "price_lower": p_lo,
+                    "price_hat": p_hat,
+                    "price_upper": p_hi,
+                    "price_actual": p_act,
+                    "capacity_kwh": cap,
+                    "max_charge_kw": p_ch,
+                    "max_discharge_kw": p_dis,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_init": 0.5,
+                    "eta_ch": 0.91,
+                    "eta_dis": 0.93,
+                    "dt_hours": 0.25,
+                    "degradation_eur_per_kwh": 0.0,
+                    "enforce_terminal_soc": enforce_term,
+                }
+            )
+            elapsed = time.perf_counter() - t0
+            assert elapsed < 3.0, f"Knot explosion regression: took {elapsed:.2f}s"
+
+            pt = res["point_schedule"]
+            rb = res["robust_schedule"]
+            summary = res["summary"]
+            assert summary["point_regret_vs_oracle_eur"] >= -1e-9
+            assert summary["robust_regret_vs_oracle_eur"] >= -1e-9
+            assert rb["worst_case_profit_eur"] >= pt["worst_case_profit_eur"] - 1e-8
+            for sched in (pt, rb):
+                assert sched["energy_balance_error_kwh"] < 1e-9
+                for pc, pd in zip(sched["charge_kw"], sched["discharge_kw"]):
+                    assert pc * pd == 0.0
+                    assert -1e-9 <= pc <= p_ch + 1e-7
+                    assert -1e-9 <= pd <= p_dis + 1e-7
+                for soc in sched["soc_trajectory"]:
+                    assert 0.1 - 1e-9 <= soc <= 0.9 + 1e-9
+                if enforce_term:
+                    assert sched["soc_trajectory"][-1] == pytest.approx(0.5, abs=1e-7)
+
+    def test_tiny_capacity_scale_invariance_and_pwl_knot_budget(self) -> None:
+        """Verify scale invariance for e_span in [1e-15, 1e-10] and PWL knot reduction."""
+        p_lo = [-0.25, -0.18, -0.22, 0.10, -0.15, -0.05]
+        p_hi = [-0.20, -0.12, -0.18, 0.14, -0.10, -0.01]
+        p_hat = [0.5 * (a + b) for a, b in zip(p_lo, p_hi)]
+        p_act = [a + 0.3 * (b - a) for a, b in zip(p_lo, p_hi)]
+
+        ref_cap = 100.0
+        ref = evaluate_conformal_bess_arbitrage(
+            {
+                "price_lower": p_lo,
+                "price_hat": p_hat,
+                "price_upper": p_hi,
+                "price_actual": p_act,
+                "capacity_kwh": ref_cap,
+                "max_charge_kw": 0.4 * ref_cap,
+                "max_discharge_kw": 0.3 * ref_cap,
+                "soc_min": 0.1,
+                "soc_max": 0.9,
+                "soc_init": 0.5,
+                "eta_ch": 0.91,
+                "eta_dis": 0.93,
+                "dt_hours": 0.5,
+                "degradation_eur_per_kwh": 0.005,
+                "enforce_terminal_soc": True,
+            }
+        )
+
+        for e_span_target in (1e-15, 1e-12, 1e-10):
+            cap = e_span_target / 0.8
+            scale = cap / ref_cap
+            res = evaluate_conformal_bess_arbitrage(
+                {
+                    "price_lower": p_lo,
+                    "price_hat": p_hat,
+                    "price_upper": p_hi,
+                    "price_actual": p_act,
+                    "capacity_kwh": cap,
+                    "max_charge_kw": 0.4 * cap,
+                    "max_discharge_kw": 0.3 * cap,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_init": 0.5,
+                    "eta_ch": 0.91,
+                    "eta_dis": 0.93,
+                    "dt_hours": 0.5,
+                    "degradation_eur_per_kwh": 0.005,
+                    "enforce_terminal_soc": True,
+                }
+            )
+            _assert_all_finite(res)
+            for key in ("point_schedule", "robust_schedule"):
+                expected_wc = ref[key]["worst_case_profit_eur"] * scale
+                assert res[key]["worst_case_profit_eur"] == pytest.approx(
+                    expected_wc, rel=1e-9, abs=1e-30
+                )
+                assert res[key]["equivalent_full_cycles"] == pytest.approx(
+                    ref[key]["equivalent_full_cycles"], abs=1e-9
+                )
+                for pc, pd in zip(res[key]["charge_kw"], res[key]["discharge_kw"]):
+                    assert pc * pd == 0.0
+
+        # Phantom collinear knots with dx ~ 1e-4 and machine-epsilon noise collapse cleanly
+        collinear_pts = [
+            (i * 1e-4, 2.0 * (i * 1e-4) + (1.5e-15 if i % 2 else -1.5e-15))
+            for i in range(500)
+        ]
+        collapsed = cpf._reduce_pwl_knots(collinear_pts, y_tol=1e-12, max_knots=256)
+        assert len(collapsed) == 2
+        assert collapsed[0] == collinear_pts[0]
+        assert collapsed[-1] == collinear_pts[-1]
+
+        # Non-collinear curve obeys deterministic vertex budget while preserving endpoints
+        curve_pts = [(i / 600.0, (i / 600.0) ** 2) for i in range(601)]
+        capped = cpf._reduce_pwl_knots(curve_pts, y_tol=1e-15, max_knots=64)
+        assert len(capped) == 64
+        assert capped[0] == curve_pts[0]
+        assert capped[-1] == curve_pts[-1]
 
 
 # ---------------------------------------------------------------------------

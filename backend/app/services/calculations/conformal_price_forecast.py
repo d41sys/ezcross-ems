@@ -41,6 +41,7 @@ ForecastMethod = Literal["split", "aci", "rolling"]
 
 _NUM_TOL = 1e-12
 _HOURS_PER_DAY = 24
+_MAX_PWL_KNOTS = 512
 
 
 # ---------------------------------------------------------------------------
@@ -1483,86 +1484,161 @@ def _max_two_seg_lists(
         return a_pos
 
     out: list[tuple[float, float, float, float]] = []
+    out_append = out.append
+    last_src = 0  # 1 = a_pos, 2 = b_pos
+    last_idx = -1
     ia = 0
     ib = 0
     na = len(a_pos)
     nb = len(b_pos)
-    cur = min(a_pos[0][0], b_pos[0][0])
+    ax0, ay0, ax1, ay1 = a_pos[0]
+    bx0, by0, bx1, by1 = b_pos[0]
+    ma = (ay1 - ay0) / (ax1 - ax0)
+    mb = (by1 - by0) / (bx1 - bx0)
+    cur = ax0 if ax0 < bx0 else bx0
+    num_tol = _NUM_TOL
 
     while ia < na or ib < nb:
-        while ia < na and a_pos[ia][2] <= cur + x_tol:
+        while ia < na and ax1 <= cur + x_tol:
             ia += 1
-        while ib < nb and b_pos[ib][2] <= cur + x_tol:
+            if ia < na:
+                ax0, ay0, ax1, ay1 = a_pos[ia]
+                ma = (ay1 - ay0) / (ax1 - ax0)
+        while ib < nb and bx1 <= cur + x_tol:
             ib += 1
+            if ib < nb:
+                bx0, by0, bx1, by1 = b_pos[ib]
+                mb = (by1 - by0) / (bx1 - bx0)
         if ia >= na and ib >= nb:
             break
-        sa = a_pos[ia] if (ia < na and a_pos[ia][0] <= cur + x_tol) else None
-        sb = b_pos[ib] if (ib < nb and b_pos[ib][0] <= cur + x_tol) else None
-        if sa is None and sb is None:
-            cur = min(
-                a_pos[ia][0] if ia < na else math.inf,
-                b_pos[ib][0] if ib < nb else math.inf,
-            )
+        has_a = ia < na and ax0 <= cur + x_tol
+        has_b = ib < nb and bx0 <= cur + x_tol
+        if not has_a and not has_b:
+            xa = ax0 if ia < na else math.inf
+            xb = bx0 if ib < nb else math.inf
+            cur = xa if xa < xb else xb
+            last_src = 0
             continue
 
-        nxt = math.inf
-        if sa is not None:
-            nxt = min(nxt, sa[2])
+        if has_a:
+            nxt = ax1
         elif ia < na:
-            nxt = min(nxt, a_pos[ia][0])
-        if sb is not None:
-            nxt = min(nxt, sb[2])
+            nxt = ax0
+        else:
+            nxt = math.inf
+        if has_b:
+            if bx1 < nxt:
+                nxt = bx1
         elif ib < nb:
-            nxt = min(nxt, b_pos[ib][0])
+            if bx0 < nxt:
+                nxt = bx0
         if nxt <= cur:
             break
 
-        if sa is not None and sb is None:
-            ma = (sa[3] - sa[1]) / (sa[2] - sa[0])
-            out.append(
-                (
-                    cur,
-                    sa[1] + ma * (cur - sa[0]),
-                    nxt,
-                    sa[1] + ma * (nxt - sa[0]),
-                )
-            )
-        elif sb is not None and sa is None:
-            mb = (sb[3] - sb[1]) / (sb[2] - sb[0])
-            out.append(
-                (
-                    cur,
-                    sb[1] + mb * (cur - sb[0]),
-                    nxt,
-                    sb[1] + mb * (nxt - sb[0]),
-                )
-            )
-        elif sa is not None and sb is not None:
-            ma = (sa[3] - sa[1]) / (sa[2] - sa[0])
-            mb = (sb[3] - sb[1]) / (sb[2] - sb[0])
-            ya0 = sa[1] + ma * (cur - sa[0])
-            ya1 = sa[1] + ma * (nxt - sa[0])
-            yb0 = sb[1] + mb * (cur - sb[0])
-            yb1 = sb[1] + mb * (nxt - sb[0])
-            y_tol = _NUM_TOL * max(v_scale, abs(ya0), abs(ya1), abs(yb0), abs(yb1))
+        if has_a and not has_b:
+            ya1 = ay0 + ma * (nxt - ax0)
+            if last_src == 1 and last_idx == ia:
+                prev = out[-1]
+                out[-1] = (prev[0], prev[1], nxt, ya1)
+            else:
+                out_append((cur, ay0 + ma * (cur - ax0), nxt, ya1))
+                last_src = 1
+                last_idx = ia
+        elif has_b and not has_a:
+            yb1 = by0 + mb * (nxt - bx0)
+            if last_src == 2 and last_idx == ib:
+                prev = out[-1]
+                out[-1] = (prev[0], prev[1], nxt, yb1)
+            else:
+                out_append((cur, by0 + mb * (cur - bx0), nxt, yb1))
+                last_src = 2
+                last_idx = ib
+        else:
+            ya0 = ay0 + ma * (cur - ax0)
+            ya1 = ay0 + ma * (nxt - ax0)
+            yb0 = by0 + mb * (cur - bx0)
+            yb1 = by0 + mb * (nxt - bx0)
+            scale = v_scale
+            t_val = -ya0 if ya0 < 0.0 else ya0
+            if t_val > scale:
+                scale = t_val
+            t_val = -ya1 if ya1 < 0.0 else ya1
+            if t_val > scale:
+                scale = t_val
+            t_val = -yb0 if yb0 < 0.0 else yb0
+            if t_val > scale:
+                scale = t_val
+            t_val = -yb1 if yb1 < 0.0 else yb1
+            if t_val > scale:
+                scale = t_val
+            y_tol = num_tol * scale
             d0 = ya0 - yb0
             d1 = ya1 - yb1
             if d0 >= -y_tol and d1 >= -y_tol:
-                out.append((cur, ya0, nxt, ya1))
+                if last_src == 1 and last_idx == ia:
+                    prev = out[-1]
+                    out[-1] = (prev[0], prev[1], nxt, ya1)
+                else:
+                    out_append((cur, ya0, nxt, ya1))
+                    last_src = 1
+                    last_idx = ia
             elif d0 <= y_tol and d1 <= y_tol:
-                out.append((cur, yb0, nxt, yb1))
+                if last_src == 2 and last_idx == ib:
+                    prev = out[-1]
+                    out[-1] = (prev[0], prev[1], nxt, yb1)
+                else:
+                    out_append((cur, yb0, nxt, yb1))
+                    last_src = 2
+                    last_idx = ib
             else:
                 frac = d0 / (d0 - d1)
                 xm = cur + frac * (nxt - cur)
                 ym = ya0 + frac * (ya1 - ya0)
                 if d0 > 0.0:
-                    out.append((cur, ya0, xm, ym))
-                    out.append((xm, ym, nxt, yb1))
+                    if last_src == 1 and last_idx == ia:
+                        prev = out[-1]
+                        out[-1] = (prev[0], prev[1], xm, ym)
+                    else:
+                        out_append((cur, ya0, xm, ym))
+                    out_append((xm, ym, nxt, yb1))
+                    last_src = 2
+                    last_idx = ib
                 else:
-                    out.append((cur, yb0, xm, ym))
-                    out.append((xm, ym, nxt, ya1))
+                    if last_src == 2 and last_idx == ib:
+                        prev = out[-1]
+                        out[-1] = (prev[0], prev[1], xm, ym)
+                    else:
+                        out_append((cur, yb0, xm, ym))
+                    out_append((xm, ym, nxt, ya1))
+                    last_src = 1
+                    last_idx = ia
         cur = nxt
     return out
+
+
+def _local_max_knots(
+    h_pts: Sequence[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Return only weak local maxima of a continuous PWL function's knots.
+
+    Non-peak knots can never strictly exceed both window-endpoint evaluations
+    (``seg_left`` and ``seg_right``) and the surrounding local maxima, so
+    filtering to weak local maxima is mathematically exact and sharply reduces
+    sliding-max envelope complexity.
+    """
+    m = len(h_pts)
+    if m <= 1:
+        return list(h_pts)
+    peaks: list[tuple[float, float]] = []
+    if h_pts[0][1] >= h_pts[1][1]:
+        peaks.append(h_pts[0])
+    for i in range(1, m - 1):
+        yi = h_pts[i][1]
+        if yi >= h_pts[i - 1][1] and yi >= h_pts[i + 1][1]:
+            peaks.append(h_pts[i])
+    if h_pts[m - 1][1] >= h_pts[m - 2][1]:
+        peaks.append(h_pts[m - 1])
+    return peaks
 
 
 def _sliding_max_knots_charge(
@@ -1637,21 +1713,150 @@ def _sliding_max_knots_discharge(
     return out
 
 
+def _heap_push(
+    heap: list[tuple[float, int, int]],
+    item: tuple[float, int, int],
+) -> None:
+    """Push ``item`` onto a binary min-heap (stdlib-free helper)."""
+    heap.append(item)
+    idx = len(heap) - 1
+    while idx > 0:
+        parent = (idx - 1) >> 1
+        if heap[idx] < heap[parent]:
+            heap[idx], heap[parent] = heap[parent], heap[idx]
+            idx = parent
+        else:
+            break
+
+
+def _heap_pop(heap: list[tuple[float, int, int]]) -> tuple[float, int, int]:
+    """Pop and return the smallest item from a non-empty binary min-heap."""
+    top = heap[0]
+    last = heap.pop()
+    if heap:
+        heap[0] = last
+        n = len(heap)
+        idx = 0
+        while True:
+            left = (idx << 1) + 1
+            if left >= n:
+                break
+            smallest = left
+            right = left + 1
+            if right < n and heap[right] < heap[left]:
+                smallest = right
+            if heap[smallest] < heap[idx]:
+                heap[idx], heap[smallest] = heap[smallest], heap[idx]
+                idx = smallest
+            else:
+                break
+    return top
+
+
+def _heapify(heap: list[tuple[float, int, int]]) -> None:
+    """Establish the binary min-heap invariant in-place in O(N) time."""
+    n = len(heap)
+    for start in range((n >> 1) - 1, -1, -1):
+        idx = start
+        while True:
+            left = (idx << 1) + 1
+            if left >= n:
+                break
+            smallest = left
+            right = left + 1
+            if right < n and heap[right] < heap[left]:
+                smallest = right
+            if heap[smallest] < heap[idx]:
+                heap[idx], heap[smallest] = heap[smallest], heap[idx]
+                idx = smallest
+            else:
+                break
+
+
+def _reduce_pwl_knots(
+    pts: Sequence[tuple[float, float]],
+    y_tol: float,
+    max_knots: int,
+) -> list[tuple[float, float]]:
+    """Eliminate collinear knots and enforce a deterministic vertex budget.
+
+    Uses Visvalingam-Whyatt min-vertical-deviation reduction while preserving
+    exact domain endpoints ``pts[0]`` and ``pts[-1]``. Interior knots are
+    discarded in order of smallest vertical deviation from the chord connecting
+    their current neighbors while ``err <= y_tol`` or ``alive_count > max_knots``.
+    """
+    m = len(pts)
+    if m <= 2:
+        return list(pts)
+
+    prev_idx = [i - 1 for i in range(m)]
+    next_idx = [i + 1 for i in range(m)]
+    next_idx[m - 1] = -1
+    alive = [True] * m
+    version = [0] * m
+
+    def _chord_dev(i: int) -> float:
+        lx, ly = pts[prev_idx[i]]
+        cx, cy = pts[i]
+        rx, ry = pts[next_idx[i]]
+        dx = rx - lx
+        if dx <= 0.0:
+            return 0.0
+        y_interp = ly + (ry - ly) * ((cx - lx) / dx)
+        return abs(cy - y_interp)
+
+    heap: list[tuple[float, int, int]] = []
+    min_dev = math.inf
+    for i in range(1, m - 1):
+        dev = _chord_dev(i)
+        if dev < min_dev:
+            min_dev = dev
+        heap.append((dev, i, 0))
+
+    if m <= max_knots and min_dev > y_tol:
+        return list(pts)
+
+    _heapify(heap)
+    alive_count = m
+    while heap and alive_count > 2:
+        err, i, ver = _heap_pop(heap)
+        if not alive[i] or version[i] != ver:
+            continue
+        if err > y_tol and alive_count <= max_knots:
+            break
+        alive[i] = False
+        alive_count -= 1
+        li = prev_idx[i]
+        ri = next_idx[i]
+        next_idx[li] = ri
+        prev_idx[ri] = li
+        if li > 0:
+            version[li] += 1
+            _heap_push(heap, (_chord_dev(li), li, version[li]))
+        if ri < m - 1:
+            version[ri] += 1
+            _heap_push(heap, (_chord_dev(ri), ri, version[ri]))
+
+    return [pts[i] for i in range(m) if alive[i]]
+
+
 def _simplify_pwl(
     segs: Sequence[tuple[float, float, float, float]],
     x_min: float,
     x_max: float,
     x_tol: float,
     slope_scale: float,
+    max_knots: int = _MAX_PWL_KNOTS,
 ) -> list[tuple[float, float]]:
-    """Clip segments to ``[x_min, x_max]``, merge collinear knots, and re-zero values."""
+    """Clip segments to ``[x_min, x_max]``, merge collinear knots, cap count, and re-zero."""
     clipped: list[tuple[float, float, float, float]] = []
     for x0, y0, x1, y1 in segs:
         if x1 < x_min - x_tol or x0 > x_max + x_tol:
             continue
         if x1 <= x0 + x_tol:
             cx = min(x_max, max(x_min, x0))
-            clipped.append((cx, y0, cx, y0))
+            ym = y0 if y0 >= y1 else y1
+            clipped.append((cx, ym, cx, ym))
             continue
         slope = (y1 - y0) / (x1 - x0)
         nx0 = max(x_min, x0)
@@ -1672,44 +1877,18 @@ def _simplify_pwl(
             pts.append((x1, y1))
         elif y1 > pts[-1][1]:
             pts[-1] = (pts[-1][0], y1)
+    last_x = clipped[-1][2]
+    if last_x > pts[-1][0]:
+        pts[-1] = (last_x, max(pts[-1][1], clipped[-1][3]))
 
-    if len(pts) <= 2:
-        base = pts[0][1]
-        return [(x, y - base) for x, y in pts]
-
-    span = max(1.0, x_max - x_min)
-    y_tol = _NUM_TOL * max(1e-30, slope_scale * span)
-    out: list[tuple[float, float]] = [pts[0]]
-    for i in range(1, len(pts) - 1):
-        px, py = out[-1]
-        cx, cy = pts[i]
-        nx, ny = pts[i + 1]
-        dx1 = cx - px
-        dx2 = nx - cx
-        if dx1 <= x_tol:
-            if cy > py:
-                out[-1] = (px, cy)
-            continue
-        if dx2 <= x_tol:
-            continue
-        s1 = (cy - py) / dx1
-        s2 = (ny - cy) / dx2
-        slope_tol = 1e-11 * max(slope_scale, abs(s1), abs(s2))
-        y_interp = py + (ny - py) * (dx1 / (dx1 + dx2))
-        if abs(cy - y_interp) <= y_tol and (
-            abs(s1 - s2) <= slope_tol or min(dx1, dx2) <= 1e-7 * span
-        ):
-            continue
-        out.append((cx, cy))
-
-    if pts[-1][0] - out[-1][0] > x_tol:
-        out.append(pts[-1])
-    elif pts[-1][1] > out[-1][1]:
-        out[-1] = (out[-1][0], pts[-1][1])
+    if len(pts) > 2:
+        span = max(0.0, x_max - x_min)
+        y_tol = _NUM_TOL * slope_scale * span
+        pts = _reduce_pwl_knots(pts, y_tol=y_tol, max_knots=max_knots)
 
     # Shift V_t by a constant so values stay O(price * e_span) with zero cancellation.
-    base = out[0][1]
-    return [(x, y - base) for x, y in out]
+    base = pts[0][1]
+    return [(x, y - base) for x, y in pts]
 
 
 def _is_concave_pwl(pts: Sequence[tuple[float, float]]) -> bool:
@@ -1812,7 +1991,7 @@ def _backward_nonconcave_pwl_dp(
 ) -> list[list[tuple[float, float]]]:
     """Exact backward PWL upper-envelope DP for non-concave negative-price regimes."""
     n_steps = len(b_vals)
-    v_scale = max(1e-30, slope_scale * max(1.0, e_span))
+    v_scale = max(0.0, slope_scale * e_span)
     v_table: list[list[tuple[float, float]]] = [[] for _ in range(n_steps + 1)]
     pts: list[tuple[float, float]] = (
         [(e_init, 0.0)] if enforce_terminal_soc else [(0.0, 0.0), (e_span, 0.0)]
@@ -1832,6 +2011,10 @@ def _backward_nonconcave_pwl_dp(
                 d_max=d_max,
                 e_span=e_span,
             )
+            if len(pts) > _MAX_PWL_KNOTS:
+                pts = _reduce_pwl_knots(
+                    pts, y_tol=_NUM_TOL * v_scale, max_knots=_MAX_PWL_KNOTS
+                )
             v_table[t] = pts
             continue
 
@@ -1842,7 +2025,7 @@ def _backward_nonconcave_pwl_dp(
             seg_right = [
                 (x0 - c_max, y0, x1 - c_max, y1) for x0, y0, x1, y1 in seg_left
             ]
-            seg_k_ch = _sliding_max_knots_charge(h_ch, c_max, x_tol)
+            seg_k_ch = _sliding_max_knots_charge(_local_max_knots(h_ch), c_max, x_tol)
             m_ch = _max_two_seg_lists(
                 _max_two_seg_lists(seg_left, seg_right, x_tol, v_scale),
                 seg_k_ch,
@@ -1860,7 +2043,9 @@ def _backward_nonconcave_pwl_dp(
             seg_l_dis = [
                 (x0 + d_max, y0, x1 + d_max, y1) for x0, y0, x1, y1 in seg_r_dis
             ]
-            seg_k_dis = _sliding_max_knots_discharge(h_dis, d_max, x_tol)
+            seg_k_dis = _sliding_max_knots_discharge(
+                _local_max_knots(h_dis), d_max, x_tol
+            )
             m_dis = _max_two_seg_lists(
                 _max_two_seg_lists(seg_r_dis, seg_l_dis, x_tol, v_scale),
                 seg_k_dis,
@@ -1872,7 +2057,9 @@ def _backward_nonconcave_pwl_dp(
         v_dis = [(x0, y0 + r_t * x0, x1, y1 + r_t * x1) for x0, y0, x1, y1 in m_dis]
 
         v_all = _max_two_seg_lists(v_ch, v_dis, x_tol, v_scale)
-        pts = _simplify_pwl(v_all, 0.0, e_span, x_tol, slope_scale)
+        pts = _simplify_pwl(
+            v_all, 0.0, e_span, x_tol, slope_scale, max_knots=_MAX_PWL_KNOTS
+        )
         v_table[t] = pts
 
     return v_table
@@ -2008,7 +2195,7 @@ def _solve_exact_bess_arbitrage(
     ch_thresholds: list[float] = []
     dis_thresholds: list[float] = []
     v_table: list[list[tuple[float, float]]] = []
-    x_tol = 1e-11 * max(1.0, e_span)
+    x_tol = 1e-11 * e_span
     tie_tol = 0.0
 
     if is_concave:
@@ -2072,7 +2259,7 @@ def _solve_exact_bess_arbitrage(
             max((abs(b) for b in b_vals), default=0.0),
             max((abs(r) for r in r_vals), default=0.0),
         )
-        tie_tol = 1e-13 * slope_scale * max(1.0, e_span)
+        tie_tol = 1e-13 * slope_scale * e_span
         v_table = _backward_nonconcave_pwl_dp(
             b_vals=b_vals,
             r_vals=r_vals,
@@ -2129,9 +2316,10 @@ def _solve_exact_bess_arbitrage(
             )
 
         # Snap sub-machine-epsilon dust to exact 0.0
-        if c_t <= _NUM_TOL * max(1.0, e_span):
+        dust_tol = _NUM_TOL * e_span
+        if c_t <= dust_tol:
             c_t = 0.0
-        if d_t <= _NUM_TOL * max(1.0, e_span):
+        if d_t <= dust_tol:
             d_t = 0.0
 
         delta = c_t - d_t
