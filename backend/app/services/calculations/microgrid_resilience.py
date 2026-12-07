@@ -391,7 +391,11 @@ def _run_islanding_core(
             else:
                 avail_gen_kw = gen_rated_kw
 
-            if avail_gen_kw > 0.0 and avail_gen_kw + _ABS_TOL >= gen_min_load_kw:
+            if (
+                avail_gen_kw > 0.0
+                and avail_gen_kw + _ABS_TOL * max(1.0, gen_min_load_kw)
+                >= gen_min_load_kw
+            ):
                 target_gen_kw = max(remaining_deficit_kw, gen_min_load_kw)
                 gen_output_kw = min(target_gen_kw, avail_gen_kw)
                 gen_to_load_kw = min(remaining_deficit_kw, gen_output_kw)
@@ -413,7 +417,7 @@ def _run_islanding_core(
         served_step_kw = math.fsum([pv_to_load_kw, discharge_kw, gen_to_load_kw])
 
         if still_surviving:
-            if unserved_step_kw > _UNSERVED_TOL_KW:
+            if unserved_step_kw > _UNSERVED_TOL_KW * max(1.0, load_kw):
                 still_surviving = False
             else:
                 survived_steps += 1
@@ -768,15 +772,20 @@ def evaluate_outage_survivability_sweep(payload: dict[str, Any]) -> dict[str, An
             survived_count += 1
         all_balances_closed = all_balances_closed and bool(sim["energy_balance_closed"])
 
-        is_worse = unserved_val > worst_unserved_kwh + _ABS_TOL or (
-            math.isclose(
-                unserved_val,
-                worst_unserved_kwh,
-                rel_tol=_REL_TOL,
-                abs_tol=_ABS_TOL,
-            )
-            and hours_val < worst_hours_survived - _ABS_TOL
+        window_scale = max(
+            1.0,
+            unserved_val,
+            max(0.0, worst_unserved_kwh),
+            float(sim["total_critical_kwh"]),
         )
+        if worst_unserved_kwh < 0.0:
+            is_worse = True
+        elif _is_close(unserved_val, worst_unserved_kwh, scale=window_scale):
+            is_worse = hours_val < worst_hours_survived - _ABS_TOL * max(
+                1.0, hours_val, worst_hours_survived
+            )
+        else:
+            is_worse = unserved_val > worst_unserved_kwh
         if is_worse:
             worst_start_step = start_step
             worst_unserved_kwh = unserved_val
@@ -820,8 +829,9 @@ def evaluate_reserve_and_n_minus_1(payload: dict[str, Any]) -> dict[str, Any]:
       ``critical_load_kw * (1 + min_spinning_reserve_pct / 100) + pv_cloud_ramp_drop_kw``.
     - Available ramp headroom across dispatchable assets must cover
       ``pv_cloud_ramp_drop_kw``.
-    - At least ``min_grid_forming_units`` (default 1) grid-forming asset must
-      remain online to hold island voltage and frequency.
+    - At least ``min_grid_forming_units`` (default 1) grid-forming asset with
+      positive available power (``available_kw > 0``) must remain online to hold
+      island voltage and frequency.
 
     Args:
         payload: Dict with ``assets`` (sequence of asset dicts),
@@ -939,7 +949,13 @@ def evaluate_reserve_and_n_minus_1(payload: dict[str, Any]) -> dict[str, Any]:
         ramp_headroom_kw = math.fsum(
             [float(a["ramp_headroom_kw"]) for a in subset if bool(a["is_dispatchable"])]
         )
-        gf_count = len([a for a in subset if bool(a["grid_forming"])])
+        gf_count = len(
+            [
+                a
+                for a in subset
+                if bool(a["grid_forming"]) and float(a["available_kw"]) > 0.0
+            ]
+        )
 
         reserve_margin_kw = math.fsum([dispatchable_kw, -required_capacity_kw])
         ramp_margin_kw = math.fsum([ramp_headroom_kw, -pv_cloud_ramp_drop_kw])

@@ -248,6 +248,89 @@ def test_islanding_35040_step_15min_horizon_conservation() -> None:
     )
 
 
+def test_islanding_exact_sized_10mw_96_step_bess_survives_cleanly() -> None:
+    # 10 MW constant critical load over 96 x 15-min steps (24 h = 240,000 kWh AC)
+    # Exact BESS sizing introduces ~2e-9 kW FP drift on the final step; scaled
+    # unserved tolerance must treat this as full survival while still catching
+    # genuine deficits.
+    load_kw = 10_000.0
+    steps = 96
+    dt_hours = 0.25
+    eta_d = 0.95
+    initial_soc = 0.9
+    min_soc = 0.1
+    exact_capacity_kwh = (load_kw * steps * dt_hours / eta_d) / (initial_soc - min_soc)
+
+    exact_res = simulate_islanding_outage(
+        {
+            "critical_load_kw": [load_kw] * steps,
+            "dt_hours": dt_hours,
+            "bess": {
+                "capacity_kwh": exact_capacity_kwh,
+                "initial_soc": initial_soc,
+                "min_soc": min_soc,
+                "max_soc": 0.95,
+                "max_charge_kw": load_kw,
+                "max_discharge_kw": load_kw,
+                "charge_efficiency": 0.95,
+                "discharge_efficiency": eta_d,
+            },
+        }
+    )
+
+    assert exact_res["survived_full_outage"] is True
+    assert exact_res["hours_survived"] == pytest.approx(24.0, rel=1e-12)
+    assert exact_res["final_soc"] == pytest.approx(min_soc, rel=1e-12)
+    assert exact_res["energy_balance_closed"] is True
+    assert exact_res["bess_balance_closed"] is True
+
+    # Slightly undersized BESS (1 kWh AC short) must still fail full outage
+    short_capacity_kwh = ((load_kw * steps * dt_hours - 1.0) / eta_d) / (
+        initial_soc - min_soc
+    )
+    short_res = simulate_islanding_outage(
+        {
+            "critical_load_kw": [load_kw] * steps,
+            "dt_hours": dt_hours,
+            "bess": {
+                "capacity_kwh": short_capacity_kwh,
+                "initial_soc": initial_soc,
+                "min_soc": min_soc,
+                "max_soc": 0.95,
+                "max_charge_kw": load_kw,
+                "max_discharge_kw": load_kw,
+                "charge_efficiency": 0.95,
+                "discharge_efficiency": eta_d,
+            },
+        }
+    )
+    assert short_res["survived_full_outage"] is False
+    assert short_res["hours_survived"] == pytest.approx(23.75, rel=1e-12)
+    assert short_res["unserved_energy_kwh"] == pytest.approx(1.0, rel=1e-9)
+
+    # Matching sweep over MW-scale profile also reports 100% survival
+    sweep_res = evaluate_outage_survivability_sweep(
+        {
+            "critical_load_kw": [load_kw] * (steps + 4),
+            "outage_duration_hours": 24.0,
+            "dt_hours": dt_hours,
+            "bess": {
+                "capacity_kwh": exact_capacity_kwh,
+                "initial_soc": initial_soc,
+                "min_soc": min_soc,
+                "max_soc": 0.95,
+                "max_charge_kw": load_kw,
+                "max_discharge_kw": load_kw,
+                "charge_efficiency": 0.95,
+                "discharge_efficiency": eta_d,
+            },
+        }
+    )
+    assert sweep_res["survival_probability_pct"] == pytest.approx(100.0, rel=1e-12)
+    assert sweep_res["min_hours_survived"] == pytest.approx(24.0, rel=1e-12)
+    assert sweep_res["all_energy_balances_closed"] is True
+
+
 # ---------------------------------------------------------------------------
 # evaluate_outage_survivability_sweep tests
 # ---------------------------------------------------------------------------
@@ -525,6 +608,68 @@ def test_reserve_ramp_headroom_failure_and_empty_assets() -> None:
     assert empty_res["n1_grid_forming_adequate"] is False
     assert empty_res["binding_contingency_asset_id"] is None
     assert empty_res["contingencies"] == []
+
+
+@pytest.mark.parametrize("explicit_gf", [True, None])
+def test_reserve_offline_zero_kw_asset_gets_no_grid_forming_credit(
+    explicit_gf: bool | None,
+) -> None:
+    offline_gen: dict[str, Any] = {
+        "asset_id": "gen-offline",
+        "kind": "generator",
+        "available_kw": 0.0,
+    }
+    if explicit_gf is not None:
+        offline_gen["grid_forming"] = explicit_gf
+
+    res = evaluate_reserve_and_n_minus_1(
+        {
+            "critical_load_kw": 100.0,
+            "assets": [
+                {
+                    "asset_id": "bess-gf",
+                    "kind": "bess",
+                    "available_kw": 200.0,
+                    "grid_forming": True,
+                },
+                {
+                    "asset_id": "gen-gfl",
+                    "kind": "generator",
+                    "available_kw": 200.0,
+                    "grid_forming": False,
+                },
+                offline_gen,
+            ],
+        }
+    )
+
+    # gen-offline has 0.0 kW available, so only bess-gf counts as a live GF unit
+    assert res["n0_grid_forming_units"] == 1
+    assert res["n0_grid_forming_adequate"] is True
+    assert res["n0_adequate"] is True
+    # Losing bess-gf leaves gen-gfl (200 kW, non-GF) + gen-offline (0 kW) => 0 live GF units
+    assert res["n1_grid_forming_adequate"] is False
+    assert res["n1_adequate"] is False
+    assert res["binding_contingency_asset_id"] == "bess-gf"
+
+    # Without any live GF unit, N-0 must also fail grid-forming adequacy
+    n0_fail = evaluate_reserve_and_n_minus_1(
+        {
+            "critical_load_kw": 100.0,
+            "assets": [
+                {
+                    "asset_id": "gen-gfl",
+                    "kind": "generator",
+                    "available_kw": 200.0,
+                    "grid_forming": False,
+                },
+                offline_gen,
+            ],
+        }
+    )
+    assert n0_fail["n0_grid_forming_units"] == 0
+    assert n0_fail["n0_grid_forming_adequate"] is False
+    assert n0_fail["n0_adequate"] is False
 
 
 # ---------------------------------------------------------------------------
