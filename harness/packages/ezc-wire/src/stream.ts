@@ -62,6 +62,7 @@ export function encodeNdjsonLine(frame: WireFrame): string {
 export class NdjsonDecoder {
 	#carry = "";
 	#carryBytes = 0;
+	#discarding = false;
 	readonly #maxCarryBytes: number;
 
 	constructor(options: NdjsonDecoderOptions = {}) {
@@ -82,10 +83,11 @@ export class NdjsonDecoder {
 		return this.#maxCarryBytes;
 	}
 
-	/** Reset carry buffer. */
+	/** Reset carry buffer and discard state. */
 	reset(): void {
 		this.#carry = "";
 		this.#carryBytes = 0;
+		this.#discarding = false;
 	}
 
 	#overflowError(): WireDecodeError {
@@ -100,12 +102,24 @@ export class NdjsonDecoder {
 		let start = 0;
 
 		while (start < chunk.length) {
+			if (this.#discarding) {
+				const nl = chunk.indexOf("\n", start);
+				if (nl === -1) {
+					return items;
+				}
+				start = nl + 1;
+				this.#discarding = false;
+				continue;
+			}
+
 			const nl = chunk.indexOf("\n", start);
 			if (nl === -1) {
 				const rest = start === 0 ? chunk : chunk.slice(start);
 				const restBytes = utf8ByteLength(rest);
 				if (this.#carryBytes + restBytes > this.#maxCarryBytes) {
-					this.reset();
+					this.#carry = "";
+					this.#carryBytes = 0;
+					this.#discarding = true;
 					throw this.#overflowError();
 				}
 				this.#carry += rest;
@@ -147,12 +161,24 @@ export class NdjsonDecoder {
 		let start = 0;
 
 		while (start < chunk.length) {
+			if (this.#discarding) {
+				const nl = chunk.indexOf("\n", start);
+				if (nl === -1) {
+					return results;
+				}
+				start = nl + 1;
+				this.#discarding = false;
+				continue;
+			}
+
 			const nl = chunk.indexOf("\n", start);
 			if (nl === -1) {
 				const rest = start === 0 ? chunk : chunk.slice(start);
 				const restBytes = utf8ByteLength(rest);
 				if (this.#carryBytes + restBytes > this.#maxCarryBytes) {
-					this.reset();
+					this.#carry = "";
+					this.#carryBytes = 0;
+					this.#discarding = true;
 					results.push({ ok: false, error: this.#overflowError() });
 					break;
 				}
@@ -196,7 +222,7 @@ export class NdjsonDecoder {
 	/**
 	 * Push a text chunk; returns complete JSON values (not yet frame-validated).
 	 * Invalid complete lines or lines exceeding `maxCarryBytes` throw {@link WireDecodeError}
-	 * and leave `carry` cleared.
+	 * and leave `carry` cleared; unterminated oversized lines discard subsequent input until `\n`.
 	 */
 	pushRaw(chunk: string): unknown[] {
 		return this.#pushWith(chunk, (value) => value);
@@ -219,7 +245,8 @@ export class NdjsonDecoder {
 
 	/**
 	 * Non-throwing push: each complete line becomes a {@link DecodeResult}.
-	 * Invalid JSON lines and oversized lines are returned as failed results; carry resets cleanly.
+	 * Invalid JSON lines and oversized lines are returned as failed results; unterminated
+	 * oversized lines discard subsequent input until `\n`.
 	 */
 	tryPush(chunk: string): DecodeResult<WireFrame>[] {
 		return this.#tryPushWith(chunk, tryDecodeFrame);
@@ -234,6 +261,10 @@ export class NdjsonDecoder {
 	}
 
 	#flushRawEntry(): { hasValue: false } | { hasValue: true; value: unknown } {
+		if (this.#discarding) {
+			this.reset();
+			return { hasValue: false };
+		}
 		const raw = this.#carry;
 		this.reset();
 		const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;

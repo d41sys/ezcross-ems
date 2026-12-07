@@ -194,7 +194,9 @@ describe("NdjsonDecoder maxCarryBytes, CRLF, and mid-batch carry consistency", (
 			expect(err.message).toContain("maxCarryBytes");
 			expect(decoder.carry).toBe("");
 
-			// Decoder stays clean and usable after overflow reset.
+			// Remainder of the oversized line up to the next newline is discarded,
+			// then the decoder recovers cleanly for subsequent lines.
+			expect(decoder[method](encodeNdjsonLine(recoveryFrame))).toEqual([]);
 			expect(decoder[method](encodeNdjsonLine(recoveryFrame))).toEqual([recoveryFrame]);
 		}
 	});
@@ -219,9 +221,95 @@ describe("NdjsonDecoder maxCarryBytes, CRLF, and mid-batch carry consistency", (
 			}
 			expect(decoder.carry).toBe("");
 
+			// Remainder of the oversized line up to the next newline is discarded,
+			// then subsequent frames decode normally.
+			expect(decoder[method](encodeNdjsonLine(recovery))).toEqual([]);
 			const recovered = decoder[method](encodeNdjsonLine(recovery));
 			expect(recovered).toEqual([{ ok: true, frame: recovery }]);
 		}
+	});
+
+	it("discards remainder of oversized chunked NDJSON lines until newline to prevent frame smuggling", () => {
+		const oversizedPrefix = `{"t":"prompt","text":"${"x".repeat(20)}`;
+		const smuggledTail = '{"t":"abort"}\n';
+		const nextValid = '{"t":"abort"}\n';
+
+		// tryPush path
+		const tryDecoder = new NdjsonDecoder({ maxCarryBytes: 32 });
+		const r1 = tryDecoder.tryPush(oversizedPrefix);
+		expect(r1).toHaveLength(1);
+		expect(r1[0]?.ok).toBe(false);
+		if (r1[0] && !r1[0].ok) {
+			expect(r1[0].error.code).toBe("malformed");
+			expect(r1[0].error.message).toContain("maxCarryBytes");
+		}
+		expect(tryDecoder.carry).toBe("");
+
+		const r2 = tryDecoder.tryPush(smuggledTail);
+		expect(r2).toEqual([]);
+		expect(tryDecoder.carry).toBe("");
+
+		const r3 = tryDecoder.tryPush(nextValid);
+		expect(r3).toEqual([{ ok: true, frame: { t: "abort" } }]);
+
+		// push path
+		const pushDecoder = new NdjsonDecoder({ maxCarryBytes: 32 });
+		expectWireError(() => pushDecoder.push(oversizedPrefix), "malformed");
+		expect(pushDecoder.carry).toBe("");
+		expect(pushDecoder.push(smuggledTail)).toEqual([]);
+		expect(pushDecoder.carry).toBe("");
+		expect(pushDecoder.push(nextValid)).toEqual([{ t: "abort" }]);
+	});
+
+	it("discards across multiple chunks without newline and recovers on the next line in the same chunk", () => {
+		// tryPush multi-chunk discard + same-chunk recovery
+		const tryDecoder = new NdjsonDecoder({ maxCarryBytes: 24 });
+		const overflow = tryDecoder.tryPush(`{"t":"bye"}\n${"a".repeat(30)}`);
+		expect(overflow).toHaveLength(2);
+		expect(overflow[0]).toEqual({ ok: true, frame: { t: "bye" } });
+		expect(overflow[1]?.ok).toBe(false);
+		if (overflow[1] && !overflow[1].ok) expect(overflow[1].error.code).toBe("malformed");
+
+		expect(tryDecoder.tryPush("b".repeat(100))).toEqual([]);
+		expect(tryDecoder.tryPush('{"t":"abort"}')).toEqual([]);
+		expect(tryDecoder.carry).toBe("");
+
+		const resumed = tryDecoder.tryPush('tail-of-oversized\r\n{"t":"bye"}\n');
+		expect(resumed).toEqual([{ ok: true, frame: { t: "bye" } }]);
+		expect(tryDecoder.carry).toBe("");
+
+		// push multi-chunk discard + same-chunk recovery
+		const pushDecoder = new NdjsonDecoder({ maxCarryBytes: 24 });
+		expectWireError(() => pushDecoder.push("a".repeat(30)), "malformed");
+		expect(pushDecoder.push("b".repeat(100))).toEqual([]);
+		expect(pushDecoder.push('{"t":"abort"}')).toEqual([]);
+		expect(pushDecoder.carry).toBe("");
+
+		expect(pushDecoder.push('tail-of-oversized\n{"t":"abort"}\n')).toEqual([{ t: "abort" }]);
+		expect(pushDecoder.carry).toBe("");
+	});
+
+	it("clears discarding state on flush, tryFlush, and reset", () => {
+		const d1 = new NdjsonDecoder({ maxCarryBytes: 20 });
+		expectWireError(() => d1.push("x".repeat(25)), "malformed");
+		expect(d1.push('{"t":"abort"}')).toEqual([]);
+		expect(d1.flush()).toBeNull();
+		expect(d1.carry).toBe("");
+		expect(d1.push('{"t":"abort"}\n')).toEqual([{ t: "abort" }]);
+
+		const d2 = new NdjsonDecoder({ maxCarryBytes: 20 });
+		const err = d2.tryPush("x".repeat(25));
+		expect(err).toHaveLength(1);
+		expect(err[0]?.ok).toBe(false);
+		expect(d2.tryPush('{"t":"bye"}')).toEqual([]);
+		expect(d2.tryFlush()).toBeNull();
+		expect(d2.carry).toBe("");
+		expect(d2.tryPush('{"t":"bye"}\n')).toEqual([{ ok: true, frame: { t: "bye" } }]);
+
+		const d3 = new NdjsonDecoder({ maxCarryBytes: 20 });
+		expectWireError(() => d3.push("x".repeat(25)), "malformed");
+		d3.reset();
+		expect(d3.push('{"t":"bye"}\n')).toEqual([{ t: "bye" }]);
 	});
 
 	it("counts UTF-8 bytes rather than UTF-16 code units", () => {
