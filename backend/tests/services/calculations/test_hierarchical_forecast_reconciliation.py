@@ -1895,3 +1895,265 @@ def test_caller_immutability_across_all_public_functions() -> None:
     snap7 = copy.deepcopy(p7)
     _ = evaluate_reconciliation_accuracy(p7)
     assert p7 == snap7
+
+
+# ---------------------------------------------------------------------------
+# 12. Round 16 Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_nnls_scale_disparity_and_ill_conditioned_weights_round16() -> None:
+    """Regression tests for NNLS under extreme scale disparity and ill-conditioned W."""
+    s_2 = [[1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]
+
+    # 1A: OLS with extreme negative outlier on one bottom series -> exact [0.0, 10.0], kkt == 0
+    ols_nn = reconcile_hierarchical_forecasts(
+        {
+            "summing_matrix": s_2,
+            "base_forecasts": [10.0, -1e15, 10.0],
+            "method": "ols",
+            "non_negative": True,
+        }
+    )
+    assert ols_nn["reconciled_bottom"][0] == [0.0, 10.0]
+    assert ols_nn["reconciled_forecasts"][0] == [10.0, 0.0, 10.0]
+    assert ols_nn["non_negative_kkt_max_violation"] == 0.0
+
+    proj_nn = project_non_negative_coherent(
+        {"summing_matrix": s_2, "base_forecasts": [10.0, -1e15, 10.0]}
+    )
+    assert proj_nn["reconciled_bottom"][0] == [0.0, 10.0]
+    assert proj_nn["kkt_max_violation"] == 0.0
+
+    # 1B: wls_variance with zero variance on negative bottom series & large variances elsewhere
+    wlsv_nn = reconcile_hierarchical_forecasts(
+        {
+            "summing_matrix": s_2,
+            "base_forecasts": [0.4, -1e5, 0.4],
+            "method": "wls_variance",
+            "base_covariance": [[1e4, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1e4]],
+            "non_negative": True,
+        }
+    )
+    assert wlsv_nn["reconciled_bottom"][0] == pytest.approx([0.0, 0.4], abs=1e-13)
+    assert wlsv_nn["non_negative_kkt_max_violation"] < 1e-13
+    assert wlsv_nn["coherence"]["reconciled_max_incoherence"] < 1e-12
+
+    # 1C: Ill-conditioned W = diag(1e-14, 1, 1, 1, 1) avoids normal-equation kappa squaring
+    s_5 = [
+        [1.0, 1.0, 1.0],
+        [1.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+    w_5 = np.diag([1e-14, 1.0, 1.0, 1.0, 1.0])
+    y_5 = np.array([10.0, 5.0, -3.0, 8.0, 4.0], dtype=np.float64)
+    b_ref = _ref_nnls_projection(np.asarray(s_5, dtype=np.float64), w_5, y_5)
+    assert b_ref == pytest.approx([0.0, 19.0 / 3.0, 11.0 / 3.0], abs=1e-10)
+
+    proj_ill = project_non_negative_coherent(
+        {
+            "summing_matrix": s_5,
+            "base_forecasts": y_5.tolist(),
+            "weight_matrix": w_5.tolist(),
+        }
+    )
+    b_ill = np.asarray(proj_ill["reconciled_bottom"][0], dtype=np.float64)
+    assert np.max(np.abs(b_ill - b_ref)) < 1e-11
+    assert proj_ill["kkt_max_violation"] < 1e-12
+    assert proj_ill["max_incoherence"] < 1e-11
+
+    # 1D: Direct _lawson_hanson_qp with extreme scale disparity c = [1e10, 1e-5, 0.9, 1.0]
+    h_disp = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.95],
+        [0.0, 0.0, 0.95, 1.0],
+    ]
+    c_disp = [1e10, 1e-5, 0.9, 1.0]
+    b_disp, act_disp, kkt_disp = hfr._lawson_hanson_qp(h_disp, c_disp)
+    assert b_disp[1] == pytest.approx(1e-5, rel=1e-10, abs=1e-14)
+    assert b_disp[0] == pytest.approx(1e10, rel=1e-12)
+    assert b_disp[2] == 0.0
+    assert b_disp[3] == pytest.approx(1.0, abs=1e-12)
+    assert act_disp == 1
+    assert kkt_disp < 1e-12
+
+    # Step-back while both 1e10 and 1e-5 variables are passive must NOT evict b[1] = 1e-5
+    h_sb = [
+        [1.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.92, 0.90],
+        [0.0, 0.0, 0.92, 1.0, 0.92],
+        [0.0, 0.0, 0.90, 0.92, 1.0],
+    ]
+    c_sb = [1e10, 1e-5, 0.95, 1.0, 0.98]
+    b_sb, _, kkt_sb = hfr._lawson_hanson_qp(h_sb, c_sb)
+    chol_sb = np.linalg.cholesky(np.asarray(h_sb, dtype=np.float64))
+    b_sb_ref, _ = optimize.nnls(
+        chol_sb.T, np.linalg.solve(chol_sb, np.asarray(c_sb, dtype=np.float64))
+    )
+    assert b_sb[1] == pytest.approx(1e-5, rel=1e-10, abs=1e-14)
+    assert np.max(np.abs(np.asarray(b_sb) - b_sb_ref)) < 1e-6
+    assert kkt_sb < 1e-12
+
+
+def test_wls_variance_residuals_preserves_cross_series_predictive_covariance() -> None:
+    """Regression test: wls_variance with residuals uses full shrunk covariance for intervals."""
+    rng = np.random.default_rng(202616)
+    s_mat = np.array(
+        [
+            [1.0, 1.0, 1.0],
+            [1.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        dtype=np.float64,
+    )
+    # Strongly positively correlated cross-series forecast errors
+    a_factor = np.array(
+        [
+            [2.0, 1.0, 0.5, 0.0, 0.0],
+            [1.8, 0.9, 0.4, 0.2, 0.0],
+            [1.0, 0.8, 0.2, 0.1, 0.2],
+            [1.0, 0.7, 0.3, 0.3, 0.1],
+            [0.9, 0.6, 0.2, 0.0, 0.4],
+        ],
+        dtype=np.float64,
+    )
+    true_cov = a_factor @ a_factor.T
+    chol_true = np.linalg.cholesky(true_cov)
+
+    train_res = rng.normal(0.0, 1.0, size=(500, 5)) @ chol_true.T
+    b_act = rng.uniform(20.0, 50.0, size=(4000, 3))
+    y_act = b_act @ s_mat.T
+    y_fc = y_act + rng.normal(0.0, 1.0, size=(4000, 5)) @ chol_true.T
+
+    out = reconcile_hierarchical_forecasts(
+        {
+            "summing_matrix": s_mat.tolist(),
+            "base_forecasts": y_fc.tolist(),
+            "actuals": y_act.tolist(),
+            "method": "wls_variance",
+            "residuals": train_res.tolist(),
+            "confidence_levels": [0.95],
+        }
+    )
+
+    shrunk_info = estimate_mint_shrinkage_covariance({"residuals": train_res.tolist()})
+    p_mat = np.asarray(out["projection_matrix"], dtype=np.float64)
+    shrunk_cov = np.asarray(shrunk_info["shrunk_covariance"], dtype=np.float64)
+    expected_cov = s_mat @ p_mat @ shrunk_cov @ p_mat.T @ s_mat.T
+    diag_only_cov = s_mat @ p_mat @ np.diag(np.diag(shrunk_cov)) @ p_mat.T @ s_mat.T
+
+    got_cov = np.asarray(out["reconciled_covariance"], dtype=np.float64)
+    assert np.max(np.abs(got_cov - expected_cov)) < 1e-12
+    assert np.max(np.abs(got_cov - diag_only_cov)) > 1.0
+
+    cov_95 = out["evaluation"]["interval_evaluation"]["0.95"]["empirical_coverage"]
+    assert 0.93 <= cov_95 <= 0.97
+
+
+def test_regularize_spd_strict_psd_check_scale_and_ordering() -> None:
+    """Regression test: strict_psd_check validates raw matrix scaled to mean_diag before ridge/floor."""
+    s_2 = [[1.0, 1.0], [1.0, 0.0], [0.0, 1.0]]
+
+    # 3A: Small-scale indefinite 1e-7 matrix must be rejected (even with ridge_epsilon)
+    small_indef_2 = [[1e-7, 2e-7], [2e-7, 1e-7]]
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        hfr._regularize_spd(small_indef_2, strict_psd_check=True)
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        hfr._regularize_spd(small_indef_2, ridge_epsilon=1.0, strict_psd_check=True)
+
+    small_indef_3 = [[1e-7, 2e-7, 0.0], [2e-7, 1e-7, 0.0], [0.0, 0.0, 1e-7]]
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        compute_reconciliation_matrix(
+            {
+                "summing_matrix": s_2,
+                "method": "mint_sample",
+                "base_covariance": small_indef_3,
+            }
+        )
+
+    # Zero-diagonal with nonzero off-diagonal must be rejected even if ridge_epsilon > 0
+    with pytest.raises(ValueError, match="indefinite"):
+        hfr._regularize_spd(
+            [[0.0, 1e-12], [1e-12, 0.0]], ridge_epsilon=1.0, strict_psd_check=True
+        )
+
+    # 3B: Valid singular PSD matrix with min_variance_floor=1e-5 must be accepted
+    valid_singular_psd = [
+        [1.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+    spd_ok = hfr._regularize_spd(
+        valid_singular_psd, min_variance_floor=1e-5, strict_psd_check=True
+    )
+    assert spd_ok.regularization_applied is True
+    assert spd_ok.ridge_added == pytest.approx(1e-5)
+
+    rec_ok = reconcile_hierarchical_forecasts(
+        {
+            "summing_matrix": s_2,
+            "base_forecasts": [10.0, 4.0, 7.0],
+            "method": "mint_sample",
+            "base_covariance": valid_singular_psd,
+            "min_variance_floor": 1e-5,
+        }
+    )
+    assert rec_ok["unbiasedness"]["is_unbiased"] is True
+    assert rec_ok["coherence"]["is_coherent"] is True
+
+    # 3C: Strongly indefinite weight_matrix with large ridge_epsilon=10.0 must be rejected
+    strong_indef = [[1.0, 5.0, 0.0], [5.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        hfr._regularize_spd(strong_indef, ridge_epsilon=10.0, strict_psd_check=True)
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        project_non_negative_coherent(
+            {
+                "summing_matrix": s_2,
+                "base_forecasts": [10.0, -2.0, 5.0],
+                "weight_matrix": strong_indef,
+                "ridge_epsilon": 10.0,
+            }
+        )
+
+
+def test_temporal_level_names_collisions_and_single_node_bottom_nodes() -> None:
+    """Regression test: duplicate temporal series_names and single-node bottom_nodes validation."""
+    # Temporal level_names collisions (duplicate custom labels & collision with default auto label)
+    bad_temporals: list[dict[str, Any]] = [
+        {
+            "base_periods": 4,
+            "aggregation_factors": [4, 2, 1],
+            "level_names": {4: "dup", 2: "dup"},
+        },
+        {
+            "base_periods": 4,
+            "aggregation_factors": [4, 2, 1],
+            "level_names": {4: "k1"},
+        },
+        {
+            "step_durations": [15, 60],
+            "level_names": {4: "step15"},
+        },
+    ]
+    for bad_temporal in bad_temporals:
+        with pytest.raises(ValueError, match="unique"):
+            build_temporal_summing_matrix(bad_temporal)
+
+    # Single-node cross-sectional early return must validate bottom_nodes == [only]
+    single_ok = build_cross_sectional_summing_matrix(
+        {"nodes": ["meter_0"], "bottom_nodes": ["meter_0"]}
+    )
+    assert single_ok["bottom_names"] == ["meter_0"]
+    assert single_ok["summing_matrix"] == [[1.0]]
+
+    for bad_bottom in [["other"], [], ["meter_0", "meter_0"], ["meter_0", "other"]]:
+        with pytest.raises(ValueError):
+            build_cross_sectional_summing_matrix(
+                {"nodes": ["meter_0"], "bottom_nodes": bad_bottom}
+            )

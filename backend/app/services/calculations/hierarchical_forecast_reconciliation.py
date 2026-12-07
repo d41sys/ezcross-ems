@@ -79,6 +79,7 @@ _DEFAULT_COHERENCE_TOL = 1e-11
 _DEFAULT_CHOLESKY_REL_TOL = 1e-15
 _DEFAULT_LU_REL_TOL = 1e-14
 _DEFAULT_ZERO_ACTUAL_TOL = 1e-12
+_FLOAT_EPS = math.ulp(1.0)
 _SQRT_2 = math.sqrt(2.0)
 _SQRT_2PI = math.sqrt(2.0 * math.pi)
 
@@ -492,18 +493,28 @@ def _backward_substitute_upper_mat(
     return out
 
 
-def _householder_qr(
-    matrix: Sequence[Sequence[float]],
-) -> tuple[list[list[float]], list[list[float]]]:
-    """Compute thin QR factorization A = Q R (n x m = (n x m)(m x m)) via Householder reflections.
+def _backward_substitute_upper_vec(
+    upper: Sequence[Sequence[float]],
+    rhs: Sequence[float],
+) -> list[float]:
+    """Solve upper-triangular R x = y for x."""
+    m = len(upper)
+    out: list[float] = [0.0] * m
+    for i in range(m - 1, -1, -1):
+        row_i = upper[i]
+        acc = math.fsum(row_i[j] * out[j] for j in range(i + 1, m))
+        out[i] = (rhs[i] - acc) / row_i[i]
+    return out
 
-    Avoids squaring the condition number in weighted least-squares normal equations,
-    preserving O(sqrt(kappa(W))) conditioning for ill-conditioned or regularized covariances.
-    """
+
+def _householder_qr_reflectors(
+    matrix: Sequence[Sequence[float]],
+) -> tuple[list[list[float]], list[tuple[int, list[float], float]]]:
+    """Compute upper-triangular R (m x m) and Householder reflectors for A (n x m, n >= m)."""
     n = len(matrix)
     m = len(matrix[0])
     r_work = [list(row) for row in matrix]
-    reflectors: list[tuple[list[float], float]] = []
+    reflectors: list[tuple[int, list[float], float]] = []
 
     for k in range(m):
         x_slice = [r_work[i][k] for i in range(k, n)]
@@ -516,7 +527,7 @@ def _householder_qr(
         v[0] = x_slice[0] - alpha
         v_norm_sq = math.fsum(val * val for val in v)
         beta = 2.0 / v_norm_sq if v_norm_sq > 0.0 else 0.0
-        reflectors.append((v, beta))
+        reflectors.append((k, v, beta))
 
         r_work[k][k] = alpha
         for i in range(k + 1, n):
@@ -528,12 +539,59 @@ def _householder_qr(
                 for i in range(k, n):
                     r_work[i][j] -= scale * v[i - k]
 
+    r_mat = [r_work[i][:m] for i in range(m)]
+    return r_mat, reflectors
+
+
+def _apply_reflectors_with_err(
+    vec: Sequence[float],
+    reflectors: Sequence[tuple[int, list[float], float]],
+) -> tuple[list[float], list[float]]:
+    """Apply Householder reflectors Q^T to ``vec`` with componentwise rounding error bounds."""
+    n = len(vec)
+    out = list(vec)
+    err = [0.0] * n
+    for col, v, beta in reflectors:
+        if beta == 0.0:
+            continue
+        dot_v = math.fsum(v[i - col] * out[i] for i in range(col, n))
+        abs_dot_v = math.fsum(abs(v[i - col] * out[i]) for i in range(col, n))
+        err_dot_v = math.fsum(abs(v[i - col]) * err[i] for i in range(col, n))
+        scale = beta * dot_v
+        scale_err = beta * (err_dot_v + 4.0 * _FLOAT_EPS * abs_dot_v)
+        for i in range(col, n):
+            vi = v[i - col]
+            if vi == 0.0:
+                continue
+            old_val = out[i]
+            upd = scale * vi
+            new_val = old_val - upd
+            out[i] = new_val
+            err[i] = (
+                err[i]
+                + abs(vi) * scale_err
+                + 2.0 * _FLOAT_EPS * (abs(old_val) + abs(upd) + abs(new_val))
+            )
+    return out, err
+
+
+def _householder_qr(
+    matrix: Sequence[Sequence[float]],
+) -> tuple[list[list[float]], list[list[float]]]:
+    """Compute thin QR factorization A = Q R (n x m = (n x m)(m x m)) via Householder reflections.
+
+    Avoids squaring the condition number in weighted least-squares normal equations,
+    preserving O(sqrt(kappa(W))) conditioning for ill-conditioned or regularized covariances.
+    """
+    n = len(matrix)
+    m = len(matrix[0])
+    r_mat, reflectors = _householder_qr_reflectors(matrix)
+
     # Accumulate thin Q (n x m) in reverse reflector order
     q_mat: list[list[float]] = [
         [1.0 if i == j else 0.0 for j in range(m)] for i in range(n)
     ]
-    for k in range(m - 1, -1, -1):
-        v, beta = reflectors[k]
+    for k, v, beta in reversed(reflectors):
         if beta == 0.0:
             continue
         for j in range(k, m):
@@ -542,7 +600,6 @@ def _householder_qr(
             for i in range(k, n):
                 q_mat[i][j] -= scale * v[i - k]
 
-    r_mat = [r_work[i][:m] for i in range(m)]
     return q_mat, r_mat
 
 
@@ -620,6 +677,30 @@ def _regularize_spd(
     """
     n = len(matrix)
     base = _copy_matrix(matrix)
+    trace_val = math.fsum(base[i][i] for i in range(n))
+    mean_diag = trace_val / float(n) if n > 0 else 0.0
+
+    # When strict_psd_check=True, verify PSD on the raw matrix BEFORE applying
+    # ridge_epsilon or min_variance_floor, scaled strictly to mean_diag.
+    raw_chol: list[list[float]] | None = None
+    if strict_psd_check:
+        if any(base[i][i] < 0.0 for i in range(n)):
+            raise ValueError("Matrix is not positive semidefinite")
+        if trace_val == 0.0:
+            max_abs = max((abs(val) for row in base for val in row), default=0.0)
+            if max_abs > 0.0:
+                raise ValueError(
+                    "Matrix is indefinite (zero diagonal with non-zero off-diagonals)"
+                )
+        else:
+            raw_chol = _cholesky(base)
+            if raw_chol is None:
+                psd_tol_ridge = 1e-6 * mean_diag
+                psd_shifted = _copy_matrix(base)
+                for i in range(n):
+                    psd_shifted[i][i] += psd_tol_ridge
+                if _cholesky(psd_shifted) is None:
+                    raise ValueError("Matrix is not positive semidefinite")
 
     # Explicit user-specified ridge requested
     if ridge_epsilon is not None and ridge_epsilon > 0.0:
@@ -636,7 +717,7 @@ def _regularize_spd(
             )
 
     # First try exact unregularized Cholesky
-    chol = _cholesky(base)
+    chol = raw_chol if raw_chol is not None else _cholesky(base)
     if chol is not None:
         return _SpdFactorization(
             matrix=base,
@@ -645,20 +726,8 @@ def _regularize_spd(
             ridge_added=0.0,
         )
 
-    trace_val = math.fsum(base[i][i] for i in range(n))
-    mean_diag = trace_val / float(n) if n > 0 else 0.0
-    scale = max(mean_diag, 1.0) if mean_diag > 0.0 else 1.0
-
     # Handle all-zero matrix gracefully when PSD regularization is allowed
     if trace_val == 0.0:
-        max_abs = max(
-            (abs(val) for row in base for val in row),
-            default=0.0,
-        )
-        if max_abs > 0.0 and strict_psd_check:
-            raise ValueError(
-                "Matrix is indefinite (zero diagonal with non-zero off-diagonals)"
-            )
         ridge = max(min_variance_floor, ridge_epsilon or 0.0)
         shifted = [[ridge if i == j else 0.0 for j in range(n)] for i in range(n)]
         chol_zero = _cholesky(shifted)
@@ -678,12 +747,9 @@ def _regularize_spd(
     base_ridge = max(min_variance_floor, rel_ridge * mean_diag)
     if ridge_epsilon is not None and ridge_epsilon > base_ridge:
         base_ridge = ridge_epsilon
-    max_allowed_ridge = 1e-6 * scale if strict_psd_check else 1e6 * scale
 
     ridge = base_ridge
     for _ in range(60):
-        if strict_psd_check and ridge > max_allowed_ridge:
-            raise ValueError("Matrix is not positive semidefinite")
         shifted = _copy_matrix(base)
         for i in range(n):
             shifted[i][i] += ridge
@@ -703,12 +769,11 @@ def _regularize_spd(
 def _solve_wls_projection_diagonal(
     summing_matrix: Sequence[Sequence[float]],
     diag_weights: Sequence[float],
-) -> tuple[list[list[float]], list[list[float]], list[list[float]]]:
-    """Compute P = (S^T W^{-1} S)^{-1} S^T W^{-1}, H = S^T W^{-1} S, V = W^{-1} S via Householder QR."""
+) -> tuple[list[list[float]], list[list[float]]]:
+    """Compute P = (S^T W^{-1} S)^{-1} S^T W^{-1} and whitened design U = W^{-1/2} S via Householder QR."""
     n = len(summing_matrix)
     m = len(summing_matrix[0])
     inv_sqrt_w = [1.0 / math.sqrt(w) for w in diag_weights]
-    inv_w = [1.0 / w for w in diag_weights]
     # U = W^{-1/2} S = Q R  =>  P = R^{-1} Q^T W^{-1/2}
     u_mat = [[summing_matrix[i][j] * inv_sqrt_w[i] for j in range(m)] for i in range(n)]
     q_mat, r_mat = _householder_qr(u_mat)
@@ -721,22 +786,14 @@ def _solve_wls_projection_diagonal(
     if _max_abs_diff_matrix(ps_mat, eye_m) > 1e-14:
         p_mat = _lu_solve_mat(ps_mat, p_mat)
 
-    v_mat = [[summing_matrix[i][j] * inv_w[i] for j in range(m)] for i in range(n)]
-    h_mat: list[list[float]] = [[0.0] * m for _ in range(m)]
-    for a in range(m):
-        for b in range(a, m):
-            val = math.fsum(summing_matrix[i][a] * v_mat[i][b] for i in range(n))
-            h_mat[a][b] = val
-            h_mat[b][a] = val
-    return p_mat, h_mat, v_mat
+    return p_mat, u_mat
 
 
 def _solve_wls_projection_spd(
     summing_matrix: Sequence[Sequence[float]],
     chol_w: Sequence[Sequence[float]],
-) -> tuple[list[list[float]], list[list[float]], list[list[float]]]:
-    """Compute P = (S^T W^{-1} S)^{-1} S^T W^{-1}, H = S^T W^{-1} S, V = W^{-1} S via Cholesky + Householder QR."""
-    n = len(summing_matrix)
+) -> tuple[list[list[float]], list[list[float]]]:
+    """Compute P = (S^T W^{-1} S)^{-1} S^T W^{-1} and whitened design U = L_W^{-1} S via Cholesky + Householder QR."""
     m = len(summing_matrix[0])
     # U = L_W^{-1} S = Q R  =>  X = L_W^{-T} Q  =>  P = R^{-1} X^T
     u_mat = _forward_substitute_mat(chol_w, summing_matrix)
@@ -750,14 +807,7 @@ def _solve_wls_projection_spd(
     if _max_abs_diff_matrix(ps_mat, eye_m) > 1e-14:
         p_mat = _lu_solve_mat(ps_mat, p_mat)
 
-    v_mat = _backward_substitute_transpose_mat(chol_w, u_mat)
-    h_mat: list[list[float]] = [[0.0] * m for _ in range(m)]
-    for a in range(m):
-        for b in range(a, m):
-            val = math.fsum(u_mat[i][a] * u_mat[i][b] for i in range(n))
-            h_mat[a][b] = val
-            h_mat[b][a] = val
-    return p_mat, h_mat, v_mat
+    return p_mat, u_mat
 
 
 def _norm_ppf(p: float) -> float:
@@ -882,6 +932,21 @@ def build_cross_sectional_summing_matrix(payload: Mapping[str, Any]) -> dict[str
         if declared_nodes is not None and len(declared_nodes) == 1:
             # Single-node trivial hierarchy
             only = declared_nodes[0]
+            if "bottom_nodes" in data and data["bottom_nodes"] is not None:
+                raw_bottom = _require_sequence(data["bottom_nodes"], "bottom_nodes")
+                explicit_bottom_single: list[str] = []
+                seen_b_single: set[str] = set()
+                for idx, item in enumerate(raw_bottom):
+                    bid = _as_non_empty_str(item, f"bottom_nodes[{idx}]")
+                    if bid in seen_b_single:
+                        raise ValueError(f"Duplicate node ID in bottom_nodes: {bid!r}")
+                    seen_b_single.add(bid)
+                    explicit_bottom_single.append(bid)
+                if explicit_bottom_single != [only]:
+                    raise ValueError(
+                        "bottom_nodes must match the exact set of leaf nodes in the hierarchy "
+                        f"(expected {[only]}, got {explicit_bottom_single})"
+                    )
             return {
                 "summing_matrix": [[1.0]],
                 "aggregation_matrix": [],
@@ -1259,6 +1324,11 @@ def build_temporal_summing_matrix(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     bottom_label = custom_labels.get(1, auto_labels.get(1, "k1"))
     bottom_names = [f"{bottom_label}_{idx}" for idx in range(base_periods)]
+    series_names = aggregate_names + bottom_names
+    if len(set(series_names)) != len(series_names):
+        raise ValueError(
+            "Temporal hierarchy series_names must be unique (check 'level_names' for collisions)"
+        )
     bottom_eye = [
         [1.0 if r == c else 0.0 for c in range(base_periods)]
         for r in range(base_periods)
@@ -1271,7 +1341,7 @@ def build_temporal_summing_matrix(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "summing_matrix": agg_matrix + bottom_eye,
         "aggregation_matrix": agg_matrix,
-        "series_names": aggregate_names + bottom_names,
+        "series_names": series_names,
         "aggregate_names": aggregate_names,
         "bottom_names": bottom_names,
         "n_total": n_total,
@@ -1584,8 +1654,7 @@ def _compute_projection_internals(
     proportions: list[float] | None = None
     regularization_applied = False
     ridge_added = 0.0
-    h_mat: list[list[float]] | None = None
-    v_mat: list[list[float]] | None = None
+    u_mat: list[list[float]] | None = None
     estimated_base_cov: list[list[float]] | None = None
 
     if method == "bu":
@@ -1606,27 +1675,21 @@ def _compute_projection_internals(
     elif method == "ols":
         weight_diag = [1.0] * n
         weight_matrix = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
-        p_mat, h_mat, v_mat = _solve_wls_projection_diagonal(s_mat, weight_diag)
+        p_mat, u_mat = _solve_wls_projection_diagonal(s_mat, weight_diag)
     elif method == "wls_structural":
         weight_diag = [float(len(structure.row_supports[i])) for i in range(n)]
         weight_matrix = [
             [weight_diag[i] if i == j else 0.0 for j in range(n)] for i in range(n)
         ]
-        p_mat, h_mat, v_mat = _solve_wls_projection_diagonal(s_mat, weight_diag)
+        p_mat, u_mat = _solve_wls_projection_diagonal(s_mat, weight_diag)
     elif method == "wls_variance":
         if residuals is not None:
             sigma_hat, _, _ = _compute_sample_covariance_from_residuals(
                 residuals, center_residuals=center_residuals
             )
             raw_vars = [max(0.0, sigma_hat[i][i]) for i in range(n)]
-            estimated_base_cov = [
-                [raw_vars[i] if i == j else 0.0 for j in range(n)] for i in range(n)
-            ]
         elif base_covariance is not None:
             raw_vars = [max(0.0, base_covariance[i][i]) for i in range(n)]
-            estimated_base_cov = [
-                [raw_vars[i] if i == j else 0.0 for j in range(n)] for i in range(n)
-            ]
         else:
             raise ValueError("wls_variance requires 'residuals' or 'base_covariance'")
 
@@ -1652,7 +1715,7 @@ def _compute_projection_internals(
         weight_matrix = [
             [weight_diag[i] if i == j else 0.0 for j in range(n)] for i in range(n)
         ]
-        p_mat, h_mat, v_mat = _solve_wls_projection_diagonal(s_mat, weight_diag)
+        p_mat, u_mat = _solve_wls_projection_diagonal(s_mat, weight_diag)
     elif method == "mint_sample":
         if residuals is not None:
             sigma_hat, _, _ = _compute_sample_covariance_from_residuals(
@@ -1679,7 +1742,7 @@ def _compute_projection_internals(
         weight_chol = spd.cholesky_lower
         regularization_applied = spd.regularization_applied
         ridge_added = spd.ridge_added
-        p_mat, h_mat, v_mat = _solve_wls_projection_spd(s_mat, weight_chol)
+        p_mat, u_mat = _solve_wls_projection_spd(s_mat, weight_chol)
     else:  # mint_shrink
         if residuals is None:
             raise ValueError("mint_shrink requires 'residuals' (T >= 2 observations)")
@@ -1702,7 +1765,7 @@ def _compute_projection_internals(
         ):  # pragma: no cover - regularized_covariance is guaranteed SPD
             raise ValueError("Failed to factor shrunk covariance matrix")
         weight_chol = chol_w
-        p_mat, h_mat, v_mat = _solve_wls_projection_spd(s_mat, weight_chol)
+        p_mat, u_mat = _solve_wls_projection_spd(s_mat, weight_chol)
 
     # Reconciliation matrix M = S P (n x n)
     sp_mat = _mat_mul(s_mat, p_mat)
@@ -1724,8 +1787,7 @@ def _compute_projection_internals(
         "weight_matrix": weight_matrix,
         "weight_chol": weight_chol,
         "weight_diag": weight_diag,
-        "h_mat": h_mat,
-        "v_mat": v_mat,
+        "u_mat": u_mat,
         "estimated_base_cov": estimated_base_cov,
         "shrinkage_intensity": shrinkage_intensity,
         "proportions": proportions,
@@ -1849,6 +1911,209 @@ def _solve_spd_submatrix(
     return [row[0] for row in sol_mat]
 
 
+def _lawson_hanson_nnls(
+    u_mat: Sequence[Sequence[float]],
+    d_vec: Sequence[float],
+    unconstrained_b: Sequence[float] | None = None,
+) -> tuple[list[float], int, float]:
+    """Exact Householder-QR Lawson-Hanson NNLS solver for min_{b >= 0} ||U b - d||_2^2.
+
+    Solves directly in whitened least-squares form without forming normal equations
+    ``U^T U`` (preserving ``O(sqrt(kappa(W)))`` conditioning), uses per-coordinate
+    componentwise rounding bounds for entering dual variables ``w_j``, and evicts
+    during step-back ONLY indices with ``sub_sol[pos] <= 0.0``.
+
+    Returns ``(b_star, active_set_size, kkt_max_violation)``.
+    """
+    n = len(u_mat)
+    m = len(u_mat[0])
+    u_cols = [[u_mat[i][j] for i in range(n)] for j in range(m)]
+    col_norm_sq = [math.fsum(val * val for val in col) for col in u_cols]
+    col_norms = [math.sqrt(v) for v in col_norm_sq]
+    h_scale = max(col_norm_sq, default=1.0)
+    if h_scale <= 0.0:
+        h_scale = 1.0
+
+    # Fast path: unconstrained solution already non-negative
+    if unconstrained_b is not None and all(val >= 0.0 for val in unconstrained_b):
+        b_fast = [0.0 if val == 0.0 else float(val) for val in unconstrained_b]
+        resid = [
+            d_vec[i] - math.fsum(u_mat[i][j] * b_fast[j] for j in range(m))
+            for i in range(n)
+        ]
+        kkt_viol = 0.0
+        active_cnt = 0
+        for j in range(m):
+            w_j = math.fsum(u_cols[j][i] * resid[i] for i in range(n))
+            g_scaled = -w_j / h_scale
+            if b_fast[j] == 0.0:
+                active_cnt += 1
+                if -g_scaled > kkt_viol:
+                    kkt_viol = -g_scaled
+            elif abs(g_scaled) > kkt_viol:
+                kkt_viol = abs(g_scaled)
+        return b_fast, active_cnt, kkt_viol
+
+    b = [0.0] * m
+    in_passive = [False] * m
+    passive: list[int] = []
+    blocked: set[int] = set()
+
+    r_mat: list[list[float]] = []
+    reflectors: list[tuple[int, list[float], float]] = []
+    d_rot = list(d_vec)
+    d_err = [0.0] * n
+
+    max_outer = max(10 * m, 100)
+    max_inner = max(10 * m, 100)
+
+    for _ in range(max_outer):
+        k = len(passive)
+        best_idx = -1
+        best_score = 0.0
+        for j in range(m):
+            if in_passive[j] or j in blocked:
+                continue
+            if k > 0:
+                u_rot, u_err = _apply_reflectors_with_err(u_cols[j], reflectors)
+                w_j = math.fsum(u_rot[i] * d_rot[i] for i in range(k, n))
+                bound_j = math.fsum(
+                    abs(u_rot[i]) * d_err[i]
+                    + u_err[i] * abs(d_rot[i])
+                    + 8.0 * _FLOAT_EPS * abs(u_rot[i] * d_rot[i])
+                    for i in range(k, n)
+                )
+            else:
+                u_col = u_cols[j]
+                w_j = math.fsum(u_col[i] * d_vec[i] for i in range(n))
+                bound_j = (
+                    8.0
+                    * _FLOAT_EPS
+                    * math.fsum(abs(u_col[i] * d_vec[i]) for i in range(n))
+                )
+            if w_j > bound_j:
+                score = w_j / col_norms[j] if col_norms[j] > 0.0 else w_j
+                if score > best_score:
+                    best_score = score
+                    best_idx = j
+
+        if best_idx == -1:
+            break
+
+        in_passive[best_idx] = True
+        passive.append(best_idx)
+
+        for _ in range(max_inner):
+            k_cur = len(passive)
+            u_sub = [[u_mat[i][p] for p in passive] for i in range(n)]
+            r_cand, refs_cand = _householder_qr_reflectors(u_sub)
+            d_rot_cand, d_err_cand = _apply_reflectors_with_err(d_vec, refs_cand)
+            sub_sol = _backward_substitute_upper_vec(r_cand, d_rot_cand[:k_cur])
+
+            if min(sub_sol) > 0.0:
+                for i in range(m):
+                    b[i] = 0.0
+                for pos, idx in enumerate(passive):
+                    b[idx] = sub_sol[pos]
+                r_mat = r_cand
+                reflectors = refs_cand
+                d_rot = d_rot_cand
+                d_err = d_err_cand
+                blocked.clear()
+                break
+
+            # Compute exact maximum feasible step alpha in [0, 1] over sub_sol[pos] <= 0.0
+            alpha = 1.0
+            blocking_ratios: list[tuple[int, float]] = []
+            for pos, idx in enumerate(passive):
+                s_val = sub_sol[pos]
+                if s_val <= 0.0:
+                    denom = b[idx] - s_val
+                    ratio = 0.0 if denom <= 0.0 else b[idx] / denom
+                    blocking_ratios.append((idx, ratio))
+                    if ratio < alpha:
+                        alpha = ratio
+
+            if (
+                alpha == 0.0
+                and best_idx in passive
+                and b[best_idx] == 0.0
+                and sub_sol[passive.index(best_idx)] <= 0.0
+            ):
+                # Entering variable cannot move strictly positive; block for current b
+                in_passive[best_idx] = False
+                passive = [idx for idx in passive if idx != best_idx]
+                blocked.add(best_idx)
+                break
+
+            # Move b along feasible segment b + alpha * (s - b)
+            old_b = {idx: b[idx] for idx in passive}
+            for pos, idx in enumerate(passive):
+                b[idx] = old_b[idx] + alpha * (sub_sol[pos] - old_b[idx])
+
+            # Evict ONLY indices with sub_sol[pos] <= 0.0 that reached the boundary
+            ratio_map = dict(blocking_ratios)
+            next_passive: list[int] = []
+            removed_any = False
+            for pos, idx in enumerate(passive):
+                if sub_sol[pos] <= 0.0 and (
+                    b[idx] <= 1e-14 * old_b[idx]
+                    or ratio_map[idx] <= alpha + 1e-15 * max(1.0, alpha)
+                ):
+                    b[idx] = 0.0
+                    in_passive[idx] = False
+                    removed_any = True
+                else:
+                    if b[idx] < 0.0:
+                        b[idx] = 0.0
+                    next_passive.append(idx)
+            if not removed_any:
+                block_idx = min(blocking_ratios, key=lambda pair: pair[1])[0]
+                b[block_idx] = 0.0
+                in_passive[block_idx] = False
+                next_passive = [idx for idx in passive if idx != block_idx]
+            passive = next_passive
+            blocked.clear()
+            if not passive:
+                for i in range(m):
+                    b[i] = 0.0
+                r_mat = []
+                reflectors = []
+                d_rot = list(d_vec)
+                d_err = [0.0] * n
+                break
+
+    b = [0.0 if val <= 0.0 else val for val in b]
+
+    # Exact normalized KKT residual via QR orthogonal complement
+    k_final = len(passive)
+    if k_final > 0:
+        r_top = [
+            d_rot[i] - math.fsum(r_mat[i][p] * b[passive[p]] for p in range(i, k_final))
+            for i in range(k_final)
+        ]
+        res_rot = r_top + d_rot[k_final:]
+    else:
+        res_rot = list(d_vec)
+
+    kkt_viol = 0.0
+    active_count = 0
+    for j in range(m):
+        if k_final > 0:
+            u_rot_j, _ = _apply_reflectors_with_err(u_cols[j], reflectors)
+            w_j = math.fsum(u_rot_j[i] * res_rot[i] for i in range(n))
+        else:
+            w_j = math.fsum(u_cols[j][i] * res_rot[i] for i in range(n))
+        g_scaled = -w_j / h_scale
+        if b[j] == 0.0:
+            active_count += 1
+            if -g_scaled > kkt_viol:
+                kkt_viol = -g_scaled
+        elif abs(g_scaled) > kkt_viol:
+            kkt_viol = abs(g_scaled)
+    return b, active_count, kkt_viol
+
+
 def _lawson_hanson_qp(
     h_mat: Sequence[Sequence[float]],
     c_vec: Sequence[float],
@@ -1889,32 +2154,38 @@ def _lawson_hanson_qp(
     b = [0.0] * m
     in_passive = [False] * m
     passive: list[int] = []
+    blocked: set[int] = set()
+    diag_sqrt = [
+        math.sqrt(h_scaled[i][i]) if h_scaled[i][i] > 0.0 else 1.0 for i in range(m)
+    ]
 
-    max_abs_c = max((abs(val) for val in c_scaled), default=0.0)
-    grad_tol = 1e-13 * max(1.0, max_abs_c)
     max_outer = max(10 * m, 100)
     max_inner = max(10 * m, 100)
 
     for _ in range(max_outer):
-        # Negative gradient w = c - H b
-        w = [
-            c_scaled[i] - math.fsum(h_scaled[i][j] * b[j] for j in range(m))
-            for i in range(m)
-        ]
-        # Pick most violated inactive constraint (largest w_j for j not in passive)
+        # Negative gradient w = c - H b with per-coordinate rounding bounds
         best_idx = -1
-        best_w = grad_tol
+        best_score = 0.0
         for j in range(m):
-            if not in_passive[j] and w[j] > best_w:
-                best_w = w[j]
-                best_idx = j
+            if in_passive[j] or j in blocked:
+                continue
+            hb_j = math.fsum(h_scaled[j][k] * b[k] for k in passive)
+            w_j = c_scaled[j] - hb_j
+            abs_scale_j = abs(c_scaled[j]) + math.fsum(
+                abs(h_scaled[j][k] * b[k]) for k in passive
+            )
+            bound_j = 64.0 * _FLOAT_EPS * abs_scale_j
+            if w_j > bound_j:
+                score = w_j / diag_sqrt[j]
+                if score > best_score:
+                    best_score = score
+                    best_idx = j
         if best_idx == -1:
             break
 
         in_passive[best_idx] = True
         passive.append(best_idx)
 
-        stalled = False
         for _ in range(max_inner):
             sub_sol = _solve_spd_submatrix(h_scaled, c_scaled, passive)
             min_sub = min(sub_sol)
@@ -1923,57 +2194,65 @@ def _lawson_hanson_qp(
                     b[i] = 0.0
                 for pos, idx in enumerate(passive):
                     b[idx] = sub_sol[pos]
+                blocked.clear()
                 break
 
             # Compute exact maximum feasible step alpha in [0, 1]
             alpha = 1.0
+            blocking_ratios: list[tuple[int, float]] = []
             for pos, idx in enumerate(passive):
                 s_val = sub_sol[pos]
                 if s_val <= 0.0:
                     denom = b[idx] - s_val
                     ratio = 0.0 if denom <= 0.0 else b[idx] / denom
+                    blocking_ratios.append((idx, ratio))
                     if ratio < alpha:
                         alpha = ratio
 
-            if alpha == 0.0 and b[best_idx] == 0.0:
-                # Entering variable cannot move strictly positive; remove and exit to prevent cycling
+            if (
+                alpha == 0.0
+                and best_idx in passive
+                and b[best_idx] == 0.0
+                and sub_sol[passive.index(best_idx)] <= 0.0
+            ):
+                # Entering variable cannot move strictly positive; block for current b
                 in_passive[best_idx] = False
                 passive = [idx for idx in passive if idx != best_idx]
-                stalled = True
+                blocked.add(best_idx)
                 break
 
             # Move b along feasible segment b + alpha * (s - b)
-            s_full = [0.0] * m
+            old_b = {idx: b[idx] for idx in passive}
             for pos, idx in enumerate(passive):
-                s_full[idx] = sub_sol[pos]
-            for idx in passive:
-                b[idx] = b[idx] + alpha * (s_full[idx] - b[idx])
+                b[idx] = old_b[idx] + alpha * (sub_sol[pos] - old_b[idx])
 
-            b_scale = max((abs(val) for val in b), default=0.0)
-            zero_tol = 1e-14 * max(1.0, b_scale)
+            # Evict ONLY indices with sub_sol[pos] <= 0.0 that reached the boundary
+            ratio_map = dict(blocking_ratios)
             next_passive: list[int] = []
             removed_any = False
             for pos, idx in enumerate(passive):
-                if b[idx] <= zero_tol or (sub_sol[pos] <= 0.0 and alpha == 1.0):
+                if sub_sol[pos] <= 0.0 and (
+                    b[idx] <= 1e-14 * old_b[idx]
+                    or ratio_map[idx] <= alpha + 1e-15 * max(1.0, alpha)
+                ):
                     b[idx] = 0.0
                     in_passive[idx] = False
                     removed_any = True
                 else:
+                    if b[idx] < 0.0:
+                        b[idx] = 0.0
                     next_passive.append(idx)
             if not removed_any:
-                # Force removal of the tightest blocking index to guarantee progress
-                block_idx = min(
-                    (idx for pos, idx in enumerate(passive) if sub_sol[pos] <= 0.0),
-                    key=lambda idx: b[idx],
-                )
+                block_idx = min(blocking_ratios, key=lambda pair: pair[1])[0]
                 b[block_idx] = 0.0
                 in_passive[block_idx] = False
                 next_passive = [idx for idx in passive if idx != block_idx]
             passive = next_passive
+            blocked.clear()
             if not passive:
+                for i in range(m):
+                    b[i] = 0.0
                 break
-        if stalled:
-            break
 
     # Final polish on passive set for machine-precision optimality
     if passive:
@@ -2085,18 +2364,17 @@ def project_non_negative_coherent(payload: Mapping[str, Any]) -> dict[str, Any]:
             require_non_negative_diag=True,
         )
         spd = _regularize_spd(w_mat, ridge_epsilon=ridge_epsilon, strict_psd_check=True)
-        p_mat, h_mat, v_mat = _solve_wls_projection_spd(
+        p_mat, u_mat = _solve_wls_projection_spd(
             structure.summing_matrix, spd.cholesky_lower
         )
         chol_w: list[list[float]] | None = spd.cholesky_lower
     else:
         diag_ones = [1.0] * n
-        p_mat, h_mat, v_mat = _solve_wls_projection_diagonal(
+        p_mat, u_mat = _solve_wls_projection_diagonal(
             structure.summing_matrix, diag_ones
         )
         chol_w = None
 
-    v_t = _transpose(v_mat)
     reconciled_bottom: list[list[float]] = []
     reconciled_forecasts: list[list[float]] = []
     active_set_sizes: list[int] = []
@@ -2105,9 +2383,9 @@ def project_non_negative_coherent(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     for y_hat in fc_2d:
         unconstrained_b = _mat_vec(p_mat, y_hat)
-        c_vec = _mat_vec(v_t, y_hat)
-        b_star, active_sz, kkt_v = _lawson_hanson_qp(
-            h_mat, c_vec, unconstrained_b=unconstrained_b
+        d_vec = _forward_substitute_vec(chol_w, y_hat) if chol_w is not None else y_hat
+        b_star, active_sz, kkt_v = _lawson_hanson_nnls(
+            u_mat, d_vec, unconstrained_b=unconstrained_b
         )
         if kkt_v > max_kkt:
             max_kkt = kkt_v
@@ -2669,9 +2947,12 @@ def reconcile_hierarchical_forecasts(payload: Mapping[str, Any]) -> dict[str, An
     )
 
     p_mat: list[list[float]] = internals["projection_matrix"]
-    h_mat: list[list[float]] | None = internals["h_mat"]
-    v_mat: list[list[float]] | None = internals["v_mat"]
-    v_t: list[list[float]] | None = _transpose(v_mat) if v_mat is not None else None
+    u_mat: list[list[float]] | None = internals["u_mat"]
+    weight_chol: list[list[float]] | None = internals["weight_chol"]
+    weight_diag: list[float] | None = internals["weight_diag"]
+    inv_sqrt_w: list[float] | None = (
+        [1.0 / math.sqrt(w) for w in weight_diag] if weight_diag is not None else None
+    )
 
     # Pre-index non-zero entries of P for fast zero-drift batch projection (8,760 / 35,040 steps)
     p_nonzero: list[tuple[tuple[int, float], ...]] = [
@@ -2690,10 +2971,14 @@ def reconcile_hierarchical_forecasts(payload: Mapping[str, Any]) -> dict[str, An
         ]
         if non_negative and any(val < 0.0 for val in b_tilde):
             nn_projected_horizons += 1
-            if h_mat is not None and v_t is not None:
-                c_vec = _mat_vec(v_t, y_hat)
-                b_tilde, _, kkt_v = _lawson_hanson_qp(
-                    h_mat, c_vec, unconstrained_b=b_tilde
+            if u_mat is not None:
+                if weight_chol is not None:
+                    d_vec = _forward_substitute_vec(weight_chol, y_hat)
+                else:
+                    assert inv_sqrt_w is not None
+                    d_vec = [y_hat[i] * inv_sqrt_w[i] for i in range(n_total)]
+                b_tilde, _, kkt_v = _lawson_hanson_nnls(
+                    u_mat, d_vec, unconstrained_b=b_tilde
                 )
                 assert nn_kkt_max is not None
                 if kkt_v > nn_kkt_max:
