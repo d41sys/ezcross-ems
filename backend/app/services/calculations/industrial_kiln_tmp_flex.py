@@ -2160,40 +2160,7 @@ def _solve_coupled_with_feeder(
     e_hi_req = kiln.e_hi_mwh
     e_tol = _FEAS_REL_TOL * max(1.0, e_lo_req)
 
-    # Check if lambda == 0 is already feasible
-    sol_zero_lo = _evaluate_coupled_lagrangian(
-        tmp=tmp,
-        kiln=kiln,
-        feeder_cap_mw=feeder_cap_mw,
-        q_max_eff=q_max_eff,
-        env_min=env_min,
-        env_max=env_max,
-        lam=0.0,
-        prefer_high_energy=False,
-    )
-    sol_zero_hi = _evaluate_coupled_lagrangian(
-        tmp=tmp,
-        kiln=kiln,
-        feeder_cap_mw=feeder_cap_mw,
-        q_max_eff=q_max_eff,
-        env_min=env_min,
-        env_max=env_max,
-        lam=0.0,
-        prefer_high_energy=True,
-    )
-
-    # Case A: Optimal unconstrained energy overlaps [e_lo_req, e_hi_req]
-    hi_ok = e_hi_req is None or sol_zero_lo.kiln_energy_mwh <= e_hi_req + e_tol
-    lo_ok = sol_zero_hi.kiln_energy_mwh >= e_lo_req - e_tol
-    if lo_ok and hi_ok:
-        if sol_zero_lo.kiln_energy_mwh >= e_lo_req - e_tol:
-            return sol_zero_lo, 0.0, 0.0, q_max_eff, env_min, env_max
-        if e_hi_req is not None and sol_zero_hi.kiln_energy_mwh <= e_hi_req + e_tol:
-            return sol_zero_hi, 0.0, 0.0, q_max_eff, env_min, env_max
-        sol_comb = _convex_combine_coupled(sol_zero_lo, sol_zero_hi, e_lo_req)
-        return sol_comb, 0.0, 0.0, q_max_eff, env_min, env_max
-
-    # Characteristic cost scale for bracketing lambda
+    # Characteristic cost scale for dual perturbation and bracketing
     max_price_scale = max(
         1.0,
         max(abs(v) for v in kiln.c_th_e),
@@ -2202,39 +2169,64 @@ def _solve_coupled_with_feeder(
         / max(1e-9, min(kiln.e_cop) * tmp.specific_energy),
     )
 
-    if sol_zero_hi.kiln_energy_mwh < e_lo_req - e_tol:
-        # Case B: Lower bound E >= e_lo_req is binding -> lam* > 0
-        target_e = e_lo_req
-        lam_lo = 0.0
-        sol_lo = sol_zero_lo
-        step = max_price_scale
-        lam_hi = step
-        sol_hi = _evaluate_coupled_lagrangian(
+    def _eval_at(lam_val: float, prefer_high: bool) -> _CoupledSolution:
+        return _evaluate_coupled_lagrangian(
             tmp=tmp,
             kiln=kiln,
             feeder_cap_mw=feeder_cap_mw,
             q_max_eff=q_max_eff,
             env_min=env_min,
             env_max=env_max,
-            lam=lam_hi,
-            prefer_high_energy=True,
+            lam=lam_val,
+            prefer_high_energy=prefer_high,
         )
+
+    def _eval_extreme(lam_val: float, *, want_max: bool) -> _CoupledSolution:
+        s_a = _eval_at(lam_val, False)
+        s_b = _eval_at(lam_val, True)
+        if want_max:
+            return s_a if s_a.kiln_energy_mwh >= s_b.kiln_energy_mwh else s_b
+        return s_a if s_a.kiln_energy_mwh <= s_b.kiln_energy_mwh else s_b
+
+    # Lexicographic face selection at lam == 0 via symmetric dual perturbation +/- eps_zero:
+    # min L(x, -eps) strictly minimizes E(x) over the lam=0 optimal face, and
+    # min L(x, +eps) strictly maximizes E(x) over the lam=0 optimal face,
+    # regardless of multi-step chest coupling or variable electric_cop.
+    eps_zero = max(1e-12 * max_price_scale, 1e-12)
+    sol_zero_lo = _eval_extreme(-eps_zero, want_max=False)
+    sol_zero_hi = _eval_extreme(eps_zero, want_max=True)
+
+    # Case A: Optimal unconstrained face at lam == 0 overlaps [e_lo_req, e_hi_req]
+    hi_ok = e_hi_req is None or sol_zero_lo.kiln_energy_mwh <= e_hi_req + e_tol
+    lo_ok = sol_zero_hi.kiln_energy_mwh >= e_lo_req - e_tol
+    if lo_ok and hi_ok:
+        if sol_zero_lo.kiln_energy_mwh >= e_lo_req - e_tol:
+            return sol_zero_lo, 0.0, 0.0, q_max_eff, env_min, env_max
+        if e_hi_req is not None and sol_zero_hi.kiln_energy_mwh <= e_hi_req + e_tol:
+            return sol_zero_hi, 0.0, 0.0, q_max_eff, env_min, env_max
+        target_zero = e_hi_req if e_hi_req is not None else e_lo_req
+        sol_comb = _convex_combine_coupled(sol_zero_lo, sol_zero_hi, target_zero)
+        gap_zero = (
+            0.5
+            * eps_zero
+            * max(0.0, sol_zero_hi.kiln_energy_mwh - sol_zero_lo.kiln_energy_mwh)
+        )
+        return sol_comb, 0.0, gap_zero, q_max_eff, env_min, env_max
+
+    if sol_zero_hi.kiln_energy_mwh < e_lo_req - e_tol:
+        # Case B: Lower bound E >= e_lo_req is binding -> lam* > 0
+        target_e = e_lo_req
+        lam_lo = eps_zero
+        sol_lo = sol_zero_hi
+        lam_hi = max(max_price_scale, 2.0 * eps_zero)
+        sol_hi = _eval_extreme(lam_hi, want_max=True)
         for _ in range(40):
             if sol_hi.kiln_energy_mwh >= target_e - e_tol:
                 break
             lam_lo = lam_hi
             sol_lo = sol_hi
             lam_hi *= 2.0
-            sol_hi = _evaluate_coupled_lagrangian(
-                tmp=tmp,
-                kiln=kiln,
-                feeder_cap_mw=feeder_cap_mw,
-                q_max_eff=q_max_eff,
-                env_min=env_min,
-                env_max=env_max,
-                lam=lam_hi,
-                prefer_high_energy=True,
-            )
+            sol_hi = _eval_extreme(lam_hi, want_max=True)
         if sol_hi.kiln_energy_mwh < target_e - e_tol:
             raise ValueError(
                 f"Infeasible coupled plant dispatch: max deliverable kiln thermal energy "
@@ -2244,42 +2236,25 @@ def _solve_coupled_with_feeder(
         # Case C: Upper bound E <= e_hi_req is binding -> lam* < 0
         assert e_hi_req is not None
         target_e = e_hi_req
-        lam_hi = 0.0
-        sol_hi = sol_zero_hi
-        lam_lo = -max_price_scale
-        sol_lo = _evaluate_coupled_lagrangian(
-            tmp=tmp,
-            kiln=kiln,
-            feeder_cap_mw=feeder_cap_mw,
-            q_max_eff=q_max_eff,
-            env_min=env_min,
-            env_max=env_max,
-            lam=lam_lo,
-            prefer_high_energy=False,
-        )
+        lam_hi = -eps_zero
+        sol_hi = sol_zero_lo
+        lam_lo = -max(max_price_scale, 2.0 * eps_zero)
+        sol_lo = _eval_extreme(lam_lo, want_max=False)
         for _ in range(40):
             if sol_lo.kiln_energy_mwh <= target_e + e_tol:
                 break
             lam_hi = lam_lo
             sol_hi = sol_lo
             lam_lo *= 2.0
-            sol_lo = _evaluate_coupled_lagrangian(
-                tmp=tmp,
-                kiln=kiln,
-                feeder_cap_mw=feeder_cap_mw,
-                q_max_eff=q_max_eff,
-                env_min=env_min,
-                env_max=env_max,
-                lam=lam_lo,
-                prefer_high_energy=False,
-            )
+            sol_lo = _eval_extreme(lam_lo, want_max=False)
         if sol_lo.kiln_energy_mwh > target_e + e_tol:
             raise ValueError(
                 f"Infeasible coupled plant dispatch: min forced kiln thermal energy "
                 f"({sol_lo.kiln_energy_mwh:.6g} MWh) > max allowed ({target_e:.6g} MWh)"
             )
 
-    # Bisect [lam_lo, lam_hi] maintaining E(lam_lo) <= target_e <= E(lam_hi)
+    # Bisect [lam_lo, lam_hi] strictly preserving E(sol_lo) <= target_e <= E(sol_hi).
+    # Never overwrite a valid bracket endpoint with a candidate that breaks the invariant.
     for _ in range(70):
         gap_lam = lam_hi - lam_lo
         if gap_lam <= 1e-13 * max(1.0, abs(lam_lo), abs(lam_hi)):
@@ -2287,16 +2262,7 @@ def _solve_coupled_with_feeder(
         lam_mid = 0.5 * (lam_lo + lam_hi)
         if lam_mid == lam_lo or lam_mid == lam_hi:
             break
-        sol_mid = _evaluate_coupled_lagrangian(
-            tmp=tmp,
-            kiln=kiln,
-            feeder_cap_mw=feeder_cap_mw,
-            q_max_eff=q_max_eff,
-            env_min=env_min,
-            env_max=env_max,
-            lam=lam_mid,
-            prefer_high_energy=False,
-        )
+        sol_mid = _eval_at(lam_mid, False)
         if sol_mid.kiln_energy_mwh < target_e:
             lam_lo = lam_mid
             sol_lo = sol_mid
@@ -2304,27 +2270,20 @@ def _solve_coupled_with_feeder(
             lam_hi = lam_mid
             sol_hi = sol_mid
 
-    # Ensure tightest primal bracket endpoints with exact tie-breaking
-    sol_lo = _evaluate_coupled_lagrangian(
-        tmp=tmp,
-        kiln=kiln,
-        feeder_cap_mw=feeder_cap_mw,
-        q_max_eff=q_max_eff,
-        env_min=env_min,
-        env_max=env_max,
-        lam=lam_lo,
-        prefer_high_energy=False,
+    # Safety-belt lexicographic perturbation if either bracket endpoint is outside tolerance
+    eps_end = max(
+        1e-11 * max(1.0, max_price_scale, abs(lam_lo), abs(lam_hi)),
+        16.0 * math.ulp(max(1.0, abs(lam_lo), abs(lam_hi))),
     )
-    sol_hi = _evaluate_coupled_lagrangian(
-        tmp=tmp,
-        kiln=kiln,
-        feeder_cap_mw=feeder_cap_mw,
-        q_max_eff=q_max_eff,
-        env_min=env_min,
-        env_max=env_max,
-        lam=lam_hi,
-        prefer_high_energy=True,
-    )
+    if sol_lo.kiln_energy_mwh > target_e + e_tol:
+        lam_lo -= eps_end
+        sol_lo = _eval_extreme(lam_lo, want_max=False)
+    if sol_hi.kiln_energy_mwh < target_e - e_tol:
+        lam_hi += eps_end
+        sol_hi = _eval_extreme(lam_hi, want_max=True)
+
+    assert sol_lo.kiln_energy_mwh <= target_e + e_tol
+    assert sol_hi.kiln_energy_mwh >= target_e - e_tol
 
     sol_star = _convex_combine_coupled(sol_lo, sol_hi, target_e)
     lam_star = 0.5 * (lam_lo + lam_hi)

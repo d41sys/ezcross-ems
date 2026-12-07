@@ -1921,3 +1921,147 @@ def test_additional_edge_branches_for_high_coverage() -> None:
     assert pwl_rd.total_raw_width() == 0.0
     pwl_rd._trim_right_raw(5.0)
     assert pwl_rd.total_raw_width() == 0.0
+
+
+def test_coupled_dual_kink_tie_breaking_and_bracket_preservation_reproducers() -> None:
+    """Regression tests for dual-kink tie-breaking, bracket preservation, and variable-COP face selection."""
+    # Reproducer 1: Dual kink at lam* = 50.0 with feeder_cap=[20, 6] and elec_max=[0, 6]
+    # Previously, post-bisection overwrite inverted the valid bracket -> 0.0 MWh & moisture_spec_met=False.
+    rep1: dict[str, Any] = {
+        "electricity_prices_eur_per_mwh": [50.0, 20.0],
+        "gas_prices_eur_per_mwh": 88.0,
+        "dt_h": 1.0,
+        "feeder_cap_mw": [20.0, 6.0],
+        "tmp": {
+            "pulp_draw_adt_per_h": 5.0,
+            "specific_energy_mwh_per_adt": 1.0,
+            "min_refiner_load_mw": 0.0,
+            "max_refiner_load_mw": 10.0,
+            "chest_min_adt": 0.0,
+            "chest_max_adt": 10.0,
+            "chest_initial_adt": 5.0,
+            "chest_terminal_target_adt": 5.0,
+            "retention_alpha": 1.0,
+        },
+        "kiln": {
+            "dry_mass_tonnes": 40.0,
+            "initial_moisture": 0.50,
+            "critical_moisture": 0.25,
+            "equilibrium_moisture": 0.05,
+            "target_final_moisture": 0.40,
+            "latent_heat_mwh_per_tonne": 1.0,
+            "evaporation_efficiency": 1.0,
+            "electric_max_thermal_mw": [0.0, 6.0],
+            "electric_cop": 1.0,
+            "gas_max_thermal_mw": 0.0,
+            "max_product_temp_c": 200.0,
+            "thermal_resistance_c_per_mw": 10.0,
+        },
+    }
+    res1 = optimize_industrial_plant_portfolio(rep1)
+    lp1 = _solve_portfolio_highs_lp(rep1)
+    assert res1["kiln"]["optimized"]["total_thermal_mwh"] == pytest.approx(
+        4.0, abs=1e-9
+    )
+    assert res1["kpis"]["moisture_spec_met"] is True
+    assert res1["kpis"]["feeder_cap_met"] is True
+    assert abs(res1["kpis"]["optimized_cost_eur"] - lp1) < 1e-9
+    assert (
+        res1["kpis"]["optimized_cost_eur"] <= res1["kpis"]["baseline_cost_eur"] + 1e-9
+    )
+
+    # Reproducer 2: Case A at lam == 0 under negative prices with variable electric_cop=[1.0, 3.0]
+    # Optimal face spans E in [6, 18] MWh at -160 EUR; must land inside [10, 12] MWh (12.0 MWh).
+    rep2: dict[str, Any] = {
+        "electricity_prices_eur_per_mwh": [-10.0, -10.0],
+        "gas_prices_eur_per_mwh": [50.0, 50.0],
+        "dt_h": 1.0,
+        "feeder_cap_mw": [10.0, 6.0],
+        "tmp": {
+            "pulp_draw_adt_per_h": 5.0,
+            "specific_energy_mwh_per_adt": 1.0,
+            "min_refiner_load_mw": 0.0,
+            "max_refiner_load_mw": 10.0,
+            "standby_power_mw": 0.0,
+            "chest_min_adt": 0.0,
+            "chest_max_adt": 10.0,
+            "chest_initial_adt": 5.0,
+            "chest_terminal_target_adt": 5.0,
+            "retention_alpha": 1.0,
+        },
+        "kiln": {
+            "dry_mass_tonnes": 100.0,
+            "initial_moisture": 0.50,
+            "critical_moisture": 0.25,
+            "equilibrium_moisture": 0.05,
+            "target_final_moisture": 0.40,
+            "min_final_moisture": 0.38,
+            "latent_heat_mwh_per_tonne": 1.0,
+            "evaporation_efficiency": 1.0,
+            "electric_max_thermal_mw": [6.0, 18.0],
+            "electric_cop": [1.0, 3.0],
+            "gas_max_thermal_mw": 0.0,
+            "max_product_temp_c": 500.0,
+            "thermal_resistance_c_per_mw": 1.0,
+        },
+    }
+    res2 = optimize_industrial_plant_portfolio(rep2)
+    lp2 = _solve_portfolio_highs_lp(rep2)
+    assert res2["kiln"]["optimized"]["total_thermal_mwh"] == pytest.approx(
+        12.0, abs=1e-9
+    )
+    assert res2["kpis"]["moisture_spec_met"] is True
+    assert res2["kpis"]["feeder_cap_met"] is True
+    assert abs(res2["kpis"]["optimized_cost_eur"] - lp2) < 1e-9
+    assert (
+        res2["kpis"]["optimized_cost_eur"] <= res2["kpis"]["baseline_cost_eur"] + 1e-9
+    )
+
+    # 3-step variable COP = [3.0, 1.0, 3.0] dual-kink tie tests across positive & negative prices
+    for elec_prices, target_x, min_x in (
+        ([30.0, 30.0, 30.0], 0.32, None),
+        ([60.0, 30.0, 60.0], 0.35, None),
+        ([-15.0, -15.0, -15.0], 0.40, 0.36),
+        ([-20.0, -5.0, -20.0], 0.42, 0.39),
+    ):
+        rep3: dict[str, Any] = {
+            "electricity_prices_eur_per_mwh": elec_prices,
+            "gas_prices_eur_per_mwh": [60.0, 60.0, 60.0],
+            "dt_h": 1.0,
+            "feeder_cap_mw": [8.0, 12.0, 8.0],
+            "tmp": {
+                "pulp_draw_adt_per_h": 5.0,
+                "specific_energy_mwh_per_adt": 1.0,
+                "min_refiner_load_mw": 0.0,
+                "max_refiner_load_mw": 10.0,
+                "chest_min_adt": 0.0,
+                "chest_max_adt": 15.0,
+                "chest_initial_adt": 5.0,
+                "chest_terminal_target_adt": 5.0,
+                "retention_alpha": 1.0,
+            },
+            "kiln": {
+                "dry_mass_tonnes": 100.0,
+                "initial_moisture": 0.50,
+                "critical_moisture": 0.25,
+                "equilibrium_moisture": 0.05,
+                "target_final_moisture": target_x,
+                "min_final_moisture": min_x,
+                "latent_heat_mwh_per_tonne": 1.0,
+                "evaporation_efficiency": 1.0,
+                "electric_max_thermal_mw": [18.0, 8.0, 18.0],
+                "electric_cop": [3.0, 1.0, 3.0],
+                "gas_max_thermal_mw": 0.0,
+                "max_product_temp_c": 500.0,
+                "thermal_resistance_c_per_mw": 1.0,
+            },
+        }
+        res3 = optimize_industrial_plant_portfolio(rep3)
+        lp3 = _solve_portfolio_highs_lp(rep3)
+        assert res3["kpis"]["moisture_spec_met"] is True
+        assert res3["kpis"]["feeder_cap_met"] is True
+        assert abs(res3["kpis"]["optimized_cost_eur"] - lp3) < 1e-9
+        assert (
+            res3["kpis"]["optimized_cost_eur"]
+            <= res3["kpis"]["baseline_cost_eur"] + 1e-9
+        )
