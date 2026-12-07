@@ -559,6 +559,101 @@ def test_irr_multiple_roots_scale_invariance_and_extreme_discounting() -> None:
     assert res_high_r["discounted_payback_years"] is None
 
 
+def test_r3_near_tangent_polynomials_tiny_crf_and_escalation_overflow() -> None:
+    # 1. Near-tangent +/- 5e-14 polynomial counterexamples
+    r_no_root = evaluate_financial_metrics(
+        {"cashflows_eur": [0.0625 + 5e-14, -0.5, 1.5, -2.0, 1.0]}
+    )
+    assert r_no_root["irr_status"] == "no_root"
+    assert r_no_root["irr"] is None
+    assert r_no_root["irr_roots"] == []
+
+    cfs_split_2 = [0.0625 - 5e-14, -0.5, 1.5, -2.0, 1.0]
+    r_split_2 = evaluate_financial_metrics({"cashflows_eur": cfs_split_2})
+    assert r_split_2["irr_status"] == "multiple_roots"
+    assert len(r_split_2["irr_roots"]) == 2
+    for root in r_split_2["irr_roots"]:
+        assert abs(_ref_npv(cfs_split_2, root)) < 1e-12
+
+    cfs_one_root = [-0.128 - 5e-14, 0.8, -1.6, 1.0]
+    r_one_root = evaluate_financial_metrics({"cashflows_eur": cfs_one_root})
+    assert r_one_root["irr_status"] == "unique"
+    assert r_one_root["irr"] is not None
+    assert len(r_one_root["irr_roots"]) == 1
+    assert r_one_root["irr"] == pytest.approx(0.25, abs=1e-9)
+    assert abs(_ref_npv(cfs_one_root, r_one_root["irr"])) < 1e-12
+
+    cfs_three_roots = [-0.128 + 5e-14, 0.8, -1.6, 1.0]
+    r_three_roots = evaluate_financial_metrics({"cashflows_eur": cfs_three_roots})
+    assert r_three_roots["irr_status"] == "multiple_roots"
+    assert len(r_three_roots["irr_roots"]) == 3
+    for root in r_three_roots["irr_roots"]:
+        assert abs(_ref_npv(cfs_three_roots, root)) < 1e-12
+
+    cfs_cubic_shift = [-0.125 - 5e-14, 0.75, -1.5, 1.0]
+    r_cubic_shift = evaluate_financial_metrics({"cashflows_eur": cfs_cubic_shift})
+    expected_cubic_r = (1.0 / (0.5 + (5e-14 ** (1.0 / 3.0)))) - 1.0
+    assert r_cubic_shift["irr_status"] == "unique"
+    assert r_cubic_shift["irr"] is not None
+    assert abs(r_cubic_shift["irr"] - expected_cubic_r) < 1e-7
+    assert abs(_ref_npv(cfs_cubic_shift, r_cubic_shift["irr"])) < 1e-15
+
+    # 2. Cancellation-free & zero-division-free CRF for tiny discount rates
+    for tiny_r in (1e-16, 1e-15, 1e-12, 1e-320):
+        res_crf = evaluate_financial_metrics(
+            {
+                "capex_eur": 100.0,
+                "annual_net_savings_eur": 20.0,
+                "project_lifetime_years": 10,
+                "discount_rate": tiny_r,
+            }
+        )
+        assert res_crf["crf"] == pytest.approx(0.1, rel=1e-12)
+        assert math.isfinite(res_crf["annualized_net_value_eur"])
+
+    # 3. Overflow-safe escalation cashflow builder & safe fsum/ratio guards
+    res_zero_sav = evaluate_financial_metrics(
+        {
+            "capex_eur": 100.0,
+            "annual_net_savings_eur": 0.0,
+            "project_lifetime_years": 400,
+            "annual_escalation_rate": 10.0,
+        }
+    )
+    assert math.isfinite(res_zero_sav["npv_eur"])
+    assert res_zero_sav["npv_eur"] == pytest.approx(-100.0)
+
+    with pytest.raises(ValueError, match="overflow"):
+        evaluate_financial_metrics(
+            {
+                "capex_eur": 100.0,
+                "annual_net_savings_eur": 10.0,
+                "project_lifetime_years": 400,
+                "annual_escalation_rate": 10.0,
+            }
+        )
+
+    res_underflow_esc = evaluate_financial_metrics(
+        {
+            "capex_eur": 100.0,
+            "annual_net_savings_eur": 10.0,
+            "project_lifetime_years": 400,
+            "annual_escalation_rate": -0.9,
+        }
+    )
+    assert math.isfinite(res_underflow_esc["npv_eur"])
+
+    with pytest.raises(ValueError, match="overflow"):
+        evaluate_financial_metrics(
+            {"cashflows_eur": [1e308, 1e308], "discount_rate": 0.0}
+        )
+
+    with pytest.raises(ValueError, match="overflow"):
+        evaluate_financial_metrics(
+            {"cashflows_eur": [-1e-308, 1e308], "discount_rate": 0.0}
+        )
+
+
 def test_payback_edge_cases() -> None:
     # Exact fractional simple & discounted payback
     res = evaluate_financial_metrics(

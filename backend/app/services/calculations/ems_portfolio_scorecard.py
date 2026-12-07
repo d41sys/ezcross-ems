@@ -385,6 +385,17 @@ def _validate_metric_value(value: Any, spec: _MetricSpec, context: str) -> float
 # ---------------------------------------------------------------------------
 
 
+def _safe_fsum(values: Sequence[float], context: str) -> float:
+    """Exact ``math.fsum`` converting float64 overflow into ``ValueError``."""
+    try:
+        total = math.fsum(values)
+    except OverflowError as exc:
+        raise ValueError(f"{context} overflow: sum exceeds float64 range") from exc
+    if not math.isfinite(total):
+        raise ValueError(f"{context} overflow: sum exceeds float64 range")
+    return total
+
+
 def _discount_cashflow(
     cf: float, t: int, discount_rate: float, log_base: float
 ) -> float:
@@ -409,8 +420,8 @@ def _discount_cashflow(
 def _compute_npv(cashflows: Sequence[float], discount_rate: float) -> float:
     """Compute exact Net Present Value via ``math.fsum``."""
     if discount_rate == 0.0:
-        return math.fsum(cashflows)
-    log_base = math.log(1.0 + discount_rate)
+        return _safe_fsum(cashflows, "NPV")
+    log_base = math.log1p(discount_rate)
     terms: list[float] = []
     for t, cf in enumerate(cashflows):
         if cf == 0.0:
@@ -418,10 +429,7 @@ def _compute_npv(cashflows: Sequence[float], discount_rate: float) -> float:
         disc_cf = _discount_cashflow(cf, t, discount_rate, log_base)
         if disc_cf != 0.0:
             terms.append(disc_cf)
-    result = math.fsum(terms)
-    if not math.isfinite(result):
-        raise ValueError("NPV overflow: discounted cashflow sum exceeds float64 range")
-    return result
+    return _safe_fsum(terms, "NPV")
 
 
 def _eval_poly(coeffs: Sequence[float], u: float) -> float:
@@ -626,12 +634,16 @@ def _find_poly_roots_unit_interval(raw_coeffs: Sequence[float]) -> list[float]:
         found: list[float] = []
 
         # Catch exact zeros and multiple roots (even or odd multiplicity >= 2)
-        # at interior critical points; since P is strictly monotonic between
-        # consecutive critical points, no other root can lie in adjacent intervals.
+        # at interior critical points using an exact per-point float64 evaluation
+        # condition bound; since P is strictly monotonic between consecutive
+        # critical points, no other root can lie in adjacent intervals.
         multiple_root_indices: set[int] = set()
         for idx in range(1, len(grid) - 1):
-            if abs(vals[idx]) <= 1e-13:
-                found.append(grid[idx])
+            u_mid = grid[idx]
+            cond_sum = math.fsum(abs(c) * (u_mid**j) for j, c in enumerate(coeffs))
+            eval_tol = max(1e-300, 16.0 * _FLOAT_EPS * cond_sum)
+            if abs(vals[idx]) <= eval_tol:
+                found.append(u_mid)
                 multiple_root_indices.add(idx)
 
         for idx in range(len(grid) - 1):
@@ -794,7 +806,7 @@ def _compute_payback(
     Returns ``(payback_years, is_sustained)``. Returns ``(None, False)`` when
     the cumulative discounted cashflow never recovers to ``>= 0``.
     """
-    log_base = 0.0 if discount_rate == 0.0 else math.log(1.0 + discount_rate)
+    log_base = 0.0 if discount_rate == 0.0 else math.log1p(discount_rate)
     discounted = [
         _discount_cashflow(cf, t, discount_rate, log_base)
         for t, cf in enumerate(cashflows)
@@ -802,7 +814,7 @@ def _compute_payback(
 
     cumulative: list[float] = []
     for t in range(len(discounted)):
-        cumulative.append(math.fsum(discounted[: t + 1]))
+        cumulative.append(_safe_fsum(discounted[: t + 1], "payback"))
 
     first_neg_idx: int | None = None
     for idx, val in enumerate(cumulative):
@@ -828,16 +840,18 @@ def _compute_payback(
 
 
 def _capital_recovery_factor(discount_rate: float, lifetime_years: int) -> float:
-    """Return exact Capital Recovery Factor (CRF) for the given rate & lifetime."""
+    """Return exact, cancellation-free Capital Recovery Factor (CRF)."""
     if discount_rate == 0.0:
         return 1.0 / float(lifetime_years)
-    log_factor = float(lifetime_years) * math.log(1.0 + discount_rate)
+    log_factor = float(lifetime_years) * math.log1p(discount_rate)
     if log_factor > 709.0:
         return discount_rate
     if log_factor < -709.0:
         return 0.0
-    factor = (1.0 + discount_rate) ** lifetime_years
-    return (discount_rate * factor) / (factor - 1.0)
+    denom = math.expm1(log_factor)
+    if denom == 0.0:
+        return 1.0 / float(lifetime_years)
+    return (discount_rate * math.exp(log_factor)) / denom
 
 
 def evaluate_financial_metrics(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -888,10 +902,30 @@ def evaluate_financial_metrics(payload: Mapping[str, Any]) -> dict[str, Any]:
             data.get("annual_escalation_rate", 0.0), "annual_escalation_rate"
         )
         cashflows = [-capex]
+        log_esc = 0.0 if escalation == 0.0 else math.log1p(escalation)
         for year in range(1, lifetime_years + 1):
-            cf_t = annual_savings * ((1.0 + escalation) ** (year - 1))
+            if annual_savings == 0.0:
+                cf_t = 0.0
+            elif escalation == 0.0 or year == 1:
+                cf_t = annual_savings
+            else:
+                log_scale = float(year - 1) * log_esc
+                if log_scale < -709.0:
+                    cf_t = 0.0
+                elif log_scale > 709.0:
+                    raise ValueError(
+                        "Escalation overflow: annual_escalation_rate and "
+                        "project_lifetime_years exceed float64 range"
+                    )
+                else:
+                    cf_t = annual_savings * ((1.0 + escalation) ** (year - 1))
+                    if not math.isfinite(cf_t):
+                        raise ValueError(
+                            "Escalation overflow: escalated cashflow exceeds "
+                            "float64 range"
+                        )
             if year == lifetime_years:
-                cf_t = math.fsum([cf_t, salvage])
+                cf_t = _safe_fsum([cf_t, salvage], "cashflow")
             cashflows.append(cf_t)
 
     npv_eur = _compute_npv(cashflows, discount_rate)
@@ -906,30 +940,25 @@ def evaluate_financial_metrics(payload: Mapping[str, Any]) -> dict[str, Any]:
     simple_pb, simple_pb_sustained = _compute_payback(cashflows, 0.0)
     disc_pb, disc_pb_sustained = _compute_payback(cashflows, discount_rate)
 
-    log_base = 0.0 if discount_rate == 0.0 else math.log(1.0 + discount_rate)
+    log_base = 0.0 if discount_rate == 0.0 else math.log1p(discount_rate)
     pv_inflow_terms: list[float] = []
     pv_outflow_terms: list[float] = []
-    undisc_inflows: list[float] = []
     undisc_outflows: list[float] = []
     for t, cf in enumerate(cashflows):
         if cf > 0.0:
             pv_inflow_terms.append(_discount_cashflow(cf, t, discount_rate, log_base))
-            undisc_inflows.append(cf)
         elif cf < 0.0:
             pv_outflow_terms.append(_discount_cashflow(-cf, t, discount_rate, log_base))
             undisc_outflows.append(-cf)
 
-    pv_inflows = math.fsum(pv_inflow_terms)
-    pv_outflows = math.fsum(pv_outflow_terms)
-    total_inflows = math.fsum(undisc_inflows)
-    total_outflows = math.fsum(undisc_outflows)
-    net_undiscounted = math.fsum(cashflows)
+    pv_inflows = _safe_fsum(pv_inflow_terms, "pv_inflows")
+    pv_outflows = _safe_fsum(pv_outflow_terms, "pv_outflows")
+    total_outflows = _safe_fsum(undisc_outflows, "total_outflows")
+    net_undiscounted = _safe_fsum(cashflows, "net_undiscounted")
 
     bcr: float | None = (pv_inflows / pv_outflows) if pv_outflows > 0.0 else None
     roi_pct: float | None = (
-        ((total_inflows - total_outflows) / total_outflows) * 100.0
-        if total_outflows > 0.0
-        else None
+        (net_undiscounted / total_outflows) * 100.0 if total_outflows > 0.0 else None
     )
     discounted_roi_pct: float | None = (
         (npv_eur / pv_outflows) * 100.0 if pv_outflows > 0.0 else None
@@ -937,6 +966,15 @@ def evaluate_financial_metrics(payload: Mapping[str, Any]) -> dict[str, Any]:
 
     crf = _capital_recovery_factor(discount_rate, lifetime_years)
     annualized_net_value = npv_eur * crf
+
+    for metric_name, metric_val in (
+        ("bcr", bcr),
+        ("roi_pct", roi_pct),
+        ("discounted_roi_pct", discounted_roi_pct),
+        ("annualized_net_value_eur", annualized_net_value),
+    ):
+        if metric_val is not None and not math.isfinite(metric_val):
+            raise ValueError(f"Financial overflow: {metric_name} exceeds float64 range")
 
     return {
         "discount_rate": discount_rate,
