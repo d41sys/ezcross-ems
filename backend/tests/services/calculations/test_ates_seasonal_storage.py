@@ -6,7 +6,9 @@ import math
 import random
 from typing import Any
 
+import numpy as np
 import pytest
+from scipy.optimize import Bounds, LinearConstraint, milp  # type: ignore[import-untyped]
 
 from app.services.calculations.ates_seasonal_storage import (
     aquifer_imbalance_ratio,
@@ -943,6 +945,323 @@ def test_randomized_negative_price_and_pv_regeneration_pairwise_optimality() -> 
                     assert (c_i_1 + c_j_1) >= (c_i_0 + c_j_0) - 1e-6, (
                         f"trial {trial}: moving {d} from step {1 + i} to {1 + j} "
                         f"reduced cost by {(c_i_0 + c_j_0) - (c_i_1 + c_j_1):.6f} EUR"
+                    )
+
+
+def _exact_regen_step_cost_eur(
+    *,
+    x_kw: float,
+    m_elec: float,
+    pv_val: float,
+    export_limit: float | None,
+    imp_p: float,
+    exp_p: float,
+) -> float:
+    p_load = x_kw * m_elec
+    net = p_load - pv_val
+    if net >= 0.0:
+        return net * imp_p
+    surplus = -net
+    exp_kw = surplus if export_limit is None else min(surplus, export_limit)
+    return -exp_kw * exp_p
+
+
+def _solve_exact_regeneration_milp_cost(
+    *,
+    q_total_kw: float,
+    cap_eff_kw: float,
+    m_elec: float,
+    pv_list: list[float],
+    export_limit: float | None,
+    imp_list: list[float],
+    exp_list: list[float],
+) -> float:
+    """Solve the exact sequential piecewise-linear regeneration allocation via MILP."""
+    n_warm = len(pv_list)
+    tranches_all: list[list[tuple[float, float]]] = []
+    for i in range(n_warm):
+        pv_val = pv_list[i]
+        curt_e = max(0.0, pv_val - export_limit) if export_limit is not None else 0.0
+        exp_e = pv_val - curt_e
+        w0 = min(cap_eff_kw, curt_e / m_elec) if m_elec > 0.0 else 0.0
+        w1 = min(max(0.0, cap_eff_kw - w0), exp_e / m_elec) if m_elec > 0.0 else 0.0
+        w2 = max(0.0, cap_eff_kw - w0 - w1)
+        tr: list[tuple[float, float]] = []
+        if w0 > 1e-12:
+            tr.append((0.0, w0))
+        if w1 > 1e-12:
+            tr.append((exp_list[i], w1))
+        if w2 > 1e-12:
+            tr.append((imp_list[i], w2))
+        tranches_all.append(tr)
+
+    y_idx: list[list[int]] = []
+    z_idx: list[list[int]] = []
+    c_obj: list[float] = []
+    lb: list[float] = []
+    ub: list[float] = []
+    integrality: list[int] = []
+    for tr in tranches_all:
+        yi: list[int] = []
+        for p, w in tr:
+            yi.append(len(c_obj))
+            c_obj.append(p * m_elec)
+            lb.append(0.0)
+            ub.append(w)
+            integrality.append(0)
+        y_idx.append(yi)
+    for tr in tranches_all:
+        zi: list[int] = []
+        for _ in range(len(tr) - 1):
+            zi.append(len(c_obj))
+            c_obj.append(0.0)
+            lb.append(0.0)
+            ub.append(1.0)
+            integrality.append(1)
+        z_idx.append(zi)
+
+    n_vars = len(c_obj)
+    rows: list[np.ndarray] = []
+    rlb: list[float] = []
+    rub: list[float] = []
+
+    total_row = np.zeros(n_vars)
+    for yi in y_idx:
+        for idx in yi:
+            total_row[idx] = 1.0
+    rows.append(total_row)
+    rlb.append(q_total_kw)
+    rub.append(q_total_kw)
+
+    for i, tr in enumerate(tranches_all):
+        for k in range(len(tr) - 1):
+            r_fill = np.zeros(n_vars)
+            r_fill[y_idx[i][k]] = 1.0
+            r_fill[z_idx[i][k]] = -tr[k][1]
+            rows.append(r_fill)
+            rlb.append(0.0)
+            rub.append(np.inf)
+
+            r_gate = np.zeros(n_vars)
+            r_gate[y_idx[i][k + 1]] = 1.0
+            r_gate[z_idx[i][k]] = -tr[k + 1][1]
+            rows.append(r_gate)
+            rlb.append(-np.inf)
+            rub.append(0.0)
+
+    milp_res = milp(
+        c=np.array(c_obj),
+        integrality=np.array(integrality),
+        bounds=Bounds(lb, ub),
+        constraints=LinearConstraint(np.array(rows), rlb, rub),
+    )
+    assert milp_res.success, milp_res.message
+    base_cost = sum(
+        _exact_regen_step_cost_eur(
+            x_kw=0.0,
+            m_elec=m_elec,
+            pv_val=pv_list[i],
+            export_limit=export_limit,
+            imp_p=imp_list[i],
+            exp_p=exp_list[i],
+        )
+        for i in range(n_warm)
+    )
+    return base_cost + float(milp_res.fun)
+
+
+def test_regeneration_frontier_rebalance_continues_when_top_donor_is_cheapest_receiver() -> (
+    None
+):
+    # Regression test reproducing Trial 37 frontier rebalance defect:
+    # t=3 (pv=5, exp=+0.125, imp=-0.053) is partially filled into its -0.053 import
+    # tranche, making it simultaneously the highest-priced donor (positive average
+    # cost) and the cheapest receiver (-0.053). Skipping t=3 in recv_heap must NOT
+    # prematurely break the sweep before t=5 (pv=5, exp=-0.136, imp=-0.002) donates
+    # its -0.002 import load into t=3.
+    params: dict[str, Any] = {
+        "heating_demand_kw": [370.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "cooling_demand_kw": [0.0] * 6,
+        "ambient_temp_c": [-2.0, 25.0, 25.0, 25.0, 25.0, 25.0],
+        "pv_kw": [0.0, 0.0, 0.0, 5.0, 10.0, 5.0],
+        "electricity_import_price_eur_per_kwh": [
+            0.25,
+            0.15,
+            0.10,
+            -0.053,
+            -0.08,
+            -0.002,
+        ],
+        "electricity_export_price_eur_per_kwh": [
+            0.05,
+            0.05,
+            0.05,
+            0.125,
+            0.10,
+            -0.136,
+        ],
+        "regen_max_th_kw": 100.0,
+        "regen_specific_elec_kw_per_kw_th": 0.20,
+        "max_imbalance_ratio": 0.15,
+        "regeneration_enabled": True,
+    }
+    res = simulate_ates_seasonal_storage(params)
+    _assert_all_conservation_invariants(params, res)
+
+    ts = res["timeseries"]
+    alloc = [ts["regen_heat_th_kw"][t] for t in range(1, 6)]
+    assert res["aquifer_balance"]["after_regeneration"]["is_compliant"] is True
+    # t=3 and t=4 must be fully utilized (100 kW_th); t=5 drops from 100 to ~53.21 kW_th
+    assert math.isclose(ts["regen_heat_th_kw"][3], 100.0, rel_tol=1e-12)
+    assert math.isclose(ts["regen_heat_th_kw"][4], 100.0, rel_tol=1e-12)
+    assert math.isclose(ts["regen_heat_th_kw"][5], 53.2113, abs_tol=1e-3)
+    assert res["kpis"]["ates_total_cost_eur"] < 17.33
+
+    c_vol = 1000.0 * 4.186 / 3600.0
+    dt_eff = 0.85 * 8.0
+    pump_per_kw = (1000.0 * 9.80665 * 30.0 / (3600.0 * 0.70 * 1000.0)) / (
+        c_vol * dt_eff
+    )
+    m_elec = 0.20 + pump_per_kw
+    cap_eff = min(100.0, res["config"]["max_ates_thermal_kw"])
+    algo_cost = sum(
+        _exact_regen_step_cost_eur(
+            x_kw=alloc[i],
+            m_elec=m_elec,
+            pv_val=params["pv_kw"][1 + i],
+            export_limit=None,
+            imp_p=params["electricity_import_price_eur_per_kwh"][1 + i],
+            exp_p=params["electricity_export_price_eur_per_kwh"][1 + i],
+        )
+        for i in range(5)
+    )
+    opt_cost = _solve_exact_regeneration_milp_cost(
+        q_total_kw=sum(alloc),
+        cap_eff_kw=cap_eff,
+        m_elec=m_elec,
+        pv_list=params["pv_kw"][1:],
+        export_limit=None,
+        imp_list=params["electricity_import_price_eur_per_kwh"][1:],
+        exp_list=params["electricity_export_price_eur_per_kwh"][1:],
+    )
+    assert algo_cost <= opt_cost + 1e-6
+
+
+def test_randomized_non_convex_regeneration_zero_gap_vs_exact_milp() -> None:
+    rng = random.Random(228_371)
+    c_vol = 1000.0 * 4.186 / 3600.0
+    dt_eff = 0.85 * 8.0
+    pump_per_kw = (1000.0 * 9.80665 * 30.0 / (3600.0 * 0.70 * 1000.0)) / (
+        c_vol * dt_eff
+    )
+
+    for trial in range(150):
+        n_warm = rng.randint(4, 6)
+        n = 1 + n_warm
+        heating = [rng.uniform(180.0, 520.0)] + [0.0] * n_warm
+        cooling = [0.0] * n
+        ambient = [-2.0] + [25.0] * n_warm
+        pv = [0.0] + [rng.choice([0.0, 5.0, 10.0, 20.0]) for _ in range(n_warm)]
+        imp_p = [0.25] + [round(rng.uniform(-0.15, 0.20), 3) for _ in range(n_warm)]
+        exp_p = [0.05] + [round(rng.uniform(-0.15, 0.20), 3) for _ in range(n_warm)]
+        export_limit = rng.choice([None, 3.0, 10.0])
+        regen_cap = rng.uniform(70.0, 160.0)
+        regen_spec = rng.uniform(0.08, 0.22)
+
+        params: dict[str, Any] = {
+            "heating_demand_kw": heating,
+            "cooling_demand_kw": cooling,
+            "ambient_temp_c": ambient,
+            "pv_kw": pv,
+            "grid_export_limit_kw": export_limit,
+            "electricity_import_price_eur_per_kwh": imp_p,
+            "electricity_export_price_eur_per_kwh": exp_p,
+            "regen_max_th_kw": regen_cap,
+            "regen_specific_elec_kw_per_kw_th": regen_spec,
+            "max_imbalance_ratio": 0.15,
+            "regeneration_enabled": True,
+        }
+        res = simulate_ates_seasonal_storage(params)
+        _assert_all_conservation_invariants(params, res)
+
+        ts = res["timeseries"]
+        alloc = [ts["regen_heat_th_kw"][t] for t in range(1, n)]
+        q_total = sum(alloc)
+        if q_total <= 1e-9:
+            continue
+
+        m_elec = regen_spec + pump_per_kw
+        cap_eff = min(regen_cap, res["config"]["max_ates_thermal_kw"])
+        algo_cost = sum(
+            _exact_regen_step_cost_eur(
+                x_kw=alloc[i],
+                m_elec=m_elec,
+                pv_val=pv[1 + i],
+                export_limit=export_limit,
+                imp_p=imp_p[1 + i],
+                exp_p=exp_p[1 + i],
+            )
+            for i in range(n_warm)
+        )
+        opt_cost = _solve_exact_regeneration_milp_cost(
+            q_total_kw=q_total,
+            cap_eff_kw=cap_eff,
+            m_elec=m_elec,
+            pv_list=pv[1:],
+            export_limit=export_limit,
+            imp_list=imp_p[1:],
+            exp_list=exp_p[1:],
+        )
+        assert algo_cost <= opt_cost + 1e-5, (
+            f"trial {trial}: suboptimality gap vs exact MILP = "
+            f"{algo_cost - opt_cost:.6f} EUR"
+        )
+
+        # Also verify no greedy pairwise transfer can strictly reduce cost
+        for i in range(n_warm):
+            if alloc[i] <= 1e-9:
+                continue
+            for j in range(n_warm):
+                if i == j:
+                    continue
+                rem_j = cap_eff - alloc[j]
+                if rem_j <= 1e-9:
+                    continue
+                max_d = min(alloc[i], rem_j)
+                c0 = _exact_regen_step_cost_eur(
+                    x_kw=alloc[i],
+                    m_elec=m_elec,
+                    pv_val=pv[1 + i],
+                    export_limit=export_limit,
+                    imp_p=imp_p[1 + i],
+                    exp_p=exp_p[1 + i],
+                ) + _exact_regen_step_cost_eur(
+                    x_kw=alloc[j],
+                    m_elec=m_elec,
+                    pv_val=pv[1 + j],
+                    export_limit=export_limit,
+                    imp_p=imp_p[1 + j],
+                    exp_p=exp_p[1 + j],
+                )
+                for d in (max_d, 0.5 * max_d, min(max_d, 1.0)):
+                    c1 = _exact_regen_step_cost_eur(
+                        x_kw=alloc[i] - d,
+                        m_elec=m_elec,
+                        pv_val=pv[1 + i],
+                        export_limit=export_limit,
+                        imp_p=imp_p[1 + i],
+                        exp_p=exp_p[1 + i],
+                    ) + _exact_regen_step_cost_eur(
+                        x_kw=alloc[j] + d,
+                        m_elec=m_elec,
+                        pv_val=pv[1 + j],
+                        export_limit=export_limit,
+                        imp_p=imp_p[1 + j],
+                        exp_p=exp_p[1 + j],
+                    )
+                    assert c1 >= c0 - 1e-6, (
+                        f"trial {trial}: greedy transfer of {d:.4f} from {1 + i} "
+                        f"to {1 + j} lowered cost by {c0 - c1:.6f} EUR"
                     )
 
 

@@ -1121,6 +1121,10 @@ def _optimize_non_convex_regeneration(
             if p_d <= p_r + 1e-12:
                 for entry in saved_recv:
                     heapq.heappush(recv_heap, entry)
+                if saved_recv:
+                    heapq.heappop(donor_heap)
+                    blocked_donors.append(b)
+                    continue
                 break
 
             if k_d >= 0:
