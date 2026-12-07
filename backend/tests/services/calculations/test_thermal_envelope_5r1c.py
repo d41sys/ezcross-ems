@@ -544,6 +544,59 @@ def test_simulate_time_varying_setpoint_schedule_and_comfort_category() -> None:
     assert res["energy_balance_reconciled"] is True
 
 
+def test_simulate_mixed_scalar_and_sequence_setpoints_fallback_comfort_bounds() -> None:
+    """Derives fallback comfort bounds from both scalar and sequence setpoints."""
+    params = build_5r1c_parameters(_sample_building("medium"))
+
+    # Sequence heating setpoint + scalar cooling setpoint below default 20 C
+    low_band = simulate_thermal_envelope(
+        {
+            "params": params,
+            "t_m_init_c": 17.0,
+            "t_out_c": [10.0] * 24,
+            "mode": "setpoint_control",
+            "t_heat_set_c": [15.0] * 24,
+            "t_cool_set_c": 19.0,
+        }
+    )
+    assert low_band["comfort_min_c"] == 15.0
+    assert low_band["comfort_max_c"] == 19.0
+    assert low_band["comfort_compliance_pct"] == pytest.approx(100.0, rel=1e-12)
+    assert low_band["energy_balance_reconciled"] is True
+
+    # Scalar heating setpoint + sequence cooling setpoint above default 26 C
+    high_band = simulate_thermal_envelope(
+        {
+            "params": params,
+            "t_m_init_c": 27.5,
+            "t_out_c": [30.0] * 24,
+            "mode": "setpoint_control",
+            "t_heat_set_c": 27.0,
+            "t_cool_set_c": [28.0] * 24,
+        }
+    )
+    assert high_band["comfort_min_c"] == 27.0
+    assert high_band["comfort_max_c"] == 28.0
+    assert high_band["comfort_compliance_pct"] == pytest.approx(100.0, rel=1e-12)
+    assert high_band["energy_balance_reconciled"] is True
+
+    # Varying sequences use min(t_heat_set_c) and max(t_cool_set_c) as fallback envelope
+    varying_band = simulate_thermal_envelope(
+        {
+            "params": params,
+            "t_m_init_c": 22.0,
+            "t_out_c": [15.0] * 24,
+            "mode": "setpoint_control",
+            "t_heat_set_c": [16.0] * 6 + [18.5] * 18,
+            "t_cool_set_c": [27.5] * 12 + [29.0] * 12,
+        }
+    )
+    assert varying_band["comfort_min_c"] == 16.0
+    assert varying_band["comfort_max_c"] == 29.0
+    assert varying_band["comfort_compliance_pct"] == pytest.approx(100.0, rel=1e-12)
+    assert varying_band["energy_balance_reconciled"] is True
+
+
 # ---------------------------------------------------------------------------
 # 5. EN 16798-1 Thermal Flexibility Quantification tests
 # ---------------------------------------------------------------------------

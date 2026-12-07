@@ -855,18 +855,11 @@ def simulate_thermal_envelope(payload: dict[str, Any]) -> dict[str, Any]:
 
     fallback_min = 20.0
     fallback_max = 26.0
-    if (
-        mode == "setpoint_control"
-        and data.get("t_heat_set_c") is not None
-        and not _is_sequence_not_str(data.get("t_heat_set_c"))
-    ):
-        fallback_min = t_heat_series[0]
-    if (
-        mode == "setpoint_control"
-        and data.get("t_cool_set_c") is not None
-        and not _is_sequence_not_str(data.get("t_cool_set_c"))
-    ):
-        fallback_max = t_cool_series[0]
+    if mode == "setpoint_control":
+        if data.get("t_heat_set_c") is not None:
+            fallback_min = min(t_heat_series)
+        if data.get("t_cool_set_c") is not None:
+            fallback_max = max(t_cool_series)
 
     comfort_min_c, comfort_max_c = _resolve_comfort_bounds(
         data,
