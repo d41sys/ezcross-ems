@@ -542,6 +542,105 @@ def test_negative_import_price_with_excess_pv_combined_block() -> None:
     assert res["kpis"]["total_cost_savings_eur"] > 80.0
 
 
+@pytest.mark.parametrize("p_charge_max_kw", [100.0, 500.0])
+def test_inverted_pv_export_vs_grid_import_respects_physical_order(
+    p_charge_max_kw: float,
+) -> None:
+    """When 0 <= c_imp < c_exp, PV export must not be bypassed by grid import."""
+    params: dict[str, Any] = {
+        "traction_demand_kw": [0.0, 0.0, 100.0],
+        "regen_braking_kw": [0.0, 0.0, 0.0],
+        "pv_kw": [100.0, 0.0, 0.0],
+        "import_price_eur_per_kwh": [0.05, 0.15, 0.55],
+        "export_price_eur_per_kwh": [0.30, 0.0, 0.0],
+        "eta_rectifier": 1.0,
+        "eta_charge": 1.0,
+        "eta_discharge": 1.0,
+        "capacity_kwh": 100.0,
+        "p_charge_max_kw": p_charge_max_kw,
+        "p_discharge_max_kw": 100.0,
+        "soc_min": 0.0,
+        "soc_max": 1.0,
+        "soc_init": 0.0,
+        "enforce_terminal_soc": True,
+    }
+    res = calculate_rail_regenerative_ess(params)
+    _assert_all_invariants(params, res)
+    # Charging at step 0 displaces 0.30 EUR/kWh PV export (25 EUR); optimal charges at step 1 (0.15 -> 40 EUR)
+    assert res["kpis"]["total_cost_savings_eur"] == pytest.approx(40.0, abs=1e-9)
+    assert res["timeseries"]["ess_charge_from_grid_kw"][0] == pytest.approx(
+        0.0, abs=1e-9
+    )
+    assert res["timeseries"]["ess_charge_from_grid_kw"][1] == pytest.approx(
+        100.0, abs=1e-9
+    )
+
+
+@pytest.mark.parametrize("p_charge_max_kw", [100.0, 500.0])
+def test_inverted_reversible_regen_export_vs_load_respects_physical_order(
+    p_charge_max_kw: float,
+) -> None:
+    """When 0 <= c_imp < c_exp on a reversible substation, regen_exp must precede regen_load and grid_imp."""
+    params: dict[str, Any] = {
+        "traction_demand_kw": [100.0, 0.0, 100.0],
+        "regen_braking_kw": [200.0, 0.0, 0.0],
+        "receptivity_fraction": 0.0,
+        "reversible_substation": True,
+        "eta_inverter": 1.0,
+        "eta_rectifier": 1.0,
+        "eta_charge": 1.0,
+        "eta_discharge": 1.0,
+        "import_price_eur_per_kwh": [0.05, 0.15, 0.55],
+        "export_price_eur_per_kwh": [0.30, 0.0, 0.0],
+        "capacity_kwh": 100.0,
+        "p_charge_max_kw": p_charge_max_kw,
+        "p_discharge_max_kw": 100.0,
+        "soc_min": 0.0,
+        "soc_max": 1.0,
+        "soc_init": 0.0,
+        "enforce_terminal_soc": True,
+    }
+    res = calculate_rail_regenerative_ess(params)
+    _assert_all_invariants(params, res)
+    # Charging at step 0 displaces 0.30 EUR/kWh inverted braking export (25 EUR); optimal charges at step 1 (40 EUR)
+    assert res["kpis"]["total_cost_savings_eur"] == pytest.approx(40.0, abs=1e-9)
+    assert res["timeseries"]["regen_to_ess_kw"][0] == pytest.approx(0.0, abs=1e-9)
+    assert res["timeseries"]["ess_charge_from_grid_kw"][0] == pytest.approx(
+        0.0, abs=1e-9
+    )
+    assert res["timeseries"]["ess_charge_from_grid_kw"][1] == pytest.approx(
+        100.0, abs=1e-9
+    )
+
+
+def test_inverted_tariff_pava_blended_block_when_reachable_is_profitable() -> None:
+    """When full reachable charge crosses PV export into cheap grid import, PAVA captures the lower blended cost."""
+    params: dict[str, Any] = {
+        "traction_demand_kw": [0.0, 0.0, 200.0],
+        "regen_braking_kw": [0.0, 0.0, 0.0],
+        "pv_kw": [100.0, 0.0, 0.0],
+        "import_price_eur_per_kwh": [0.05, 0.20, 0.55],
+        "export_price_eur_per_kwh": [0.30, 0.0, 0.0],
+        "eta_rectifier": 1.0,
+        "eta_charge": 1.0,
+        "eta_discharge": 1.0,
+        "capacity_kwh": 200.0,
+        "p_charge_max_kw": 200.0,
+        "p_discharge_max_kw": 200.0,
+        "soc_min": 0.0,
+        "soc_max": 1.0,
+        "soc_init": 0.0,
+        "enforce_terminal_soc": True,
+    }
+    res = calculate_rail_regenerative_ess(params)
+    _assert_all_invariants(params, res)
+    # Blended step-0 cost (100*0.30 + 100*0.05)/200 = 0.175 < 0.20 beats step 1 (75 EUR vs 70 EUR)
+    assert res["kpis"]["total_cost_savings_eur"] == pytest.approx(75.0, abs=1e-9)
+    assert res["timeseries"]["ess_charge_from_grid_kw"][0] == pytest.approx(
+        200.0, abs=1e-9
+    )
+
+
 def test_mixed_regen_and_load_step_prefers_higher_value_mode() -> None:
     """On a mixed step with both load and surplus regen, picks discharge vs regen capture optimally."""
     # High price at step 0, low price at step 1 -> discharging step 0 & recharging step 1 beats capturing small regen at step 0

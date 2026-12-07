@@ -787,14 +787,87 @@ def _simulate_schedule(
 # ---------------------------------------------------------------------------
 
 
+def _consume_raw_prefix(
+    raw_list: list[tuple[float, float, float]],
+    dc_used: float,
+) -> list[tuple[float, float, float]]:
+    """Consume `dc_used` DC kW from the front of a carrier's raw segment list."""
+    rem = dc_used
+    idx = 0
+    while idx < len(raw_list) and rem > _EPS:
+        c_i, w_i, f_i = raw_list[idx]
+        if w_i <= rem + _EPS:
+            rem = max(0.0, rem - w_i)
+            idx += 1
+        else:
+            return [(c_i, w_i - rem, f_i), *raw_list[idx + 1 :]]
+    return raw_list[idx:]
+
+
+def _convexify_carrier_segments(
+    raw_seq: list[tuple[float, float, float]],
+    p_cap: float,
+    imp_headroom: float,
+) -> list[tuple[float, float, float]]:
+    """Cap a carrier's physical segment sequence to reachable budget and apply PAVA.
+
+    Each input tuple is `(cost_per_stored_kwh, max_dc_kw, imp_factor_ac_per_dc)`
+    in strict physical dispatch order. Returns monotonically non-decreasing
+    `(cost_per_stored_kwh, dc_kw, imp_factor_ac_per_dc)` segments representing
+    the lower convex envelope over `[0, p_cap]` and AC import headroom `imp_headroom`.
+    """
+    rem_p = p_cap
+    rem_imp = imp_headroom
+    merged: list[tuple[float, float, float]] = []
+
+    for cost, max_dc, imp_factor in raw_seq:
+        if rem_p <= _EPS:
+            break
+        dc_avail = rem_p if max_dc >= rem_p else max_dc
+        if imp_factor > 0.0 and math.isfinite(rem_imp):
+            imp_dc = rem_imp / imp_factor
+            if imp_dc < dc_avail:
+                dc_avail = imp_dc
+        if dc_avail <= _EPS:
+            continue
+        rem_p -= dc_avail
+        if imp_factor > 0.0 and math.isfinite(rem_imp):
+            rem_imp = max(0.0, rem_imp - dc_avail * imp_factor)
+
+        merged.append((cost, dc_avail, imp_factor))
+        while len(merged) >= 2 and merged[-1][0] < merged[-2][0]:
+            c2, w2, f2 = merged.pop()
+            c1, w1, f1 = merged.pop()
+            w_tot = w1 + w2
+            merged.append(
+                (
+                    (c1 * w1 + c2 * w2) / w_tot,
+                    w_tot,
+                    (f1 * w1 + f2 * w2) / w_tot,
+                )
+            )
+
+    return merged
+
+
 def _step_charge_segments(
     ctx: _RailContext,
     t: int,
     cap_ac: float,
     used_r_dc: float = 0.0,
     used_g_dc: float = 0.0,
+    max_stored_kwh: float | None = None,
 ) -> list[tuple[float, float, int]]:
-    """Return sorted feasible charge segments `(cost_per_stored_kwh, stored_kwh, kind)`."""
+    """Return sorted feasible charge segments `(cost_per_stored_kwh, stored_kwh, kind)`.
+
+    Builds the two physical carrier sequences in strict AC/DC settlement order
+    (`_LOT_KIND_REGEN`: `[regen_waste, regen_exp, regen_load]`;
+    `_LOT_KIND_GRID`: `[pv_curt, pv_exp, grid_imp]`), applies lower-convex-envelope
+    PAVA merging capped to the reachable power/energy budget within each carrier,
+    and then merge-sorts the convexified carrier lists together.
+    """
+    if ctx.capacity_kwh <= 0.0 or ctx.e_max_kwh <= ctx.e_min_kwh + _EPS:
+        return []
     p_budget = max(0.0, ctx.p_charge_max_kw - used_r_dc - used_g_dc)
     if p_budget <= _EPS:
         return []
@@ -803,163 +876,248 @@ def _step_charge_segments(
     eta_c = ctx.eta_charge
     eta_rect = ctx.eta_rectifier
     eta_inv = ctx.eta_inverter
+
+    e_span_kwh = max(0.0, ctx.e_max_kwh - ctx.e_min_kwh + ctx.standby_loss_kw * dt)
+    e_limit_kwh = (
+        min(e_span_kwh, max(0.0, max_stored_kwh))
+        if max_stored_kwh is not None
+        else e_span_kwh
+    )
+    p_cap = min(p_budget, e_limit_kwh / (eta_c * dt))
+    if p_cap <= _EPS:
+        return []
+
     c_imp = ctx.import_price[t]
     c_exp = ctx.export_price[t]
-    base_imp = ctx.base_imp[t]
-    imp_headroom = max(0.0, cap_ac - base_imp) if math.isfinite(cap_ac) else math.inf
 
-    # Deduct already-committed regen DC power in merit order (waste -> export -> load-offset)
-    rem_used_r = max(0.0, used_r_dc)
-    regen_waste_dc = max(0.0, ctx.base_regen_waste[t] - rem_used_r)
-    rem_used_r = max(0.0, rem_used_r - ctx.base_regen_waste[t])
-
-    base_regen_exp_dc = (
-        ctx.base_inv_to_exp[t] / eta_inv if ctx.reversible_substation else 0.0
-    )
-    regen_exp_dc = max(0.0, base_regen_exp_dc - rem_used_r)
-    rem_used_r = max(0.0, rem_used_r - base_regen_exp_dc)
-
-    base_regen_load_dc = (
-        ctx.base_inv_to_load[t] / eta_inv if ctx.reversible_substation else 0.0
-    )
-    used_regen_load_dc = min(base_regen_load_dc, rem_used_r)
-    regen_load_dc = max(0.0, base_regen_load_dc - used_regen_load_dc)
-    if math.isfinite(imp_headroom) and used_regen_load_dc > 0.0:
-        imp_headroom = max(0.0, imp_headroom - used_regen_load_dc * eta_inv)
-
-    # Deduct already-committed grid/rectifier DC power (curtailed PV -> exported PV -> grid import)
-    rem_used_g = max(0.0, used_g_dc)
-    base_pv_curt_dc = ctx.base_pv_curt[t] * eta_rect
-    pv_curt_dc = max(0.0, base_pv_curt_dc - rem_used_g)
-    rem_used_g = max(0.0, rem_used_g - base_pv_curt_dc)
-
-    base_pv_exp_dc = max(0.0, ctx.base_exp[t] - ctx.base_inv_to_exp[t]) * eta_rect
-    pv_exp_dc = max(0.0, base_pv_exp_dc - rem_used_g)
-    rem_used_g = max(0.0, rem_used_g - base_pv_exp_dc)
-
-    if math.isfinite(imp_headroom) and rem_used_g > 0.0:
-        imp_headroom = max(0.0, imp_headroom - rem_used_g / eta_rect)
-
-    pv_excess_rem_dc = pv_curt_dc + pv_exp_dc
-
-    # Candidate segments: (cost_per_stored_kwh, max_dc_kw, kind, imp_factor_ac_per_dc)
-    raw: list[tuple[float, float, int, float]] = []
-
-    # 1. Surplus braking currently wasted in rheostatic resistors (0 cost, 0 AC import)
-    if regen_waste_dc > _EPS:
-        raw.append((0.0, regen_waste_dc, _LOT_KIND_REGEN, 0.0))
-
-    # 2. Reversible inverter braking currently exported (opportunity cost = eta_inv * c_exp / eta_c)
-    if regen_exp_dc > _EPS:
-        raw.append(
-            (
-                eta_inv * max(0.0, c_exp) / eta_c,
-                regen_exp_dc,
-                _LOT_KIND_REGEN,
-                0.0,
-            )
+    if used_r_dc <= _EPS and used_g_dc <= _EPS:
+        cur_imp = ctx.base_imp[t]
+        cur_exp = ctx.base_exp[t]
+        cur_pv_curt = ctx.base_pv_curt[t]
+        cur_regen_waste = ctx.base_regen_waste[t]
+        cur_inv_to_load = ctx.base_inv_to_load[t]
+        cur_inv_to_exp = ctx.base_inv_to_exp[t]
+    else:
+        (
+            _cur_r_grid,
+            cur_regen_waste,
+            cur_pv_curt,
+            cur_imp,
+            cur_exp,
+            cur_inv_to_load,
+            cur_inv_to_exp,
+        ) = _settle_ac_bus(
+            rect_ac_in=(ctx.net_dc_load_kw[t] + used_g_dc) / eta_rect,
+            pv=ctx.pv_kw[t],
+            surplus_rem=max(0.0, ctx.surplus_regen_kw[t] - used_r_dc),
+            c_imp=c_imp,
+            c_exp=c_exp,
+            reversible=ctx.reversible_substation,
+            eta_inv=eta_inv,
+            import_limit=ctx.substation_import_limit_kw,
+            export_limit=ctx.grid_export_limit_kw,
         )
 
-    # 3. Reversible inverter braking currently offsetting grid import (uses eta_inv AC import per DC kW)
-    if regen_load_dc > _EPS and imp_headroom > _EPS:
-        raw.append(
-            (
-                eta_inv * c_imp / eta_c,
-                regen_load_dc,
-                _LOT_KIND_REGEN,
-                eta_inv,
-            )
-        )
+    imp_headroom = max(0.0, cap_ac - cur_imp) if math.isfinite(cap_ac) else math.inf
 
-    # 4. AC-bus rectifier charging (curtailed PV -> exported PV -> grid import)
-    if c_imp < 0.0:
-        if pv_excess_rem_dc <= _EPS:
-            # Direct negative-price grid import!
-            max_grid_dc = (
-                imp_headroom * eta_rect if math.isfinite(imp_headroom) else p_budget
-            )
-            if max_grid_dc > _EPS:
-                raw.append(
-                    (
-                        c_imp / (eta_rect * eta_c),
-                        max_grid_dc,
-                        _LOT_KIND_GRID,
-                        1.0 / eta_rect,
-                    )
-                )
-        else:
-            # Must absorb remaining pv_excess before reaching negative-price grid import
-            if pv_curt_dc > _EPS:
-                raw.append((0.0, pv_curt_dc, _LOT_KIND_GRID, 0.0))
-            if pv_exp_dc > _EPS:
-                raw.append(
-                    (
-                        max(0.0, c_exp) / (eta_rect * eta_c),
-                        pv_exp_dc,
-                        _LOT_KIND_GRID,
-                        0.0,
-                    )
-                )
-            rem_after_pv = max(0.0, p_budget - pv_excess_rem_dc)
-            max_grid_dc = (
-                min(rem_after_pv, imp_headroom * eta_rect)
-                if math.isfinite(imp_headroom)
-                else rem_after_pv
-            )
-            if max_grid_dc > _EPS and pv_exp_dc <= _EPS:
-                # Combined curtailed-PV + negative-price grid import block (zero PV export cost)
-                total_g_dc = pv_curt_dc + max_grid_dc
-                avg_cost = (max_grid_dc * (c_imp / eta_rect)) / (total_g_dc * eta_c)
-                if avg_cost < 0.0:
-                    raw = [seg for seg in raw if seg[2] != _LOT_KIND_GRID]
-                    raw.append(
+    regen_waste_dc = cur_regen_waste
+    regen_exp_dc = (cur_inv_to_exp / eta_inv) if ctx.reversible_substation else 0.0
+    regen_load_dc = (cur_inv_to_load / eta_inv) if ctx.reversible_substation else 0.0
+
+    pv_curt_dc = cur_pv_curt * eta_rect
+    pv_exp_dc = max(0.0, cur_exp - cur_inv_to_exp) * eta_rect
+
+    c_exp_pos = max(0.0, c_exp)
+    c_regen_exp = eta_inv * c_exp_pos / eta_c
+    c_regen_load = eta_inv * c_imp / eta_c
+    c_pv_exp = c_exp_pos / (eta_rect * eta_c)
+    c_grid_imp = c_imp / (eta_rect * eta_c)
+
+    # Shared reversible export barrier when grid import is cheaper than inverted braking export:
+    # increasing rectifier AC load also diverts cur_inv_to_exp before grid_import can rise.
+    if (
+        ctx.reversible_substation
+        and c_imp >= 0.0
+        and cur_inv_to_exp > _EPS
+        and c_grid_imp < c_regen_exp
+    ):
+        segments: list[tuple[float, float, int]] = []
+        rem_p = p_cap
+        rem_imp = imp_headroom
+
+        # Zero-cost segments always precede positive-cost segments when c_imp >= 0
+        if regen_waste_dc > _EPS and rem_p > _EPS:
+            w_rw = min(rem_p, regen_waste_dc)
+            rem_p -= w_rw
+            segments.append((0.0, w_rw * eta_c * dt, _LOT_KIND_REGEN))
+        if pv_curt_dc > _EPS and rem_p > _EPS:
+            w_pc = min(rem_p, pv_curt_dc)
+            rem_p -= w_pc
+            segments.append((0.0, w_pc * eta_c * dt, _LOT_KIND_GRID))
+
+        if rem_p <= _EPS:
+            return segments
+
+        regen_pos_raw: list[tuple[float, float, float]] = [
+            (c_regen_exp, regen_exp_dc, 0.0)
+        ]
+        if regen_load_dc > _EPS and rem_imp > _EPS:
+            regen_pos_raw.append((c_regen_load, regen_load_dc, eta_inv))
+        regen_pos = _convexify_carrier_segments(regen_pos_raw, rem_p, rem_imp)
+
+        grid_pos_raw: list[tuple[float, float, float]] = [
+            (c_pv_exp, pv_exp_dc + cur_inv_to_exp * eta_rect, 0.0)
+        ]
+        if rem_imp > _EPS:
+            grid_pos_raw.append((c_grid_imp, rem_p, 1.0 / eta_rect))
+        grid_pos = _convexify_carrier_segments(grid_pos_raw, rem_p, rem_imp)
+
+        if not grid_pos or (regen_pos and regen_pos[0][0] <= grid_pos[0][0]):
+            last_r_cost = 0.0
+            for cost, dc_kw, imp_f in regen_pos:
+                rem_p -= dc_kw
+                if imp_f > 0.0 and math.isfinite(rem_imp):
+                    rem_imp = max(0.0, rem_imp - dc_kw * imp_f)
+                segments.append((cost, dc_kw * eta_c * dt, _LOT_KIND_REGEN))
+                last_r_cost = cost
+            if rem_p > _EPS:
+                # cur_inv_to_exp is now exhausted by REGEN; residual GRID sees only PV export -> grid import
+                grid_tail_raw: list[tuple[float, float, float]] = []
+                if pv_exp_dc > _EPS:
+                    grid_tail_raw.append((c_pv_exp, pv_exp_dc, 0.0))
+                if rem_imp > _EPS:
+                    grid_tail_raw.append((c_grid_imp, rem_p, 1.0 / eta_rect))
+                grid_tail = _convexify_carrier_segments(grid_tail_raw, rem_p, rem_imp)
+                floor_cost = last_r_cost + 1e-11
+                for cost, dc_kw, _imp_f in grid_tail:
+                    segments.append(
                         (
-                            avg_cost,
-                            total_g_dc,
+                            cost if cost >= floor_cost else floor_cost,
+                            dc_kw * eta_c * dt,
                             _LOT_KIND_GRID,
-                            (max_grid_dc / eta_rect) / total_g_dc,
                         )
                     )
-    else:
+        else:
+            for cost, dc_kw, _imp_f in grid_pos:
+                segments.append((cost, dc_kw * eta_c * dt, _LOT_KIND_GRID))
+        return segments
+
+    # Fast path: when c_imp >= max(0, c_exp), both physical carrier sequences
+    # [regen_waste, regen_exp, regen_load] and [pv_curt, pv_exp, grid_imp] are
+    # already monotonically non-decreasing (PAVA is an exact no-op).
+    if c_imp >= c_exp_pos:
+        raw_mono: list[tuple[float, float, int, float]] = []
+        if regen_waste_dc > _EPS:
+            raw_mono.append((0.0, regen_waste_dc, _LOT_KIND_REGEN, 0.0))
+        if regen_exp_dc > _EPS:
+            raw_mono.append((c_regen_exp, regen_exp_dc, _LOT_KIND_REGEN, 0.0))
+        if regen_load_dc > _EPS and imp_headroom > _EPS:
+            raw_mono.append((c_regen_load, regen_load_dc, _LOT_KIND_REGEN, eta_inv))
         if pv_curt_dc > _EPS:
-            raw.append((0.0, pv_curt_dc, _LOT_KIND_GRID, 0.0))
+            raw_mono.append((0.0, pv_curt_dc, _LOT_KIND_GRID, 0.0))
         if pv_exp_dc > _EPS:
-            raw.append(
-                (max(0.0, c_exp) / (eta_rect * eta_c), pv_exp_dc, _LOT_KIND_GRID, 0.0)
-            )
+            raw_mono.append((c_pv_exp, pv_exp_dc, _LOT_KIND_GRID, 0.0))
         if imp_headroom > _EPS:
-            max_grid_dc = (
-                imp_headroom * eta_rect if math.isfinite(imp_headroom) else p_budget
-            )
-            if max_grid_dc > _EPS:
-                raw.append(
-                    (
-                        c_imp / (eta_rect * eta_c),
-                        max_grid_dc,
-                        _LOT_KIND_GRID,
-                        1.0 / eta_rect,
-                    )
-                )
+            raw_mono.append((c_grid_imp, p_cap, _LOT_KIND_GRID, 1.0 / eta_rect))
+        raw_mono.sort(key=lambda item: (item[0], item[2]))
+        mono_out: list[tuple[float, float, int]] = []
+        rem_p = p_cap
+        rem_imp = imp_headroom
+        for cost, max_dc, kind, imp_factor in raw_mono:
+            if rem_p <= _EPS:
+                break
+            dc_avail = rem_p if max_dc >= rem_p else max_dc
+            if imp_factor > 0.0 and math.isfinite(rem_imp):
+                imp_dc = rem_imp / imp_factor
+                if imp_dc < dc_avail:
+                    dc_avail = imp_dc
+            if dc_avail <= _EPS:
+                continue
+            rem_p -= dc_avail
+            if imp_factor > 0.0 and math.isfinite(rem_imp):
+                rem_imp = max(0.0, rem_imp - dc_avail * imp_factor)
+            mono_out.append((cost, dc_avail * eta_c * dt, kind))
+        return mono_out
 
-    raw.sort(key=lambda item: (item[0], item[2]))
+    # Carrier 1 (_LOT_KIND_REGEN): strict physical order [regen_waste, regen_exp, regen_load]
+    regen_raw: list[tuple[float, float, float]] = []
+    if regen_waste_dc > _EPS:
+        regen_raw.append((0.0, regen_waste_dc, 0.0))
+    if regen_exp_dc > _EPS:
+        regen_raw.append((c_regen_exp, regen_exp_dc, 0.0))
+    if regen_load_dc > _EPS and imp_headroom > _EPS:
+        regen_raw.append((c_regen_load, regen_load_dc, eta_inv))
 
-    segments: list[tuple[float, float, int]] = []
-    rem_p = p_budget
+    # Carrier 2 (_LOT_KIND_GRID): strict physical order [pv_curt, pv_exp, grid_imp]
+    grid_raw: list[tuple[float, float, float]] = []
+    if pv_curt_dc > _EPS:
+        grid_raw.append((0.0, pv_curt_dc, 0.0))
+    if pv_exp_dc > _EPS:
+        grid_raw.append((c_pv_exp, pv_exp_dc, 0.0))
+    if imp_headroom > _EPS:
+        grid_raw.append((c_grid_imp, p_cap, 1.0 / eta_rect))
+
+    # Exact 2-way merge of the two convexified carrier sequences: re-convexifying
+    # against remaining (rem_p, rem_imp) after each pop guarantees no pooled PAVA
+    # block is ever clipped to an unreachable downstream segment.
+    segments_out: list[tuple[float, float, int]] = []
+    rem_p = p_cap
     rem_imp = imp_headroom
-    for cost, max_dc, kind, imp_factor in raw:
-        if rem_p <= _EPS:
+    inv_exp_rem = cur_inv_to_exp
+    r_consumed_dc = 0.0
+
+    while rem_p > _EPS:
+        regen_conv = _convexify_carrier_segments(regen_raw, rem_p, rem_imp)
+        if not grid_raw:
+            grid_conv: list[tuple[float, float, float]] = []
+        elif c_imp < 0.0 and inv_exp_rem > _EPS and c_exp > 0.0:
+            # Crossing into AC deficit under negative import price forfeits inv_exp_rem revenue
+            pv_rem_dc = sum(w for _c, w, f in grid_raw if f == 0.0)
+            rem_after_pv = max(0.0, rem_p - pv_rem_dc)
+            max_g = (
+                min(rem_after_pv, rem_imp * eta_rect)
+                if math.isfinite(rem_imp)
+                else rem_after_pv
+            )
+            if max_g > _EPS:
+                adj_c = c_grid_imp + (inv_exp_rem * c_exp) / (max_g * eta_c)
+                adj_raw = [
+                    (adj_c, max_g, f) if f > 0.0 else (c, w, f) for c, w, f in grid_raw
+                ]
+                grid_conv = _convexify_carrier_segments(adj_raw, rem_p, rem_imp)
+            else:
+                grid_conv = _convexify_carrier_segments(grid_raw, rem_p, rem_imp)
+        else:
+            grid_conv = _convexify_carrier_segments(grid_raw, rem_p, rem_imp)
+
+        if not regen_conv and not grid_conv:
             break
-        dc_avail = min(rem_p, max_dc)
-        if imp_factor > 0.0 and math.isfinite(rem_imp):
-            dc_avail = min(dc_avail, rem_imp / imp_factor)
-        if dc_avail <= _EPS:
-            continue
-        rem_p -= dc_avail
+
+        take_regen = bool(regen_conv) and (
+            not grid_conv or regen_conv[0][0] <= grid_conv[0][0]
+        )
+        if take_regen:
+            cost, dc_avail, imp_factor = regen_conv[0]
+            regen_raw = _consume_raw_prefix(regen_raw, dc_avail)
+            r_consumed_dc += dc_avail
+            if inv_exp_rem > _EPS and r_consumed_dc > regen_waste_dc + _EPS:
+                inv_exp_used_dc = max(0.0, r_consumed_dc - regen_waste_dc)
+                inv_exp_rem = max(0.0, cur_inv_to_exp - inv_exp_used_dc * eta_inv)
+            kind = _LOT_KIND_REGEN
+        else:
+            cost, dc_avail, imp_factor = grid_conv[0]
+            grid_raw = _consume_raw_prefix(grid_raw, dc_avail)
+            kind = _LOT_KIND_GRID
+
+        rem_p = max(0.0, rem_p - dc_avail)
         if imp_factor > 0.0 and math.isfinite(rem_imp):
             rem_imp = max(0.0, rem_imp - dc_avail * imp_factor)
-        segments.append((cost, dc_avail * eta_c * dt, kind))
+        if segments_out and cost < segments_out[-1][0]:
+            # Downstream segment unlocked only after a prerequisite segment was consumed
+            cost = segments_out[-1][0] + 1e-11
+        segments_out.append((cost, dc_avail * eta_c * dt, kind))
 
-    return segments
+    return segments_out
 
 
 def _step_discharge_segments(
@@ -1067,7 +1225,7 @@ def _greedy_cap_schedule_slice(
             # Greedily charge as much as allowed below cap_ac to maximize feasibility
             room_e = max(0.0, e_max - e_cur)
             if room_e > _EPS and ctx.p_charge_max_kw > 0.0:
-                segs = _step_charge_segments(ctx, t, cap_ac)
+                segs = _step_charge_segments(ctx, t, cap_ac, max_stored_kwh=room_e)
                 for _cost, seg_e, kind in segs:
                     if room_e <= _EPS:
                         break
@@ -1244,7 +1402,12 @@ def _run_forward_pass(
             continue
 
         chg_segs = _step_charge_segments(
-            ctx, t, caps[t], used_r_dc=r_ess[t], used_g_dc=g_ess[t]
+            ctx,
+            t,
+            caps[t],
+            used_r_dc=r_ess[t],
+            used_g_dc=g_ess[t],
+            max_stored_kwh=next_room,
         )
         for c_chg, seg_q, kind in chg_segs:
             if heap.total_qty + seg_q <= next_room + _EPS:
@@ -1329,9 +1492,14 @@ def _run_reverse_pass(
 
         # 1. Charge at step t to repay higher-value earlier tentative discharges
         charged_here = False
-        if d_req[t] <= _EPS and existing_dis <= _EPS:
+        if d_req[t] <= _EPS and existing_dis <= _EPS and heap.total_qty > _EPS:
             chg_segs = _step_charge_segments(
-                ctx, t, caps[t], used_r_dc=r_ess[t], used_g_dc=g_ess[t]
+                ctx,
+                t,
+                caps[t],
+                used_r_dc=r_ess[t],
+                used_g_dc=g_ess[t],
+                max_stored_kwh=heap.total_qty,
             )
             for c_chg, seg_q, kind in chg_segs:
                 rem_q = seg_q
@@ -1549,7 +1717,12 @@ def _repair_terminal_soc_deficit(
                 continue
             if d_req[t] <= _EPS and d_ess[t] <= _EPS:
                 for c_chg, seg_q, kind in _step_charge_segments(
-                    ctx, t, caps[t], used_r_dc=r_ess[t], used_g_dc=g_ess[t]
+                    ctx,
+                    t,
+                    caps[t],
+                    used_r_dc=r_ess[t],
+                    used_g_dc=g_ess[t],
+                    max_stored_kwh=min(deficit, suffix_room[t]),
                 ):
                     candidates.append((c_chg, t, seg_q, kind))
             elif d_ess[t] - d_req[t] > _EPS:
@@ -1621,10 +1794,15 @@ def _run_surplus_capture_pass(
     # First prioritize strictly negative-cost charging (e.g. negative EPEX prices)
     neg_steps: list[tuple[float, int, float, int]] = []
     for t in range(n):
-        if d_req[t] > _EPS or d_ess[t] > _EPS:
+        if d_req[t] > _EPS or d_ess[t] > _EPS or suffix_room[t] <= _EPS:
             continue
         segs = _step_charge_segments(
-            ctx, t, caps[t], used_r_dc=r_ess[t], used_g_dc=g_ess[t]
+            ctx,
+            t,
+            caps[t],
+            used_r_dc=r_ess[t],
+            used_g_dc=g_ess[t],
+            max_stored_kwh=suffix_room[t],
         )
         for c_chg, seg_q, kind in segs:
             if c_chg < -_EPS:
@@ -1661,7 +1839,12 @@ def _run_surplus_capture_pass(
         if room <= _EPS:
             continue
         segs = _step_charge_segments(
-            ctx, t, caps[t], used_r_dc=r_ess[t], used_g_dc=g_ess[t]
+            ctx,
+            t,
+            caps[t],
+            used_r_dc=r_ess[t],
+            used_g_dc=g_ess[t],
+            max_stored_kwh=room,
         )
         for c_chg, seg_q, kind in segs:
             if c_chg <= _EPS and kind == _LOT_KIND_REGEN:
