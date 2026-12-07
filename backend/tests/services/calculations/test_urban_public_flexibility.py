@@ -1640,3 +1640,42 @@ def test_defect3_equilibrium_terminal_targets_and_true_infeasibility() -> None:
                 "import_price_eur_kwh": [0.20] * n_long,
             }
         )
+
+
+def test_round18_export_price_exceeding_import_price_rejected() -> None:
+    """Regression: export_price > import_price must raise ValueError (no arbitrage)."""
+    base_params: dict[str, Any] = {
+        "dt_hours": 1.0,
+        "import_price_eur_kwh": [0.10, 0.12, 0.15, 0.10],
+        "feeder": {
+            "export_price_eur_kwh": [0.10, 0.25, 0.15, 0.10],
+            "pv_generation_kw": [0.0, 5.0, 5.0, 0.0],
+        },
+        "lighting": {
+            "num_luminaires": 10,
+            "nominal_power_w": 100.0,
+            "ambient_darkness_profile": [1.0, 1.0, 1.0, 1.0],
+        },
+        "swap_cabinet": {
+            "num_bays": 4,
+            "pack_capacity_kwh": 2.0,
+            "slot_charge_rate_kw": 1.0,
+            "cabinet_feeder_cap_kw": 4.0,
+            "swap_demand_packs": [0.0, 0.0, 0.0, 0.0],
+        },
+    }
+    with pytest.raises(ValueError, match="Export price"):
+        calculate_urban_public_flexibility(base_params)
+
+    # Equal export and import prices are valid and never arbitrage simultaneously
+    equal_params = {
+        **base_params,
+        "feeder": {
+            "export_price_eur_kwh": [0.10, 0.12, 0.15, 0.10],
+            "pv_generation_kw": [0.0, 5.0, 5.0, 0.0],
+        },
+    }
+    res = calculate_urban_public_flexibility(equal_params)
+    imp = res["series"]["feeder_flexible_import_kw"]
+    exp = res["series"]["feeder_flexible_export_kw"]
+    assert all(p_i * p_e <= 1e-12 for p_i, p_e in zip(imp, exp, strict=True))

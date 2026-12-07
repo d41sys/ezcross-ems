@@ -1060,6 +1060,16 @@ def _build_feeder_step_spec(
         p_c_lo = max(0.0, mid)
         p_c_hi = p_c_lo
 
+    if pi_exp_eur_kwh > pi_imp_eur_kwh + _EPS_FEAS:
+        raise ValueError(
+            f"Export price ({pi_exp_eur_kwh:.6f} EUR/kWh) exceeds import price "
+            f"({pi_imp_eur_kwh:.6f} EUR/kWh) at step {step_idx}: "
+            "export_price_eur_kwh must be <= import_price_eur_kwh to prevent "
+            "unbounded import-export arbitrage."
+        )
+    if pi_exp_eur_kwh > pi_imp_eur_kwh:
+        pi_exp_eur_kwh = pi_imp_eur_kwh
+
     # Deterministic tie-break order: y_curt (0), y_exp (1), p_imp (2), r_L (3)
     raw_items: list[tuple[float, int, str, float]] = [
         (0.0, 0, "y_curt", p_curt_max),
