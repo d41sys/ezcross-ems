@@ -733,13 +733,25 @@ class TestForecastDriftHardening:
 
     @pytest.mark.parametrize(
         "value",
-        [True, False, float("nan"), float("inf"), float("-inf"), None, "1.0", []],
+        [
+            True,
+            False,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            10**400,
+            -(10**400),
+            None,
+            "1.0",
+            [],
+        ],
     )
     def test_is_finite_number_rejects_invalid_values(self, value: object) -> None:
         assert _is_finite_number(value) is False
 
     @pytest.mark.parametrize(
-        "bad_val", [float("nan"), float("inf"), float("-inf"), True, False]
+        "bad_val",
+        [float("nan"), float("inf"), float("-inf"), True, False, 10**400, -(10**400)],
     )
     def test_mae_rejects_non_finite_and_bool(self, bad_val: Any) -> None:
         with pytest.raises(ValueError):
@@ -766,7 +778,8 @@ class TestForecastDriftHardening:
         )
 
     @pytest.mark.parametrize(
-        "bad_val", [float("nan"), float("inf"), float("-inf"), True, False]
+        "bad_val",
+        [float("nan"), float("inf"), float("-inf"), True, False, 10**400, -(10**400)],
     )
     def test_psi_rejects_non_finite_and_bool(self, bad_val: Any) -> None:
         with pytest.raises(ValueError):
@@ -779,8 +792,30 @@ class TestForecastDriftHardening:
         assert _is_finite_number(psi)
         assert psi > 0.25
 
+    def test_psi_handles_subnormal_span_without_zero_division(self) -> None:
+        psi = population_stability_index([0.0], [5e-324], bins=10)
+        assert _is_finite_number(psi)
+        assert psi > 0.25
+
+        psi_symmetric = population_stability_index(
+            [-5e-324, 0.0], [0.0, 5e-324], bins=10
+        )
+        assert _is_finite_number(psi_symmetric)
+        assert psi_symmetric > 0.25
+
     @pytest.mark.parametrize(
-        "bad_psi", [float("nan"), float("inf"), float("-inf"), True, False, "0.1", None]
+        "bad_psi",
+        [
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            True,
+            False,
+            10**400,
+            -(10**400),
+            "0.1",
+            None,
+        ],
     )
     def test_drift_verdict_rejects_non_finite_and_bool(self, bad_psi: Any) -> None:
         with pytest.raises(ValueError, match="psi"):
@@ -805,6 +840,11 @@ class TestForecastDriftHardening:
                 "id": "bool-only",
                 "created_at": "2026-01-04",
                 "results": {"metrics": {"mae": True, "rmse": False}},
+            },
+            {
+                "id": "huge-int-only",
+                "created_at": "2026-01-04T12:00",
+                "results": {"metrics": {"mae": 10**400, "rmse": -(10**400)}},
             },
             {
                 "id": "partial-valid",
@@ -852,6 +892,8 @@ class TestForecastDriftHardening:
             {"actual": False, "forecasted": 100.0},
             {"actual": float("nan"), "forecasted": 100.0},
             {"actual": -1e308, "forecasted": 1e308},  # residual overflows to inf
+            {"actual": 10**400, "forecasted": 100.0},
+            {"actual": 100.0, "forecasted": -(10**400)},
             None,
             "corrupt-row",
         ]

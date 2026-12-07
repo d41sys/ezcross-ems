@@ -13,11 +13,12 @@ from typing import Any, TypeGuard
 
 def _is_finite_number(value: object) -> TypeGuard[int | float]:
     """Return True if value is a finite int or float (excluding bool)."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _mae(actual: list[float], forecasted: list[float]) -> float:
@@ -120,12 +121,22 @@ def population_stability_index(
 
     if math.isfinite(span) and span > 0.0:
         width = span / bins
-        for value in ref_vals:
-            idx = max(0, min(int((value - lo) / width), bins - 1))
-            ref_counts[idx] += 1
-        for value in cur_vals:
-            idx = max(0, min(int((value - lo) / width), bins - 1))
-            cur_counts[idx] += 1
+        if width > 0.0:
+            for value in ref_vals:
+                idx = max(0, min(int((value - lo) / width), bins - 1))
+                ref_counts[idx] += 1
+            for value in cur_vals:
+                idx = max(0, min(int((value - lo) / width), bins - 1))
+                cur_counts[idx] += 1
+        else:
+            # Tiny subnormal spans where span / bins underflows to 0.0:
+            # normalize by span first so (value - lo) / span stays in [0.0, 1.0].
+            for value in ref_vals:
+                idx = max(0, min(int(((value - lo) / span) * bins), bins - 1))
+                ref_counts[idx] += 1
+            for value in cur_vals:
+                idx = max(0, min(int(((value - lo) / span) * bins), bins - 1))
+                cur_counts[idx] += 1
     else:
         # Extreme finite float ranges (e.g. -1e308..1e308) where hi - lo overflows:
         # halve both endpoints so span stays finite without losing bin ordering.
