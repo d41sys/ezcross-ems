@@ -937,8 +937,7 @@ def diagnose_pv_faults(payload: dict[str, Any]) -> dict[str, Any]:
             else:
                 cur_run = 0
 
-        eff_min_consec = min(outage_min_consec, m)
-        if max_run >= eff_min_consec:
+        if max_run >= outage_min_consec:
             if not is_soiling:
                 is_string_outage = True
             else:
@@ -1092,7 +1091,26 @@ def evaluate_pv_performance(payload: dict[str, Any]) -> dict[str, Any]:
             )
             dc_power_for_clip = [e / dt_hours for e in dc_e]
         else:
-            dc_power_for_clip = [p / inv_eff for p in ac_power]
+            g_stc = _parse_optional_float(
+                data,
+                "g_stc_w_m2",
+                _DEFAULT_G_STC_W_M2,
+                min_value=0.0,
+                min_exclusive=True,
+            )
+            nominal_pr = _parse_optional_float(
+                data,
+                "nominal_pr",
+                _DEFAULT_NOMINAL_PR,
+                min_value=0.0,
+                min_exclusive=True,
+                max_value=1.0,
+            )
+            f_temp: list[float] = faiman["thermal_derating_factor"]
+            dc_power_for_clip = [
+                p0_kwp * (g / g_stc) * ft * nominal_pr / inv_eff
+                for g, ft in zip(poa, f_temp)
+            ]
 
         clipping = compute_inverter_clipping(
             {

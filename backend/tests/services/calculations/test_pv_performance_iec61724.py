@@ -484,6 +484,51 @@ def test_diagnose_inverter_clipping_without_false_string_outage() -> None:
     )
 
 
+def test_diagnose_heavily_clipped_day_does_not_false_override_string_outage() -> None:
+    """Heavily clipped day with < outage_min_consec non-clipped intervals stays inverter_clipping."""
+    # 10 daytime intervals: 8 midday clipped intervals, 2 shoulder non-clipped intervals (< default 3)
+    poa = [200.0, 900.0, 950.0, 1000.0, 1000.0, 1000.0, 1000.0, 950.0, 900.0, 200.0]
+    t_amb = [20.0] * len(poa)
+    wind = [2.0] * len(poa)
+    p0_kwp = 120.0
+    rated_ac = 50.0
+    expected = _expected_ac_series(poa, t_amb, wind, p0_kwp=p0_kwp)
+    # Shoulder intervals dip below 0.80x expected (e.g. morning/evening shading),
+    # while all 8 midday intervals are flat-topped at rated_ac.
+    measured = [p * 0.70 if p <= rated_ac else rated_ac for p in expected]
+
+    res = diagnose_pv_faults(
+        {
+            "poa_irradiance_w_m2": poa,
+            "measured_ac_power_kw": measured,
+            "p0_kwp": p0_kwp,
+            "dt_hours": 1.0,
+            "ambient_temp_c": t_amb,
+            "wind_speed_m_s": wind,
+            "inverter_ac_rated_kw": rated_ac,
+            "string_outage_min_consecutive": 3,
+        }
+    )
+    assert res["fault_flags"] == ["inverter_clipping"]
+    assert res["primary_diagnosis"] == "inverter_clipping"
+
+    # Explicitly lowering string_outage_min_consecutive to 2 honors the configured threshold
+    res_min2 = diagnose_pv_faults(
+        {
+            "poa_irradiance_w_m2": poa,
+            "measured_ac_power_kw": measured,
+            "p0_kwp": p0_kwp,
+            "dt_hours": 1.0,
+            "ambient_temp_c": t_amb,
+            "wind_speed_m_s": wind,
+            "inverter_ac_rated_kw": rated_ac,
+            "string_outage_min_consecutive": 2,
+        }
+    )
+    assert set(res_min2["fault_flags"]) == {"inverter_clipping", "string_outage"}
+    assert res_min2["primary_diagnosis"] == "string_outage"
+
+
 def test_diagnose_string_outage_constant_and_step_drop() -> None:
     """Both whole-window and mid-window step drops classify as string_outage."""
     poa, t_amb, wind = _make_clear_day_profile(n_steps=24)
@@ -677,6 +722,72 @@ def test_evaluate_pv_performance_orchestrator_full_and_annual() -> None:
     )
     assert res_inferred_clip["clipping"] is not None
     assert res_inferred_clip["reconciliation"]["all_checks_passed"] is True
+
+
+def test_evaluate_pv_performance_infers_pre_clip_dc_from_poa_when_dc_omitted() -> None:
+    """Without DC telemetry, clipped AC output still yields positive clipping loss from POA+Faiman."""
+    poa, t_amb, wind = _make_clear_day_profile(n_steps=24, peak_poa=1000.0)
+    p0_kwp = 120.0
+    rated_ac = 70.0
+    nominal_pr = 0.82
+    g_stc = 1000.0
+    inv_eff = 0.96
+
+    expected = _expected_ac_series(
+        poa, t_amb, wind, p0_kwp=p0_kwp, nominal_pr=nominal_pr
+    )
+    # Realistic post-clip AC telemetry never exceeds rated_ac
+    measured_clipped = [min(p, rated_ac) for p in expected]
+    expected_clip_kwh = math.fsum(max(0.0, p - rated_ac) for p in expected)
+    assert expected_clip_kwh > 0.0
+
+    res = evaluate_pv_performance(
+        {
+            "poa_irradiance_w_m2": poa,
+            "ambient_temp_c": t_amb,
+            "wind_speed_m_s": wind,
+            "measured_ac_power_kw": measured_clipped,
+            "p0_kwp": p0_kwp,
+            "dt_hours": 1.0,
+            "inverter_ac_rated_kw": rated_ac,
+            "inverter_efficiency": inv_eff,
+            "nominal_pr": nominal_pr,
+            "g_stc_w_m2": g_stc,
+        }
+    )
+    assert res["clipping"] is not None
+    assert res["clipping"]["clipped_intervals"] > 0
+    assert res["clipping"]["clipping_loss_kwh"] == pytest.approx(
+        expected_clip_kwh, rel=1e-12
+    )
+    assert res["clipping"]["clipping_loss_kwh"] == pytest.approx(
+        res["diagnostics"]["clipping_explained_loss_kwh"], rel=1e-12
+    )
+    assert res["clipping"]["clipping_conservation_ok"] is True
+    assert res["diagnostics"]["primary_diagnosis"] == "inverter_clipping"
+    assert res["reconciliation"]["all_checks_passed"] is True
+
+    # Explicit DC telemetry preserves exact behavior (uses supplied DC verbatim)
+    supplied_dc_below_cap = [p / inv_eff for p in measured_clipped]
+    res_explicit_dc = evaluate_pv_performance(
+        {
+            "poa_irradiance_w_m2": poa,
+            "ambient_temp_c": t_amb,
+            "wind_speed_m_s": wind,
+            "measured_ac_power_kw": measured_clipped,
+            "dc_power_kw": supplied_dc_below_cap,
+            "p0_kwp": p0_kwp,
+            "dt_hours": 1.0,
+            "inverter_ac_rated_kw": rated_ac,
+            "inverter_efficiency": inv_eff,
+            "nominal_pr": nominal_pr,
+            "g_stc_w_m2": g_stc,
+        }
+    )
+    assert res_explicit_dc["clipping"] is not None
+    assert res_explicit_dc["clipping"]["clipped_intervals"] == 0
+    assert res_explicit_dc["clipping"]["clipping_loss_kwh"] == 0.0
+    assert res_explicit_dc["reconciliation"]["all_checks_passed"] is True
 
 
 # ---------------------------------------------------------------------------
