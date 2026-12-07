@@ -84,7 +84,8 @@ class _StageSegment:
     width: float
     kind: Literal["prod", "unserved"]
     band_index: int
-    sec_eff: float
+    sec_phys: float
+    sec_bill: float
     source: Literal["pv", "grid", "none"]
     vom_per_m3: float
 
@@ -135,8 +136,10 @@ class _StepModel:
     base_band_q: tuple[float, ...]
     base_pv_kwh: float
     base_grid_kwh: float
+    base_grid_billed_kwh: float
     base_vom_eur: float
-    sec_eff_by_band: tuple[float, ...]
+    sec_phys_by_band: tuple[float, ...]
+    sec_bill_by_band: tuple[float, ...]
     segments: tuple[_StageSegment, ...]
 
 
@@ -279,10 +282,12 @@ def _evaluate_swro_operating_point(
     # HP pump pressurizes permeate-equivalent flow Q_p from intake to feed pressure
     sec_hp = hp_delta_p_bar * BAR_M3_TO_KWH / hp_eff
 
-    # Isobaric PX-ERD pressurizes brine-equivalent flow Q_b = Q_p * (1 - R) / R
-    # Circulation booster pump makes up PX inefficiency + membrane element hydraulic drop
+    # Isobaric PX-ERD pressurizes brine-equivalent flow Q_b = Q_p * (1 - R) / R.
+    # Pressure recovered by PX cannot exceed available brine-to-intake head, and
+    # booster Delta-P is bounded below at 0 and above by hp_delta_p_bar.
     brine_to_perm_ratio = (1.0 - recovery_ratio) / recovery_ratio
-    booster_delta_p_bar = (1.0 - erd_eff) * hp_delta_p_bar + erd_eff * hyd_dp_bar
+    px_recovered_bar = erd_eff * max(0.0, brine_exit_pressure_bar - intake_pressure_bar)
+    booster_delta_p_bar = max(0.0, hp_delta_p_bar - px_recovered_bar)
     sec_bp = brine_to_perm_ratio * booster_delta_p_bar * BAR_M3_TO_KWH / bp_eff
 
     sec_ro = sec_hp + sec_bp
@@ -511,14 +516,16 @@ def compute_swro_membrane_physics(params: Mapping[str, Any]) -> dict[str, Any]:
         load_fraction=load_fraction,
     )
 
-    # Reversible Gibbs minimum separation energy for finite recovery ratio R
+    # Reversible Gibbs minimum separation energy for finite recovery ratio R.
+    # Include hydraulic feed work supplied at intake pressure so second-law
+    # efficiency accounts for all pressure exergy entering the RO core.
     gibbs_min_sec = (pi_feed_bar * BAR_M3_TO_KWH / recovery) * math.log(
         1.0 / (1.0 - recovery)
     )
+    intake_feed_hydraulic_sec = (intake_pressure / recovery) * BAR_M3_TO_KWH
+    ro_total_exergy_in = op["sec_ro_core_kwh_per_m3"] + intake_feed_hydraulic_sec
     second_law_eff = (
-        gibbs_min_sec / op["sec_ro_core_kwh_per_m3"]
-        if op["sec_ro_core_kwh_per_m3"] > 0.0
-        else 0.0
+        gibbs_min_sec / ro_total_exergy_in if ro_total_exergy_in > 0.0 else 0.0
     )
 
     erd_savings_kwh_per_m3 = (
@@ -924,14 +931,15 @@ def _build_step_models(cfg: _ParsedDispatchConfig) -> list[_StepModel]:
             math.inf if cfg.grid_import_cap_kw is None else cfg.grid_import_cap_kw * dt
         )
         gamma = 0.0 if cfg.retention_per_hour == 0.0 else cfg.retention_per_hour**dt
-        if gamma < 1e-300:
+        if gamma < 1e-12:
             gamma = 0.0
         d_tilde = cfg.demand_m3[t] / cfg.eta_out
 
-        # Conservative negative-price SEC convexification: during negative spot
-        # prices all bands are billed at base-band SEC (no artificial subsidy from
-        # overload pumping friction), keeping the stage cost strictly convex.
-        sec_eff_list = tuple(
+        # Physical SEC governs actual power/energy/CO2/grid-cap; conservative
+        # negative-price SEC convexification caps billed SEC at base_sec_0 during
+        # negative spot prices so overload friction earns no extra subsidy.
+        sec_phys_list = tuple(b.marginal_sec_kwh_per_m3 for b in cfg.bands)
+        sec_bill_list = tuple(
             b.marginal_sec_kwh_per_m3 if price >= 0.0 else base_sec_0 for b in cfg.bands
         )
         band_caps = [b.capacity_m3_per_h * dt for b in cfg.bands]
@@ -958,32 +966,41 @@ def _build_step_models(cfg: _ParsedDispatchConfig) -> list[_StepModel]:
 
         # Raw sub-segments of permeate production [0, q_max] in non-decreasing slope order
         raw_subs: list[
-            tuple[int, float, float, Literal["pv", "grid"], float, float]
+            tuple[int, float, float, float, Literal["pv", "grid"], float, float]
         ] = []
         for b_idx, band in enumerate(cfg.bands):
             rem_q = band_caps[b_idx]
-            sec_e = sec_eff_list[b_idx]
+            sec_p = sec_phys_list[b_idx]
+            sec_b = sec_bill_list[b_idx]
             vom_b = cfg.chemical_vom + band.wear_cost_eur_per_m3
 
-            if rem_q > _EPS_WIDTH and rem_e1 > _EPS_WIDTH:
-                take_q = rem_q if math.isinf(rem_e1) else min(rem_q, rem_e1 / sec_e)
+            if rem_q > _EPS_WIDTH and (rem_e1 > _EPS_WIDTH or sec_p <= 0.0):
+                take_q = (
+                    rem_q
+                    if (math.isinf(rem_e1) or sec_p <= 0.0)
+                    else min(rem_q, rem_e1 / sec_p)
+                )
                 if take_q > _EPS_WIDTH:
                     raw_subs.append(
-                        (b_idx, take_q, sec_e, src1, p1 * sec_e + vom_b, vom_b)
+                        (b_idx, take_q, sec_p, sec_b, src1, p1 * sec_b + vom_b, vom_b)
                     )
                     rem_q -= take_q
                     if not math.isinf(rem_e1):
-                        rem_e1 = max(0.0, rem_e1 - take_q * sec_e)
+                        rem_e1 = max(0.0, rem_e1 - take_q * sec_p)
 
-            if rem_q > _EPS_WIDTH and rem_e2 > _EPS_WIDTH:
-                take_q = rem_q if math.isinf(rem_e2) else min(rem_q, rem_e2 / sec_e)
+            if rem_q > _EPS_WIDTH and (rem_e2 > _EPS_WIDTH or sec_p <= 0.0):
+                take_q = (
+                    rem_q
+                    if (math.isinf(rem_e2) or sec_p <= 0.0)
+                    else min(rem_q, rem_e2 / sec_p)
+                )
                 if take_q > _EPS_WIDTH:
                     raw_subs.append(
-                        (b_idx, take_q, sec_e, src2, p2 * sec_e + vom_b, vom_b)
+                        (b_idx, take_q, sec_p, sec_b, src2, p2 * sec_b + vom_b, vom_b)
                     )
                     rem_q -= take_q
                     if not math.isinf(rem_e2):
-                        rem_e2 = max(0.0, rem_e2 - take_q * sec_e)
+                        rem_e2 = max(0.0, rem_e2 - take_q * sec_p)
 
         q_max = math.fsum(sub[1] for sub in raw_subs)
         if q_min > q_max + 1e-9:
@@ -998,19 +1015,21 @@ def _build_step_models(cfg: _ParsedDispatchConfig) -> list[_StepModel]:
         base_band_q = [0.0] * n_bands
         base_pv_parts: list[float] = []
         base_grid_parts: list[float] = []
+        base_grid_billed_parts: list[float] = []
         base_vom_parts: list[float] = []
         flex_segs: list[_StageSegment] = []
 
         rem_min = q_min
-        for b_idx, q_w, sec_e, src, cost_per_m3, vom_b in raw_subs:
+        for b_idx, q_w, sec_p, sec_b, src, cost_per_m3, vom_b in raw_subs:
             if rem_min > _EPS_WIDTH:
                 take_min = min(rem_min, q_w)
                 base_band_q[b_idx] += take_min
-                e_take = take_min * sec_e
+                e_take = take_min * sec_p
                 if src == "pv":
                     base_pv_parts.append(e_take)
                 else:
                     base_grid_parts.append(e_take)
+                    base_grid_billed_parts.append(take_min * sec_b)
                 base_vom_parts.append(take_min * vom_b)
                 rem_min -= take_min
                 q_w -= take_min
@@ -1021,7 +1040,8 @@ def _build_step_models(cfg: _ParsedDispatchConfig) -> list[_StepModel]:
                         width=q_w * cfg.eta_in,
                         kind="prod",
                         band_index=b_idx,
-                        sec_eff=sec_e,
+                        sec_phys=sec_p,
+                        sec_bill=sec_b,
                         source=src,
                         vom_per_m3=vom_b,
                     )
@@ -1034,7 +1054,8 @@ def _build_step_models(cfg: _ParsedDispatchConfig) -> list[_StepModel]:
                     width=d_tilde,
                     kind="unserved",
                     band_index=-1,
-                    sec_eff=0.0,
+                    sec_phys=0.0,
+                    sec_bill=0.0,
                     source="none",
                     vom_per_m3=0.0,
                 )
@@ -1057,8 +1078,10 @@ def _build_step_models(cfg: _ParsedDispatchConfig) -> list[_StepModel]:
                 base_band_q=tuple(base_band_q),
                 base_pv_kwh=math.fsum(base_pv_parts),
                 base_grid_kwh=math.fsum(base_grid_parts),
+                base_grid_billed_kwh=math.fsum(base_grid_billed_parts),
                 base_vom_eur=math.fsum(base_vom_parts),
-                sec_eff_by_band=sec_eff_list,
+                sec_phys_by_band=sec_phys_list,
+                sec_bill_by_band=sec_bill_list,
                 segments=tuple(flex_segs),
             )
         )
@@ -1406,7 +1429,7 @@ def _solve_optimal_dispatch_core(
         a_next = max(a_next, rec_lo[t + 1])
         b_next = min(b_next, rec_hi[t + 1])
         if a_next > b_next:
-            mid_n = 0.5 * (a_next + b_next)
+            mid_n = min(max(0.5 * (a_next + b_next), rec_lo[t + 1]), rec_hi[t + 1])
             a_next = mid_n
             b_next = mid_n
         tube_a[t + 1] = a_next
@@ -1421,7 +1444,7 @@ def _solve_optimal_dispatch_core(
             a_prev = max(a_prev, rec_lo[t])
             b_prev = min(b_prev, rec_hi[t])
         if a_prev > b_prev:
-            mid_p = 0.5 * (a_prev + b_prev)
+            mid_p = min(max(0.5 * (a_prev + b_prev), rec_lo[t]), rec_hi[t])
             a_prev = mid_p
             b_prev = mid_p
         tube_a[t] = a_prev
@@ -1467,6 +1490,7 @@ def _solve_optimal_dispatch_core(
         band_q = list(sm.base_band_q)
         pv_e_parts = [sm.base_pv_kwh]
         grid_e_parts = [sm.base_grid_kwh]
+        grid_billed_parts = [sm.base_grid_billed_kwh]
         vom_e_parts = [sm.base_vom_eur]
         w_unserved = 0.0
 
@@ -1478,11 +1502,12 @@ def _solve_optimal_dispatch_core(
             if seg.kind == "prod":
                 q_take = take / cfg.eta_in
                 band_q[seg.band_index] += q_take
-                e_take = q_take * seg.sec_eff
+                e_take = q_take * seg.sec_phys
                 if seg.source == "pv":
                     pv_e_parts.append(e_take)
                 else:
                     grid_e_parts.append(e_take)
+                    grid_billed_parts.append(q_take * seg.sec_bill)
                 vom_e_parts.append(q_take * seg.vom_per_m3)
             else:
                 w_unserved += take
@@ -1501,11 +1526,12 @@ def _solve_optimal_dispatch_core(
 
         pv_used = math.fsum(pv_e_parts)
         grid_used = math.fsum(grid_e_parts)
+        grid_billed = math.fsum(grid_billed_parts)
         e_total = pv_used + grid_used
         pv_avail = cfg.pv_kw[t] * dt
         pv_curt = max(0.0, pv_avail - pv_used)
 
-        elec_cost_t = grid_used * price
+        elec_cost_t = grid_billed * price
         vom_cost_t = math.fsum(vom_e_parts)
         short_cost_t = u_t * cfg.unserved_penalty
 
@@ -1771,7 +1797,7 @@ def _compute_baseline_schedule(
             take_b = min(rem_q, cap_b)
             band_q[b_idx] = take_b
             rem_q = max(0.0, rem_q - take_b)
-            e_total_parts.append(take_b * sm.sec_eff_by_band[b_idx])
+            e_total_parts.append(take_b * sm.sec_phys_by_band[b_idx])
             vom_parts.append(take_b * (cfg.chemical_vom + band.wear_cost_eur_per_m3))
 
         e_total = math.fsum(e_total_parts)
@@ -1786,6 +1812,27 @@ def _compute_baseline_schedule(
                 grid_used = g_cap
                 pv_used = min(pv_avail, max(0.0, e_total - grid_used))
         pv_curt = max(0.0, pv_avail - pv_used)
+
+        if price >= 0.0:
+            grid_billed = grid_used
+        else:
+            # Attribute coincident PV to lower bands first; remaining permeate is
+            # grid-powered and billed at convexified sec_bill_by_band.
+            rem_pv_e = pv_used
+            billed_parts: list[float] = []
+            for b_idx in range(n_bands):
+                q_b = band_q[b_idx]
+                sec_p = sm.sec_phys_by_band[b_idx]
+                if q_b <= 0.0:
+                    continue
+                if sec_p <= 0.0:
+                    q_grid_b = q_b
+                else:
+                    q_pv_b = min(q_b, rem_pv_e / sec_p)
+                    rem_pv_e = max(0.0, rem_pv_e - q_pv_b * sec_p)
+                    q_grid_b = max(0.0, q_b - q_pv_b)
+                billed_parts.append(q_grid_b * sm.sec_bill_by_band[b_idx])
+            grid_billed = math.fsum(billed_parts)
 
         v_next = (
             sm.gamma * v_curr
@@ -1807,7 +1854,7 @@ def _compute_baseline_schedule(
         grid_kw_series.append(grid_used / dt)
         plant_kw_series.append(e_total / dt)
 
-        elec_cost_parts.append(grid_used * price)
+        elec_cost_parts.append(grid_billed * price)
         vom_cost_parts.append(math.fsum(vom_parts))
         short_cost_parts.append(u_t * cfg.unserved_penalty)
         co2_kg_parts.append(grid_used * cfg.emission_factors[t])

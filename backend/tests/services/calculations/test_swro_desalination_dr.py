@@ -114,9 +114,9 @@ def _solve_reference_lp(params: dict[str, Any]) -> dict[str, Any]:
     penalty = float(params.get("unserved_water_penalty_eur_per_m3", 50.0))
 
     # Variable layout:
-    # For each t: q[t, 0..B-1], g[t], e_pv[t], u[t]  -> stride = n_bands + 3
+    # For each t: q_grid[t, 0..B-1], q_pv[t, 0..B-1], u[t] -> stride = 2*n_bands + 1
     # Followed by V[0..T] -> n_steps + 1 variables
-    stride = n_bands + 3
+    stride = 2 * n_bands + 1
     v_offset = n_steps * stride
     n_vars = v_offset + (n_steps + 1)
 
@@ -126,21 +126,17 @@ def _solve_reference_lp(params: dict[str, Any]) -> dict[str, Any]:
     for t in range(n_steps):
         dt = dt_list[t]
         base = t * stride
-        for b_idx, (cap_h, _sec, wear) in enumerate(bands):
-            c[base + b_idx] = chem_vom + wear
+        for b_idx, (cap_h, sec, wear) in enumerate(bands):
+            sec_bill = sec if prices[t] >= 0.0 else base_sec_0
+            # q_grid[t, b]: billed at sec_bill
+            c[base + b_idx] = prices[t] * sec_bill + chem_vom + wear
             bounds[base + b_idx] = (0.0, cap_h * dt)
-        # g[t]
-        c[base + n_bands] = prices[t]
-        bounds[base + n_bands] = (
-            0.0,
-            None if grid_cap_kw is None else grid_cap_kw * dt,
-        )
-        # e_pv[t]
-        c[base + n_bands + 1] = 0.0
-        bounds[base + n_bands + 1] = (0.0, pv_kw[t] * dt)
+            # q_pv[t, b]: free PV energy, pays VOM + wear
+            c[base + n_bands + b_idx] = chem_vom + wear
+            bounds[base + n_bands + b_idx] = (0.0, cap_h * dt)
         # u[t]
-        c[base + n_bands + 2] = penalty
-        bounds[base + n_bands + 2] = (0.0, demand[t])
+        c[base + 2 * n_bands] = penalty
+        bounds[base + 2 * n_bands] = (0.0, demand[t])
 
     for t in range(n_steps + 1):
         if t == 0:
@@ -151,13 +147,15 @@ def _solve_reference_lp(params: dict[str, Any]) -> dict[str, Any]:
             bounds[v_offset + t] = (v_min, v_max)
 
     # Equality constraints:
-    # 1) Tank balance for each t: V[t+1] - gamma_t * V[t] - eta_in * sum_b q[t,b] - u[t]/eta_out == -d[t]/eta_out
-    # 2) Energy balance for each t: g[t] + e_pv[t] - sum_b sec_eff[t,b] * q[t,b] == 0
-    a_eq = np.zeros((2 * n_steps, n_vars), dtype=float)
-    b_eq = np.zeros(2 * n_steps, dtype=float)
+    # Tank balance: V[t+1] - gamma_t * V[t] - eta_in * sum_b (q_grid + q_pv) - u/eta_out == -d/eta_out
+    a_eq = np.zeros((n_steps, n_vars), dtype=float)
+    b_eq = np.zeros(n_steps, dtype=float)
 
     # Inequality constraints:
-    # Minimum train flow for each t: -sum_b q[t,b] <= -q_min[t]
+    # 1) Band capacity: q_grid[t,b] + q_pv[t,b] <= cap_h * dt
+    # 2) Physical PV energy: sum_b sec_phys[b] * q_pv[t,b] <= pv_kw[t] * dt
+    # 3) Physical grid cap: sum_b sec_phys[b] * q_grid[t,b] <= grid_cap_kw * dt
+    # 4) Minimum train flow: -sum_b (q_grid + q_pv) <= -q_min[t]
     a_ub_rows: list[np.ndarray] = []
     b_ub_vals: list[float] = []
 
@@ -165,7 +163,7 @@ def _solve_reference_lp(params: dict[str, Any]) -> dict[str, Any]:
         dt = dt_list[t]
         base = t * stride
         gamma_t = 0.0 if ret_h == 0.0 else ret_h**dt
-        if gamma_t < 1e-300:
+        if gamma_t < 1e-12:
             gamma_t = 0.0
 
         # Row t: tank balance
@@ -173,17 +171,32 @@ def _solve_reference_lp(params: dict[str, Any]) -> dict[str, Any]:
         a_eq[t, v_offset + t] = -gamma_t
         for b_idx in range(n_bands):
             a_eq[t, base + b_idx] = -eta_in
-        a_eq[t, base + n_bands + 2] = -1.0 / eta_out
+            a_eq[t, base + n_bands + b_idx] = -eta_in
+        a_eq[t, base + 2 * n_bands] = -1.0 / eta_out
         b_eq[t] = -demand[t] / eta_out
 
-        # Row n_steps + t: energy balance
-        row_e = n_steps + t
-        a_eq[row_e, base + n_bands] = 1.0
-        a_eq[row_e, base + n_bands + 1] = 1.0
+        # Band capacities
+        for b_idx, (cap_h, _sec, _wear) in enumerate(bands):
+            row_cap = np.zeros(n_vars, dtype=float)
+            row_cap[base + b_idx] = 1.0
+            row_cap[base + n_bands + b_idx] = 1.0
+            a_ub_rows.append(row_cap)
+            b_ub_vals.append(cap_h * dt)
+
+        # Physical PV energy cap
+        row_pv = np.zeros(n_vars, dtype=float)
         for b_idx, (_cap_h, sec, _wear) in enumerate(bands):
-            sec_eff = sec if prices[t] >= 0.0 else base_sec_0
-            a_eq[row_e, base + b_idx] = -sec_eff
-        b_eq[row_e] = 0.0
+            row_pv[base + n_bands + b_idx] = sec
+        a_ub_rows.append(row_pv)
+        b_ub_vals.append(pv_kw[t] * dt)
+
+        # Physical grid import cap
+        if grid_cap_kw is not None:
+            row_grid = np.zeros(n_vars, dtype=float)
+            for b_idx, (_cap_h, sec, _wear) in enumerate(bands):
+                row_grid[base + b_idx] = sec
+            a_ub_rows.append(row_grid)
+            b_ub_vals.append(grid_cap_kw * dt)
 
         # Minimum train flow
         if min_frac > 0.0:
@@ -191,6 +204,7 @@ def _solve_reference_lp(params: dict[str, Any]) -> dict[str, Any]:
             row_ub = np.zeros(n_vars, dtype=float)
             for b_idx in range(n_bands):
                 row_ub[base + b_idx] = -1.0
+                row_ub[base + n_bands + b_idx] = -1.0
             a_ub_rows.append(row_ub)
             b_ub_vals.append(-q_cap * min_frac)
 
@@ -1316,3 +1330,71 @@ class TestValidationImmutabilityAndPurity:
                 assert node.func.id not in forbidden_calls, (
                     f"Forbidden call '{node.func.id}()' at line {node.lineno}"
                 )
+
+
+class TestRound17SwroReviewRegressions:
+    """Regressions for Round 17 deep PR review findings on PR #319."""
+
+    def test_high_intake_pressure_bounds_px_booster_and_second_law_eff(self) -> None:
+        out = compute_swro_membrane_physics(
+            {
+                "feed_salinity_g_per_l": 1.0,
+                "recovery_ratio": 0.25,
+                "net_driving_pressure_nom_bar": 1.0,
+                "feed_spacer_dp_nom_bar": 8.0,
+                "intake_supply_pressure_bar": 10.0,
+                "erd_efficiency": 0.96,
+            }
+        )
+        hp_delta_p = max(0.0, out["feed_pressure_bar"] - 10.0)
+        assert 0.0 <= out["booster_delta_p_bar"] <= hp_delta_p + 1e-12
+        assert 0.0 <= out["second_law_ro_efficiency"] <= 1.0
+
+    def test_tiny_sec_and_tiny_gamma_decoupling_no_crash(self) -> None:
+        out = optimize_swro_dispatch(
+            {
+                "water_demand_m3": [20.0, 20.0, 20.0],
+                "electricity_price_eur_per_kwh": [0.10, 0.20, 0.15],
+                "pv_generation_kw": [0.0, 0.0, 0.0],
+                "dt_hours": 1.0,
+                "sec_bands": [
+                    {"capacity_m3_per_h": 25.0, "marginal_sec_kwh_per_m3": 1e-6},
+                    {"capacity_m3_per_h": 25.0, "marginal_sec_kwh_per_m3": 2.5},
+                ],
+                "tank_capacity_m3": 100.0,
+                "initial_tank_volume_m3": 30.0,
+                "retention_per_hour": 1e-20,
+                "grid_import_cap_kw": 50.0,
+            }
+        )
+        assert math.isfinite(out["total_cost_eur"])
+        assert all(0.0 <= v <= 100.0 + 1e-9 for v in out["tank_volume_m3"])
+
+    def test_negative_price_uses_physical_sec_for_grid_cap_and_energy(self) -> None:
+        scenario: dict[str, Any] = {
+            "water_demand_m3": [50.0, 50.0],
+            "electricity_price_eur_per_kwh": [-0.10, 0.20],
+            "pv_generation_kw": [0.0, 0.0],
+            "dt_hours": 1.0,
+            "sec_bands": [
+                {"capacity_m3_per_h": 50.0, "marginal_sec_kwh_per_m3": 2.0},
+                {"capacity_m3_per_h": 50.0, "marginal_sec_kwh_per_m3": 4.0},
+            ],
+            "tank_capacity_m3": 200.0,
+            "initial_tank_volume_m3": 50.0,
+            "terminal_volume_min_m3": 50.0,
+            "grid_import_cap_kw": 200.0,
+        }
+        lp = _solve_reference_lp(scenario)
+        assert lp["success"]
+        eval_out = evaluate_swro_dr_economics(scenario)
+        dp = eval_out["dispatch"]
+        assert abs(dp["total_cost_eur"] - lp["fun"]) < 1e-9
+        # Physical grid power at step 0 cannot exceed grid_import_cap_kw (200 kW):
+        # 50 m3 * 2.0 + 25 m3 * 4.0 = 200 kWh (75 m3 total), NOT 100 m3 * 2.0!
+        assert dp["grid_power_kw"][0] <= 200.0 + 1e-9
+        assert dp["permeate_production_m3"][0] == pytest.approx(75.0, abs=1e-6)
+        assert dp["electricity_kwh"][0] == pytest.approx(200.0, abs=1e-6)
+        assert eval_out["economics"]["optimized_total_cost_eur"] <= (
+            eval_out["economics"]["baseline_total_cost_eur"] + 1e-9
+        )
