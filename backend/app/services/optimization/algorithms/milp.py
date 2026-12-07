@@ -419,6 +419,9 @@ def solve_milp(
         else []
     )
 
+    cleaned_x: np.ndarray | None = None
+    unresolved_violations = False
+
     try:
         result = _solve_with_complementarity(
             n_steps=n_steps,
@@ -433,6 +436,62 @@ def solve_milp(
             grid_bin_hours=grid_bin_hours,
             bat_bin_hours=bat_bin_hours,
         )
+        grid_bin_set = set(grid_bin_hours)
+        bat_bin_set = set(bat_bin_hours)
+        max_refinements = 2 * n_steps
+        refinements = 0
+
+        while (
+            result.status == 0
+            and result.x is not None
+            and bool(np.all(np.isfinite(result.x)))
+        ):
+            cleaned_x, extra_grid_bins, extra_bat_bins = _cleanup_degenerate_solution(
+                result.x,
+                n_steps=n_steps,
+                glim=glim,
+                bat_kw=bat_kw,
+                soc_min_kwh=soc_min_kwh,
+                soc_max_kwh=soc_max_kwh,
+                eta_c=eta_c,
+                eta_d=eta_d,
+            )
+            if not extra_grid_bins and not extra_bat_bins:
+                break
+
+            new_grid_bins = [
+                h for h in extra_grid_bins if glim > 0.0 and h not in grid_bin_set
+            ]
+            new_bat_bins = [
+                h
+                for h in extra_bat_bins
+                if has_battery and bat_kw > 0.0 and h not in bat_bin_set
+            ]
+            if (
+                not new_grid_bins and not new_bat_bins
+            ) or refinements >= max_refinements:
+                unresolved_violations = True
+                break
+
+            grid_bin_set.update(new_grid_bins)
+            bat_bin_set.update(new_bat_bins)
+            grid_bin_hours = sorted(grid_bin_set)
+            bat_bin_hours = sorted(bat_bin_set)
+            refinements += 1
+
+            result = _solve_with_complementarity(
+                n_steps=n_steps,
+                c=c,
+                eq_rows=eq_rows,
+                eq_cols=eq_cols,
+                eq_vals=eq_vals,
+                b_eq=b_eq,
+                bounds=bounds,
+                glim=glim,
+                bat_kw=bat_kw,
+                grid_bin_hours=grid_bin_hours,
+                bat_bin_hours=bat_bin_hours,
+            )
     except Exception as exc:
         solve_time = max(0.0, time.perf_counter() - t0)
         from app.services.optimization.algorithms.rule_based import solve_rule_based
@@ -447,79 +506,14 @@ def solve_milp(
             metadata={"error": str(exc), "fallback": "rule_based"},
         )
 
-    if (
-        result.status == 0
-        and result.x is not None
-        and bool(np.all(np.isfinite(result.x)))
-    ):
-        cleaned_x, extra_grid_bins, extra_bat_bins = _cleanup_degenerate_solution(
-            result.x,
-            n_steps=n_steps,
-            glim=glim,
-            bat_kw=bat_kw,
-            soc_min_kwh=soc_min_kwh,
-            soc_max_kwh=soc_max_kwh,
-            eta_c=eta_c,
-            eta_d=eta_d,
-        )
-        if extra_grid_bins or extra_bat_bins:
-            all_grid_bins = sorted(set(grid_bin_hours) | set(extra_grid_bins))
-            all_bat_bins = sorted(set(bat_bin_hours) | set(extra_bat_bins))
-            try:
-                result = _solve_with_complementarity(
-                    n_steps=n_steps,
-                    c=c,
-                    eq_rows=eq_rows,
-                    eq_cols=eq_cols,
-                    eq_vals=eq_vals,
-                    b_eq=b_eq,
-                    bounds=bounds,
-                    glim=glim,
-                    bat_kw=bat_kw,
-                    grid_bin_hours=all_grid_bins,
-                    bat_bin_hours=all_bat_bins,
-                )
-                grid_bin_hours = all_grid_bins
-                bat_bin_hours = all_bat_bins
-                if (
-                    result.status == 0
-                    and result.x is not None
-                    and bool(np.all(np.isfinite(result.x)))
-                ):
-                    cleaned_x, _, _ = _cleanup_degenerate_solution(
-                        result.x,
-                        n_steps=n_steps,
-                        glim=glim,
-                        bat_kw=bat_kw,
-                        soc_min_kwh=soc_min_kwh,
-                        soc_max_kwh=soc_max_kwh,
-                        eta_c=eta_c,
-                        eta_d=eta_d,
-                    )
-            except Exception as exc:
-                solve_time = max(0.0, time.perf_counter() - t0)
-                from app.services.optimization.algorithms.rule_based import (
-                    solve_rule_based,
-                )
-
-                fallback = solve_rule_based(
-                    inputs, initial_soc=soc_0 if has_battery else None
-                )
-                return Solution(
-                    algorithm="milp",
-                    status="error",
-                    dispatch=fallback.dispatch,
-                    kpis=fallback.kpis,
-                    solve_time_s=normalize_zero(round(solve_time, 6)),
-                    metadata={"error": str(exc), "fallback": "rule_based"},
-                )
-
     solve_time = max(0.0, time.perf_counter() - t0)
 
     if (
         result.status != 0
         or result.x is None
         or not bool(np.all(np.isfinite(result.x)))
+        or cleaned_x is None
+        or unresolved_violations
     ):
         status_map: dict[int, OptimizationStatusStr] = {
             1: "error",
@@ -527,21 +521,26 @@ def solve_milp(
             3: "infeasible",
             4: "error",
         }
-        opt_status: OptimizationStatusStr = status_map.get(result.status, "error")
+        opt_status: OptimizationStatusStr = (
+            "error" if unresolved_violations else status_map.get(result.status, "error")
+        )
         from app.services.optimization.algorithms.rule_based import solve_rule_based
 
         fallback = solve_rule_based(inputs, initial_soc=soc_0 if has_battery else None)
+        meta: dict[str, Any] = {
+            "scipy_status": int(result.status),
+            "scipy_message": str(result.message),
+            "fallback": "rule_based",
+        }
+        if unresolved_violations:
+            meta["complementarity_violation"] = True
         return Solution(
             algorithm="milp",
             status=opt_status,
             dispatch=fallback.dispatch,
             kpis=fallback.kpis,
             solve_time_s=normalize_zero(round(solve_time, 6)),
-            metadata={
-                "scipy_status": int(result.status),
-                "scipy_message": str(result.message),
-                "fallback": "rule_based",
-            },
+            metadata=meta,
         )
 
     dispatch: list[HourlyDispatch] = []

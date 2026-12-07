@@ -797,6 +797,80 @@ class TestMILPHardening:
         assert algo.name == "milp"
         assert algo.metadata()["supports_battery"] is True
 
+    def test_iterative_complementarity_prevents_shifting_loss_burn(self) -> None:
+        """Regression test (PR #273 Round 14): HiGHS must not shift simultaneous
+        charge+discharge loss-burning to an unconstrained hour on pass 2 and
+        return status='optimal' on a physically infeasible problem."""
+        bat = _make_battery(
+            capacity_kw=10.0,
+            capacity_kwh=10.0,
+            soc_min=0.1,
+            soc_max=0.9,
+            charge_efficiency=0.8,
+            discharge_efficiency=0.8,
+        )
+        # Initial SoC = 5.0 kWh, max headroom = 4.0 kWh -> max absorbable PV = 5.0 kWh.
+        # With grid_limit_kw=0 and positive tariffs, LP relaxation burns SoC via
+        # simultaneous charge+discharge in any unconstrained hour 0..2 to fit pv[3]=6.0.
+        inputs_shift = _make_problem(
+            horizon_hours=4,
+            pv=[0.0, 0.0, 0.0, 6.0],
+            demand=[0.0, 0.0, 0.0, 0.0],
+            import_prices=[0.20, 0.20, 0.20, 0.20],
+            export_prices=[0.10, 0.10, 0.10, 0.10],
+            assets=[bat],
+            grid_limit_kw=0.0,
+        )
+        sol_shift = solve_milp(inputs_shift)
+        assert sol_shift.status == "infeasible"
+        assert sol_shift.metadata["fallback"] == "rule_based"
+        _assert_physics_invariants(inputs_shift, sol_shift, check_kirchhoff=False)
+
+        # Multi-pass shifting complementarity: pass 1 violates h=0, pass 2 shifts to h=1,
+        # pass 3 resolves cleanly with binaries on both h=0 and h=1.
+        inputs_ok = _make_problem(horizon_hours=3, assets=[_make_battery()])
+        real_linprog: Any = getattr(milp_mod, "_linprog")
+        sim_h0 = np.zeros(15, dtype=np.float64)
+        sim_h0[2] = 2.0
+        sim_h0[3] = 2.0
+        sim_h0[4] = sim_h0[9] = sim_h0[14] = 10.0
+        sim_h1 = np.zeros(16, dtype=np.float64)
+        sim_h1[7] = 2.0
+        sim_h1[8] = 2.0
+        sim_h1[4] = sim_h1[9] = sim_h1[14] = 10.0
+
+        calls = {"n": 0}
+
+        def _shift_twice(*args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return SimpleNamespace(status=0, x=sim_h0, message="burn h0")
+            if calls["n"] == 2:
+                return SimpleNamespace(status=0, x=sim_h1, message="burn h1")
+            return real_linprog(*args, **kwargs)
+
+        with patch.object(milp_mod, "_linprog", side_effect=_shift_twice):
+            sol_resolved = solve_milp(inputs_ok)
+            assert calls["n"] == 3
+            assert sol_resolved.status == "optimal"
+            _assert_physics_invariants(inputs_ok, sol_resolved)
+
+        # Persistent violation even after violating hours have binaries must NEVER
+        # return status="optimal".
+        persist_calls = {"n": 0}
+
+        def _always_violate(*args: Any, **kwargs: Any) -> Any:
+            persist_calls["n"] += 1
+            return SimpleNamespace(status=0, x=sim_h0, message="persistent burn")
+
+        with patch.object(milp_mod, "_linprog", side_effect=_always_violate):
+            sol_persist = solve_milp(inputs_ok)
+            assert persist_calls["n"] == 2
+            assert sol_persist.status == "error"
+            assert sol_persist.metadata.get("complementarity_violation") is True
+            assert sol_persist.metadata.get("fallback") == "rule_based"
+            _assert_physics_invariants(inputs_ok, sol_persist)
+
 
 # ---------------------------------------------------------------------------
 # 3. MPC hardening tests
@@ -1035,6 +1109,62 @@ class TestRuleBasedHardening:
         )
         assert disp.battery_charge_kw > 0.0
         assert RuleBasedAlgorithm().name == "rule_based"
+
+    def test_negative_demand_exceeding_export_and_battery_capacity_is_infeasible(
+        self,
+    ) -> None:
+        """Regression test (PR #273 Round 14): non-PV surplus from negative demand
+        must not be misattributed as curtailed_pv_kw or marked status='optimal'."""
+        # Exact reproducer: pv=0, demand=-20, grid_limit_kw=5, no battery
+        inputs_no_pv = _make_problem(
+            horizon_hours=1,
+            pv=[0.0],
+            demand=[-20.0],
+            assets=[],
+            grid_limit_kw=5.0,
+        )
+        sol_no_pv = solve_rule_based(inputs_no_pv)
+        assert sol_no_pv.status == "infeasible"
+        assert sol_no_pv.metadata["curtailed_pv_kwh"] == 0.0
+        assert sol_no_pv.metadata["unexported_surplus_kwh"] == pytest.approx(15.0)
+        assert sol_no_pv.dispatch[0].pv_kw == 0.0
+        assert sol_no_pv.dispatch[0].grid_export_kw == pytest.approx(5.0)
+        _assert_physics_invariants(inputs_no_pv, sol_no_pv, check_kirchhoff=False)
+
+        # Partial PV + battery: PV curtailment is capped at actual pv_kw, remainder
+        # is tracked as unexported_surplus_kwh -> status="infeasible".
+        inputs_partial_pv = _make_problem(
+            horizon_hours=1,
+            pv=[3.0],
+            demand=[-20.0],
+            assets=[_make_battery(capacity_kw=5.0, capacity_kwh=20.0)],
+            grid_limit_kw=5.0,
+        )
+        sol_partial = solve_rule_based(inputs_partial_pv)
+        assert sol_partial.status == "infeasible"
+        assert sol_partial.metadata["curtailed_pv_kwh"] == pytest.approx(3.0)
+        assert sol_partial.metadata["unexported_surplus_kwh"] == pytest.approx(10.0)
+        assert sol_partial.dispatch[0].pv_kw == 0.0
+        assert sol_partial.dispatch[0].battery_charge_kw == pytest.approx(5.0)
+        assert sol_partial.dispatch[0].grid_export_kw == pytest.approx(5.0)
+        _assert_physics_invariants(
+            inputs_partial_pv, sol_partial, check_kirchhoff=False
+        )
+
+        # Negative demand + sufficient PV so PV curtailment alone restores Kirchhoff balance
+        inputs_curtailable = _make_problem(
+            horizon_hours=1,
+            pv=[10.0],
+            demand=[-2.0],
+            assets=[],
+            grid_limit_kw=5.0,
+        )
+        sol_curt = solve_rule_based(inputs_curtailable)
+        assert sol_curt.status == "optimal"
+        assert sol_curt.metadata["curtailed_pv_kwh"] == pytest.approx(7.0)
+        assert sol_curt.metadata["unexported_surplus_kwh"] == 0.0
+        assert sol_curt.dispatch[0].pv_kw == pytest.approx(3.0)
+        _assert_physics_invariants(inputs_curtailable, sol_curt)
 
 
 # ---------------------------------------------------------------------------

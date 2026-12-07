@@ -60,11 +60,11 @@ def _rule_based_step(
     battery: AggregateBattery | None,
     grid_limit_kw: float,
     dt_hours: float = 1.0,
-) -> tuple[HourlyDispatch, float, float, float]:
+) -> tuple[HourlyDispatch, float, float, float, float]:
     """Compute greedy dispatch for a single timestep.
 
-    Returns ``(dispatch, next_soc_kwh, unserved_demand_kw, curtailed_pv_kw)``
-    without mutating caller state.
+    Returns ``(dispatch, next_soc_kwh, unserved_demand_kw, curtailed_pv_kw,
+    unexported_surplus_kw)`` without mutating caller state.
     """
     pv = max(0.0, float(pv_kw))
     demand = float(demand_kw)
@@ -121,7 +121,9 @@ def _rule_based_step(
     grid_export_kw = min(excess_pv, glim)
 
     unserved_demand_kw = max(0.0, remaining_demand - grid_import_kw)
-    curtailed_pv_kw = max(0.0, excess_pv - grid_export_kw)
+    residual_surplus_kw = max(0.0, excess_pv - grid_export_kw)
+    curtailed_pv_kw = min(pv, residual_surplus_kw)
+    unexported_surplus_kw = max(0.0, residual_surplus_kw - curtailed_pv_kw)
     # Dispatched PV includes direct self-consumption, battery charging, and grid export
     # while excluding curtailed PV so Kirchhoff power balance holds.
     dispatched_pv_kw = max(0.0, pv - curtailed_pv_kw)
@@ -135,7 +137,13 @@ def _rule_based_step(
         grid_export_kw=normalize_zero(round(grid_export_kw, 6)),
         battery_soc=normalize_zero(round(max(0.0, new_soc), 6)),
     )
-    return dispatch, normalize_zero(new_soc), unserved_demand_kw, curtailed_pv_kw
+    return (
+        dispatch,
+        normalize_zero(new_soc),
+        unserved_demand_kw,
+        curtailed_pv_kw,
+        unexported_surplus_kw,
+    )
 
 
 def _rule_based_hour(
@@ -151,7 +159,7 @@ def _rule_based_hour(
     Returns a new HourlyDispatch — no mutation of caller state.
     """
     agg_bat = _to_aggregate_battery(battery)
-    disp, _, _, _ = _rule_based_step(
+    disp, _, _, _, _ = _rule_based_step(
         hour=hour,
         pv_kw=pv_kw,
         demand_kw=demand_kw,
@@ -183,6 +191,7 @@ def solve_rule_based(
     dispatch: list[HourlyDispatch] = []
     unserved_terms: list[float] = []
     curtailed_terms: list[float] = []
+    unexported_terms: list[float] = []
 
     for h in range(n_steps):
         pv_kwh = inputs.pv_forecast_p50[h] if h < len(inputs.pv_forecast_p50) else 0.0
@@ -190,7 +199,7 @@ def solve_rule_based(
         pv_kw = pv_kwh / dt_hours
         demand_kw = dem_kwh / dt_hours
 
-        disp, next_soc, unserved_kw, curtailed_kw = _rule_based_step(
+        disp, next_soc, unserved_kw, curtailed_kw, unexported_kw = _rule_based_step(
             hour=h,
             pv_kw=pv_kw,
             demand_kw=demand_kw,
@@ -205,11 +214,19 @@ def solve_rule_based(
             unserved_terms.append(unserved_kw * dt_hours)
         if curtailed_kw > 0.0:
             curtailed_terms.append(curtailed_kw * dt_hours)
+        if unexported_kw > 0.0:
+            unexported_terms.append(unexported_kw * dt_hours)
 
     unserved_kwh = math.fsum(unserved_terms)
     curtailed_kwh = math.fsum(curtailed_terms)
+    unexported_surplus_kwh = math.fsum(unexported_terms)
     status: OptimizationStatusStr = (
-        "infeasible" if unserved_kwh > _INFEASIBILITY_TOL else "optimal"
+        "infeasible"
+        if (
+            unserved_kwh > _INFEASIBILITY_TOL
+            or unexported_surplus_kwh > _INFEASIBILITY_TOL
+        )
+        else "optimal"
     )
 
     kpis = compute_dispatch_kpis(
@@ -231,6 +248,7 @@ def solve_rule_based(
             "battery_count": battery.battery_count if battery is not None else 0,
             "unserved_demand_kwh": normalize_zero(round(unserved_kwh, 6)),
             "curtailed_pv_kwh": normalize_zero(round(curtailed_kwh, 6)),
+            "unexported_surplus_kwh": normalize_zero(round(unexported_surplus_kwh, 6)),
         },
     )
 
