@@ -718,12 +718,24 @@ def compute_iec_aging_rate(
     return _aging_rate_fast(theta_h, ins == "thermally_upgraded")
 
 
+_MAX_NON_TU_AGING_EXP2 = 500.0
+
+
 def _aging_rate_fast(theta_h: float, is_thermally_upgraded: bool) -> float:
     """Fast validated-input aging rate evaluator for inner quadrature loops."""
     if is_thermally_upgraded:
+        if theta_h <= -273.0:
+            return 0.0
         exponent = (15000.0 / 383.0) - (15000.0 / (theta_h + 273.0))
-        return math.exp(exponent)
-    return math.pow(2.0, (theta_h - 98.0) / 6.0)
+        if exponent < -745.0:
+            return 0.0
+        return math.exp(min(exponent, 709.0))
+    exp2 = (theta_h - 98.0) / 6.0
+    if exp2 < -1074.0:
+        return 0.0
+    if exp2 > _MAX_NON_TU_AGING_EXP2:
+        return math.pow(2.0, _MAX_NON_TU_AGING_EXP2)
+    return math.pow(2.0, exp2)
 
 
 def _steady_state_iec(
@@ -913,56 +925,83 @@ def _find_panel_peak_hot_spot(
     inv_2 = 1.0 / tau_2
     const_term = theta_o_u + h1_u - h2_u
 
-    # Exact closed-form stationary point for 2-exponential dynamics (e.g., ODAF where d_2 == 0)
-    if d_2 == 0.0:
-        if c_o * c_1 < 0.0 and abs(inv_1 - inv_o) > 1e-15:
-            t_star = math.log(-c_1 / c_o) / (inv_1 - inv_o)
-            if 0.0 < t_star < dt_panel:
-                hs_star = (
-                    const_term
-                    + d_o * math.exp(-t_star * inv_o)
-                    + d_1 * math.exp(-t_star * inv_1)
-                )
-                if hs_star > best:
-                    best = hs_star
+    # Combine any coincident decay rates and drop zero-coefficient terms.
+    raw_terms = sorted(((inv_o, c_o), (inv_1, c_1), (inv_2, c_2)), key=lambda x: x[0])
+    rate_tol = 1e-15 * max(1.0, raw_terms[-1][0])
+    merged: list[tuple[float, float]] = []
+    for rate, coeff in raw_terms:
+        if merged and abs(rate - merged[-1][0]) <= rate_tol:
+            merged[-1] = (merged[-1][0], merged[-1][1] + coeff)
+        else:
+            merged.append((rate, coeff))
+    active = [(rate, coeff) for rate, coeff in merged if coeff != 0.0]
+
+    if len(active) <= 1:
         return best
 
-    # General 3-exponential case: bracket sign changes across GL nodes + early tau_1 points
-    raw_ts: list[float] = [
-        0.0,
-        _GL6_NODES[0] * dt_panel,
-        _GL6_NODES[1] * dt_panel,
-        _GL6_NODES[2] * dt_panel,
-        _GL6_NODES[3] * dt_panel,
-        _GL6_NODES[4] * dt_panel,
-        _GL6_NODES[5] * dt_panel,
-        dt_panel,
-    ]
-    if dt_panel > 2.0 * tau_1:
-        for mult in (0.5, 1.0, 2.0, 4.0):
-            t_cand = mult * tau_1
-            if 0.0 < t_cand < dt_panel:
-                raw_ts.append(t_cand)
-        raw_ts.sort()
-    prev_t = 0.0
-    prev_d = c_o + c_1 + c_2
-    for cur_t in raw_ts[1:]:
-        cur_d = (
-            c_o * math.exp(-cur_t * inv_o)
-            + c_1 * math.exp(-cur_t * inv_1)
-            + c_2 * math.exp(-cur_t * inv_2)
+    if len(active) == 2:
+        (r0, a0), (r1, a1) = active
+        if a0 * a1 < 0.0:
+            ratio = -a1 / a0
+            if ratio > 0.0 and math.isfinite(ratio):
+                t_star = math.log(ratio) / (r1 - r0)
+                if 0.0 < t_star < dt_panel:
+                    hs_star = (
+                        const_term
+                        + d_o * math.exp(-t_star * inv_o)
+                        + d_1 * math.exp(-t_star * inv_1)
+                        - d_2 * math.exp(-t_star * inv_2)
+                    )
+                    if hs_star > best:
+                        best = hs_star
+        return best
+
+    # Exact 3-exponential monotonicity partition:
+    # Factor out exp(-r_a * t) > 0 where r_a = min(inv_o, inv_1, inv_2), leaving
+    #   g(t) = a_a + a_b * exp(-alpha_b * t) + a_c * exp(-alpha_c * t)
+    # with 0 < alpha_b < alpha_c. g'(t) = 0 has at most one closed-form root t_crit,
+    # so g(t) is strictly monotonic on each subinterval of [0, t_crit, dt_panel].
+    (r_a, a_a), (r_b, a_b), (r_c, a_c) = active
+    alpha_b = r_b - r_a
+    alpha_c = r_c - r_a
+
+    grid_ts: list[float] = [0.0]
+    if a_b * a_c < 0.0:
+        ratio = -(a_c * alpha_c) / (a_b * alpha_b)
+        if ratio > 0.0 and math.isfinite(ratio):
+            t_crit = math.log(ratio) / (alpha_c - alpha_b)
+            if 0.0 < t_crit < dt_panel:
+                grid_ts.append(t_crit)
+                hs_crit = (
+                    const_term
+                    + d_o * math.exp(-t_crit * inv_o)
+                    + d_1 * math.exp(-t_crit * inv_1)
+                    - d_2 * math.exp(-t_crit * inv_2)
+                )
+                if hs_crit > best:
+                    best = hs_crit
+    grid_ts.append(dt_panel)
+
+    prev_t = grid_ts[0]
+    prev_g = a_a + a_b + a_c
+    for cur_t in grid_ts[1:]:
+        cur_g = (
+            a_a + a_b * math.exp(-alpha_b * cur_t) + a_c * math.exp(-alpha_c * cur_t)
         )
-        if prev_d >= 0.0 and cur_d <= 0.0 and (prev_d > 0.0 or cur_d < 0.0):
+        # Local maximum of theta_h occurs iff derivative g transitions + -> -
+        if prev_g > 0.0 and cur_g < 0.0:
             lo = prev_t
             hi = cur_t
-            for _ in range(52):
+            for _ in range(60):
                 mid = 0.5 * (lo + hi)
-                mid_d = (
-                    c_o * math.exp(-mid * inv_o)
-                    + c_1 * math.exp(-mid * inv_1)
-                    + c_2 * math.exp(-mid * inv_2)
+                if mid == lo or mid == hi:
+                    break
+                mid_g = (
+                    a_a
+                    + a_b * math.exp(-alpha_b * mid)
+                    + a_c * math.exp(-alpha_c * mid)
                 )
-                if mid_d > 0.0:
+                if mid_g > 0.0:
                     lo = mid
                 else:
                     hi = mid
@@ -976,7 +1015,7 @@ def _find_panel_peak_hot_spot(
             if hs_star > best:
                 best = hs_star
         prev_t = cur_t
-        prev_d = cur_d
+        prev_g = cur_g
     return best
 
 
@@ -1322,6 +1361,11 @@ def _resolve_initial_thermal_state(
         min_value=0.0,
         max_value=300.0,
     )
+    if init_o + init_h1 - init_h2 <= -273.0:
+        raise ValueError(
+            "Initial hot-spot temperature (initial_top_oil_c + initial_delta_h1_k "
+            "- initial_delta_h2_k) must be > -273.0 deg C"
+        )
     return init_o, init_h1, init_h2
 
 
@@ -1821,6 +1865,68 @@ def _bisect_scaling_headroom(
     return lo
 
 
+def _bisect_continuous_mva_rating(
+    active_sets: Sequence[tuple[tuple[_TransformerSpec, ...], tuple[float, ...]]],
+    ambient_temps: Sequence[float],
+    dt_hours: float,
+    limits: Mapping[str, float],
+    *,
+    is_emergency: bool,
+) -> float:
+    """Find max constant apparent power S_cont >= 0 keeping all sets IEC-compliant."""
+    n_steps = len(ambient_temps)
+    zero_load = (0.0,) * n_steps
+    if not _all_contingencies_compliant(
+        active_sets,
+        zero_load,
+        ambient_temps,
+        dt_hours,
+        limits,
+        is_emergency=is_emergency,
+    ):
+        return 0.0
+
+    k_limit = (
+        limits["long_term_emergency_load_factor"]
+        if is_emergency
+        else limits["normal_cyclic_load_factor"]
+    )
+    max_ratio = max(
+        w / u.rated_mva
+        for units, weights in active_sets
+        for u, w in zip(units, weights, strict=True)
+    )
+    hi = (k_limit / max_ratio) * 1.05 if max_ratio > 0.0 else 10.0
+    lo = 0.0
+    while _all_contingencies_compliant(
+        active_sets,
+        (hi,) * n_steps,
+        ambient_temps,
+        dt_hours,
+        limits,
+        is_emergency=is_emergency,
+    ):
+        lo = hi
+        hi *= 2.0
+        if hi > 1e6:
+            return hi
+
+    for _ in range(44):
+        mid = 0.5 * (lo + hi)
+        if _all_contingencies_compliant(
+            active_sets,
+            (mid,) * n_steps,
+            ambient_temps,
+            dt_hours,
+            limits,
+            is_emergency=is_emergency,
+        ):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
 def _bisect_clipped_mva_ceiling(
     active_sets: Sequence[tuple[tuple[_TransformerSpec, ...], tuple[float, ...]]],
     load_mva: Sequence[float],
@@ -1833,7 +1939,13 @@ def _bisect_clipped_mva_ceiling(
     """Find max clipped MVA ceiling S_cap such that min(S(t), S_cap) is IEC-compliant."""
     peak_s = max(load_mva)
     if peak_s <= 0.0:
-        return 0.0
+        return _bisect_continuous_mva_rating(
+            active_sets,
+            ambient_temps,
+            dt_hours,
+            limits,
+            is_emergency=is_emergency,
+        )
 
     # If already compliant at full peak_s, return the steady-state/scaled firm MVA ceiling
     # so downstream BESS dispatch knows the exact headroom ceiling above current peaks.
@@ -2092,8 +2204,18 @@ def analyze_n_minus_1_contingency(payload: Mapping[str, Any]) -> dict[str, Any]:
     contingency_reports: list[dict[str, Any]] = []
     n1_sets: list[tuple[tuple[_TransformerSpec, ...], tuple[float, ...]]] = []
 
+    hs_limit = limits["long_term_emergency_hot_spot_c"]
+    to_limit = limits["long_term_emergency_top_oil_c"]
+    k_limit = limits["long_term_emergency_load_factor"]
     worst_idx = 0
-    worst_key: tuple[float, float, float, str] = (-math.inf, -math.inf, -math.inf, "")
+    worst_key: tuple[int, float, float, float, float, str] = (
+        -1,
+        -math.inf,
+        -math.inf,
+        -math.inf,
+        -math.inf,
+        "",
+    )
 
     for out_idx, out_unit in enumerate(units):
         surviving = tuple(u for i, u in enumerate(units) if i != out_idx)
@@ -2118,8 +2240,7 @@ def analyze_n_minus_1_contingency(payload: Mapping[str, Any]) -> dict[str, Any]:
                 "peak_hot_spot_c": c_hs,
                 "peak_top_oil_c": c_to,
                 "peak_load_factor": c_k,
-                "emergency_thermal_headroom_c": limits["long_term_emergency_hot_spot_c"]
-                - c_hs,
+                "emergency_thermal_headroom_c": hs_limit - c_hs,
                 "surviving_units": [
                     {
                         "id": u.transformer_id,
@@ -2133,7 +2254,19 @@ def analyze_n_minus_1_contingency(payload: Mapping[str, Any]) -> dict[str, Any]:
                 ],
             }
         )
-        rank_key = (c_hs, c_k, out_unit.rated_mva, out_unit.transformer_id)
+        max_limit_breach = max(
+            (c_hs - hs_limit) / max(1.0, abs(hs_limit)),
+            (c_to - to_limit) / max(1.0, abs(to_limit)),
+            (c_k - k_limit) / max(1e-9, abs(k_limit)),
+        )
+        rank_key = (
+            0 if c_ok else 1,
+            max_limit_breach,
+            c_hs,
+            c_k,
+            out_unit.rated_mva,
+            out_unit.transformer_id,
+        )
         if rank_key > worst_key:
             worst_key = rank_key
             worst_idx = out_idx
@@ -3066,6 +3199,79 @@ def _net_mva_from_pq(
     return tuple(math.hypot(p, q) for p, q in zip(net_mw, reactive_mvar, strict=True))
 
 
+def _compact_bess_result(
+    res: _BessDispatchCoreResult,
+    record_series: bool,
+) -> _BessDispatchCoreResult:
+    """Strip time-series lists from a dispatch result unless record_series is True."""
+    if record_series:
+        return res
+    return _BessDispatchCoreResult(
+        feasible=res.feasible,
+        infeasibility_reason=res.infeasibility_reason,
+        charge_mw=[],
+        discharge_mw=[],
+        net_grid_mw=[],
+        soc_mwh=[],
+        shadow_prices_eur_per_mwh=[],
+        baseline_energy_cost_eur=res.baseline_energy_cost_eur,
+        bess_grid_energy_cost_eur=res.bess_grid_energy_cost_eur,
+        degradation_cost_eur=res.degradation_cost_eur,
+        total_cost_eur=res.total_cost_eur,
+        net_arbitrage_savings_eur=res.net_arbitrage_savings_eur,
+        peak_grid_mw_before=res.peak_grid_mw_before,
+        peak_grid_mw_after=res.peak_grid_mw_after,
+        peak_shaved_mw=res.peak_shaved_mw,
+        total_charge_mwh=res.total_charge_mwh,
+        total_discharge_mwh=res.total_discharge_mwh,
+    )
+
+
+def _eval_bess_at_mva_ceiling(
+    ceil_mva: float,
+    load_mw: Sequence[float],
+    reactive_mvar: Sequence[float],
+    const_pf: float | None,
+    prices: Sequence[float],
+    ambient_temps: Sequence[float],
+    dt_hours: float,
+    bess: _BessSpec,
+    compliance_sets: Sequence[tuple[tuple[_TransformerSpec, ...], tuple[float, ...]]],
+    limits: Mapping[str, float],
+    *,
+    is_emergency: bool,
+    bess_unity_pf: bool,
+) -> tuple[_BessDispatchCoreResult, tuple[float, ...], bool]:
+    """Solve BESS dispatch at ceil_mva and verify post-BESS IEC 60076-7 compliance."""
+    p_ceil = _active_power_ceiling_from_mva(
+        ceil_mva, reactive_mvar, const_pf, bess_unity_pf=bess_unity_pf
+    )
+    net_min = tuple(-c for c in p_ceil)
+    res = _solve_bess_slope_trick_core(
+        load_mw=load_mw,
+        price_eur_per_mwh=prices,
+        net_min_mw=net_min,
+        net_max_mw=p_ceil,
+        dt_hours=dt_hours,
+        bess=bess,
+        record_series=True,
+    )
+    if not res.feasible:
+        return res, (), False
+    net_mva = _net_mva_from_pq(
+        res.net_grid_mw, reactive_mvar, const_pf, bess_unity_pf=bess_unity_pf
+    )
+    ok = _all_contingencies_compliant(
+        compliance_sets,
+        net_mva,
+        ambient_temps,
+        dt_hours,
+        limits,
+        is_emergency=is_emergency,
+    )
+    return res, net_mva, ok
+
+
 def _find_iec_verified_bess_dispatch(
     load_mw: Sequence[float],
     reactive_mvar: Sequence[float],
@@ -3084,90 +3290,268 @@ def _find_iec_verified_bess_dispatch(
 ) -> tuple[_BessDispatchCoreResult, tuple[float, ...], float, bool]:
     """Dispatch BESS under MVA ceiling and verify actual post-BESS IEC 60076-7 compliance.
 
-    If pre-peak BESS charging elevates top-oil temperature enough to breach IEC thermal
-    limits under the initial MVA ceiling, iteratively tightens the ceiling until the
-    post-BESS thermal trajectory is strictly IEC-compliant (or proven infeasible).
+    If pre-peak BESS charging or arbitrage elevates top-oil/hot-spot temperature above
+    IEC thermal limits under ``initial_mva_ceiling``, brackets down to the continuous
+    thermal MVA rating (and below if transient overshoot occurs) and bisects to find
+    the highest IEC-compliant ceiling.
 
     Returns (dispatch_result, post_bess_mva, applied_mva_ceiling, iec_verified_compliant).
     """
-    ceil_mva = initial_mva_ceiling
-    last_res: _BessDispatchCoreResult | None = None
-    last_mva: tuple[float, ...] = ()
+    res0, mva0, ok0 = _eval_bess_at_mva_ceiling(
+        initial_mva_ceiling,
+        load_mw,
+        reactive_mvar,
+        const_pf,
+        prices,
+        ambient_temps,
+        dt_hours,
+        bess,
+        compliance_sets,
+        limits,
+        is_emergency=is_emergency,
+        bess_unity_pf=bess_unity_pf,
+    )
+    if not res0.feasible:
+        return _compact_bess_result(res0, record_series), (), initial_mva_ceiling, False
+    if ok0:
+        return (
+            _compact_bess_result(res0, record_series),
+            mva0,
+            initial_mva_ceiling,
+            True,
+        )
 
-    for _ in range(8):
-        p_ceil = _active_power_ceiling_from_mva(
-            ceil_mva, reactive_mvar, const_pf, bess_unity_pf=bess_unity_pf
-        )
-        net_min = tuple(-c for c in p_ceil)
-        res = _solve_bess_slope_trick_core(
-            load_mw=load_mw,
-            price_eur_per_mwh=prices,
-            net_min_mw=net_min,
-            net_max_mw=p_ceil,
-            dt_hours=dt_hours,
-            bess=bess,
-            record_series=True,
-        )
-        if not res.feasible:
-            return res, (), ceil_mva, False
+    c_cont = _bisect_continuous_mva_rating(
+        compliance_sets,
+        ambient_temps,
+        dt_hours,
+        limits,
+        is_emergency=is_emergency,
+    )
 
-        net_mva = _net_mva_from_pq(
-            res.net_grid_mw, reactive_mvar, const_pf, bess_unity_pf=bess_unity_pf
-        )
-        ok = _all_contingencies_compliant(
+    hi_noncomp = initial_mva_ceiling
+    last_res = res0
+    last_mva = mva0
+    lo_infeas: float | None = None
+    best_ok: tuple[_BessDispatchCoreResult, tuple[float, ...], float] | None = None
+
+    # 1. Bracket downward starting at the continuous thermal rating when below hi_noncomp.
+    if 0.0 < c_cont < hi_noncomp:
+        res_c, mva_c, ok_c = _eval_bess_at_mva_ceiling(
+            c_cont,
+            load_mw,
+            reactive_mvar,
+            const_pf,
+            prices,
+            ambient_temps,
+            dt_hours,
+            bess,
             compliance_sets,
-            net_mva,
+            limits,
+            is_emergency=is_emergency,
+            bess_unity_pf=bess_unity_pf,
+        )
+        if res_c.feasible and ok_c:
+            best_ok = (res_c, mva_c, c_cont)
+        elif res_c.feasible:
+            hi_noncomp = c_cont
+            last_res = res_c
+            last_mva = mva_c
+        else:
+            lo_infeas = c_cont
+
+    # 2. If still not bracketed and still LP-feasible, step geometrically below hi_noncomp.
+    if best_ok is None and lo_infeas is None:
+        c_try = hi_noncomp * 0.95
+        for _ in range(18):
+            if c_try <= 1e-6:
+                c_try = 0.0
+            res_t, mva_t, ok_t = _eval_bess_at_mva_ceiling(
+                c_try,
+                load_mw,
+                reactive_mvar,
+                const_pf,
+                prices,
+                ambient_temps,
+                dt_hours,
+                bess,
+                compliance_sets,
+                limits,
+                is_emergency=is_emergency,
+                bess_unity_pf=bess_unity_pf,
+            )
+            if res_t.feasible and ok_t:
+                best_ok = (res_t, mva_t, c_try)
+                break
+            if res_t.feasible:
+                hi_noncomp = c_try
+                last_res = res_t
+                last_mva = mva_t
+            else:
+                lo_infeas = c_try
+                break
+            if c_try == 0.0:
+                break
+            c_try *= 0.85
+
+    # 3. If bounded below by LP infeasibility, bisect [lo_infeas, hi_noncomp] toward min feasible ceiling.
+    if best_ok is None and lo_infeas is not None:
+        lo_f = lo_infeas
+        for _ in range(16):
+            if hi_noncomp - lo_f <= 1e-4 * max(1.0, hi_noncomp):
+                break
+            mid = 0.5 * (lo_f + hi_noncomp)
+            res_m, mva_m, ok_m = _eval_bess_at_mva_ceiling(
+                mid,
+                load_mw,
+                reactive_mvar,
+                const_pf,
+                prices,
+                ambient_temps,
+                dt_hours,
+                bess,
+                compliance_sets,
+                limits,
+                is_emergency=is_emergency,
+                bess_unity_pf=bess_unity_pf,
+            )
+            if not res_m.feasible:
+                lo_f = mid
+            elif ok_m:
+                best_ok = (res_m, mva_m, mid)
+                break
+            else:
+                hi_noncomp = mid
+                last_res = res_m
+                last_mva = mva_m
+
+    # 4. Once a compliant ceiling is bracketed, bisect upward to maximize compliant headroom.
+    if best_ok is not None:
+        lo_ok = best_ok[2]
+        for _ in range(14):
+            if hi_noncomp - lo_ok <= 1e-4 * max(1.0, hi_noncomp):
+                break
+            mid = 0.5 * (lo_ok + hi_noncomp)
+            res_m, mva_m, ok_m = _eval_bess_at_mva_ceiling(
+                mid,
+                load_mw,
+                reactive_mvar,
+                const_pf,
+                prices,
+                ambient_temps,
+                dt_hours,
+                bess,
+                compliance_sets,
+                limits,
+                is_emergency=is_emergency,
+                bess_unity_pf=bess_unity_pf,
+            )
+            if res_m.feasible and ok_m:
+                lo_ok = mid
+                best_ok = (res_m, mva_m, mid)
+            else:
+                hi_noncomp = mid
+        return (
+            _compact_bess_result(best_ok[0], record_series),
+            best_ok[1],
+            best_ok[2],
+            True,
+        )
+
+    # 5. Fallback for spiky compliant baselines where a small BESS cannot shave spikes
+    # down to c_cont: allow arbitrage up to c_cont without exceeding baseline load.
+    p_cont = _active_power_ceiling_from_mva(
+        c_cont, reactive_mvar, const_pf, bess_unity_pf=bess_unity_pf
+    )
+    nw_min = tuple(min(-c, p) for c, p in zip(p_cont, load_mw, strict=True))
+    nw_max = tuple(max(c, p) for c, p in zip(p_cont, load_mw, strict=True))
+    res_nw = _solve_bess_slope_trick_core(
+        load_mw=load_mw,
+        price_eur_per_mwh=prices,
+        net_min_mw=nw_min,
+        net_max_mw=nw_max,
+        dt_hours=dt_hours,
+        bess=bess,
+        record_series=True,
+    )
+    if res_nw.feasible:
+        nw_mva = _net_mva_from_pq(
+            res_nw.net_grid_mw, reactive_mvar, const_pf, bess_unity_pf=bess_unity_pf
+        )
+        if _all_contingencies_compliant(
+            compliance_sets,
+            nw_mva,
             ambient_temps,
             dt_hours,
             limits,
             is_emergency=is_emergency,
+        ):
+            return _compact_bess_result(res_nw, record_series), nw_mva, c_cont, True
+
+    base_mva = _net_mva_from_pq(
+        load_mw, reactive_mvar, const_pf, bess_unity_pf=bess_unity_pf
+    )
+    if _all_contingencies_compliant(
+        compliance_sets,
+        base_mva,
+        ambient_temps,
+        dt_hours,
+        limits,
+        is_emergency=is_emergency,
+    ):
+        idle_res = _solve_bess_slope_trick_core(
+            load_mw=load_mw,
+            price_eur_per_mwh=prices,
+            net_min_mw=load_mw,
+            net_max_mw=load_mw,
+            dt_hours=dt_hours,
+            bess=bess,
+            record_series=True,
         )
-        if ok:
-            if not record_series:
-                compact = _BessDispatchCoreResult(
-                    feasible=res.feasible,
-                    infeasibility_reason=None,
-                    charge_mw=[],
-                    discharge_mw=[],
-                    net_grid_mw=[],
-                    soc_mwh=[],
-                    shadow_prices_eur_per_mwh=[],
-                    baseline_energy_cost_eur=res.baseline_energy_cost_eur,
-                    bess_grid_energy_cost_eur=res.bess_grid_energy_cost_eur,
-                    degradation_cost_eur=res.degradation_cost_eur,
-                    total_cost_eur=res.total_cost_eur,
-                    net_arbitrage_savings_eur=res.net_arbitrage_savings_eur,
-                    peak_grid_mw_before=res.peak_grid_mw_before,
-                    peak_grid_mw_after=res.peak_grid_mw_after,
-                    peak_shaved_mw=res.peak_shaved_mw,
-                    total_charge_mwh=res.total_charge_mwh,
-                    total_discharge_mwh=res.total_discharge_mwh,
-                )
-                return compact, net_mva, ceil_mva, True
-            return res, net_mva, ceil_mva, True
+        if idle_res.feasible:
+            return (
+                _compact_bess_result(idle_res, record_series),
+                base_mva,
+                max(base_mva),
+                True,
+            )
 
-        last_res = res
-        last_mva = net_mva
-        # Tighten ceiling slightly to compensate for pre-peak BESS charging thermal memory
-        ceil_mva *= 0.985
-
-    assert last_res is not None
-    return last_res, last_mva, ceil_mva, False
+    return _compact_bess_result(last_res, record_series), last_mva, hi_noncomp, False
 
 
-def _weighted_lol_fraction(
-    unit_summaries: Sequence[tuple[_TransformerSpec, _ThermalRunSummary]],
+def _clamped_avoided_lol_fraction(
+    base_unit_summaries: Sequence[tuple[_TransformerSpec, _ThermalRunSummary]],
+    post_unit_summaries: Sequence[tuple[_TransformerSpec, _ThermalRunSummary]],
+    cum_base_frac: list[float],
+    cum_bess_frac: list[float],
     annualization_factor: float,
 ) -> float:
-    """MVA-weighted annualized insulation life fraction consumed across transformers."""
-    total_mva = math.fsum(u.rated_mva for u, _ in unit_summaries)
+    """MVA-weighted incremental avoided insulation life fraction, clamped to [0, 1] per unit."""
+    total_mva = math.fsum(u.rated_mva for u, _ in base_unit_summaries)
     if total_mva <= 0.0:
         return 0.0
-    weighted_terms = [
-        u.rated_mva * ((s.lol_hours * annualization_factor) / u.insulation_life_hours)
-        for u, s in unit_summaries
-    ]
-    return math.fsum(weighted_terms) / total_mva
+    avoided_terms: list[float] = []
+    for idx, ((u, base_s), (_, post_s)) in enumerate(
+        zip(base_unit_summaries, post_unit_summaries, strict=True)
+    ):
+        raw_base = max(
+            0.0, (base_s.lol_hours * annualization_factor) / u.insulation_life_hours
+        )
+        raw_bess = max(
+            0.0, (post_s.lol_hours * annualization_factor) / u.insulation_life_hours
+        )
+        prev_base = cum_base_frac[idx]
+        next_base = min(1.0, prev_base + raw_base)
+        cum_base_frac[idx] = next_base
+
+        prev_bess = cum_bess_frac[idx]
+        next_bess = min(1.0, prev_bess + raw_bess)
+        cum_bess_frac[idx] = next_bess
+
+        avoided_terms.append(
+            u.rated_mva * ((next_base - prev_base) - (next_bess - prev_bess))
+        )
+    return math.fsum(avoided_terms) / total_mva
 
 
 def analyze_substation_upgrade_deferral(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -3393,8 +3777,9 @@ def analyze_substation_upgrade_deferral(payload: Mapping[str, Any]) -> dict[str,
     eval_years = min(horizon_years, bess_lifetime_years)
     pv_arb_terms: list[float] = []
     pv_lol_terms: list[float] = []
+    cum_base_lol_frac: list[float] = [0.0] * len(units)
+    cum_bess_lol_frac: list[float] = [0.0] * len(units)
 
-    # Cache year-0 clipped MVA ceiling as baseline reference
     for year in range(horizon_years + 1):
         growth = (1.0 + cagr) ** year
         load_mw_y = tuple(p * growth for p in load_mw)
@@ -3426,114 +3811,150 @@ def analyze_substation_upgrade_deferral(payload: Mapping[str, Any]) -> dict[str,
         if not base_compliant and baseline_upgrade_year is None:
             baseline_upgrade_year = year
 
-        # Determine exact clipped MVA ceiling for year y under compliance sets
-        ceil_mva_y = _bisect_clipped_mva_ceiling(
-            compliance_sets,
-            s_y,
-            ambient_temps,
-            dt_hours,
-            limits,
-            is_emergency=is_emergency,
-        )
-
-        bess_y = _degrade_bess_for_year(bess, year)
-        dispatch_y, post_mva_y, applied_ceil_y, bess_compliant_y = (
-            _find_iec_verified_bess_dispatch(
-                load_mw=load_mw_y,
-                reactive_mvar=q_y,
-                const_pf=const_pf,
-                prices=prices,
-                ambient_temps=ambient_temps,
-                dt_hours=dt_hours,
-                bess=bess_y,
-                compliance_sets=compliance_sets,
-                limits=limits,
-                initial_mva_ceiling=ceil_mva_y,
-                is_emergency=is_emergency,
-                bess_unity_pf=bess_unity_pf,
-                record_series=(year == 0 and include_timeseries),
-            )
-        )
-
-        if not bess_compliant_y and bess_upgrade_year is None:
-            bess_upgrade_year = year
-
-        # If year y is infeasible under strict thermal ceiling (post-upgrade year),
-        # evaluate unconstrained BESS arbitrage dispatch so energy value remains well-defined
-        # over the BESS operational lifetime.
         arb_annual_y = 0.0
         lol_value_annual_y = 0.0
         post_n0_hs_y: float | None = None
         post_comp_hs_y: float | None = None
         post_peak_mva_y: float | None = None
+        applied_ceil_y: float | None = None
 
-        if dispatch_y.feasible and post_mva_y:
-            post_peak_mva_y = max(post_mva_y)
-            _, post_n0_hs, _, _, post_n0_units = _evaluate_fleet_thermal(
-                units,
-                n0_weights,
-                post_mva_y,
+        if year >= bess_lifetime_years:
+            # Retired BESS: no dispatch, no deferral, no arbitrage, no LoL credit
+            bess_compliant_y = base_compliant
+            post_mva_y = s_y
+            post_peak_mva_y = peak_mva_y
+            post_n0_hs_y = base_n0_hs
+            post_comp_hs_y = base_comp_hs
+            if not bess_compliant_y and bess_upgrade_year is None:
+                bess_upgrade_year = year
+        else:
+            # Determine exact clipped MVA ceiling for year y under compliance sets
+            ceil_mva_y = _bisect_clipped_mva_ceiling(
+                compliance_sets,
+                s_y,
                 ambient_temps,
                 dt_hours,
                 limits,
-                is_emergency=False,
+                is_emergency=is_emergency,
             )
-            post_n0_hs_y = post_n0_hs
-            post_comp_hs = -math.inf
-            for c_units, c_weights in compliance_sets:
-                _, c_hs, _, _, _ = _evaluate_fleet_thermal(
-                    c_units,
-                    c_weights,
+
+            bess_y = _degrade_bess_for_year(bess, year)
+            dispatch_y, post_mva_y, applied_ceil_y, bess_compliant_y = (
+                _find_iec_verified_bess_dispatch(
+                    load_mw=load_mw_y,
+                    reactive_mvar=q_y,
+                    const_pf=const_pf,
+                    prices=prices,
+                    ambient_temps=ambient_temps,
+                    dt_hours=dt_hours,
+                    bess=bess_y,
+                    compliance_sets=compliance_sets,
+                    limits=limits,
+                    initial_mva_ceiling=ceil_mva_y,
+                    is_emergency=is_emergency,
+                    bess_unity_pf=bess_unity_pf,
+                    record_series=(year == 0 and include_timeseries),
+                )
+            )
+
+            if not bess_compliant_y and bess_upgrade_year is None:
+                bess_upgrade_year = year
+
+            both_pre_upgrade = (
+                baseline_upgrade_year is None or year < baseline_upgrade_year
+            ) and (bess_upgrade_year is None or year < bess_upgrade_year)
+
+            if bess_compliant_y and dispatch_y.feasible and post_mva_y:
+                post_peak_mva_y = max(post_mva_y)
+                _, post_n0_hs, _, _, post_n0_units = _evaluate_fleet_thermal(
+                    units,
+                    n0_weights,
                     post_mva_y,
                     ambient_temps,
                     dt_hours,
                     limits,
-                    is_emergency=is_emergency,
+                    is_emergency=False,
                 )
-                if c_hs > post_comp_hs:
-                    post_comp_hs = c_hs
-            post_comp_hs_y = post_comp_hs
+                post_n0_hs_y = post_n0_hs
+                post_comp_hs = -math.inf
+                for c_units, c_weights in compliance_sets:
+                    _, c_hs, _, _, _ = _evaluate_fleet_thermal(
+                        c_units,
+                        c_weights,
+                        post_mva_y,
+                        ambient_temps,
+                        dt_hours,
+                        limits,
+                        is_emergency=is_emergency,
+                    )
+                    if c_hs > post_comp_hs:
+                        post_comp_hs = c_hs
+                post_comp_hs_y = post_comp_hs
 
-            arb_annual_y = dispatch_y.net_arbitrage_savings_eur * annualization_factor
-            base_lol_frac = _weighted_lol_fraction(base_n0_units, annualization_factor)
-            post_lol_frac = _weighted_lol_fraction(post_n0_units, annualization_factor)
-            lol_value_annual_y = tx_replacement_cost * (base_lol_frac - post_lol_frac)
-
-            if year == 0:
-                y0_bess_dispatch = dispatch_y
-                y0_post_bess_n0_hs = post_n0_hs
-                y0_post_bess_n1_hs = (
-                    post_comp_hs if compliance_mode == "n_minus_1" else None
+                arb_annual_y = (
+                    dispatch_y.net_arbitrage_savings_eur * annualization_factor
                 )
-                y0_post_bess_n0_lol = math.fsum(s.lol_hours for _, s in post_n0_units)
-                y0_post_bess_peak_mva = post_peak_mva_y
-        elif year < eval_years:
-            # Post-upgrade arbitrage value on unconstrained substation (upgrade already built)
-            unconstrained_bound = (
-                max(abs(p) for p in load_mw_y)
-                + max(bess_y.max_charge_mw, bess_y.max_discharge_mw)
-                + 1e6
-            )
-            arb_res = _solve_bess_slope_trick_core(
-                load_mw=load_mw_y,
-                price_eur_per_mwh=prices,
-                net_min_mw=(-unconstrained_bound,) * n_steps,
-                net_max_mw=(unconstrained_bound,) * n_steps,
-                dt_hours=dt_hours,
-                bess=bess_y,
-                record_series=(year == 0 and include_timeseries),
-            )
-            if arb_res.feasible:
-                arb_annual_y = arb_res.net_arbitrage_savings_eur * annualization_factor
-            if year == 0:
-                y0_bess_dispatch = arb_res
+                if both_pre_upgrade:
+                    avoided_lol_frac = _clamped_avoided_lol_fraction(
+                        base_n0_units,
+                        post_n0_units,
+                        cum_base_lol_frac,
+                        cum_bess_lol_frac,
+                        annualization_factor,
+                    )
+                    lol_value_annual_y = tx_replacement_cost * avoided_lol_frac
 
-        if year < eval_years:
-            df = (1.0 + discount_rate) ** (-(year + 1))
-            pv_arb_terms.append(arb_annual_y * df)
-            # Count LoL extension value only while existing transformers are still in service
-            if bess_upgrade_year is None or year < bess_upgrade_year:
-                pv_lol_terms.append(lol_value_annual_y * df)
+                if year == 0:
+                    y0_bess_dispatch = dispatch_y
+                    y0_post_bess_n0_hs = post_n0_hs
+                    y0_post_bess_n1_hs = (
+                        post_comp_hs if compliance_mode == "n_minus_1" else None
+                    )
+                    y0_post_bess_n0_lol = math.fsum(
+                        s.lol_hours for _, s in post_n0_units
+                    )
+                    y0_post_bess_peak_mva = post_peak_mva_y
+            elif year < eval_years:
+                # Post-upgrade arbitrage value on unconstrained substation (upgrade already built)
+                unconstrained_bound = (
+                    max(abs(p) for p in load_mw_y)
+                    + max(bess_y.max_charge_mw, bess_y.max_discharge_mw)
+                    + 1e6
+                )
+                arb_res = _solve_bess_slope_trick_core(
+                    load_mw=load_mw_y,
+                    price_eur_per_mwh=prices,
+                    net_min_mw=(-unconstrained_bound,) * n_steps,
+                    net_max_mw=(unconstrained_bound,) * n_steps,
+                    dt_hours=dt_hours,
+                    bess=bess_y,
+                    record_series=(year == 0),
+                )
+                if arb_res.feasible:
+                    arb_annual_y = (
+                        arb_res.net_arbitrage_savings_eur * annualization_factor
+                    )
+                if year == 0:
+                    if arb_res.feasible:
+                        arb_net_mva = _net_mva_from_pq(
+                            arb_res.net_grid_mw,
+                            q_y,
+                            const_pf,
+                            bess_unity_pf=bess_unity_pf,
+                        )
+                        y0_post_bess_peak_mva = max(arb_net_mva)
+                        post_peak_mva_y = y0_post_bess_peak_mva
+                        y0_bess_dispatch = _compact_bess_result(
+                            arb_res, include_timeseries
+                        )
+                    else:
+                        y0_bess_dispatch = arb_res
+
+            if year < eval_years:
+                df = (1.0 + discount_rate) ** (-(year + 1))
+                pv_arb_terms.append(arb_annual_y * df)
+                if both_pre_upgrade:
+                    pv_lol_terms.append(lol_value_annual_y * df)
 
         yearly_projection.append(
             {

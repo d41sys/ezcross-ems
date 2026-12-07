@@ -1414,6 +1414,7 @@ def test_deferral_edge_cases_immediate_overload_zero_growth_and_beyond_horizon()
             "economics": {
                 "load_growth_cagr": 0.02,
                 "planning_horizon_years": 4,
+                "bess_lifetime_years": 10,
                 "discount_rate": 0.06,
                 "upgrade_capex_eur": 2_500_000.0,
             },
@@ -1630,6 +1631,9 @@ def test_220_randomized_fuzz_trials_invariants() -> None:
                 float(e_blk["net_npv_eur"]), abs=1e-7
             )
             assert int(def_res["deferral"]["years_deferred"]) >= 0
+            assert float(def_res["with_bess"]["year_0_peak_mw"]) <= (
+                float(def_res["with_bess"]["year_0_peak_mva"]) + 1e-9
+            )
 
 
 def test_caller_immutability_across_all_public_functions() -> None:
@@ -1910,3 +1914,374 @@ def test_validation_exhaustive_domain_errors() -> None:
                 },
             }
         )
+
+
+# ---------------------------------------------------------------------------
+# 9. Round 16 Regression Tests (All 6 Hardening Defects)
+# ---------------------------------------------------------------------------
+
+
+def test_retired_bess_does_not_defer_upgrades_or_accrue_value_past_lifetime() -> None:
+    """Defect 1: Retired BESS (year >= bess_lifetime_years) never defers upgrades for free."""
+    res = analyze_substation_upgrade_deferral(
+        {
+            "transformers": [
+                {
+                    "id": "A",
+                    "rated_mva": 20.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                },
+                {
+                    "id": "B",
+                    "rated_mva": 20.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                },
+            ],
+            "load_mw": [10.0, 10.0, 10.0, 29.0, 29.0, 10.0],
+            "power_factor": 0.95,
+            "ambient_temp_c": 30.0,
+            "price_eur_per_mwh": [20.0, 20.0, 20.0, 120.0, 120.0, 20.0],
+            "bess": {"energy_capacity_mwh": 80.0, "max_power_mw": 20.0},
+            "economics": {
+                "load_growth_cagr": 0.02,
+                "planning_horizon_years": 15,
+                "bess_lifetime_years": 3,
+                "discount_rate": 0.06,
+                "upgrade_capex_eur": 2_500_000.0,
+            },
+        }
+    )
+    assert res["deferral"]["baseline_upgrade_year"] == 0
+    assert res["deferral"]["bess_upgrade_year"] == 3
+    assert res["deferral"]["years_deferred"] == 3
+    assert res["deferral"]["deferred_beyond_horizon"] is False
+
+    for row in res["yearly_projection"]:
+        if int(row["year"]) >= 3:
+            assert row["bess_compliant"] == row["baseline_compliant"]
+            assert row["peak_load_mva_with_bess"] == pytest.approx(
+                float(row["peak_load_mva_baseline"]), abs=1e-12
+            )
+            assert float(row["annualized_arbitrage_savings_eur"]) == 0.0
+            assert float(row["annualized_lol_extension_value_eur"]) == 0.0
+
+
+def test_lol_extension_excludes_post_upgrade_years_and_clamps_cumulative_life() -> None:
+    """Defect 2: LoL accrues only while both scenarios are pre-upgrade and never exceeds unit cost."""
+    tx_cost = 2_000_000.0
+
+    # (a) Baseline already fails at year 0 -> baseline is upgraded at t=0, so zero LoL credit
+    res_post_base = analyze_substation_upgrade_deferral(
+        {
+            "transformers": [
+                {
+                    "id": "A",
+                    "rated_mva": 20.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                    "insulation_type": "non_thermally_upgraded",
+                },
+                {
+                    "id": "B",
+                    "rated_mva": 20.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                    "insulation_type": "non_thermally_upgraded",
+                },
+            ],
+            "load_mw": [12.0, 12.0, 12.0, 31.0, 31.0, 12.0],
+            "power_factor": 0.95,
+            "ambient_temp_c": 30.0,
+            "price_eur_per_mwh": [20.0, 20.0, 20.0, 120.0, 120.0, 20.0],
+            "bess": {"energy_capacity_mwh": 40.0, "max_power_mw": 15.0},
+            "economics": {
+                "load_growth_cagr": 0.05,
+                "planning_horizon_years": 10,
+                "discount_rate": 0.06,
+                "upgrade_capex_eur": tx_cost,
+                "transformer_replacement_cost_eur": tx_cost,
+            },
+        }
+    )
+    assert res_post_base["deferral"]["baseline_upgrade_year"] == 0
+    assert res_post_base["deferral"]["years_deferred"] >= 1
+    assert float(res_post_base["npv_economics"]["pv_lol_extension_eur"]) == 0.0
+
+    # (b) Both scenarios remain pre-upgrade for 10 years, but small insulation_life_hours makes
+    # uncapped cumulative baseline life fraction >> 1.0; clamped avoided LoL MUST stay <= tx_cost.
+    res_clamped = analyze_substation_upgrade_deferral(
+        {
+            "transformers": [
+                {
+                    "id": "T1",
+                    "rated_mva": 20.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                    "insulation_type": "non_thermally_upgraded",
+                    "insulation_life_hours": 20_000.0,
+                },
+            ],
+            "load_mw": [8.0, 8.0, 20.5, 20.5, 8.0, 8.0],
+            "power_factor": 0.95,
+            "ambient_temp_c": 25.0,
+            "price_eur_per_mwh": [20.0, 20.0, 200.0, 200.0, 20.0, 20.0],
+            "compliance_mode": "n_minus_0",
+            "bess": {"energy_capacity_mwh": 25.0, "max_power_mw": 10.0},
+            "economics": {
+                "load_growth_cagr": 0.0,
+                "planning_horizon_years": 10,
+                "discount_rate": 0.0,
+                "upgrade_capex_eur": tx_cost,
+                "transformer_replacement_cost_eur": tx_cost,
+            },
+        }
+    )
+    assert res_clamped["deferral"]["baseline_upgrade_year"] is None
+    assert res_clamped["deferral"]["bess_upgrade_year"] is None
+    pv_lol = float(res_clamped["npv_economics"]["pv_lol_extension_eur"])
+    assert 0.0 < pv_lol <= tx_cost + 1e-6
+
+
+def test_bess_dispatch_spiky_load_zero_load_ceiling_and_peak_mw_le_mva() -> None:
+    """Defect 3: Bracket-and-bisect avoids false upgrade, zero-load rating > 0, peak_mw <= peak_mva."""
+    # (a) Spiky compliant load + volatile prices + large BESS must NOT trigger false year-0 upgrade
+    res_spiky = analyze_substation_upgrade_deferral(
+        {
+            "transformers": [
+                {
+                    "id": "T1",
+                    "rated_mva": 20.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                },
+            ],
+            "load_mw": [0.5] * 23 + [15.0],
+            "power_factor": 0.95,
+            "ambient_temp_c": 25.0,
+            "price_eur_per_mwh": [10.0, 200.0] * 12,
+            "compliance_mode": "n_minus_0",
+            "bess": {"energy_capacity_mwh": 200.0, "max_power_mw": 40.0},
+            "economics": {
+                "load_growth_cagr": 0.0,
+                "planning_horizon_years": 4,
+                "discount_rate": 0.05,
+                "upgrade_capex_eur": 2_000_000.0,
+            },
+        }
+    )
+    assert res_spiky["deferral"]["baseline_upgrade_year"] is None
+    assert res_spiky["deferral"]["bess_upgrade_year"] is None
+    assert (
+        float(res_spiky["yearly_projection"][0]["with_bess_compliance_peak_hot_spot_c"])
+        <= 120.0 + 1e-9
+    )
+    assert (
+        float(res_spiky["yearly_projection"][0]["annualized_arbitrage_savings_eur"])
+        > 0.0
+    )
+
+    # (b) Zero load must bisect true continuous thermal MVA rating (NOT 0.0 MVA)
+    cont_zero_n0 = analyze_n_minus_1_contingency(
+        {
+            "transformers": [
+                {
+                    "id": "T1",
+                    "rated_mva": 25.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                }
+            ],
+            "load_mw": [0.0, 0.0, 0.0, 0.0],
+            "ambient_temp_c": 25.0,
+        }
+    )
+    assert float(cont_zero_n0["n_minus_0"]["compliant_mva_ceiling"]) > 20.0
+
+    res_zero_arb = analyze_substation_upgrade_deferral(
+        {
+            "transformers": [
+                {
+                    "id": "T1",
+                    "rated_mva": 25.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                }
+            ],
+            "load_mw": [0.0, 0.0, 0.0, 0.0],
+            "power_factor": 1.0,
+            "ambient_temp_c": 25.0,
+            "price_eur_per_mwh": [10.0, 150.0, 10.0, 150.0],
+            "compliance_mode": "n_minus_0",
+            "bess": {"energy_capacity_mwh": 20.0, "max_power_mw": 10.0},
+            "economics": {
+                "load_growth_cagr": 0.0,
+                "planning_horizon_years": 3,
+                "discount_rate": 0.05,
+                "upgrade_capex_eur": 1_000_000.0,
+            },
+        }
+    )
+    assert res_zero_arb["deferral"]["bess_upgrade_year"] is None
+    assert float(res_zero_arb["npv_economics"]["pv_arbitrage_savings_eur"]) > 0.0
+
+    # (c) Unshavable year-0 overload: year_0_peak_mw and year_0_peak_mva come from same dispatch
+    for include_ts in (False, True):
+        res_unshavable = analyze_substation_upgrade_deferral(
+            {
+                "transformers": [
+                    {
+                        "id": "T1",
+                        "rated_mva": 10.0,
+                        "impedance_pu": 0.10,
+                        "cooling_mode": "ONAN",
+                    }
+                ],
+                "load_mw": [25.0, 25.0, 25.0, 25.0],
+                "power_factor": 0.95,
+                "ambient_temp_c": 35.0,
+                "price_eur_per_mwh": [10.0, 200.0, 10.0, 200.0],
+                "compliance_mode": "n_minus_0",
+                "bess": {"energy_capacity_mwh": 20.0, "max_power_mw": 10.0},
+                "economics": {
+                    "load_growth_cagr": 0.0,
+                    "planning_horizon_years": 3,
+                    "discount_rate": 0.05,
+                    "upgrade_capex_eur": 1_000_000.0,
+                },
+                "include_timeseries": include_ts,
+            }
+        )
+        assert res_unshavable["deferral"]["bess_upgrade_year"] == 0
+        assert res_unshavable["yearly_projection"][0]["bess_compliant"] is False
+        assert float(res_unshavable["with_bess"]["year_0_peak_mw"]) <= (
+            float(res_unshavable["with_bess"]["year_0_peak_mva"]) + 1e-12
+        )
+
+
+def test_n_minus_1_always_ranks_non_compliant_outage_as_worst() -> None:
+    """Defect 4: Non-compliant outage always outranks a compliant outage with higher hot-spot."""
+    res = analyze_n_minus_1_contingency(
+        {
+            "transformers": [
+                {
+                    "id": "T_HOT_OK",
+                    "rated_mva": 40.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ODAF",
+                    "delta_theta_or_k": 40.0,
+                    "delta_theta_hr_k": 155.0,
+                },
+                {
+                    "id": "T_K_BREACH",
+                    "rated_mva": 15.0,
+                    "impedance_pu": 0.10,
+                    "cooling_mode": "ONAF",
+                    "delta_theta_or_k": 25.0,
+                    "delta_theta_hr_k": 15.0,
+                },
+            ],
+            "load_mw": [28.0, 28.0, 28.0, 28.0],
+            "power_factor": 1.0,
+            "ambient_temp_c": 20.0,
+        }
+    )
+    by_id = {c["outaged_transformer_id"]: c for c in res["n_minus_1"]["contingencies"]}
+    assert by_id["T_K_BREACH"]["compliant"] is True
+    assert by_id["T_HOT_OK"]["compliant"] is False
+    assert float(by_id["T_K_BREACH"]["peak_hot_spot_c"]) > float(
+        by_id["T_HOT_OK"]["peak_hot_spot_c"]
+    )
+    assert res["n_minus_1"]["compliant"] is False
+    assert res["n_minus_1"]["worst_outage_transformer_id"] == "T_HOT_OK"
+
+
+def test_panel_peak_hot_spot_exact_3exp_double_root_matches_aging_mode() -> None:
+    """Defect 5: Exact 3-exponential monotonicity partition catches double-root interior peaks."""
+    params = mod.IECThermalParameters(
+        cooling_mode="ONAF",
+        x=0.8,
+        y=1.3,
+        k11=0.1,
+        k21=3.0,
+        k22=2.5,
+        tau_o_min=1.0,
+        tau_w_min=14.0,
+        loss_ratio_r=6.0,
+        delta_theta_or_k=20.0,
+        delta_theta_hr_k=40.0,
+    )
+    init_o, init_h1, init_h2 = -20.0, 0.0, 0.0
+    s_aging_true, *_ = mod._run_iec_thermal_core(
+        load_factors=[1.79, 0.0],
+        ambient_temps=[-20.0, -20.0],
+        dt_hours=1.0,
+        params=params,
+        insulation_type="thermally_upgraded",
+        init_top_oil_c=init_o,
+        init_delta_h1_k=init_h1,
+        init_delta_h2_k=init_h2,
+        record_series=False,
+        compute_aging=True,
+    )
+    s_aging_false, *_ = mod._run_iec_thermal_core(
+        load_factors=[1.79, 0.0],
+        ambient_temps=[-20.0, -20.0],
+        dt_hours=1.0,
+        params=params,
+        insulation_type="thermally_upgraded",
+        init_top_oil_c=init_o,
+        init_delta_h1_k=init_h1,
+        init_delta_h2_k=init_h2,
+        record_series=False,
+        compute_aging=False,
+    )
+    assert s_aging_false.peak_hot_spot_c > 180.0
+    assert abs(s_aging_true.peak_hot_spot_c - s_aging_false.peak_hot_spot_c) < 1e-10
+
+
+def test_aging_rate_and_initial_state_guard_against_overflow_and_absolute_zero() -> (
+    None
+):
+    """Defect 6: Reject init_hs <= -273 C and prevent OverflowError on extreme temperatures."""
+    assert mod._aging_rate_fast(-273.0, True) == 0.0
+    assert mod._aging_rate_fast(-400.0, True) == 0.0
+    assert math.isfinite(mod._aging_rate_fast(10_000.0, False))
+    assert math.isfinite(compute_iec_aging_rate(10_000.0, "non_thermally_upgraded"))
+
+    with pytest.raises(ValueError, match="-273.0"):
+        simulate_iec_60076_7_thermal(
+            {
+                "load_factor": [0.5],
+                "ambient_temp_c": 20.0,
+                "initial_top_oil_c": -100.0,
+                "initial_delta_h1_k": 0.0,
+                "initial_delta_h2_k": 200.0,
+                "steady_state_init": False,
+            }
+        )
+
+    # Valid initial hot-spot > -273 C that transiently dips below -273 C when h1 decays faster than h2
+    out_dip = simulate_iec_60076_7_thermal(
+        {
+            "load_factor": [0.0],
+            "ambient_temp_c": -99.0,
+            "initial_top_oil_c": -99.0,
+            "initial_delta_h1_k": 200.0,
+            "initial_delta_h2_k": 250.0,
+            "steady_state_init": False,
+            "cooling_mode": "ONAF",
+        }
+    )
+    assert math.isfinite(float(out_dip["summary"]["loss_of_life_hours"]))
+
+    # Extreme overload on non-thermally-upgraded insulation must not raise OverflowError
+    out_extreme = simulate_iec_60076_7_thermal(
+        {
+            "load_factor": [100.0],
+            "ambient_temp_c": 25.0,
+            "insulation_type": "non_thermally_upgraded",
+        }
+    )
+    assert math.isfinite(float(out_extreme["summary"]["loss_of_life_hours"]))
