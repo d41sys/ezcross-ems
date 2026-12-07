@@ -1298,19 +1298,42 @@ def _solve_bess_fixed_peak(
     g_hi_list: list[float] = [0.0] * horizon
 
     def _renormalize() -> None:
-        nonlocal gamma_cum, l_norm, active_width_norm, min_heap, max_heap, renorm_count
+        nonlocal \
+            gamma_cum, \
+            l_norm, \
+            active_width_norm, \
+            min_heap, \
+            max_heap, \
+            renorm_count, \
+            live_count
         scale = gamma_cum
         inv_scale = 1.0 / scale
         new_min: list[tuple[float, int]] = []
         new_max: list[tuple[float, int]] = []
         width_terms: list[float] = []
+        l_shift = 0.0
         for sid, w in enumerate(seg_width):
             if w > 0.0:
                 nw = w * scale
                 ns = seg_slope[sid] * inv_scale
+                nphys = seg_phys_per_unit[sid] * inv_scale
+                if (
+                    nw <= 1e-280
+                    or nphys >= 1e280
+                    or not math.isfinite(ns)
+                    or not math.isfinite(nphys)
+                ):
+                    if seg_slope[sid] < 0.0:
+                        step_de_commit_terms[seg_step[sid]].append(
+                            w * seg_phys_per_unit[sid]
+                        )
+                        l_shift += nw
+                    seg_width[sid] = 0.0
+                    live_count -= 1
+                    continue
                 seg_width[sid] = nw
                 seg_slope[sid] = ns
-                seg_phys_per_unit[sid] *= inv_scale
+                seg_phys_per_unit[sid] = nphys
                 new_min.append((ns, sid))
                 new_max.append((-ns, sid))
                 width_terms.append(nw)
@@ -1318,7 +1341,7 @@ def _solve_bess_fixed_peak(
         heapq.heapify(new_max)
         min_heap = new_min
         max_heap = new_max
-        l_norm *= scale
+        l_norm = l_norm * scale + l_shift
         active_width_norm = math.fsum(width_terms)
         gamma_cum = 1.0
         renorm_count += 1

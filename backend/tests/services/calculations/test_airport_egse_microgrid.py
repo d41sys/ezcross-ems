@@ -2534,3 +2534,47 @@ def test_module_ast_purity_stdlib_only_and_no_bare_sum() -> None:
                 assert node.func.id not in forbidden_calls, (
                     f"Disallowed call '{node.func.id}' at line {node.lineno}"
                 )
+
+
+def test_regression_r16_verifier_cumulative_renorm_overflow_and_underflow() -> None:
+    """Regressions for PR #302 Verifier: retire decoupled segments during renormalization."""
+    # Case 1: 1e-323 < prod(gamma_t) < 1e-308 must not overflow seg_phys_per_unit to inf
+    res_overflow = optimize_airport_bess_dispatch(
+        {
+            "net_load_kw": [-1.0] * 105,
+            "import_prices_eur_per_kwh": [-0.10] * 105,
+            "export_prices_eur_per_kwh": [-0.10] * 105,
+            "dt_hours": 10.0,
+            "self_discharge_per_hour": 0.50,
+            "feeder_export_limit_kw": 0.0,
+            "capacity_kwh": 1000.0,
+            "p_charge_max_kw": 2.0,
+            "p_discharge_max_kw": 2.0,
+            "soc_init": 0.50,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+        }
+    )
+    assert math.isfinite(res_overflow["total_cost_eur"])
+
+    # Case 2: prod(gamma_t) < 5e-324 must commit decoupled negative-slope segments
+    res_underflow = optimize_airport_bess_dispatch(
+        {
+            "net_load_kw": [-1.0] + [0.0] * 7199,
+            "import_prices_eur_per_kwh": [-0.10] + [0.20] * 7199,
+            "export_prices_eur_per_kwh": [-0.10] + [0.10] * 7199,
+            "dt_hours": 1.0,
+            "self_discharge_per_hour": 0.10,
+            "feeder_export_limit_kw": 0.0,
+            "eta_charge": 1.0,
+            "eta_discharge": 1.0,
+            "capacity_kwh": 1000.0,
+            "p_charge_max_kw": 2.0,
+            "p_discharge_max_kw": 2.0,
+            "soc_init": 0.50,
+            "soc_min": 0.0,
+            "soc_max": 1.0,
+        }
+    )
+    assert res_underflow["bess_charge_kw"][0] == pytest.approx(2.0, abs=1e-6)
+    assert res_underflow["total_cost_eur"] == pytest.approx(-0.10, abs=1e-6)
