@@ -1426,31 +1426,516 @@ def _merge_segments(
     return merged
 
 
-def _integrate_segments(
-    segs: Sequence[tuple[float, float]],
-    start: float,
-    end: float,
-) -> float:
-    """Integrate piecewise-constant derivative ``segs`` over ``[start, end]``."""
-    span = end - start
-    if span <= 0.0:
-        return 0.0
-    tol = _NUM_TOL * max(1.0, span)
-    terms: list[float] = []
-    pos = 0.0
-    for width, slope in segs:
-        seg_end = pos + width
-        overlap_lo = max(pos, start)
-        overlap_hi = min(seg_end, end)
-        overlap = overlap_hi - overlap_lo
-        if overlap > tol:
-            if math.isinf(slope):
-                return math.copysign(math.inf, slope)
-            terms.append(slope * overlap)
-        pos = seg_end
-        if pos >= end:
+def _eval_pwl(pts: Sequence[tuple[float, float]], x: float) -> float:
+    """Evaluate a continuous piecewise-linear function defined by sorted knots."""
+    if len(pts) == 1:
+        return pts[0][1]
+    if x <= pts[0][0]:
+        return pts[0][1]
+    if x >= pts[-1][0]:
+        return pts[-1][1]
+    lo = 0
+    hi = len(pts) - 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if pts[mid][0] <= x:
+            lo = mid
+        else:
+            hi = mid
+    x0, y0 = pts[lo]
+    x1, y1 = pts[hi]
+    if x1 == x0:
+        return max(y0, y1)
+    return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0)
+
+
+def _pwl_to_segs(
+    pts: Sequence[tuple[float, float]],
+) -> list[tuple[float, float, float, float]]:
+    """Convert sorted PWL knots ``[(x, y), ...]`` into line segments ``(x0, y0, x1, y1)``."""
+    if len(pts) == 1:
+        x, y = pts[0]
+        return [(x, y, x, y)]
+    return [
+        (pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1])
+        for i in range(len(pts) - 1)
+    ]
+
+
+def _max_two_seg_lists(
+    a: Sequence[tuple[float, float, float, float]],
+    b: Sequence[tuple[float, float, float, float]],
+    x_tol: float,
+    v_scale: float,
+) -> list[tuple[float, float, float, float]]:
+    """Compute exact pointwise upper envelope of two sorted non-overlapping segment lists."""
+    a_pos = [s for s in a if s[2] > s[0] + x_tol]
+    b_pos = [s for s in b if s[2] > s[0] + x_tol]
+    if not a_pos and not b_pos:
+        if not a:
+            return list(b)
+        if not b:
+            return list(a)
+        return list(a) if a[0][1] >= b[0][1] else list(b)
+    if not a_pos:
+        return b_pos
+    if not b_pos:
+        return a_pos
+
+    out: list[tuple[float, float, float, float]] = []
+    ia = 0
+    ib = 0
+    na = len(a_pos)
+    nb = len(b_pos)
+    cur = min(a_pos[0][0], b_pos[0][0])
+
+    while ia < na or ib < nb:
+        while ia < na and a_pos[ia][2] <= cur + x_tol:
+            ia += 1
+        while ib < nb and b_pos[ib][2] <= cur + x_tol:
+            ib += 1
+        if ia >= na and ib >= nb:
             break
-    return math.fsum(terms)
+        sa = a_pos[ia] if (ia < na and a_pos[ia][0] <= cur + x_tol) else None
+        sb = b_pos[ib] if (ib < nb and b_pos[ib][0] <= cur + x_tol) else None
+        if sa is None and sb is None:
+            cur = min(
+                a_pos[ia][0] if ia < na else math.inf,
+                b_pos[ib][0] if ib < nb else math.inf,
+            )
+            continue
+
+        nxt = math.inf
+        if sa is not None:
+            nxt = min(nxt, sa[2])
+        elif ia < na:
+            nxt = min(nxt, a_pos[ia][0])
+        if sb is not None:
+            nxt = min(nxt, sb[2])
+        elif ib < nb:
+            nxt = min(nxt, b_pos[ib][0])
+        if nxt <= cur:
+            break
+
+        if sa is not None and sb is None:
+            ma = (sa[3] - sa[1]) / (sa[2] - sa[0])
+            out.append(
+                (
+                    cur,
+                    sa[1] + ma * (cur - sa[0]),
+                    nxt,
+                    sa[1] + ma * (nxt - sa[0]),
+                )
+            )
+        elif sb is not None and sa is None:
+            mb = (sb[3] - sb[1]) / (sb[2] - sb[0])
+            out.append(
+                (
+                    cur,
+                    sb[1] + mb * (cur - sb[0]),
+                    nxt,
+                    sb[1] + mb * (nxt - sb[0]),
+                )
+            )
+        elif sa is not None and sb is not None:
+            ma = (sa[3] - sa[1]) / (sa[2] - sa[0])
+            mb = (sb[3] - sb[1]) / (sb[2] - sb[0])
+            ya0 = sa[1] + ma * (cur - sa[0])
+            ya1 = sa[1] + ma * (nxt - sa[0])
+            yb0 = sb[1] + mb * (cur - sb[0])
+            yb1 = sb[1] + mb * (nxt - sb[0])
+            y_tol = _NUM_TOL * max(v_scale, abs(ya0), abs(ya1), abs(yb0), abs(yb1))
+            d0 = ya0 - yb0
+            d1 = ya1 - yb1
+            if d0 >= -y_tol and d1 >= -y_tol:
+                out.append((cur, ya0, nxt, ya1))
+            elif d0 <= y_tol and d1 <= y_tol:
+                out.append((cur, yb0, nxt, yb1))
+            else:
+                frac = d0 / (d0 - d1)
+                xm = cur + frac * (nxt - cur)
+                ym = ya0 + frac * (ya1 - ya0)
+                if d0 > 0.0:
+                    out.append((cur, ya0, xm, ym))
+                    out.append((xm, ym, nxt, yb1))
+                else:
+                    out.append((cur, yb0, xm, ym))
+                    out.append((xm, ym, nxt, ya1))
+        cur = nxt
+    return out
+
+
+def _sliding_max_knots_charge(
+    h_pts: Sequence[tuple[float, float]],
+    width: float,
+    x_tol: float,
+) -> list[tuple[float, float, float, float]]:
+    """Compute step upper envelope ``max { y_i : x_i - width <= x <= x_i }`` in O(K)."""
+    if width <= x_tol:
+        return []
+    m = len(h_pts)
+    dq: deque[tuple[float, float]] = deque()
+    out: list[tuple[float, float, float, float]] = []
+    i_add = 0
+    i_rem = 0
+    prev_x = h_pts[0][0] - width
+
+    while i_add < m or i_rem < m:
+        next_add = h_pts[i_add][0] - width if i_add < m else math.inf
+        next_rem = h_pts[i_rem][0] if i_rem < m else math.inf
+        cur_x = min(next_add, next_rem)
+        if dq and cur_x > prev_x + x_tol:
+            y_val = dq[0][1]
+            out.append((prev_x, y_val, cur_x, y_val))
+        while i_add < m and h_pts[i_add][0] - width <= cur_x + x_tol:
+            xi, yi = h_pts[i_add]
+            while dq and dq[-1][1] <= yi:
+                dq.pop()
+            dq.append((xi, yi))
+            i_add += 1
+        while i_rem < m and h_pts[i_rem][0] <= cur_x + x_tol:
+            i_rem += 1
+        while dq and dq[0][0] <= cur_x + x_tol:
+            dq.popleft()
+        prev_x = cur_x
+    return out
+
+
+def _sliding_max_knots_discharge(
+    h_pts: Sequence[tuple[float, float]],
+    width: float,
+    x_tol: float,
+) -> list[tuple[float, float, float, float]]:
+    """Compute step upper envelope ``max { y_i : x_i <= x <= x_i + width }`` in O(K)."""
+    if width <= x_tol:
+        return []
+    m = len(h_pts)
+    dq: deque[tuple[float, float]] = deque()
+    out: list[tuple[float, float, float, float]] = []
+    i_add = 0
+    i_rem = 0
+    prev_x = h_pts[0][0]
+
+    while i_add < m or i_rem < m:
+        next_add = h_pts[i_add][0] if i_add < m else math.inf
+        next_rem = h_pts[i_rem][0] + width if i_rem < m else math.inf
+        cur_x = min(next_add, next_rem)
+        if dq and cur_x > prev_x + x_tol:
+            y_val = dq[0][1]
+            out.append((prev_x, y_val, cur_x, y_val))
+        while i_add < m and h_pts[i_add][0] <= cur_x + x_tol:
+            xi, yi = h_pts[i_add]
+            while dq and dq[-1][1] <= yi:
+                dq.pop()
+            dq.append((xi, yi))
+            i_add += 1
+        while i_rem < m and h_pts[i_rem][0] + width <= cur_x + x_tol:
+            i_rem += 1
+        while dq and dq[0][0] + width <= cur_x + x_tol:
+            dq.popleft()
+        prev_x = cur_x
+    return out
+
+
+def _simplify_pwl(
+    segs: Sequence[tuple[float, float, float, float]],
+    x_min: float,
+    x_max: float,
+    x_tol: float,
+    slope_scale: float,
+) -> list[tuple[float, float]]:
+    """Clip segments to ``[x_min, x_max]``, merge collinear knots, and re-zero values."""
+    clipped: list[tuple[float, float, float, float]] = []
+    for x0, y0, x1, y1 in segs:
+        if x1 < x_min - x_tol or x0 > x_max + x_tol:
+            continue
+        if x1 <= x0 + x_tol:
+            cx = min(x_max, max(x_min, x0))
+            clipped.append((cx, y0, cx, y0))
+            continue
+        slope = (y1 - y0) / (x1 - x0)
+        nx0 = max(x_min, x0)
+        nx1 = min(x_max, x1)
+        if nx1 < nx0:
+            nx1 = nx0
+        clipped.append((nx0, y0 + slope * (nx0 - x0), nx1, y0 + slope * (nx1 - x0)))
+    if not clipped:
+        return []
+
+    pts: list[tuple[float, float]] = [(clipped[0][0], clipped[0][1])]
+    for x0, y0, x1, y1 in clipped:
+        if x0 - pts[-1][0] > x_tol:
+            pts.append((x0, y0))
+        elif y0 > pts[-1][1]:
+            pts[-1] = (pts[-1][0], y0)
+        if x1 - pts[-1][0] > x_tol:
+            pts.append((x1, y1))
+        elif y1 > pts[-1][1]:
+            pts[-1] = (pts[-1][0], y1)
+
+    if len(pts) <= 2:
+        base = pts[0][1]
+        return [(x, y - base) for x, y in pts]
+
+    span = max(1.0, x_max - x_min)
+    y_tol = _NUM_TOL * max(1e-30, slope_scale * span)
+    out: list[tuple[float, float]] = [pts[0]]
+    for i in range(1, len(pts) - 1):
+        px, py = out[-1]
+        cx, cy = pts[i]
+        nx, ny = pts[i + 1]
+        dx1 = cx - px
+        dx2 = nx - cx
+        if dx1 <= x_tol:
+            if cy > py:
+                out[-1] = (px, cy)
+            continue
+        if dx2 <= x_tol:
+            continue
+        s1 = (cy - py) / dx1
+        s2 = (ny - cy) / dx2
+        slope_tol = 1e-11 * max(slope_scale, abs(s1), abs(s2))
+        y_interp = py + (ny - py) * (dx1 / (dx1 + dx2))
+        if abs(cy - y_interp) <= y_tol and (
+            abs(s1 - s2) <= slope_tol or min(dx1, dx2) <= 1e-7 * span
+        ):
+            continue
+        out.append((cx, cy))
+
+    if pts[-1][0] - out[-1][0] > x_tol:
+        out.append(pts[-1])
+    elif pts[-1][1] > out[-1][1]:
+        out[-1] = (out[-1][0], pts[-1][1])
+
+    # Shift V_t by a constant so values stay O(price * e_span) with zero cancellation.
+    base = out[0][1]
+    return [(x, y - base) for x, y in out]
+
+
+def _is_concave_pwl(pts: Sequence[tuple[float, float]]) -> bool:
+    """Return True iff the PWL knots have strictly non-increasing segment slopes."""
+    if len(pts) <= 2:
+        return True
+    prev_s = math.inf
+    for i in range(len(pts) - 1):
+        dx = pts[i + 1][0] - pts[i][0]
+        if dx <= 0.0:
+            continue
+        s = (pts[i + 1][1] - pts[i][1]) / dx
+        if s > prev_s:
+            return False
+        prev_s = s
+    return True
+
+
+def _concave_step_on_pwl(
+    pts: Sequence[tuple[float, float]],
+    *,
+    b_t: float,
+    r_t: float,
+    c_max: float,
+    d_max: float,
+    e_span: float,
+) -> list[tuple[float, float]]:
+    """Apply an exact O(K) Slope-Trick Bellman step to a concave PWL ``V_{t+1}``."""
+    dom_lo = pts[0][0]
+    dom_hi = pts[-1][0]
+    segs: list[tuple[float, float]] = []
+    if dom_lo > 0.0:
+        segs.append((dom_lo, math.inf))
+    for i in range(len(pts) - 1):
+        width = pts[i + 1][0] - pts[i][0]
+        if width > 0.0:
+            segs.append((width, (pts[i + 1][1] - pts[i][1]) / width))
+    if e_span - dom_hi > 0.0:
+        segs.append((e_span - dom_hi, -math.inf))
+
+    left: list[tuple[float, float]] = []
+    mid: list[tuple[float, float]] = []
+    right: list[tuple[float, float]] = []
+    w_left_terms: list[float] = []
+    w_right_terms: list[float] = []
+    for width, slope in segs:
+        if slope > b_t:
+            left.append((width, slope))
+            w_left_terms.append(width)
+        elif slope >= r_t:
+            mid.append((width, slope))
+        else:
+            right.append((width, slope))
+            w_right_terms.append(width)
+
+    shift_c = min(math.fsum(w_left_terms), c_max)
+    new_left = _drop_from_left(left, shift_c)
+    if shift_c > 0.0:
+        new_left.append((shift_c, b_t))
+
+    shift_d = min(math.fsum(w_right_terms), d_max)
+    new_right: list[tuple[float, float]] = []
+    if shift_d > 0.0:
+        new_right.append((shift_d, r_t))
+    new_right.extend(_drop_from_right(right, shift_d))
+
+    new_segs = _merge_segments(new_left + mid + new_right)
+
+    x_pos = 0.0
+    y_val = 0.0
+    out: list[tuple[float, float]] = []
+    for width, slope in new_segs:
+        if math.isinf(slope):
+            if slope > 0.0:
+                x_pos += width
+            else:
+                break
+        else:
+            if not out:
+                out.append((min(e_span, max(0.0, x_pos)), 0.0))
+            x_pos += width
+            y_val += slope * width
+            out.append((min(e_span, max(0.0, x_pos)), y_val))
+    if not out:
+        return [(min(e_span, max(0.0, x_pos)), 0.0)]
+    return out
+
+
+def _backward_nonconcave_pwl_dp(
+    *,
+    b_vals: Sequence[float],
+    r_vals: Sequence[float],
+    e_span: float,
+    e_init: float,
+    c_max: float,
+    d_max: float,
+    enforce_terminal_soc: bool,
+    x_tol: float,
+    slope_scale: float,
+) -> list[list[tuple[float, float]]]:
+    """Exact backward PWL upper-envelope DP for non-concave negative-price regimes."""
+    n_steps = len(b_vals)
+    v_scale = max(1e-30, slope_scale * max(1.0, e_span))
+    v_table: list[list[tuple[float, float]]] = [[] for _ in range(n_steps + 1)]
+    pts: list[tuple[float, float]] = (
+        [(e_init, 0.0)] if enforce_terminal_soc else [(0.0, 0.0), (e_span, 0.0)]
+    )
+    v_table[n_steps] = pts
+
+    for t in range(n_steps - 1, -1, -1):
+        b_t = b_vals[t]
+        r_t = r_vals[t]
+
+        if b_t >= r_t and _is_concave_pwl(pts):
+            pts = _concave_step_on_pwl(
+                pts,
+                b_t=b_t,
+                r_t=r_t,
+                c_max=c_max,
+                d_max=d_max,
+                e_span=e_span,
+            )
+            v_table[t] = pts
+            continue
+
+        # Charge branch: V_ch(e) = b_t * e + max_{e' in [e, e + c_max]} (V_{t+1}(e') - b_t * e')
+        h_ch = [(x, v - b_t * x) for x, v in pts]
+        seg_left = _pwl_to_segs(h_ch)
+        if c_max > 0.0:
+            seg_right = [
+                (x0 - c_max, y0, x1 - c_max, y1) for x0, y0, x1, y1 in seg_left
+            ]
+            seg_k_ch = _sliding_max_knots_charge(h_ch, c_max, x_tol)
+            m_ch = _max_two_seg_lists(
+                _max_two_seg_lists(seg_left, seg_right, x_tol, v_scale),
+                seg_k_ch,
+                x_tol,
+                v_scale,
+            )
+        else:
+            m_ch = seg_left
+        v_ch = [(x0, y0 + b_t * x0, x1, y1 + b_t * x1) for x0, y0, x1, y1 in m_ch]
+
+        # Discharge branch: V_dis(e) = r_t * e + max_{e' in [e - d_max, e]} (V_{t+1}(e') - r_t * e')
+        h_dis = [(x, v - r_t * x) for x, v in pts]
+        seg_r_dis = _pwl_to_segs(h_dis)
+        if d_max > 0.0:
+            seg_l_dis = [
+                (x0 + d_max, y0, x1 + d_max, y1) for x0, y0, x1, y1 in seg_r_dis
+            ]
+            seg_k_dis = _sliding_max_knots_discharge(h_dis, d_max, x_tol)
+            m_dis = _max_two_seg_lists(
+                _max_two_seg_lists(seg_r_dis, seg_l_dis, x_tol, v_scale),
+                seg_k_dis,
+                x_tol,
+                v_scale,
+            )
+        else:
+            m_dis = seg_r_dis
+        v_dis = [(x0, y0 + r_t * x0, x1, y1 + r_t * x1) for x0, y0, x1, y1 in m_dis]
+
+        v_all = _max_two_seg_lists(v_ch, v_dis, x_tol, v_scale)
+        pts = _simplify_pwl(v_all, 0.0, e_span, x_tol, slope_scale)
+        v_table[t] = pts
+
+    return v_table
+
+
+def _select_nonconcave_action(
+    next_pts: Sequence[tuple[float, float]],
+    *,
+    e_rel: float,
+    b_t: float,
+    r_t: float,
+    c_max: float,
+    d_max: float,
+    e_span: float,
+    x_tol: float,
+    tie_tol: float,
+) -> tuple[float, float]:
+    """Select exact globally optimal mutually-exclusive ``(c_t, d_t)`` from ``V_{t+1}``."""
+    dom_lo = next_pts[0][0]
+    dom_hi = next_pts[-1][0]
+    candidates: list[tuple[float, float, float, float]] = []
+
+    ch_lo = max(e_rel, dom_lo)
+    ch_hi = min(e_span, e_rel + c_max, dom_hi)
+    if ch_lo <= ch_hi + x_tol:
+        lo_c = min(ch_lo, ch_hi)
+        hi_c = max(ch_lo, ch_hi)
+        e_cands = [lo_c, hi_c]
+        for kx, _ in next_pts:
+            if lo_c < kx < hi_c:
+                e_cands.append(kx)
+        for en in e_cands:
+            c = max(0.0, min(c_max, en - e_rel, e_span - e_rel))
+            val = _eval_pwl(next_pts, e_rel + c) - b_t * c
+            candidates.append((val, c, c, 0.0))
+
+    dis_lo = max(0.0, e_rel - d_max, dom_lo)
+    dis_hi = min(e_rel, dom_hi)
+    if dis_lo <= dis_hi + x_tol:
+        lo_d = min(dis_lo, dis_hi)
+        hi_d = max(dis_lo, dis_hi)
+        e_cands = [lo_d, hi_d]
+        for kx, _ in next_pts:
+            if lo_d < kx < hi_d:
+                e_cands.append(kx)
+        for en in e_cands:
+            d = max(0.0, min(d_max, e_rel - en, e_rel))
+            val = _eval_pwl(next_pts, e_rel - d) + r_t * d
+            candidates.append((val, d, 0.0, d))
+
+    if not candidates:
+        if e_rel < dom_lo:
+            return min(c_max, dom_lo - e_rel, e_span - e_rel), 0.0
+        if e_rel > dom_hi:
+            return 0.0, min(d_max, e_rel - dom_hi, e_rel)
+        return 0.0, 0.0
+
+    best_val = max(cand[0] for cand in candidates)
+    _, _, c_t, d_t = min(
+        (cand for cand in candidates if cand[0] >= best_val - tie_tol),
+        key=lambda cand: cand[1],
+    )
+    return c_t, d_t
 
 
 @dataclass(frozen=True)
@@ -1487,6 +1972,10 @@ def _solve_exact_bess_arbitrage(
     Maximizes ``fsum((eta_dis * p_sell[t] - 0.5*deg) * d_t - (p_buy[t]/eta_ch + 0.5*deg) * c_t)``
     subject to exact SoC bounds, power limits, non-simultaneous charging/discharging
     (``c_t * d_t == 0``), and optional terminal SoC constraint ``soc[T] == soc_init``.
+
+    Uses the fast concave Slope-Trick DP when ``b_t >= r_t`` for all steps, and switches
+    to exact non-concave piecewise-linear upper-envelope DP whenever negative prices induce
+    any step with ``b_t < r_t``.
     """
     n_steps = len(p_buy)
     e_min_kwh = soc_min * capacity_kwh
@@ -1515,68 +2004,86 @@ def _solve_exact_bess_arbitrage(
     b_vals = [p_buy[t] / eta_ch + half_deg for t in range(n_steps)]
     r_vals = [eta_dis * p_sell[t] - half_deg for t in range(n_steps)]
 
-    # Initialize terminal marginal value function V'_T(e) on [0, e_span]
-    segs: list[tuple[float, float]] = []
-    if enforce_terminal_soc:
-        if e_init > 0.0:
-            segs.append((e_init, math.inf))
-        if e_span - e_init > 0.0:
-            segs.append((e_span - e_init, -math.inf))
+    is_concave = all(b_t >= r_t for b_t, r_t in zip(b_vals, r_vals))
+    ch_thresholds: list[float] = []
+    dis_thresholds: list[float] = []
+    v_table: list[list[tuple[float, float]]] = []
+    x_tol = 1e-11 * max(1.0, e_span)
+    tie_tol = 0.0
+
+    if is_concave:
+        # Fast O(T * K) exact concave Slope-Trick DP
+        segs: list[tuple[float, float]] = []
+        if enforce_terminal_soc:
+            if e_init > 0.0:
+                segs.append((e_init, math.inf))
+            if e_span - e_init > 0.0:
+                segs.append((e_span - e_init, -math.inf))
+        else:
+            segs.append((e_span, 0.0))
+
+        ch_thresholds = [0.0] * n_steps
+        dis_thresholds = [0.0] * n_steps
+
+        for t in range(n_steps - 1, -1, -1):
+            b_t = b_vals[t]
+            r_t = r_vals[t]
+
+            left: list[tuple[float, float]] = []
+            mid: list[tuple[float, float]] = []
+            right: list[tuple[float, float]] = []
+            w_left_terms: list[float] = []
+            w_mid_terms: list[float] = []
+            w_right_terms: list[float] = []
+
+            for width, slope in segs:
+                if slope > b_t:
+                    left.append((width, slope))
+                    w_left_terms.append(width)
+                elif slope >= r_t:
+                    mid.append((width, slope))
+                    w_mid_terms.append(width)
+                else:
+                    right.append((width, slope))
+                    w_right_terms.append(width)
+
+            w_left = math.fsum(w_left_terms)
+            w_mid = math.fsum(w_mid_terms)
+            w_right = math.fsum(w_right_terms)
+
+            ch_thresholds[t] = w_left
+            dis_thresholds[t] = w_left + w_mid
+
+            shift_c = min(w_left, c_max)
+            new_left = _drop_from_left(left, shift_c)
+            if shift_c > 0.0:
+                new_left.append((shift_c, b_t))
+
+            shift_d = min(w_right, d_max)
+            new_right: list[tuple[float, float]] = []
+            if shift_d > 0.0:
+                new_right.append((shift_d, r_t))
+            new_right.extend(_drop_from_right(right, shift_d))
+
+            segs = _merge_segments(new_left + mid + new_right)
     else:
-        segs.append((e_span, 0.0))
-
-    ch_thresholds = [0.0] * n_steps
-    dis_thresholds = [0.0] * n_steps
-    non_convex_snapshots: dict[int, tuple[float, list[tuple[float, float]]]] = {}
-
-    # Backward Bellman pass
-    for t in range(n_steps - 1, -1, -1):
-        b_t = b_vals[t]
-        r_t = r_vals[t]
-        r_dp = min(r_t, b_t)
-
-        left: list[tuple[float, float]] = []
-        mid: list[tuple[float, float]] = []
-        right: list[tuple[float, float]] = []
-        w_left_terms: list[float] = []
-        w_mid_terms: list[float] = []
-        w_right_terms: list[float] = []
-
-        for width, slope in segs:
-            if slope > b_t:
-                left.append((width, slope))
-                w_left_terms.append(width)
-            elif slope >= r_dp:
-                mid.append((width, slope))
-                w_mid_terms.append(width)
-            else:
-                right.append((width, slope))
-                w_right_terms.append(width)
-
-        w_left = math.fsum(w_left_terms)
-        w_mid = math.fsum(w_mid_terms)
-        w_right = math.fsum(w_right_terms)
-
-        ch_thresholds[t] = w_left
-        dis_thresholds[t] = w_left + w_mid
-
-        if b_t < r_t:
-            # Rare deeply-negative-price step: save exact V'_{t+1} for branch check
-            e_dis_true = math.fsum(w for w, s in segs if s >= r_t)
-            non_convex_snapshots[t] = (e_dis_true, list(segs))
-
-        shift_c = min(w_left, c_max)
-        new_left = _drop_from_left(left, shift_c)
-        if shift_c > 0.0:
-            new_left.append((shift_c, b_t))
-
-        shift_d = min(w_right, d_max)
-        new_right: list[tuple[float, float]] = []
-        if shift_d > 0.0:
-            new_right.append((shift_d, r_dp))
-        new_right.extend(_drop_from_right(right, shift_d))
-
-        segs = _merge_segments(new_left + mid + new_right)
+        # Exact non-concave piecewise-linear upper-envelope DP for negative-price steps
+        slope_scale = max(
+            max((abs(b) for b in b_vals), default=0.0),
+            max((abs(r) for r in r_vals), default=0.0),
+        )
+        tie_tol = 1e-13 * slope_scale * max(1.0, e_span)
+        v_table = _backward_nonconcave_pwl_dp(
+            b_vals=b_vals,
+            r_vals=r_vals,
+            e_span=e_span,
+            e_init=e_init,
+            c_max=c_max,
+            d_max=d_max,
+            enforce_terminal_soc=enforce_terminal_soc,
+            x_tol=x_tol,
+            slope_scale=slope_scale,
+        )
 
     # Forward rollout with Neumaier-compensated energy tracking (zero drift)
     e_ch_batt: list[float] = []
@@ -1598,57 +2105,28 @@ def _solve_exact_bess_arbitrage(
         elif e_rel > e_span:
             e_rel = e_span
 
-        e_ch_star = ch_thresholds[t]
-        e_dis_star = dis_thresholds[t]
         c_t = 0.0
         d_t = 0.0
 
-        if t in non_convex_snapshots:
-            e_dis_true, next_segs = non_convex_snapshots[t]
-            e_min_reach = math.fsum(
-                w for w, s in next_segs if math.isinf(s) and s > 0.0
-            )
-            e_max_reach = e_span - math.fsum(
-                w for w, s in next_segs if math.isinf(s) and s < 0.0
-            )
-            if e_rel < e_min_reach - _NUM_TOL * max(1.0, e_span):
-                c_t = min(c_max, max(0.0, e_ch_star - e_rel), e_span - e_rel)
-            elif e_rel > e_max_reach + _NUM_TOL * max(1.0, e_span):
-                d_t = min(d_max, max(0.0, e_rel - e_dis_true), e_rel)
-            else:
-                cand_c = min(
-                    c_max,
-                    max(0.0, e_ch_star - e_rel),
-                    max(0.0, e_max_reach - e_rel),
-                    e_span - e_rel,
-                )
-                cand_d = min(
-                    d_max,
-                    max(0.0, e_rel - e_dis_true),
-                    max(0.0, e_rel - e_min_reach),
-                    e_rel,
-                )
-                gain_c = (
-                    -b_vals[t] * cand_c
-                    + _integrate_segments(next_segs, e_rel, e_rel + cand_c)
-                    if cand_c > 0.0
-                    else 0.0
-                )
-                gain_d = (
-                    r_vals[t] * cand_d
-                    - _integrate_segments(next_segs, e_rel - cand_d, e_rel)
-                    if cand_d > 0.0
-                    else 0.0
-                )
-                if gain_c > 0.0 and gain_c >= gain_d:
-                    c_t = cand_c
-                elif gain_d > 0.0:
-                    d_t = cand_d
-        else:
+        if is_concave:
+            e_ch_star = ch_thresholds[t]
+            e_dis_star = dis_thresholds[t]
             if e_rel < e_ch_star:
                 c_t = min(c_max, e_ch_star - e_rel, e_span - e_rel)
             elif e_rel > e_dis_star:
                 d_t = min(d_max, e_rel - e_dis_star, e_rel)
+        else:
+            c_t, d_t = _select_nonconcave_action(
+                v_table[t + 1],
+                e_rel=e_rel,
+                b_t=b_vals[t],
+                r_t=r_vals[t],
+                c_max=c_max,
+                d_max=d_max,
+                e_span=e_span,
+                x_tol=x_tol,
+                tie_tol=tie_tol,
+            )
 
         # Snap sub-machine-epsilon dust to exact 0.0
         if c_t <= _NUM_TOL * max(1.0, e_span):

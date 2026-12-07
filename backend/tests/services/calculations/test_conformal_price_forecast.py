@@ -783,11 +783,13 @@ class TestConformalBessArbitrage:
             pt = res["point_schedule"]
             rb = res["robust_schedule"]
 
-            # Core mathematical dominance guarantees
+            # Core mathematical dominance & hindsight-oracle regret guarantees
             assert rb["worst_case_profit_eur"] >= pt["worst_case_profit_eur"] - 1e-8
             assert rb["worst_case_profit_eur"] >= -1e-8
             assert rb["best_case_profit_eur"] >= rb["worst_case_profit_eur"] - 1e-8
             assert pt["best_case_profit_eur"] >= pt["worst_case_profit_eur"] - 1e-8
+            assert res["summary"]["point_regret_vs_oracle_eur"] >= -1e-8
+            assert res["summary"]["robust_regret_vs_oracle_eur"] >= -1e-8
 
             # Physical feasibility invariants for BOTH schedules
             for sched in (pt, rb):
@@ -798,6 +800,142 @@ class TestConformalBessArbitrage:
                     assert p_c == 0.0 or p_d == 0.0  # never simultaneous
                 for soc in sched["soc_trajectory"]:
                     assert soc_min - 1e-9 <= soc <= soc_max + 1e-9
+                if enforce_term:
+                    assert sched["soc_trajectory"][-1] == pytest.approx(
+                        soc_init, abs=1e-7
+                    )
+
+    def test_negative_price_nonconcave_exact_global_optimality(self) -> None:
+        """Regression test for non-concave negative-price regimes where b_t < r_t."""
+        # Reproducer 1: consecutive deeply negative actual prices followed by positive price.
+        # Exact global optimum cycles full usable span (80 kWh-batt) across [-0.20, -0.20, -0.20, 0.10]:
+        #   t=0: charge 40 kWh-batt (+80/9 EUR, SoC 0.5 -> 0.9)
+        #   t=1: discharge 80 kWh-batt (-14.4 EUR, SoC 0.9 -> 0.1)
+        #   t=2: charge 80 kWh-batt (+160/9 EUR, SoC 0.1 -> 0.9)
+        #   t=3: discharge 80 kWh-batt (+7.2 EUR, SoC 0.9 -> 0.1)
+        #   Total = 292/15 = 19.466666666666667 EUR.
+        res1 = evaluate_conformal_bess_arbitrage(
+            {
+                "price_lower": [-0.25, -0.25, -0.25, 0.05],
+                "price_hat": [-0.20, -0.05, -0.20, 0.10],
+                "price_upper": [-0.15, 0.05, -0.15, 0.15],
+                "price_actual": [-0.20, -0.20, -0.20, 0.10],
+                "capacity_kwh": 100.0,
+                "max_charge_kw": 100.0,
+                "max_discharge_kw": 100.0,
+                "soc_min": 0.1,
+                "soc_max": 0.9,
+                "soc_init": 0.5,
+                "eta_ch": 0.9,
+                "eta_dis": 0.9,
+                "dt_hours": 1.0,
+                "degradation_eur_per_kwh": 0.0,
+                "enforce_terminal_soc": False,
+            }
+        )
+        assert res1["summary"]["oracle_profit_eur"] == pytest.approx(
+            292.0 / 15.0, abs=1e-12
+        )
+        assert res1["summary"]["oracle_profit_eur"] >= 19.466667 - 1e-6
+        assert res1["summary"]["point_regret_vs_oracle_eur"] >= -1e-9
+        assert res1["summary"]["robust_regret_vs_oracle_eur"] >= -1e-9
+        for sched in (res1["point_schedule"], res1["robust_schedule"]):
+            for p_c, p_d in zip(sched["charge_kw"], sched["discharge_kw"]):
+                assert p_c * p_d == 0.0
+
+        # Reproducer 2: negative-price robust band where b_t < r_t on all 3 steps.
+        # Exact worst-case optimum: charge 45 kWh-batt (t=0), discharge 10 kWh-batt (t=1),
+        # charge 45 kWh-batt (t=2) -> grid revenue 13 + 13 - 2.7 = 23.30 EUR minus 0.25 EUR deg = 23.05 EUR.
+        res2 = evaluate_conformal_bess_arbitrage(
+            {
+                "price_lower": [-0.30, -0.30, -0.30],
+                "price_upper": [-0.26, -0.26, -0.26],
+                "capacity_kwh": 100.0,
+                "max_charge_kw": 50.0,
+                "max_discharge_kw": 50.0,
+                "soc_min": 0.1,
+                "soc_max": 0.9,
+                "soc_init": 0.1,
+                "eta_ch": 0.9,
+                "eta_dis": 0.9,
+                "dt_hours": 1.0,
+                "degradation_eur_per_kwh": 0.005,
+                "enforce_terminal_soc": False,
+            }
+        )
+        rb2 = res2["robust_schedule"]
+        assert rb2["worst_case_profit_eur"] == pytest.approx(23.05, abs=1e-12)
+        assert rb2["worst_case_profit_eur"] >= 23.05 - 1e-6
+        for p_c, p_d in zip(rb2["charge_kw"], rb2["discharge_kw"]):
+            assert p_c * p_d == 0.0
+
+    def test_randomized_negative_price_regret_and_exclusivity(self) -> None:
+        """Randomized deeply-negative price stress test checking regret >= 0 and c_t * d_t == 0."""
+        rng = random.Random(20260252)
+        for trial in range(120):
+            n = rng.randint(3, 16)
+            p_lo: list[float] = []
+            p_hat: list[float] = []
+            p_hi: list[float] = []
+            p_act: list[float] = []
+            for _ in range(n):
+                if rng.random() < 0.70:
+                    center = rng.uniform(-0.60, -0.05)
+                else:
+                    center = rng.uniform(0.0, 0.35)
+                half_w = rng.uniform(0.0, 0.04)
+                p_lo.append(center - half_w)
+                p_hat.append(center + rng.uniform(-0.5 * half_w, 0.5 * half_w))
+                p_hi.append(center + half_w)
+                p_act.append(center + rng.gauss(0.0, max(0.02, half_w)))
+
+            cap = rng.uniform(50.0, 1000.0)
+            p_ch = 0.0 if trial % 29 == 0 else rng.uniform(0.15 * cap, 1.2 * cap)
+            p_dis = 0.0 if trial % 31 == 0 else rng.uniform(0.15 * cap, 1.2 * cap)
+            if p_ch == 0.0 and p_dis == 0.0:
+                p_ch = 0.5 * cap
+            soc_min = rng.uniform(0.0, 0.2)
+            soc_max = rng.uniform(soc_min + 0.2, 1.0)
+            soc_init = (
+                soc_min
+                if trial % 10 == 0
+                else (soc_max if trial % 10 == 1 else rng.uniform(soc_min, soc_max))
+            )
+            eta_ch = rng.uniform(0.75, 0.98)
+            eta_dis = rng.uniform(0.75, 0.98)
+            deg = rng.choice([0.0, 0.002, 0.01])
+            enforce_term = bool(trial % 2 == 0)
+
+            res = evaluate_conformal_bess_arbitrage(
+                {
+                    "price_lower": p_lo,
+                    "price_hat": p_hat,
+                    "price_upper": p_hi,
+                    "price_actual": p_act,
+                    "capacity_kwh": cap,
+                    "max_charge_kw": p_ch,
+                    "max_discharge_kw": p_dis,
+                    "soc_min": soc_min,
+                    "soc_max": soc_max,
+                    "soc_init": soc_init,
+                    "eta_ch": eta_ch,
+                    "eta_dis": eta_dis,
+                    "dt_hours": rng.choice([0.25, 0.5, 1.0]),
+                    "degradation_eur_per_kwh": deg,
+                    "enforce_terminal_soc": enforce_term,
+                }
+            )
+            pt = res["point_schedule"]
+            rb = res["robust_schedule"]
+            summary = res["summary"]
+
+            assert summary["point_regret_vs_oracle_eur"] >= -1e-9
+            assert summary["robust_regret_vs_oracle_eur"] >= -1e-9
+            assert rb["worst_case_profit_eur"] >= pt["worst_case_profit_eur"] - 1e-8
+            assert rb["worst_case_profit_eur"] >= -1e-8
+            for sched in (pt, rb):
+                for p_c, p_d in zip(sched["charge_kw"], sched["discharge_kw"]):
+                    assert p_c * p_d == 0.0
                 if enforce_term:
                     assert sched["soc_trajectory"][-1] == pytest.approx(
                         soc_init, abs=1e-7
