@@ -77,18 +77,11 @@ def _validate_value_columns(df: pd.DataFrame, value_columns: list[str]) -> None:
             raise ResamplingError(
                 f"Value column {column!r} must be numeric, not boolean"
             )
-        if series.dtype == object and any(
-            isinstance(item, (bool, np.bool_)) for item in series
-        ):
+        if not pd.api.types.is_numeric_dtype(series):
             raise ResamplingError(
-                f"Value column {column!r} must be numeric, not boolean"
+                f"Value column {column!r} must have a numeric dtype, got {series.dtype}"
             )
-        try:
-            arr = series.to_numpy(dtype=np.float64)
-        except (TypeError, ValueError) as exc:
-            raise ResamplingError(
-                f"Value column {column!r} must contain numeric values: {exc}"
-            ) from exc
+        arr = series.to_numpy(dtype=np.float64)
         if np.isnan(arr).any() or np.isinf(arr).any():
             raise ResamplingError(
                 f"Value column {column!r} must not contain NaN or infinite values"

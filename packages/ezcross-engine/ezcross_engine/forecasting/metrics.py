@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, SupportsFloat, SupportsIndex
 
 # Block bootstrap: resample whole blocks so day/week autocorrelation stays inside
@@ -24,6 +24,20 @@ def _is_bool(value: object) -> bool:
         return True
     dtype = getattr(value, "dtype", None)
     return getattr(dtype, "kind", None) == "b"
+
+
+def _require_finite(value: float, *, name: str) -> float:
+    if not math.isfinite(value):
+        raise ValueError(f"{name} overflowed to a non-finite value")
+    return value
+
+
+def _safe_fsum(values: Iterable[float], *, name: str) -> float:
+    try:
+        total = math.fsum(values)
+    except OverflowError as exc:
+        raise ValueError(f"{name} overflowed to a non-finite value") from exc
+    return _require_finite(total, name=name)
 
 
 def _as_finite_float(value: object, *, name: str) -> float:
@@ -72,6 +86,16 @@ def _validate_quantiles(
     return parsed
 
 
+def _pinball_terms(
+    actual: list[float], predicted: list[float], level: float
+) -> list[float]:
+    terms: list[float] = []
+    for observed, q in zip(actual, predicted, strict=True):
+        error = _require_finite(observed - q, name="pinball residual")
+        terms.append(max(level * error, (level - 1.0) * error))
+    return terms
+
+
 def _pinball_loss_raw(
     actual: list[float],
     parsed_quantiles: list[tuple[float, list[float]]],
@@ -79,14 +103,11 @@ def _pinball_loss_raw(
     if not parsed_quantiles or not actual:
         return 0.0
     level_means = [
-        math.fsum(
-            max(level * (observed - q), (level - 1.0) * (observed - q))
-            for observed, q in zip(actual, predicted, strict=True)
-        )
+        _safe_fsum(_pinball_terms(actual, predicted, level), name="pinball loss")
         / len(actual)
         for level, predicted in parsed_quantiles
     ]
-    return math.fsum(level_means) / len(level_means)
+    return _safe_fsum(level_means, name="pinball loss") / len(level_means)
 
 
 def point_metrics(
@@ -105,26 +126,46 @@ def point_metrics(
         return {"mae": 0.0, "rmse": 0.0, "mape": 0.0, "r2": 0.0, "smape": 0.0}
 
     n = len(obs)
-    errors = [pred - observed for pred, observed in zip(preds, obs, strict=True)]
-    mae = math.fsum(abs(error) for error in errors) / n
-    rms_residual = math.hypot(*errors)
+    errors = [
+        _require_finite(pred - observed, name="forecast error")
+        for pred, observed in zip(preds, obs, strict=True)
+    ]
+    mae = _safe_fsum((abs(error) for error in errors), name="mae") / n
+    rms_residual = _require_finite(math.hypot(*errors), name="rmse")
     rmse = rms_residual / math.sqrt(n)
-    mean_actual = math.fsum(obs) / n
-    rms_total = math.hypot(*(observed - mean_actual for observed in obs))
+    mean_actual = _safe_fsum(obs, name="mean_actual") / n
+    centered = [
+        _require_finite(observed - mean_actual, name="total variance")
+        for observed in obs
+    ]
+    rms_total = _require_finite(math.hypot(*centered), name="total variance")
 
     mape_values = [
-        abs(error) / abs(observed)
+        _require_finite(abs(error) / abs(observed), name="mape")
         for error, observed in zip(errors, obs, strict=True)
         if abs(observed) > 1e-9
     ]
-    mape = (math.fsum(mape_values) / len(mape_values) * 100.0) if mape_values else 0.0
+    mape = (
+        _require_finite(
+            _safe_fsum(mape_values, name="mape") / len(mape_values) * 100.0,
+            name="mape",
+        )
+        if mape_values
+        else 0.0
+    )
     # sMAPE: symmetric MAPE using average of absolute values in denominator
-    smape_values = [
-        200.0 * abs(error) / (abs(observed) + abs(pred))
-        for error, observed, pred in zip(errors, obs, preds, strict=True)
-        if (abs(observed) + abs(pred)) > 1e-9
-    ]
-    smape = (math.fsum(smape_values) / len(smape_values)) if smape_values else 0.0
+    smape_values: list[float] = []
+    for error, observed, pred in zip(errors, obs, preds, strict=True):
+        denom = _require_finite(abs(observed) + abs(pred), name="smape denominator")
+        if denom > 1e-9:
+            smape_values.append(
+                _require_finite(200.0 * abs(error) / denom, name="smape")
+            )
+    smape = (
+        _safe_fsum(smape_values, name="smape") / len(smape_values)
+        if smape_values
+        else 0.0
+    )
     if rms_total <= 1e-6:
         r2 = 1.0 if rms_residual <= 1e-6 else 0.0
     else:
@@ -163,7 +204,7 @@ def crps_from_quantiles(
     parsed = _validate_quantiles(obs, quantiles)
     if len(parsed) < 2 or not obs:
         return 0.0
-    return round(2.0 * _pinball_loss_raw(obs, parsed), 4)
+    return round(_require_finite(2.0 * _pinball_loss_raw(obs, parsed), name="crps"), 4)
 
 
 def weighted_quantile_loss(
@@ -179,17 +220,19 @@ def weighted_quantile_loss(
     parsed = _validate_quantiles(obs, quantiles)
     if not parsed or not obs:
         return 0.0
-    scale = math.fsum(abs(observed) for observed in obs)
+    scale = _safe_fsum((abs(observed) for observed in obs), name="wql scale")
     if scale <= 1e-12:
         return 0.0
     losses: list[float] = []
     for level, predicted in parsed:
-        total = math.fsum(
-            max(level * (observed - q), (level - 1.0) * (observed - q))
-            for observed, q in zip(obs, predicted, strict=True)
+        total = _safe_fsum(
+            _pinball_terms(obs, predicted, level), name="weighted quantile loss"
         )
-        losses.append(2.0 * total / scale)
-    return round(math.fsum(losses) / len(losses), 4)
+        losses.append(
+            _require_finite(2.0 * total / scale, name="weighted quantile loss")
+        )
+    mean_loss = _safe_fsum(losses, name="weighted quantile loss") / len(losses)
+    return round(mean_loss, 4)
 
 
 def interval_coverage(
@@ -228,9 +271,14 @@ def probabilistic_metrics(
     if not parsed:
         return {}
     raw_pinball = _pinball_loss_raw(obs, parsed)
+    crps = (
+        round(_require_finite(2.0 * raw_pinball, name="crps"), 4)
+        if len(parsed) >= 2 and obs
+        else 0.0
+    )
     metrics: dict[str, float] = {
         "pinball": round(raw_pinball, 4),
-        "crps": round(2.0 * raw_pinball, 4) if len(parsed) >= 2 and obs else 0.0,
+        "crps": crps,
         "wql": weighted_quantile_loss(obs, quantiles),
     }
     by_level = dict(parsed)
@@ -290,7 +338,9 @@ def baseline_comparison(
     model = point_metrics(observed_rows, model_pred)
     base_metrics = point_metrics(observed_rows, base_pred)
     # Per-row loss difference; its mean is the MAE delta.
-    diffs = [abs(m - o) - abs(b - o) for o, m, b in rows]
+    diffs = [
+        _require_finite(abs(m - o) - abs(b - o), name="mae_delta") for o, m, b in rows
+    ]
     size = len(diffs)
     block = min(valid_block_rows, size)
     starts = size - block + 1
@@ -303,13 +353,13 @@ def baseline_comparison(
         for _ in range(blocks_per_draw):
             start = rng.randrange(starts)
             chunk = diffs[start : start + block]
-            chunk_sums.append(math.fsum(chunk))
+            chunk_sums.append(_safe_fsum(chunk, name="bootstrap mae_delta"))
             count += len(chunk)
-        means.append(math.fsum(chunk_sums) / count)
+        means.append(_safe_fsum(chunk_sums, name="bootstrap mae_delta") / count)
     means.sort()
     low = means[int(0.025 * (valid_draws - 1))]
     high = means[int(0.975 * (valid_draws - 1))]
-    delta = math.fsum(diffs) / size
+    delta = _safe_fsum(diffs, name="mae_delta") / size
     return {
         "rows": size,
         "model": model,

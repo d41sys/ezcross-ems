@@ -56,20 +56,23 @@ def _validate_values(values: Sequence[float]) -> list[float]:
 
 
 def _validated_blocks(ctx: ForecastContext, total_values: int) -> list[tuple[int, int]]:
+    raw_blocks: Sequence[tuple[object, object]]
     if ctx.windows:
-        blocks: list[tuple[int, int]] = []
-        for origin_raw, steps_raw in ctx.windows:
-            origin = _validate_int(origin_raw, name="window origin", minimum=0)
-            steps = _validate_int(steps_raw, name="window steps", minimum=1)
-            if origin > total_values:
-                raise ValueError(
-                    f"window origin ({origin}) exceeds values length ({total_values})"
-                )
-            blocks.append((origin, steps))
-        return blocks
-    _validate_int(ctx.horizon, name="horizon", minimum=1)
-    _validate_int(ctx.model_horizon_steps, name="model_horizon_steps", minimum=0)
-    return list(ctx.blocks())
+        raw_blocks = ctx.windows
+    else:
+        _validate_int(ctx.horizon, name="horizon", minimum=1)
+        _validate_int(ctx.model_horizon_steps, name="model_horizon_steps", minimum=0)
+        raw_blocks = list(ctx.blocks())
+    blocks: list[tuple[int, int]] = []
+    for origin_raw, steps_raw in raw_blocks:
+        origin = _validate_int(origin_raw, name="window origin", minimum=0)
+        steps = _validate_int(steps_raw, name="window steps", minimum=1)
+        if origin > total_values:
+            raise ValueError(
+                f"window origin ({origin}) exceeds values length ({total_values})"
+            )
+        blocks.append((origin, steps))
+    return blocks
 
 
 def _block_seasonal_point(ctx: ForecastContext, season_rows: int) -> list[float]:
@@ -89,7 +92,7 @@ def _block_seasonal_point(ctx: ForecastContext, season_rows: int) -> list[float]
     if ctx.lookback_rows is not None:
         _validate_int(ctx.lookback_rows, name="lookback_rows", minimum=0)
     history = clean_values[ctx.history_start() : train_rows]
-    fallback = round(math.fsum(history) / len(history), 4)
+    fallback = round(math.fsum(v / len(history) for v in history), 4)
     blocks = _validated_blocks(ctx, len(clean_values))
     point: list[float] = []
     for origin, steps in blocks:

@@ -225,6 +225,12 @@ def test_point_metrics_edge_cases_and_numerical_stability() -> None:
     terrible = point_metrics([1.0, 2.0, 3.0], [100.0, -100.0, 100.0])
     assert terrible["r2"] == 0.0
 
+    # Extreme finite magnitudes overflow cleanly to ValueError (never inf/nan/Overflow)
+    with pytest.raises(ValueError, match="overflowed"):
+        point_metrics([1e308, -1e308], [-1e308, 1e308])
+    with pytest.raises(ValueError, match="overflowed"):
+        point_metrics([1e308, 1e308], [1e308, 1e308])
+
     # Reject length mismatch (including empty vs non-empty), NaN, Inf, bool, np.bool_
     with pytest.raises(ValueError, match="does not match"):
         point_metrics([], [1.0])
@@ -295,6 +301,22 @@ def test_probabilistic_metrics_and_quantile_validation() -> None:
     with pytest.raises(ValueError):
         interval_coverage(actual, [8.0, float("-inf"), 28.0], [12.0, 22.0, 32.0])
 
+    # Extreme finite magnitudes raise ValueError (never inf or uncaught OverflowError)
+    with pytest.raises(ValueError, match="overflowed"):
+        pinball_loss([1e308, -1e308], {0.5: [-1e308, 1e308]})
+    with pytest.raises(ValueError, match="overflowed"):
+        crps_from_quantiles(
+            [1e308, -1e308],
+            {0.1: [-1e308, 1e308], 0.9: [-1e308, 1e308]},
+        )
+    with pytest.raises(ValueError, match="overflowed"):
+        weighted_quantile_loss([1e308, 1e308], {0.5: [1e308, 1e308]})
+    with pytest.raises(ValueError, match="overflowed"):
+        probabilistic_metrics(
+            [1e308, 1e308],
+            {0.1: [1e308, 1e308], 0.9: [1e308, 1e308]},
+        )
+
 
 def test_baseline_comparison_validation_and_pandas_nan_compat() -> None:
     # Missing baseline as None or pandas float NaN is skipped cleanly
@@ -338,6 +360,16 @@ def test_baseline_comparison_validation_and_pandas_nan_compat() -> None:
         baseline_comparison([1.0], [1.0], [float("inf")], block_rows=1)
     with pytest.raises(ValueError, match="finite real numbers"):
         baseline_comparison([1.0], [1.0], [cast(float, True)], block_rows=1)
+
+    # Extreme finite magnitudes raise ValueError cleanly
+    with pytest.raises(ValueError, match="overflowed"):
+        baseline_comparison(
+            [1e308, -1e308],
+            [-1e308, 1e308],
+            [1e308, -1e308],
+            block_rows=1,
+            draws=10,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -437,11 +469,12 @@ def test_resampling_validation_and_error_cases() -> None:
     with pytest.raises(ResamplingError, match="Missing time column"):
         resample_timeseries(df, "no_time", ["load"], 15, 60)
 
-    # Bool, object-bool, string, NaN, Inf value columns
+    # Bool, object-bool, string, numeric-string, NaN, Inf value columns
     for bad_vals in (
         [True, False, True, False],
         pd.Series([1.0, True, 2.0, 3.0], dtype=object),
         ["a", "b", "c", "d"],
+        ["10.0", "20.0", "30.0", "40.0"],
         [100.0, float("nan"), 120.0, 130.0],
         [100.0, float("inf"), 120.0, 130.0],
     ):
@@ -600,15 +633,6 @@ def test_issue_lead_hours_and_plan_issue_windows_edge_cases() -> None:
         )
     with pytest.raises(ValueError, match="horizon_rows"):
         plan_issue_windows(stamps, train_rows=10, horizon_rows=0, rows_per_day=24)
-    with pytest.raises(ValueError, match="rows_per_day"):
-        residual_quantile_bands(
-            values=(1.0, 2.0),
-            point=[1.0],
-            rows=[2],
-            train_rows=2,
-            rows_per_day=cast(int, True),
-            quantile_levels=(0.5,),
-        )
     with pytest.raises(ValueError, match="rows_per_day"):
         plan_issue_windows(stamps, train_rows=10, horizon_rows=6, rows_per_day=0)
     with pytest.raises(ValueError, match="exceeds resolution"):
@@ -1012,25 +1036,7 @@ def test_seasonal_naive_rejects_invalid_inputs() -> None:
     with pytest.raises(ValueError, match="train_rows"):
         forecaster.predict(_ctx(train_rows=10))
     with pytest.raises(ValueError, match="rows_per_day"):
-        residual_quantile_bands(
-            values=(1.0, 2.0),
-            point=[1.0],
-            rows=[2],
-            train_rows=2,
-            rows_per_day=cast(int, True),
-            quantile_levels=(0.5,),
-        )
-    with pytest.raises(ValueError, match="rows_per_day"):
         forecaster.predict(_ctx(rows_per_day=0))
-    with pytest.raises(ValueError, match="rows_per_day"):
-        residual_quantile_bands(
-            values=(1.0, 2.0),
-            point=[1.0],
-            rows=[2],
-            train_rows=2,
-            rows_per_day=cast(int, True),
-            quantile_levels=(0.5,),
-        )
     with pytest.raises(ValueError, match="rows_per_day"):
         forecaster.predict(_ctx(rows_per_day=True))
     with pytest.raises(ValueError, match="horizon"):
@@ -1039,6 +1045,19 @@ def test_seasonal_naive_rejects_invalid_inputs() -> None:
         forecaster.predict(_ctx(model_horizon_steps=-1))
     with pytest.raises(ValueError, match="lookback_rows"):
         forecaster.predict(_ctx(lookback_rows=True))
+
+    # Rolling ctx.blocks() whose later block origin exceeds len(values)
+    with pytest.raises(ValueError, match="exceeds values length"):
+        forecaster.predict(
+            ForecastContext(
+                values=tuple(float(i) for i in range(48)),
+                train_rows=48,
+                rows_per_day=24,
+                horizon=48,
+                resolution_minutes=60,
+                model_horizon_steps=24,
+            )
+        )
 
     # Invalid explicit windows (negative origin, origin > len, steps <= 0)
     with pytest.raises(ValueError, match="window origin"):
