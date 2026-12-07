@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 ActivityCategory = Literal[
     "environment", "simulation", "forecast", "optimisation", "schedule", "dataset"
@@ -20,6 +20,8 @@ ActivityObjectType = Literal[
 
 class ActivityItem(BaseModel):
     """One change in the user's portfolio, derived from the objects' own timestamps."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     id: str
     category: ActivityCategory

@@ -2,11 +2,44 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date as Date
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _ensure_finite_nested(value: Any) -> Any:
+    """Iteratively reject NaN/±Inf anywhere inside nested payloads."""
+    stack: list[Any] = [value]
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        if isinstance(current, float):
+            if not math.isfinite(current):
+                raise ValueError("Non-finite float values (NaN, Inf) are not allowed")
+        elif isinstance(current, dict):
+            obj_id = id(current)
+            if obj_id in seen:
+                continue
+            seen.add(obj_id)
+            stack.extend(current.keys())
+            stack.extend(current.values())
+        elif isinstance(current, (list, tuple, set, frozenset)):
+            obj_id = id(current)
+            if obj_id in seen:
+                continue
+            seen.add(obj_id)
+            stack.extend(current)
+    return value
+
+
+def _ensure_non_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Value must not be blank")
+    return value
+
 
 ForecastType = Literal[
     "electric_demand",
@@ -70,29 +103,35 @@ DEFAULT_FEATURE_PACKS: dict[ForecastType, list[str]] = {
 
 
 class HistoricalSourceSchema(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     kind: Literal["api", "upload"] = "upload"
     provider: str | None = None
     endpoint: str | None = None
-    dataset_id: int | None = None
+    dataset_id: int | None = Field(default=None, ge=1)
     start_date: str | None = None
     end_date: str | None = None
 
 
 class SchedulePolicySchema(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     mode: Literal["run_now", "schedule"] = "run_now"
     first_run_at: str | None = None
     timezone: str | None = "UTC"
-    repeat_every_days: int | None = Field(None, ge=1, le=365)
+    repeat_every_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class ForecastTaskBase(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     name: str = Field(..., min_length=1, max_length=255)
     forecast_type: ForecastType
-    workspace_id: int | None = None
+    workspace_id: int | None = Field(default=None, ge=1)
     historical_source: dict[str, Any] = Field(default_factory=dict)
     start_date: str | None = None
     end_date: str | None = None
-    dataset_id: int | None = None
+    dataset_id: int | None = Field(default=None, ge=1)
     target_column: str | None = None
     timestamp_column: str | None = None
     series_id_column: str | None = None
@@ -102,11 +141,28 @@ class ForecastTaskBase(BaseModel):
     covariate_provider_config: dict[str, Any] = Field(default_factory=dict)
     feature_pack: str | None = None
     selected_covariates: list[str] = Field(default_factory=list)
-    model_id: str = "auto"
+    model_id: str = Field(default="auto", min_length=1, max_length=128)
     metrics: list[ForecastMetric] = Field(default_factory=list)
     primary_metric: ForecastMetric | None = None
     advanced_config: dict[str, Any] = Field(default_factory=dict)
     schedule_policy: dict[str, Any] | None = None
+
+    @field_validator("name", "model_id")
+    @classmethod
+    def _required_string_not_blank(cls, v: str) -> str:
+        return _ensure_non_blank(v)
+
+    @field_validator(
+        "historical_source",
+        "column_mappings",
+        "covariate_provider_config",
+        "advanced_config",
+        "schedule_policy",
+    )
+    @classmethod
+    def _nested_dicts_finite(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        _ensure_finite_nested(v)
+        return v
 
 
 class ForecastTaskCreate(ForecastTaskBase):
@@ -114,13 +170,15 @@ class ForecastTaskCreate(ForecastTaskBase):
 
 
 class ForecastTaskUpdate(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=255)
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
     forecast_type: ForecastType | None = None
-    workspace_id: int | None = None
+    workspace_id: int | None = Field(default=None, ge=1)
     historical_source: dict[str, Any] | None = None
     start_date: str | None = None
     end_date: str | None = None
-    dataset_id: int | None = None
+    dataset_id: int | None = Field(default=None, ge=1)
     target_column: str | None = None
     timestamp_column: str | None = None
     series_id_column: str | None = None
@@ -132,15 +190,33 @@ class ForecastTaskUpdate(BaseModel):
     covariate_provider_config: dict[str, Any] | None = None
     feature_pack: str | None = None
     selected_covariates: list[str] | None = None
-    model_id: str | None = None
+    model_id: str | None = Field(default=None, min_length=1, max_length=128)
     metrics: list[ForecastMetric] | None = None
     primary_metric: ForecastMetric | None = None
     advanced_config: dict[str, Any] | None = None
     schedule_policy: dict[str, Any] | None = None
 
+    @field_validator("name", "model_id")
+    @classmethod
+    def _optional_string_not_blank(cls, v: str | None) -> str | None:
+        return None if v is None else _ensure_non_blank(v)
+
+    @field_validator(
+        "historical_source",
+        "column_mappings",
+        "eda_profile",
+        "covariate_provider_config",
+        "advanced_config",
+        "schedule_policy",
+    )
+    @classmethod
+    def _nested_dicts_finite(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        _ensure_finite_nested(v)
+        return v
+
 
 class ForecastTaskResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, allow_inf_nan=False)
 
     id: int
     workspace_id: int | None
@@ -172,27 +248,52 @@ class ForecastTaskResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @field_validator(
+        "historical_source",
+        "column_mappings",
+        "eda_profile",
+        "covariate_provider_config",
+        "advanced_config",
+        "latest_experiment",
+        "schedule_policy",
+    )
+    @classmethod
+    def _nested_dicts_finite(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        _ensure_finite_nested(v)
+        return v
+
 
 class HistoricalCrawlRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     provider: Literal["ioe"] = "ioe"
-    endpoint: str = Field(..., min_length=1)
-    start_date: str
-    end_date: str
+    endpoint: str = Field(..., min_length=1, max_length=512)
+    start_date: str = Field(..., min_length=1)
+    end_date: str = Field(..., min_length=1)
+
+    @field_validator("endpoint", "start_date", "end_date")
+    @classmethod
+    def _required_string_not_blank(cls, v: str) -> str:
+        return _ensure_non_blank(v)
 
 
 class ForecastCrawlRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     provider: Literal["open_meteo"] = "open_meteo"
     # Open-Meteo weather model: KNMI Harmonie, DWD ICON or ECMWF IFS; None = Open-Meteo's best blend.
     model: Literal["knmi_seamless", "icon_seamless", "ecmwf_ifs025"] | None = None
-    latitude: float | None = 51.4416
-    longitude: float | None = 5.4697
-    horizon_hours: int = Field(24, ge=1, le=168)
+    latitude: float | None = Field(default=51.4416, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=5.4697, ge=-180.0, le=180.0)
+    horizon_hours: int = Field(default=24, ge=1, le=168)
     # Weather covariates to crawl; None = every provider-backed weather feature.
     features: list[str] | None = None
 
 
 class ProfileRequest(BaseModel):
-    dataset_id: int | None = None
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    dataset_id: int | None = Field(default=None, ge=1)
     target_column: str | None = None
     timestamp_column: str | None = None
     series_id_column: str | None = None
@@ -201,12 +302,16 @@ class ProfileRequest(BaseModel):
 
 
 class ForecastSeriesPoint(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     timestamp: str
     value: float | None
 
 
 class ForecastSeriesResponse(BaseModel):
     """Native-resolution target values of one calendar day of the task dataset."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     date: Date
     points: list[ForecastSeriesPoint]
@@ -217,22 +322,33 @@ class ForecastSeriesResponse(BaseModel):
 
 
 class ScheduleRequest(BaseModel):
-    first_run_at: str
-    timezone: str = "UTC"
-    repeat_every_days: int | None = Field(None, ge=1, le=365)
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    first_run_at: str = Field(..., min_length=1)
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)
+    repeat_every_days: int | None = Field(default=None, ge=1, le=365)
+
+    @field_validator("first_run_at", "timezone")
+    @classmethod
+    def _required_string_not_blank(cls, v: str) -> str:
+        return _ensure_non_blank(v)
 
 
 class RunForecastRequest(BaseModel):
-    pass
+    model_config = ConfigDict(allow_inf_nan=False)
 
 
 class ForecastModelParamOption(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     value: str
     label: str
 
 
 class ForecastModelParam(BaseModel):
     """One tunable parameter of a catalog model, with validation bounds."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     key: str
     label: str
@@ -248,6 +364,8 @@ class ForecastModelParam(BaseModel):
 class ForecastModelLookback(BaseModel):
     """Training window in days; ``default_days`` null = all history."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     default_days: int | None
     min_days: int
     max_days: int
@@ -257,11 +375,15 @@ class ForecastModelLookback(BaseModel):
 class ForecastTrainingPeriod(BaseModel):
     """Inclusive ``YYYY-MM-DD`` dates a pretrained artifact was fitted on."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     start: str
     end: str
 
 
 class ForecastWeatherSource(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     value: str
     label: str
 
@@ -272,6 +394,8 @@ class ForecastGateSafeWeather(BaseModel):
     A task using it selects no weather covariates and gives no ``issued_covariates``; the gate
     (e.g. 09:00 Europe/Amsterdam on D-1) is part of the model, not of the task.
     """
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     milestone: str
     gate: str
@@ -284,6 +408,8 @@ class ForecastGateSafeWeather(BaseModel):
 class ForecastCheckpoint(BaseModel):
     """One installed checkpoint combo of a checkpoint-backed model."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     lookback_hours: int
     output_hours: int
     weather_aggregation: str
@@ -292,12 +418,16 @@ class ForecastCheckpoint(BaseModel):
 
 
 class ForecastEngineInfo(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id: str
     name: str
     description: str
 
 
 class ForecastModelInfo(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     id: str
     engine_id: str
     name: str
@@ -316,10 +446,14 @@ class ForecastModelInfo(BaseModel):
 
 
 class ForecastAutoSelection(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     candidates: list[str]
 
 
 class ForecastModelCatalogResponse(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     engines: list[ForecastEngineInfo]
     models: list[ForecastModelInfo]
     auto: ForecastAutoSelection
@@ -333,14 +467,21 @@ class IssuedCovariate(BaseModel):
     "previous day 2" forecast).
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     column: str = Field(min_length=1)
     lead_hours: float = Field(gt=0)
 
+    @field_validator("column")
+    @classmethod
+    def _column_not_blank(cls, v: str) -> str:
+        return _ensure_non_blank(v)
+
 
 class ForecastBaselineSummary(BaseModel):
     """The run's model vs the dataset's nomination, on identical scored hours."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     column: str | None
     rows: int
@@ -354,6 +495,8 @@ class ForecastBaselineSummary(BaseModel):
 class ForecastRunProtocol(BaseModel):
     """What a protocol-bound run (Innova M1) used: its issue gate, weather source and checkpoint."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     issue: str
     weather_source: str
     weather_source_label: str
@@ -366,6 +509,8 @@ class ForecastRunProtocol(BaseModel):
 
 class ForecastRunSummary(BaseModel):
     """One forecast-task run (experiment) for the runs list."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     experiment_id: int
     name: str
