@@ -67,8 +67,11 @@ _STC_IRRADIANCE_W_M2: Final[float] = 1000.0
 _STC_CELL_TEMP_C: Final[float] = 25.0
 
 _PHI_TAYLOR_THRESHOLD: Final[float] = 1e-3
-_SCALE_RENORM_LOW: Final[float] = 1e-50
-_SCALE_RENORM_HIGH: Final[float] = 1e50
+_SCALE_RENORM_LOW: Final[float] = 1e-15
+_SCALE_RENORM_HIGH: Final[float] = 1e15
+_COLLAPSE_WIDTH_TOL: Final[float] = 1e-30
+_COLLAPSE_SLOPE_MAX: Final[float] = 1e30
+_BACKWARD_DIV_GAMMA_TOL: Final[float] = 1e-15
 _GAMMA_DECOUPLE_TOL: Final[float] = 1e-100
 _GAMMA_EXP_CUTOFF: Final[float] = -230.25850929940458  # ln(1e-100)
 _HULL_X_TOL: Final[float] = 1e-12
@@ -1588,7 +1591,7 @@ class _SlopeTrickDEPQ:
         heapq.heappush(self._min_heap, (rs, sid))
         heapq.heappush(self._max_heap, (-rs, sid))
 
-    def apply_retention(self, gamma: float) -> None:
+    def apply_retention(self, gamma: float) -> tuple[float, float, float]:
         self._scale_w *= gamma
         self._scale_s /= gamma
         if (
@@ -1597,25 +1600,47 @@ class _SlopeTrickDEPQ:
             or self._scale_s < _SCALE_RENORM_LOW
             or self._scale_s > _SCALE_RENORM_HIGH
         ):
-            self._renormalize()
+            return self._renormalize()
+        return (0.0, 0.0, 0.0)
 
-    def _renormalize(self) -> None:
+    def _renormalize(self) -> tuple[float, float, float]:
+        """Materialize live segments and collapse sub-ULP decayed segments.
+
+        Returns ``(collapsed_neg_cost, collapsed_neg_width, collapsed_pos_width)``.
+        Because ``scale_s * scale_w == 1.0`` is an invariant, ``rs * rw`` equals
+        the exact finite EUR cost integral even when ``rs * scale_s`` would
+        overflow or ``rw * scale_w`` would become subnormal.
+        """
         new_slopes: list[float] = []
         new_widths: list[float] = []
         new_min: list[tuple[float, int]] = []
         new_max: list[tuple[float, int]] = []
+        collapsed_neg_cost_terms: list[float] = []
+        collapsed_neg_w_terms: list[float] = []
+        collapsed_pos_w_terms: list[float] = []
         ss = self._scale_s
         sw = self._scale_w
         for rs, rw in zip(self._raw_slopes, self._raw_widths, strict=True):
-            if rw > 0.0:
-                real_s = rs * ss
-                real_w = rw * sw
-                if real_w > 0.0:
-                    sid = len(new_slopes)
-                    new_slopes.append(real_s)
-                    new_widths.append(real_w)
-                    new_min.append((real_s, sid))
-                    new_max.append((-real_s, sid))
+            if rw <= 0.0:
+                continue
+            real_s = rs * ss
+            real_w = rw * sw
+            if (
+                real_w <= _COLLAPSE_WIDTH_TOL
+                or not math.isfinite(real_s)
+                or abs(real_s) >= _COLLAPSE_SLOPE_MAX
+            ):
+                if rs < 0.0:
+                    collapsed_neg_cost_terms.append(rs * rw)
+                    collapsed_neg_w_terms.append(real_w)
+                elif rs > 0.0:
+                    collapsed_pos_w_terms.append(real_w)
+                continue
+            sid = len(new_slopes)
+            new_slopes.append(real_s)
+            new_widths.append(real_w)
+            new_min.append((real_s, sid))
+            new_max.append((-real_s, sid))
         heapq.heapify(new_min)
         heapq.heapify(new_max)
         self._raw_slopes = new_slopes
@@ -1625,6 +1650,11 @@ class _SlopeTrickDEPQ:
         self._scale_s = 1.0
         self._scale_w = 1.0
         self._renorm_count += 1
+        return (
+            math.fsum(collapsed_neg_cost_terms),
+            math.fsum(collapsed_neg_w_terms),
+            math.fsum(collapsed_pos_w_terms),
+        )
 
     def trim_left(self, amount: float) -> tuple[float, float]:
         """Trim ``amount`` width from smallest slopes.
@@ -1645,14 +1675,18 @@ class _SlopeTrickDEPQ:
                 continue
             w = rw * sw
             s = rs * ss
-            last_slope = s
             if w <= rem:
                 self._raw_widths[sid] = 0.0
-                cost_terms.append(s * w)
+                # Exact non-overflowing cost integral (ss * sw == 1.0)
+                cost_terms.append(rs * rw)
+                if math.isfinite(s):
+                    last_slope = s
                 rem -= w
             else:
                 self._raw_widths[sid] = (w - rem) / sw
                 cost_terms.append(s * rem)
+                if math.isfinite(s):
+                    last_slope = s
                 heapq.heappush(self._min_heap, (rs, sid))
                 rem = 0.0
         return (last_slope, math.fsum(cost_terms))
@@ -1672,7 +1706,8 @@ class _SlopeTrickDEPQ:
                 continue
             w = rw * sw
             s = (-neg_rs) * ss
-            last_slope = s
+            if math.isfinite(s):
+                last_slope = s
             if w <= rem:
                 self._raw_widths[sid] = 0.0
                 rem -= w
@@ -1684,14 +1719,11 @@ class _SlopeTrickDEPQ:
 
     def min_cost_offset(self) -> float:
         """Return exact ``min_{x in [L, R]} (F(x) - F(L))`` (integral of negative slopes)."""
-        ss = self._scale_s
-        sw = self._scale_w
         neg_terms: list[float] = []
         for rs, rw in zip(self._raw_slopes, self._raw_widths, strict=True):
-            if rw > 0.0:
-                s = rs * ss
-                if s < 0.0:
-                    neg_terms.append(s * (rw * sw))
+            if rw > 0.0 and rs < 0.0:
+                # Exact non-overflowing cost integral (scale_s * scale_w == 1.0)
+                neg_terms.append(rs * rw)
         return math.fsum(neg_terms)
 
     def evaluate_and_subgradient_at(
@@ -1699,31 +1731,43 @@ class _SlopeTrickDEPQ:
         dom_lo: float,
         x_target: float,
     ) -> tuple[float, float]:
-        """Return ``(F(x_target) - F(dom_lo), subgradient_at_x_target)``."""
+        """Return finite ``(F(x_target) - F(dom_lo), subgradient_at_x_target)``."""
         ss = self._scale_s
         sw = self._scale_w
-        live: list[tuple[float, float]] = []
+        live: list[tuple[float, float, float]] = []
+        collapsed_neg_terms: list[float] = []
         for rs, rw in zip(self._raw_slopes, self._raw_widths, strict=True):
-            if rw > 0.0:
-                live.append((rs * ss, rw * sw))
-        live.sort(key=lambda pair: pair[0])
+            if rw <= 0.0:
+                continue
+            real_s = rs * ss
+            real_w = rw * sw
+            if (
+                real_w <= _COLLAPSE_WIDTH_TOL
+                or not math.isfinite(real_s)
+                or abs(real_s) >= _COLLAPSE_SLOPE_MAX
+            ):
+                if rs < 0.0:
+                    collapsed_neg_terms.append(rs * rw)
+                continue
+            live.append((real_s, real_w, rs * rw))
+        live.sort(key=lambda item: item[0])
 
         if not live:
-            return (0.0, 0.0)
+            return (math.fsum(collapsed_neg_terms), 0.0)
 
         need = max(0.0, x_target - dom_lo)
-        integral_terms: list[float] = []
+        integral_terms: list[float] = list(collapsed_neg_terms)
         if need <= 1e-13:
-            return (0.0, live[0][0])
+            return (math.fsum(integral_terms), live[0][0])
 
         rem = need
         last_slope = live[0][0]
-        for s, w in live:
+        for s, w, seg_cost in live:
             last_slope = s
             if rem <= w:
                 integral_terms.append(s * rem)
                 return (math.fsum(integral_terms), s)
-            integral_terms.append(s * w)
+            integral_terms.append(seg_cost)
             rem -= w
         return (math.fsum(integral_terms), last_slope)
 
@@ -1830,9 +1874,17 @@ def _solve_coupled_glazing_hvac_dp(
             dom_lo = drift_t
             dom_hi = drift_t
         else:
-            depq.apply_retention(gamma_t)
-            dom_lo = gamma_t * dom_lo + drift_t
-            dom_hi = gamma_t * dom_hi + drift_t
+            collapsed_neg_cost, collapsed_neg_w, collapsed_pos_w = depq.apply_retention(
+                gamma_t
+            )
+            if collapsed_neg_cost != 0.0:
+                v_left_terms.append(collapsed_neg_cost)
+            dom_lo = gamma_t * dom_lo + drift_t + collapsed_neg_w
+            dom_hi = gamma_t * dom_hi + drift_t - collapsed_pos_w
+            if dom_lo > dom_hi:
+                mid_dom = 0.5 * (dom_lo + dom_hi)
+                dom_lo = mid_dom
+                dom_hi = mid_dom
 
         hull = _build_zone_step_hull(
             n_total_states=n_total_states,
@@ -1965,7 +2017,7 @@ def _solve_coupled_glazing_hvac_dp(
         t_opt[n_steps - 1] = f_bounds[n_steps - 1]
 
     for t in range(n_steps - 1, 0, -1):
-        if decoupled[t]:
+        if decoupled[t] or gammas[t] <= _BACKWARD_DIV_GAMMA_TOL:
             t_opt[t - 1] = f_bounds[t - 1]
             continue
         t_curr = t_opt[t]
@@ -2094,7 +2146,7 @@ def _simulate_static_clear_baseline(
         g_next = gammas[t + 1]
         d_next = base_drifts[t + 1]
         b_next = betas[t + 1]
-        if decoupled[t + 1]:
+        if decoupled[t + 1] or g_next <= _BACKWARD_DIV_GAMMA_TOL:
             max_reach = d_next + b_next * q_heat_max_kw
             min_reach = d_next - b_next * q_cool_max_kw
             if (

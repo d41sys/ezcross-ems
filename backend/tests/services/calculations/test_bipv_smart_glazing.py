@@ -896,6 +896,107 @@ def test_exact_gamma_zero_decoupling_and_renormalization_match_highs() -> None:
     assert res_renorm["diagnostics"]["dispatch_economics_parity_error_eur"] < 1e-9
 
 
+def test_depq_renormalization_overflow_counterexamples_1a_1b_1c() -> None:
+    """Regression tests for DEPQ subnormal-width / slope-overflow collapse (1A, 1B, 1C)."""
+    # Counterexample 1A: 4,300-step lightweight curtain-wall office (dt = 1.0 h)
+    n_1a = 4300
+    params_1a: dict[str, Any] = {
+        "dni_w_m2": [0.0] * n_1a,
+        "dhi_w_m2": [0.0] * n_1a,
+        "solar_zenith_deg": [110.0] * n_1a,
+        "solar_azimuth_deg": [0.0] * n_1a,
+        "outdoor_temp_c": [
+            21.5 + math.sin(2.0 * math.pi * t / 24.0) for t in range(n_1a)
+        ],
+        "dt_hours": 1.0,
+        "import_price_eur_per_kwh": [
+            0.20 + 0.05 * math.cos(2.0 * math.pi * t / 24.0) for t in range(n_1a)
+        ],
+        "c_thermal_kwh_per_k": 3.0,
+        "ua_opaque_kw_per_k": 0.45,
+        "window_area_m2": 60.0,
+        "t_min_c": 18.0,
+        "t_max_c": 26.0,
+        "q_cool_max_kw": 2.0,
+        "q_heat_max_kw": 2.0,
+    }
+    res_1a = simulate_bipv_smart_glazing(params_1a)
+    assert math.isfinite(res_1a["diagnostics"]["dp_objective_eur"])
+    assert math.isfinite(res_1a["optimized"]["total_cost_eur"])
+    assert res_1a["diagnostics"]["dispatch_economics_parity_error_eur"] < 1e-9
+    assert res_1a["diagnostics"]["max_thermal_balance_error_c"] < 1e-9
+    assert all(math.isfinite(x) for x in res_1a["timeseries"]["shadow_price_eur_per_k"])
+    assert res_1a["baseline"]["thermal_feasible"] is True
+    assert (
+        res_1a["optimized"]["total_cost_eur"]
+        <= res_1a["baseline"]["total_cost_eur"] + 1e-9
+    )
+
+    # Counterexample 1B: 410-step trim after long unconstrained decay (exact HiGHS parity)
+    n_1b = 410
+    params_1b: dict[str, Any] = {
+        "dni_w_m2": [0.0] * n_1b,
+        "dhi_w_m2": [0.0] * n_1b,
+        "solar_zenith_deg": [110.0] * n_1b,
+        "solar_azimuth_deg": [0.0] * n_1b,
+        "outdoor_temp_c": [22.0] * 405 + [30.0] * 5,
+        "dt_hours": 1.0,
+        "t_min_c": [5.0] * 405 + [20.0] * 5,
+        "t_max_c": [45.0] * 405 + [24.0] * 5,
+        "import_price_eur_per_kwh": [0.20] * 405 + [0.10, 0.50, 0.50, 0.50, 0.50],
+        "c_thermal_kwh_per_k": 0.5,
+        "ua_opaque_kw_per_k": 1.0,
+        "window_area_m2": 0.0,
+    }
+    res_1b = simulate_bipv_smart_glazing(params_1b)
+    lp_1b = _solve_reference_highs_lp(params_1b)
+    assert math.isfinite(res_1b["diagnostics"]["dp_objective_eur"])
+    assert abs(res_1b["optimized"]["total_cost_eur"] - lp_1b) < 1e-9
+    assert abs(res_1b["diagnostics"]["dp_objective_eur"] - lp_1b) < 1e-9
+    assert res_1b["diagnostics"]["dispatch_economics_parity_error_eur"] < 1e-9
+    assert all(math.isfinite(x) for x in res_1b["timeseries"]["shadow_price_eur_per_k"])
+    assert res_1b["baseline"]["thermal_feasible"] is True
+    assert (
+        res_1b["optimized"]["total_cost_eur"]
+        <= res_1b["baseline"]["total_cost_eur"] + 1e-9
+    )
+
+    # Counterexample 1C: 6-step equal_initial with gamma = exp(-180) (~6.71e-79)
+    params_1c: dict[str, Any] = {
+        "dni_w_m2": [0.0] * 6,
+        "dhi_w_m2": [0.0] * 6,
+        "solar_zenith_deg": [110.0] * 6,
+        "solar_azimuth_deg": [0.0] * 6,
+        "outdoor_temp_c": [22.0] * 6,
+        "dt_hours": [180.0] * 6,
+        "occupancy": 0.0,
+        "import_price_eur_per_kwh": [0.20] * 6,
+        "export_price_eur_per_kwh": [0.05] * 6,
+        "c_thermal_kwh_per_k": 1.0,
+        "ua_opaque_kw_per_k": 1.0,
+        "window_area_m2": 0.0,
+        "q_cool_max_kw": 5.0,
+        "q_heat_max_kw": 5.0,
+        "t_init_c": 17.0,
+        "t_min_c": 0.0,
+        "t_max_c": 50.0,
+        "terminal_mode": "equal_initial",
+    }
+    res_1c = simulate_bipv_smart_glazing(params_1c)
+    lp_1c = _solve_reference_highs_lp(params_1c)
+    expected_1c = (5.0 / 3.5) * 0.20 * 180.0  # 51.42857142857143 EUR
+    assert abs(lp_1c - expected_1c) < 1e-9
+    assert abs(res_1c["optimized"]["total_cost_eur"] - lp_1c) < 1e-9
+    assert abs(res_1c["diagnostics"]["dp_objective_eur"] - lp_1c) < 1e-9
+    assert res_1c["diagnostics"]["dispatch_economics_parity_error_eur"] < 1e-9
+    assert all(math.isfinite(x) for x in res_1c["timeseries"]["shadow_price_eur_per_k"])
+    assert res_1c["baseline"]["thermal_feasible"] is True
+    assert (
+        res_1c["optimized"]["total_cost_eur"]
+        <= res_1c["baseline"]["total_cost_eur"] + 1e-9
+    )
+
+
 # ---------------------------------------------------------------------------
 # 5. Glare Elimination, Discrete Control Mode, Chiller Downsizing & Fuzzing
 # ---------------------------------------------------------------------------
