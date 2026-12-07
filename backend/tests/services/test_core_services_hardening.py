@@ -708,7 +708,17 @@ class TestReferenceSearchServiceHardening:
             reference_search_service._validate_file_stem("1/references/paper.pdf")
             == "paper"
         )
-        for bad_fp in (123, "a\x00.pdf", "../escape.pdf", ""):
+        for bad_fp in (
+            123,
+            "a\x00.pdf",
+            "../escape.pdf",
+            "",
+            "/etc/passwd",
+            "/tmp/evil.pdf",
+            r"..\escape.pdf",
+            r"C:\secret.pdf",
+            "C:secret.pdf",
+        ):
             with pytest.raises(ValueError, match="file_path"):
                 reference_search_service._validate_file_stem(bad_fp)
 
@@ -728,11 +738,20 @@ class TestReferenceSearchServiceHardening:
         outside = tmp_path.parent / f"outside_{tmp_path.name}.pdf"
         outside.write_text("secret")
         outside_dir = tmp_path.parent / f"outside_dir_{tmp_path.name}"
+        escape_link = corpus / "escape.pdf"
         try:
-            (corpus / "escape.pdf").symlink_to(outside)
-            assert reference_search_service._corpus_dir(1) is None
+            # Escaping symlink alone must be rejected
+            escape_link.symlink_to(outside)
+            with pytest.raises(ValueError, match="escapes corpus directory"):
+                reference_search_service._corpus_dir(1)
 
+            # Even when a valid file coexists with an escaping symlink, reject!
             (corpus / "paper.md").write_text("# paper")
+            with pytest.raises(ValueError, match="escapes corpus directory"):
+                reference_search_service._corpus_dir(1)
+
+            # Once the escaping symlink is removed, the valid corpus is accepted
+            escape_link.unlink()
             assert reference_search_service._corpus_dir(1) == corpus
 
             outside_dir.mkdir(exist_ok=True)
@@ -742,6 +761,7 @@ class TestReferenceSearchServiceHardening:
             with pytest.raises(ValueError, match="escapes upload root"):
                 reference_search_service._corpus_dir(2)
         finally:
+            escape_link.unlink(missing_ok=True)
             outside.unlink(missing_ok=True)
             if outside_dir.exists():
                 outside_dir.rmdir()

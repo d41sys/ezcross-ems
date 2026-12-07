@@ -10,7 +10,7 @@ indexes the new files. ragkit is an optional dependency, imported lazily.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from fastapi import HTTPException, status
@@ -69,8 +69,10 @@ def _validate_file_stem(file_path: Any) -> str:
         raise ValueError("reference file_path must be a string")
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in file_path):
         raise ValueError("reference file_path must not contain control characters")
-    path = Path(file_path)
-    if ".." in path.parts or not path.stem:
+    if "\\" in file_path or (len(file_path) >= 2 and file_path[1] == ":"):
+        raise ValueError("reference file_path is invalid")
+    path = PurePosixPath(file_path)
+    if path.is_absolute() or ".." in path.parts or not path.stem:
         raise ValueError("reference file_path is invalid")
     return path.stem
 
@@ -86,12 +88,13 @@ def _corpus_dir(workspace_id: int) -> Path | None:
     resolved_path = path.resolve()
     if not resolved_path.is_relative_to(resolved_base):
         raise ValueError("Corpus directory escapes upload root")
-    searchable = any(
-        p.is_file()
-        and p.suffix.lower() in SEARCHABLE_SUFFIXES
-        and p.resolve().is_relative_to(resolved_path)
-        for p in path.iterdir()
-    )
+    searchable = False
+    for entry in path.iterdir():
+        resolved_entry = entry.resolve()
+        if not resolved_entry.is_relative_to(resolved_path):
+            raise ValueError("Corpus entry escapes corpus directory")
+        if entry.is_file() and entry.suffix.lower() in SEARCHABLE_SUFFIXES:
+            searchable = True
     return path if searchable else None
 
 
