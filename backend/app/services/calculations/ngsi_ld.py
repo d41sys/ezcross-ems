@@ -146,6 +146,23 @@ def _is_real_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _is_finite_real_number(value: Any) -> bool:
+    """Return True if value is a real number (not bool) convertible to a finite float."""
+    if not _is_real_number(value):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
+
+
+def _coerce_finite_float(value: Any, label: str) -> float:
+    """Validate that value is a finite real number (not bool) and return float."""
+    if not _is_finite_real_number(value):
+        raise ValueError(f"{label} must be a finite real number, got {value!r}")
+    return float(value)
+
+
 def _validate_coordinates(
     lon: Any, lat: Any, context_label: str
 ) -> tuple[float, float]:
@@ -166,10 +183,10 @@ def _validate_coordinates(
         raise ValueError(
             f"{context_label}: longitude and latitude must be real numbers"
         )
+    if not (_is_finite_real_number(lon) and _is_finite_real_number(lat)):
+        raise ValueError(f"{context_label}: coordinates must be finite")
     lon_f = float(lon)
     lat_f = float(lat)
-    if not (math.isfinite(lon_f) and math.isfinite(lat_f)):
-        raise ValueError(f"{context_label}: coordinates must be finite")
     if not (-180.0 <= lon_f <= 180.0):
         raise ValueError(f"{context_label}: longitude {lon_f} out of range [-180, 180]")
     if not (-90.0 <= lat_f <= 90.0):
@@ -206,7 +223,7 @@ def _decode_local_id(urn: str) -> int | str:
 
 def _make_property(value: Any, unit_code: str | None = None) -> dict[str, Any]:
     """Construct an NGSI-LD Property attribute dict."""
-    if _is_real_number(value) and not math.isfinite(float(value)):
+    if _is_real_number(value) and not _is_finite_real_number(value):
         raise ValueError(f"Property value must be finite, got {value!r}")
     prop: dict[str, Any] = {
         "type": "Property",
@@ -259,8 +276,9 @@ def _extract_location(
     coords = geo_value.get("coordinates")
     if not isinstance(coords, list) or len(coords) < 2:
         return None
-    lon = float(coords[0])
-    lat = float(coords[1])
+    lon, lat = _validate_coordinates(
+        coords[0], coords[1], f"Entity {entity.get('id')!r}"
+    )
     return lat, lon
 
 
@@ -392,8 +410,7 @@ def _validate_geo_property(
         )
         return
 
-    floats = [float(c) for c in coords]
-    if not all(math.isfinite(c) for c in floats):
+    if not all(_is_finite_real_number(c) for c in coords):
         _add_error(
             errors,
             "INVALID_GEO_COORDINATES",
@@ -401,6 +418,8 @@ def _validate_geo_property(
             "GeoJSON Point coordinates must be finite numbers (no NaN or Infinity).",
         )
         return
+
+    floats = [float(c) for c in coords]
 
     lon, lat = floats[0], floats[1]
     if not (-180.0 <= lon <= 180.0):
@@ -434,7 +453,7 @@ def _validate_property(
         )
     else:
         val = attr["value"]
-        if _is_real_number(val) and not math.isfinite(float(val)):
+        if _is_real_number(val) and not _is_finite_real_number(val):
             _add_error(
                 errors,
                 "NON_FINITE_VALUE",
@@ -561,6 +580,7 @@ def export_environment_to_ngsi_ld(environment: dict[str, Any]) -> dict[str, Any]
 
     env_id = environment.get("id")
     env_urn = _make_urn(site_type, env_id)
+    seen_urns: set[str] = {env_urn}
 
     env_entity: dict[str, Any] = {
         "id": env_urn,
@@ -596,6 +616,9 @@ def export_environment_to_ngsi_ld(environment: dict[str, Any]) -> dict[str, Any]
         bldg_urn = _make_urn(BUILDING_ENTITY_TYPE, bldg_id)
         if bldg_urn in building_entities_by_urn:
             raise ValueError(f"Duplicate building URN: {bldg_urn}")
+        if bldg_urn in seen_urns:
+            raise ValueError(f"Duplicate entity URN across collections: {bldg_urn}")
+        seen_urns.add(bldg_urn)
 
         bldg_entity: dict[str, Any] = {
             "id": bldg_urn,
@@ -660,6 +683,9 @@ def export_environment_to_ngsi_ld(environment: dict[str, Any]) -> dict[str, Any]
         asset_urn = _make_urn(ngsi_asset_type, asset_id)
         if asset_urn in asset_entities_by_urn:
             raise ValueError(f"Duplicate asset URN: {asset_urn}")
+        if asset_urn in seen_urns:
+            raise ValueError(f"Duplicate entity URN across collections: {asset_urn}")
+        seen_urns.add(asset_urn)
 
         asset_entity: dict[str, Any] = {
             "id": asset_urn,
@@ -894,7 +920,7 @@ def import_ngsi_ld_to_environment(bundle: dict[str, Any]) -> dict[str, Any]:
         if isinstance(attr, dict) and attr.get("type") == "Property":
             val = copy.deepcopy(attr["value"])
             if digires_key in ("grid_import_limit_kw", "grid_export_limit_kw"):
-                val = float(val)
+                val = _coerce_finite_float(val, f"{site_entity['id']}.{ngsi_key}")
             env_dict[digires_key] = val
 
     env_location = _extract_location(site_entity)

@@ -991,6 +991,145 @@ def test_import_rejects_invalid_or_malformed_bundles() -> None:
         )
 
 
+@pytest.mark.parametrize("ngsi_key", ["gridImportLimitKw", "gridExportLimitKw"])
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        "NaN",
+        "nan",
+        "Infinity",
+        "-Infinity",
+        "inf",
+        "-inf",
+        "250.0",
+        "not-a-number",
+        True,
+        False,
+        {"kw": 100},
+        [100.0],
+        10**400,
+    ],
+)
+def test_import_rejects_non_finite_bool_and_non_numeric_grid_limits(
+    ngsi_key: str, bad_value: Any
+) -> None:
+    """Reject NaN/Inf strings, booleans, dicts/lists, and huge ints with ValueError."""
+    bundle: dict[str, Any] = {
+        "@context": [NGSI_LD_CORE_CONTEXT],
+        "entities": [
+            {
+                "id": "urn:ngsi-ld:EnergyCommunity:e1",
+                "type": "EnergyCommunity",
+                ngsi_key: {"type": "Property", "value": bad_value, "unitCode": "KWT"},
+            }
+        ],
+    }
+    with pytest.raises(ValueError):
+        import_ngsi_ld_to_environment(bundle)
+
+
+def test_import_accepts_integer_and_zero_grid_limits() -> None:
+    """Integer grid limits (including 0) are accepted and coerced to float."""
+    bundle: dict[str, Any] = {
+        "@context": [NGSI_LD_CORE_CONTEXT],
+        "entities": [
+            {
+                "id": "urn:ngsi-ld:EnergyCommunity:e1",
+                "type": "EnergyCommunity",
+                "gridImportLimitKw": {
+                    "type": "Property",
+                    "value": 300,
+                    "unitCode": "KWT",
+                },
+                "gridExportLimitKw": {
+                    "type": "Property",
+                    "value": 0,
+                    "unitCode": "KWT",
+                },
+            }
+        ],
+    }
+    restored = import_ngsi_ld_to_environment(bundle)
+    assert restored["grid_import_limit_kw"] == 300.0
+    assert isinstance(restored["grid_import_limit_kw"], float)
+    assert restored["grid_export_limit_kw"] == 0.0
+    assert isinstance(restored["grid_export_limit_kw"], float)
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        # Building collides with environment URN
+        {
+            "id": "site-1",
+            "buildings": [{"id": "urn:ngsi-ld:EnergyCommunity:site-1"}],
+        },
+        # Environment pre-formatted URN collides with building URN
+        {
+            "id": "urn:ngsi-ld:Building:b1",
+            "buildings": [{"id": "b1"}],
+        },
+        # Asset collides with environment URN
+        {
+            "id": "site-1",
+            "assets": [
+                {
+                    "id": "urn:ngsi-ld:EnergyCommunity:site-1",
+                    "asset_type": "SOLAR_PV",
+                    "capacity_kw": 10.0,
+                }
+            ],
+        },
+        # Environment pre-formatted URN collides with asset URN
+        {
+            "id": "urn:ngsi-ld:Battery:bat-1",
+            "assets": [
+                {
+                    "id": "bat-1",
+                    "asset_type": "BATTERY",
+                    "capacity_kw": 25.0,
+                }
+            ],
+        },
+        # Asset collides with building URN
+        {
+            "id": "site-1",
+            "buildings": [{"id": "b1"}],
+            "assets": [
+                {
+                    "id": "urn:ngsi-ld:Building:b1",
+                    "asset_type": "SOLAR_PV",
+                    "building_id": "b1",
+                    "capacity_kw": 10.0,
+                }
+            ],
+        },
+        # Building pre-formatted URN collides with nested asset URN
+        {
+            "id": "site-1",
+            "buildings": [
+                {
+                    "id": "urn:ngsi-ld:PhotovoltaicDevice:pv-1",
+                    "assets": [
+                        {
+                            "id": "pv-1",
+                            "asset_type": "SOLAR_PV",
+                            "capacity_kw": 15.0,
+                        }
+                    ],
+                }
+            ],
+        },
+    ],
+)
+def test_export_rejects_cross_collection_urn_collisions(
+    environment: dict[str, Any],
+) -> None:
+    """Export must raise ValueError on URN collisions across env, buildings, and assets."""
+    with pytest.raises(ValueError, match="Duplicate entity URN across collections"):
+        export_environment_to_ngsi_ld(environment)
+
+
 # ---------------------------------------------------------------------------
 # AST Purity Guard
 # ---------------------------------------------------------------------------
