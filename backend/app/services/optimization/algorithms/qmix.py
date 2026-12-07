@@ -152,7 +152,9 @@ def _dispatch_step(
     """Apply physical battery, SoC, grid-limit, and Kirchhoff balance constraints.
 
     Returns ``(charge_kw, discharge_kw, grid_import_kw, grid_export_kw,
-    new_soc_kwh, unserved_kw)``.
+    new_soc_kwh, imbalance_kw)`` where ``imbalance_kw`` is the absolute
+    Kirchhoff power-balance residual (unserved demand or excess PV export
+    above ``grid_limit_kw``).
     """
     net_load = demand_kw - pv_kw
 
@@ -204,11 +206,10 @@ def _dispatch_step(
     if net_grid >= 0.0:
         grid_import_kw = min(net_grid, grid_limit_kw)
         grid_export_kw = 0.0
-        unserved_kw = max(0.0, net_grid - grid_import_kw)
     else:
         grid_import_kw = 0.0
         grid_export_kw = min(-net_grid, grid_limit_kw)
-        unserved_kw = 0.0
+    imbalance_kw = abs(net_grid - (grid_import_kw - grid_export_kw))
 
     return (
         charge_kw,
@@ -216,7 +217,7 @@ def _dispatch_step(
         grid_import_kw,
         grid_export_kw,
         new_soc,
-        unserved_kw,
+        imbalance_kw,
     )
 
 
@@ -426,7 +427,8 @@ def solve_qmix(inputs: ProblemInputs) -> Solution:
 
     Returns:
         Solution with physically feasible dispatch schedule (or status
-        ``"infeasible"`` if demand cannot be met within grid + battery limits)
+        ``"infeasible"`` if demand or PV surplus cannot be balanced within
+        grid + battery limits)
     """
     start_time = time.time()
 
@@ -450,7 +452,7 @@ def solve_qmix(inputs: ProblemInputs) -> Solution:
     median_price = float(np.median(prices)) if prices else 0.0
 
     dispatch_schedule: list[HourlyDispatch] = []
-    any_unserved = False
+    any_imbalance = False
 
     for hour in range(horizon):
         pv_kw = (
@@ -481,7 +483,7 @@ def solve_qmix(inputs: ProblemInputs) -> Solution:
             grid_import_kw,
             grid_export_kw,
             soc_kwh,
-            unserved_kw,
+            imbalance_kw,
         ) = _dispatch_step(
             desired_power_kw=desired_power_kw,
             soc_kwh=soc_kwh,
@@ -491,8 +493,8 @@ def solve_qmix(inputs: ProblemInputs) -> Solution:
             battery=battery,
             dt_hours=dt_hours,
         )
-        if unserved_kw > _FEASIBILITY_TOL_KW:
-            any_unserved = True
+        if imbalance_kw > _FEASIBILITY_TOL_KW:
+            any_imbalance = True
 
         dispatch_schedule.append(
             HourlyDispatch(
@@ -511,7 +513,7 @@ def solve_qmix(inputs: ProblemInputs) -> Solution:
 
     return Solution(
         algorithm="qmix",
-        status="infeasible" if any_unserved else "feasible",
+        status="infeasible" if any_imbalance else "feasible",
         dispatch=dispatch_schedule,
         kpis=kpis,
         solve_time_s=solve_time_s,

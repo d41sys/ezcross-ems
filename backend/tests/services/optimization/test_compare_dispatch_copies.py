@@ -400,6 +400,43 @@ class TestBackendQMIXPhysicalGuards:
             assert step.battery_charge_kw <= 4.0 + TOL
             assert 1.8 - TOL <= step.battery_soc <= 16.2 + TOL
 
+    def test_infeasible_pv_export_surplus_marks_infeasible_without_exceeding_limits(
+        self,
+    ) -> None:
+        inputs = ProblemInputs(
+            environment_id=1,
+            horizon_hours=4,
+            grid_limit_kw=10.0,
+            pv_forecast_p50=[20.0, 20.0, 0.0, 0.0],
+            demand_forecast=[0.0, 0.0, 5.0, 5.0],
+            assets=[
+                AssetSpec(
+                    asset_id=1,
+                    asset_type="BATTERY",
+                    capacity_kw=4.0,
+                    capacity_kwh=18.0,
+                    soc_min=0.1,
+                    soc_max=0.9,
+                    charge_efficiency=0.95,
+                    discharge_efficiency=0.95,
+                )
+            ],
+            tariffs=TariffSchedule(
+                import_prices=[0.10, 0.10, 0.30, 0.30],
+                export_prices=[0.05] * 4,
+            ),
+        )
+        sol = solve_qmix(inputs)
+        milp_sol = solve_milp(inputs)
+        assert milp_sol.status == "infeasible"
+        assert sol.status == "infeasible"
+        for step in sol.dispatch:
+            assert step.grid_import_kw <= 10.0 + TOL
+            assert step.grid_export_kw <= 10.0 + TOL
+            assert step.battery_charge_kw <= 4.0 + TOL
+            assert step.battery_discharge_kw <= 4.0 + TOL
+            assert 1.8 - TOL <= step.battery_soc <= 16.2 + TOL
+
     def test_district_energy_env_respects_battery_and_grid_limits(self) -> None:
         inputs = ProblemInputs(
             environment_id=1,
@@ -428,10 +465,13 @@ class TestBackendQMIXPhysicalGuards:
         env.reset()
         for action in (9, 9, 0, 0):
             _, _, terminated, _, info = env.step(np.array([action]))
-            charge, discharge, g_in, g_out, soc_kwh, _ = info["step_dispatches"][0]
+            charge, discharge, g_in, g_out, soc_kwh, imbalance_kw = info[
+                "step_dispatches"
+            ][0]
             assert charge <= 4.0 + TOL
             assert discharge <= 4.0 + TOL
             assert g_in <= 10.0 + TOL
             assert g_out <= 10.0 + TOL
             assert 1.8 - TOL <= soc_kwh <= 16.2 + TOL
+            assert imbalance_kw < TOL
         assert terminated
