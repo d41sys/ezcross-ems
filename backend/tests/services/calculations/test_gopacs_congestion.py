@@ -716,6 +716,33 @@ def test_doe_straddling_budget_step_and_firm_capacity_breach() -> None:
     assert res["delivered_net_kw"][:3] == [-100.0, -100.0, -100.0]
 
 
+def test_doe_pure_firm_breach_does_not_consume_atr85_non_firm_budget() -> None:
+    # 10 hourly steps, 20% ATR85 non-firm budget = 2.0 hours, p_firm_import_kw = 100 kW.
+    # Steps 0 & 1: baseline 80 kW -> limit 50 kW (30 kW each = 60 kWh pure firm breach;
+    # non_firm_curt == 0 kW, must NOT consume ATR85 non-firm hour budget).
+    # Step 2: baseline 150 kW -> limit 100 kW (50 kW non-firm curtailment; 1.0h <= 2.0h
+    # budget -> 50 kWh voluntary, 0 kWh involuntary).
+    res = evaluate_flexible_connection_doe(
+        {
+            "baseline_net_kw": [80.0, 80.0, 150.0] + [50.0] * 7,
+            "p_import_limit_kw": [50.0, 50.0, 100.0] + [200.0] * 7,
+            "p_firm_import_kw": 100.0,
+            "non_firm_hour_budget_fraction": 0.20,
+            "art13_compensation_eur_per_mwh": 100.0,
+        }
+    )
+
+    assert res["curtailed_steps"] == 3
+    assert res["curtailed_hours"] == pytest.approx(3.0, abs=1e-12)
+    assert res["total_curtailed_kwh"] == pytest.approx(110.0, abs=1e-12)
+    assert res["voluntary_curtailed_kwh"] == pytest.approx(50.0, abs=1e-12)
+    assert res["involuntary_curtailed_kwh"] == pytest.approx(60.0, abs=1e-12)
+    assert res["art13_compensation_eur"] == pytest.approx(6.0, abs=1e-12)
+    assert res["atr85_budget_compliant"] is True
+    assert res["atr85_budget_excess_hours"] == pytest.approx(0.0, abs=1e-12)
+    assert res["energy_reconciled"] is True
+
+
 def test_doe_symmetric_p_firm_kw_per_step_tdtr_and_no_timeseries() -> None:
     baseline = [300.0, -400.0, 150.0, -100.0]
     imp_limits = [100.0, 500.0, 200.0, 500.0]

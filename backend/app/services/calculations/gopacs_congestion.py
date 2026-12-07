@@ -794,6 +794,7 @@ def evaluate_flexible_connection_doe(payload: dict[str, Any]) -> dict[str, Any]:
     curtailed_export_series: list[float] = []
 
     curtailed_steps = 0
+    non_firm_curtailed_steps = 0
     peak_base_imp_kw = 0.0
     peak_base_exp_kw = 0.0
     peak_deliv_imp_kw = 0.0
@@ -836,21 +837,7 @@ def evaluate_flexible_connection_doe(payload: dict[str, Any]) -> dict[str, Any]:
 
         step_curtailed = curt_imp > 0.0 or curt_exp > 0.0
         if step_curtailed:
-            curtailed_hours_before = curtailed_steps * timestep_hours
             curtailed_steps += 1
-
-            if curtailed_hours_before + timestep_hours <= atr85_budget_hours + _EPS:
-                within_budget_frac = 1.0
-            elif curtailed_hours_before >= atr85_budget_hours - _EPS:
-                within_budget_frac = 0.0
-            else:
-                within_budget_frac = max(
-                    0.0,
-                    min(
-                        1.0,
-                        (atr85_budget_hours - curtailed_hours_before) / timestep_hours,
-                    ),
-                )
 
             if p_firm_import_kw is not None:
                 firm_entitled_imp = (
@@ -881,7 +868,34 @@ def evaluate_flexible_connection_doe(payload: dict[str, Any]) -> dict[str, Any]:
                 firm_breach_exp = 0.0
 
             non_firm_curt_imp = max(0.0, curt_imp - firm_breach_imp)
+            if non_firm_curt_imp <= _EPS:
+                firm_breach_imp = curt_imp
+                non_firm_curt_imp = 0.0
+
             non_firm_curt_exp = max(0.0, curt_exp - firm_breach_exp)
+            if non_firm_curt_exp <= _EPS:
+                firm_breach_exp = curt_exp
+                non_firm_curt_exp = 0.0
+
+            if non_firm_curt_imp > 0.0 or non_firm_curt_exp > 0.0:
+                non_firm_hours_before = non_firm_curtailed_steps * timestep_hours
+                non_firm_curtailed_steps += 1
+
+                if non_firm_hours_before + timestep_hours <= atr85_budget_hours + _EPS:
+                    within_budget_frac = 1.0
+                elif non_firm_hours_before >= atr85_budget_hours - _EPS:
+                    within_budget_frac = 0.0
+                else:
+                    within_budget_frac = max(
+                        0.0,
+                        min(
+                            1.0,
+                            (atr85_budget_hours - non_firm_hours_before)
+                            / timestep_hours,
+                        ),
+                    )
+            else:
+                within_budget_frac = 0.0
 
             vol_imp = non_firm_curt_imp * within_budget_frac
             invol_imp = firm_breach_imp + (non_firm_curt_imp - vol_imp)
@@ -933,8 +947,9 @@ def evaluate_flexible_connection_doe(payload: dict[str, Any]) -> dict[str, Any]:
 
     curtailed_hours = curtailed_steps * timestep_hours
     curtailed_hours_fraction = curtailed_hours / total_hours
-    atr85_budget_compliant = curtailed_hours_fraction <= non_firm_budget_frac + _EPS
-    raw_excess_hours = curtailed_hours - atr85_budget_hours
+    non_firm_curtailed_hours = non_firm_curtailed_steps * timestep_hours
+    raw_excess_hours = non_firm_curtailed_hours - atr85_budget_hours
+    atr85_budget_compliant = raw_excess_hours <= _EPS
     atr85_budget_excess_hours = 0.0 if raw_excess_hours <= _EPS else raw_excess_hours
 
     import_reconciled = _is_close(
