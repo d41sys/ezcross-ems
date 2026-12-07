@@ -814,6 +814,119 @@ def test_potline_dispatch_overrides_zero_band_and_off_nominal_bounds() -> None:
     assert abs(res["schedule"]["power_ac_mw"][0] - 285.0) < 1e-12
 
 
+def test_potline_sub_renorm_gamma_below_1e_50_matches_highs_lp() -> None:
+    # Regression for Defect 1: 0 < gamma < 1e-50 (x = UA * dt / C_th = 120 -> gamma = exp(-120))
+    ua = 0.156
+    c_th = ua / 120.0
+    payload: dict[str, Any] = {
+        "potline": {
+            "heat_loss_ua_mw_per_c": ua,
+            "thermal_capacitance_mwh_per_c": c_th,
+            "nominal_power_mw": 285.0,
+            "min_power_mw": 250.0,
+            "max_power_mw": 310.0,
+            "t_freeze_c": 940.0,
+            "t_max_c": 980.0,
+        },
+        "electricity_prices_eur_per_mwh": [
+            -40.0,
+            120.0,
+            60.0,
+            -25.0,
+            180.0,
+            45.0,
+            90.0,
+            10.0,
+        ],
+        "dt_hours": 1.0,
+        "initial_bath_temp_c": 960.0,
+        "t_min_c": 940.0,
+        "t_max_c": 980.0,
+        "fcr_capacity_price_eur_per_mw_h": 14.0,
+        "mfrr_up_capacity_price_eur_per_mw_h": 9.0,
+        "mfrr_down_capacity_price_eur_per_mw_h": 7.0,
+        "production_opportunity_cost_eur_per_mwh": 10.0,
+        "overcurrent_wear_cost_eur_per_mwh": 8.0,
+    }
+    res = optimize_potline_virtual_battery_dispatch(payload)
+    lp_obj = _solve_potline_dense_lp_reference(payload)
+    opt_net = res["economics"]["optimized_net_cost_eur"]
+
+    assert res["kpis"]["renormalization_count"] >= 1
+    assert res["kpis"]["zero_gamma_steps"] == 0
+    assert abs(opt_net - lp_obj) < 1e-9
+    assert res["economics"]["dispatch_economics_parity_error_eur"] < 1e-9
+    assert opt_net <= res["economics"]["baseline_net_cost_eur"] + 1e-9
+    assert opt_net <= res["economics"]["baseline_same_objective_cost_eur"] + 1e-9
+
+
+def test_potline_long_horizon_underflow_and_slope_overflow_retirement() -> None:
+    # Regression for Defect 2a: T=8760, dt=1.0, tau=5h, all -100 EUR/MWh, non-binding [500, 1400] C
+    ua = 0.156
+    c_th_5h = ua * 5.0
+    res_2a = optimize_potline_virtual_battery_dispatch(
+        {
+            "potline": {
+                "heat_loss_ua_mw_per_c": ua,
+                "thermal_capacitance_mwh_per_c": c_th_5h,
+                "nominal_power_mw": 285.0,
+                "min_power_mw": 250.0,
+                "max_power_mw": 310.0,
+                "t_freeze_c": 500.0,
+                "t_max_c": 1400.0,
+            },
+            "electricity_prices_eur_per_mwh": [-100.0] * 8760,
+            "dt_hours": 1.0,
+            "initial_bath_temp_c": 960.0,
+            "t_min_c": 500.0,
+            "t_max_c": 1400.0,
+        }
+    )
+    expected_2a = 310.0 * 1.0 * (-100.0) * 8760.0
+    assert math.isfinite(res_2a["economics"]["solver_objective_eur"])
+    assert abs(res_2a["economics"]["optimized_net_cost_eur"] - expected_2a) < 1e-6
+    assert abs(res_2a["schedule"]["power_ac_mw"][0] - 310.0) < 1e-9
+    assert all(abs(p - 310.0) < 1e-9 for p in res_2a["schedule"]["power_ac_mw"])
+    assert (
+        res_2a["economics"]["optimized_net_cost_eur"]
+        <= res_2a["economics"]["baseline_net_cost_eur"] + 1e-9
+    )
+    assert res_2a["economics"]["dispatch_economics_parity_error_eur"] < 1e-7
+    assert res_2a["kpis"]["renormalization_count"] >= 5
+
+    # Regression for Defect 2b: T=14300, dt=0.25, [-400] + [50]*14299, thermal_gain=1e-6
+    res_2b = optimize_potline_virtual_battery_dispatch(
+        {
+            "potline": {
+                "heat_loss_ua_mw_per_c": ua,
+                "thermal_capacitance_mwh_per_c": c_th_5h,
+                "nominal_power_mw": 285.0,
+                "min_power_mw": 250.0,
+                "max_power_mw": 310.0,
+                "t_freeze_c": 500.0,
+                "t_max_c": 1400.0,
+            },
+            "electricity_prices_eur_per_mwh": [-400.0] + [50.0] * 14299,
+            "dt_hours": 0.25,
+            "initial_bath_temp_c": 960.0,
+            "t_min_c": 500.0,
+            "t_max_c": 1400.0,
+            "thermal_gain_mw_th_per_mw_ac": 1e-6,
+            "thermal_intercept_mw_th": 146.0,
+        }
+    )
+    expected_2b = math.fsum((310.0 * 0.25 * (-400.0), 250.0 * 0.25 * 50.0 * 14299.0))
+    assert math.isfinite(res_2b["economics"]["solver_objective_eur"])
+    assert abs(res_2b["economics"]["optimized_net_cost_eur"] - expected_2b) < 1e-6
+    assert abs(res_2b["schedule"]["power_ac_mw"][0] - 310.0) < 1e-9
+    assert abs(res_2b["schedule"]["power_ac_mw"][-1] - 250.0) < 1e-9
+    assert (
+        res_2b["economics"]["optimized_net_cost_eur"]
+        <= res_2b["economics"]["baseline_net_cost_eur"] + 1e-9
+    )
+    assert res_2b["economics"]["dispatch_economics_parity_error_eur"] < 1e-7
+
+
 # ---------------------------------------------------------------------------
 # 5. Exact Discrete EAF Batch Scheduler vs Brute-Force & Independent MILP
 # ---------------------------------------------------------------------------

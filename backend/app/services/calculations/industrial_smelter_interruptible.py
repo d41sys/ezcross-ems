@@ -50,6 +50,8 @@ _WIDTH_TOL: float = 1e-13
 _SLOPE_TOL: float = 1e-13
 _RENORM_LOW: float = 1e-50
 _RENORM_HIGH: float = 1e50
+_MIN_LIVE_WIDTH: float = 1e-250
+_MAX_LIVE_SLOPE: float = 1e250
 _ZERO_GAMMA_EXP_THRESHOLD: float = 700.0
 
 
@@ -1092,6 +1094,7 @@ def _build_step_pwl_segments(
 class _SlopeSegment:
     seg_id: int
     step: int
+    orig_slope_eur_per_mw: float
     raw_slope: float
     rem_raw_width: float
     rem_mw: float
@@ -1137,7 +1140,15 @@ def _solve_potline_slope_trick_dp(
     zero_gamma_steps = 0
 
     def _renormalize() -> None:
-        nonlocal scale_w, scale_s, renorm_count, min_heap, max_heap, live_ids, dom_r
+        nonlocal \
+            scale_w, \
+            scale_s, \
+            renorm_count, \
+            min_heap, \
+            max_heap, \
+            live_ids, \
+            dom_l, \
+            dom_r
         if scale_w == 1.0 and scale_s == 1.0:
             return
         new_live: list[int] = []
@@ -1149,16 +1160,33 @@ def _solve_potline_slope_trick_dp(
             if not seg.active or seg.rem_raw_width <= 0.0 or seg.rem_mw <= 0.0:
                 seg.active = False
                 continue
-            seg.raw_slope *= scale_s
-            seg.rem_raw_width *= scale_w
-            if seg.rem_raw_width <= 0.0:
+            new_slope = seg.raw_slope * scale_s
+            new_width = seg.rem_raw_width * scale_w
+            retired = (
+                new_width <= _MIN_LIVE_WIDTH
+                or not math.isfinite(new_slope)
+                or abs(new_slope) >= _MAX_LIVE_SLOPE
+                or not math.isfinite(seg.rem_mw / new_width)
+            )
+            if retired:
+                # Thermal influence on all future steps has vanished below float64
+                # precision (or slope magnitude is extreme): resolve now using the
+                # scale-invariant physical marginal cost.
+                if seg.orig_slope_eur_per_mw < 0.0:
+                    val_l_terms.append(seg.orig_slope_eur_per_mw * seg.rem_mw)
+                    seg.used_mw += seg.rem_mw
+                    dom_l += new_width
+                seg.rem_mw = 0.0
+                seg.rem_raw_width = 0.0
                 seg.active = False
                 continue
-            seg.mw_per_raw = seg.rem_mw / seg.rem_raw_width
+            seg.raw_slope = new_slope
+            seg.rem_raw_width = new_width
+            seg.mw_per_raw = seg.rem_mw / new_width
             new_live.append(sid)
-            new_min.append((seg.raw_slope, sid))
-            new_max.append((-seg.raw_slope, -sid))
-            live_widths.append(seg.rem_raw_width)
+            new_min.append((new_slope, sid))
+            new_max.append((-new_slope, -sid))
+            live_widths.append(new_width)
         heapq.heapify(new_min)
         heapq.heapify(new_max)
         live_ids = new_live
@@ -1173,7 +1201,6 @@ def _solve_potline_slope_trick_dp(
         if need_actual_w <= 0.0:
             return
         need_raw = need_actual_w / scale_w
-        slope_w_prod = scale_s * scale_w
         while need_raw > 0.0 and min_heap:
             _, sid = min_heap[0]
             seg = all_segments[sid]
@@ -1183,7 +1210,7 @@ def _solve_potline_slope_trick_dp(
             if seg.rem_raw_width <= need_raw:
                 heapq.heappop(min_heap)
                 take_raw = seg.rem_raw_width
-                val_l_terms.append(seg.raw_slope * take_raw * slope_w_prod)
+                val_l_terms.append(seg.orig_slope_eur_per_mw * seg.rem_mw)
                 seg.used_mw += seg.rem_mw
                 seg.rem_mw = 0.0
                 seg.rem_raw_width = 0.0
@@ -1191,7 +1218,7 @@ def _solve_potline_slope_trick_dp(
                 need_raw -= take_raw
             else:
                 take_mw = min(seg.rem_mw, need_raw * seg.mw_per_raw)
-                val_l_terms.append(seg.raw_slope * need_raw * slope_w_prod)
+                val_l_terms.append(seg.orig_slope_eur_per_mw * take_mw)
                 seg.used_mw += take_mw
                 seg.rem_mw -= take_mw
                 seg.rem_raw_width -= need_raw
@@ -1224,15 +1251,13 @@ def _solve_potline_slope_trick_dp(
     def _commit_negative_slopes_and_clear() -> float:
         """Resolve all surviving segments at the unconstrained minimizer of V."""
         nonlocal min_heap, max_heap, live_ids
-        slope_w_prod = scale_s * scale_w
         while min_heap:
             _, sid = heapq.heappop(min_heap)
             seg = all_segments[sid]
             if not seg.active or seg.rem_raw_width <= 0.0:
                 continue
-            actual_slope = seg.raw_slope * scale_s
-            if actual_slope < 0.0:
-                val_l_terms.append(seg.raw_slope * seg.rem_raw_width * slope_w_prod)
+            if seg.orig_slope_eur_per_mw < 0.0:
+                val_l_terms.append(seg.orig_slope_eur_per_mw * seg.rem_mw)
                 seg.used_mw += seg.rem_mw
             seg.rem_mw = 0.0
             seg.rem_raw_width = 0.0
@@ -1260,8 +1285,8 @@ def _solve_potline_slope_trick_dp(
             scale_w = 1.0
             scale_s = 1.0
         else:
-            # Renormalize before scaling if scale_w * gamma or scale_s / gamma
-            # would drift outside safe float64 dynamic range.
+            # Renormalize prior segments before scaling if scale_w * gamma or
+            # scale_s / gamma would drift outside safe float64 dynamic range.
             if (
                 scale_w < _RENORM_LOW
                 or scale_w > _RENORM_HIGH
@@ -1271,8 +1296,10 @@ def _solve_potline_slope_trick_dp(
                 or scale_s / gamma > _RENORM_HIGH
             ):
                 _renormalize()
-            dom_l = gamma * dom_l + drift + kappa * p_min
-            dom_r = gamma * dom_r + drift + kappa * p_max
+            # Scale prior state domain ONLY before adding step t's control width,
+            # so any post-scale _renormalize() preserves dom_r == dom_l + sum(prior widths).
+            dom_l = gamma * dom_l + drift
+            dom_r = gamma * dom_r + drift
             scale_w *= gamma
             scale_s /= gamma
             if (
@@ -1282,6 +1309,8 @@ def _solve_potline_slope_trick_dp(
                 or scale_s > _RENORM_HIGH
             ):
                 _renormalize()
+            dom_l += kappa * p_min
+            dom_r += kappa * p_max
 
         val_l_terms.append(cost_at_min)
 
@@ -1294,9 +1323,36 @@ def _solve_potline_slope_trick_dp(
             raw_slope = actual_slope_t / scale_s
             raw_width = actual_width_t / scale_w
             sid = len(all_segments)
+            if (
+                raw_width <= _MIN_LIVE_WIDTH
+                or not math.isfinite(raw_slope)
+                or abs(raw_slope) >= _MAX_LIVE_SLOPE
+                or not math.isfinite(width_mw / raw_width)
+            ):
+                used_now = width_mw if slope_eur_per_mw < 0.0 else 0.0
+                if slope_eur_per_mw < 0.0:
+                    val_l_terms.append(slope_eur_per_mw * width_mw)
+                    dom_l += actual_width_t
+                else:
+                    dom_r -= actual_width_t
+                seg = _SlopeSegment(
+                    seg_id=sid,
+                    step=t,
+                    orig_slope_eur_per_mw=slope_eur_per_mw,
+                    raw_slope=0.0,
+                    rem_raw_width=0.0,
+                    rem_mw=0.0,
+                    mw_per_raw=0.0,
+                    used_mw=used_now,
+                    active=False,
+                )
+                all_segments.append(seg)
+                step_seg_ids[t].append(sid)
+                continue
             seg = _SlopeSegment(
                 seg_id=sid,
                 step=t,
+                orig_slope_eur_per_mw=slope_eur_per_mw,
                 raw_slope=raw_slope,
                 rem_raw_width=raw_width,
                 rem_mw=width_mw,
