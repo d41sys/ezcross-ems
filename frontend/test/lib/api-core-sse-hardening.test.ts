@@ -365,6 +365,65 @@ describe('parseSse WHATWG §9.2.6 compliance & buffer protection', () => {
     expect(cancelSpy).toHaveBeenCalledTimes(1)
   })
 
+  it('enforces maxBufferChars across multi-line data frames and resets on frame dispatch', async () => {
+    const cancelSpy = vi.fn()
+    const encoder = new TextEncoder()
+    const multiLineDosStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 100; i += 1) {
+          controller.enqueue(encoder.encode('data: ' + 'a'.repeat(20) + '\n'))
+        }
+        controller.enqueue(encoder.encode('\n'))
+        controller.close()
+      },
+      cancel: cancelSpy,
+    })
+
+    await expect(
+      collect(parseSse(multiLineDosStream, { maxBufferChars: 32 })),
+    ).rejects.toThrow('SSE buffer exceeded maximum size of 32 characters')
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+
+    // Combined event + data within one frame must also count toward maxBufferChars.
+    await expect(
+      collect(
+        parseSse(
+          streamFromStrings('event: ' + 'e'.repeat(18) + '\n', 'data: ' + 'd'.repeat(18) + '\n\n'),
+          { maxBufferChars: 32 },
+        ),
+      ),
+    ).rejects.toThrow('SSE buffer exceeded maximum size of 32 characters')
+
+    // Repeated empty data lines must also fail closed via accumulated newline separators.
+    await expect(
+      collect(
+        parseSse(
+          streamFromStrings(...Array.from({ length: 20 }, () => 'data:\n')),
+          { maxBufferChars: 16 },
+        ),
+      ),
+    ).rejects.toThrow('SSE buffer exceeded maximum size of 16 characters')
+
+    // Normal multi-frame streams whose individual frames stay within maxBufferChars continue to succeed.
+    const multiFrameChunks = [
+      'event: ignored\n\n',
+      ...Array.from({ length: 10 }, (_, i) => `event: tick\ndata: frame-${i}\n\n`),
+      'event: step\n',
+      'data: ok\n\n',
+    ]
+    const frames = await collect(
+      parseSse(streamFromStrings(...multiFrameChunks), { maxBufferChars: 32 }),
+    )
+    expect(frames).toEqual([
+      ...Array.from({ length: 10 }, (_, i) => ({
+        event: 'tick',
+        data: `frame-${i}`,
+        id: null,
+      })),
+      { event: 'step', data: 'ok', id: null },
+    ])
+  })
+
   it('validates maxBufferChars as a positive safe integer', async () => {
     expect(DEFAULT_MAX_SSE_BUFFER_CHARS).toBe(4 * 1024 * 1024)
 

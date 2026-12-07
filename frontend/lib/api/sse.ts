@@ -35,9 +35,21 @@ interface SseParserState {
   event: string
   id: string | null
   data: string[]
+  bufferedFrameChars: number
 }
 
-function processSseLine(line: string, state: SseParserState): SseFrame | null {
+function assertWithinBufferLimit(totalChars: number, maxBufferChars: number): void {
+  if (totalChars > maxBufferChars) {
+    throw new Error(`SSE buffer exceeded maximum size of ${maxBufferChars} characters`)
+  }
+}
+
+function processSseLine(
+  line: string,
+  state: SseParserState,
+  maxBufferChars: number,
+  pendingBufferChars: number,
+): SseFrame | null {
   if (line === '') {
     const frame =
       state.data.length > 0
@@ -45,6 +57,7 @@ function processSseLine(line: string, state: SseParserState): SseFrame | null {
         : null
     state.event = ''
     state.data = []
+    state.bufferedFrameChars = 0
     return frame
   }
   if (!line.startsWith(':')) {
@@ -52,11 +65,18 @@ function processSseLine(line: string, state: SseParserState): SseFrame | null {
     const field = colon === -1 ? line : line.slice(0, colon)
     let val = colon === -1 ? '' : line.slice(colon + 1)
     if (val.startsWith(' ')) val = val.slice(1)
-    if (field === 'event') state.event = val
-    else if (field === 'data') state.data.push(val)
-    // WHATWG HTML §9.2.6: ignore id fields whose value contains U+0000 NULL.
-    else if (field === 'id' && !val.includes('\0')) state.id = val
+    if (field === 'event') {
+      state.bufferedFrameChars += val.length - state.event.length
+      state.event = val
+    } else if (field === 'data') {
+      state.bufferedFrameChars += (state.data.length > 0 ? 1 : 0) + val.length
+      state.data.push(val)
+    } else if (field === 'id' && !val.includes('\0')) {
+      // WHATWG HTML §9.2.6: ignore id fields whose value contains U+0000 NULL.
+      state.id = val
+    }
   }
+  assertWithinBufferLimit(pendingBufferChars + state.bufferedFrameChars, maxBufferChars)
   return null
 }
 
@@ -70,7 +90,7 @@ export async function* parseSse(
   const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
   let buffer = ''
   let sawFirstChar = false
-  const state: SseParserState = { event: '', id: null, data: [] }
+  const state: SseParserState = { event: '', id: null, data: [], bufferedFrameChars: 0 }
 
   const appendDecoded = (text: string): void => {
     let chunk = text
@@ -79,9 +99,7 @@ export async function* parseSse(
       if (chunk.startsWith('\uFEFF')) chunk = chunk.slice(1)
     }
     if (chunk.length === 0) return
-    if (buffer.length + chunk.length > maxBufferChars) {
-      throw new Error(`SSE buffer exceeded maximum size of ${maxBufferChars} characters`)
-    }
+    assertWithinBufferLimit(buffer.length + chunk.length + state.bufferedFrameChars, maxBufferChars)
     buffer += chunk
   }
 
@@ -94,11 +112,13 @@ export async function* parseSse(
           const eofLines = buffer.split(/\r\n|\n|\r/)
           // Drop the final unterminated fragment; only complete lines (including a held trailing CR) are processed.
           eofLines.pop()
+          buffer = ''
           for (const line of eofLines) {
-            const frame = processSseLine(line, state)
+            const frame = processSseLine(line, state, maxBufferChars, buffer.length)
             if (frame) yield frame
           }
         }
+        assertWithinBufferLimit(buffer.length + state.bufferedFrameChars, maxBufferChars)
         return
       }
       appendDecoded(decoder.decode(value, { stream: true }))
@@ -108,7 +128,7 @@ export async function* parseSse(
       buffer = (lines.pop() ?? '') + held
 
       for (const line of lines) {
-        const frame = processSseLine(line, state)
+        const frame = processSseLine(line, state, maxBufferChars, buffer.length)
         if (frame) yield frame
       }
     }
