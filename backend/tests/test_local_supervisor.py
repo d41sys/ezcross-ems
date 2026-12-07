@@ -948,3 +948,269 @@ def test_doctor_reports_structured_preflight_json(tmp_path: Path) -> None:
     cli_report = json.loads(cli_proc.stdout)
     assert cli_report["python"]["ok"] is True
     assert cli_report["data_dir"]["path"] == str(data_dir.resolve())
+
+
+def test_stop_all_terminates_live_procs_when_state_file_deleted_or_empty(
+    tmp_path: Path,
+) -> None:
+    """stop_all() must signal and reap live self._procs even if state file is missing/empty."""
+    # Case 1: state file deleted while 2 services are running
+    data_dir = tmp_path / "missing-state"
+    http_port = _free_loopback_port()
+    tcp_port = _free_loopback_port()
+    specs = [
+        ServiceSpec(
+            name="api-untracked",
+            command=_http_service_command(http_port),
+            host="127.0.0.1",
+            port=http_port,
+            readiness_kind="http",
+            readiness_path="/health",
+            startup_timeout_s=10.0,
+        ),
+        ServiceSpec(
+            name="tcp-untracked",
+            command=_tcp_service_command(tcp_port),
+            host="127.0.0.1",
+            port=tcp_port,
+            readiness_kind="tcp",
+            startup_timeout_s=10.0,
+        ),
+    ]
+    supervisor = LocalSupervisor(specs=specs, data_dir=data_dir)
+    pids: list[int] = []
+    try:
+        result = supervisor.start_all()
+        pids = [svc.pid for svc in result.services]
+        state_file = data_dir / "supervisor-state.json"
+        assert state_file.exists()
+        state_file.unlink()
+
+        receipt = supervisor.stop_all(grace_timeout_s=3.0)
+        assert set(receipt.stopped) == {"api-untracked", "tcp-untracked"}
+        assert receipt.remaining_alive == []
+        assert supervisor._procs == {}
+        for pid in pids:
+            _assert_pid_dead(pid)
+    finally:
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    # Case 2: state file overwritten with empty services list
+    empty_dir = tmp_path / "empty-state"
+    tcp_port_2 = _free_loopback_port()
+    supervisor_2 = LocalSupervisor(
+        specs=[
+            ServiceSpec(
+                name="empty-state-svc",
+                command=_tcp_service_command(tcp_port_2),
+                host="127.0.0.1",
+                port=tcp_port_2,
+                readiness_kind="tcp",
+                startup_timeout_s=10.0,
+            )
+        ],
+        data_dir=empty_dir,
+    )
+    pid2: int | None = None
+    try:
+        res2 = supervisor_2.start_all()
+        pid2 = res2.services[0].pid
+        state_file_2 = empty_dir / "supervisor-state.json"
+        state_file_2.write_text(
+            json.dumps({"version": 1, "services": []}), encoding="utf-8"
+        )
+
+        receipt_2 = supervisor_2.stop_all(grace_timeout_s=3.0)
+        assert receipt_2.stopped == ["empty-state-svc"]
+        assert receipt_2.remaining_alive == []
+        assert receipt_2.state_removed is True
+        assert not state_file_2.exists()
+        assert supervisor_2._procs == {}
+        _assert_pid_dead(pid2)
+    finally:
+        if pid2 is not None:
+            try:
+                os.kill(pid2, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+@pytest.mark.parametrize(
+    "bad_name",
+    [
+        "",
+        "   ",
+        "../escape",
+        "../../etc/passwd",
+        "foo/bar",
+        "foo\\bar",
+        "a..b",
+        ".hidden",
+        "-leading-dash",
+        "_leading_under",
+        "bad name",
+        "svc\n",
+        "a" * 65,
+    ],
+)
+def test_service_spec_rejects_path_traversal_and_invalid_names(bad_name: str) -> None:
+    """ServiceSpec rejects path traversal, separators, leading punctuation, and overlong names."""
+    cmd = [sys.executable, "-c", "pass"]
+    with pytest.raises(ValueError):
+        ServiceSpec(
+            name=bad_name,
+            command=cmd,
+            host="127.0.0.1",
+            port=0,
+            readiness_kind="process",
+        )
+
+    with pytest.raises(ValueError):
+        ServiceSpec.from_dict(
+            {
+                "name": bad_name,
+                "command": cmd,
+                "host": "127.0.0.1",
+                "port": 0,
+                "readiness_kind": "process",
+            }
+        )
+
+
+def test_start_all_blocks_mutated_traversal_name_and_escaping_log_symlink(
+    tmp_path: Path,
+) -> None:
+    """start_all() blocks mutated traversal names and symlinks escaping logs_dir."""
+    marker = tmp_path / "must-not-run.txt"
+    cmd = [
+        sys.executable,
+        "-c",
+        f"from pathlib import Path; Path({str(marker)!r}).write_text('ran')",
+    ]
+
+    # Mutated spec.name after construction must fail closed before spawning anything
+    mutated = ServiceSpec(
+        name="safe-name",
+        command=cmd,
+        host="127.0.0.1",
+        port=0,
+        readiness_kind="process",
+    )
+    mutated.name = "../escaped"
+    sup_mutated = LocalSupervisor(specs=[mutated], data_dir=tmp_path / "mutated-data")
+    with pytest.raises(ValueError, match="Invalid ServiceSpec.name"):
+        sup_mutated.start_all()
+    assert not marker.exists()
+    assert not (tmp_path / "mutated-data" / "escaped.log").exists()
+
+    # Pre-existing symlink inside logs_dir pointing outside logs_dir must be rejected
+    sym_data_dir = tmp_path / "symlink-data"
+    logs_dir = sym_data_dir / "logs"
+    logs_dir.mkdir(parents=True)
+    outside_target = tmp_path / "outside.log"
+    (logs_dir / "symlink-svc.log").symlink_to(outside_target)
+
+    sym_spec = ServiceSpec(
+        name="symlink-svc",
+        command=cmd,
+        host="127.0.0.1",
+        port=0,
+        readiness_kind="process",
+    )
+    sup_sym = LocalSupervisor(specs=[sym_spec], data_dir=sym_data_dir)
+    with pytest.raises(SupervisorError, match="outside logs directory"):
+        sup_sym.start_all()
+    assert not marker.exists()
+    assert not outside_target.exists()
+
+
+@pytest.mark.parametrize(
+    "bad_timeout",
+    [float("nan"), float("inf"), float("-inf"), 0.0, -1.0, True, False],
+)
+def test_startup_timeout_rejects_non_finite_non_positive_and_bool(
+    bad_timeout: Any, tmp_path: Path
+) -> None:
+    """startup_timeout_s rejects NaN, inf, -inf, <=0, and bool at init, from_dict, and start_all."""
+    cmd = [sys.executable, "-c", "pass"]
+    with pytest.raises(ValueError, match="startup_timeout_s"):
+        ServiceSpec(
+            name="timeout-svc",
+            command=cmd,
+            host="127.0.0.1",
+            port=0,
+            readiness_kind="process",
+            startup_timeout_s=bad_timeout,
+        )
+
+    with pytest.raises(ValueError, match="startup_timeout_s"):
+        ServiceSpec.from_dict(
+            {
+                "name": "timeout-svc",
+                "command": cmd,
+                "host": "127.0.0.1",
+                "port": 0,
+                "readiness_kind": "process",
+                "startup_timeout_s": bad_timeout,
+            }
+        )
+
+    # Even if mutated after construction, start_all() fails closed before spawning
+    mutated = ServiceSpec(
+        name="mutated-timeout",
+        command=cmd,
+        host="127.0.0.1",
+        port=0,
+        readiness_kind="process",
+        startup_timeout_s=5.0,
+    )
+    mutated.startup_timeout_s = bad_timeout
+    sup = LocalSupervisor(specs=[mutated], data_dir=tmp_path / "bad-timeout-data")
+    with pytest.raises(ValueError, match="startup_timeout_s"):
+        sup.start_all()
+
+
+@pytest.mark.parametrize(
+    "bad_grace",
+    [float("nan"), float("inf"), float("-inf"), -0.5, True, False],
+)
+def test_stop_all_rejects_non_finite_negative_and_bool_grace_timeout(
+    bad_grace: Any, tmp_path: Path
+) -> None:
+    """stop_all() rejects NaN, inf, -inf, negative, and bool grace_timeout_s."""
+    sup = LocalSupervisor(specs=[], data_dir=tmp_path / "bad-grace-data")
+    with pytest.raises(ValueError, match="grace_timeout_s"):
+        sup.stop_all(grace_timeout_s=bad_grace)
+
+
+def test_stop_all_accepts_zero_grace_and_cli_rejects_nan_grace(tmp_path: Path) -> None:
+    """grace_timeout_s=0.0 is allowed; CLI `stop --grace-timeout nan` exits cleanly with code 1."""
+    data_dir = tmp_path / "zero-grace-data"
+    sup = LocalSupervisor(specs=[], data_dir=data_dir)
+    receipt = sup.stop_all(grace_timeout_s=0.0)
+    assert receipt.remaining_alive == []
+
+    cli_proc = subprocess.run(
+        [
+            sys.executable,
+            str(SUPERVISOR_SCRIPT),
+            "stop",
+            "--data-dir",
+            str(data_dir),
+            "--grace-timeout",
+            "nan",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert cli_proc.returncode == 1
+    payload = json.loads(cli_proc.stdout)
+    assert payload["ok"] is False
+    assert "grace_timeout_s" in payload["error"]

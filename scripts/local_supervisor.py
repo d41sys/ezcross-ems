@@ -13,8 +13,10 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import math
 import os
 import platform
+import re
 import shutil
 import signal
 import socket
@@ -42,6 +44,7 @@ STATE_FILENAME = "supervisor-state.json"
 METRICS_FILENAME = "install-metrics.json"
 LOGS_DIRNAME = "logs"
 MIN_RECOMMENDED_FREE_BYTES = 512 * 1024 * 1024  # 512 MiB
+_SERVICE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}")
 
 _SINGLE_BIND_FLAGS: frozenset[str] = frozenset(
     {"--host", "-H", "-h", "-b", "--listen", "--bind-addr", "--listen-addr"}
@@ -75,6 +78,47 @@ class LoopbackBindError(SupervisorError, ValueError):
 
 class ServiceStartupError(SupervisorError):
     """Raised when a service exits early or fails readiness checks."""
+
+
+def _validate_service_name(name: str) -> str:
+    """Validate that *name* is a safe single-segment service identifier."""
+    if (
+        not isinstance(name, str)
+        or not _SERVICE_NAME_RE.fullmatch(name)
+        or ".." in name
+    ):
+        raise ValueError(
+            f"Invalid ServiceSpec.name {name!r}; must match "
+            r"[A-Za-z0-9][A-Za-z0-9_.\-]{0,63} and must not contain '..'"
+        )
+    return name
+
+
+def _validate_startup_timeout(value: float, name: str) -> float:
+    """Validate that a service startup timeout is a finite number > 0."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(
+            f"ServiceSpec({name!r}).startup_timeout_s must be a finite number > 0, "
+            f"got {value!r}"
+        )
+    return float(value)
+
+
+def _validate_grace_timeout(value: float) -> float:
+    """Validate that a shutdown grace timeout is a finite number >= 0."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+    ):
+        raise ValueError(f"grace_timeout_s must be a finite number >= 0, got {value!r}")
+    return float(value)
 
 
 def validate_loopback_host(host: str) -> str:
@@ -199,8 +243,7 @@ class ServiceSpec:
     startup_timeout_s: float = 30.0
 
     def __post_init__(self) -> None:
-        if not self.name or not self.name.strip():
-            raise ValueError("ServiceSpec.name must be non-empty")
+        _validate_service_name(self.name)
         if not self.command or not all(
             isinstance(part, str) and part != "" for part in self.command
         ):
@@ -223,10 +266,9 @@ class ServiceSpec:
             raise ValueError(
                 f"ServiceSpec({self.name!r}).port must be 0..65535, got {self.port}"
             )
-        if self.startup_timeout_s <= 0:
-            raise ValueError(
-                f"ServiceSpec({self.name!r}).startup_timeout_s must be > 0"
-            )
+        self.startup_timeout_s = _validate_startup_timeout(
+            self.startup_timeout_s, self.name
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -246,6 +288,10 @@ class ServiceSpec:
         readiness_kind = cast(ReadinessKind, str(data.get("readiness_kind", "tcp")))
         raw_cwd = data.get("cwd")
         cwd = str(raw_cwd) if raw_cwd is not None else None
+        raw_timeout = data.get("startup_timeout_s", 30.0)
+        startup_timeout_s = (
+            raw_timeout if isinstance(raw_timeout, bool) else float(raw_timeout)
+        )
         return cls(
             name=str(data["name"]),
             command=list(raw_cmd),
@@ -255,7 +301,7 @@ class ServiceSpec:
             readiness_path=str(data.get("readiness_path", "/health")),
             env=dict(raw_env),
             cwd=cwd,
-            startup_timeout_s=float(data.get("startup_timeout_s", 30.0)),
+            startup_timeout_s=startup_timeout_s,
         )
 
 
@@ -810,11 +856,13 @@ class LocalSupervisor:
     def _validate_all_specs(self) -> None:
         seen_names: set[str] = set()
         for spec in self.specs:
+            _validate_service_name(spec.name)
             if spec.name in seen_names:
                 raise SupervisorError(f"Duplicate service name: {spec.name!r}")
             seen_names.add(spec.name)
             validate_loopback_host(spec.host)
             _validate_command_and_env_loopback(spec.command, spec.env)
+            _validate_startup_timeout(spec.startup_timeout_s, spec.name)
 
     def _reap_local_proc(self, name: str) -> None:
         proc = self._procs.get(name)
@@ -876,6 +924,7 @@ class LocalSupervisor:
         tracked: Sequence[TrackedService],
         grace_timeout_s: float,
     ) -> tuple[list[str], list[str], list[str], list[str]]:
+        grace_timeout_s = _validate_grace_timeout(grace_timeout_s)
         stopped: list[str] = []
         force_killed: list[str] = []
         already_exited: list[str] = []
@@ -890,7 +939,7 @@ class LocalSupervisor:
             _signal_service_group(svc.pid, svc.pgid, signal.SIGTERM)
             pending.append(svc)
 
-        deadline = time.monotonic() + max(0.0, grace_timeout_s)
+        deadline = time.monotonic() + grace_timeout_s
         while pending and time.monotonic() < deadline:
             still_alive: list[TrackedService] = []
             for svc in pending:
@@ -933,6 +982,8 @@ class LocalSupervisor:
         if not self.state_path.exists():
             return []
         raw = json.loads(self.state_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, Mapping):
+            return []
         raw_services = raw.get("services", [])
         if not isinstance(raw_services, list):
             return []
@@ -974,9 +1025,14 @@ class LocalSupervisor:
         wrote_state = False
 
         try:
+            logs_root = self.logs_dir.resolve()
             for spec in self.specs:
                 svc_t0 = time.monotonic()
-                log_path = self.logs_dir / f"{spec.name}.log"
+                log_path = (self.logs_dir / f"{spec.name}.log").resolve()
+                if not log_path.is_relative_to(logs_root) or log_path == logs_root:
+                    raise SupervisorError(
+                        f"Refusing log path outside logs directory for {spec.name!r}: {log_path}"
+                    )
                 # Scrub ambient bind env vars from parent shell so non-loopback
                 # values like HOST=0.0.0.0 can never leak into supervised services.
                 child_env = {
@@ -1073,8 +1129,34 @@ class LocalSupervisor:
 
         Safe and idempotent across repeated invocations or separate CLI calls.
         """
+        grace_timeout_s = _validate_grace_timeout(grace_timeout_s)
         tracked = self._load_tracked_from_state()
-        if not tracked and not self._procs:
+        tracked_names = {svc.name for svc in tracked}
+        for name, proc in list(self._procs.items()):
+            if name in tracked_names:
+                continue
+            try:
+                pgid = os.getpgid(proc.pid)
+            except OSError:
+                pgid = proc.pid
+            tracked.append(
+                TrackedService(
+                    name=name,
+                    pid=proc.pid,
+                    pgid=pgid,
+                    host="127.0.0.1",
+                    port=0,
+                    readiness_kind="process",
+                    readiness_path="",
+                    command=[],
+                    log_path=str(self.logs_dir / f"{name}.log"),
+                    started_at="",
+                    startup_ms=0.0,
+                )
+            )
+            tracked_names.add(name)
+
+        if not tracked:
             state_removed = False
             if self.state_path.exists():
                 self.state_path.unlink()
@@ -1363,6 +1445,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "up":
         try:
+            _validate_grace_timeout(args.grace_timeout)
             specs = (
                 load_specs_from_config(config_arg)
                 if config_arg is not None
@@ -1413,7 +1496,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     supervisor = LocalSupervisor(specs=[], data_dir=data_dir)
 
     if args.command == "stop":
-        receipt = supervisor.stop_all(grace_timeout_s=args.grace_timeout)
+        try:
+            receipt = supervisor.stop_all(grace_timeout_s=args.grace_timeout)
+        except (SupervisorError, ValueError, OSError) as exc:
+            error_payload = {"ok": False, "error": str(exc)}
+            if as_json:
+                print(json.dumps(error_payload))
+            else:
+                print(f"error: {exc}", file=sys.stderr)
+            return 1
         _emit_output("stop", receipt.to_dict(), as_json=as_json)
         return 0 if not receipt.remaining_alive else 1
 
