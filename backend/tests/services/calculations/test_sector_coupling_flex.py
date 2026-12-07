@@ -215,6 +215,43 @@ class TestHeatPumpThermodynamics:
         assert res["cop"] <= res["cop_carnot"] + 1e-12
         assert res["cop"] == pytest.approx(res["cop_carnot"], rel=1e-9)
 
+    def test_cop_full_load_clamped_to_cop_min_at_extreme_lift(self) -> None:
+        # Extreme lift: source=-20 C (253.15 K), sink=75 C (348.15 K)
+        # Carnot = 348.15 / 95.0 = 3.6647, quality_grade=0.25 -> raw=0.9162 < cop_min=1.0
+        base_params = {
+            "source_temp_c": -20.0,
+            "sink_temp_c": 75.0,
+            "quality_grade": 0.25,
+            "cop_min": 1.0,
+            "cop_max": 8.0,
+            "degradation_coeff": 0.25,
+        }
+        full = compute_heat_pump_cop({**base_params, "part_load_ratio": 1.0})
+        half = compute_heat_pump_cop({**base_params, "part_load_ratio": 0.5})
+
+        assert full["cop_full_load"] == pytest.approx(1.0, rel=1e-9)
+        assert full["cop"] == pytest.approx(full["cop_full_load"], rel=1e-9)
+        assert full["cop"] <= full["cop_full_load"] + 1e-12
+        assert half["cop_full_load"] == pytest.approx(1.0, rel=1e-9)
+        assert half["cop"] <= half["cop_full_load"] + 1e-12
+        assert full["cop_full_load"] <= full["cop_carnot"] + 1e-12
+
+        # When thermodynamic ceiling itself is below cop_min, ceiling still dominates
+        extreme = compute_heat_pump_cop(
+            {
+                "source_temp_c": -150.0,
+                "sink_temp_c": 50.0,
+                "quality_grade": 0.25,
+                "cop_min": 2.5,
+                "cop_max": 8.0,
+                "part_load_ratio": 1.0,
+            }
+        )
+        assert extreme["cop_full_load"] == pytest.approx(
+            extreme["cop_carnot"], rel=1e-9
+        )
+        assert extreme["cop"] <= extreme["cop_full_load"] + 1e-12
+
     def test_seasonal_cop_parallel_bivalent_and_operation_limit(self) -> None:
         res = compute_seasonal_cop(
             {
@@ -929,6 +966,143 @@ class TestSectorCouplingCoordinator:
         assert res["summary_kpis"]["self_consumption_ratio"] == 0.0
         assert res["flex_up_kw"] == [0.0] * 4
         assert res["flex_down_kw"] == [0.0] * 4
+
+    def test_hp_flex_exact_en14825_part_load_electrical_delta(self) -> None:
+        cop_base = {
+            "source_temp_c": 7.0,
+            "sink_temp_c": 35.0,
+            "quality_grade": 0.45,
+            "degradation_coeff": 0.25,
+            "cop_min": 1.0,
+            "cop_max": 8.0,
+        }
+        rated_th = 20.0
+        cop_fl = float(
+            compute_heat_pump_cop({**cop_base, "part_load_ratio": 1.0})["cop"]
+        )
+        p_el_max = rated_th / cop_fl
+
+        # 1. Unbacked HP at low part-load (CR=0.1 -> CR=1.0): exact delta prevents +33% overestimate
+        res_unbacked = evaluate_sector_coupling_flexibility(
+            {
+                "horizon_steps": 1,
+                "dt_hours": 1.0,
+                "thermal_demand_kw": [2.0],
+                "heat_pump": {
+                    "rated_thermal_kw": rated_th,
+                    "source_temp_c": 7.0,
+                    "sink_temp_c": 35.0,
+                    "quality_grade": 0.45,
+                    "degradation_coeff": 0.25,
+                    "cop_min": 1.0,
+                    "cop_max": 8.0,
+                    "thermal_dispatch_kw": [2.0],
+                },
+            }
+        )
+        hp_el_low = res_unbacked["subsystems"]["heat_pump"]["electric_kw"][0]
+        hp_down_unbacked = res_unbacked["flex_by_asset"]["heat_pump"]["flex_down_kw"][0]
+        expected_down_unbacked = p_el_max - hp_el_low
+        assert hp_down_unbacked == pytest.approx(expected_down_unbacked, rel=1e-9)
+        assert hp_el_low + hp_down_unbacked <= p_el_max + 1e-12
+        # Confirm naive (cap - q) / cop_fl would overestimate by ~33.3%
+        naive_down = (rated_th - 2.0) / cop_fl
+        assert naive_down > hp_down_unbacked * 1.3
+
+        # 2. TES-backed HP: partial upward turndown (CR=0.5 -> 0.3) and partial ramp-up (0.5 -> 0.8)
+        cop_05 = float(
+            compute_heat_pump_cop({**cop_base, "part_load_ratio": 0.5})["cop"]
+        )
+        cop_08 = float(
+            compute_heat_pump_cop({**cop_base, "part_load_ratio": 0.8})["cop"]
+        )
+        cop_03 = float(
+            compute_heat_pump_cop({**cop_base, "part_load_ratio": 0.3})["cop"]
+        )
+        p_el_05 = 10.0 / cop_05
+        p_el_08 = 16.0 / cop_08
+        p_el_03 = 6.0 / cop_03
+
+        res_partial = evaluate_sector_coupling_flexibility(
+            {
+                "horizon_steps": 2,
+                "dt_hours": 1.0,
+                "thermal_demand_kw": [10.0, 0.0],
+                "heat_pump": {
+                    "rated_thermal_kw": rated_th,
+                    "source_temp_c": 7.0,
+                    "sink_temp_c": 35.0,
+                    "quality_grade": 0.45,
+                    "degradation_coeff": 0.25,
+                    "cop_min": 1.0,
+                    "cop_max": 8.0,
+                    "thermal_dispatch_kw": [10.0, 0.0],
+                },
+                "thermal_storage": {
+                    "volume_liters": 5000.0,
+                    "temp_min_c": 35.0,
+                    "temp_max_c": 75.0,
+                    "initial_temp_c": 55.0,
+                    "ambient_temp_c": 20.0,
+                    "ua_w_per_k": 0.0,
+                    "max_charge_kw": 6.0,
+                    "max_discharge_kw": 4.0,
+                },
+            }
+        )
+        hp_el_partial = res_partial["subsystems"]["heat_pump"]["electric_kw"]
+        hp_up_partial = res_partial["flex_by_asset"]["heat_pump"]["flex_up_kw"]
+        hp_down_partial = res_partial["flex_by_asset"]["heat_pump"]["flex_down_kw"]
+
+        # Step 0: partial turndown (10 -> 6 kW) & partial ramp-up (10 -> 16 kW)
+        assert hp_el_partial[0] == pytest.approx(p_el_05, rel=1e-9)
+        assert hp_up_partial[0] == pytest.approx(p_el_05 - p_el_03, rel=1e-9)
+        assert (
+            hp_up_partial[0] < 4.0 / cop_05
+        )  # strictly less than constant-COP approximation
+        assert hp_down_partial[0] == pytest.approx(p_el_08 - p_el_05, rel=1e-9)
+        assert hp_el_partial[0] + hp_down_partial[0] <= p_el_max + 1e-12
+
+        # Step 1: cold start from 0 kW to 6 kW (CR=0.3) includes cycling overhead
+        assert hp_el_partial[1] == 0.0
+        assert hp_up_partial[1] == 0.0
+        assert hp_down_partial[1] == pytest.approx(p_el_03, rel=1e-9)
+        assert hp_down_partial[1] <= p_el_max + 1e-12
+
+        # 3. TES-backed HP full shutdown (tes_dis_headroom >= hp_th_kw) recovers 100% of hp_el_kw
+        res_full_off = evaluate_sector_coupling_flexibility(
+            {
+                "horizon_steps": 1,
+                "dt_hours": 1.0,
+                "thermal_demand_kw": [10.0],
+                "heat_pump": {
+                    "rated_thermal_kw": rated_th,
+                    "source_temp_c": 7.0,
+                    "sink_temp_c": 35.0,
+                    "quality_grade": 0.45,
+                    "degradation_coeff": 0.25,
+                    "cop_min": 1.0,
+                    "cop_max": 8.0,
+                    "thermal_dispatch_kw": [10.0],
+                },
+                "thermal_storage": {
+                    "volume_liters": 5000.0,
+                    "temp_min_c": 35.0,
+                    "temp_max_c": 75.0,
+                    "initial_temp_c": 55.0,
+                    "ambient_temp_c": 20.0,
+                    "ua_w_per_k": 0.0,
+                    "max_charge_kw": 20.0,
+                    "max_discharge_kw": 15.0,
+                },
+            }
+        )
+        assert res_full_off["flex_by_asset"]["heat_pump"]["flex_up_kw"][
+            0
+        ] == pytest.approx(p_el_05, rel=1e-9)
+        assert res_full_off["flex_by_asset"]["heat_pump"]["flex_down_kw"][
+            0
+        ] == pytest.approx(p_el_max - p_el_05, rel=1e-9)
 
 
 # ---------------------------------------------------------------------------

@@ -335,7 +335,7 @@ def compute_heat_pump_cop(params: Mapping[str, Any]) -> dict[str, Any]:
         cop = _clamp(cop_unclamped, cop_min, cop_max)
     else:
         cop_full_load_raw = quality_grade * active_ceiling
-        cop_full_load = min(cop_max, cop_full_load_raw, active_ceiling)
+        cop_full_load = min(_clamp(cop_full_load_raw, cop_min, cop_max), active_ceiling)
         cop_pl_raw = cop_full_load_raw * part_load_factor
         # Clamp to [cop_min, cop_max], then strictly enforce thermodynamic ceiling
         cop = min(_clamp(cop_pl_raw, cop_min, cop_max), active_ceiling)
@@ -1931,7 +1931,7 @@ def evaluate_sector_coupling_flexibility(params: Mapping[str, Any]) -> dict[str,
     hp_backup_th_kw = list(zeros)
     hp_cop_series = list(zeros)
     hp_cap_series = list(zeros)
-    hp_fl_cop_series = list(zeros)
+    hp_cop_base_params: list[dict[str, Any]] = []
 
     if hp_cfg is not None:
         if not isinstance(hp_cfg, Mapping):
@@ -2027,8 +2027,8 @@ def evaluate_sector_coupling_flexibility(params: Mapping[str, Any]) -> dict[str,
             q_hp = min(target_th, cap_t)
             q_bak = max(0.0, target_th - q_hp) if use_backup else 0.0
 
-            # Full-load COP for downward flex headroom evaluation
-            fl_params: dict[str, Any] = {
+            # Base COP parameters (full-load at CR=1.0) reused for part-load flex deltas
+            base_cop_params: dict[str, Any] = {
                 "source_temp_c": t_src,
                 "sink_temp_c": t_snk,
                 "quality_grade": hp_quality,
@@ -2038,15 +2038,15 @@ def evaluate_sector_coupling_flexibility(params: Mapping[str, Any]) -> dict[str,
                 "cop_max": hp_cop_max,
             }
             if source_glide > 0.0:
-                fl_params["source_out_temp_c"] = t_src - source_glide
+                base_cop_params["source_out_temp_c"] = t_src - source_glide
             if sink_glide > 0.0:
-                fl_params["sink_in_temp_c"] = t_snk - sink_glide
-            fl_cop = float(compute_heat_pump_cop(fl_params)["cop"])
-            hp_fl_cop_series[t] = fl_cop
+                base_cop_params["sink_in_temp_c"] = t_snk - sink_glide
+            hp_cop_base_params.append(base_cop_params)
+            fl_cop = float(compute_heat_pump_cop(base_cop_params)["cop"])
 
             if q_hp > 0.0 and cap_t > 0.0:
                 cr = _clamp(q_hp / cap_t, _EPS, 1.0)
-                pl_params = dict(fl_params)
+                pl_params = dict(base_cop_params)
                 pl_params["part_load_ratio"] = cr
                 cop_t = float(compute_heat_pump_cop(pl_params)["cop"])
                 hp_cop_series[t] = cop_t
@@ -2126,9 +2126,17 @@ def evaluate_sector_coupling_flexibility(params: Mapping[str, Any]) -> dict[str,
             if tes_cfg is not None
             else False
         )
+
+        def _hp_electric_at(step: int, q_target: float, cap_kw: float) -> float:
+            if q_target <= 0.0 or cap_kw <= 0.0:
+                return 0.0
+            cr_new = _clamp(q_target / cap_kw, _EPS, 1.0)
+            target_params = dict(hp_cop_base_params[step])
+            target_params["part_load_ratio"] = cr_new
+            cop_target = float(compute_heat_pump_cop(target_params)["cop"])
+            return q_target / cop_target if cop_target > 0.0 else 0.0
+
         for t in range(horizon_steps):
-            cop_t = hp_cop_series[t]
-            fl_cop_t = hp_fl_cop_series[t]
             cap_t = hp_cap_series[t]
 
             if require_tes_backing:
@@ -2137,15 +2145,21 @@ def evaluate_sector_coupling_flexibility(params: Mapping[str, Any]) -> dict[str,
                 q_bak_off = min(hp_backup_th_kw[t], avail_dis)
                 rem_dis = max(0.0, avail_dis - q_bak_off)
                 q_hp_off = min(hp_th_kw[t], rem_dis)
-                hp_up = q_bak_off + (q_hp_off / cop_t if cop_t > 0.0 else 0.0)
+                q_down_target = max(0.0, hp_th_kw[t] - q_hp_off)
+                p_el_low = _hp_electric_at(t, q_down_target, cap_t)
+                hp_up = q_bak_off + max(0.0, hp_el_kw[t] - p_el_low)
 
                 # Downward flex: HP ramps up to store extra heat into TES charge headroom
                 q_hp_extra = min(max(0.0, cap_t - hp_th_kw[t]), tes_ch_headroom[t])
-                hp_down = q_hp_extra / fl_cop_t if fl_cop_t > 0.0 else 0.0
+                q_up_target = hp_th_kw[t] + q_hp_extra
+                p_el_high = _hp_electric_at(t, q_up_target, cap_t)
+                hp_down = max(0.0, p_el_high - hp_el_kw[t])
             else:
                 hp_up = hp_el_kw[t] + hp_backup_el_kw[t]
                 q_hp_extra = max(0.0, cap_t - hp_th_kw[t])
-                hp_down = q_hp_extra / fl_cop_t if fl_cop_t > 0.0 else 0.0
+                q_up_target = hp_th_kw[t] + q_hp_extra
+                p_el_high = _hp_electric_at(t, q_up_target, cap_t)
+                hp_down = max(0.0, p_el_high - hp_el_kw[t])
 
             hp_flex_up[t] = max(0.0, hp_up)
             hp_flex_down[t] = max(0.0, hp_down)
