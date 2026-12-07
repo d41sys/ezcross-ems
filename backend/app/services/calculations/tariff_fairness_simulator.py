@@ -403,8 +403,11 @@ def _allocate_proportional(
     bills = [unit_rate * d for d in determinants]
     residual = revenue_target_eur - math.fsum(bills)
     if abs(residual) > 0.0:
-        # Proportional floating-point refinement preserves exact symmetry
-        bills = [b + residual * (d / total_det) for b, d in zip(bills, determinants)]
+        # Proportional floating-point refinement preserves exact symmetry and zero bills
+        bills = [
+            b + residual * (d / total_det) if d > 0.0 else 0.0
+            for b, d in zip(bills, determinants)
+        ]
     return bills, unit_rate, False, None
 
 
@@ -607,7 +610,7 @@ def _solve_ramsey_pricing(
     if abs(residual) > 0.0:
         bill_sum = math.fsum(bills)
         if bill_sum > _ZERO_DETERMINANT_TOL:
-            bills = [b + residual * (b / bill_sum) for b in bills]
+            bills = [b + residual * (b / bill_sum) if b > 0.0 else 0.0 for b in bills]
             for i in active_indices:
                 unit_prices[i] = bills[i] / volumes_kwh[i]
 
@@ -1887,7 +1890,9 @@ def simulate_network_tariff(payload: dict[str, Any]) -> dict[str, Any]:
         bills = [fixed_charge_per_customer + rb for rb in res_bills]
         rem = r_dso - math.fsum(bills)
         if abs(rem) > 0.0:
-            bills = [b + rem / n for b in bills]
+            bill_sum = math.fsum(bills)
+            if bill_sum > _ZERO_DETERMINANT_TOL:
+                bills = [b + rem * (b / bill_sum) if b > 0.0 else 0.0 for b in bills]
     else:
         # tariff_type == "ramsey"
         ramsey_mode = _require_non_empty_str(

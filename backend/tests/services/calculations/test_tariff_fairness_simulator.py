@@ -1472,3 +1472,45 @@ def test_randomized_110_ramsey_and_tariff_revenue_adequacy_verification() -> Non
     )
     assert zero_ramsey["revenue_adequate"] is True
     assert zero_ramsey["total_collected_eur"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "r_dso",
+    [12345.67, 1.0, 999.99, 100000.0 / 3.0, 777777.77, 1e6 + 0.13],
+)
+@pytest.mark.parametrize(
+    "zero_fixed_cfg",
+    [
+        {"two_part_fixed_share": 0.0},
+        {"fixed_charge_per_customer_eur": 0.0},
+    ],
+)
+def test_two_part_zero_fixed_charge_with_pure_exporter_never_produces_negative_bill(
+    r_dso: float,
+    zero_fixed_cfg: dict[str, float],
+) -> None:
+    """Regression: 1-ULP rounding overshoot must never drive a zero-bill exporter negative."""
+    customers: list[dict[str, Any]] = [
+        {
+            "customer_id": "exporter",
+            "is_prosumer": True,
+            "load_kw": [0.0],
+            "pv_generation_kw": [5.0],
+        },
+        {"customer_id": "c1", "load_kw": [1.0]},
+        {"customer_id": "c2", "load_kw": [10.0]},
+    ]
+    payload: dict[str, Any] = {
+        "customers": customers,
+        "dso_revenue_requirement_eur": r_dso,
+        "tariff_type": "two_part",
+        **zero_fixed_cfg,
+    }
+    res = simulate_network_tariff(payload)
+    bills = [row["bill_eur"] for row in res["customer_bills"]]
+
+    assert bills[0] == 0.0
+    assert all(b >= 0.0 for b in bills)
+    assert res["revenue_adequate"] is True
+    assert abs(math.fsum(bills) - r_dso) < 1e-9
+    assert res["fairness"]["gini_coefficient"] >= 0.0
