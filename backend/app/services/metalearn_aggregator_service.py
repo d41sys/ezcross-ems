@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -49,19 +51,115 @@ METALEARN_DATA_ROOT = (
 )
 
 
+def _require_int(
+    label: str,
+    raw: Any,
+    *,
+    min_value: int | None = None,
+    max_value: int | None = None,
+) -> int:
+    if isinstance(raw, bool) or not isinstance(raw, (int, np.integer)):
+        raise ValueError(f"{label} must be an integer, got {raw!r}")
+    value = int(raw)
+    if min_value is not None and value < min_value:
+        raise ValueError(f"{label} must be >= {min_value}, got {value}")
+    if max_value is not None and value > max_value:
+        raise ValueError(f"{label} must be <= {max_value}, got {value}")
+    return value
+
+
+def _require_finite_float(
+    label: str,
+    raw: Any,
+    *,
+    min_value: float | None = None,
+    strict_min: bool = False,
+) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, np.number)):
+        raise ValueError(f"{label} must be a finite number, got {raw!r}")
+    value = float(raw)
+    if not math.isfinite(value):
+        raise ValueError(f"{label} must be a finite number, got {raw!r}")
+    if min_value is not None:
+        if strict_min and value <= min_value:
+            raise ValueError(f"{label} must be > {min_value}, got {value}")
+        if not strict_min and value < min_value:
+            raise ValueError(f"{label} must be >= {min_value}, got {value}")
+    return value
+
+
+def _finite_or_zero(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.number)):
+        return 0.0
+    numeric = float(value)
+    return numeric if math.isfinite(numeric) else 0.0
+
+
+def _finite_1d_array(label: str, raw: Any) -> np.ndarray[Any, np.dtype[np.float64]]:
+    try:
+        arr = np.asarray(raw, dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be numeric, got {type(raw).__name__}") from exc
+    if arr.size == 0:
+        raise ValueError(f"{label} must not be empty")
+    if not bool(np.all(np.isfinite(arr))):
+        raise ValueError(f"{label} contains non-finite values")
+    return arr
+
+
+def _resolve_dataset_dir(dataset_name: str) -> Path:
+    """Resolve ``dataset_name`` strictly as a direct child of ``METALEARN_DATA_ROOT``."""
+    if (
+        not isinstance(dataset_name, str)
+        or not dataset_name
+        or dataset_name in (".", "..")
+        or "/" in dataset_name
+        or "\\" in dataset_name
+        or "\x00" in dataset_name
+        or Path(dataset_name).name != dataset_name
+    ):
+        raise ValueError(f"Invalid MetaLearn dataset name: {dataset_name!r}")
+    root = METALEARN_DATA_ROOT.resolve()
+    candidate = (METALEARN_DATA_ROOT / dataset_name).resolve()
+    if candidate == root or not candidate.is_relative_to(root):
+        raise ValueError(f"Invalid MetaLearn dataset name: {dataset_name!r}")
+    return candidate
+
+
 def list_metalearn_datasets() -> list[str]:
     """Return names of MetaLearn dataset folders."""
-    if not METALEARN_DATA_ROOT.exists():
+    if not METALEARN_DATA_ROOT.is_dir():
         return []
-    return sorted(p.name for p in METALEARN_DATA_ROOT.iterdir() if p.is_dir())
+    root = METALEARN_DATA_ROOT.resolve()
+    names: list[str] = []
+    for entry in METALEARN_DATA_ROOT.iterdir():
+        if not entry.is_dir():
+            continue
+        resolved = entry.resolve()
+        if resolved != root and resolved.is_relative_to(root):
+            names.append(entry.name)
+    return sorted(names)
 
 
 def _load_schema(dataset_name: str) -> dict[str, Any]:
-    schema_path = METALEARN_DATA_ROOT / dataset_name / "schema.json"
-    if not schema_path.exists():
+    dataset_dir = _resolve_dataset_dir(dataset_name)
+    schema_path = dataset_dir / "schema.json"
+    root = METALEARN_DATA_ROOT.resolve()
+    resolved_schema = schema_path.resolve()
+    if not schema_path.is_file() or not resolved_schema.is_relative_to(root):
         raise ValueError(f"Unknown MetaLearn dataset: {dataset_name!r}")
-    schema: dict[str, Any] = json.loads(schema_path.read_text())
-    return schema
+    try:
+        raw_text = resolved_schema.read_text(encoding="utf-8")
+        parsed: Any = json.loads(raw_text)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"Invalid MetaLearn schema for dataset {dataset_name!r}: {exc}"
+        ) from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(
+            f"Invalid MetaLearn schema for dataset {dataset_name!r}: expected JSON object"
+        )
+    return parsed
 
 
 _USABLE_BUILDING_PATTERN = re.compile(r"^Building_\d+$")
@@ -80,19 +178,27 @@ def _usable_building_names(schema: dict[str, Any]) -> list[str]:
     ``Building_16``), so this mirrors that rather than the raw schema.json
     key set.
     """
+    buildings = schema.get("buildings")
+    if not isinstance(buildings, dict):
+        return []
     return [
         name
-        for name in schema.get("buildings", {})
-        if _USABLE_BUILDING_PATTERN.match(name)
+        for name in buildings
+        if isinstance(name, str) and _USABLE_BUILDING_PATTERN.match(name)
     ]
 
 
 def _is_dataset_compatible(schema: dict[str, Any]) -> bool:
     """Return True if schema contains only MetaLearn-compatible types."""
-    reward_type = str(schema.get("reward_function", {}).get("type", ""))
-    if reward_type.startswith("citylearn."):
+    reward_fn = schema.get("reward_function")
+    if isinstance(reward_fn, dict):
+        reward_type = str(reward_fn.get("type", ""))
+        if reward_type.startswith("citylearn."):
+            return False
+    buildings = schema.get("buildings")
+    if not isinstance(buildings, dict):
         return False
-    for b_data in schema.get("buildings", {}).values():
+    for b_data in buildings.values():
         if not isinstance(b_data, dict):
             continue
         b_type = str(b_data.get("type", ""))
@@ -120,9 +226,13 @@ def list_metalearn_dataset_summaries() -> list[dict[str, Any]]:
     summaries: list[dict[str, Any]] = []
     for name in list_metalearn_datasets():
         schema_path = METALEARN_DATA_ROOT / name / "schema.json"
-        if not schema_path.exists():
+        if not schema_path.is_file():
             continue
-        schema = _load_schema(name)
+        try:
+            schema = _load_schema(name)
+        except ValueError as exc:
+            logger.warning("Skipping MetaLearn dataset %r: %s", name, exc)
+            continue
         if not _is_dataset_compatible(schema):
             continue
         building_count = len(_usable_building_names(schema))
@@ -157,12 +267,26 @@ def _relabel_schema_buildings(
     profile the user picked in the wizard. Unmapped entries keep the
     positional fallback.
     """
+    if not isinstance(real_names, list) or not real_names:
+        raise ValueError("buildings must be a non-empty list of building names")
+    if any(not isinstance(name, str) or not name.strip() for name in real_names):
+        raise ValueError("building names must be non-empty strings")
+    if len(set(real_names)) != len(real_names):
+        raise ValueError("building names must be unique")
+
     canned_names = _usable_building_names(schema)
     if len(real_names) > len(canned_names):
         raise ValueError(
             f"MetaLearn dataset only has {len(canned_names)} building "
             f"profiles; {len(real_names)} buildings were requested."
         )
+    if profile_map is not None:
+        if not isinstance(profile_map, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in profile_map.items()
+        ):
+            raise ValueError(
+                "profile_map must map real building names to dataset profile names (str -> str)"
+            )
     if profile_map:
         unknown = set(profile_map) - set(real_names)
         if unknown:
@@ -170,28 +294,25 @@ def _relabel_schema_buildings(
                 "profile_map references buildings not in 'buildings': "
                 f"{sorted(unknown)}"
             )
-        missing = [name for name in real_names if name not in profile_map]
-        fallback = canned_names[len(real_names) - len(missing) :] if missing else []
-        relabeled = dict(schema)
-        relabeled["buildings"] = {}
-        used: set[str] = set()
-        for real_name in real_names:
-            canned = profile_map.get(real_name)
-            if canned is None:
-                canned = next(
-                    (
-                        c
-                        for c in canned_names
-                        if c not in used and c not in set(profile_map.values())
-                    ),
-                    fallback.pop(0),
-                )
-            if canned not in schema["buildings"]:
+        mapped_values = list(profile_map.values())
+        if len(set(mapped_values)) != len(mapped_values):
+            raise ValueError(
+                "profile_map cannot assign multiple buildings to the same dataset profile"
+            )
+        canned_set = set(canned_names)
+        for canned in mapped_values:
+            if canned not in canned_set:
                 raise ValueError(
                     f"profile_map references unknown dataset profile {canned!r}"
                 )
-            used.add(canned)
-            relabeled["buildings"][real_name] = schema["buildings"][canned]
+        mapped_value_set = set(mapped_values)
+        available_fallbacks = [c for c in canned_names if c not in mapped_value_set]
+        relabeled = dict(schema)
+        relabeled["buildings"] = {}
+        for real_name in real_names:
+            mapped = profile_map.get(real_name)
+            selected = mapped if mapped is not None else available_fallbacks.pop(0)
+            relabeled["buildings"][real_name] = schema["buildings"][selected]
         return relabeled
     relabeled = dict(schema)
     relabeled["buildings"] = {
@@ -202,12 +323,15 @@ def _relabel_schema_buildings(
 
 
 def _dt_hours(seconds_per_time_step: int) -> float:
-    return seconds_per_time_step / 3600.0
+    seconds = _require_int("seconds_per_time_step", seconds_per_time_step, min_value=1)
+    return seconds / 3600.0
 
 
 def _time_step_label(time_step: int, seconds_per_time_step: int) -> str:
     """HH:MM wall-clock label: timeStep 1 at 900s cadence is 00:15, not 01:00."""
-    minutes = (time_step * seconds_per_time_step) // 60
+    step = _require_int("time_step", time_step)
+    seconds = _require_int("seconds_per_time_step", seconds_per_time_step, min_value=1)
+    minutes = (step * seconds) // 60
     return f"{minutes // 60 % 24:02d}:{minutes % 60:02d}"
 
 
@@ -224,7 +348,7 @@ def run_metalearn_aggregator(
     time_limit: float = 200.0,
     mip_gap: float | None = None,
     max_episodes: int | None = None,
-    progress_callback: Any = None,
+    progress_callback: Callable[[int, int], Any] | None = None,
     profile_map: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run the real MetaLearn bilevel aggregator over rolling daily episodes.
@@ -240,8 +364,38 @@ def run_metalearn_aggregator(
     the dataset's own "Building_1".."Building_16" keys. ``profile_map``
     (real name -> canned profile) overrides the positional default.
     """
+    random_seed = _require_int(
+        "random_seed", random_seed, min_value=0, max_value=2**32 - 1
+    )
+    simulation_start_time_step = _require_int(
+        "simulation_start_time_step", simulation_start_time_step, min_value=0
+    )
+    if simulation_end_time_step is not None:
+        simulation_end_time_step = _require_int(
+            "simulation_end_time_step",
+            simulation_end_time_step,
+            min_value=simulation_start_time_step,
+        )
+    episode_time_steps = _require_int(
+        "episode_time_steps", episode_time_steps, min_value=1
+    )
+    seconds_per_time_step = _require_int(
+        "seconds_per_time_step", seconds_per_time_step, min_value=1
+    )
+    grid_nominal_power = _require_finite_float(
+        "grid_nominal_power", grid_nominal_power, min_value=0.0, strict_min=True
+    )
+    time_limit = _require_finite_float(
+        "time_limit", time_limit, min_value=0.0, strict_min=True
+    )
+    if mip_gap is not None:
+        mip_gap = _require_finite_float("mip_gap", mip_gap, min_value=0.0)
+    if max_episodes is not None:
+        max_episodes = _require_int("max_episodes", max_episodes, min_value=1)
+
     np.random.seed(random_seed)
 
+    dataset_dir = _resolve_dataset_dir(dataset_name)
     raw_schema = _load_schema(dataset_name)
     if not _is_dataset_compatible(raw_schema):
         raise ValueError(
@@ -253,7 +407,7 @@ def run_metalearn_aggregator(
         buildings,
         profile_map,
     )
-    root_directory = str(METALEARN_DATA_ROOT / dataset_name)
+    root_directory = str(dataset_dir)
 
     env_kwargs: dict[str, Any] = dict(
         central_agent=True,
@@ -267,7 +421,7 @@ def run_metalearn_aggregator(
 
     env = MetaLearnEnv(schema, root_directory=root_directory, **env_kwargs)
 
-    settings = OptimizerSettings(
+    optimizer_settings = OptimizerSettings(
         scheduling_mode="aggregator",
         time_steps=None,
         replan_frequency=episode_time_steps,
@@ -278,27 +432,42 @@ def run_metalearn_aggregator(
         grid_nominal_power=grid_nominal_power,
     )
 
-    total_episodes = env.get_max_episodes
-    n_episodes = min(max_episodes, total_episodes) if max_episodes else total_episodes
+    total_episodes = int(env.get_max_episodes)
+    n_episodes = (
+        min(max_episodes, total_episodes)
+        if max_episodes is not None
+        else total_episodes
+    )
 
     episode_frames: list[pd.DataFrame] = []
     objectives: list[float] = []
     errors: list[str] = []
+    last_solved_result: Any = None
 
-    for episode_i in range(n_episodes):
+    for episode_i in range(max(n_episodes, 0)):
         env.reset()
-        agent = DayAheadAgent(env, settings=settings)
+        agent = DayAheadAgent(env, settings=optimizer_settings)
         results = agent.predict(mode="aggregator")
         aggregator_result = results["aggregator"]
         if not aggregator_result.solved:
             errors.append(f"episode {episode_i}: {aggregator_result.status_name}")
             continue
-        objectives.append(float(aggregator_result.objective))
+        try:
+            episode_objective = _require_finite_float(
+                "aggregator objective", aggregator_result.objective
+            )
+        except ValueError:
+            errors.append(
+                f"episode {episode_i}: non-finite objective {aggregator_result.objective!r}"
+            )
+            continue
+        last_solved_result = aggregator_result
+        objectives.append(episode_objective)
         episode_frames.append(agent.episode_info)
         if progress_callback is not None:
             progress_callback(episode_i + 1, n_episodes)
 
-    if not episode_frames:
+    if not episode_frames or last_solved_result is None:
         raise RuntimeError(
             f"MetaLearn aggregator produced no solved episodes "
             f"({n_episodes} attempted). Errors: {errors[:5]}"
@@ -310,48 +479,69 @@ def run_metalearn_aggregator(
     bounds: dict[str, dict[str, float]] = {}
     for building in env.buildings:
         storage = building.electrical_storage
-        min_soc = 1.0 - storage.depth_of_discharge
+        capacity = _require_finite_float(
+            f"{building.name} storage capacity", storage.capacity, min_value=0.0
+        )
+        dod = _require_finite_float(
+            f"{building.name} storage depth_of_discharge",
+            storage.depth_of_discharge,
+            min_value=0.0,
+        )
+        min_soc = max(0.0, 1.0 - dod)
         bounds[building.name] = {
-            "min_soe": min_soc * storage.capacity,
-            "max_soe": storage.capacity,
+            "min_soe": min_soc * capacity,
+            "max_soe": capacity,
         }
 
-    nominal = settings.aggregator_grid_nominal_power
+    nominal = optimizer_settings.aggregator_grid_nominal_power
     if nominal is None:
-        nominal = settings.grid_nominal_power * len(buildings)
-    aggregator_grid_max_energy = nominal * _dt_hours(seconds_per_time_step)
+        nominal = optimizer_settings.grid_nominal_power * len(buildings)
+    nominal_val = _require_finite_float(
+        "aggregator_grid_nominal_power", nominal, min_value=0.0
+    )
+    aggregator_grid_max_energy = nominal_val * _dt_hours(seconds_per_time_step)
 
     solver_evidence = _extract_solver_evidence(
-        aggregator_result=aggregator_result,
+        aggregator_result=last_solved_result,
         building_bounds=bounds,
         aggregator_grid_max_energy=aggregator_grid_max_energy,
         objectives=objectives,
     )
     solver_settings = {
-        "scheduling_mode": settings.scheduling_mode,
-        "episode_time_steps": settings.replan_frequency,
-        "use_forecast": settings.use_forecast,
-        "time_limit": settings.time_limit,
-        "grid_nominal_power": settings.grid_nominal_power,
-        "aggregator_grid_nominal_power": settings.aggregator_grid_nominal_power,
-        "prosumer_retail_import_price": settings.prosumer_retail_import_price,
-        "prosumer_retail_export_price": settings.prosumer_retail_export_price,
-        "mip_gap": settings.mip_gap,
+        "scheduling_mode": optimizer_settings.scheduling_mode,
+        "episode_time_steps": optimizer_settings.replan_frequency,
+        "use_forecast": optimizer_settings.use_forecast,
+        "time_limit": optimizer_settings.time_limit,
+        "grid_nominal_power": optimizer_settings.grid_nominal_power,
+        "aggregator_grid_nominal_power": optimizer_settings.aggregator_grid_nominal_power,
+        "prosumer_retail_import_price": optimizer_settings.prosumer_retail_import_price,
+        "prosumer_retail_export_price": optimizer_settings.prosumer_retail_export_price,
+        "mip_gap": optimizer_settings.mip_gap,
         "random_seed": random_seed,
     }
+    raw_mip_gap = last_solved_result.mip_gap
+    reported_mip_gap = (
+        float(raw_mip_gap)
+        if raw_mip_gap is not None
+        and not isinstance(raw_mip_gap, bool)
+        and math.isfinite(float(raw_mip_gap))
+        else None
+    )
+    reported_objective = _finite_or_zero(last_solved_result.objective)
     solver_status = {
-        "status_name": aggregator_result.status_name,
-        "objective": float(aggregator_result.objective or 0.0),
-        "mip_gap": (
-            float(aggregator_result.mip_gap)
-            if aggregator_result.mip_gap is not None
-            else None
-        ),
+        "status_name": last_solved_result.status_name,
+        "objective": reported_objective,
+        "mip_gap": reported_mip_gap,
     }
 
     episodes_df = pd.concat(episode_frames, ignore_index=True)
     payload = _build_experiment_results(
-        episodes_df, objectives, errors, buildings, seconds_per_time_step, settings
+        episodes_df,
+        objectives,
+        errors,
+        buildings,
+        seconds_per_time_step,
+        optimizer_settings,
     )
     payload["solverEvidence"] = solver_evidence
     payload["solverSettings"] = solver_settings
@@ -360,13 +550,9 @@ def run_metalearn_aggregator(
         f"MetaLearn bilevel aggregator: {n_episodes} episode(s) attempted, "
         f"{len(objectives)} solved"
         + (f", {len(errors)} failed" if errors else "")
-        + f". Status: {aggregator_result.status_name}"
-        + (
-            f", MIP gap {aggregator_result.mip_gap:.2e}"
-            if aggregator_result.mip_gap is not None
-            else ""
-        )
-        + f". Objective €{float(aggregator_result.objective or 0.0):.2f} "
+        + f". Status: {last_solved_result.status_name}"
+        + (f", MIP gap {reported_mip_gap:.2e}" if reported_mip_gap is not None else "")
+        + f". Objective €{reported_objective:.2f} "
         + f"({len(buildings)} building(s), {len(episodes_df)} dispatch rows)."
     )
     return payload
@@ -391,17 +577,42 @@ def _extract_solver_evidence(
     solution: storage SoE distance to its capacity / min-SoE bounds at the
     most binding time step, and the aggregator grid import/export headroom.
     """
-    variables = aggregator_result.variables
+    aggregator_grid_max_energy = _require_finite_float(
+        "aggregator_grid_max_energy", aggregator_grid_max_energy, min_value=0.0
+    )
+    finite_objectives = [_require_finite_float("objective", obj) for obj in objectives]
+    variables = getattr(aggregator_result, "variables", None)
+    if (
+        not isinstance(variables, dict)
+        or not isinstance(variables.get("buildings"), dict)
+        or not isinstance(variables.get("aggregator_grid"), dict)
+    ):
+        raise ValueError(
+            "aggregator_result.variables must contain 'buildings' and 'aggregator_grid' mappings"
+        )
 
     # -- Objective decomposition (EUR, exact set_aggregator_objective terms) --
     components: dict[str, float] = {}
     per_building_terms: dict[str, dict[str, float]] = {}
     for name, block in variables["buildings"].items():
-        energy_import = np.asarray(block["grid"]["energy_import"], dtype=float)
-        energy_export = np.asarray(block["grid"]["energy_export"], dtype=float)
-        buy = np.asarray(block["prosumer_buy_electricity_pricing"], dtype=float)
-        sell = np.asarray(block["prosumer_sell_electricity_pricing"], dtype=float)
-        da = np.asarray(block["day_ahead_electricity_pricing"], dtype=float)
+        energy_import = _finite_1d_array(
+            f"{name} energy_import", block["grid"]["energy_import"]
+        )
+        energy_export = _finite_1d_array(
+            f"{name} energy_export", block["grid"]["energy_export"]
+        )
+        buy = _finite_1d_array(
+            f"{name} prosumer_buy_electricity_pricing",
+            block["prosumer_buy_electricity_pricing"],
+        )
+        sell = _finite_1d_array(
+            f"{name} prosumer_sell_electricity_pricing",
+            block["prosumer_sell_electricity_pricing"],
+        )
+        da = _finite_1d_array(
+            f"{name} day_ahead_electricity_pricing",
+            block["day_ahead_electricity_pricing"],
+        )
 
         import_term = float(np.sum(energy_import * (buy - da)))
         export_term = float(np.sum(energy_export * (da - sell)))
@@ -413,13 +624,18 @@ def _extract_solver_evidence(
         components[f"{name} export margin"] = export_term
 
     recomputed_total = float(sum(components.values()))
-    solver_total = float(aggregator_result.objective or 0.0)
+    raw_objective = getattr(aggregator_result, "objective", None)
+    solver_total = (
+        0.0
+        if raw_objective is None
+        else _require_finite_float("aggregator_result.objective", raw_objective)
+    )
 
     objective_payload = {
         "components": {k: round(v, 6) for k, v in components.items()},
         "total": round(solver_total, 6),
         "recomputed_total": round(recomputed_total, 6),
-        "episodes_objective_sum": round(float(sum(objectives)), 6),
+        "episodes_objective_sum": round(float(sum(finite_objectives)), 6),
     }
 
     # -- Constraint activity: exact variable-bound slacks (kWh) --------------
@@ -428,12 +644,20 @@ def _extract_solver_evidence(
     # Storage SoE slack: [min_soe, max_soe=capacity] from solver bounds, the
     # tightest margin over the horizon per building.
     for name, bounds in building_bounds.items():
-        soe = np.asarray(
+        if name not in variables["buildings"]:
+            raise ValueError(
+                f"Building {name!r} missing from aggregator_result.variables['buildings']"
+            )
+        soe = _finite_1d_array(
+            f"{name} electrical_storage.soe",
             variables["buildings"][name]["electrical_storage"]["soe"],
-            dtype=float,
         )
-        min_soe = bounds["min_soe"]
-        max_soe = bounds["max_soe"]
+        min_soe = _require_finite_float(f"{name} min_soe", bounds["min_soe"])
+        max_soe = _require_finite_float(f"{name} max_soe", bounds["max_soe"])
+        if min_soe > max_soe:
+            raise ValueError(
+                f"{name} min_soe ({min_soe}) cannot exceed max_soe ({max_soe})"
+            )
         low_slack = float(np.min(soe - min_soe))
         up_slack = float(np.min(max_soe - soe))
         constraints.append(
@@ -453,28 +677,26 @@ def _extract_solver_evidence(
 
     # Aggregator grid import/export headroom at the worst time step.
     agg_grid = variables["aggregator_grid"]
-    agg_import = np.asarray(agg_grid["energy_import"], dtype=float)
-    agg_export = np.asarray(agg_grid["energy_export"], dtype=float)
+    agg_import = _finite_1d_array(
+        "aggregator_grid.energy_import", agg_grid["energy_import"]
+    )
+    agg_export = _finite_1d_array(
+        "aggregator_grid.energy_export", agg_grid["energy_export"]
+    )
+    import_slack = aggregator_grid_max_energy - float(np.max(agg_import))
+    export_slack = aggregator_grid_max_energy - float(np.max(agg_export))
     constraints.append(
         {
             "name": "aggregator grid import limit",
-            "status": "binding"
-            if aggregator_grid_max_energy - float(np.max(agg_import)) <= 1e-6
-            else "active",
-            "slack": round(
-                max(aggregator_grid_max_energy - float(np.max(agg_import)), 0.0), 6
-            ),
+            "status": "binding" if import_slack <= 1e-6 else "active",
+            "slack": round(max(import_slack, 0.0), 6),
         }
     )
     constraints.append(
         {
             "name": "aggregator grid export limit",
-            "status": "binding"
-            if aggregator_grid_max_energy - float(np.max(agg_export)) <= 1e-6
-            else "active",
-            "slack": round(
-                max(aggregator_grid_max_energy - float(np.max(agg_export)), 0.0), 6
-            ),
+            "status": "binding" if export_slack <= 1e-6 else "active",
+            "slack": round(max(export_slack, 0.0), 6),
         }
     )
 
@@ -494,18 +716,47 @@ def _build_experiment_results(
     agent_settings: OptimizerSettings,
 ) -> dict[str, Any]:
     dt = _dt_hours(seconds_per_time_step)
+    finite_objectives = [_require_finite_float("objective", obj) for obj in objectives]
+    required_cols = {
+        "level",
+        "time_step",
+        "aggregator_energy_import",
+        "aggregator_energy_export",
+        "building_name",
+        "solar_generation",
+        "non_shiftable_load_electricity_consumption",
+        "day_ahead_electricity_pricing",
+        "day_ahead_electrical_storage_soc",
+        "energy_import",
+        "energy_export",
+        "electrical_storage_charge",
+        "electrical_storage_discharge",
+    }
+    missing_cols = required_cols - set(episodes_df.columns)
+    if missing_cols:
+        raise ValueError(
+            f"MetaLearn episodes_df is missing required column(s): {sorted(missing_cols)}"
+        )
 
     agg_rows = episodes_df[episodes_df["level"] == "aggregator"]
     bld_rows = episodes_df[episodes_df["level"] == "building"]
 
-    agg_import_kw = agg_rows["aggregator_energy_import"].to_numpy() / dt
-    agg_export_kw = agg_rows["aggregator_energy_export"].to_numpy() / dt
+    agg_import_energy = agg_rows["aggregator_energy_import"].to_numpy(dtype=float)
+    agg_import_energy = np.where(np.isfinite(agg_import_energy), agg_import_energy, 0.0)
+    agg_export_energy = agg_rows["aggregator_energy_export"].to_numpy(dtype=float)
+    agg_export_energy = np.where(np.isfinite(agg_export_energy), agg_export_energy, 0.0)
+    agg_import_kw = agg_import_energy / dt
+    agg_export_kw = agg_export_energy / dt
 
-    grid_import_kwh = float(agg_rows["aggregator_energy_import"].sum())
-    grid_export_kwh = float(agg_rows["aggregator_energy_export"].sum())
-    pv_total_kwh = float(bld_rows["solar_generation"].sum())
+    grid_import_kwh = float(np.sum(agg_import_energy))
+    grid_export_kwh = float(np.sum(agg_export_energy))
+    pv_series = bld_rows["solar_generation"].to_numpy(dtype=float)
+    pv_total_kwh = float(np.sum(np.where(np.isfinite(pv_series), pv_series, 0.0)))
+    demand_series = bld_rows["non_shiftable_load_electricity_consumption"].to_numpy(
+        dtype=float
+    )
     demand_total_kwh = float(
-        bld_rows["non_shiftable_load_electricity_consumption"].sum()
+        np.sum(np.where(np.isfinite(demand_series), demand_series, 0.0))
     )
 
     self_sufficiency_pct = (
@@ -543,9 +794,11 @@ def _build_experiment_results(
             values="solar_generation",
             aggfunc="first",
         )
-        uncoordinated_import_kw = (
-            np.maximum(0.0, (pivot_demand - pivot_pv).to_numpy()) / dt
+        net_uncoordinated = (pivot_demand - pivot_pv).to_numpy(dtype=float)
+        net_uncoordinated = np.where(
+            np.isfinite(net_uncoordinated), net_uncoordinated, 0.0
         )
+        uncoordinated_import_kw = np.maximum(0.0, net_uncoordinated) / dt
         no_storage_peak_kw = (
             float(uncoordinated_import_kw.sum(axis=1).max())
             if uncoordinated_import_kw.size
@@ -559,7 +812,7 @@ def _build_experiment_results(
         else 0.0
     )
 
-    aggregator_margin_eur = float(sum(objectives))
+    aggregator_margin_eur = float(sum(finite_objectives))
 
     metrics: dict[str, float] = {
         "aggregator_margin_eur": round(aggregator_margin_eur, 4),
@@ -579,8 +832,12 @@ def _build_experiment_results(
 
     # Retail prosumer prices mirror the agent's derivation: DA ± retail adder
     # (see DayAheadAgent._prepare: buy = clip(DA + retail_import), sell = clip(DA − retail_export)).
-    retail_imp_price = float(agent_settings.prosumer_retail_import_price)
-    retail_exp_price = float(agent_settings.prosumer_retail_export_price)
+    retail_imp_price = _require_finite_float(
+        "prosumer_retail_import_price", agent_settings.prosumer_retail_import_price
+    )
+    retail_exp_price = _require_finite_float(
+        "prosumer_retail_export_price", agent_settings.prosumer_retail_export_price
+    )
     da_prices = bld_rows.groupby("time_step", sort=True)[
         "day_ahead_electricity_pricing"
     ].first()
@@ -604,19 +861,19 @@ def _build_experiment_results(
     building_chart_data: dict[str, list[dict[str, Any]]] = {}
     for name, group in bld_rows.groupby("building_name", sort=False):
         group = group.sort_values("time_step")
-        soc = group["day_ahead_electrical_storage_soc"].to_numpy()
+        soc = group["day_ahead_electrical_storage_soc"].to_numpy(dtype=float)
         building_chart_data[str(name)] = [
             {
                 "t": _time_step_label(int(ts), seconds_per_time_step),
                 "timeStep": int(ts),
-                "demand": round(float(dem), 4),
-                "pv": round(float(pv), 4),
-                "gridImport": round(float(imp) / dt, 4),
-                "gridExport": round(float(exp) / dt, 4),
-                "batteryCharge": round(float(ch) / dt, 4),
-                "batteryDischarge": round(float(dis) / dt, 4),
-                "soc": round(float(s) * 100.0, 2) if not np.isnan(s) else None,
-                "netLoad": round((float(imp) - float(exp)) / dt, 4),
+                "demand": round(_finite_or_zero(dem), 4),
+                "pv": round(_finite_or_zero(pv), 4),
+                "gridImport": round(_finite_or_zero(imp) / dt, 4),
+                "gridExport": round(_finite_or_zero(exp) / dt, 4),
+                "batteryCharge": round(_finite_or_zero(ch) / dt, 4),
+                "batteryDischarge": round(_finite_or_zero(dis) / dt, 4),
+                "soc": round(float(s) * 100.0, 2) if np.isfinite(s) else None,
+                "netLoad": round((_finite_or_zero(imp) - _finite_or_zero(exp)) / dt, 4),
             }
             for ts, dem, pv, imp, exp, ch, dis, s in zip(
                 group["time_step"],
@@ -645,7 +902,7 @@ def _build_experiment_results(
             }
         },
         "rawOutput": (
-            f"MetaLearn bilevel aggregator: {len(objectives)} episode(s) solved"
+            f"MetaLearn bilevel aggregator: {len(finite_objectives)} episode(s) solved"
             + (f", {len(errors)} failed" if errors else "")
         ),
     }
