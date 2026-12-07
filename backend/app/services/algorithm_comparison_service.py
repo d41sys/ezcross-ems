@@ -123,12 +123,15 @@ def _cost_sort_key(entry: dict[str, Any]) -> tuple[int, float]:
     return (1, float("inf"))
 
 
-def _available_algorithm_names() -> set[str]:
+def _available_algorithm_names(
+    requested: Sequence[str] | None = None,
+) -> set[str]:
     registered = registry.list_all()
-    if not registered:
+    names = {str(entry["name"]) for entry in registered}
+    if not names or (requested is not None and not set(requested).issubset(names)):
         registry.auto_discover()
-        registered = registry.list_all()
-    return {str(entry["name"]) for entry in registered}
+        names = {str(entry["name"]) for entry in registry.list_all()}
+    return names
 
 
 class AlgorithmComparisonService:
@@ -157,7 +160,7 @@ class AlgorithmComparisonService:
         validated_timeout = _validate_timeout(timeout_seconds)
         _validate_problem_inputs(problem_inputs)
 
-        available_algorithms = _available_algorithm_names()
+        available_algorithms = _available_algorithm_names(validated_names)
         invalid_algorithms = set(validated_names) - available_algorithms
         if invalid_algorithms:
             raise ValueError(

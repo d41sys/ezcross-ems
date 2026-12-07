@@ -297,15 +297,23 @@ class CounterfactualService:
         Uses simulation.forecast_data to rebuild demand/PV forecasts and tariffs.
         Uses simulation for horizon and grid limit info.
         """
-        forecast_data = simulation.forecast_data
-        if not isinstance(forecast_data, Mapping):
+        raw_forecast_data = simulation.forecast_data
+        if raw_forecast_data is None:
+            forecast_data: Mapping[str, Any] = {}
+        elif isinstance(raw_forecast_data, Mapping):
+            forecast_data = raw_forecast_data
+        else:
             raise ValueError("Simulation forecast_data must be a mapping")
 
         raw_demand = forecast_data.get("demand", [])
-        demand_forecast = _require_finite_series(
-            raw_demand, "forecast_data.demand", allow_negative=False
+        demand_forecast = (
+            []
+            if raw_demand is None
+            else _require_finite_series(
+                raw_demand, "forecast_data.demand", allow_negative=False
+            )
         )
-        if not demand_forecast:
+        if not demand_forecast and simulation.horizon_hours is None:
             raise ValueError("Simulation forecast_data missing non-empty demand series")
 
         raw_pv = forecast_data.get("pv", [])
@@ -317,7 +325,11 @@ class CounterfactualService:
             )
         )
 
-        raw_horizon = simulation.horizon_hours or len(demand_forecast)
+        raw_horizon = (
+            simulation.horizon_hours
+            if simulation.horizon_hours is not None
+            else len(demand_forecast)
+        )
         if (
             isinstance(raw_horizon, bool)
             or not isinstance(raw_horizon, int)

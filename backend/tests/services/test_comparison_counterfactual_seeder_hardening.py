@@ -725,9 +725,24 @@ class TestCounterfactualServiceHardening:
 
         service = CounterfactualService(AsyncMock(spec=AsyncSession))
 
+        # Nullable forecast_data (default ORM column value) pads cleanly when horizon_hours is set
+        padded_inputs = service._reconstruct_problem_inputs(
+            _make_fake_simulation(forecast_data=None, horizon_hours=4)
+        )
+        assert padded_inputs.demand_forecast == [0.0, 0.0, 0.0, 0.0]
+        assert padded_inputs.pv_forecast_p50 == [0.0, 0.0, 0.0, 0.0]
+        assert len(padded_inputs.assets) == 1
+
+        with pytest.raises(ValueError, match="must be a mapping"):
+            service._reconstruct_problem_inputs(
+                _make_fake_simulation(forecast_data=["not", "a", "mapping"])
+            )
+
         with pytest.raises(ValueError, match="non-empty demand"):
             service._reconstruct_problem_inputs(
-                _make_fake_simulation(forecast_data={"demand": [], "pv": []})
+                _make_fake_simulation(
+                    forecast_data={"demand": [], "pv": []}, horizon_hours=None
+                )
             )
 
         with pytest.raises(ValueError, match="finite"):
