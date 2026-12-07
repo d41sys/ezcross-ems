@@ -1016,6 +1016,24 @@ def _solve_bounded_lp(
         (upper_orig[j] - lower[j]) if math.isfinite(upper_orig[j]) else math.inf
         for j in range(n_orig)
     ]
+    for j, u_val in enumerate(u_tilde):
+        if u_val < 0.0:
+            return _LPSolution(
+                status="infeasible",
+                primal=(),
+                duals=(),
+                reduced_costs=(),
+                objective=0.0,
+                phase1_iterations=0,
+                phase2_iterations=0,
+                primal_residual=-u_val,
+                dual_residual=0.0,
+                used_bland_rule=False,
+                infeasible_reason=(
+                    f"Inverted variable bounds on column {j}: "
+                    f"lower ({lower[j]:.6g}) > upper ({upper_orig[j]:.6g})"
+                ),
+            )
 
     # Compute shifted RHS: b_tilde = b - A * lower
     rhs_shift = rhs_orig[:]
@@ -1091,9 +1109,10 @@ def _solve_bounded_lp(
         )
         used_bland = used_bland or bland1
 
-        phase1_obj = math.fsum(x_vals[a] for a in art_indices)
+        phase1_obj = math.fsum(abs(x_vals[a]) for a in art_indices)
         max_rhs = max((abs(v) for v in rhs_shift), default=1.0)
-        if phase1_obj > _PHASE1_INFEAS_TOL * max(1.0, max_rhs):
+        phase1_tol = _PHASE1_INFEAS_TOL * max(1.0, max_rhs)
+        if phase1_obj > phase1_tol or any(x_vals[a] < -phase1_tol for a in art_indices):
             return _LPSolution(
                 status="infeasible",
                 primal=(),
@@ -1491,11 +1510,75 @@ def _solve_fbmc_validated(
             upper.append(bid.quantity_mw)
         max_demand_by_zone[z_idx] = math.fsum(z_qty_terms)
 
+    minram_summary = _build_minram_summary(market.cnecs, market.minram_fraction)
+
+    def _infeasible_result(
+        reason: str,
+        *,
+        phase1_iterations: int = 0,
+        phase2_iterations: int = 0,
+        primal_residual: float = 0.0,
+        dual_residual: float = 0.0,
+        used_bland_rule: bool = False,
+    ) -> dict[str, Any]:
+        return {
+            "status": "infeasible",
+            "infeasible_reason": reason,
+            "mtu_hours": mtu_hours,
+            "enforce_minram": market.enforce_minram,
+            "social_welfare_eur": 0.0,
+            "consumer_surplus_eur": 0.0,
+            "producer_surplus_eur": 0.0,
+            "congestion_rent_eur": 0.0,
+            "cnec_congestion_rent_total_eur": 0.0,
+            "np_bound_congestion_rent_eur": 0.0,
+            "congestion_rent_identity_residual_eur": 0.0,
+            "max_price_spread_identity_residual_eur_mwh": 0.0,
+            "system_lambda_eur_mwh": 0.0,
+            "zonal_prices_eur_mwh": {},
+            "net_positions_mw": {},
+            "net_position_balance_residual_mw": 0.0,
+            "zonal_results": {},
+            "cnec_results": {},
+            "binding_cnecs": [],
+            "price_converged": False,
+            "max_price_spread_eur_mwh": 0.0,
+            "minram_summary": minram_summary,
+            "solver_diagnostics": {
+                "phase1_iterations": phase1_iterations,
+                "phase2_iterations": phase2_iterations,
+                "primal_residual": primal_residual,
+                "dual_residual": dual_residual,
+                "strong_duality_gap_eur": 0.0,
+                "used_bland_rule": used_bland_rule,
+            },
+        }
+
     # Net-position columns NP_z
     np_var_indices: list[int] = []
     explicit_np_min: list[float | None] = []
     explicit_np_max: list[float | None] = []
     for z_idx, z_spec in enumerate(zones):
+        if (
+            z_spec.np_min_mw is not None
+            and z_spec.np_min_mw > max_supply_by_zone[z_idx] + _FEAS_TOL
+        ):
+            return _infeasible_result(
+                f"Zone {z_spec.zone_id!r} np_min_mw ({z_spec.np_min_mw:.6g} MW) "
+                f"exceeds maximum available supply ({max_supply_by_zone[z_idx]:.6g} MW)",
+                primal_residual=z_spec.np_min_mw - max_supply_by_zone[z_idx],
+            )
+        if (
+            z_spec.np_max_mw is not None
+            and z_spec.np_max_mw < -max_demand_by_zone[z_idx] - _FEAS_TOL
+        ):
+            return _infeasible_result(
+                f"Zone {z_spec.zone_id!r} np_max_mw ({z_spec.np_max_mw:.6g} MW) "
+                f"is below minimum physically achievable net position "
+                f"({-max_demand_by_zone[z_idx]:.6g} MW)",
+                primal_residual=-max_demand_by_zone[z_idx] - z_spec.np_max_mw,
+            )
+
         var_idx = len(costs)
         np_var_indices.append(var_idx)
         costs.append(0.0)
@@ -1545,8 +1628,6 @@ def _solve_fbmc_validated(
 
     rhs: list[float] = [0.0] * (num_zones + 1) + [cnec.ram_mw for cnec in active_cnecs]
 
-    minram_summary = _build_minram_summary(market.cnecs, market.minram_fraction)
-
     lp_sol = _solve_bounded_lp(
         m_rows,
         costs,
@@ -1558,38 +1639,14 @@ def _solve_fbmc_validated(
     )
 
     if lp_sol.status != "optimal":
-        return {
-            "status": "infeasible",
-            "infeasible_reason": lp_sol.infeasible_reason,
-            "mtu_hours": mtu_hours,
-            "enforce_minram": market.enforce_minram,
-            "social_welfare_eur": 0.0,
-            "consumer_surplus_eur": 0.0,
-            "producer_surplus_eur": 0.0,
-            "congestion_rent_eur": 0.0,
-            "cnec_congestion_rent_total_eur": 0.0,
-            "np_bound_congestion_rent_eur": 0.0,
-            "congestion_rent_identity_residual_eur": 0.0,
-            "max_price_spread_identity_residual_eur_mwh": 0.0,
-            "system_lambda_eur_mwh": 0.0,
-            "zonal_prices_eur_mwh": {},
-            "net_positions_mw": {},
-            "net_position_balance_residual_mw": 0.0,
-            "zonal_results": {},
-            "cnec_results": {},
-            "binding_cnecs": [],
-            "price_converged": False,
-            "max_price_spread_eur_mwh": 0.0,
-            "minram_summary": minram_summary,
-            "solver_diagnostics": {
-                "phase1_iterations": lp_sol.phase1_iterations,
-                "phase2_iterations": lp_sol.phase2_iterations,
-                "primal_residual": lp_sol.primal_residual,
-                "dual_residual": lp_sol.dual_residual,
-                "strong_duality_gap_eur": 0.0,
-                "used_bland_rule": lp_sol.used_bland_rule,
-            },
-        }
+        return _infeasible_result(
+            lp_sol.infeasible_reason or "FBMC LP is infeasible",
+            phase1_iterations=lp_sol.phase1_iterations,
+            phase2_iterations=lp_sol.phase2_iterations,
+            primal_residual=lp_sol.primal_residual,
+            dual_residual=lp_sol.dual_residual,
+            used_bland_rule=lp_sol.used_bland_rule,
+        )
 
     # Recover exact zonal clearing prices, net positions, and duals
     zonal_prices_vec = [lp_sol.duals[z_idx] for z_idx in range(num_zones)]
@@ -1908,6 +1965,9 @@ def apply_minram_floor(
         Fresh copy of the domain dict with uplifted CNEC entries and
         ``enforce_minram=True``.
     """
+    if not isinstance(domain, dict):
+        raise ValueError("domain must be a dict")
+
     effective_fraction = (
         _require_finite_float(minram_fraction, "minram_fraction")
         if minram_fraction is not None
@@ -2269,6 +2329,7 @@ def simulate_fbmc_horizon(simulation_input: dict[str, Any]) -> dict[str, Any]:
         # Record minRAM compliance across period CNECs
         period_all_compliant = True
         any_active_uplift = False
+        any_non_presolved_uplift = False
         for cnec in cnecs_raw:
             if cnec.f_max_mw is not None and cnec.minram_compliant is not None:
                 total_cnec_obs += 1
@@ -2284,6 +2345,8 @@ def simulate_fbmc_horizon(simulation_input: dict[str, Any]) -> dict[str, Any]:
                     uplift_mwh_terms.append(cnec.minram_uplift_mw * p_hours)
                     if cnec.presolved:
                         any_active_uplift = True
+                    else:
+                        any_non_presolved_uplift = True
         if period_all_compliant:
             fully_compliant_periods += 1
 
@@ -2339,7 +2402,30 @@ def simulate_fbmc_horizon(simulation_input: dict[str, Any]) -> dict[str, Any]:
                 market_minram, include_bid_dispatch=include_dispatch
             )
         else:
-            minram_res = {**fbmc_res, "enforce_minram": True}
+            if any_non_presolved_uplift and fbmc_res["status"] == "optimal":
+                updated_cnec_results: dict[str, dict[str, Any]] = {}
+                for c_min in cnecs_minram:
+                    orig_c_res = fbmc_res["cnec_results"][c_min.cnec_id]
+                    if not c_min.presolved and c_min.ram_mw != orig_c_res["ram_mw"]:
+                        flow_mw = orig_c_res["flow_mw"]
+                        new_ram = c_min.ram_mw
+                        updated_cnec_results[c_min.cnec_id] = {
+                            **orig_c_res,
+                            "ram_mw": new_ram,
+                            "slack_mw": math.fsum([new_ram, -flow_mw]),
+                            "utilization_ratio": (
+                                flow_mw / new_ram if new_ram > 0.0 else None
+                            ),
+                        }
+                    else:
+                        updated_cnec_results[c_min.cnec_id] = orig_c_res
+                minram_res = {
+                    **fbmc_res,
+                    "enforce_minram": True,
+                    "cnec_results": updated_cnec_results,
+                }
+            else:
+                minram_res = {**fbmc_res, "enforce_minram": True}
         _accumulate_coupled(minram_acc, minram_res, p_hours)
 
         # Baseline deltas & dominance tracking

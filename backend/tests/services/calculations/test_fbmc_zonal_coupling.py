@@ -24,6 +24,7 @@ import pytest
 from scipy.optimize import linprog  # type: ignore[import-untyped]
 
 from app.services.calculations.fbmc_zonal_coupling import (
+    _solve_bounded_lp,
     apply_minram_floor,
     clear_fbmc_market,
     clear_isolated_zones,
@@ -657,7 +658,9 @@ class TestDomainAndMinramValidation:
         with pytest.raises(ValueError, match=match):
             validate_fbmc_domain(bad_payload)
 
-    def test_apply_minram_floor_invalid_fraction(self) -> None:
+    def test_apply_minram_floor_invalid_inputs(self) -> None:
+        with pytest.raises(ValueError, match="domain must be a dict"):
+            apply_minram_floor("not_a_dict")  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="minram_fraction"):
             apply_minram_floor({"zones": ["NL"], "cnecs": []}, minram_fraction=-0.1)
 
@@ -951,6 +954,75 @@ class TestAnalyticalFbmcClearing:
         assert res_triv["status"] == "optimal"
         assert res_triv["social_welfare_eur"] == pytest.approx(0.0, abs=1e-12)
 
+    def test_unreachable_and_inverted_np_box_bounds_return_infeasible(self) -> None:
+        """Regression test for NP box bounds exceeding physical supply/demand limits."""
+        base_bids: dict[str, Any] = {
+            "NL": {
+                "supply": [{"price_eur_mwh": 20.0, "quantity_mw": 100.0}],
+                "demand": [{"price_eur_mwh": 100.0, "quantity_mw": 100.0}],
+            },
+            "BE": {
+                "supply": [{"price_eur_mwh": 50.0, "quantity_mw": 100.0}],
+                "demand": [{"price_eur_mwh": 120.0, "quantity_mw": 100.0}],
+            },
+        }
+        # Exact verifier reproducer: np_min_mw=1000, np_max_mw=1200 with 100 MW supply (phys_max=200)
+        high_bounds_market: dict[str, Any] = {
+            "zones": [
+                {"zone_id": "NL", "np_min_mw": 1000.0, "np_max_mw": 1200.0},
+                {"zone_id": "BE", "np_min_mw": -1500.0, "np_max_mw": 1500.0},
+            ],
+            "cnecs": [],
+            "zonal_bids": base_bids,
+        }
+        res_high = clear_fbmc_market(high_bounds_market)
+        highs_high = _solve_with_scipy_highs(high_bounds_market)
+        assert res_high["status"] == "infeasible"
+        assert highs_high["status"] == "infeasible"
+        assert res_high["infeasible_reason"] is not None
+
+        # Symmetric case: np_max_mw=-1000 below phys_min=-200
+        low_bounds_market: dict[str, Any] = {
+            "zones": [
+                {"zone_id": "NL", "np_min_mw": -1200.0, "np_max_mw": -1000.0},
+                {"zone_id": "BE", "np_min_mw": -1500.0, "np_max_mw": 1500.0},
+            ],
+            "cnecs": [],
+            "zonal_bids": base_bids,
+        }
+        res_low = clear_fbmc_market(low_bounds_market)
+        highs_low = _solve_with_scipy_highs(low_bounds_market)
+        assert res_low["status"] == "infeasible"
+        assert highs_low["status"] == "infeasible"
+
+        # Intermediate unreachable bound: max_supply=100 < np_min=150 < phys_max=200
+        mid_bounds_market: dict[str, Any] = {
+            "zones": [
+                {"zone_id": "NL", "np_min_mw": 150.0, "np_max_mw": 180.0},
+                {"zone_id": "BE"},
+            ],
+            "cnecs": [],
+            "zonal_bids": base_bids,
+        }
+        res_mid = clear_fbmc_market(mid_bounds_market)
+        highs_mid = _solve_with_scipy_highs(mid_bounds_market)
+        assert res_mid["status"] == "infeasible"
+        assert highs_mid["status"] == "infeasible"
+
+        # Hard LP solver invariant: _solve_bounded_lp rejects lower > upper directly
+        lp_inv = _solve_bounded_lp(
+            m_orig=1,
+            costs=[1.0],
+            col_nz_orig=[[(0, 1.0)]],
+            rhs_orig=[0.0],
+            lower=[10.0],
+            upper_orig=[5.0],
+            initial_slack_rows={},
+        )
+        assert lp_inv.status == "infeasible"
+        assert lp_inv.infeasible_reason is not None
+        assert "Inverted variable bounds" in lp_inv.infeasible_reason
+
     def test_degenerate_bids_and_duplicate_cnecs_bland_anti_cycling(self) -> None:
         """Highly degenerate problem with duplicate bids & duplicate zero-RAM CNECs."""
         market: dict[str, Any] = {
@@ -1058,13 +1130,13 @@ class TestAnalyticalFbmcClearing:
 # 3. >= 100 Randomized Multi-Zone Cross-Checks Against SciPy HiGHS
 # ---------------------------------------------------------------------------
 class TestScipyHighsCrossVerification:
-    def test_120_randomized_multizone_cases_against_highs(self) -> None:
+    def test_150_randomized_multizone_cases_against_highs(self) -> None:
         rng = random.Random(353001)
         optimal_count = 0
         infeasible_count = 0
         non_degenerate_price_checked = 0
 
-        for trial in range(135):
+        for trial in range(150):
             # Include a few guaranteed-infeasible negative-RAM trials + broad random mix
             market = _generate_random_market(
                 rng,
@@ -1286,6 +1358,69 @@ class TestMultiPeriodAndAnnualSimulation:
         assert out["feasible_minram70_periods"] == 2
         assert out["baseline_deltas"]["minram70_unlocked_feasible_periods"] == 1
         assert len(out["periods"]) == 2
+
+    def test_horizon_non_presolved_cnec_minram_snapshot_parity(self) -> None:
+        """Non-presolved CNEC below 70% minRAM must reflect uplifted RAM in minram70."""
+        period_cnecs = [
+            {
+                "cnec_id": "ACTIVE_COMPLIANT",
+                "ptdf": {"NL": 0.5, "BE": -0.5},
+                "f_max_mw": 200.0,
+                "f_ref_mw": 40.0,  # RAM = 160 (80% >= 70%)
+                "presolved": True,
+            },
+            {
+                "cnec_id": "PASSIVE_LOW_RAM",
+                "ptdf": {"NL": 0.4, "BE": -0.4},
+                "f_max_mw": 200.0,
+                "f_ref_mw": 140.0,  # RAM = 60 (30% < 70% -> minRAM floor = 140)
+                "presolved": False,
+            },
+        ]
+        period_bids = {
+            "NL": {
+                "supply": [{"price_eur_mwh": 20.0, "quantity_mw": 250.0}],
+                "demand": [{"price_eur_mwh": 100.0, "quantity_mw": 100.0}],
+            },
+            "BE": {
+                "supply": [{"price_eur_mwh": 80.0, "quantity_mw": 200.0}],
+                "demand": [{"price_eur_mwh": 120.0, "quantity_mw": 180.0}],
+            },
+        }
+        sim_out = simulate_fbmc_horizon(
+            {
+                "zones": ["NL", "BE"],
+                "cnecs": period_cnecs,
+                "periods": [{"period_id": "H0", "zonal_bids": period_bids}],
+            }
+        )
+        direct_minram = clear_fbmc_market(
+            {
+                "zones": ["NL", "BE"],
+                "cnecs": period_cnecs,
+                "zonal_bids": period_bids,
+                "enforce_minram": True,
+                "include_bid_dispatch": False,
+            }
+        )
+
+        p0_fbmc_passive = sim_out["periods"][0]["fbmc"]["cnec_results"][
+            "PASSIVE_LOW_RAM"
+        ]
+        p0_minram_passive = sim_out["periods"][0]["minram70"]["cnec_results"][
+            "PASSIVE_LOW_RAM"
+        ]
+        direct_passive = direct_minram["cnec_results"]["PASSIVE_LOW_RAM"]
+
+        assert p0_fbmc_passive["ram_mw"] == pytest.approx(60.0)
+        assert p0_minram_passive["ram_mw"] == pytest.approx(140.0)
+        assert p0_minram_passive["ram_mw"] == pytest.approx(direct_passive["ram_mw"])
+        assert p0_minram_passive["slack_mw"] == pytest.approx(
+            direct_passive["slack_mw"]
+        )
+        assert p0_minram_passive["utilization_ratio"] == pytest.approx(
+            direct_passive["utilization_ratio"]
+        )
 
     def test_8760h_annual_multizone_nl_be_de_se_simulation(self) -> None:
         """Full 8,760-hour Core+Nordic FBMC simulation with seasonal/diurnal variation."""
