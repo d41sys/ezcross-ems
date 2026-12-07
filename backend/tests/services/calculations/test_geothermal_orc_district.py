@@ -872,6 +872,157 @@ def test_exact_gamma_zero_with_nonzero_min_soc_and_tight_terminal() -> None:
     _assert_dispatch_invariants(payload, res)
 
 
+def test_renormalize_commits_negative_slope_pieces_repro_1a_matches_lp() -> None:
+    # Reproducer 1A: negative-slope discharge piece at t=0 decoupled during
+    # renormalization must be committed (d[0] == 0.0) rather than silently discarded.
+    payload: dict[str, Any] = {
+        "time_series": {
+            "heat_demand_mw_th": [10.0, 0.0, 0.0, 0.0],
+            "electricity_price_eur_per_mwh": [-50.0, 100.0, 100.0, 100.0],
+            "ambient_temp_c": [10.0, 10.0, 10.0, 10.0],
+            "dt_hours": [0.001, 55.0, 55.0, 55.0],
+        },
+        "doublet": {"production_temp_c": 130.0, "max_flow_rate_m3_h": 220.0},
+        "orc": {"enabled": False},
+        "tes": {
+            "capacity_mwh_th": 1000.0,
+            "min_soc_mwh_th": 0.0,
+            "initial_soc_mwh_th": 50.0,
+            "max_charge_mw_th": 20.0,
+            "max_discharge_mw_th": 20.0,
+            "charge_efficiency": 0.96,
+            "discharge_efficiency": 0.96,
+            "standby_loss_per_hour": 0.99,
+            "throughput_cost_eur_per_mwh_th": 5.0,
+        },
+        "auxiliary": {"boiler_max_mw_th": 25.0},
+    }
+    res = optimize_geothermal_orc_dispatch(payload)
+    lp_cost = _solve_independent_dense_lp(payload)
+    opt = cast(dict[str, Any], res["optimized"])
+    base = cast(dict[str, Any], res["baseline"])
+    disp = cast(dict[str, Any], opt["dispatch"])
+    assert abs(float(opt["total_cost_eur"]) - lp_cost) < 1e-9
+    assert float(opt["total_cost_eur"]) == pytest.approx(0.0, abs=1e-9)
+    assert float(opt["total_cost_eur"]) <= float(base["total_cost_eur"]) + 1e-9
+    assert float(disp["tes_discharge_mw_th"][0]) == pytest.approx(0.0, abs=1e-9)
+    _assert_dispatch_invariants(payload, res)
+
+
+def test_renormalize_commits_negative_slope_pieces_repro_1b_annual_and_15min() -> None:
+    # Reproducer 1B (8,760h, standby_loss=0.10): decoupled negative-slope piece at t=0
+    payload_8760: dict[str, Any] = {
+        "time_series": {
+            "heat_demand_mw_th": [10.0] + [0.0] * 8759,
+            "electricity_price_eur_per_mwh": [-50.0] + [80.0] * 8759,
+            "ambient_temp_c": 10.0,
+            "dt_hours": 1.0,
+        },
+        "doublet": {"production_temp_c": 130.0, "max_flow_rate_m3_h": 220.0},
+        "orc": {"enabled": False},
+        "tes": {
+            "capacity_mwh_th": 80.0,
+            "min_soc_mwh_th": 0.0,
+            "initial_soc_mwh_th": 40.0,
+            "max_charge_mw_th": 15.0,
+            "max_discharge_mw_th": 15.0,
+            "charge_efficiency": 0.96,
+            "discharge_efficiency": 0.96,
+            "standby_loss_per_hour": 0.10,
+            "throughput_cost_eur_per_mwh_th": 5.0,
+        },
+        "auxiliary": {"boiler_max_mw_th": 25.0},
+    }
+    res_8760 = optimize_geothermal_orc_dispatch(payload_8760)
+    opt_8760 = cast(dict[str, Any], res_8760["optimized"])
+    base_8760 = cast(dict[str, Any], res_8760["baseline"])
+    disp_8760 = cast(dict[str, Any], opt_8760["dispatch"])
+    assert (
+        float(opt_8760["total_cost_eur"]) <= float(base_8760["total_cost_eur"]) + 1e-9
+    )
+    assert float(opt_8760["total_cost_eur"]) == pytest.approx(0.0, abs=1e-9)
+    assert float(disp_8760["tes_discharge_mw_th"][0]) == pytest.approx(0.0, abs=1e-9)
+    _assert_dispatch_invariants(payload_8760, res_8760)
+
+    # Reproducer 1B (35,040-step 15-min MTU, standby_loss=0.08)
+    payload_35040: dict[str, Any] = {
+        "time_series": {
+            "heat_demand_mw_th": [10.0] + [0.0] * 35_039,
+            "electricity_price_eur_per_mwh": [-50.0] + [80.0] * 35_039,
+            "ambient_temp_c": 10.0,
+            "dt_hours": 0.25,
+        },
+        "doublet": {"production_temp_c": 130.0, "max_flow_rate_m3_h": 220.0},
+        "orc": {"enabled": False},
+        "tes": {
+            "capacity_mwh_th": 80.0,
+            "min_soc_mwh_th": 0.0,
+            "initial_soc_mwh_th": 40.0,
+            "max_charge_mw_th": 15.0,
+            "max_discharge_mw_th": 15.0,
+            "charge_efficiency": 0.96,
+            "discharge_efficiency": 0.96,
+            "standby_loss_per_hour": 0.08,
+            "throughput_cost_eur_per_mwh_th": 5.0,
+        },
+        "auxiliary": {"boiler_max_mw_th": 25.0},
+    }
+    res_35040 = optimize_geothermal_orc_dispatch(payload_35040)
+    opt_35040 = cast(dict[str, Any], res_35040["optimized"])
+    base_35040 = cast(dict[str, Any], res_35040["baseline"])
+    disp_35040 = cast(dict[str, Any], opt_35040["dispatch"])
+    assert (
+        float(opt_35040["total_cost_eur"]) <= float(base_35040["total_cost_eur"]) + 1e-9
+    )
+    assert float(opt_35040["total_cost_eur"]) == pytest.approx(0.0, abs=1e-9)
+    assert float(disp_35040["tes_discharge_mw_th"][0]) == pytest.approx(0.0, abs=1e-9)
+    _assert_dispatch_invariants(payload_35040, res_35040)
+
+
+def test_renormalize_prevents_float64_overflow_repro_2() -> None:
+    # Reproducer 2: extreme capacity (1e14) + repeated heavy-decay steps (dt=[0.0001, 52, 52, 52],
+    # standby_loss=0.99) where naive hat_to_phys / factor and stored_slope / factor overflow to ±inf.
+    payload: dict[str, Any] = {
+        "time_series": {
+            "heat_demand_mw_th": [1e12, 10.0, 10.0, 10.0],
+            "electricity_price_eur_per_mwh": [120.0, 120.0, 120.0, 120.0],
+            "ambient_temp_c": [10.0, 10.0, 10.0, 10.0],
+            "dt_hours": [0.0001, 52.0, 52.0, 52.0],
+        },
+        "doublet": {"production_temp_c": 135.0, "max_flow_rate_m3_h": 200.0},
+        "orc": {"enabled": True, "cogeneration_mode": "parallel"},
+        "auxiliary": {"boiler_max_mw_th": 2e12},
+        "tes": {
+            "capacity_mwh_th": 1e14,
+            "min_soc_mwh_th": 0.0,
+            "initial_soc_mwh_th": 1e13,
+            "max_charge_mw_th": 1e14,
+            "max_discharge_mw_th": 1e14,
+            "charge_efficiency": 0.95,
+            "discharge_efficiency": 0.95,
+            "standby_loss_per_hour": 0.99,
+            "throughput_cost_eur_per_mwh_th": 2.0,
+        },
+    }
+    res = optimize_geothermal_orc_dispatch(payload)
+    opt = cast(dict[str, Any], res["optimized"])
+    base = cast(dict[str, Any], res["baseline"])
+    disp = cast(dict[str, Any], opt["dispatch"])
+
+    opt_cost = float(opt["total_cost_eur"])
+    base_cost = float(base["total_cost_eur"])
+    assert math.isfinite(opt_cost)
+    assert math.isfinite(base_cost)
+    assert opt_cost <= base_cost + 1e-6 * max(1.0, abs(base_cost))
+    assert float(opt["economics"]["parity_error_eur"]) < 1e-6 * max(1.0, abs(opt_cost))
+    for s_val in disp["soc_mwh_th"]:
+        assert math.isfinite(float(s_val))
+        assert -1e-2 <= float(s_val) <= 1e14 + 1e-2
+    for c_val, d_val in zip(disp["tes_charge_mw_th"], disp["tes_discharge_mw_th"]):
+        assert math.isfinite(float(c_val)) and float(c_val) >= 0.0
+        assert math.isfinite(float(d_val)) and float(d_val) >= 0.0
+
+
 # ---------------------------------------------------------------------------
 # 6. KPIs, LCOH, CO2, Zero-Demand & Options Edge Cases
 # ---------------------------------------------------------------------------

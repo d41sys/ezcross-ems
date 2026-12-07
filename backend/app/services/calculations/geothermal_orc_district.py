@@ -100,6 +100,7 @@ _DEFAULT_DECAY_TIME_CONSTANT_YEARS: Final[float] = 15.0
 
 _RENORM_SCALE_THRESHOLD: Final[float] = 1e-100
 _DEAD_WIDTH_THRESHOLD: Final[float] = 1e-300
+_MAX_RESCALE_MAGNITUDE: Final[float] = 1e150
 _FEASIBILITY_TOL: Final[float] = 1e-9
 
 CogenerationMode = Literal["parallel", "series"]
@@ -1998,10 +1999,11 @@ def _compute_backward_feasibility_envelope(
         next_max = env_max[t + 1]
 
         if gamma == 0.0:
-            if (
-                hi_ds < next_min - _FEASIBILITY_TOL
-                or lo_ds > next_max + _FEASIBILITY_TOL
-            ):
+            tol = max(
+                _FEASIBILITY_TOL,
+                1e-12 * max(1.0, abs(next_min), abs(next_max), tes.capacity_mwh_th),
+            )
+            if hi_ds < next_min - tol or lo_ds > next_max + tol:
                 raise ValueError(
                     f"Infeasible TES terminal envelope at gamma==0 step {t}: "
                     f"[{lo_ds:.6f}, {hi_ds:.6f}] does not intersect "
@@ -2010,13 +2012,41 @@ def _compute_backward_feasibility_envelope(
             env_min[t] = tes.min_soc_mwh_th
             env_max[t] = tes.capacity_mwh_th
         else:
-            req_min = max(tes.min_soc_mwh_th, (next_min - hi_ds) / gamma)
-            req_max = min(tes.capacity_mwh_th, (next_max - lo_ds) / gamma)
-            if req_min > req_max + _FEASIBILITY_TOL:
+            # Check feasibility in step-(t+1) physical MWh before dividing by gamma
+            # to avoid 1-ULP blowup when gamma is tiny.
+            tol = max(
+                _FEASIBILITY_TOL,
+                1e-12 * max(1.0, abs(next_min), abs(next_max), tes.capacity_mwh_th),
+            )
+            max_reach = gamma * tes.capacity_mwh_th + hi_ds
+            min_reach = gamma * tes.min_soc_mwh_th + lo_ds
+            if max_reach < next_min - tol or min_reach > next_max + tol:
                 raise ValueError(
                     f"Infeasible TES terminal envelope at step {t}: "
-                    f"required [{req_min:.6f}, {req_max:.6f}] is empty"
+                    f"reachable [{min_reach:.6f}, {max_reach:.6f}] does not intersect "
+                    f"[{next_min:.6f}, {next_max:.6f}]"
                 )
+
+            need_lo = next_min - hi_ds
+            if need_lo <= gamma * tes.min_soc_mwh_th:
+                req_min = tes.min_soc_mwh_th
+            elif need_lo >= gamma * tes.capacity_mwh_th:
+                req_min = tes.capacity_mwh_th
+            else:
+                req_min = _clamp(
+                    need_lo / gamma, tes.min_soc_mwh_th, tes.capacity_mwh_th
+                )
+
+            need_hi = next_max - lo_ds
+            if need_hi >= gamma * tes.capacity_mwh_th:
+                req_max = tes.capacity_mwh_th
+            elif need_hi <= gamma * tes.min_soc_mwh_th:
+                req_max = tes.min_soc_mwh_th
+            else:
+                req_max = _clamp(
+                    need_hi / gamma, tes.min_soc_mwh_th, tes.capacity_mwh_th
+                )
+
             if req_min > req_max:
                 mid = 0.5 * (req_min + req_max)
                 req_min = mid
@@ -2024,9 +2054,13 @@ def _compute_backward_feasibility_envelope(
             env_min[t] = req_min
             env_max[t] = req_max
 
+    init_tol = max(
+        _FEASIBILITY_TOL,
+        1e-12 * max(1.0, abs(env_min[0]), abs(env_max[0]), tes.capacity_mwh_th),
+    )
     if (
-        tes.initial_soc_mwh_th < env_min[0] - _FEASIBILITY_TOL
-        or tes.initial_soc_mwh_th > env_max[0] + _FEASIBILITY_TOL
+        tes.initial_soc_mwh_th < env_min[0] - init_tol
+        or tes.initial_soc_mwh_th > env_max[0] + init_tol
     ):
         raise ValueError(
             f"Initial TES SoC ({tes.initial_soc_mwh_th:.6f} MWh) lies outside "
@@ -2085,15 +2119,32 @@ def _solve_slope_trick_dp(
             if w <= 0.0:
                 continue
             new_w = w * factor
-            if new_w <= _DEAD_WIDTH_THRESHOLD:
+            cur_h2p = hat_to_phys[pid]
+            cur_slope = stored_slope[pid]
+            decoupled = (
+                factor <= 0.0
+                or new_w <= _DEAD_WIDTH_THRESHOLD
+                or cur_h2p > _MAX_RESCALE_MAGNITUDE * factor
+                or abs(cur_slope) > _MAX_RESCALE_MAGNITUDE * factor
+            )
+            if not decoupled:
+                next_h2p = cur_h2p / factor
+                next_slope = cur_slope / factor
+                if not (math.isfinite(next_h2p) and math.isfinite(next_slope)):
+                    decoupled = True
+            if decoupled:
+                if cur_slope < 0.0:
+                    used_phys[pid] += w * cur_h2p
+                    a_hat = min(b_hat, a_hat + new_w)
+                else:
+                    b_hat = max(a_hat, b_hat - new_w)
                 rem_hat[pid] = 0.0
                 continue
             rem_hat[pid] = new_w
-            hat_to_phys[pid] /= factor
-            new_slope = stored_slope[pid] / factor
-            stored_slope[pid] = new_slope
-            new_min.append((new_slope, pid))
-            new_max.append((-new_slope, -pid))
+            hat_to_phys[pid] = next_h2p
+            stored_slope[pid] = next_slope
+            new_min.append((next_slope, pid))
+            new_max.append((-next_slope, -pid))
         heapq.heapify(new_min)
         heapq.heapify(new_max)
         min_heap[:] = new_min
@@ -2175,7 +2226,7 @@ def _solve_slope_trick_dp(
             b_hat = 0.0
             scale_g = 1.0
         else:
-            if scale_g * gamma < _RENORM_SCALE_THRESHOLD:
+            if scale_g < 1.0 and scale_g * gamma < _RENORM_SCALE_THRESHOLD:
                 _renormalize(scale_g)
                 scale_g = 1.0
             scale_g *= gamma
@@ -2229,13 +2280,14 @@ def _solve_slope_trick_dp(
         lo_ds, hi_ds, _ = phi_steps[t]
         ds = _clamp(lo_ds + math.fsum(per_step_used[t]), lo_ds, hi_ds)
         s_next = gammas[t] * soc[t] + ds
-        # Clamp sub-1e-12 floating dust to box bounds
+        # Clamp sub-1e-12 relative floating dust to box bounds
         lo_box = tes.terminal_min_soc_mwh_th if t == horizon - 1 else s_min
         hi_box = tes.terminal_max_soc_mwh_th if t == horizon - 1 else s_max
-        if s_next < lo_box and s_next >= lo_box - 1e-7:
+        box_tol = max(1e-7, 1e-12 * max(1.0, abs(lo_box), abs(hi_box)))
+        if s_next < lo_box and s_next >= lo_box - box_tol:
             ds += lo_box - s_next
             s_next = lo_box
-        elif s_next > hi_box and s_next <= hi_box + 1e-7:
+        elif s_next > hi_box and s_next <= hi_box + box_tol:
             ds -= s_next - hi_box
             s_next = hi_box
 
