@@ -409,13 +409,22 @@ def test_voltage_collapse_detection_and_raise_option() -> None:
     with pytest.raises(ValueError, match="voltage collapse"):
         solve_radial_power_flow(collapsed, raise_on_non_convergence=True)
 
-    # Max iterations cap reached before convergence
+    # Max iterations cap reached before convergence (bounded finite voltages != collapse)
     tight_iter = _make_2bus_feeder(
         r_ohm=0.35, x_ohm=0.2, p_load_kw=50.0, q_load_kvar=15.0
     )
     res_nc = solve_radial_power_flow(tight_iter, max_iterations=1, tol_pu=1e-12)
     assert res_nc["converged"] is False
-    assert res_nc["voltage_collapse"] is True
+    assert res_nc["voltage_collapse"] is False
+    assert res_nc["collapse_bus_id"] is None
+    assert res_nc["power_reconciled"] is False
+    assert res_nc["violations"][0]["type"] == "max_iterations_exceeded"
+    assert res_nc["violations"][0]["element_id"] is None
+
+    with pytest.raises(ValueError, match="within 1 iterations"):
+        solve_radial_power_flow(
+            tight_iter, max_iterations=1, tol_pu=1e-12, raise_on_non_convergence=True
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -932,6 +941,133 @@ def test_multi_pv_mv_feeder_volt_var_coupled_convergence() -> None:
     assert study_vv["all_converged"] is True
     assert study_vv["energy_reconciled"] is True
     assert study_vv["v_max_pu"] < study_unity["v_max_pu"]
+
+
+def test_volt_var_10bus_lv_and_2bus_rural_hosting_capacity_no_oscillation() -> None:
+    # 10-bus LV feeder (r=0.02, x=0.04 Ohm/segment) with high multi-bus PV penetration:
+    # must converge cleanly well inside max_iterations=100 without 2-cycle oscillation.
+    for pv_kw in (50.0, 70.0, 80.0):
+        buses: list[dict[str, Any]] = [{"id": "B0", "is_slack": True}] + [
+            {"id": f"B{i}", "p_load_kw": -pv_kw, "q_load_kvar": 0.0}
+            for i in range(1, 10)
+        ]
+        branches = [
+            {
+                "id": f"L{i}",
+                "from_bus": f"B{i - 1}",
+                "to_bus": f"B{i}",
+                "r_ohm": 0.02,
+                "x_ohm": 0.04,
+            }
+            for i in range(1, 10)
+        ]
+        feeder_10 = {
+            "v_nom_kv": 0.4,
+            "v_slack_pu": 1.0,
+            "buses": buses,
+            "branches": branches,
+        }
+        res_u = solve_radial_power_flow(feeder_10, volt_var_enabled=False)
+        res_vv = solve_radial_power_flow(feeder_10, volt_var_enabled=True)
+        assert res_vv["converged"] is True
+        assert res_vv["voltage_collapse"] is False
+        assert res_vv["power_reconciled"] is True
+        assert res_vv["iterations"] <= 50
+        assert res_u["converged"] is True
+        assert res_vv["v_max_observed_pu"] < res_u["v_max_observed_pu"]
+        for i in range(1, 10):
+            bus_rec = res_vv["buses"][f"B{i}"]
+            expected_q = _expected_default_volt_var_q_kvar(bus_rec["v_pu"], pv_kw)
+            assert abs(bus_rec["q_volt_var_kvar"] - expected_q) < 1e-8
+
+    # 2-bus high-X/R rural feeder (r=0.05, x=0.35 Ohm): Volt-Var reactive support must
+    # increase (never spuriously reduce) PV hosting capacity across slack setpoints.
+    for v_slack in (1.0, 1.02, 1.05):
+        rural = _make_2bus_feeder(
+            v_nom_kv=0.4,
+            v_slack_pu=v_slack,
+            r_ohm=0.05,
+            x_ohm=0.35,
+            p_load_kw=0.0,
+            q_load_kvar=0.0,
+            i_max_a=None,
+        )
+        hc = compute_hosting_capacity(rural, volt_var_enabled=True, tol_kw=1e-2)
+        rec = hc["buses"]["B1"]
+        assert rec["pv_hosting_capacity_volt_var_kw"] is not None
+        assert rec["volt_var_uplift_kw"] is not None
+        assert rec["volt_var_uplift_pct"] is not None
+        assert (
+            rec["pv_hosting_capacity_volt_var_kw"]
+            >= rec["pv_hosting_capacity_unity_pf_kw"]
+        )
+        assert rec["volt_var_uplift_pct"] > 20.0
+        # Operating point at reported Volt-Var hosting capacity must converge & reconcile
+        rural_at_hc = _make_2bus_feeder(
+            v_nom_kv=0.4,
+            v_slack_pu=v_slack,
+            r_ohm=0.05,
+            x_ohm=0.35,
+            p_load_kw=-rec["pv_hosting_capacity_volt_var_kw"],
+            q_load_kvar=0.0,
+            i_max_a=None,
+        )
+        res_hc = solve_radial_power_flow(rural_at_hc, volt_var_enabled=True)
+        assert res_hc["converged"] is True
+        assert res_hc["compliant"] is True
+        assert res_hc["power_reconciled"] is True
+
+
+@pytest.mark.parametrize("tol_pu", [1e-10, 1e-6, 1e-4])
+def test_relaxed_tol_pu_power_and_energy_reconciliation(tol_pu: float) -> None:
+    feeder = _make_2bus_feeder(
+        v_nom_kv=0.4,
+        r_ohm=0.2,
+        x_ohm=0.1,
+        p_load_kw=30.0,
+        q_load_kvar=10.0,
+    )
+    res = solve_radial_power_flow(feeder, tol_pu=tol_pu)
+    assert res["converged"] is True
+    assert res["power_reconciled"] is True
+
+    pv_feeder = _make_2bus_feeder(
+        v_nom_kv=0.4,
+        r_ohm=0.18,
+        x_ohm=0.18,
+        p_load_kw=-50.0,
+        q_load_kvar=0.0,
+    )
+    res_vv = solve_radial_power_flow(pv_feeder, tol_pu=tol_pu, volt_var_enabled=True)
+    assert res_vv["converged"] is True
+    assert res_vv["power_reconciled"] is True
+
+    study = evaluate_feeder_study(
+        feeder,
+        {
+            "bus_loads_kw": {"B1": [15.0, 30.0, 10.0, 40.0]},
+            "bus_q_kvar": {"B1": [3.0, 8.0, 2.0, 10.0]},
+            "bus_pv_kw": {"B1": [0.0, 35.0, 50.0, 0.0]},
+        },
+        dt_hours=0.25,
+        volt_var_enabled=True,
+        tol_pu=tol_pu,
+    )
+    assert study["all_converged"] is True
+    assert study["energy_reconciled"] is True
+
+
+def test_evaluate_feeder_study_iteration_cap_raise_message() -> None:
+    feeder = _make_2bus_feeder(r_ohm=0.35, x_ohm=0.2, p_load_kw=50.0, q_load_kvar=15.0)
+    profiles = {"bus_loads_kw": {"B1": [50.0, 55.0]}}
+    with pytest.raises(ValueError, match="within 1 iterations"):
+        evaluate_feeder_study(
+            feeder,
+            profiles,
+            max_iterations=1,
+            tol_pu=1e-12,
+            raise_on_non_convergence=True,
+        )
 
 
 # ---------------------------------------------------------------------------

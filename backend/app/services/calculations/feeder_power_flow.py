@@ -119,13 +119,19 @@ def _clean_zero(value: float) -> float:
     return 0.0 if value == 0.0 else value
 
 
-def _is_close_scaled(a: float, b: float, scale: float) -> bool:
+def _is_close_scaled(
+    a: float,
+    b: float,
+    scale: float,
+    *,
+    rel_tol: float = 1e-9,
+) -> bool:
     """Magnitude-scaled floating-point closeness check."""
     return math.isclose(
         a,
         b,
-        rel_tol=1e-9,
-        abs_tol=max(1e-12, 1e-9 * abs(scale)),
+        rel_tol=rel_tol,
+        abs_tol=max(1e-12, rel_tol * abs(scale)),
     )
 
 
@@ -573,6 +579,7 @@ def _parse_feeder(feeder: dict[str, Any]) -> _ParsedFeeder:
 # ---------------------------------------------------------------------------
 def _non_converged_kernel_result(
     *,
+    voltage_collapse: bool,
     collapse_bus_id: str | None,
     iterations: int,
     max_delta_pu: float | None,
@@ -583,7 +590,7 @@ def _non_converged_kernel_result(
 ) -> _BFSKernelResult:
     return _BFSKernelResult(
         converged=False,
-        voltage_collapse=True,
+        voltage_collapse=voltage_collapse,
         collapse_bus_id=collapse_bus_id,
         iterations=iterations,
         max_delta_pu=max_delta_pu,
@@ -632,53 +639,49 @@ def _run_bfs_kernel(
     i_br_im = [0.0] * n
     q_vv_kvar = [0.0] * n
 
-    # Precompute O(N) Gershgorin-stable coupled Volt-Var damping factor across the
-    # full radial tree: max_i sum_j (X_ij * droop_slope_j) / denom_scale bounds
-    # rho(M * S_Q), so uniform minimax alpha = 2 / (2 + 1.25 * max_coupled_gain)
-    # guarantees real-spectrum contraction without 2-cycle multi-PV oscillation.
+    # Precompute O(N) radial-tree factorization of (I + 1.25 * S_droop * M) for
+    # strictly non-negative-eigenvalue Volt-Var damping across the full radial tree.
+    # On a 2-bus feeder this reduces identically to vv_alpha = 1 / (1 + 1.25 * gain),
+    # while on multi-bus trees each node is damped by its exact coupled tree gain
+    # without penalizing low-gain buses near the slack.
     use_vv = volt_var_params is not None and pv_cap_kw is not None
-    vv_alpha = 1.0
+    has_active_vv = False
+    s_droop = [0.0] * n
+    x_tilde = [0.0] * n
+    inv_denom = [1.0] * n
     if use_vv and n > 1:
         assert volt_var_params is not None
         assert pv_cap_kw is not None
-        denom_scale = (
-            parsed["v_slack_pu"] * parsed["v_nom_kv"] * parsed["v_nom_kv"] * 1000.0
-        )
-        dv_slope = min(
-            volt_var_params["v2_pu"] - volt_var_params["v1_pu"],
-            volt_var_params["v4_pu"] - volt_var_params["v3_pu"],
-        )
-        droop_slope = [0.0] * n
         q_ratio = volt_var_params["q_max_ratio"]
         if q_ratio > 0.0:
+            denom_scale = (
+                parsed["v_slack_pu"] * parsed["v_nom_kv"] * parsed["v_nom_kv"] * 1000.0
+            )
+            dv_slope = min(
+                volt_var_params["v2_pu"] - volt_var_params["v1_pu"],
+                volt_var_params["v4_pu"] - volt_var_params["v3_pu"],
+            )
             for i in range(1, n):
                 cap = pv_cap_kw[i]
                 if cap > 0.0:
-                    droop_slope[i] = (q_ratio * cap) / dv_slope
-
-        # Backward sweep: aggregate downstream droop slopes on each branch
-        subtree_slope = [0.0] * n
-        for i in range(n - 1, 0, -1):
-            ch = children[i]
-            if not ch:
-                subtree_slope[i] = droop_slope[i]
-            else:
-                slope_terms = [droop_slope[i]]
-                for c in ch:
-                    slope_terms.append(subtree_slope[c])
-                subtree_slope[i] = math.fsum(slope_terms)
-
-        # Forward sweep: accumulate sum_j X_ij * droop_slope_j for every bus i
-        coupled_x_slope = [0.0] * n
-        max_coupled_gain = 0.0
-        for i in range(1, n):
-            coupled_x_slope[i] = (
-                coupled_x_slope[parent[i]] + x_ohm[i] * subtree_slope[i]
-            )
-            coupled_gain = coupled_x_slope[i] / denom_scale
-            if coupled_gain > max_coupled_gain:
-                max_coupled_gain = coupled_gain
-        vv_alpha = 2.0 / (2.0 + 1.25 * max_coupled_gain)
+                    has_active_vv = True
+                    s_droop[i] = 1.25 * (q_ratio * cap) / dv_slope
+            if has_active_vv:
+                for i in range(1, n):
+                    x_tilde[i] = x_ohm[i] / denom_scale
+                beta_ch = [0.0] * n
+                for i in range(n - 1, 0, -1):
+                    ch = children[i]
+                    if not ch:
+                        b_i = s_droop[i]
+                    else:
+                        b_terms = [s_droop[i]]
+                        for c in ch:
+                            b_terms.append(beta_ch[c])
+                        b_i = math.fsum(b_terms)
+                    inv_d = 1.0 / (1.0 + x_tilde[i] * b_i)
+                    inv_denom[i] = inv_d
+                    beta_ch[i] = b_i * inv_d
 
     # Trivial 1-bus feeder (slack only)
     if n == 1:
@@ -714,97 +717,184 @@ def _run_bfs_kernel(
     last_delta_pu: float | None = None
     iterations = 0
 
+    vv_step = 1.0
+    prev_rq = [0.0] * n
+    prev_max_q_err = float("inf")
+    consecutive_osc = 0
+    # Paired inner BFS sweeps suppress the anti-holomorphic -rho voltage reflection
+    # mode under high X/R reactive support while preserving upper-branch contraction.
+    inner_sweeps = min(4, max_iterations) if has_active_vv else 1
+    inner_early_tol = min(1e-12, 0.01 * tol_pu)
+
+    r_q = [0.0] * n
+    max_q_err = 0.0
+    max_q_scale = 1.0
+    if has_active_vv:
+        assert volt_var_params is not None
+        assert pv_cap_kw is not None
+        for i in range(1, n):
+            cap = pv_cap_kw[i]
+            if cap > 0.0:
+                v_pu_i = abs(voltages[i]) * inv_v_ph_nom
+                q_target = _volt_var_q_target_kvar(v_pu_i, cap, volt_var_params)
+                rq_i = q_target - q_vv_kvar[i]
+                r_q[i] = rq_i
+                abs_rq = abs(rq_i)
+                if abs_rq > max_q_err:
+                    max_q_err = abs_rq
+                if abs(q_target) > max_q_scale:
+                    max_q_scale = abs(q_target)
+
     for it in range(1, max_iterations + 1):
         iterations = it
 
-        # Optional Volt-Var update based on current voltage estimate
-        max_q_err = 0.0
-        max_q_scale = 1.0
-        if use_vv:
+        # Optional Volt-Var update via exact O(N) tree solve of (I + 1.25 * S * M) dq = r_q
+        if has_active_vv:
             assert volt_var_params is not None
             assert pv_cap_kw is not None
+            a_node = [0.0] * n
+            alpha_ch = [0.0] * n
+            for i in range(n - 1, 0, -1):
+                ch = children[i]
+                if not ch:
+                    a_i = r_q[i]
+                else:
+                    a_terms = [r_q[i]]
+                    for c in ch:
+                        a_terms.append(alpha_ch[c])
+                    a_i = math.fsum(a_terms)
+                a_node[i] = a_i
+                alpha_ch[i] = a_i * inv_denom[i]
+
+            u_drop = [0.0] * n
+            q_ratio_vv = volt_var_params["q_max_ratio"]
+            for i in range(1, n):
+                u_drop[i] = (u_drop[parent[i]] + x_tilde[i] * a_node[i]) * inv_denom[i]
+                cap = pv_cap_kw[i]
+                if cap > 0.0:
+                    dq_i = r_q[i] - s_droop[i] * u_drop[i]
+                    q_lim = q_ratio_vv * cap
+                    q_new = q_vv_kvar[i] + vv_step * dq_i
+                    if q_new > q_lim:
+                        q_new = q_lim
+                    elif q_new < -q_lim:
+                        q_new = -q_lim
+                    q_vv_kvar[i] = q_new
+
+        max_delta_pu = 0.0
+        for _ in range(inner_sweeps):
+            # Backward sweep: leaves to children of slack
+            for i in range(n - 1, 0, -1):
+                v_i = voltages[i]
+                v_abs = abs(v_i)
+                if not (math.isfinite(v_i.real) and math.isfinite(v_i.imag)) or (
+                    v_abs < v_min_collapse or v_abs > v_max_collapse
+                ):
+                    collapse_bus_id = bus_ids[i]
+                    return _non_converged_kernel_result(
+                        voltage_collapse=True,
+                        collapse_bus_id=collapse_bus_id,
+                        iterations=iterations,
+                        max_delta_pu=None,
+                        voltages_ph=voltages,
+                        i_branch_re=i_br_re,
+                        i_branch_im=i_br_im,
+                        q_vv_kvar=q_vv_kvar,
+                    )
+
+                p_ph = p_load_kw[i] * scale_ph
+                q_ph = (q_load_kvar[i] + q_vv_kvar[i]) * scale_ph
+                i_load = complex(p_ph, -q_ph) / v_i.conjugate()
+
+                ch = children[i]
+                if not ch:
+                    i_br_re[i] = i_load.real
+                    i_br_im[i] = i_load.imag
+                else:
+                    re_terms = [i_load.real]
+                    im_terms = [i_load.imag]
+                    for c in ch:
+                        re_terms.append(i_br_re[c])
+                        im_terms.append(i_br_im[c])
+                    i_br_re[i] = math.fsum(re_terms)
+                    i_br_im[i] = math.fsum(im_terms)
+
+            # Forward sweep: slack to leaves
+            max_delta_pu = 0.0
+            for i in range(1, n):
+                v_new = voltages[parent[i]] - z_ohm[i] * complex(i_br_re[i], i_br_im[i])
+                if not (math.isfinite(v_new.real) and math.isfinite(v_new.imag)):
+                    collapse_bus_id = bus_ids[i]
+                    return _non_converged_kernel_result(
+                        voltage_collapse=True,
+                        collapse_bus_id=collapse_bus_id,
+                        iterations=iterations,
+                        max_delta_pu=None,
+                        voltages_ph=voltages,
+                        i_branch_re=i_br_re,
+                        i_branch_im=i_br_im,
+                        q_vv_kvar=q_vv_kvar,
+                    )
+                v_new_abs = abs(v_new)
+                if v_new_abs < v_min_collapse or v_new_abs > v_max_collapse:
+                    collapse_bus_id = bus_ids[i]
+                    return _non_converged_kernel_result(
+                        voltage_collapse=True,
+                        collapse_bus_id=collapse_bus_id,
+                        iterations=iterations,
+                        max_delta_pu=None,
+                        voltages_ph=voltages,
+                        i_branch_re=i_br_re,
+                        i_branch_im=i_br_im,
+                        q_vv_kvar=q_vv_kvar,
+                    )
+                delta_pu = abs(v_new - voltages[i]) * inv_v_ph_nom
+                if delta_pu > max_delta_pu:
+                    max_delta_pu = delta_pu
+                voltages[i] = v_new
+            if has_active_vv and max_delta_pu < inner_early_tol:
+                break
+
+        # Evaluate post-sweep Volt-Var residuals and adaptively damp persistent sign flips
+        if has_active_vv:
+            assert volt_var_params is not None
+            assert pv_cap_kw is not None
+            next_rq = [0.0] * n
+            max_q_err = 0.0
+            max_q_scale = 1.0
+            sign_flipped = False
             for i in range(1, n):
                 cap = pv_cap_kw[i]
                 if cap > 0.0:
                     v_pu_i = abs(voltages[i]) * inv_v_ph_nom
                     q_target = _volt_var_q_target_kvar(v_pu_i, cap, volt_var_params)
-                    q_diff = abs(q_target - q_vv_kvar[i])
-                    if q_diff > max_q_err:
-                        max_q_err = q_diff
+                    rq_i = q_target - q_vv_kvar[i]
+                    next_rq[i] = rq_i
+                    abs_rq = abs(rq_i)
+                    if abs_rq > max_q_err:
+                        max_q_err = abs_rq
                     if abs(q_target) > max_q_scale:
                         max_q_scale = abs(q_target)
-                    q_vv_kvar[i] = q_vv_kvar[i] + vv_alpha * (q_target - q_vv_kvar[i])
-
-        # Backward sweep: leaves to children of slack
-        for i in range(n - 1, 0, -1):
-            v_i = voltages[i]
-            v_abs = abs(v_i)
-            if not (math.isfinite(v_i.real) and math.isfinite(v_i.imag)) or (
-                v_abs < v_min_collapse or v_abs > v_max_collapse
-            ):
-                collapse_bus_id = bus_ids[i]
-                return _non_converged_kernel_result(
-                    collapse_bus_id=collapse_bus_id,
-                    iterations=iterations,
-                    max_delta_pu=None,
-                    voltages_ph=voltages,
-                    i_branch_re=i_br_re,
-                    i_branch_im=i_br_im,
-                    q_vv_kvar=q_vv_kvar,
-                )
-
-            p_ph = p_load_kw[i] * scale_ph
-            q_ph = (q_load_kvar[i] + q_vv_kvar[i]) * scale_ph
-            i_load = complex(p_ph, -q_ph) / v_i.conjugate()
-
-            ch = children[i]
-            if not ch:
-                i_br_re[i] = i_load.real
-                i_br_im[i] = i_load.imag
+                    if (
+                        it > 2
+                        and prev_rq[i] * rq_i < 0.0
+                        and abs_rq > 1e-12 * max_q_scale
+                    ):
+                        sign_flipped = True
+            if it > 2 and sign_flipped and max_q_err >= 0.95 * prev_max_q_err:
+                consecutive_osc += 1
+                if consecutive_osc >= 2:
+                    vv_step = max(vv_step * 0.5, 1.0 / 64.0)
+                    consecutive_osc = 0
             else:
-                re_terms = [i_load.real]
-                im_terms = [i_load.imag]
-                for c in ch:
-                    re_terms.append(i_br_re[c])
-                    im_terms.append(i_br_im[c])
-                i_br_re[i] = math.fsum(re_terms)
-                i_br_im[i] = math.fsum(im_terms)
-
-        # Forward sweep: slack to leaves
-        max_delta_pu = 0.0
-        for i in range(1, n):
-            v_new = voltages[parent[i]] - z_ohm[i] * complex(i_br_re[i], i_br_im[i])
-            if not (math.isfinite(v_new.real) and math.isfinite(v_new.imag)):
-                collapse_bus_id = bus_ids[i]
-                return _non_converged_kernel_result(
-                    collapse_bus_id=collapse_bus_id,
-                    iterations=iterations,
-                    max_delta_pu=None,
-                    voltages_ph=voltages,
-                    i_branch_re=i_br_re,
-                    i_branch_im=i_br_im,
-                    q_vv_kvar=q_vv_kvar,
-                )
-            v_new_abs = abs(v_new)
-            if v_new_abs < v_min_collapse or v_new_abs > v_max_collapse:
-                collapse_bus_id = bus_ids[i]
-                return _non_converged_kernel_result(
-                    collapse_bus_id=collapse_bus_id,
-                    iterations=iterations,
-                    max_delta_pu=None,
-                    voltages_ph=voltages,
-                    i_branch_re=i_br_re,
-                    i_branch_im=i_br_im,
-                    q_vv_kvar=q_vv_kvar,
-                )
-            delta_pu = abs(v_new - voltages[i]) * inv_v_ph_nom
-            if delta_pu > max_delta_pu:
-                max_delta_pu = delta_pu
-            voltages[i] = v_new
+                consecutive_osc = 0
+            prev_rq = r_q
+            prev_max_q_err = max_q_err
+            r_q = next_rq
 
         last_delta_pu = max_delta_pu
-        q_tol = max(1e-9, 1e-10 * max_q_scale)
-        if max_delta_pu < tol_pu and (not use_vv or max_q_err < q_tol):
+        q_tol = max(1e-9, tol_pu * max_q_scale)
+        if max_delta_pu < tol_pu and (not has_active_vv or max_q_err < q_tol):
             if not polished and max_delta_pu > 1e-14 and it < max_iterations:
                 polished = True
                 continue
@@ -812,16 +902,28 @@ def _run_bfs_kernel(
             break
 
     if not converged:
-        # Identify lowest-voltage bus as probable collapse locus
+        # Distinguish iteration-cap exhaustion (all voltages finite & bounded) from
+        # genuine voltage collapse (non-finite or outside [v_min_collapse, v_max_collapse]).
+        all_bounded = True
         worst_idx = 1
-        worst_v = abs(voltages[1])
-        for i in range(2, n):
-            v_abs = abs(voltages[i])
+        worst_v = float("inf")
+        for i in range(1, n):
+            v_i = voltages[i]
+            if not (math.isfinite(v_i.real) and math.isfinite(v_i.imag)):
+                all_bounded = False
+                worst_idx = i
+                break
+            v_abs = abs(v_i)
+            if v_abs < v_min_collapse or v_abs > v_max_collapse:
+                all_bounded = False
+                worst_idx = i
+                break
             if v_abs < worst_v:
                 worst_v = v_abs
                 worst_idx = i
         return _non_converged_kernel_result(
-            collapse_bus_id=bus_ids[worst_idx],
+            voltage_collapse=not all_bounded,
+            collapse_bus_id=None if all_bounded else bus_ids[worst_idx],
             iterations=iterations,
             max_delta_pu=last_delta_pu,
             voltages_ph=voltages,
@@ -954,14 +1056,36 @@ def solve_radial_power_flow(
     )
 
     if not kernel["converged"]:
+        is_collapse = kernel["voltage_collapse"]
         if raise_nc:
+            if is_collapse:
+                raise ValueError(
+                    f"Radial power flow failed to converge (voltage collapse near bus "
+                    f"{kernel['collapse_bus_id']!r})"
+                )
             raise ValueError(
-                f"Radial power flow failed to converge (voltage collapse near bus "
-                f"{kernel['collapse_bus_id']!r})"
+                f"Radial power flow failed to converge within {kernel['iterations']} "
+                f"iterations (max_delta_pu={kernel['max_delta_pu']})"
             )
+        nc_violation: dict[str, Any] = (
+            {
+                "type": "voltage_collapse",
+                "element_id": kernel["collapse_bus_id"],
+                "detail": "BFS power flow failed to converge (voltage collapse)",
+            }
+            if is_collapse
+            else {
+                "type": "max_iterations_exceeded",
+                "element_id": None,
+                "detail": (
+                    f"BFS power flow did not converge within "
+                    f"{kernel['iterations']} iterations"
+                ),
+            }
+        )
         return {
             "converged": False,
-            "voltage_collapse": True,
+            "voltage_collapse": is_collapse,
             "collapse_bus_id": kernel["collapse_bus_id"],
             "iterations": kernel["iterations"],
             "max_delta_pu": kernel["max_delta_pu"],
@@ -987,13 +1111,7 @@ def solve_radial_power_flow(
             "thermal_compliant": False,
             "transformer_compliant": False,
             "compliant": False,
-            "violations": [
-                {
-                    "type": "voltage_collapse",
-                    "element_id": kernel["collapse_bus_id"],
-                    "detail": "BFS power flow failed to converge (voltage collapse)",
-                }
-            ],
+            "violations": [nc_violation],
             "p_balance_error_kw": None,
             "q_balance_error_kvar": None,
             "power_reconciled": False,
@@ -1156,8 +1274,9 @@ def solve_radial_power_flow(
         abs(q_tot_loss),
         1.0,
     )
-    p_reconciled = _is_close_scaled(p_slack, p_expected, p_scale)
-    q_reconciled = _is_close_scaled(q_slack, q_expected, q_scale)
+    reconcile_tol = 1e-9 if tol <= _DEFAULT_TOL_PU else max(1e-9, 100.0 * tol)
+    p_reconciled = _is_close_scaled(p_slack, p_expected, p_scale, rel_tol=reconcile_tol)
+    q_reconciled = _is_close_scaled(q_slack, q_expected, q_scale, rel_tol=reconcile_tol)
     power_reconciled = p_reconciled and q_reconciled
 
     # Total active power injected into feeder (slack import + local generation)
@@ -1382,16 +1501,25 @@ def _evaluate_feasibility(
         pv_cap_kw=pv_cap_kw,
     )
     if not kernel["converged"]:
+        collapse_id = kernel["collapse_bus_id"]
+        if collapse_id is None and parsed["n_buses"] > 1:
+            voltages_nc = kernel["voltages_ph"]
+            worst_idx = 1
+            worst_v = abs(voltages_nc[1])
+            for i in range(2, parsed["n_buses"]):
+                v_abs = abs(voltages_nc[i])
+                if v_abs < worst_v:
+                    worst_v = v_abs
+                    worst_idx = i
+            collapse_id = parsed["bus_ids"][worst_idx]
         return _FeasibilityEval(
             feasible=False,
             converged=False,
-            collapse_bus_id=kernel["collapse_bus_id"],
+            collapse_bus_id=collapse_id,
             v_pu=[],
             i_mag_a=[],
             s_slack_kva=0.0,
-            violations=[
-                ("voltage_collapse", str(kernel["collapse_bus_id"] or ""), float("inf"))
-            ],
+            violations=[("voltage_collapse", str(collapse_id or ""), float("inf"))],
         )
 
     n = parsed["n_buses"]
@@ -1994,9 +2122,15 @@ def evaluate_feeder_study(
 
         if not kernel["converged"]:
             if raise_nc:
+                if kernel["voltage_collapse"]:
+                    raise ValueError(
+                        f"Feeder study failed to converge at step {t} "
+                        f"(voltage collapse near bus {kernel['collapse_bus_id']!r})"
+                    )
                 raise ValueError(
-                    f"Feeder study failed to converge at step {t} "
-                    f"(voltage collapse near bus {kernel['collapse_bus_id']!r})"
+                    f"Feeder study failed to converge at step {t} within "
+                    f"{kernel['iterations']} iterations "
+                    f"(max_delta_pu={kernel['max_delta_pu']})"
                 )
             non_converged_steps += 1
             prev_voltages = None
@@ -2161,11 +2295,16 @@ def evaluate_feeder_study(
         abs(q_loss_kvarh),
         1.0,
     )
+    reconcile_tol = 1e-9 if tol <= _DEFAULT_TOL_PU else max(1e-9, 100.0 * tol)
     all_converged = non_converged_steps == 0
     energy_reconciled = (
         all_converged
-        and _is_close_scaled(slack_energy_kwh, p_expected_kwh, p_energy_scale)
-        and _is_close_scaled(q_slack_kvarh, q_expected_kvarh, q_energy_scale)
+        and _is_close_scaled(
+            slack_energy_kwh, p_expected_kwh, p_energy_scale, rel_tol=reconcile_tol
+        )
+        and _is_close_scaled(
+            q_slack_kvarh, q_expected_kvarh, q_energy_scale, rel_tol=reconcile_tol
+        )
     )
 
     compliant_v_steps = n_steps - en50160_violation_steps - non_converged_steps
