@@ -10,8 +10,10 @@ import type { FetchLike } from "@ezcross/ezc-ai";
 export const DEFAULT_BACKEND_URL = "http://localhost:8000/api/v1";
 const DEFAULT_LOGIN_TIMEOUT_MS = 15_000;
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f]/;
-const ANSI_SEQ_RE =
-	/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[PX^_][\s\S]*?(?:\x1b\\|$)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|\x9b[0-?]*[ -/]*[@-~]|\x9d[^\x07\x9c]*(?:\x07|\x9c)/g;
+const NON_PRINTABLE_ASCII_RE = /[^\x21-\x7e]/;
+// VT500 non-backtracking escape stripper: 7-bit/8-bit OSC, DCS/SOS/PM/APC, CSI, and 2-char ESC.
+export const ANSI_ESCAPE_RE =
+	/(?:\x1b\]|\x9d)[^\x07\x1b\x90\x98\x9b-\x9f]*(?:\x07|\x1b\\|\x9c|(?=[\x1b\x90\x98\x9b\x9d\x9e\x9f])|$)|(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x90\x98\x9b-\x9f]*(?:\x1b\\|\x9c|(?=[\x1b\x90\x98\x9b\x9d\x9e\x9f])|$)|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]/g;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 export interface BackendAuthOptions {
@@ -27,7 +29,7 @@ export interface BackendAuthOptions {
 /** Strip ANSI/OSC/CSI escape sequences and normalize control characters for single-line logs/errors. */
 export function stripControlAndAnsi(text: string): string {
 	return text
-		.replace(ANSI_SEQ_RE, "")
+		.replace(ANSI_ESCAPE_RE, "")
 		.replace(/[\r\n\t]+/g, " ")
 		.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
 }
@@ -48,10 +50,21 @@ function truncateSurrogateSafe(text: string, maxLen: number): string {
 
 /** Strip terminal escapes and redact credentials, JWTs, API keys, and URL passwords from error text. */
 export function redactSensitiveText(text: string, secrets: readonly string[] = []): string {
-	let out = stripControlAndAnsi(text);
+	let out = text;
 	for (const secret of secrets) {
-		if (secret && secret.length >= 4) {
-			out = out.replace(new RegExp(escapeRegExp(secret), "g"), "[REDACTED]");
+		if (!secret || secret.length < 4) continue;
+		const jsonEscaped = JSON.stringify(secret).slice(1, -1);
+		if (jsonEscaped !== secret && jsonEscaped.length >= 4) {
+			out = out.replace(new RegExp(escapeRegExp(jsonEscaped), "g"), "[REDACTED]");
+		}
+		out = out.replace(new RegExp(escapeRegExp(secret), "g"), "[REDACTED]");
+	}
+	out = stripControlAndAnsi(out);
+	for (const secret of secrets) {
+		if (!secret || secret.length < 4) continue;
+		const stripped = stripControlAndAnsi(secret);
+		if (stripped.length >= 4) {
+			out = out.replace(new RegExp(escapeRegExp(stripped), "g"), "[REDACTED]");
 		}
 	}
 	out = out
@@ -59,7 +72,7 @@ export function redactSensitiveText(text: string, secrets: readonly string[] = [
 		.replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 [REDACTED]")
 		.replace(/\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[REDACTED]")
 		.replace(
-			/("(?:password|access_token|refresh_token|token|api_key|apiKey|secret|authorization)"\s*:\s*)"[^"]*"/gi,
+			/("(?:password|access_token|refresh_token|token|api_key|apiKey|secret|authorization)"\s*:\s*)"(?:\\.|[^"\\])*"/gi,
 			'$1"[REDACTED]"',
 		)
 		.replace(/\b(password|access_token|refresh_token|api_key|secret)\s*=\s*\S+/gi, "$1=[REDACTED]")
@@ -129,8 +142,8 @@ export function validateAuthToken(
 	if (!token) {
 		throw new Error(`${source} must not be empty`);
 	}
-	if (CONTROL_CHARS_RE.test(token) || /\s/.test(token)) {
-		throw new Error(`${source} must not contain whitespace or control characters`);
+	if (NON_PRINTABLE_ASCII_RE.test(token)) {
+		throw new Error(`${source} must contain only printable ASCII (no whitespace or control characters)`);
 	}
 
 	const parts = token.split(".");
@@ -202,6 +215,15 @@ export async function resolveBackendToken(options: BackendAuthOptions): Promise<
 	const timeout = AbortSignal.timeout(timeoutMs);
 	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 
+	const throwIfAbortedOrTimedOut = (): void => {
+		if (options.signal?.aborted) {
+			throw new Error("Backend login aborted");
+		}
+		if (timeout.aborted) {
+			throw new Error(`Backend login timed out after ${timeoutMs} ms`);
+		}
+	};
+
 	const send = options.fetch ?? ((input, init) => fetch(input, init));
 	let response: Response;
 	try {
@@ -209,21 +231,26 @@ export async function resolveBackendToken(options: BackendAuthOptions): Promise<
 			method: "POST",
 			headers: { "content-type": "application/json" },
 			body: JSON.stringify({ email, password }),
+			redirect: "manual",
 			signal,
 		});
 	} catch (error) {
-		if (options.signal?.aborted) {
-			throw new Error("Backend login aborted");
-		}
-		if (timeout.aborted) {
-			throw new Error(`Backend login timed out after ${timeoutMs} ms`);
-		}
+		throwIfAbortedOrTimedOut();
 		const msg = error instanceof Error ? error.message : String(error);
 		throw new Error(`Backend login request failed: ${redactSensitiveText(msg, [password])}`);
 	}
 
+	if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+		throw new Error(`Backend login refused redirect (${response.status || "opaque"})`);
+	}
+
 	if (!response.ok) {
-		const rawDetail = await response.text().catch(() => "");
+		let rawDetail = "";
+		try {
+			rawDetail = await response.text();
+		} catch {
+			throwIfAbortedOrTimedOut();
+		}
 		const detail = truncateSurrogateSafe(redactSensitiveText(rawDetail, [password]).trim(), 200);
 		const statusText = stripControlAndAnsi(response.statusText || "").trim();
 		throw new Error(`Backend login failed (${response.status}): ${detail || statusText || "request failed"}`);
@@ -233,6 +260,7 @@ export async function resolveBackendToken(options: BackendAuthOptions): Promise<
 	try {
 		body = await response.json();
 	} catch {
+		throwIfAbortedOrTimedOut();
 		throw new Error("Backend login returned invalid JSON response");
 	}
 	if (body === null || typeof body !== "object" || Array.isArray(body) || !Object.hasOwn(body, "access_token")) {

@@ -27,7 +27,7 @@ import { parseModelRef } from "./args.ts";
 import { redactSensitiveText, stripControlAndAnsi, validateHttpBaseUrl } from "./backend-auth.ts";
 import type { Io } from "./io.ts";
 
-const KEY_INVALID_CHARS_RE = /[\s\x00-\x1f\x7f-\x9f]/;
+const KEY_INVALID_CHARS_RE = /[^\x21-\x7e]/;
 
 export interface ModelsCommandOptions {
 	provider?: string;
@@ -265,7 +265,9 @@ export async function resolveModelOrExit(
 	}
 	const key = typeof resolved.key === "string" ? resolved.key.trim() : "";
 	if (!key || KEY_INVALID_CHARS_RE.test(key)) {
-		io.stderr(`Invalid API key for ${provider} (must not contain whitespace or control characters). Run: ezc login ${provider}\n`);
+		io.stderr(
+			`Invalid API key for ${provider} (must contain only printable ASCII; no whitespace or control characters). Run: ezc login ${provider}\n`,
+		);
 		return { exitCode: 2 };
 	}
 	return { model, apiKey: key };

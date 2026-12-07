@@ -12,19 +12,17 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AgentMessage } from "@ezcross/ezc-core";
 import type { AgentSessionEvent } from "@ezcross/ezc-harness";
+import { ANSI_ESCAPE_RE } from "./backend-auth.ts";
 import type { WriteFn } from "./io.ts";
 
 const MAX_SERIALIZE_DEPTH = 64;
 const MAX_PENDING_ESC = 4096;
 
-// Matches OSC, DCS/SOS/PM/APC, CSI, 2-char ESC, and 8-bit C1 CSI/OSC escape sequences.
-const ANSI_ESCAPE_RE =
-	/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[PX^_][\s\S]*?(?:\x1b\\|$)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|\x9b[0-?]*[ -/]*[@-~]|\x9d[^\x07\x9c]*(?:\x07|\x9c)/g;
 const MULTILINE_CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/g;
 const INLINE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f]/g;
-// Trailing incomplete escape sequence or lone CR at the end of a streaming chunk.
+// VT500 non-backtracking matcher for a trailing incomplete escape sequence or lone CR at chunk end.
 const TRAILING_PARTIAL_ESC_RE =
-	/(?:\x1b(?:\](?:[^\x07\x1b]|\x1b(?!\\))*|\[[0-?]*[ -/]*|[PX^_](?:[^\x1b]|\x1b(?!\\))*)?|\x9b[0-?]*[ -/]*|\x9d[^\x07\x9c]*|\r)$/;
+	/(?:(?:\x1b\]|\x9d)[^\x07\x1b\x90\x98\x9b-\x9f]*\x1b?|(?:\x1b[PX^_]|[\x90\x98\x9e\x9f])[^\x1b\x90\x98\x9b-\x9f]*\x1b?|(?:\x1b\[|\x9b)[0-?]*[ -/]*|\x1b|\r)$/;
 
 function isHighSurrogate(code: number): boolean {
 	return code >= 0xd800 && code <= 0xdbff;
@@ -190,7 +188,7 @@ export function createSessionRenderer(options: RenderOptions): SessionRenderer {
 		if (!combined) return;
 
 		// Only scan for trailing incomplete escape sequences when ESC, C1, or CR is present.
-		const match = /[\x1b\x9b\x9d\r]/.test(combined) ? TRAILING_PARTIAL_ESC_RE.exec(combined) : null;
+		const match = /[\x1b\x90\x98\x9b\x9d\x9e\x9f\r]/.test(combined) ? TRAILING_PARTIAL_ESC_RE.exec(combined) : null;
 		let ready = combined;
 		if (match) {
 			const tail = match[0];

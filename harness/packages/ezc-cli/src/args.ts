@@ -7,6 +7,8 @@
  * Rewritten for @ezcross/ezc-cli; no omp source copied verbatim.
  */
 
+import { ANSI_ESCAPE_RE } from "./backend-auth.ts";
+
 /** Flags that never consume the next token as a value. */
 export const BOOLEAN_FLAGS: Record<string, true> = Object.freeze(
 	Object.assign(Object.create(null) as Record<string, true>, {
@@ -21,12 +23,11 @@ export const BOOLEAN_FLAGS: Record<string, true> = Object.freeze(
 
 const FORBIDDEN_FLAG_NAMES = new Set(["__proto__", "constructor", "prototype"]);
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f-\x9f]/;
-const ANSI_AND_CONTROL_RE =
-	/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[PX^_][\s\S]*?(?:\x1b\\|$)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]|\x9b[0-?]*[ -/]*[@-~]|\x9d[^\x07\x9c]*(?:\x07|\x9c)|[\x00-\x1f\x7f-\x9f]/g;
+const CONTROL_CHARS_GLOBAL_RE = /[\x00-\x1f\x7f-\x9f]/g;
 const STRICT_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function sanitizeArgDisplay(value: string): string {
-	return value.replace(ANSI_AND_CONTROL_RE, "");
+	return value.replace(ANSI_ESCAPE_RE, "").replace(CONTROL_CHARS_GLOBAL_RE, "");
 }
 
 function isBooleanFlag(name: string): boolean {

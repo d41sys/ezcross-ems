@@ -185,6 +185,20 @@ describe("args.ts hardening", () => {
 		}
 		expect(thrown).not.toContain("\x1b");
 		expect(thrown).toContain("Invalid model ref");
+
+		// Unified ANSI_ESCAPE_RE strips 8-bit C1 DCS/SOS/PM/APC/OSC and 8-bit ST sequences in arg errors.
+		let c1Thrown = "";
+		try {
+			parseModelRef("bad\x90dcs-secret\x9c\x98sos-secret\x9c\x9epm-secret\x9c\x9fapc-secret\x9c\x1b]52;c;osc-secret\x9c");
+		} catch (error) {
+			c1Thrown = error instanceof Error ? error.message : String(error);
+		}
+		expect(c1Thrown).toContain("Invalid model ref");
+		expect(c1Thrown).not.toContain("dcs-secret");
+		expect(c1Thrown).not.toContain("sos-secret");
+		expect(c1Thrown).not.toContain("pm-secret");
+		expect(c1Thrown).not.toContain("apc-secret");
+		expect(c1Thrown).not.toContain("osc-secret");
 	});
 });
 
@@ -403,6 +417,184 @@ describe("backend-auth.ts hardening", () => {
 
 	it("stripControlAndAnsi removes C0/C1/CSI/OSC sequences cleanly", () => {
 		expect(stripControlAndAnsi("ok\x1b[31mred\x1b[0m\x1b]52;c;abc\x07\r\nline2")).toBe("okred line2");
+		expect(
+			stripControlAndAnsi(
+				"start\x90dcs\x9c\x98sos\x9c\x9epm\x9c\x9fapc\x9c\x9d52;c;osc\x1b\\\x1b]52;c;osc8\x9cend",
+			),
+		).toBe("startend");
+	});
+
+	it("validateAuthToken rejects non-ASCII tokens without echoing the secret", () => {
+		for (const badToken of [
+			"test-token\u2014emdash",
+			"test-token\u00e9accent",
+			"test-token\u200bzwsp",
+			"test-token\u00a0nbsp",
+		]) {
+			let msg = "";
+			try {
+				validateAuthToken(badToken);
+			} catch (error) {
+				msg = error instanceof Error ? error.message : String(error);
+			}
+			expect(msg).toContain("printable ASCII");
+			expect(msg).not.toContain("test-token");
+			expect(msg).not.toContain("emdash");
+			expect(msg).not.toContain("accent");
+		}
+	});
+
+	it("redactSensitiveText handles JSON-escaped quotes and secrets with control chars or JSON escapes", () => {
+		const jsonBody = '{"password":"my\\"secret\\\\tail","token":"tok\\"inner\\"end","ok":true}';
+		const redactedJson = redactSensitiveText(jsonBody);
+		expect(redactedJson).toBe('{"password":"[REDACTED]","token":"[REDACTED]","ok":true}');
+		expect(redactedJson).not.toContain("secret");
+		expect(redactedJson).not.toContain("tail");
+		expect(redactedJson).not.toContain("inner");
+
+		const ctrlSecret = "p\x07a\x1b[31ms\ts\n123";
+		const redactedRaw = redactSensitiveText(`auth error for ${ctrlSecret} end`, [ctrlSecret]);
+		expect(redactedRaw).toBe("auth error for [REDACTED] end");
+		expect(redactedRaw).not.toContain("123");
+
+		const quoteSecret = 'pw"with\\esc\tchars';
+		const jsonEcho = `{"detail":"rejected ${JSON.stringify(quoteSecret).slice(1, -1)} now"}`;
+		const redactedEcho = redactSensitiveText(jsonEcho, [quoteSecret]);
+		expect(redactedEcho).toBe('{"detail":"rejected [REDACTED] now"}');
+		expect(redactedEcho).not.toContain("chars");
+
+		const wsSecret = "my\tsecret\npw";
+		const redactedStripped = redactSensitiveText("echo my secret pw here", [wsSecret]);
+		expect(redactedStripped).toBe("echo [REDACTED] here");
+	});
+
+	it("resolveBackendToken disables redirects with redirect: manual and rejects 3xx / opaqueredirect", async () => {
+		let capturedRedirect: RequestRedirect | undefined;
+		for (const status of [301, 302, 307, 308]) {
+			const redirectFetch: FetchLike = async (_url, init) => {
+				capturedRedirect = init?.redirect;
+				return new Response(null, {
+					status,
+					headers: { location: "https://evil.example/steal" },
+				});
+			};
+			await expect(
+				resolveBackendToken({
+					backendUrl: "http://localhost:8000/api/v1",
+					env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+					fetch: redirectFetch,
+				}),
+			).rejects.toThrow(/refused redirect/);
+			expect(capturedRedirect).toBe("manual");
+		}
+
+		const opaqueRedirectFetch: FetchLike = async (_url, init) => {
+			capturedRedirect = init?.redirect;
+			return {
+				type: "opaqueredirect",
+				status: 0,
+				ok: false,
+				statusText: "",
+			} as unknown as Response;
+		};
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				fetch: opaqueRedirectFetch,
+			}),
+		).rejects.toThrow(/refused redirect \(opaque\)/);
+		expect(capturedRedirect).toBe("manual");
+	});
+
+	it("resolveBackendToken reports slow-body abort and timeout as abort/timeout rather than invalid JSON or generic status", async () => {
+		// 1. Caller abort while reading 200 JSON body
+		const acJson = new AbortController();
+		const abortJsonFetch: FetchLike = async (_url, init) =>
+			({
+				type: "basic",
+				status: 200,
+				ok: true,
+				statusText: "OK",
+				json: () =>
+					new Promise((_resolve, reject) => {
+						init?.signal?.addEventListener("abort", () => reject(new Error("stream aborted")), { once: true });
+						queueMicrotask(() => acJson.abort());
+					}),
+			}) as unknown as Response;
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				fetch: abortJsonFetch,
+				signal: acJson.signal,
+			}),
+		).rejects.toThrow(/Backend login aborted/);
+
+		// 2. Timeout while reading 200 JSON body
+		const timeoutJsonFetch: FetchLike = async (_url, init) =>
+			({
+				type: "basic",
+				status: 200,
+				ok: true,
+				statusText: "OK",
+				json: () =>
+					new Promise((_resolve, reject) => {
+						init?.signal?.addEventListener("abort", () => reject(new Error("timed out")), { once: true });
+					}),
+			}) as unknown as Response;
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				fetch: timeoutJsonFetch,
+				timeoutMs: 25,
+			}),
+		).rejects.toThrow(/Backend login timed out after 25 ms/);
+
+		// 3. Caller abort while reading 500 error text body
+		const acText = new AbortController();
+		const abortTextFetch: FetchLike = async (_url, init) =>
+			({
+				type: "basic",
+				status: 500,
+				ok: false,
+				statusText: "Internal Server Error",
+				text: () =>
+					new Promise((_resolve, reject) => {
+						init?.signal?.addEventListener("abort", () => reject(new Error("stream aborted")), { once: true });
+						queueMicrotask(() => acText.abort());
+					}),
+			}) as unknown as Response;
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				fetch: abortTextFetch,
+				signal: acText.signal,
+			}),
+		).rejects.toThrow(/Backend login aborted/);
+
+		// 4. Timeout while reading 500 error text body
+		const timeoutTextFetch: FetchLike = async (_url, init) =>
+			({
+				type: "basic",
+				status: 500,
+				ok: false,
+				statusText: "Internal Server Error",
+				text: () =>
+					new Promise((_resolve, reject) => {
+						init?.signal?.addEventListener("abort", () => reject(new Error("timed out")), { once: true });
+					}),
+			}) as unknown as Response;
+		await expect(
+			resolveBackendToken({
+				backendUrl: "http://localhost:8000/api/v1",
+				env: { EZCROSS_EMAIL: "u@example.com", EZCROSS_PASSWORD: "pw" },
+				fetch: timeoutTextFetch,
+				timeoutMs: 25,
+			}),
+		).rejects.toThrow(/Backend login timed out after 25 ms/);
 	});
 });
 
@@ -483,14 +675,24 @@ describe("login.ts hardening", () => {
 		expect(cap.stderr).toContain("Login failed: Interrupted");
 	});
 
-	it("rejects API keys with whitespace, CRLF, NUL, or ANSI without echoing the key", async () => {
+	it("rejects API keys with whitespace, CRLF, NUL, ANSI, or non-ASCII without echoing the key", async () => {
 		const auth = new AuthStorage({ home, platform: "linux", env: {} });
-		for (const badKey of ["sk-test\r\nX-Evil: 1", "sk-test with space", "sk-test\x00null", "sk-test\x1b[31m"]) {
+		for (const badKey of [
+			"sk-test\r\nX-Evil: 1",
+			"sk-test with space",
+			"sk-test\x00null",
+			"sk-test\x1b[31m",
+			"test-api-key\u2014emdash",
+			"test-api-key\u200bzwsp",
+		]) {
 			const cap = captureIo();
 			const code = await runLoginCommand({ provider: "anthropic", apiKey: badKey, auth, io: cap.io });
 			expect(code).toBe(1);
 			expect(cap.stderr).toContain("whitespace or control characters");
+			expect(cap.stderr).toContain("printable ASCII");
 			expect(cap.stderr).not.toContain("sk-test");
+			expect(cap.stderr).not.toContain("test-api-key");
+			expect(cap.stderr).not.toContain("emdash");
 			expect(cap.stderr).not.toContain("\x1b");
 		}
 	});
@@ -670,7 +872,7 @@ describe("models-cmd.ts hardening", () => {
 			expect(cap.stderr).toContain("Unknown model");
 		}
 
-		// Stored key with CRLF injection is rejected with exit 2 and never echoed.
+		// Stored key with CRLF or non-ASCII chars is rejected with exit 2 and never echoed.
 		const dir = join(home, ".ezcross-agent");
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		writeFileSync(
@@ -684,6 +886,19 @@ describe("models-cmd.ts hardening", () => {
 		expect(capBadKey.stderr).toContain("Invalid API key");
 		expect(capBadKey.stderr).not.toContain("sk-bad");
 		expect(capBadKey.stderr).not.toContain("X-Inject");
+
+		writeFileSync(
+			join(dir, "auth.json"),
+			JSON.stringify({ anthropic: { type: "api_key", key: "test-api-key\u2014emdash" } }),
+			{ mode: 0o600 },
+		);
+		const capNonAsciiKey = captureIo();
+		const nonAsciiRes = await resolveModelOrExit("anthropic/claude-sonnet-4-5", auth, capNonAsciiKey.io);
+		expect(nonAsciiRes).toEqual({ exitCode: 2 });
+		expect(capNonAsciiKey.stderr).toContain("Invalid API key");
+		expect(capNonAsciiKey.stderr).toContain("printable ASCII");
+		expect(capNonAsciiKey.stderr).not.toContain("test-api-key");
+		expect(capNonAsciiKey.stderr).not.toContain("emdash");
 
 		// Throwing auth.resolveApiKey returns exit 2 and redacts leaked secrets.
 		const throwAuth = {
@@ -954,6 +1169,13 @@ describe("render.ts hardening", () => {
 			["Hello \x1bPsecret\x1b", "\\ world"],
 			["Hello \x1b]8;;https://evil.test\x1b", "\\ world"],
 			["Hello \x1b", "P", "secret\x1b", "\\ world"],
+			["Hello \x90", "secret\x9c world"],
+			["Hello \x98", "secret\x9c world"],
+			["Hello \x9e", "secret\x9c world"],
+			["Hello \x9f", "secret\x9c world"],
+			["Hello \x90secret\x1b", "\\ world"],
+			["Hello \x9d52;c;c2VjcmV0\x1b", "\\ world"],
+			["Hello \x1b]52;c;c2VjcmV0", "\x9c world"],
 		];
 
 		for (const chunks of splitCases) {
@@ -964,5 +1186,36 @@ describe("render.ts hardening", () => {
 			expect(rendered).not.toContain("c2VjcmV0");
 			expect(rendered).not.toContain("evil.test");
 		}
+	});
+
+	it("sanitizeTerminalText and createSessionRenderer handle adversarial ReDoS escape streams in linear time (<50ms)", () => {
+		const adversarialPayloads = [
+			`${"\x1b]a".repeat(40_000)}\x07`,
+			`${"\x9da".repeat(40_000)}\x07`,
+			`${"\x90a".repeat(40_000)}\x9c`,
+			`${"\x1bPa".repeat(40_000)}\x1b\\`,
+		];
+
+		for (const payload of adversarialPayloads) {
+			let out = "";
+			const renderer = createSessionRenderer({ stdout: t => void (out += t) });
+			const start = performance.now();
+			renderer.handle({
+				type: "message_update",
+				message: {} as never,
+				assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: payload, partial: {} as never },
+			} as unknown as AgentSessionEvent);
+			const elapsedMs = performance.now() - start;
+			expect(elapsedMs).toBeLessThan(50);
+			expect(out).toBe("");
+			expect(sanitizeTerminalText(payload)).toBe("");
+		}
+
+		// Verify 8-bit C1 introducers (DCS/SOS/OSC/PM/APC) and 8-bit ST (\x9c) are stripped cleanly.
+		expect(
+			sanitizeTerminalText(
+				"ok\x90dcs-body\x9c\x98sos-body\x9c\x9epm-body\x9c\x9fapc-body\x9c\x9d52;c;osc-body\x1b\\\x1b]52;c;osc2\x9cdone",
+			),
+		).toBe("okdone");
 	});
 });

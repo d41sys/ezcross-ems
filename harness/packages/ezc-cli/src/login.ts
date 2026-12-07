@@ -19,7 +19,7 @@ import {
 import { redactSensitiveText, stripControlAndAnsi } from "./backend-auth.ts";
 import type { Io } from "./io.ts";
 
-const KEY_INVALID_CHARS_RE = /[\s\x00-\x1f\x7f-\x9f]/;
+const KEY_INVALID_CHARS_RE = /[^\x21-\x7e]/;
 
 export interface LoginCommandOptions {
 	provider: string;
@@ -75,7 +75,9 @@ export async function runLoginCommand(options: LoginCommandOptions): Promise<num
 		return 1;
 	}
 	if (KEY_INVALID_CHARS_RE.test(key)) {
-		options.io.stderr("Login failed: API key must not contain whitespace or control characters\n");
+		options.io.stderr(
+			"Login failed: API key must contain only printable ASCII (no whitespace or control characters)\n",
+		);
 		return 1;
 	}
 	try {
