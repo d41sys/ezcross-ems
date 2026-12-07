@@ -361,6 +361,25 @@ class TestComputeDebtScheduleAndDscr:
         assert result["total_debt_service_eur"] == pytest.approx(52_000.0)
         assert result["min_dscr"] == pytest.approx(70_000.0 / 52_000.0, rel=1e-12)
 
+    def test_extreme_interest_rate_and_long_tenor_no_overflow(self) -> None:
+        result = compute_debt_schedule_and_dscr(
+            {
+                "capex_eur": 100_000.0,
+                "debt_ratio": 0.70,
+                "interest_rate": 2.0,
+                "tenor_years": 650,
+                "cfads_eur": [200_000.0] * 650,
+            }
+        )
+        assert result["loan_principal_eur"] == pytest.approx(70_000.0, rel=1e-12)
+        assert result["annual_annuity_eur"] == pytest.approx(140_000.0, rel=1e-12)
+        assert result["ending_balance_eur"] == 0.0
+        assert len(result["schedule"]) == 650
+        # Geometric sum of 200k / 3^t over t=1..650 converges to 200k / 2 = 100k
+        assert result["llcr"] == pytest.approx(100_000.0 / 70_000.0, rel=1e-12)
+        assert result["min_dscr"] is not None and math.isfinite(result["min_dscr"])
+        assert result["avg_dscr"] is not None and math.isfinite(result["avg_dscr"])
+
 
 # ---------------------------------------------------------------------------
 # 3. compute_lcoe_and_sensitivity
@@ -505,6 +524,52 @@ class TestComputeLcoeAndSensitivity:
         assert (
             -0.99 <= dr_row["low_value"] <= dr_row["base_value"] <= dr_row["high_value"]
         )
+
+    @pytest.mark.parametrize(
+        ("discount_rate", "lifetime_years"),
+        [(-0.995, 10), (-1.0 + 1e-12, 5)],
+    )
+    def test_tornado_with_deep_negative_discount_rate_ordering(
+        self, discount_rate: float, lifetime_years: int
+    ) -> None:
+        result = compute_lcoe_and_sensitivity(
+            {
+                "capex_eur": 100_000.0,
+                "annual_opex_eur": 2_000.0,
+                "annual_energy_kwh": 100_000.0,
+                "annual_revenue_eur": 15_000.0,
+                "lifetime_years": lifetime_years,
+                "discount_rate": discount_rate,
+                "degradation_rate": 0.005,
+            }
+        )
+        dr_row = next(r for r in result["tornado"] if r["driver"] == "discount_rate")
+        assert (
+            -1.0 < dr_row["low_value"] <= dr_row["base_value"] <= dr_row["high_value"]
+        )
+        assert math.isfinite(dr_row["low_npv"])
+        assert math.isfinite(dr_row["base_npv"])
+        assert math.isfinite(dr_row["high_npv"])
+        assert dr_row["high_npv"] < dr_row["base_npv"] <= dr_row["low_npv"]
+
+    def test_lcoe_extreme_positive_discount_rate_long_lifetime_no_overflow(
+        self,
+    ) -> None:
+        result = compute_lcoe_and_sensitivity(
+            {
+                "capex_eur": 100_000.0,
+                "annual_opex_eur": 2_000.0,
+                "annual_energy_kwh": 100_000.0,
+                "residual_value_eur": 50_000.0,
+                "lifetime_years": 400,
+                "discount_rate": 10.0,
+            }
+        )
+        assert math.isfinite(result["lcoe_eur_per_mwh"])
+        assert result["pv_residual_eur"] == 0.0
+        # Geometric sum of 1 / 11^t over t=1..400 converges to 1 / 10 = 0.1
+        expected_lcoe = (100_000.0 + 2_000.0 * 0.1) / (100.0 * 0.1)
+        assert result["lcoe_eur_per_mwh"] == pytest.approx(expected_lcoe, rel=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -695,6 +760,16 @@ class TestValidationErrors:
             compute_lcoe_and_sensitivity({**lcoe_base, "swing_pct": 0.0})
         with pytest.raises(ValueError):
             compute_lcoe_and_sensitivity({**lcoe_base, "swing_pct": 100.0})
+        # Extreme negative discount rate over long lifetime raises ValueError, not ZeroDivisionError
+        with pytest.raises(ValueError):
+            compute_lcoe_and_sensitivity(
+                {**lcoe_base, "discount_rate": -0.99, "lifetime_years": 400}
+            )
+        # Extreme positive discount rate driving PV energy to 0.0 raises ValueError, not ZeroDivisionError
+        with pytest.raises(ValueError):
+            compute_lcoe_and_sensitivity(
+                {**lcoe_base, "discount_rate": 1e305, "lifetime_years": 5}
+            )
 
         eval_base: dict[str, Any] = {
             "capex_eur": 100_000.0,

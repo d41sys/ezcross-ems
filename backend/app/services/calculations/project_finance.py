@@ -112,29 +112,42 @@ def _scaled_isclose(a: float, b: float, scale: float) -> bool:
 # ---------------------------------------------------------------------------
 # Core numerical helpers
 # ---------------------------------------------------------------------------
+def _discount_value(value: float, period: int, rate: float) -> float:
+    """Return ``value / (1 + rate)^period`` with log-space overflow/underflow guards."""
+    if period == 0 or value == 0.0 or rate == 0.0:
+        return float(value)
+    log_denom = float(period) * math.log1p(rate)
+    if log_denom >= 700.0:
+        return 0.0
+    if log_denom <= -700.0:
+        raise ValueError(
+            f"Discount factor underflow at period {period} for discount_rate={rate}"
+        )
+    term = value / ((1.0 + rate) ** period)
+    if not math.isfinite(term):
+        raise ValueError(
+            f"Non-finite discounted cashflow at period {period} for discount_rate={rate}"
+        )
+    return term
+
+
 def _discount_cashflows(cashflows: Sequence[float], rate: float) -> list[float]:
     """Return discounted cashflows ``CF_t / (1 + rate)^t`` for ``t = 0..N``."""
-    base = 1.0 + rate
-    discounted: list[float] = []
-    for t, cf in enumerate(cashflows):
-        if t == 0 or cf == 0.0 or rate == 0.0:
-            discounted.append(float(cf))
-            continue
-        log_denom = t * math.log(base)
-        if log_denom >= 700.0:
-            discounted.append(0.0)
-        elif log_denom <= -700.0:
-            raise ValueError(
-                f"Discount factor underflow at period {t} for discount_rate={rate}"
-            )
-        else:
-            term = cf / (base**t)
-            if not math.isfinite(term):
-                raise ValueError(
-                    f"Non-finite discounted cashflow at period {t} for discount_rate={rate}"
-                )
-            discounted.append(term)
-    return discounted
+    return [_discount_value(cf, t, rate) for t, cf in enumerate(cashflows)]
+
+
+def _compound_factor(rate: float, period: int, name: str) -> float:
+    """Return ``(1 + rate)^period`` with log-space overflow/underflow guards."""
+    if period == 0 or rate == 0.0:
+        return 1.0
+    log_val = float(period) * math.log1p(rate)
+    if log_val >= 700.0:
+        raise ValueError(
+            f"{name} compounding overflow at period {period} for rate={rate}"
+        )
+    if log_val <= -700.0:
+        return 0.0
+    return (1.0 + rate) ** period
 
 
 def _npv(cashflows: Sequence[float], rate: float) -> float:
@@ -351,10 +364,15 @@ def _build_project_cashflows(
     cashflows: list[float] = [-capex_eur]
 
     for year in range(1, lifetime_years + 1):
-        deg_factor = (1.0 - degradation_rate) ** (year - 1)
-        esc_factor = (1.0 + escalation_rate) ** (year - 1)
+        deg_factor = _compound_factor(-degradation_rate, year - 1, "degradation_rate")
+        esc_factor = _compound_factor(escalation_rate, year - 1, "escalation_rate")
         rev_y = annual_revenue_eur * deg_factor * esc_factor
         opex_y = annual_opex_eur * esc_factor
+        if not (math.isfinite(rev_y) and math.isfinite(opex_y)):
+            raise ValueError(
+                f"Non-finite operating cashflow at year {year} for "
+                f"escalation_rate={escalation_rate}"
+            )
         op_cf_y = rev_y - opex_y
         revenues.append(rev_y)
         opex_series.append(opex_y)
@@ -407,7 +425,7 @@ def _compute_tornado_sensitivity(
         dr_low = discount_rate * (1.0 - swing)
         dr_high = discount_rate * (1.0 + swing)
     else:
-        dr_low = max(_IRR_MIN_EXCLUSIVE, discount_rate * (1.0 + swing))
+        dr_low = min(discount_rate, max(-1.0 + 1e-9, discount_rate * (1.0 + swing)))
         dr_high = discount_rate * (1.0 - swing)
 
     driver_specs: dict[str, tuple[float, float, float]] = {
@@ -430,7 +448,7 @@ def _compute_tornado_sensitivity(
         "degradation_rate": (
             degradation_rate,
             degradation_rate * (1.0 - swing),
-            min(0.999999, degradation_rate * (1.0 + swing)),
+            max(degradation_rate, min(0.999999, degradation_rate * (1.0 + swing))),
         ),
     }
 
@@ -666,9 +684,19 @@ def compute_debt_schedule_and_dscr(payload: dict[str, Any]) -> dict[str, Any]:
     if interest_rate == 0.0:
         level_payment = loan_principal / float(amort_years)
     else:
-        growth_minus_one = math.expm1(amort_years * math.log1p(interest_rate))
-        level_payment = (
-            loan_principal * interest_rate * (1.0 + growth_minus_one) / growth_minus_one
+        exponent = float(amort_years) * math.log1p(interest_rate)
+        if exponent > 709.0:
+            level_payment = loan_principal * interest_rate
+        else:
+            denom = -math.expm1(-exponent)
+            if denom == 0.0:
+                level_payment = loan_principal / float(amort_years)
+            else:
+                level_payment = (loan_principal * interest_rate) / denom
+    if not math.isfinite(level_payment):
+        raise ValueError(
+            f"Non-finite annuity payment for interest_rate={interest_rate}, "
+            f"amortization_years={amort_years}"
         )
 
     balance = loan_principal
@@ -746,7 +774,7 @@ def compute_debt_schedule_and_dscr(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
     pv_cfads_tenor = math.fsum(
-        cfads[t - 1] / ((1.0 + interest_rate) ** t) for t in range(1, tenor_years + 1)
+        _discount_cashflows([0.0, *cfads[:tenor_years]], interest_rate)
     )
     llcr = pv_cfads_tenor / loan_principal
     bankable = min_dscr is not None and min_dscr >= min_dscr_covenant
@@ -868,28 +896,42 @@ def compute_lcoe_and_sensitivity(payload: dict[str, Any]) -> dict[str, Any]:
         max_inclusive=False,
     )
 
-    pv_opex_terms: list[float] = []
-    pv_energy_mwh_terms: list[float] = []
-    undiscounted_energy_mwh_terms: list[float] = []
-    base = 1.0 + discount_rate
+    opex_series: list[float] = []
+    energy_mwh_series: list[float] = []
 
     for year in range(1, lifetime_years + 1):
-        df = base**year
-        opex_y = annual_opex_eur * ((1.0 + escalation_rate) ** (year - 1))
-        energy_mwh_y = (
-            annual_energy_kwh * ((1.0 - degradation_rate) ** (year - 1))
-        ) / 1000.0
-        pv_opex_terms.append(opex_y / df)
-        pv_energy_mwh_terms.append(energy_mwh_y / df)
-        undiscounted_energy_mwh_terms.append(energy_mwh_y)
+        esc_factor = _compound_factor(escalation_rate, year - 1, "escalation_rate")
+        deg_factor = _compound_factor(-degradation_rate, year - 1, "degradation_rate")
+        opex_y = annual_opex_eur * esc_factor
+        if not math.isfinite(opex_y):
+            raise ValueError(
+                f"Non-finite OPEX at year {year} for escalation_rate={escalation_rate}"
+            )
+        opex_series.append(opex_y)
+        energy_mwh_series.append((annual_energy_kwh * deg_factor) / 1000.0)
+
+    pv_opex_terms = _discount_cashflows([0.0, *opex_series], discount_rate)[1:]
+    pv_energy_mwh_terms = _discount_cashflows([0.0, *energy_mwh_series], discount_rate)[
+        1:
+    ]
 
     pv_opex_eur = math.fsum(pv_opex_terms)
-    pv_residual_eur = residual_value_eur / (base**lifetime_years)
+    pv_residual_eur = _discount_value(residual_value_eur, lifetime_years, discount_rate)
     pv_total_cost_eur = math.fsum((capex_eur, pv_opex_eur, -pv_residual_eur))
     pv_energy_mwh = math.fsum(pv_energy_mwh_terms)
-    total_undiscounted_energy_mwh = math.fsum(undiscounted_energy_mwh_terms)
+    total_undiscounted_energy_mwh = math.fsum(energy_mwh_series)
+
+    if pv_energy_mwh <= 0.0 or not math.isfinite(pv_energy_mwh):
+        raise ValueError(
+            f"Discounted energy output underflowed to zero or non-finite ({pv_energy_mwh}) "
+            f"for discount_rate={discount_rate} over lifetime_years={lifetime_years}"
+        )
 
     lcoe_eur_per_mwh = pv_total_cost_eur / pv_energy_mwh
+    if not math.isfinite(lcoe_eur_per_mwh):
+        raise ValueError(
+            f"Non-finite LCOE ({lcoe_eur_per_mwh}) for discount_rate={discount_rate}"
+        )
 
     base_npv_eur, tornado = _compute_tornado_sensitivity(
         capex_eur=capex_eur,
