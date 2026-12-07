@@ -7,6 +7,7 @@ Performance optimizations:
 """
 
 import math
+import sys
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -77,21 +78,46 @@ def _extract_finite_pair(row: Any) -> tuple[float, float] | None:
     return predicted, actual
 
 
+def _clamp_finite(value: float) -> float:
+    """Clamp non-finite float overflow to sys.float_info.max and normalize -0.0."""
+    if not math.isfinite(value):
+        return sys.float_info.max
+    return _normalize_zero(value)
+
+
+def _compute_error_metrics(
+    predicted: np.ndarray[Any, Any], actual: np.ndarray[Any, Any]
+) -> tuple[float, float, float]:
+    """Compute finite SMAPE, MAE, and RMSE without overflow or divide-by-zero warnings."""
+    half_diff = np.abs(predicted / 2.0 - actual / 2.0)
+    half_denom = np.abs(predicted) / 2.0 + np.abs(actual) / 2.0
+    ratios = (
+        np.divide(
+            half_diff,
+            half_denom,
+            out=np.zeros_like(half_diff, dtype=np.float64),
+            where=half_denom > 0.0,
+        )
+        * 2.0
+    )
+    smape = _normalize_zero(float(np.mean(ratios) * 100.0))
+
+    max_mag = float(max(np.max(np.abs(predicted)), np.max(np.abs(actual))))
+    if max_mag == 0.0:
+        return smape, 0.0, 0.0
+
+    scaled_err = np.abs(predicted / max_mag - actual / max_mag)
+    with np.errstate(over="ignore"):
+        mae_raw = max_mag * float(np.mean(scaled_err))
+        rmse_raw = max_mag * float(np.sqrt(np.mean(scaled_err**2)))
+    return smape, _clamp_finite(mae_raw), _clamp_finite(rmse_raw)
+
+
 def _compute_smape_mae(
     predicted: np.ndarray[Any, Any], actual: np.ndarray[Any, Any]
 ) -> tuple[float, float]:
-    """Compute finite SMAPE and MAE without divide-by-zero warnings."""
-    with np.errstate(over="ignore", invalid="ignore"):
-        abs_error = np.abs(predicted - actual)
-        denominator = np.abs(predicted) / 2.0 + np.abs(actual) / 2.0
-        ratios = np.divide(
-            abs_error,
-            denominator,
-            out=np.zeros_like(abs_error, dtype=np.float64),
-            where=denominator > 0.0,
-        )
-        smape = _normalize_zero(float(np.mean(ratios) * 100.0))
-        mae = _normalize_zero(float(np.mean(abs_error)))
+    """Compute finite SMAPE and MAE without overflow or divide-by-zero warnings."""
+    smape, mae, _ = _compute_error_metrics(predicted, actual)
     return smape, mae
 
 
@@ -187,19 +213,10 @@ class ForecastAccuracyService:
         predicted = np.array(all_predicted, dtype=np.float64)
         actual = np.array(all_actual, dtype=np.float64)
 
-        smape, mae = _compute_smape_mae(predicted, actual)
-
-        # RMSE: Root Mean Squared Error (with overflow fallback for huge magnitudes)
-        abs_error = np.abs(predicted - actual)
-        with np.errstate(over="ignore"):
-            rmse_raw = float(np.sqrt(np.mean(abs_error**2)))
-        if not math.isfinite(rmse_raw):
-            scale = float(np.max(abs_error))
-            rmse_raw = scale * float(np.sqrt(np.mean((abs_error / scale) ** 2)))
-        rmse = _normalize_zero(rmse_raw)
+        smape, mae, rmse = _compute_error_metrics(predicted, actual)
 
         # R²: Coefficient of determination
-        with np.errstate(over="ignore"):
+        with np.errstate(over="ignore", invalid="ignore"):
             ss_res = float(np.sum((actual - predicted) ** 2))
             ss_tot = float(np.sum((actual - np.mean(actual)) ** 2))
         if ss_tot > 0.0 and math.isfinite(ss_res) and math.isfinite(ss_tot):

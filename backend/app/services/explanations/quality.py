@@ -154,12 +154,16 @@ def compute_quality(blocks: list[dict[str, Any]], workload: str) -> QualityRepor
             ]
             recomputed = _coerce_finite_float(payload.get("recomputed_total"))
             if recomputed is None and valid_values:
-                recomputed_sum = math.fsum(valid_values)
-                recomputed = (
-                    _normalize_zero(recomputed_sum)
-                    if math.isfinite(recomputed_sum)
-                    else None
-                )
+                try:
+                    recomputed_sum = math.fsum(valid_values)
+                except OverflowError:
+                    recomputed = None
+                else:
+                    recomputed = (
+                        _normalize_zero(recomputed_sum)
+                        if math.isfinite(recomputed_sum)
+                        else None
+                    )
             raw_total = payload.get("total")
             total = 0.0 if raw_total is None else _coerce_finite_float(raw_total)
             if recomputed is not None and total is not None:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import warnings
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -289,6 +290,49 @@ class TestForecastAccuracyNumericalHardening:
         assert metrics["count"] == 2
         assert all(math.isfinite(v) for v in metrics.values())
         assert metrics["rmse"] > 0.0
+        _assert_strict_json(metrics)
+
+    @pytest.mark.asyncio
+    async def test_rolling_accuracy_opposite_sign_extreme_floats_no_overflow_or_warnings(
+        self,
+    ) -> None:
+        now = datetime.now(UTC)
+        service, repo = _make_service()
+        repo.get_by_experiment.return_value = [
+            _row(1e308, -1e308, now - timedelta(hours=1)),
+        ]
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            metrics = await service.calculate_rolling_accuracy(experiment_id=1)
+
+        assert metrics["count"] == 1
+        assert metrics["smape"] == pytest.approx(200.0)
+        assert metrics["mae"] == sys.float_info.max
+        assert metrics["rmse"] == sys.float_info.max
+        assert all(math.isfinite(v) for v in metrics.values())
+        _assert_strict_json(metrics)
+
+    @pytest.mark.asyncio
+    async def test_rolling_accuracy_same_sign_extreme_floats_exact_mae_and_rmse(
+        self,
+    ) -> None:
+        now = datetime.now(UTC)
+        service, repo = _make_service()
+        repo.get_by_experiment.return_value = [
+            _row(1e308, 0.0, now - timedelta(hours=1)),
+            _row(1e308, 0.0, now - timedelta(hours=2)),
+        ]
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            metrics = await service.calculate_rolling_accuracy(experiment_id=1)
+
+        assert metrics["count"] == 2
+        assert metrics["smape"] == pytest.approx(200.0)
+        assert metrics["mae"] == 1e308
+        assert metrics["rmse"] == 1e308
+        assert all(math.isfinite(v) for v in metrics.values())
         _assert_strict_json(metrics)
 
     @pytest.mark.asyncio
@@ -608,6 +652,20 @@ class TestExplanationQualityHardening:
         report_rec = compute_quality(blocks_recomputed, "optimisation")
         assert report_rec.metrics[0].value == pytest.approx(1.25)
         _assert_strict_json(report_rec.summary())
+
+    def test_optimisation_handles_fsum_overflow_without_raising(self) -> None:
+        blocks = [
+            {
+                "kind": "objective_decomposition",
+                "inline_payload": {
+                    "components": {"a": 1e308, "b": 1e308},
+                    "total": 1e308,
+                },
+            }
+        ]
+        report = compute_quality(blocks, "optimisation")
+        assert report.metrics == []
+        _assert_strict_json(report.summary())
 
 
 # ---------------------------------------------------------------------------
