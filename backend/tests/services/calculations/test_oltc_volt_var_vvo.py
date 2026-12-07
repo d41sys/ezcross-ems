@@ -807,10 +807,10 @@ def test_120_randomized_radial_feeders_lindistflow_matrix_and_fixed_point() -> N
                     {**inverters[bid], "v_pu": vj}
                 )
                 assert res["bus_der_kw"][bid] == pytest.approx(
-                    inv_eval["p_kw"], rel=1e-10, abs=1e-9
+                    inv_eval["p_kw"], abs=1e-12
                 )
                 assert res["bus_der_kvar"][bid] == pytest.approx(
-                    inv_eval["q_kvar"], rel=1e-10, abs=1e-9
+                    inv_eval["q_kvar"], abs=1e-12
                 )
                 # Circle limit strictly obeyed
                 assert math.hypot(inv_eval["p_kw"], inv_eval["q_kvar"]) <= (
@@ -834,6 +834,11 @@ def test_120_randomized_radial_feeders_lindistflow_matrix_and_fixed_point() -> N
 
         u_actual = np.array([res["bus_voltages_sq_pu"][bid] for bid in non_slack])
         assert np.max(np.abs(u_actual - u_expected)) < 1e-10
+        v_actual = np.array([res["bus_voltages_pu"][bid] for bid in non_slack])
+        v_t_expected = np.sqrt(np.maximum(u_expected, 1e-12))
+        indep_residual = float(np.max(np.abs(v_t_expected - v_actual)))
+        assert indep_residual < 1e-10
+        assert abs(indep_residual - res["max_residual_pu"]) < 1e-13
 
         # Exact branch flows and I^2 R / I^2 X sending-end losses
         flow_by_child = {bf["to_bus"]: bf for bf in res["branch_flows"]}
@@ -1520,3 +1525,311 @@ def test_8760h_annual_stability_run() -> None:
         <= res["passive_baseline"]["en50160_violation_steps"]
     )
     assert res["timeseries"] == []
+
+
+# ---------------------------------------------------------------------------
+# 8. Regression tests: negative spot prices & stiff-feeder self-consistency
+# ---------------------------------------------------------------------------
+def test_negative_spot_prices_dp_milp_parity_and_dominance() -> None:
+    """Support negative EU spot prices across defaults/steps with exact DP-MILP parity."""
+    network = {
+        "base_kva": 1000.0,
+        "slack_bus": "S",
+        "default_zip_p": {"z": 0.5, "i": 0.3, "p": 0.2},
+        "default_zip_q": {"z": 0.3, "i": 0.3, "p": 0.4},
+        "buses": ["S", "B1", "B2"],
+        "branches": [
+            {"id": "L1", "from_bus": "S", "to_bus": "B1", "r_pu": 0.012, "x_pu": 0.008},
+            {
+                "id": "L2",
+                "from_bus": "B1",
+                "to_bus": "B2",
+                "r_pu": 0.012,
+                "x_pu": 0.008,
+            },
+        ],
+    }
+
+    # Explicit negative spot price (-0.10 EUR/kWh) as economics default & per-step overrides
+    timesteps_neg = [
+        {
+            "loads": {
+                "B1": {"p0_kw": 120.0, "q0_kvar": 25.0},
+                "B2": {"p0_kw": 120.0, "q0_kvar": 25.0},
+            },
+            "energy_price_eur_per_kwh": -0.10,
+        },
+        {
+            "loads": {
+                "B1": {"p0_kw": 110.0, "q0_kvar": 20.0},
+                "B2": {"p0_kw": 110.0, "q0_kvar": 20.0},
+            },
+            "loss_price_eur_per_kwh": -0.08,
+            "cvr_price_eur_per_kwh": -0.12,
+            "curtailment_price_eur_per_kwh": -0.05,
+        },
+        {
+            "loads": {
+                "B1": {"p0_kw": 100.0, "q0_kvar": 20.0},
+                "B2": {"p0_kw": 100.0, "q0_kvar": 20.0},
+            },
+        },
+    ]
+    res = vvo.optimize_oltc_volt_var_vvo(
+        {
+            "network": network,
+            "timesteps": timesteps_neg,
+            "oltc": {
+                "tap_min": -6,
+                "tap_max": 6,
+                "tap_init": 0,
+                "tap_step_pu": 0.00625,
+                "wear_cost_eur_per_step": 0.05,
+                "max_tap_ops": 10,
+            },
+            "economics": {
+                "energy_price_eur_per_kwh": -0.10,
+                "loss_price_eur_per_kwh": -0.10,
+                "cvr_price_eur_per_kwh": -0.10,
+                "curtailment_price_eur_per_kwh": -0.05,
+                "voltage_penalty_eur_per_pu_h": 5000.0,
+            },
+            "solver": {"include_stage_costs": True},
+        }
+    )
+    assert res["baseline"]["total_cost_eur"] < 0.0
+    assert (
+        res["optimized"]["total_cost_eur"] <= res["baseline"]["total_cost_eur"] + 1e-12
+    )
+    assert res["comparison"]["cost_savings_eur"] >= -1e-12
+    assert math.isfinite(res["comparison"]["cost_savings_pct"])
+    assert res["comparison"]["cost_savings_pct"] >= 0.0
+    # Under negative spot prices with ZIP loads, OLTC taps UP within limits to absorb surplus
+    assert all(k > 0 for k in res["tap_positions"])
+
+    milp_exact = _solve_oltc_milp_oracle(
+        stage_costs=res["stage_costs_eur"],
+        tap_grid=res["tap_grid"],
+        tap_init=0,
+        wear_cost=0.05,
+        max_tap_ops=10,
+        max_tap_ops_per_day=None,
+        steps_per_day=24,
+        max_step_per_interval=None,
+    )
+    assert abs(res["optimized"]["total_cost_eur"] - milp_exact) < 1e-9
+
+    # Wear cost and voltage violation penalty remain strictly non-negative
+    with pytest.raises(ValueError):
+        vvo.optimize_oltc_volt_var_vvo(
+            {
+                "network": network,
+                "timesteps": timesteps_neg[:1],
+                "oltc": {"wear_cost_eur_per_step": -0.1},
+            }
+        )
+    with pytest.raises(ValueError):
+        vvo.optimize_oltc_volt_var_vvo(
+            {
+                "network": network,
+                "timesteps": timesteps_neg[:1],
+                "economics": {"voltage_penalty_eur_per_pu_h": -1.0},
+            }
+        )
+
+    # 10 randomized negative & mixed-sign spot price DP vs SciPy MILP cross-checks
+    rng = random.Random(342_999)
+    for _ in range(10):
+        n_buses = rng.randint(3, 5)
+        net = _make_random_radial_feeder(rng, n_buses)
+        base_kva = net["base_kva"]
+        horizon = rng.randint(6, 10)
+        tap_min, tap_max = -4, 4
+        tap_init = rng.randint(tap_min, tap_max)
+        wear = rng.choice([0.0, 0.2, 1.0])
+        max_ops = rng.choice([None, 4, 8])
+        max_step = rng.choice([None, 2])
+        steps = [
+            {
+                "loads": {
+                    f"B{i}": {
+                        "p0_kw": base_kva * rng.uniform(0.05, 0.15),
+                        "q0_kvar": base_kva * rng.uniform(0.01, 0.04),
+                    }
+                    for i in range(1, n_buses)
+                },
+                "energy_price_eur_per_kwh": rng.uniform(-0.25, 0.25),
+            }
+            for _ in range(horizon)
+        ]
+        r_neg = vvo.optimize_oltc_volt_var_vvo(
+            {
+                "network": net,
+                "timesteps": steps,
+                "oltc": {
+                    "tap_min": tap_min,
+                    "tap_max": tap_max,
+                    "tap_init": tap_init,
+                    "wear_cost_eur_per_step": wear,
+                    "max_tap_ops": max_ops,
+                    "max_step_per_interval": max_step,
+                },
+                "solver": {"include_stage_costs": True},
+            }
+        )
+        m_val = _solve_oltc_milp_oracle(
+            stage_costs=r_neg["stage_costs_eur"],
+            tap_grid=r_neg["tap_grid"],
+            tap_init=tap_init,
+            wear_cost=wear,
+            max_tap_ops=max_ops,
+            max_tap_ops_per_day=None,
+            steps_per_day=24,
+            max_step_per_interval=max_step,
+        )
+        assert abs(r_neg["optimized"]["total_cost_eur"] - m_val) < 1e-9
+        assert (
+            r_neg["optimized"]["total_cost_eur"]
+            <= r_neg["baseline"]["total_cost_eur"] + 1e-12
+        )
+        assert math.isfinite(r_neg["comparison"]["cost_savings_pct"])
+
+
+def test_stiff_feeder_fixed_point_self_consistency_reproducers() -> None:
+    """Verify exact ||T(v_ret) - v_ret||_inf == max_residual_pu < tol_pu on stiff feeders."""
+
+    def _assert_independent_fixed_point(
+        network: dict[str, Any],
+        v_slack_pu: float,
+        loads: dict[str, dict[str, Any]],
+        inverters: dict[str, dict[str, Any]],
+        tol_pu: float,
+    ) -> None:
+        res = vvo.solve_radial_lindistflow_equilibrium(
+            {
+                "network": network,
+                "v_slack_pu": v_slack_pu,
+                "loads": loads,
+                "inverters": inverters,
+                "tol_pu": tol_pu,
+            }
+        )
+        assert res["converged"] is True
+        assert res["lipschitz_bound"] > 1.0
+        assert res["max_residual_pu"] < tol_pu
+        assert res["max_residual_pu"] < 1e-10
+
+        topo = vvo.validate_radial_network(network)
+        base_kva = topo["base_kva"]
+        non_slack = topo["topological_order"][1:]
+        m = len(non_slack)
+        idx_map = {bid: k for k, bid in enumerate(non_slack)}
+        parent_map = topo["parent_map"]
+        br_by_child = {b["to_bus"]: b for b in topo["branches_oriented"]}
+
+        a_mat = np.zeros((m, m), dtype=float)
+        r_vec = np.zeros(m, dtype=float)
+        x_vec = np.zeros(m, dtype=float)
+        for j, bid in enumerate(non_slack):
+            r_vec[j] = br_by_child[bid]["r_pu"]
+            x_vec[j] = br_by_child[bid]["x_pu"]
+            cur: str | None = bid
+            while cur is not None and cur != topo["slack_bus"]:
+                a_mat[j, idx_map[cur]] = 1.0
+                cur = parent_map[cur]
+
+        v_ret = np.array([res["bus_voltages_pu"][bid] for bid in non_slack])
+        p_net = np.zeros(m, dtype=float)
+        q_net = np.zeros(m, dtype=float)
+        for j, bid in enumerate(non_slack):
+            vj = float(v_ret[j])
+            ld_cfg = loads.get(bid, {})
+            ld_eval = vvo.evaluate_zip_load(
+                {
+                    "p0_kw": ld_cfg.get("p0_kw", 0.0),
+                    "q0_kvar": ld_cfg.get("q0_kvar", 0.0),
+                    "v_pu": vj,
+                }
+            )
+            assert abs(ld_eval["p_kw"] - res["bus_loads_kw"][bid]) < 1e-12
+            if bid in inverters:
+                inv_eval = vvo.evaluate_ieee1547_inverter(
+                    {**inverters[bid], "v_pu": vj}
+                )
+                assert abs(inv_eval["q_kvar"] - res["bus_der_kvar"][bid]) < 1e-12
+                assert abs(inv_eval["p_kw"] - res["bus_der_kw"][bid]) < 1e-12
+                pd, qd = inv_eval["p_kw"], inv_eval["q_kvar"]
+            else:
+                pd, qd = 0.0, 0.0
+            p_net[j] = (ld_eval["p_kw"] - pd) / base_kva
+            q_net[j] = (ld_eval["q_kvar"] - qd) / base_kva
+
+        r_mat = a_mat @ np.diag(r_vec) @ a_mat.T
+        x_mat = a_mat @ np.diag(x_vec) @ a_mat.T
+        u_eval = (
+            (v_slack_pu * v_slack_pu) - 2.0 * (r_mat @ p_net) - 2.0 * (x_mat @ q_net)
+        )
+        v_t_ret = np.sqrt(np.maximum(u_eval, 1e-12))
+        indep_residual = float(np.max(np.abs(v_t_ret - v_ret)))
+
+        assert indep_residual < tol_pu
+        assert indep_residual < 1e-10
+        assert abs(indep_residual - res["max_residual_pu"]) < 1e-14
+
+    # Reproducer A: 2-bus stiff feeder (tol=1e-10)
+    net_2 = {
+        "base_kva": 1000.0,
+        "slack_bus": "B0",
+        "buses": ["B0", "B1"],
+        "branches": [
+            {"id": "L1", "from_bus": "B0", "to_bus": "B1", "r_pu": 0.05, "x_pu": 0.20}
+        ],
+    }
+    inv_2 = {
+        "B1": {
+            "s_rated_kva": 2000.0,
+            "p_avail_kw": 500.0,
+            "volt_var_enabled": True,
+            "v1_pu": 0.97,
+            "v2_pu": 0.98,
+            "v3_pu": 1.02,
+            "v4_pu": 1.03,
+            "q_max_pu": 0.8,
+        }
+    }
+    _assert_independent_fixed_point(net_2, 1.04, {}, inv_2, tol_pu=1e-10)
+
+    # Reproducer B: 10-bus stiff chain feeder (default tol=1e-12)
+    net_10 = {
+        "base_kva": 1000.0,
+        "slack_bus": "B0",
+        "buses": [f"B{i}" for i in range(10)],
+        "branches": [
+            {
+                "id": f"L{i}",
+                "from_bus": f"B{i - 1}",
+                "to_bus": f"B{i}",
+                "r_pu": 0.015,
+                "x_pu": 0.030,
+            }
+            for i in range(1, 10)
+        ],
+    }
+    loads_10 = {f"B{i}": {"p0_kw": 20.0, "q0_kvar": 5.0} for i in range(1, 10)}
+    invs_10 = {
+        f"B{i}": {
+            "s_rated_kva": 300.0,
+            "p_avail_kw": 200.0,
+            "volt_var_enabled": True,
+            "v1_pu": 0.96,
+            "v2_pu": 0.98,
+            "v3_pu": 1.02,
+            "v4_pu": 1.04,
+            "q_max_pu": 0.6,
+            "volt_watt_enabled": True,
+            "v_vw1_pu": 1.05,
+            "v_vw2_pu": 1.08,
+        }
+        for i in range(1, 10)
+    }
+    _assert_independent_fixed_point(net_10, 1.03, loads_10, invs_10, tol_pu=1e-12)

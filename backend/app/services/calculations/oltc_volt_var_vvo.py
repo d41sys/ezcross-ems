@@ -1475,8 +1475,9 @@ def _solve_equilibrium_core(
             if res_norm < tol_pu:
                 break
 
-    # Explicit independent post-solve self-consistency verification
-    verify_sweep = _radial_sweep(feeder, v_slack_pu, loads, inverters, v_cur)
+    # Explicit independent post-solve self-consistency verification on v_ret
+    v_ret = v_cur
+    verify_sweep = _radial_sweep(feeder, v_slack_pu, loads, inverters, v_ret)
     (
         v_verify,
         u_verify,
@@ -1490,12 +1491,13 @@ def _solve_equilibrium_core(
         _,
         _,
     ) = verify_sweep
-    verified_residual = _max_abs_diff(v_verify, v_cur)
-    # Polish one final sweep only when contractive and strictly improving residual
+    verified_residual = _max_abs_diff(v_verify, v_ret)
+    # Accept one polish step ONLY when contractive and strictly improving residual
     if verified_residual < tol_pu and verified_residual > 1e-15 and lipschitz < 0.8:
         cand_sweep = _radial_sweep(feeder, v_slack_pu, loads, inverters, v_verify)
         cand_residual = _max_abs_diff(cand_sweep[0], v_verify)
         if cand_residual < verified_residual:
+            v_ret = v_verify
             verify_sweep = cand_sweep
             (
                 v_verify,
@@ -1542,7 +1544,7 @@ def _solve_equilibrium_core(
         estimated_contraction_factor=contraction_est,
         voltage_collapse=voltage_collapse,
         v_slack_pu=v_slack_pu,
-        v_pu=v_verify,
+        v_pu=v_ret,
         u_pu=u_verify,
         p_load_kw=p_load,
         q_load_kvar=q_load,
@@ -2421,26 +2423,26 @@ def optimize_oltc_volt_var_vvo(payload: dict[str, Any]) -> dict[str, Any]:
     dt_hours = _as_positive_float(
         econ.get("dt_hours", _DEFAULT_DT_HOURS), "economics.dt_hours"
     )
-    default_energy_price = _as_non_negative_float(
+    default_energy_price = _as_finite_float(
         econ.get("energy_price_eur_per_kwh", _DEFAULT_ENERGY_PRICE_EUR_PER_KWH),
         "economics.energy_price_eur_per_kwh",
     )
     default_loss_price = (
-        _as_non_negative_float(
+        _as_finite_float(
             econ["loss_price_eur_per_kwh"], "economics.loss_price_eur_per_kwh"
         )
         if econ.get("loss_price_eur_per_kwh") is not None
         else default_energy_price
     )
     default_cvr_price = (
-        _as_non_negative_float(
+        _as_finite_float(
             econ["cvr_price_eur_per_kwh"], "economics.cvr_price_eur_per_kwh"
         )
         if econ.get("cvr_price_eur_per_kwh") is not None
         else default_energy_price
     )
     default_curt_price = (
-        _as_non_negative_float(
+        _as_finite_float(
             econ["curtailment_price_eur_per_kwh"],
             "economics.curtailment_price_eur_per_kwh",
         )
@@ -2540,7 +2542,7 @@ def optimize_oltc_volt_var_vvo(payload: dict[str, Any]) -> dict[str, Any]:
         v_primary_series.append(vp)
 
         step_energy = (
-            _as_non_negative_float(
+            _as_finite_float(
                 step["energy_price_eur_per_kwh"],
                 f"timesteps[{t}].energy_price_eur_per_kwh",
             )
@@ -2548,7 +2550,7 @@ def optimize_oltc_volt_var_vvo(payload: dict[str, Any]) -> dict[str, Any]:
             else None
         )
         lp = (
-            _as_non_negative_float(
+            _as_finite_float(
                 step["loss_price_eur_per_kwh"],
                 f"timesteps[{t}].loss_price_eur_per_kwh",
             )
@@ -2556,7 +2558,7 @@ def optimize_oltc_volt_var_vvo(payload: dict[str, Any]) -> dict[str, Any]:
             else (step_energy if step_energy is not None else default_loss_price)
         )
         cp = (
-            _as_non_negative_float(
+            _as_finite_float(
                 step["cvr_price_eur_per_kwh"],
                 f"timesteps[{t}].cvr_price_eur_per_kwh",
             )
@@ -2564,7 +2566,7 @@ def optimize_oltc_volt_var_vvo(payload: dict[str, Any]) -> dict[str, Any]:
             else (step_energy if step_energy is not None else default_cvr_price)
         )
         cup = (
-            _as_non_negative_float(
+            _as_finite_float(
                 step["curtailment_price_eur_per_kwh"],
                 f"timesteps[{t}].curtailment_price_eur_per_kwh",
             )
@@ -2765,10 +2767,9 @@ def optimize_oltc_volt_var_vvo(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
     cost_savings_eur = base_summary["total_cost_eur"] - opt_summary["total_cost_eur"]
+    base_abs_cost = abs(base_summary["total_cost_eur"])
     cost_savings_pct = (
-        (cost_savings_eur / base_summary["total_cost_eur"]) * 100.0
-        if base_summary["total_cost_eur"] > 1e-15
-        else 0.0
+        (cost_savings_eur / base_abs_cost) * 100.0 if base_abs_cost > 1e-15 else 0.0
     )
 
     cvr_vs_base_kwh = base_summary["total_load_kwh"] - opt_summary["total_load_kwh"]
