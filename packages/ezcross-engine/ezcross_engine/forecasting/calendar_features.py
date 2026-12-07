@@ -18,11 +18,15 @@ Conventions:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from datetime import date, timedelta
+from typing import SupportsFloat, SupportsIndex
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
-import pandas as pd
+import pandas as pd  # type: ignore[import-untyped]
+from numpy.typing import NDArray
 
 CALENDAR_COVARIATES: tuple[str, ...] = ("hour", "weekday", "holiday", "solar_elevation")
 # Same default site as the weather crawl (Eindhoven).
@@ -31,14 +35,59 @@ DEFAULT_LONGITUDE = 5.4697
 DEFAULT_TIMEZONE = "Europe/Amsterdam"
 
 
+def _is_bool(value: object) -> bool:
+    return isinstance(value, (bool, np.bool_))
+
+
+def _validate_coord(value: object, *, name: str, limit: float) -> float:
+    if _is_bool(value) or not isinstance(value, SupportsFloat):
+        raise ValueError(f"{name} must be a finite real number, got {value!r}")
+    coord = float(value)
+    if not math.isfinite(coord) or not (-limit <= coord <= limit):
+        raise ValueError(f"{name} must be finite and within [{-limit}, {limit}]")
+    return coord
+
+
+def _validate_timezone(timezone: object) -> str:
+    if not isinstance(timezone, str) or not timezone.strip():
+        raise ValueError(f"timezone must be a non-empty IANA string, got {timezone!r}")
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        raise ValueError(f"timezone '{timezone}' is not a valid IANA timezone") from exc
+    return timezone
+
+
+def _coerce_timestamps(
+    timestamps: Sequence[pd.Timestamp] | pd.Series | pd.DatetimeIndex,
+) -> pd.DatetimeIndex:
+    if isinstance(timestamps, (str, bytes)):
+        raise ValueError("timestamps must be a sequence or DatetimeIndex, not a string")
+    try:
+        stamps = pd.DatetimeIndex(timestamps)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid or mixed-timezone timestamps: {exc}") from exc
+    if stamps.isna().any():
+        raise ValueError("timestamps must not contain NaT values")
+    return stamps
+
+
 def computed_calendar_covariates(
     requested: Iterable[str], available_columns: Iterable[str]
 ) -> list[str]:
     """Requested calendar covariates the data does not provide (so must be computed)."""
+    if isinstance(requested, (str, bytes)):
+        raise ValueError("requested must be an iterable of covariate names")
+    if isinstance(available_columns, (str, bytes)):
+        raise ValueError("available_columns must be an iterable of column names")
     available = set(available_columns)
-    return [
-        name for name in requested if name in CALENDAR_COVARIATES and name not in available
-    ]
+    return list(
+        dict.fromkeys(
+            name
+            for name in requested
+            if name in CALENDAR_COVARIATES and name not in available
+        )
+    )
 
 
 def _easter_sunday(year: int) -> date:
@@ -69,7 +118,7 @@ def _builtin_nl_holidays(year: int) -> set[date]:
         date(year, 12, 25),  # Eerste kerstdag
         date(year, 12, 26),  # Tweede kerstdag
     }
-    # Koningsdag (27 April, Saturday when it falls on a Sunday); Koninginnedag before 2014.
+    # Koningsdag (27 April, Saturday if Sunday); Koninginnedag before 2014.
     royal = date(year, 4, 27) if year >= 2014 else date(year, 4, 30)
     if royal.weekday() == 6:
         royal = royal - timedelta(days=1) if year >= 2014 else royal + timedelta(days=1)
@@ -82,7 +131,15 @@ def _builtin_nl_holidays(year: int) -> set[date]:
 
 def dutch_holidays(years: Iterable[int]) -> tuple[set[date], str]:
     """Dutch public holidays for ``years`` and the source used."""
-    year_list = sorted(set(years))
+    validated_years: set[int] = set()
+    for raw_year in years:
+        if _is_bool(raw_year) or not isinstance(raw_year, SupportsIndex):
+            raise ValueError(f"year must be an integer, got {raw_year!r}")
+        year = int(raw_year)
+        if not (1 <= year <= 9999):
+            raise ValueError(f"year must be between 1 and 9999, got {year}")
+        validated_years.add(year)
+    year_list = sorted(validated_years)
     try:
         import holidays as holidays_lib
     except ImportError:
@@ -95,12 +152,19 @@ def dutch_holidays(years: Iterable[int]) -> tuple[set[date], str]:
 
 def solar_elevation_degrees(
     utc_times: pd.DatetimeIndex, *, latitude: float, longitude: float
-) -> np.ndarray:
+) -> NDArray[np.float64]:
     """Geometric solar elevation (degrees) via the NOAA solar position equations."""
+    lat = _validate_coord(latitude, name="latitude", limit=90.0)
+    lon = _validate_coord(longitude, name="longitude", limit=180.0)
+    if not isinstance(utc_times, pd.DatetimeIndex):
+        raise ValueError("utc_times must be a pandas DatetimeIndex")
+    if utc_times.tz is None:
+        raise ValueError("utc_times must be timezone-aware")
+    if utc_times.isna().any():
+        raise ValueError("utc_times must not contain NaT values")
     naive_utc = utc_times.tz_convert("UTC").tz_localize(None)
-    seconds = ((naive_utc - pd.Timestamp("1970-01-01")) / pd.Timedelta(seconds=1)).to_numpy(
-        dtype=float
-    )
+    elapsed = (naive_utc - pd.Timestamp("1970-01-01")) / pd.Timedelta(seconds=1)
+    seconds = elapsed.to_numpy(dtype=np.float64)
     julian_century = (seconds / 86400.0 + 2440587.5 - 2451545.0) / 36525.0
     jc = julian_century
     mean_long = np.mod(280.46646 + jc * (36000.76983 + jc * 0.0003032), 360.0)
@@ -114,7 +178,8 @@ def solar_elevation_degrees(
     )
     omega = np.radians(125.04 - 1934.136 * jc)
     apparent_long = mean_long + centre - 0.00569 - 0.00478 * np.sin(omega)
-    mean_obliquity = 23 + (26 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60) / 60
+    obliquity_arcsec = 21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))
+    mean_obliquity = 23 + (26 + obliquity_arcsec / 60) / 60
     obliquity = np.radians(mean_obliquity + 0.00256 * np.cos(omega))
     declination = np.arcsin(np.sin(obliquity) * np.sin(np.radians(apparent_long)))
     var_y = np.tan(obliquity / 2) ** 2
@@ -127,13 +192,14 @@ def solar_elevation_degrees(
         - 1.25 * ecc**2 * np.sin(2 * anom_rad)
     )
     minutes_of_day = np.mod(seconds, 86400.0) / 60.0
-    true_solar_minutes = np.mod(minutes_of_day + equation_of_time + 4 * longitude, 1440.0)
+    true_solar_minutes = np.mod(minutes_of_day + equation_of_time + 4 * lon, 1440.0)
     hour_angle = np.radians(true_solar_minutes / 4 - 180.0)
-    lat_rad = np.radians(latitude)
+    lat_rad = np.radians(lat)
     cos_zenith = np.sin(lat_rad) * np.sin(declination) + np.cos(lat_rad) * np.cos(
         declination
     ) * np.cos(hour_angle)
-    return 90.0 - np.degrees(np.arccos(np.clip(cos_zenith, -1.0, 1.0)))
+    result = 90.0 - np.degrees(np.arccos(np.clip(cos_zenith, -1.0, 1.0)))
+    return np.asarray(result, dtype=np.float64)
 
 
 def calendar_covariates(
@@ -153,7 +219,12 @@ def calendar_covariates(
     Returns the arrays keyed by name (in ``names`` order) and the holiday
     source (``None`` when ``holiday`` was not requested).
     """
-    stamps = pd.DatetimeIndex(timestamps)
+    if isinstance(names, (str, bytes)):
+        raise ValueError("names must be an iterable of calendar covariate names")
+    lat = _validate_coord(latitude, name="latitude", limit=90.0)
+    lon = _validate_coord(longitude, name="longitude", limit=180.0)
+    tz_name = _validate_timezone(timezone)
+    stamps = _coerce_timestamps(timestamps)
     arrays: dict[str, tuple[float, ...]] = {}
     holiday_source: str | None = None
     for name in names:
@@ -162,18 +233,21 @@ def calendar_covariates(
         elif name == "weekday":
             arrays[name] = tuple(float(value) for value in stamps.dayofweek)
         elif name == "holiday":
-            days, holiday_source = dutch_holidays(int(year) for year in stamps.year.unique())
-            arrays[name] = tuple(1.0 if stamp.date() in days else 0.0 for stamp in stamps)
+            years = (int(year) for year in stamps.year.unique())
+            days, holiday_source = dutch_holidays(years)
+            arrays[name] = tuple(
+                1.0 if stamp.date() in days else 0.0 for stamp in stamps
+            )
         elif name == "solar_elevation":
             if stamps.tz is None:
                 utc = stamps.tz_localize(
-                    timezone,
+                    tz_name,
                     ambiguous=np.zeros(len(stamps), dtype=bool),
                     nonexistent="shift_forward",
                 )
             else:
                 utc = stamps
-            elevation = solar_elevation_degrees(utc, latitude=latitude, longitude=longitude)
+            elevation = solar_elevation_degrees(utc, latitude=lat, longitude=lon)
             arrays[name] = tuple(round(float(value), 4) for value in elevation)
         else:
             raise ValueError(f"'{name}' is not a calendar covariate")

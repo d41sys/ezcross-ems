@@ -13,20 +13,63 @@ step scored.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import SupportsFloat, SupportsIndex
 
-import pandas as pd
+import pandas as pd  # type: ignore[import-untyped]
 
 # A forecast issued at D 00:00 covers D plus the first hour of D+1.
 ISSUE_REFERENCE_HOURS = 25
 _HOURS_PER_DAY = 24
 
 
+def _is_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return True
+    dtype = getattr(value, "dtype", None)
+    return getattr(dtype, "kind", None) == "b"
+
+
+def _validate_positive_int(value: object, *, name: str) -> int:
+    if _is_bool(value) or not isinstance(value, SupportsIndex):
+        raise ValueError(f"{name} must be a positive integer, got {value!r}")
+    result = int(value)
+    if result <= 0:
+        raise ValueError(f"{name} must be a positive integer, got {result}")
+    return result
+
+
+def _validate_timestamps(timestamps: Sequence[pd.Timestamp]) -> pd.DatetimeIndex:
+    if isinstance(timestamps, (str, bytes)) or len(timestamps) == 0:
+        raise ValueError("timestamps must be a non-empty sequence of timestamps")
+    try:
+        stamps = pd.DatetimeIndex(timestamps)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid or mixed-timezone timestamps: {exc}") from exc
+    if stamps.isna().any():
+        raise ValueError("timestamps must not contain NaT values")
+    if not stamps.is_monotonic_increasing:
+        raise ValueError("timestamps must be monotonically increasing")
+    if stamps.has_duplicates:
+        raise ValueError("timestamps must not contain duplicate timestamps")
+    return stamps
+
+
 def issue_lead_hours(horizon_hours: float) -> float:
     """Hours before D 00:00 at which the forecast for day D is issued."""
-    return max(0, horizon_hours - ISSUE_REFERENCE_HOURS)
+    if _is_bool(horizon_hours) or not isinstance(horizon_hours, SupportsFloat):
+        raise ValueError(
+            f"horizon_hours must be a finite positive number, got {horizon_hours!r}"
+        )
+    horizon = float(horizon_hours)
+    if not math.isfinite(horizon) or horizon <= 0.0:
+        raise ValueError(
+            f"horizon_hours must be a finite positive number, got {horizon_hours!r}"
+        )
+    return max(0.0, horizon - ISSUE_REFERENCE_HOURS)
 
 
 @dataclass(frozen=True)
@@ -64,34 +107,51 @@ def plan_issue_windows(
         rows_per_day: Rows per calendar day (resolution).
 
     Raises:
-        ValueError: When the first issue time falls before the data starts.
+        ValueError: When inputs are invalid or the first issue time falls before
+            the data starts.
     """
-    total = len(timestamps)
-    if horizon_rows < rows_per_day:
-        windows = [
+    stamps = _validate_timestamps(timestamps)
+    valid_train_rows = _validate_positive_int(train_rows, name="train_rows")
+    valid_horizon_rows = _validate_positive_int(horizon_rows, name="horizon_rows")
+    valid_rows_per_day = _validate_positive_int(rows_per_day, name="rows_per_day")
+
+    total = len(stamps)
+    if valid_train_rows >= total:
+        raise ValueError(
+            f"train_rows ({valid_train_rows}) must be less than total rows ({total})"
+        )
+
+    step = pd.Timedelta(days=1) / valid_rows_per_day
+    if step <= pd.Timedelta(0):
+        raise ValueError(f"rows_per_day ({valid_rows_per_day}) exceeds resolution")
+
+    if valid_horizon_rows < valid_rows_per_day:
+        rolling = [
             IssueWindow(
-                day=timestamps[origin].date(),
+                day=stamps[origin].date(),
                 origin=origin,
-                steps=min(horizon_rows, total - origin),
+                steps=min(valid_horizon_rows, total - origin),
                 scored_start=origin,
-                scored_end=min(origin + horizon_rows, total),
+                scored_end=min(origin + valid_horizon_rows, total),
             )
-            for origin in range(train_rows, total, horizon_rows)
+            for origin in range(valid_train_rows, total, valid_horizon_rows)
         ]
-        return windows, 0
+        return rolling, 0
 
     lead_rows = max(
-        0, horizon_rows - round(ISSUE_REFERENCE_HOURS * rows_per_day / _HOURS_PER_DAY)
+        0,
+        valid_horizon_rows
+        - round(ISSUE_REFERENCE_HOURS * valid_rows_per_day / _HOURS_PER_DAY),
     )
-    step = pd.Timedelta(days=1) / rows_per_day
     windows: list[IssueWindow] = []
-    row = train_rows
+    row = valid_train_rows
     while row < total:
-        day = timestamps[row].date()
+        day = stamps[row].date()
         end = row
-        while end < total and timestamps[end].date() == day:
+        while end < total and stamps[end].date() == day:
             end += 1
-        midnight = row - int(round((timestamps[row] - timestamps[row].normalize()) / step))
+        elapsed_since_midnight = stamps[row] - stamps[row].normalize()
+        midnight = row - int(round(elapsed_since_midnight / step))
         origin = midnight - lead_rows
         if origin < 1:
             raise ValueError(
@@ -99,11 +159,12 @@ def plan_issue_windows(
                 f"{lead_rows} row(s) before midnight: choose a later test range or a "
                 "shorter horizon."
             )
+        window_steps = max(valid_horizon_rows, end - origin)
         windows.append(
             IssueWindow(
                 day=day,
                 origin=origin,
-                steps=horizon_rows,
+                steps=window_steps,
                 scored_start=row,
                 scored_end=end,
             )

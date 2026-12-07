@@ -9,20 +9,52 @@ needs no extra dependencies.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
+from typing import SupportsFloat, SupportsIndex
+
+
+def _is_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return True
+    dtype = getattr(value, "dtype", None)
+    return getattr(dtype, "kind", None) == "b"
+
+
+def _as_finite_float(value: object, *, name: str) -> float:
+    if _is_bool(value) or not isinstance(value, SupportsFloat):
+        raise ValueError(f"{name} must be a finite real number, got {value!r}")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return result
+
+
+def _validate_int(value: object, *, name: str, minimum: int) -> int:
+    if _is_bool(value) or not isinstance(value, SupportsIndex):
+        raise ValueError(f"{name} must be an integer, got {value!r}")
+    result = int(value)
+    if result < minimum:
+        raise ValueError(f"{name} must be >= {minimum}, got {result}")
+    return result
 
 
 def _empirical_quantile(sorted_values: list[float], level: float) -> float:
     """Linear-interpolation quantile of an already-sorted list."""
+    q = _as_finite_float(level, name="level")
+    if not (0.0 <= q <= 1.0):
+        raise ValueError(f"quantile level must be in [0, 1], got {q}")
     if not sorted_values:
         return 0.0
     if len(sorted_values) == 1:
         return sorted_values[0]
-    position = level * (len(sorted_values) - 1)
+    position = q * (len(sorted_values) - 1)
     lower = int(position)
     upper = min(lower + 1, len(sorted_values) - 1)
     weight = position - lower
-    return sorted_values[lower] * (1.0 - weight) + sorted_values[upper] * weight
+    lo_val = sorted_values[lower]
+    hi_val = sorted_values[upper]
+    return lo_val if lo_val == hi_val else lo_val * (1.0 - weight) + hi_val * weight
 
 
 def residual_quantile_bands(
@@ -52,15 +84,54 @@ def residual_quantile_bands(
         Mapping of quantile level → list aligned with ``point``. The 0.5
         level (when requested) reproduces the point forecast exactly.
     """
-    if not quantile_levels:
+    valid_rpd = _validate_int(rows_per_day, name="rows_per_day", minimum=1)
+    valid_train_rows = _validate_int(train_rows, name="train_rows", minimum=0)
+    if valid_train_rows > len(values):
+        raise ValueError(
+            f"train_rows ({valid_train_rows}) exceeds values length ({len(values)})"
+        )
+    valid_history_start = _validate_int(history_start, name="history_start", minimum=0)
+    if valid_history_start > valid_train_rows:
+        raise ValueError(
+            f"history_start ({valid_history_start}) exceeds "
+            f"train_rows ({valid_train_rows})"
+        )
+    season = (
+        valid_rpd
+        if season_rows is None
+        else _validate_int(season_rows, name="season_rows", minimum=1)
+    )
+
+    clean_values = [_as_finite_float(v, name="values") for v in values]
+    clean_point = [_as_finite_float(p, name="point") for p in point]
+    clean_rows = [_validate_int(r, name="rows", minimum=0) for r in rows]
+    if len(clean_point) != len(clean_rows):
+        raise ValueError(
+            f"point length ({len(clean_point)}) does not match "
+            f"rows length ({len(clean_rows)})"
+        )
+
+    levels: list[float] = []
+    seen_levels: set[float] = set()
+    for raw_level in quantile_levels:
+        q = _as_finite_float(raw_level, name="quantile_levels")
+        if not (0.0 < q < 1.0):
+            raise ValueError(f"quantile level must be in (0, 1), got {q}")
+        if q in seen_levels:
+            raise ValueError(f"duplicate quantile level: {q}")
+        seen_levels.add(q)
+        levels.append(q)
+
+    if not levels:
         return {}
 
     # In-sample one-season-ahead residuals, bucketed by position in the day.
-    season = season_rows or rows_per_day
-    buckets: dict[int, list[float]] = {slot: [] for slot in range(rows_per_day)}
-    for index in range(max(season, history_start), train_rows):
-        residual = values[index] - values[index - season]
-        buckets[index % rows_per_day].append(residual)
+    buckets: dict[int, list[float]] = {slot: [] for slot in range(valid_rpd)}
+    for index in range(max(season, valid_history_start), valid_train_rows):
+        residual = clean_values[index] - clean_values[index - season]
+        if not math.isfinite(residual):
+            raise ValueError("Residual computation overflowed to a non-finite value")
+        buckets[index % valid_rpd].append(residual)
 
     # Global fallback bucket for positions with no observed residuals.
     global_residuals = sorted(
@@ -68,23 +139,27 @@ def residual_quantile_bands(
     )
     sorted_buckets = {slot: sorted(items) for slot, items in buckets.items()}
 
-    bands: dict[float, list[float]] = {level: [] for level in quantile_levels}
-    for predicted, row in zip(point, rows, strict=True):
-        slot = row % rows_per_day
+    bands: dict[float, list[float]] = {level: [] for level in levels}
+    for predicted, row in zip(clean_point, clean_rows, strict=True):
+        slot = row % valid_rpd
         residuals = sorted_buckets.get(slot) or global_residuals
         # Centre on the median residual so the 0.5 band equals the point
         # forecast and the spread reflects error dispersion, not bias.
         median_residual = _empirical_quantile(residuals, 0.5)
-        for level in quantile_levels:
+        for level in levels:
             if abs(level - 0.5) < 1e-9:
-                bands[level].append(round(predicted, 4))
+                value = round(predicted, 4)
             else:
                 shift = _empirical_quantile(residuals, level) - median_residual
-                bands[level].append(round(predicted + shift, 4))
+                shifted = predicted + shift
+                if not math.isfinite(shifted):
+                    raise ValueError("Quantile band overflowed to a non-finite value")
+                value = round(shifted, 4)
+            bands[level].append(value)
 
     # Enforce monotonic non-crossing across levels per step.
-    ordered_levels = sorted(quantile_levels)
-    for offset in range(len(point)):
+    ordered_levels = sorted(levels)
+    for offset in range(len(clean_point)):
         running = float("-inf")
         for level in ordered_levels:
             running = max(running, bands[level][offset])
