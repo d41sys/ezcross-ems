@@ -1702,3 +1702,123 @@ def test_dispatch_and_infeasibility_validation_errors() -> None:
                 "economics": {"discount_rate": 1.0},
             }
         )
+
+
+class TestRound17OffshoreHybridRegressions:
+    """Regressions for Round 17 deep PR review findings on PR #311."""
+
+    def test_fpv_availability_applied_after_ac_clipping(self) -> None:
+        out = compute_offshore_hybrid_generation(
+            {
+                "wind_speed_m_s": [0.0, 0.0],
+                "wind_rated_mw": 0.0,
+                "irradiance_w_m2": [1200.0, 1200.0],
+                "fpv_dc_capacity_mw": 200.0,
+                "fpv_ac_capacity_mw": 100.0,
+                "fpv_availability": 0.50,
+            }
+        )
+        # Even with 2x DC/AC clipping, 50% availability caps AC output at 50 MW
+        assert max(out["fpv_power_mw"]) <= 50.0 + 1e-9
+
+    def test_unbuffered_direct_sale_respects_cap_shortfall_and_negative_prices(
+        self,
+    ) -> None:
+        out = optimize_h2_buffer_dispatch(
+            {
+                "h2_inflow_kg": [100.0, 0.0],
+                "h2_offtake_price_eur_per_kg": [-2.0, 5.0],
+                "h2_offtake_demand_kg": [0.0, 50.0],
+                "shortfall_penalty_eur_per_kg": 10.0,
+                "max_offtake_kg_per_h": 60.0,
+                "capacity_kg": 100.0,
+                "initial_inventory_kg": 0.0,
+                "terminal_min_inventory_kg": 0.0,
+                "max_injection_kg_per_h": 100.0,
+                "max_withdrawal_kg_per_h": 100.0,
+            }
+        )
+        # Unbuffered: step 0 vents at negative price (0 EUR), step 1 incurs 50*10=500 penalty
+        assert out["direct_unbuffered_sale_revenue_eur"] == pytest.approx(-500.0)
+        assert out["buffer_uplift_eur"] >= 0.0
+
+    def test_onshore_and_congested_offshore_lcoh_opp_cost_and_explicit_none_dt(
+        self,
+    ) -> None:
+        small_cable = {
+            "technology": "hvac",
+            "voltage_kv": 110.0,
+            "cable_length_km": 20.0,
+            "rated_current_a": 500.0,
+            "resistance_ohm_per_km": 0.025,
+        }
+        base_cfg: dict[str, Any] = {
+            "dt_hours": None,
+            "generation": {
+                "wind_speed_m_s": [15.0, 15.0],
+                "wind_rated_mw": 300.0,
+                "dt_hours": 0.5,
+            },
+            "spot_price_eur_per_mwh": [100.0, 100.0],
+            "cable": small_cable,
+            "electrolyser": {
+                "max_power_mw": 100.0,
+                "location": "offshore",
+                "h2_price_eur_per_kg": 6.0,
+            },
+        }
+        offshore_out = evaluate_offshore_hybrid_park(base_cfg)
+        assert offshore_out["economics"]["total_hours"] == pytest.approx(1.0)
+        # Cable is fully congested (~95 MW) while wind makes ~260 MW, so offshore
+        # EL runs on otherwise-curtailed excess -> 0 opportunity cost!
+        assert offshore_out["economics"]["lcoh_electricity_opportunity_eur_per_kg"] == (
+            pytest.approx(0.0, abs=1e-9)
+        )
+
+        # Onshore EL uses delivered energy: opportunity cost is full spot price
+        # (no double cable efficiency discount).
+        onshore_cfg = {
+            **base_cfg,
+            "electrolyser": {
+                "max_power_mw": 50.0,
+                "location": "onshore",
+                "h2_price_eur_per_kg": 10.0,
+                "sec_nominal_kwh_per_kg": 50.0,
+            },
+        }
+        onshore_out = evaluate_offshore_hybrid_park(onshore_cfg)
+        # 50 kWh/kg * 0.10 EUR/kWh = 5.0 EUR/kg opportunity cost
+        assert onshore_out["economics"]["lcoh_electricity_opportunity_eur_per_kg"] == (
+            pytest.approx(5.0, rel=1e-3)
+        )
+
+    def test_zero_delivered_h2_returns_none_lcoh_and_zero_h2_co2(self) -> None:
+        valid_cable = {
+            "technology": "hvac",
+            "voltage_kv": 220.0,
+            "cable_length_km": 20.0,
+            "rated_current_a": 1_000.0,
+            "resistance_ohm_per_km": 0.025,
+        }
+        out = evaluate_offshore_hybrid_park(
+            {
+                "generation": {"wind_speed_m_s": [12.0, 12.0], "wind_rated_mw": 100.0},
+                "spot_price_eur_per_mwh": [10.0, 10.0],
+                "cable": valid_cable,
+                "electrolyser": {
+                    "max_power_mw": 50.0,
+                    "location": "offshore",
+                    "h2_price_eur_per_kg": 6.0,
+                },
+                "h2_buffer": {
+                    "h2_offtake_price_eur_per_kg": [-1.0, -1.0],
+                    "capacity_kg": 1000.0,
+                    "initial_inventory_kg": 0.0,
+                    "terminal_min_inventory_kg": 0.0,
+                },
+            }
+        )
+        assert out["h2_buffer_dispatch"]["total_offtake_sold_kg"] == pytest.approx(0.0)
+        assert out["economics"]["lcoh_direct_eur_per_kg"] is None
+        assert out["economics"]["lcoh_total_eur_per_kg"] is None
+        assert out["economics"]["hybrid_avoided_co2_h2_tco2e"] == pytest.approx(0.0)

@@ -1079,9 +1079,7 @@ def compute_offshore_hybrid_generation(
     wind_derating = (1.0 - wake_loss) * wind_array_eff * wind_avail
     v_in3 = wind_cut_in**3
     v_rated3_minus_in3 = (wind_rated_v**3) - v_in3
-    fpv_static_mult = (
-        (1.0 + albedo_boost) * (1.0 - soiling_loss) * fpv_bos_eff * fpv_avail
-    )
+    fpv_static_mult = (1.0 + albedo_boost) * (1.0 - soiling_loss) * fpv_bos_eff
 
     wind_power_mw: list[float] = []
     fpv_power_mw: list[float] = []
@@ -1137,18 +1135,21 @@ def compute_offshore_hybrid_generation(
                 * f_temp
                 * f_wave
             )
-            p_fpv = min(fpv_ac_mw, p_fpv_dc)
+            p_fpv = min(fpv_ac_mw, p_fpv_dc) * fpv_avail
 
             # Uncooled land reference cell temperature for water-cooling gain KPI
             t_cell_land = ambient_temp[t] + g_poa / (u0_land + u1_land * v_surf)
             f_temp_land = max(0.0, 1.0 + temp_coeff * (t_cell_land - STC_CELL_TEMP_C))
-            p_fpv_land = min(
-                fpv_ac_mw,
-                fpv_dc_mw
-                * (g_poa / STC_IRRADIANCE_W_M2)
-                * fpv_static_mult
-                * f_temp_land
-                * f_wave,
+            p_fpv_land = (
+                min(
+                    fpv_ac_mw,
+                    fpv_dc_mw
+                    * (g_poa / STC_IRRADIANCE_W_M2)
+                    * fpv_static_mult
+                    * f_temp_land
+                    * f_wave,
+                )
+                * fpv_avail
             )
         else:
             p_fpv = 0.0
@@ -2631,7 +2632,26 @@ def optimize_h2_buffer_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         offtake_rev_parts.append(offtake_prices[t] * sold)
         shortfall_cost_parts.append(shortfall_penalty * short)
         buffer_op_cost_parts.append(comp_cost * m_in + wdr_cost * m_out)
-        direct_sale_rev_parts.append(offtake_prices[t] * inflow_kg[t])
+
+        # Evaluate exact unbuffered direct-sale outcome under the same pipeline
+        # cap, firm demand shortfall penalty, and free venting rules.
+        rem_d = inflow_kg[t]
+        firm_d = 0.0
+        merch_d = 0.0
+        for sink in step_sinks[t]:
+            if rem_d <= _EPS_WIDTH:
+                break
+            take_d = min(rem_d, sink.capacity)
+            rem_d -= take_d
+            if sink.kind == "firm_offtake":
+                firm_d += take_d
+            else:
+                merch_d += take_d
+        sold_d = firm_d + merch_d
+        short_d = max(0.0, firm_demand_kg[t] - firm_d)
+        direct_sale_rev_parts.append(
+            offtake_prices[t] * sold_d - shortfall_penalty * short_d
+        )
 
     gross_offtake_rev = math.fsum(offtake_rev_parts)
     shortfall_cost_total = math.fsum(shortfall_cost_parts)
@@ -2728,7 +2748,11 @@ def evaluate_offshore_hybrid_park(params: Mapping[str, Any]) -> dict[str, Any]:
     )
     n_steps = len(wind_speeds)
 
-    dt_raw = cfg.get("dt_hours", gen_in.get("dt_hours"))
+    dt_raw = (
+        cfg.get("dt_hours")
+        if cfg.get("dt_hours") is not None
+        else gen_in.get("dt_hours")
+    )
     dt_hours = _broadcast_float_series(
         dt_raw, "dt_hours", n_steps, default=1.0, min_value=0.0, strict_min=True
     )
@@ -2909,23 +2933,48 @@ def evaluate_offshore_hybrid_park(params: Mapping[str, Any]) -> dict[str, Any]:
     )
     incremental_npv_eur = annual_net_cashflow_gain_eur * annuity - incremental_capex_eur
 
-    # Hydrogen output & LCOH breakdown
+    # Hydrogen output & LCOH breakdown (use delivered offtake H2 when buffered)
     total_h2_kg = float(dispatch["total_h2_production_kg"])
+    delivered_h2_kg = (
+        float(h2_buffer_dispatch["total_offtake_sold_kg"])
+        if h2_buffer_dispatch is not None
+        else total_h2_kg
+    )
     annualized_h2_kg_per_yr = total_h2_kg * annualization_factor
     annualized_h2_tonnes_per_yr = annualized_h2_kg_per_yr / 1_000.0
+    annualized_delivered_h2_kg_per_yr = delivered_h2_kg * annualization_factor
 
-    # Electricity opportunity cost of electrolyser consumption (marginal value if exported)
+    # Electricity opportunity cost of electrolyser consumption:
+    # - Onshore EL uses already-delivered electricity -> foregone onshore spot price.
+    # - Offshore EL only displaces export within unused subsea cable PWL headroom;
+    #   excess consumption above cable capacity would be curtailed (0 EUR/MWh).
+    el_location = str(dispatch["electrolyser_location"])
     el_opp_cost_parts: list[float] = []
     for t in range(n_steps):
         el_e_t = float(dispatch["electrolyser_mwh"][t])
-        if el_e_t > 0.0:
-            eta_top = (
-                cable_specs[t].pwl_efficiencies[0]
-                if cable_specs[t].pwl_efficiencies
-                else 0.0
-            )
-            opp_price = max(0.0, spot_prices[t] * eta_top - export_var_cost)
+        if el_e_t <= 0.0:
+            continue
+        if el_location == "onshore":
+            opp_price = max(0.0, spot_prices[t])
             el_opp_cost_parts.append(el_e_t * opp_price)
+        else:
+            spec_t = cable_specs[t]
+            seg_e = spec_t.pwl_segment_mw * dt_hours[t]
+            sent_t = float(dispatch["export_sent_mwh"][t])
+            rem_el = el_e_t
+            if seg_e > _EPS_WIDTH:
+                for k, eta_k in enumerate(spec_t.pwl_efficiencies):
+                    if rem_el <= _EPS_WIDTH:
+                        break
+                    seg_lo = k * seg_e
+                    seg_hi = (k + 1) * seg_e
+                    avail_seg = max(0.0, seg_hi - max(sent_t, seg_lo))
+                    if avail_seg <= _EPS_WIDTH:
+                        continue
+                    take_e = min(rem_el, avail_seg)
+                    opp_price = max(0.0, spot_prices[t] * eta_k - export_var_cost)
+                    el_opp_cost_parts.append(take_e * opp_price)
+                    rem_el -= take_e
     el_opp_cost_horizon_eur = math.fsum(el_opp_cost_parts)
     el_opp_cost_annual_eur = el_opp_cost_horizon_eur * annualization_factor
     el_var_om_annual_eur = (
@@ -2939,13 +2988,13 @@ def evaluate_offshore_hybrid_park(params: Mapping[str, Any]) -> dict[str, Any]:
     h2_capex_annual_eur = (el_capex + h2_buf_capex) * crf
     h2_fom_annual_eur = el_fom + h2_buf_fom
 
-    if annualized_h2_kg_per_yr > 0.0:
-        lcoh_capex = h2_capex_annual_eur / annualized_h2_kg_per_yr
-        lcoh_fom = h2_fom_annual_eur / annualized_h2_kg_per_yr
+    if annualized_delivered_h2_kg_per_yr > 0.0:
+        lcoh_capex = h2_capex_annual_eur / annualized_delivered_h2_kg_per_yr
+        lcoh_fom = h2_fom_annual_eur / annualized_delivered_h2_kg_per_yr
         lcoh_var_om = (
             el_var_om_annual_eur + h2_buf_op_annual_eur
-        ) / annualized_h2_kg_per_yr
-        lcoh_elec_opp = el_opp_cost_annual_eur / annualized_h2_kg_per_yr
+        ) / annualized_delivered_h2_kg_per_yr
+        lcoh_elec_opp = el_opp_cost_annual_eur / annualized_delivered_h2_kg_per_yr
         lcoh_direct: float | None = math.fsum((lcoh_capex, lcoh_fom, lcoh_var_om))
         lcoh_total: float | None = math.fsum(
             (lcoh_capex, lcoh_fom, lcoh_var_om, lcoh_elec_opp)
@@ -2971,7 +3020,7 @@ def evaluate_offshore_hybrid_park(params: Mapping[str, Any]) -> dict[str, Any]:
 
     base_co2_elec = float(baseline["total_export_delivered_mwh"]) * grid_ef
     hyb_co2_elec = float(dispatch["total_grid_sold_mwh"]) * grid_ef
-    hyb_co2_h2 = total_h2_kg * smr_ef / 1_000.0
+    hyb_co2_h2 = delivered_h2_kg * smr_ef / 1_000.0
     total_avoided_co2_tco2e = hyb_co2_elec + hyb_co2_h2
     avoided_co2_delta_tco2e = total_avoided_co2_tco2e - base_co2_elec
 
