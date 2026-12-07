@@ -407,6 +407,18 @@ def _normalize_asset_type(raw_type: Any, asset_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _AssetFlexProfile:
+    """Internal per-asset flexibility and energy endurance series."""
+
+    flex_up_kw: list[float]
+    flex_down_kw: list[float]
+    energy_up_kwh_series: list[float] | None = None
+    energy_down_kwh_series: list[float] | None = None
+    baseline_curtailment_up_kw: list[float] | None = None
+    baseline_curtailment_down_kw: list[float] | None = None
+
+
 def _compute_storage_flex(
     *,
     asset: Mapping[str, Any],
@@ -415,11 +427,8 @@ def _compute_storage_flex(
     horizon_steps: int,
     dt_hours: float,
     availability: list[float],
-) -> tuple[list[float], list[float], float | None, float | None]:
-    """Compute per-interval grid-centric flex_up / flex_down for BESS or TES.
-
-    Returns ``(flex_up_kw, flex_down_kw, min_energy_up_kwh, min_energy_down_kwh)``.
-    """
+) -> _AssetFlexProfile:
+    """Compute per-interval grid-centric flex_up / flex_down and energy series for BESS or TES."""
     capacity_raw = asset.get(
         "capacity_kw",
         asset.get("rated_power_kw", asset.get("power_kw", 0.0)),
@@ -539,6 +548,8 @@ def _compute_storage_flex(
     flex_down: list[float] = []
     energy_up_list: list[float] = []
     energy_down_list: list[float] = []
+    curtail_up_list: list[float] = []
+    curtail_down_list: list[float] = []
 
     for t in range(horizon_steps):
         soc_t = soc_series[t]
@@ -554,6 +565,11 @@ def _compute_storage_flex(
             )
             energy_up_list.append(usable_dis_kwh * avail_t)
             energy_down_list.append(usable_chg_kwh * avail_t)
+            # Stopping baseline charging (base_t < 0) yields upward flex with zero
+            # stored energy draw; stopping baseline discharging (base_t > 0) yields
+            # downward flex with zero charging headroom needed.
+            curtail_up_list.append(max(0.0, -base_t) * avail_t)
+            curtail_down_list.append(max(0.0, base_t) * avail_t)
             p_max_inj = min(max_discharge_kw, usable_dis_kwh / dt_hours)
             p_max_abs = min(max_charge_kw, usable_chg_kwh / dt_hours)
         else:
@@ -568,9 +584,15 @@ def _compute_storage_flex(
         flex_up.append(up_t)
         flex_down.append(down_t)
 
-    min_e_up = min(energy_up_list) if energy_up_list else None
-    min_e_down = min(energy_down_list) if energy_down_list else None
-    return flex_up, flex_down, min_e_up, min_e_down
+    has_energy = energy_cap_kwh is not None
+    return _AssetFlexProfile(
+        flex_up_kw=flex_up,
+        flex_down_kw=flex_down,
+        energy_up_kwh_series=energy_up_list if has_energy else None,
+        energy_down_kwh_series=energy_down_list if has_energy else None,
+        baseline_curtailment_up_kw=curtail_up_list if has_energy else None,
+        baseline_curtailment_down_kw=curtail_down_list if has_energy else None,
+    )
 
 
 def _compute_solar_pv_flex(
@@ -694,7 +716,7 @@ def _compute_controllable_load_flex(
     horizon_steps: int,
     dt_hours: float,
     availability: list[float],
-) -> tuple[list[float], list[float], float | None, float | None]:
+) -> _AssetFlexProfile:
     """Compute per-interval grid-centric flex_up / flex_down for controllable loads
     (EV_CHARGER, HEAT_PUMP, BOILER, P2X).
 
@@ -783,6 +805,8 @@ def _compute_controllable_load_flex(
     flex_down: list[float] = []
     energy_up_list: list[float] = []
     energy_down_list: list[float] = []
+    curtail_up_list: list[float] = []
+    curtail_down_list: list[float] = []
 
     for t in range(horizon_steps):
         avail_t = availability[t]
@@ -798,27 +822,32 @@ def _compute_controllable_load_flex(
         ramp_up_load_kw = max(0.0, max_load[t] - base_t)
 
         if energy_cap_kwh is not None and soc_series is not None:
-            e_up_kwh = (
-                max(0.0, soc_series[t] - min_soc) * energy_cap_kwh
-                if not v2g_enabled
-                else (
-                    shed_kw * dt_hours
-                    + max(0.0, soc_series[t] - min_soc) * energy_cap_kwh
-                )
-            )
+            e_up_kwh = max(0.0, soc_series[t] - min_soc) * energy_cap_kwh
             e_down_kwh = max(0.0, max_soc - soc_series[t]) * energy_cap_kwh
             energy_up_list.append(e_up_kwh * avail_t)
             energy_down_list.append(e_down_kwh * avail_t)
-            if not v2g_enabled:
+            if v2g_enabled:
+                # Stopping EV charging (shed_kw) needs zero stored energy;
+                # only V2G discharge draws from stored battery energy.
+                curtail_up_list.append(shed_kw * avail_t)
+            else:
                 shed_kw = min(shed_kw, e_up_kwh / dt_hours)
+                curtail_up_list.append(0.0)
+            curtail_down_list.append(0.0)
             ramp_up_load_kw = min(ramp_up_load_kw, e_down_kwh / dt_hours)
 
         flex_up.append((shed_kw + v2g_kw) * avail_t)
         flex_down.append(ramp_up_load_kw * avail_t)
 
-    min_e_up = min(energy_up_list) if energy_up_list else None
-    min_e_down = min(energy_down_list) if energy_down_list else None
-    return flex_up, flex_down, min_e_up, min_e_down
+    has_energy = energy_cap_kwh is not None and soc_series is not None
+    return _AssetFlexProfile(
+        flex_up_kw=flex_up,
+        flex_down_kw=flex_down,
+        energy_up_kwh_series=energy_up_list if has_energy else None,
+        energy_down_kwh_series=energy_down_list if has_energy else None,
+        baseline_curtailment_up_kw=curtail_up_list if has_energy else None,
+        baseline_curtailment_down_kw=curtail_down_list if has_energy else None,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -970,11 +999,13 @@ def compute_flexibility_region(payload: dict[str, Any]) -> dict[str, Any]:
             non_negative=True,
         )
 
-        energy_up_kwh: float | None = None
-        energy_down_kwh: float | None = None
+        energy_up_series: list[float] | None = None
+        energy_down_series: list[float] | None = None
+        curtail_up_series: list[float] | None = None
+        curtail_down_series: list[float] | None = None
 
         if asset_type in ("BESS", "THERMAL_STORAGE"):
-            a_up, a_down, energy_up_kwh, energy_down_kwh = _compute_storage_flex(
+            profile = _compute_storage_flex(
                 asset=asset,
                 asset_id=asset_id,
                 asset_type=asset_type,
@@ -982,6 +1013,12 @@ def compute_flexibility_region(payload: dict[str, Any]) -> dict[str, Any]:
                 dt_hours=dt_hours,
                 availability=availability,
             )
+            a_up = profile.flex_up_kw
+            a_down = profile.flex_down_kw
+            energy_up_series = profile.energy_up_kwh_series
+            energy_down_series = profile.energy_down_kwh_series
+            curtail_up_series = profile.baseline_curtailment_up_kw
+            curtail_down_series = profile.baseline_curtailment_down_kw
         elif asset_type == "SOLAR_PV":
             a_up, a_down = _compute_solar_pv_flex(
                 asset=asset,
@@ -997,16 +1034,27 @@ def compute_flexibility_region(payload: dict[str, Any]) -> dict[str, Any]:
                 availability=availability,
             )
         else:
-            a_up, a_down, energy_up_kwh, energy_down_kwh = (
-                _compute_controllable_load_flex(
-                    asset=asset,
-                    asset_id=asset_id,
-                    asset_type=asset_type,
-                    horizon_steps=horizon_steps,
-                    dt_hours=dt_hours,
-                    availability=availability,
-                )
+            profile = _compute_controllable_load_flex(
+                asset=asset,
+                asset_id=asset_id,
+                asset_type=asset_type,
+                horizon_steps=horizon_steps,
+                dt_hours=dt_hours,
+                availability=availability,
             )
+            a_up = profile.flex_up_kw
+            a_down = profile.flex_down_kw
+            energy_up_series = profile.energy_up_kwh_series
+            energy_down_series = profile.energy_down_kwh_series
+            curtail_up_series = profile.baseline_curtailment_up_kw
+            curtail_down_series = profile.baseline_curtailment_down_kw
+
+        energy_up_kwh: float | None = (
+            min(energy_up_series) if energy_up_series else None
+        )
+        energy_down_kwh: float | None = (
+            min(energy_down_series) if energy_down_series else None
+        )
 
         for t in range(horizon_steps):
             raw_flex_up[t] += a_up[t]
@@ -1026,6 +1074,26 @@ def compute_flexibility_region(payload: dict[str, Any]) -> dict[str, Any]:
                 ),
                 "available_energy_down_kwh": (
                     _round4(energy_down_kwh) if energy_down_kwh is not None else None
+                ),
+                "available_energy_up_kwh_series": (
+                    _round_series(energy_up_series)
+                    if energy_up_series is not None
+                    else None
+                ),
+                "available_energy_down_kwh_series": (
+                    _round_series(energy_down_series)
+                    if energy_down_series is not None
+                    else None
+                ),
+                "baseline_curtailment_up_kw": (
+                    _round_series(curtail_up_series)
+                    if curtail_up_series is not None
+                    else None
+                ),
+                "baseline_curtailment_down_kw": (
+                    _round_series(curtail_down_series)
+                    if curtail_down_series is not None
+                    else None
                 ),
             }
         )
@@ -1225,32 +1293,77 @@ def _extract_response_qualified_series(
                 f"per_asset[{idx}].nominal_flex_down_kw",
                 non_negative=True,
             )
-            # Enforce storage energy endurance over the required sustained duration
-            e_up_raw = asset.get("available_energy_up_kwh")
-            e_down_raw = asset.get("available_energy_down_kwh")
-            cap_up_kw = (
-                _require_non_negative_float(
-                    e_up_raw, f"per_asset[{idx}].available_energy_up_kwh"
+            # Enforce per-interval storage energy endurance over the required
+            # sustained duration, falling back to scalar summary fields only
+            # when per-interval series are omitted by a hand-crafted caller dict.
+            e_up_series_raw = asset.get("available_energy_up_kwh_series")
+            e_down_series_raw = asset.get("available_energy_down_kwh_series")
+            e_up_scalar_raw = asset.get("available_energy_up_kwh")
+            e_down_scalar_raw = asset.get("available_energy_down_kwh")
+
+            if e_up_series_raw is not None:
+                e_up_series: list[float] | None = _expand_series(
+                    e_up_series_raw,
+                    n,
+                    f"per_asset[{idx}].available_energy_up_kwh_series",
+                    non_negative=True,
                 )
-                / sustained_duration_hours
-                if e_up_raw is not None
-                else None
-            )
-            cap_down_kw = (
-                _require_non_negative_float(
-                    e_down_raw, f"per_asset[{idx}].available_energy_down_kwh"
+            elif e_up_scalar_raw is not None:
+                e_up_scalar = _require_non_negative_float(
+                    e_up_scalar_raw,
+                    f"per_asset[{idx}].available_energy_up_kwh",
                 )
-                / sustained_duration_hours
-                if e_down_raw is not None
-                else None
+                e_up_series = [e_up_scalar] * n
+            else:
+                e_up_series = None
+
+            if e_down_series_raw is not None:
+                e_down_series: list[float] | None = _expand_series(
+                    e_down_series_raw,
+                    n,
+                    f"per_asset[{idx}].available_energy_down_kwh_series",
+                    non_negative=True,
+                )
+            elif e_down_scalar_raw is not None:
+                e_down_scalar = _require_non_negative_float(
+                    e_down_scalar_raw,
+                    f"per_asset[{idx}].available_energy_down_kwh",
+                )
+                e_down_series = [e_down_scalar] * n
+            else:
+                e_down_series = None
+
+            # Baseline-power curtailment requires zero stored energy (stopping
+            # charging -> upward flex) or zero charging headroom (stopping
+            # discharging -> downward flex).
+            curtail_up = _expand_series(
+                asset.get("baseline_curtailment_up_kw"),
+                n,
+                f"per_asset[{idx}].baseline_curtailment_up_kw",
+                default=0.0,
+                non_negative=True,
             )
+            curtail_down = _expand_series(
+                asset.get("baseline_curtailment_down_kw"),
+                n,
+                f"per_asset[{idx}].baseline_curtailment_down_kw",
+                default=0.0,
+                non_negative=True,
+            )
+
             for t in range(n):
-                u_val = min(a_up[t], cap_up_kw) if cap_up_kw is not None else a_up[t]
-                d_val = (
-                    min(a_down[t], cap_down_kw)
-                    if cap_down_kw is not None
-                    else a_down[t]
-                )
+                if e_up_series is not None:
+                    cap_up_t = e_up_series[t] / sustained_duration_hours + curtail_up[t]
+                    u_val = min(a_up[t], cap_up_t)
+                else:
+                    u_val = a_up[t]
+                if e_down_series is not None:
+                    cap_down_t = (
+                        e_down_series[t] / sustained_duration_hours + curtail_down[t]
+                    )
+                    d_val = min(a_down[t], cap_down_t)
+                else:
+                    d_val = a_down[t]
                 raw_fast_up[t] += u_val
                 raw_fast_down[t] += d_val
 

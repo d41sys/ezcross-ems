@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 from app.services.calculations.flexibility_market import (
+    _extract_response_qualified_series,
     compute_flexibility_region,
     evaluate_market_eligibility,
     settle_brp_imbalance_and_valuation,
@@ -721,6 +722,320 @@ class TestMarketEligibility:
         slow_elig = evaluate_market_eligibility(slow_compact, "NL")
         assert slow_elig["services"]["FCR"]["eligible"] is False
         assert slow_elig["services"]["aFRR"]["eligible"] is False  # < 1000 kW
+
+    def test_single_offline_interval_does_not_zero_out_remaining_horizon_eligibility(
+        self,
+    ) -> None:
+        # Exact reproducer: BESS 500 kW / 1000 kWh, soc=0.5, offline only on step 7
+        region = compute_flexibility_region(
+            {
+                "horizon_steps": 8,
+                "timestep_minutes": 15,
+                "assets": [
+                    {
+                        "asset_id": "bess_offline_slot",
+                        "asset_type": "BESS",
+                        "capacity_kw": 500.0,
+                        "energy_capacity_kwh": 1000.0,
+                        "soc": 0.5,
+                        "availability": [1, 1, 1, 1, 1, 1, 1, 0],
+                    }
+                ],
+            }
+        )
+
+        asset_entry = region["per_asset"][0]
+        # Backward-compatible scalar summary still reports horizon minimum (0.0)
+        assert asset_entry["available_energy_up_kwh"] == pytest.approx(0.0)
+        assert asset_entry["available_energy_down_kwh"] == pytest.approx(0.0)
+        # Per-interval usable energy series preserves intervals 0..6 and zeroes only step 7
+        assert len(asset_entry["available_energy_up_kwh_series"]) == 8
+        assert all(e > 0.0 for e in asset_entry["available_energy_up_kwh_series"][:7])
+        assert asset_entry["available_energy_up_kwh_series"][7] == pytest.approx(0.0)
+        assert all(e > 0.0 for e in asset_entry["available_energy_down_kwh_series"][:7])
+        assert asset_entry["available_energy_down_kwh_series"][7] == pytest.approx(0.0)
+
+        # Verify per-interval qualified series is positive on 0..6 and 0.0 at interval 7
+        q_up, q_down, _, has_fast = _extract_response_qualified_series(
+            flex_region=region,
+            base_up=region["conservative_flex_up_kw"],
+            base_down=region["conservative_flex_down_kw"],
+            nominal_up=region["nominal_flex_up_kw"],
+            nominal_down=region["nominal_flex_down_kw"],
+            max_activation_time_s=30.0,
+            sustained_duration_hours=0.25,
+        )
+        assert has_fast is True
+        assert all(v == pytest.approx(450.0) for v in q_up[:7])
+        assert all(v == pytest.approx(450.0) for v in q_down[:7])
+        assert q_up[7] == pytest.approx(0.0)
+        assert q_down[7] == pytest.approx(0.0)
+
+        elig = evaluate_market_eligibility(region, "NL")
+        for svc in ("FCR", "DAY_AHEAD", "INTRADAY", "CONGESTION_MANAGEMENT"):
+            assert elig["services"][svc]["eligible"] is True, svc
+        assert elig["services"]["FCR"]["qualified_symmetric_kw"] == pytest.approx(450.0)
+        assert elig["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_up_kw"
+        ] == pytest.approx(380.0 * 0.9)
+
+    def test_soc_touching_min_or_max_bound_on_one_step_preserves_other_intervals(
+        self,
+    ) -> None:
+        # Step 7 touches min_soc=0.10 while steps 0..6 sit at soc=0.50
+        min_bound_region = compute_flexibility_region(
+            {
+                "horizon_steps": 8,
+                "timestep_minutes": 15,
+                "reserve_margin_fraction": 0.0,
+                "assets": [
+                    {
+                        "asset_id": "bess_min_touch",
+                        "asset_type": "BESS",
+                        "capacity_kw": 500.0,
+                        "energy_capacity_kwh": 1000.0,
+                        "min_soc": 0.10,
+                        "max_soc": 0.90,
+                        "discharge_efficiency": 1.0,
+                        "charge_efficiency": 1.0,
+                        "soc": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.10],
+                    }
+                ],
+            }
+        )
+        elig_min = evaluate_market_eligibility(min_bound_region, "NL")
+        assert elig_min["services"]["FCR"]["eligible"] is True
+        assert elig_min["services"]["FCR"]["qualified_symmetric_kw"] == pytest.approx(
+            500.0
+        )
+        assert elig_min["services"]["CONGESTION_MANAGEMENT"]["eligible"] is True
+        assert elig_min["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_up_kw"
+        ] == pytest.approx(400.0)
+
+        # Step 7 touches max_soc=0.90 while steps 0..6 sit at soc=0.50
+        max_bound_region = compute_flexibility_region(
+            {
+                "horizon_steps": 8,
+                "timestep_minutes": 15,
+                "reserve_margin_fraction": 0.0,
+                "assets": [
+                    {
+                        "asset_id": "bess_max_touch",
+                        "asset_type": "BESS",
+                        "capacity_kw": 500.0,
+                        "energy_capacity_kwh": 1000.0,
+                        "min_soc": 0.10,
+                        "max_soc": 0.90,
+                        "discharge_efficiency": 1.0,
+                        "charge_efficiency": 1.0,
+                        "soc": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.90],
+                    }
+                ],
+            }
+        )
+        elig_max = evaluate_market_eligibility(max_bound_region, "NL")
+        assert elig_max["services"]["FCR"]["eligible"] is True
+        assert elig_max["services"]["FCR"]["qualified_symmetric_kw"] == pytest.approx(
+            500.0
+        )
+        assert elig_max["services"]["CONGESTION_MANAGEMENT"]["eligible"] is True
+        assert elig_max["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_down_kw"
+        ] == pytest.approx(400.0)
+
+        # Controllable load with energy buffer offline on one step still qualifies on 0..6
+        hp_region = compute_flexibility_region(
+            {
+                "horizon_steps": 8,
+                "timestep_minutes": 15,
+                "reserve_margin_fraction": 0.0,
+                "assets": [
+                    {
+                        "asset_id": "hp_buffered",
+                        "asset_type": "HEAT_PUMP",
+                        "capacity_kw": 200.0,
+                        "baseline_power_kw": 120.0,
+                        "energy_capacity_kwh": 500.0,
+                        "soc": 0.60,
+                        "min_soc": 0.20,
+                        "max_soc": 0.90,
+                        "availability": [1, 1, 1, 1, 1, 1, 1, 0],
+                    }
+                ],
+            }
+        )
+        elig_hp = evaluate_market_eligibility(hp_region, "NL")
+        assert elig_hp["services"]["DAY_AHEAD"]["eligible"] is True
+        assert elig_hp["services"]["CONGESTION_MANAGEMENT"]["eligible"] is True
+        assert elig_hp["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_up_kw"
+        ] == pytest.approx(120.0)
+
+    def test_baseline_charge_and_discharge_curtailment_at_soc_bounds(self) -> None:
+        # BESS at min_soc=0.10 (zero stored discharge energy) charging at 200 kW:
+        # stopping baseline charging yields 200 kW upward flex with zero stored energy.
+        charging_at_min = compute_flexibility_region(
+            {
+                "horizon_steps": 8,
+                "timestep_minutes": 15,
+                "reserve_margin_fraction": 0.0,
+                "assets": [
+                    {
+                        "asset_id": "bess_chg_at_min",
+                        "asset_type": "BESS",
+                        "capacity_kw": 500.0,
+                        "energy_capacity_kwh": 1000.0,
+                        "min_soc": 0.10,
+                        "max_soc": 0.90,
+                        "discharge_efficiency": 1.0,
+                        "charge_efficiency": 1.0,
+                        "soc": [0.10] * 8,
+                        "baseline_charge_kw": 200.0,
+                    }
+                ],
+            }
+        )
+        elig_chg = evaluate_market_eligibility(charging_at_min, "NL")
+        assert elig_chg["services"]["FCR"]["eligible"] is True
+        assert elig_chg["services"]["FCR"]["qualified_flex_up_kw"] == pytest.approx(
+            200.0
+        )
+        assert elig_chg["services"]["FCR"]["qualified_symmetric_kw"] == pytest.approx(
+            200.0
+        )
+        assert elig_chg["services"]["CONGESTION_MANAGEMENT"]["eligible"] is True
+        assert elig_chg["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_up_kw"
+        ] == pytest.approx(200.0)
+        assert elig_chg["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_down_kw"
+        ] == pytest.approx(300.0)
+
+        # BESS at max_soc=0.90 (zero charging headroom) discharging at 200 kW:
+        # stopping baseline discharging yields 200 kW downward flex with zero headroom.
+        discharging_at_max = compute_flexibility_region(
+            {
+                "horizon_steps": 8,
+                "timestep_minutes": 15,
+                "reserve_margin_fraction": 0.0,
+                "assets": [
+                    {
+                        "asset_id": "bess_dis_at_max",
+                        "asset_type": "BESS",
+                        "capacity_kw": 500.0,
+                        "energy_capacity_kwh": 1000.0,
+                        "min_soc": 0.10,
+                        "max_soc": 0.90,
+                        "discharge_efficiency": 1.0,
+                        "charge_efficiency": 1.0,
+                        "soc": [0.90] * 8,
+                        "baseline_discharge_kw": 200.0,
+                    }
+                ],
+            }
+        )
+        elig_dis = evaluate_market_eligibility(discharging_at_max, "NL")
+        assert elig_dis["services"]["FCR"]["eligible"] is True
+        assert elig_dis["services"]["FCR"]["qualified_flex_down_kw"] == pytest.approx(
+            200.0
+        )
+        assert elig_dis["services"]["FCR"]["qualified_symmetric_kw"] == pytest.approx(
+            200.0
+        )
+        assert elig_dis["services"]["CONGESTION_MANAGEMENT"]["eligible"] is True
+        assert elig_dis["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_up_kw"
+        ] == pytest.approx(300.0)
+        assert elig_dis["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_down_kw"
+        ] == pytest.approx(200.0)
+
+        # Partial stored energy (40 kWh) + 200 kW baseline charging:
+        # 15-min FCR up = 200 + 40/0.25 = 360 kW; 1-hour CM up = 200 + 40/1.0 = 240 kW
+        partial_charging = compute_flexibility_region(
+            {
+                "horizon_steps": 8,
+                "timestep_minutes": 15,
+                "reserve_margin_fraction": 0.0,
+                "assets": [
+                    {
+                        "asset_id": "bess_partial_chg",
+                        "asset_type": "BESS",
+                        "capacity_kw": 500.0,
+                        "energy_capacity_kwh": 1000.0,
+                        "min_soc": 0.10,
+                        "max_soc": 0.90,
+                        "discharge_efficiency": 1.0,
+                        "charge_efficiency": 1.0,
+                        "soc": [0.14] * 8,
+                        "baseline_charge_kw": 200.0,
+                    }
+                ],
+            }
+        )
+        elig_partial = evaluate_market_eligibility(partial_charging, "NL")
+        assert elig_partial["services"]["FCR"]["qualified_flex_up_kw"] == pytest.approx(
+            360.0
+        )
+        assert elig_partial["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_up_kw"
+        ] == pytest.approx(240.0)
+
+        # V2G EV charger at min_soc shedding 120 kW charging qualifies for 1-hour CM
+        v2g_at_min = compute_flexibility_region(
+            {
+                "horizon_steps": 8,
+                "timestep_minutes": 15,
+                "reserve_margin_fraction": 0.0,
+                "assets": [
+                    {
+                        "asset_id": "ev_v2g_min",
+                        "asset_type": "EV_CHARGER",
+                        "capacity_kw": 200.0,
+                        "baseline_power_kw": 120.0,
+                        "v2g_enabled": True,
+                        "v2g_power_kw": 100.0,
+                        "energy_capacity_kwh": 500.0,
+                        "min_soc": 0.20,
+                        "max_soc": 0.90,
+                        "soc": [0.20] * 8,
+                    }
+                ],
+            }
+        )
+        elig_v2g = evaluate_market_eligibility(v2g_at_min, "NL")
+        assert elig_v2g["services"]["CONGESTION_MANAGEMENT"]["eligible"] is True
+        assert elig_v2g["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_up_kw"
+        ] == pytest.approx(120.0)
+
+    def test_hand_crafted_per_asset_scalar_energy_fallback_still_works(self) -> None:
+        # Backward compatibility: caller dict omits *_series and provides scalar energy only
+        hand_crafted = {
+            "timestep_minutes": 15,
+            "nominal_flex_up_kw": [100.0] * 4,
+            "nominal_flex_down_kw": [100.0] * 4,
+            "conservative_flex_up_kw": [100.0] * 4,
+            "conservative_flex_down_kw": [100.0] * 4,
+            "per_asset": [
+                {
+                    "asset_id": "legacy_bess",
+                    "asset_type": "BESS",
+                    "response_time_s": 2.0,
+                    "nominal_flex_up_kw": [100.0] * 4,
+                    "nominal_flex_down_kw": [100.0] * 4,
+                    "available_energy_up_kwh": 40.0,
+                    "available_energy_down_kwh": 40.0,
+                }
+            ],
+        }
+        elig = evaluate_market_eligibility(hand_crafted, "NL")
+        assert elig["services"]["FCR"]["eligible"] is True
+        assert elig["services"]["CONGESTION_MANAGEMENT"]["eligible"] is False
+        assert elig["services"]["CONGESTION_MANAGEMENT"][
+            "qualified_flex_up_kw"
+        ] == pytest.approx(40.0)
 
 
 # ---------------------------------------------------------------------------
