@@ -1018,6 +1018,226 @@ def test_volt_var_10bus_lv_and_2bus_rural_hosting_capacity_no_oscillation() -> N
         assert res_hc["power_reconciled"] is True
 
 
+def test_volt_var_deadband_and_saturated_local_slope_convergence() -> None:
+    # Repro 1: Rural 2-bus (v_slack=1.05, r=0.05, x=0.35) swept across 0..360 kW,
+    # including every 5 kW step in the [200, 240] kW deadband where a global max-slope
+    # preconditioner suffered 0.81^k geometric creep and hit max_iterations=100.
+    sweep_kw = sorted(set(list(range(0, 365, 50)) + list(range(200, 245, 5)) + [360]))
+    for p_pv in sweep_kw:
+        feeder = _make_2bus_feeder(
+            v_nom_kv=0.4,
+            v_slack_pu=1.05,
+            r_ohm=0.05,
+            x_ohm=0.35,
+            p_load_kw=-float(p_pv),
+            q_load_kvar=0.0,
+            i_max_a=None,
+        )
+        res = solve_radial_power_flow(feeder, volt_var_enabled=True)
+        assert res["converged"] is True, f"Non-convergence at p_pv={p_pv} kW"
+        assert res["voltage_collapse"] is False
+        assert res["power_reconciled"] is True
+        b1 = res["buses"]["B1"]
+        expected_q = _expected_default_volt_var_q_kvar(b1["v_pu"], float(p_pv))
+        assert abs(b1["q_volt_var_kvar"] - expected_q) < 1e-8
+        if 200 <= p_pv <= 235:
+            assert res["iterations"] <= 15
+            assert b1["q_volt_var_kvar"] == 0.0
+        elif p_pv <= 250:
+            assert res["iterations"] <= 25
+
+    # Repro 2: compute_hosting_capacity on the rural 2-bus feeder must stay consistent
+    # across tol_kw in (1.0, 0.1, 0.01, 0.001) and v_slack_pu in (1.0, 1.02, 1.05),
+    # never falsely reporting negative uplift or collapse in the deadband.
+    for v_slack in (1.0, 1.02, 1.05):
+        rural_base = _make_2bus_feeder(
+            v_nom_kv=0.4,
+            v_slack_pu=v_slack,
+            r_ohm=0.05,
+            x_ohm=0.35,
+            p_load_kw=0.0,
+            q_load_kvar=0.0,
+            i_max_a=None,
+        )
+        hc_vals: list[float] = []
+        for tol_kw in (1.0, 0.1, 0.01, 0.001):
+            hc = compute_hosting_capacity(
+                rural_base, volt_var_enabled=True, tol_kw=tol_kw
+            )
+            rec = hc["buses"]["B1"]
+            assert rec["pv_hosting_capacity_volt_var_kw"] is not None
+            assert rec["volt_var_uplift_pct"] is not None
+            assert rec["volt_var_uplift_pct"] > 25.0
+            hc_vals.append(rec["pv_hosting_capacity_volt_var_kw"])
+        assert max(hc_vals) - min(hc_vals) <= 2.0
+
+    # Repro 3: Saturated upper region (v_slack=1.12, r=0.25, x=0.35, p_load=-200 kW)
+    # must jump directly to q_max = 88.0 kVAr in <= 15 iterations (down from 95).
+    sat_feeder = _make_2bus_feeder(
+        v_nom_kv=0.4,
+        v_slack_pu=1.12,
+        r_ohm=0.25,
+        x_ohm=0.35,
+        p_load_kw=-200.0,
+        q_load_kvar=0.0,
+        i_max_a=None,
+    )
+    res_sat = solve_radial_power_flow(sat_feeder, volt_var_enabled=True)
+    assert res_sat["converged"] is True
+    assert res_sat["power_reconciled"] is True
+    assert res_sat["iterations"] <= 15
+    assert res_sat["buses"]["B1"]["q_volt_var_kvar"] == pytest.approx(88.0, abs=1e-9)
+
+
+def test_volt_var_breakpoint_straddling_and_mixed_region_tree() -> None:
+    # Extreme high-X/R 2-bus cases where a naive zero-slope flat-region step would
+    # jump across an entire droop ramp (upper sat <-> lower sat or deadband) and
+    # 2-cycle oscillate without the semismooth Newton 1D convex line search.
+    straddle_cases = [
+        (1.10, 0.01, 0.40, -150.0, 150.0),  # upper sat -> lower sat overshoot risk
+        (1.09, 0.02, 0.30, -100.0, 100.0),  # upper sat -> deadband overshoot risk
+        (0.90, 0.02, 0.35, 10.0, 150.0),  # lower sat -> ramp
+        (1.02, 0.05, 0.35, -198.0, 198.0),  # near v3=1.02 kink
+        (1.05, 0.05, 0.35, -239.0, 239.0),  # near v2=0.98 kink
+        (1.08, 0.01, 0.50, -180.0, 180.0),  # ultra-steep X/R=50
+        (1.05, 0.15, 0.0, -80.0, 80.0),  # purely resistive x_ohm=0
+    ]
+    for v_slack, r_ohm, x_ohm, p_load, pv_cap in straddle_cases:
+        feeder = _make_2bus_feeder(
+            v_nom_kv=0.4,
+            v_slack_pu=v_slack,
+            r_ohm=r_ohm,
+            x_ohm=x_ohm,
+            p_load_kw=p_load,
+            q_load_kvar=0.0,
+            i_max_a=None,
+        )
+        res = solve_radial_power_flow(
+            feeder, volt_var_enabled=True, pv_capacities_kw={"B1": pv_cap}
+        )
+        assert res["converged"] is True
+        assert res["power_reconciled"] is True
+        assert res["iterations"] <= 30
+        b1 = res["buses"]["B1"]
+        expected_q = _expected_default_volt_var_q_kvar(b1["v_pu"], pv_cap)
+        assert abs(b1["q_volt_var_kvar"] - expected_q) < 1e-8
+
+    # Asymmetric zero-deadband curve (v2_pu == v3_pu == 1.0)
+    zero_db_cfg = {
+        "v1_pu": 0.94,
+        "v2_pu": 1.00,
+        "v3_pu": 1.00,
+        "v4_pu": 1.08,
+        "q_max_ratio": 0.44,
+    }
+    res_zdb = solve_radial_power_flow(
+        _make_2bus_feeder(
+            v_nom_kv=0.4,
+            v_slack_pu=1.04,
+            r_ohm=0.02,
+            x_ohm=0.30,
+            p_load_kw=-120.0,
+            q_load_kvar=0.0,
+            i_max_a=None,
+        ),
+        volt_var_enabled=True,
+        volt_var_config=zero_db_cfg,
+    )
+    assert res_zdb["converged"] is True
+    assert res_zdb["power_reconciled"] is True
+    assert res_zdb["iterations"] <= 25
+
+    # Multi-bus branched tree simultaneously exercising lower saturation, lower ramp,
+    # deadband, and upper ramp across different buses in a single solve.
+    feeder_mix = {
+        "v_nom_kv": 0.4,
+        "v_slack_pu": 1.01,
+        "buses": [
+            {"id": "B0", "is_slack": True},
+            {"id": "B1", "p_load_kw": -30.0, "q_load_kvar": 0.0},
+            {"id": "B2", "p_load_kw": -60.0, "q_load_kvar": 0.0},
+            {"id": "B3", "p_load_kw": -80.0, "q_load_kvar": 0.0},
+            {"id": "B4", "p_load_kw": -100.0, "q_load_kvar": 0.0},
+            {"id": "B5", "p_load_kw": -120.0, "q_load_kvar": 0.0},
+            {"id": "B6", "p_load_kw": 80.0, "q_load_kvar": 30.0},
+            {"id": "B7", "p_load_kw": 80.0, "q_load_kvar": 30.0},
+        ],
+        "branches": [
+            {
+                "id": "L1",
+                "from_bus": "B0",
+                "to_bus": "B1",
+                "r_ohm": 0.03,
+                "x_ohm": 0.05,
+            },
+            {
+                "id": "L2",
+                "from_bus": "B1",
+                "to_bus": "B2",
+                "r_ohm": 0.04,
+                "x_ohm": 0.06,
+            },
+            {
+                "id": "L3",
+                "from_bus": "B2",
+                "to_bus": "B3",
+                "r_ohm": 0.05,
+                "x_ohm": 0.07,
+            },
+            {
+                "id": "L4",
+                "from_bus": "B3",
+                "to_bus": "B4",
+                "r_ohm": 0.06,
+                "x_ohm": 0.08,
+            },
+            {
+                "id": "L5",
+                "from_bus": "B4",
+                "to_bus": "B5",
+                "r_ohm": 0.07,
+                "x_ohm": 0.09,
+            },
+            {
+                "id": "L6",
+                "from_bus": "B1",
+                "to_bus": "B6",
+                "r_ohm": 0.08,
+                "x_ohm": 0.09,
+            },
+            {
+                "id": "L7",
+                "from_bus": "B6",
+                "to_bus": "B7",
+                "r_ohm": 0.08,
+                "x_ohm": 0.09,
+            },
+        ],
+    }
+    pv_caps = {
+        "B1": 30.0,
+        "B2": 60.0,
+        "B3": 80.0,
+        "B4": 100.0,
+        "B5": 120.0,
+        "B6": 50.0,
+        "B7": 50.0,
+    }
+    res_mix = solve_radial_power_flow(
+        feeder_mix, volt_var_enabled=True, pv_capacities_kw=pv_caps
+    )
+    assert res_mix["converged"] is True
+    assert res_mix["power_reconciled"] is True
+    assert res_mix["iterations"] <= 30
+    assert res_mix["buses"]["B3"]["q_volt_var_kvar"] == 0.0  # deadband
+    assert res_mix["buses"]["B5"]["q_volt_var_kvar"] > 0.0  # upper ramp
+    assert res_mix["buses"]["B7"]["q_volt_var_kvar"] == pytest.approx(-22.0, abs=1e-9)
+    for bid, cap in pv_caps.items():
+        b_rec = res_mix["buses"][bid]
+        expected_q = _expected_default_volt_var_q_kvar(b_rec["v_pu"], cap)
+        assert abs(b_rec["q_volt_var_kvar"] - expected_q) < 1e-8
+
+
 @pytest.mark.parametrize("tol_pu", [1e-10, 1e-6, 1e-4])
 def test_relaxed_tol_pu_power_and_energy_reconciliation(tol_pu: float) -> None:
     feeder = _make_2bus_feeder(

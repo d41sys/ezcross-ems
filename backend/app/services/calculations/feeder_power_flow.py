@@ -246,6 +246,180 @@ def _volt_var_q_target_kvar(
     return q_max
 
 
+def _volt_var_local_slope(
+    v_pu: float,
+    rho_i: float,
+    q_max: float,
+    vv: _VoltVarParams,
+) -> float:
+    """Directional local slope dQ_target/dV (kVAr/p.u.) for semismooth Newton.
+
+    At curve breakpoints (v1..v4), selects the left slope when rho_i > 0
+    (increasing Q lowers V) and the right slope when rho_i < 0 (decreasing Q
+    raises V). Returns 0.0 strictly inside the deadband and saturated regions.
+    """
+    if q_max <= 0.0:
+        return 0.0
+    v1 = vv["v1_pu"]
+    v2 = vv["v2_pu"]
+    v3 = vv["v3_pu"]
+    v4 = vv["v4_pu"]
+    if v_pu < v1 or (v_pu == v1 and rho_i >= 0.0):
+        return 0.0
+    if v_pu < v2 or (v_pu == v2 and rho_i > 0.0):
+        return q_max / (v2 - v1)
+    if v_pu < v3 or (v_pu == v3 and rho_i >= 0.0):
+        return 0.0
+    if v_pu < v4 or (v_pu == v4 and rho_i > 0.0):
+        return q_max / (v4 - v3)
+    return 0.0
+
+
+def _solve_volt_var_tree_step(
+    n: int,
+    parent: list[int],
+    children: list[tuple[int, ...]],
+    x_tilde: list[float],
+    pv_nodes: list[int],
+    v_pu: list[float],
+    q_vv_kvar: list[float],
+    initial_rq: list[float],
+    pv_cap_kw: list[float],
+    q_max_vv: list[float],
+    vv: _VoltVarParams,
+    inner_tol: float,
+) -> list[float]:
+    """Solve the strictly convex piecewise-linear radial-tree Volt-Var subproblem.
+
+    Finds ``dq`` satisfying ``q_vv + dq = g(v_pu - M_eff * dq)`` where
+    ``(M_eff * dq)_i`` is the cumulative radial reactive voltage drop using
+    ``x_tilde`` (pre-scaled by 1.25 for strictly positive-eigenvalue damping on
+    active droop ramps).
+
+    Using local directional slopes ``S_local`` in an O(N) radial-tree semismooth
+    Newton loop with an exact 1D convex line search along each Newton step gives:
+    - Exact 1-step jump to the target inside flat deadband / saturated regions
+      (eliminating geometric creep ``(1 - alpha)^k`` when true ``dQ/dV = 0``),
+    - Coupled O(N) radial-tree damping on active droop ramps, and
+    - Guaranteed absence of 2-cycle oscillations when a step straddles curve
+      breakpoints (v1, v2, v3, v4) under high X/R.
+    """
+    x = [0.0] * n
+    u = [0.0] * n
+    rho = list(initial_rq)
+    s_local = [0.0] * n
+    a_node = [0.0] * n
+    alpha_ch = [0.0] * n
+    beta_ch = [0.0] * n
+    inv_denom = [1.0] * n
+    du = [0.0] * n
+    dx = [0.0] * n
+
+    max_rho = 0.0
+    for i in pv_nodes:
+        abs_r = abs(rho[i])
+        if abs_r > max_rho:
+            max_rho = abs_r
+    if max_rho <= inner_tol:
+        return x
+
+    for _ in range(16):
+        for i in pv_nodes:
+            s_local[i] = _volt_var_local_slope(v_pu[i] - u[i], rho[i], q_max_vv[i], vv)
+
+        # Exact O(N) bottom-up elimination of (I + S_local * M_eff) dx = rho
+        for i in range(n - 1, 0, -1):
+            ch = children[i]
+            if not ch:
+                a_i = rho[i]
+                b_i = s_local[i]
+            else:
+                a_terms = [rho[i]]
+                b_terms = [s_local[i]]
+                for c in ch:
+                    a_terms.append(alpha_ch[c])
+                    b_terms.append(beta_ch[c])
+                a_i = math.fsum(a_terms)
+                b_i = math.fsum(b_terms)
+            inv_d = 1.0 / (1.0 + x_tilde[i] * b_i)
+            a_node[i] = a_i
+            inv_denom[i] = inv_d
+            alpha_ch[i] = a_i * inv_d
+            beta_ch[i] = b_i * inv_d
+
+        # Exact O(N) top-down recovery of du = M_eff * dx and dx = rho - S_local * du
+        du[0] = 0.0
+        for i in range(1, n):
+            du[i] = (du[parent[i]] + x_tilde[i] * a_node[i]) * inv_denom[i]
+        for i in pv_nodes:
+            dx[i] = rho[i] - s_local[i] * du[i]
+
+        # Exact 1D convex line search along (x + t*dx, u + t*du), t in (0, 1].
+        # phi'(t) = sum_{i in pv_nodes} du_i * (q_vv_i + x_i + t*dx_i - g_i(v_i - u_i - t*du_i))
+        # is continuous and strictly increasing with phi'(0) <= 0.
+        phi_0 = math.fsum([-du[i] * rho[i] for i in pv_nodes])
+        if phi_0 >= 0.0:
+            t_step = 1.0
+        else:
+            phi_1_terms: list[float] = []
+            for i in pv_nodes:
+                q_cand_1 = q_vv_kvar[i] + x[i] + dx[i]
+                g_1 = _volt_var_q_target_kvar(v_pu[i] - u[i] - du[i], pv_cap_kw[i], vv)
+                phi_1_terms.append(du[i] * (q_cand_1 - g_1))
+            phi_1 = math.fsum(phi_1_terms)
+            if phi_1 <= 0.0:
+                t_step = 1.0
+            else:
+                lo = 0.0
+                hi = 1.0
+                f_lo = phi_0
+                f_hi = phi_1
+                t_step = 0.5
+                abs_phi_0 = abs(phi_0)
+                for ls_it in range(20):
+                    if ls_it % 3 == 2 or f_hi <= f_lo:
+                        t_mid = 0.5 * (lo + hi)
+                    else:
+                        frac = -f_lo / (f_hi - f_lo)
+                        if frac < 0.05:
+                            frac = 0.05
+                        elif frac > 0.95:
+                            frac = 0.95
+                        t_mid = lo + frac * (hi - lo)
+                    f_mid_terms: list[float] = []
+                    for i in pv_nodes:
+                        q_c = q_vv_kvar[i] + x[i] + t_mid * dx[i]
+                        g_c = _volt_var_q_target_kvar(
+                            v_pu[i] - u[i] - t_mid * du[i], pv_cap_kw[i], vv
+                        )
+                        f_mid_terms.append(du[i] * (q_c - g_c))
+                    f_mid = math.fsum(f_mid_terms)
+                    t_step = t_mid
+                    if abs(f_mid) <= 1e-12 * abs_phi_0 or (hi - lo) <= 1e-12:
+                        break
+                    if f_mid < 0.0:
+                        lo = t_mid
+                        f_lo = f_mid
+                    else:
+                        hi = t_mid
+                        f_hi = f_mid
+
+        max_rho = 0.0
+        for i in pv_nodes:
+            u[i] += t_step * du[i]
+            x[i] += t_step * dx[i]
+            q_t = _volt_var_q_target_kvar(v_pu[i] - u[i], pv_cap_kw[i], vv)
+            r_i = q_t - (q_vv_kvar[i] + x[i])
+            rho[i] = r_i
+            abs_r = abs(r_i)
+            if abs_r > max_rho:
+                max_rho = abs_r
+        if max_rho <= inner_tol:
+            break
+
+    return x
+
+
 # ---------------------------------------------------------------------------
 # Topology parsing & validation
 # ---------------------------------------------------------------------------
@@ -639,16 +813,13 @@ def _run_bfs_kernel(
     i_br_im = [0.0] * n
     q_vv_kvar = [0.0] * n
 
-    # Precompute O(N) radial-tree factorization of (I + 1.25 * S_droop * M) for
-    # strictly non-negative-eigenvalue Volt-Var damping across the full radial tree.
-    # On a 2-bus feeder this reduces identically to vv_alpha = 1 / (1 + 1.25 * gain),
-    # while on multi-bus trees each node is damped by its exact coupled tree gain
-    # without penalizing low-gain buses near the slack.
+    # Precompute scaled radial reactive impedance weights x_tilde = 1.25 * X / V^2
+    # for the O(N) local-slope semismooth Newton Volt-Var tree solver.
     use_vv = volt_var_params is not None and pv_cap_kw is not None
     has_active_vv = False
-    s_droop = [0.0] * n
+    pv_nodes: list[int] = []
+    q_max_vv = [0.0] * n
     x_tilde = [0.0] * n
-    inv_denom = [1.0] * n
     if use_vv and n > 1:
         assert volt_var_params is not None
         assert pv_cap_kw is not None
@@ -657,31 +828,15 @@ def _run_bfs_kernel(
             denom_scale = (
                 parsed["v_slack_pu"] * parsed["v_nom_kv"] * parsed["v_nom_kv"] * 1000.0
             )
-            dv_slope = min(
-                volt_var_params["v2_pu"] - volt_var_params["v1_pu"],
-                volt_var_params["v4_pu"] - volt_var_params["v3_pu"],
-            )
             for i in range(1, n):
                 cap = pv_cap_kw[i]
                 if cap > 0.0:
                     has_active_vv = True
-                    s_droop[i] = 1.25 * (q_ratio * cap) / dv_slope
+                    pv_nodes.append(i)
+                    q_max_vv[i] = q_ratio * cap
             if has_active_vv:
                 for i in range(1, n):
-                    x_tilde[i] = x_ohm[i] / denom_scale
-                beta_ch = [0.0] * n
-                for i in range(n - 1, 0, -1):
-                    ch = children[i]
-                    if not ch:
-                        b_i = s_droop[i]
-                    else:
-                        b_terms = [s_droop[i]]
-                        for c in ch:
-                            b_terms.append(beta_ch[c])
-                        b_i = math.fsum(b_terms)
-                    inv_d = 1.0 / (1.0 + x_tilde[i] * b_i)
-                    inv_denom[i] = inv_d
-                    beta_ch[i] = b_i * inv_d
+                    x_tilde[i] = (1.25 * x_ohm[i]) / denom_scale
 
     # Trivial 1-bus feeder (slack only)
     if n == 1:
@@ -718,7 +873,6 @@ def _run_bfs_kernel(
     iterations = 0
 
     vv_step = 1.0
-    prev_rq = [0.0] * n
     prev_max_q_err = float("inf")
     consecutive_osc = 0
     # Paired inner BFS sweeps suppress the anti-holomorphic -rho voltage reflection
@@ -726,60 +880,55 @@ def _run_bfs_kernel(
     inner_sweeps = min(4, max_iterations) if has_active_vv else 1
     inner_early_tol = min(1e-12, 0.01 * tol_pu)
 
+    v_pu_curr = [0.0] * n
     r_q = [0.0] * n
     max_q_err = 0.0
     max_q_scale = 1.0
     if has_active_vv:
         assert volt_var_params is not None
         assert pv_cap_kw is not None
-        for i in range(1, n):
-            cap = pv_cap_kw[i]
-            if cap > 0.0:
-                v_pu_i = abs(voltages[i]) * inv_v_ph_nom
-                q_target = _volt_var_q_target_kvar(v_pu_i, cap, volt_var_params)
-                rq_i = q_target - q_vv_kvar[i]
-                r_q[i] = rq_i
-                abs_rq = abs(rq_i)
-                if abs_rq > max_q_err:
-                    max_q_err = abs_rq
-                if abs(q_target) > max_q_scale:
-                    max_q_scale = abs(q_target)
+        for i in pv_nodes:
+            v_pu_i = abs(voltages[i]) * inv_v_ph_nom
+            v_pu_curr[i] = v_pu_i
+            q_target = _volt_var_q_target_kvar(v_pu_i, pv_cap_kw[i], volt_var_params)
+            rq_i = q_target - q_vv_kvar[i]
+            r_q[i] = rq_i
+            abs_rq = abs(rq_i)
+            if abs_rq > max_q_err:
+                max_q_err = abs_rq
+            if abs(q_target) > max_q_scale:
+                max_q_scale = abs(q_target)
 
     for it in range(1, max_iterations + 1):
         iterations = it
 
-        # Optional Volt-Var update via exact O(N) tree solve of (I + 1.25 * S * M) dq = r_q
+        # Optional Volt-Var update via O(N) local-slope semismooth Newton tree solve
         if has_active_vv:
             assert volt_var_params is not None
             assert pv_cap_kw is not None
-            a_node = [0.0] * n
-            alpha_ch = [0.0] * n
-            for i in range(n - 1, 0, -1):
-                ch = children[i]
-                if not ch:
-                    a_i = r_q[i]
-                else:
-                    a_terms = [r_q[i]]
-                    for c in ch:
-                        a_terms.append(alpha_ch[c])
-                    a_i = math.fsum(a_terms)
-                a_node[i] = a_i
-                alpha_ch[i] = a_i * inv_denom[i]
-
-            u_drop = [0.0] * n
-            q_ratio_vv = volt_var_params["q_max_ratio"]
-            for i in range(1, n):
-                u_drop[i] = (u_drop[parent[i]] + x_tilde[i] * a_node[i]) * inv_denom[i]
-                cap = pv_cap_kw[i]
-                if cap > 0.0:
-                    dq_i = r_q[i] - s_droop[i] * u_drop[i]
-                    q_lim = q_ratio_vv * cap
-                    q_new = q_vv_kvar[i] + vv_step * dq_i
-                    if q_new > q_lim:
-                        q_new = q_lim
-                    elif q_new < -q_lim:
-                        q_new = -q_lim
-                    q_vv_kvar[i] = q_new
+            inner_q_tol = max(1e-15, min(1e-12, 0.01 * tol_pu) * max_q_scale)
+            dq = _solve_volt_var_tree_step(
+                n,
+                parent,
+                children,
+                x_tilde,
+                pv_nodes,
+                v_pu_curr,
+                q_vv_kvar,
+                r_q,
+                pv_cap_kw,
+                q_max_vv,
+                volt_var_params,
+                inner_q_tol,
+            )
+            for i in pv_nodes:
+                q_lim = q_max_vv[i]
+                q_new = q_vv_kvar[i] + vv_step * dq[i]
+                if q_new > q_lim:
+                    q_new = q_lim
+                elif q_new < -q_lim:
+                    q_new = -q_lim
+                q_vv_kvar[i] = q_new
 
         max_delta_pu = 0.0
         for _ in range(inner_sweeps):
@@ -863,24 +1012,21 @@ def _run_bfs_kernel(
             max_q_err = 0.0
             max_q_scale = 1.0
             sign_flipped = False
-            for i in range(1, n):
-                cap = pv_cap_kw[i]
-                if cap > 0.0:
-                    v_pu_i = abs(voltages[i]) * inv_v_ph_nom
-                    q_target = _volt_var_q_target_kvar(v_pu_i, cap, volt_var_params)
-                    rq_i = q_target - q_vv_kvar[i]
-                    next_rq[i] = rq_i
-                    abs_rq = abs(rq_i)
-                    if abs_rq > max_q_err:
-                        max_q_err = abs_rq
-                    if abs(q_target) > max_q_scale:
-                        max_q_scale = abs(q_target)
-                    if (
-                        it > 2
-                        and prev_rq[i] * rq_i < 0.0
-                        and abs_rq > 1e-12 * max_q_scale
-                    ):
-                        sign_flipped = True
+            for i in pv_nodes:
+                v_pu_i = abs(voltages[i]) * inv_v_ph_nom
+                v_pu_curr[i] = v_pu_i
+                q_target = _volt_var_q_target_kvar(
+                    v_pu_i, pv_cap_kw[i], volt_var_params
+                )
+                rq_i = q_target - q_vv_kvar[i]
+                next_rq[i] = rq_i
+                abs_rq = abs(rq_i)
+                if abs_rq > max_q_err:
+                    max_q_err = abs_rq
+                if abs(q_target) > max_q_scale:
+                    max_q_scale = abs(q_target)
+                if it > 2 and r_q[i] * rq_i < 0.0 and abs_rq > 1e-12 * max_q_scale:
+                    sign_flipped = True
             if it > 2 and sign_flipped and max_q_err >= 0.95 * prev_max_q_err:
                 consecutive_osc += 1
                 if consecutive_osc >= 2:
@@ -888,7 +1034,6 @@ def _run_bfs_kernel(
                     consecutive_osc = 0
             else:
                 consecutive_osc = 0
-            prev_rq = r_q
             prev_max_q_err = max_q_err
             r_q = next_rq
 
