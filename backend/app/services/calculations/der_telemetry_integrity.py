@@ -404,6 +404,10 @@ def _chi2_quantile_from_tails(df: int, p: float, q: float) -> float:
     Works directly with ``q`` in the upper tail (``p > 0.5``) to avoid
     catastrophic cancellation in ``1 - p``.
     """
+    if df == 1 and p > 0.5:
+        z_norm = _norm_ppf(0.5 * q)
+        return z_norm * z_norm
+
     if df == 2:
         if p <= 0.5:
             return -2.0 * math.log1p(-p)
@@ -425,9 +429,9 @@ def _chi2_quantile_from_tails(df: int, p: float, q: float) -> float:
     else:
         # Small-p power-law asymptotic: P(a, z) ~ z^a / (a * Gamma(a))
         log_z0 = (math.log(max(p, _GAMMA_TINY)) + math.log(a) + math.lgamma(a)) / a
-        z = math.exp(max(-50.0, min(50.0, log_z0)))
+        z = math.exp(max(-700.0, min(50.0, log_z0)))
 
-    z = max(z, 1e-12)
+    z = max(z, _GAMMA_TINY)
 
     # Safeguarded Halley / Newton-Raphson iteration on z = x / 2
     lo = 0.0
@@ -445,8 +449,8 @@ def _chi2_quantile_from_tails(df: int, p: float, q: float) -> float:
             hi = min(hi, z)
 
         log_deriv = (a - 1.0) * math.log(z) - z - lgamma_a
-        if log_deriv < -700.0:
-            # Derivative underflow: bisect / step within bracket
+        if log_deriv < -700.0 or log_deriv > 700.0:
+            # Derivative underflow/overflow: bisect / step within bracket
             if math.isfinite(hi):
                 z_next = 0.5 * (lo + hi)
             else:
@@ -463,11 +467,11 @@ def _chi2_quantile_from_tails(df: int, p: float, q: float) -> float:
                 if math.isfinite(hi):
                     z_next = 0.5 * (lo + hi)
                 elif err < 0.0:
-                    z_next = max(z * 1.5, lo + 1.0)
+                    z_next = z * 2.0 if z > 0.0 else 1.0
                 else:
                     z_next = 0.5 * (lo + z)
 
-        if abs(z_next - z) <= _HALLEY_REL_TOL * max(1.0, abs(z_next)):
+        if abs(z_next - z) <= _HALLEY_REL_TOL * max(abs(z_next), _GAMMA_TINY):
             z = z_next
             break
         z = z_next
@@ -794,9 +798,14 @@ def _detect_replay_windows(
         return flags
 
     # Shifted 2D bin hashing on (sum(w[0]), sum(w[-1])): any pair within
-    # L_inf <= replay_eps has |sum(w1[k]) - sum(w2[k])| <= dim * replay_eps,
-    # which is <= 0.5 * bin_width and thus MUST collide in >= 1 of 4 shifted cells.
-    bin_width = 2.0 * float(dim) * replay_eps
+    # L_inf <= replay_eps has |sum(w1[k]) - sum(w2[k])| <= dim * replay_eps.
+    # Add small multiplicative + scale-aware floating-point slack so boundary
+    # rounding at kW-MW magnitudes strictly stays < 0.5 * bin_width and MUST
+    # collide in >= 1 of 4 shifted cells; _windows_match still verifies exact L_inf.
+    max_abs_sum = max((abs(s) for s in step_sums), default=1.0)
+    bin_width = 2.0 * float(dim) * replay_eps * (1.0 + 1e-6) + 1e-12 * max(
+        1.0, max_abs_sum
+    )
     half_width = 0.5 * bin_width
     buckets: dict[tuple[int, int, int], list[int]] = {}
 
@@ -1584,6 +1593,7 @@ def _reconstruct_safe_fallback(
                 e_prev = inp.e_bess_init_kwh
 
         pbc_min_soc = 0.0
+        pbd_min_soc = 0.0
         if rec_e_bess is not None and e_prev is not None:
             decayed = decay * e_prev
             if soc_hi is not None:
@@ -1600,6 +1610,13 @@ def _reconstruct_safe_fallback(
                     if pbc < needed_ch:
                         pbc = needed_ch
                         pbd = 0.0
+            elif soc_hi is not None and decayed > soc_hi:
+                needed_dis = (decayed - soc_hi) * inp.eta_dis / dt
+                if inp.p_bess_dis_max_kw is None or needed_dis <= inp.p_bess_dis_max_kw:
+                    pbd_min_soc = needed_dis
+                    if pbd < needed_dis:
+                        pbd = needed_dis
+                        pbc = 0.0
 
         # 3. Solve Kirchhoff PCC power balance exactly for p_grid
         pg = math.fsum([pl, -ppv, pbc, -pbd, pec, -pev])
@@ -1630,7 +1647,8 @@ def _reconstruct_safe_fallback(
                     pev -= cut_v2g
                     excess -= cut_v2g
                 if excess > 0.0:
-                    cut_bess_dis = min(pbd, excess)
+                    reducible_bess_dis = max(0.0, pbd - pbd_min_soc)
+                    cut_bess_dis = min(reducible_bess_dis, excess)
                     pbd -= cut_bess_dis
                     excess -= cut_bess_dis
                 if excess > 0.0:

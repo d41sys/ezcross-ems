@@ -1235,3 +1235,192 @@ def test_exhaustive_input_validation_errors() -> None:
                 "cusum_reset_on_alarm": 1,
             }
         )
+
+
+# ---------------------------------------------------------------------------
+# 8. Targeted regression tests for numerical & boundary edge cases
+# ---------------------------------------------------------------------------
+def test_chi2_ppf_and_crit_extreme_lower_and_upper_tails() -> None:
+    """Verify < 1e-12 relative accuracy for chi2_ppf/chi2_crit down to p=1e-12."""
+    # Exact check on df=1, p=1e-9 (~1.5707963267948974e-18)
+    ref_1e9 = float(scipy_stats.chi2.ppf(1e-9, 1))
+    got_1e9 = chi2_ppf(1e-9, 1)
+    assert abs(got_1e9 - ref_1e9) / ref_1e9 < 1e-12
+
+    dfs = (1, 2, 3, 5, 10, 20, 50, 100)
+    lower_ps = (1e-12, 1e-10, 1e-9, 1e-8, 1e-6, 1e-3, 0.1, 0.5)
+    upper_qs = (1e-12, 1e-9, 1e-6, 1e-3, 0.05)
+
+    for df in dfs:
+        for p in lower_ps:
+            ref = float(scipy_stats.chi2.ppf(p, df))
+            got = chi2_ppf(p, df)
+            rel_err = abs(got - ref) / ref
+            assert rel_err < 1e-12, (
+                f"chi2_ppf({p}, {df}) got={got} ref={ref} rel_err={rel_err}"
+            )
+
+        for q in upper_qs:
+            # Upper tail via chi2_crit(df, q)
+            ref_isf = float(scipy_stats.chi2.isf(q, df))
+            got_crit = chi2_crit(df, q)
+            rel_err_crit = abs(got_crit - ref_isf) / ref_isf
+            assert rel_err_crit < 1e-12, (
+                f"chi2_crit({df}, {q}) got={got_crit} ref={ref_isf} "
+                f"rel_err={rel_err_crit}"
+            )
+
+            # Upper tail via chi2_ppf(1.0 - q, df) compared at the exact float p
+            p_hi = 1.0 - q
+            ref_ppf_hi = float(scipy_stats.chi2.ppf(p_hi, df))
+            got_ppf_hi = chi2_ppf(p_hi, df)
+            rel_err_hi = abs(got_ppf_hi - ref_ppf_hi) / ref_ppf_hi
+            assert rel_err_hi < 1e-12, (
+                f"chi2_ppf({p_hi}, {df}) got={got_ppf_hi} ref={ref_ppf_hi} "
+                f"rel_err={rel_err_hi}"
+            )
+
+        # Extreme lower tail via chi2_crit(df, 1.0 - p)
+        for p in (1e-9, 1e-6):
+            alpha_hi = 1.0 - p
+            ref_crit_lo = float(scipy_stats.chi2.isf(alpha_hi, df))
+            got_crit_lo = chi2_crit(df, alpha_hi)
+            rel_err_clo = abs(got_crit_lo - ref_crit_lo) / ref_crit_lo
+            assert rel_err_clo < 1e-12, (
+                f"chi2_crit({df}, {alpha_hi}) got={got_crit_lo} ref={ref_crit_lo} "
+                f"rel_err={rel_err_clo}"
+            )
+
+
+def test_replay_window_boundary_at_kw_and_mw_scales() -> None:
+    """Verify boundary L_inf <= replay_eps replays at kW-MW scales have 0 FN and 0 FP."""
+    eps = 1e-6
+    l_replay = 6
+    dim = 8
+    raw_bw = 2.0 * float(dim) * eps
+
+    for scale_kw in (1_000.0, 1_000_000.0):
+        # Place step sum right on the old half-integer shifted bin boundary
+        k_bin = round((dim * scale_kw) / raw_bw)
+        target_sum = (k_bin + 0.5) * raw_bw - 1e-12
+
+        # Build 6 non-trivial source steps + 6 boundary-perturbed replayed steps
+        src_steps: list[tuple[float, ...]] = []
+        for t in range(l_replay):
+            base_first = target_sum - float(dim - 1) * scale_kw
+            if t == 0:
+                row = [scale_kw] * (dim - 1) + [base_first]
+            elif t == l_replay - 1:
+                row = [scale_kw + 10.0] * (dim - 1) + [
+                    base_first - float(dim - 1) * 10.0
+                ]
+            else:
+                row = [scale_kw + 2.5 * float(t)] * dim
+            src_steps.append(tuple(row))
+
+        rep_steps: list[tuple[float, ...]] = []
+        for src_row in src_steps:
+            perturbed: list[float] = []
+            for x in src_row:
+                y = x + eps
+                while abs(y - x) > eps:
+                    y = math.nextafter(y, x)
+                perturbed.append(y)
+            rep_steps.append(tuple(perturbed))
+
+        # Verify every element satisfies exact L_inf <= eps
+        for v1, v2 in zip(src_steps, rep_steps):
+            assert max(abs(a - b) for a, b in zip(v1, v2)) <= eps
+
+        flags = dti._detect_replay_windows(
+            src_steps + rep_steps,
+            l_replay=l_replay,
+            replay_eps=eps,
+            lookback_steps=None,
+        )
+        assert not any(flags[:l_replay])
+        assert all(flags[l_replay:]), f"Missed valid boundary replay at {scale_kw} kW"
+
+        # Perturbing a single element strictly beyond replay_eps must yield 0 FP
+        non_match_steps = list(rep_steps)
+        bad_row = list(non_match_steps[2])
+        bad_row[0] = src_steps[2][0] + 1.5 * eps
+        non_match_steps[2] = tuple(bad_row)
+        flags_fp = dti._detect_replay_windows(
+            src_steps + non_match_steps,
+            l_replay=l_replay,
+            replay_eps=eps,
+            lookback_steps=None,
+        )
+        assert not any(flags_fp), f"False positive replay at {scale_kw} kW"
+
+
+def test_reconstruction_recovers_bess_soc_above_soc_max_with_export_cap() -> None:
+    """Verify fallback discharges BESS back to soc_max when decayed > soc_max, even under export cap."""
+    # Case A: decayed > soc_max with zero reported discharge -> must discharge to soc_max
+    params_a: dict[str, Any] = {
+        "p_grid_kw": [40.0, 20.0],  # step 0 has KCL anomaly (+20 kW)
+        "p_load_kw": [20.0, 20.0],
+        "p_pv_kw": [0.0, 0.0],
+        "p_bess_ch_kw": [0.0, 0.0],
+        "p_bess_dis_kw": [0.0, 0.0],
+        "e_bess_kwh": [108.0, 100.0],
+        "e_bess_init_kwh": 108.0,
+        "dt_hours": 1.0,
+        "eta_ch": 0.95,
+        "eta_dis": 0.95,
+        "self_discharge_rate": 0.0,
+        "p_bess_ch_max_kw": 30.0,
+        "p_bess_dis_max_kw": 30.0,
+        "soc_min_kwh": 10.0,
+        "soc_max_kwh": 100.0,
+        "k_stuck": None,
+        "l_replay": None,
+    }
+    res_a = calculate_der_telemetry_integrity(params_a)
+    rec_a = res_a["reconstruction"]
+    assert res_a["anomaly_mask"][0] is True
+    assert rec_a["reconstructed_e_bess"][0] == pytest.approx(100.0, abs=1e-9)
+    assert rec_a["reconstructed_p_bess_dis"][0] == pytest.approx(7.6, abs=1e-9)
+    assert rec_a["reconstructed_p_bess_ch"][0] == 0.0
+    assert rec_a["max_anomalous_kcl_residual_kw"] < 1e-10
+    assert rec_a["max_anomalous_soc_residual_kwh"] < 1e-10
+
+    # Case B: decayed > soc_max AND tight PCC export limit triggers pg < -gmax curtailment
+    # Curtailment must preserve pbd_min_soc so reconstructed_e_bess stays <= soc_max
+    params_b: dict[str, Any] = {
+        "p_grid_kw": [-80.0],
+        "p_load_kw": [2.0],
+        "p_pv_kw": [50.0],
+        "p_bess_ch_kw": [0.0],
+        "p_bess_dis_kw": [20.0],
+        "p_ev_ch_kw": [0.0],
+        "p_ev_v2g_kw": [5.0],
+        "e_bess_kwh": [110.0],
+        "e_bess_init_kwh": 110.0,
+        "dt_hours": 1.0,
+        "eta_ch": 0.95,
+        "eta_dis": 0.95,
+        "self_discharge_rate": 0.0,
+        "p_pv_max_kw": 60.0,
+        "p_bess_ch_max_kw": 30.0,
+        "p_bess_dis_max_kw": 30.0,
+        "p_ev_v2g_max_kw": 10.0,
+        "p_grid_max_kw": 5.0,
+        "soc_min_kwh": 10.0,
+        "soc_max_kwh": 100.0,
+        "k_stuck": None,
+        "l_replay": None,
+    }
+    res_b = calculate_der_telemetry_integrity(params_b)
+    rec_b = res_b["reconstruction"]
+    expected_min_dis = (110.0 - 100.0) * 0.95 / 1.0  # 9.5 kW
+    assert res_b["anomaly_mask"][0] is True
+    assert abs(rec_b["reconstructed_p_grid"][0]) <= 5.0 + 1e-9
+    assert rec_b["reconstructed_e_bess"][0] == pytest.approx(100.0, abs=1e-9)
+    assert rec_b["reconstructed_p_bess_dis"][0] == pytest.approx(
+        expected_min_dis, abs=1e-9
+    )
+    assert rec_b["reconstructed_p_bess_ch"][0] == 0.0
+    assert rec_b["max_anomalous_kcl_residual_kw"] < 1e-10
+    assert rec_b["max_anomalous_soc_residual_kwh"] < 1e-10
