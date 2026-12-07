@@ -202,7 +202,7 @@ def run_optimization(
     # Run with optional fallback on operational/solver errors
     try:
         solution = algo.solve(scenario, forecast)
-    except NotImplementedError:
+    except (NotImplementedError, RecursionError):
         raise
     except _FALLBACK_EXCEPTIONS as exc:
         if not fallback_on_error or isinstance(algo, RuleBasedDispatch):

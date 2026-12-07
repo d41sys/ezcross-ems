@@ -208,6 +208,24 @@ class Network(BaseModel):
                     f"Network contains duplicate district name {district.name!r}"
                 )
             seen.add(district.name)
+            if (
+                isinstance(district.horizon_hours, bool)
+                or not isinstance(district.horizon_hours, int)
+                or district.horizon_hours <= 0
+            ):
+                raise ValueError(
+                    f"districts[{district.name!r}].horizon_hours must be a positive "
+                    f"int, got {district.horizon_hours!r}"
+                )
+            if (
+                isinstance(district.timestep_minutes, bool)
+                or not isinstance(district.timestep_minutes, int)
+                or district.timestep_minutes <= 0
+            ):
+                raise ValueError(
+                    f"districts[{district.name!r}].timestep_minutes must be a "
+                    f"positive int, got {district.timestep_minutes!r}"
+                )
             _require_finite_float(
                 district.grid_limit_kw,
                 name=f"districts[{district.name!r}].grid_limit_kw",

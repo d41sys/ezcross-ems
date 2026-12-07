@@ -172,10 +172,23 @@ class EzcrossMultiAgentEnv:
                 f"forecast must be a ForecastBundle or None, "
                 f"got {type(forecast).__name__}"
             )
-        if isinstance(district.horizon_hours, bool) or district.horizon_hours <= 0:
+        if (
+            isinstance(district.horizon_hours, bool)
+            or not isinstance(district.horizon_hours, int)
+            or district.horizon_hours <= 0
+        ):
             raise ValueError(
                 f"district.horizon_hours must be a positive int, "
                 f"got {district.horizon_hours!r}"
+            )
+        if (
+            isinstance(district.timestep_minutes, bool)
+            or not isinstance(district.timestep_minutes, int)
+            or district.timestep_minutes <= 0
+        ):
+            raise ValueError(
+                f"district.timestep_minutes must be a positive int, "
+                f"got {district.timestep_minutes!r}"
             )
         _require_finite_float(
             district.grid_limit_kw,
@@ -324,9 +337,13 @@ class EzcrossMultiAgentEnv:
             forecast=self._forecast,
         )
 
-        # Adopt the new SoC returned by the pure physics step.
-        self._soc = _extract_soc_state(result.info)
-
+        # Validate every output before mutating episode state so a failure
+        # never leaves _soc, _done, and _hour partially advanced.
+        new_soc = _extract_soc_state(result.info)
+        if not isinstance(result.terminated, bool):
+            raise ValueError(
+                f"result.terminated must be a bool, got {result.terminated!r}"
+            )
         base_reward = _require_finite_float(result.reward, name="result.reward")
         unmet_kw = _require_finite_float(
             result.info.get("unmet_kw"), name="result.info['unmet_kw']", min_value=0.0
@@ -343,6 +360,7 @@ class EzcrossMultiAgentEnv:
             name="shaped_reward",
         )
 
+        self._soc = new_soc
         self._done = result.terminated
         self._hour += 1
         observations = {} if self._done else self.observe()

@@ -676,3 +676,63 @@ class TestKpiMetricsHardening:
             country="ZZ",
         )
         assert kpis.co2_kg == pytest.approx(4.0)
+
+
+class TestVerifierRound13Regressions:
+    """Regressions for PR #411 independent verifier findings."""
+
+    def test_recursion_error_propagates_without_fallback(self) -> None:
+        class _RecursionAlgo(OptimizationAlgorithm):
+            @property
+            def name(self) -> str:
+                return "recursion_boom"
+
+            def metadata(self) -> AlgorithmMetadata:
+                return AlgorithmMetadata(name=self.name)
+
+            def solve(self, scenario: Scenario, forecast: ForecastBundle) -> Solution:
+                raise RecursionError("maximum recursion depth exceeded")
+
+        with pytest.raises(RecursionError, match="maximum recursion depth"):
+            run_optimization(
+                _scenario(),
+                algorithm=_RecursionAlgo(),
+                fallback_on_error=True,
+            )
+
+    def test_env_step_does_not_mutate_state_on_validation_failure(self) -> None:
+        district = _district(horizon=4)
+        huge_forecast = ForecastBundle(
+            demand=_series("demand", (1.0,) * 4),
+            pv=_series("pv", (0.0,) * 4),
+            price=_series("price", (1e308,) * 4, unit="EUR/kWh"),
+        )
+        env = EzcrossMultiAgentEnv(district, forecast=huge_forecast)
+        env.reset()
+        soc_before = dict(env._soc)
+        hour_before = env._hour
+        done_before = env._done
+
+        with pytest.raises(ValueError, match="result.reward must be finite"):
+            env.step({district.buildings[0].name: 4})
+
+        assert env._soc == soc_before
+        assert env._hour == hour_before
+        assert env._done == done_before
+
+    @pytest.mark.parametrize("bad_ts", [0, -15, True, False])
+    def test_env_and_network_reject_invalid_district_timestep_minutes(
+        self, bad_ts: object
+    ) -> None:
+        base_d = _district(horizon=4)
+        corrupted = base_d.model_copy(update={"timestep_minutes": bad_ts})
+
+        with pytest.raises(ValueError, match="timestep_minutes"):
+            EzcrossMultiAgentEnv(corrupted)
+
+        with pytest.raises(ValueError, match="timestep_minutes"):
+            Network(
+                name="net",
+                districts=(corrupted,),
+                substation_limit_kw=500.0,
+            )
