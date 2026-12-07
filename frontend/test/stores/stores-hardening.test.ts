@@ -207,8 +207,15 @@ describe('useEnvironmentTabsStore hardening', () => {
     const unsafePaths: unknown[] = [
       '',
       '   ',
+      'https://evil.example',
       'https://evil.example/environments/13',
+      '//evil.example',
       '//evil.example/environments/13',
+      '/\\evil.example/phish',
+      '/\t/evil.example/tab',
+      '/\n/evil.example',
+      '/\r/evil.example',
+      '/\u007f/evil.example',
       'javascript:alert(1)',
       '/environments/13\nSet-Cookie: a=b',
       '/environments/13\r\nX: y',
@@ -410,6 +417,76 @@ describe('useEnvironmentTabsStore hardening', () => {
     expect(store.getState().resources).toEqual([])
     expect(store.getState().active).toBeNull()
     expect(store.getState().owner).toBeUndefined()
+  })
+
+  it('rejects backslash, control-character, and cross-origin URL bypass paths in visit and localStorage rehydration', async () => {
+    const store = useEnvironmentTabsStore
+    const bypassPaths = [
+      '/\\evil.example/phish',
+      '/\t/evil.example/tab',
+      '/\n/evil.example',
+      '//evil.example',
+      'https://evil.example',
+    ]
+
+    for (const badPath of bypassPaths) {
+      store.getState().visit(badPath)
+      expect(store.getState().homePath).toBe(DEFAULT_HOME_PATH)
+      expect(store.getState().tabs).toEqual([])
+    }
+
+    // Rehydration with backslash and tab bypass payloads in tab paths and homePath.
+    window.localStorage.setItem(
+      TABS_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          owner: '1',
+          tabs: [
+            { id: 14, name: 'Backslash Tab', path: '/\\evil.example/phish' },
+            { id: 15, name: 'Tab Control Tab', path: '/\t/evil.example/tab' },
+            { id: 16, name: 'Newline Tab', path: '/\n/evil.example' },
+            { id: 17, name: 'Protocol Relative Tab', path: '//evil.example' },
+            { id: 18, name: 'External URL Tab', path: 'https://evil.example' },
+          ],
+          resources: [],
+          active: 14,
+          homePath: '/\\evil.example/phish',
+          navCollapsed: true,
+          agentOpen: false,
+        },
+        version: 0,
+      }),
+    )
+
+    await expect(store.persist.rehydrate()).resolves.toBeUndefined()
+    expect(store.getState().homePath).toBe(DEFAULT_HOME_PATH)
+    expect(store.getState().tabs).toEqual([
+      { id: 14, name: 'Backslash Tab', path: '/environments/14' },
+      { id: 15, name: 'Tab Control Tab', path: '/environments/15' },
+      { id: 16, name: 'Newline Tab', path: '/environments/16' },
+      { id: 17, name: 'Protocol Relative Tab', path: '/environments/17' },
+      { id: 18, name: 'External URL Tab', path: '/environments/18' },
+    ])
+
+    // Rehydration with ASCII tab bypass payload in homePath.
+    window.localStorage.setItem(
+      TABS_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          owner: '1',
+          tabs: [],
+          resources: [],
+          active: null,
+          homePath: '/\t/evil.example/tab',
+          navCollapsed: true,
+          agentOpen: false,
+        },
+        version: 0,
+      }),
+    )
+
+    await expect(store.persist.rehydrate()).resolves.toBeUndefined()
+    expect(store.getState().homePath).toBe(DEFAULT_HOME_PATH)
   })
 
   it('never crashes when localStorage throws SecurityError or QuotaExceededError', async () => {

@@ -35,13 +35,21 @@ function isResourceId(value: unknown): value is ResourceId {
   return typeof value === 'string' && Object.hasOwn(RESOURCE_PATHS, value)
 }
 
+const SAFE_INTERNAL_ORIGIN = 'https://digires.invalid'
+const UNSAFE_PATH_CHARS_RE = /[\u0000-\u001f\u007f\\]/
+
 function isSafeInternalPath(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.startsWith('/') &&
-    !value.startsWith('//') &&
-    !/[\r\n\0]/.test(value)
-  )
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) {
+    return false
+  }
+  if (UNSAFE_PATH_CHARS_RE.test(value)) {
+    return false
+  }
+  try {
+    return new URL(value, SAFE_INTERNAL_ORIGIN).origin === SAFE_INTERNAL_ORIGIN
+  } catch {
+    return false
+  }
 }
 
 function freezeTab(tab: EnvironmentTab): EnvironmentTab {
