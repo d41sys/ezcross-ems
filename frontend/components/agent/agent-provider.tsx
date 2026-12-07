@@ -81,9 +81,13 @@ interface AgentContextValue {
   editError: string | null
   /** Dismisses the current edit error alert. */
   clearEditError: () => void
-  /** Undoes a specific applied agent edit (or the latest applied edit in LIFO order). */
+  /** True when a workbench undo callback is wired into AgentProvider. */
+  canUndoEdits: boolean
+  /** True when a workbench redo callback is wired into AgentProvider. */
+  canRedoEdits: boolean
+  /** Undoes the latest applied agent edit in strict LIFO order. */
   undoEdit: (id?: string) => Promise<boolean>
-  /** Re-applies a specific undone agent edit (or the most recently undone edit). */
+  /** Re-applies the next undone agent edit in strict LIFO order. */
   redoEdit: (id?: string) => Promise<boolean>
 }
 
@@ -308,6 +312,9 @@ export function AgentProvider({
     [source, store, token, withLock],
   )
 
+  const canUndoEdits = Boolean(onUndoAgentEdit)
+  const canRedoEdits = Boolean(onRedoAgentEdit)
+
   const clearEditError = useCallback(() => setEditError(null), [])
 
   const undoEdit = useCallback(
@@ -315,17 +322,22 @@ export function AgentProvider({
       if (editBusyRef.current) return false
       const { editHistory, questions } = store.getSnapshot()
       if (hasPendingApprovals(questions)) return false
-      const record = id ? editHistory.find(item => item.id === id && !item.undone) : latestUndoableEdit(editHistory)
-      if (!record) return false
+      const latest = latestUndoableEdit(editHistory)
+      if (!latest || (id !== undefined && latest.id !== id)) return false
+      const handler = onUndoRef.current
+      if (!handler) {
+        setEditError(`Cannot undo ${latest.target}: no undo handler is connected.`)
+        return false
+      }
       editBusyRef.current = true
-      setPendingEditId(record.id)
+      setPendingEditId(latest.id)
       setEditError(null)
       try {
-        await onUndoRef.current?.(record)
-        store.undoEdit(record.id)
+        await handler(latest)
+        store.undoEdit(latest.id)
         return true
       } catch (err) {
-        const message = err instanceof Error && err.message.trim() ? err.message : `Could not undo ${record.target}.`
+        const message = err instanceof Error && err.message.trim() ? err.message : `Could not undo ${latest.target}.`
         setEditError(message)
         return false
       } finally {
@@ -341,17 +353,22 @@ export function AgentProvider({
       if (editBusyRef.current) return false
       const { editHistory, questions } = store.getSnapshot()
       if (hasPendingApprovals(questions)) return false
-      const record = id ? editHistory.find(item => item.id === id && item.undone) : latestRedoableEdit(editHistory)
-      if (!record) return false
+      const latest = latestRedoableEdit(editHistory)
+      if (!latest || (id !== undefined && latest.id !== id)) return false
+      const handler = onRedoRef.current
+      if (!handler) {
+        setEditError(`Cannot redo ${latest.target}: no redo handler is connected.`)
+        return false
+      }
       editBusyRef.current = true
-      setPendingEditId(record.id)
+      setPendingEditId(latest.id)
       setEditError(null)
       try {
-        await onRedoRef.current?.(record)
-        store.redoEdit(record.id)
+        await handler(latest)
+        store.redoEdit(latest.id)
         return true
       } catch (err) {
-        const message = err instanceof Error && err.message.trim() ? err.message : `Could not redo ${record.target}.`
+        const message = err instanceof Error && err.message.trim() ? err.message : `Could not redo ${latest.target}.`
         setEditError(message)
         return false
       } finally {
@@ -490,6 +507,8 @@ export function AgentProvider({
       pendingEditId,
       editError,
       clearEditError,
+      canUndoEdits,
+      canRedoEdits,
       undoEdit,
       redoEdit,
     }),
@@ -527,6 +546,8 @@ export function AgentProvider({
       pendingEditId,
       editError,
       clearEditError,
+      canUndoEdits,
+      canRedoEdits,
       undoEdit,
       redoEdit,
     ],

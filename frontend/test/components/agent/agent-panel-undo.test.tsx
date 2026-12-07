@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AgentDrawer } from '@/components/agent/agent-drawer'
-import { AgentProvider } from '@/components/agent/agent-provider'
+import { AgentProvider, useAgent } from '@/components/agent/agent-provider'
+import { QuestionsCard } from '@/components/agent/questions-card'
 import {
   EMPTY_EDIT_HISTORY,
   approvalTargetFromQuestion,
@@ -69,6 +70,11 @@ async function mountPanel(options: MountOptions = {}) {
   let tick = 1_000
   const store = new AgentStore({ now: () => (tick += 100) })
   const user = userEvent.setup()
+  let agentApi!: ReturnType<typeof useAgent>
+  function AgentHarness() {
+    agentApi = useAgent()
+    return null
+  }
 
   render(
     <AgentProvider
@@ -78,6 +84,7 @@ async function mountPanel(options: MountOptions = {}) {
       onUndoAgentEdit={options.onUndoAgentEdit}
       onRedoAgentEdit={options.onRedoAgentEdit}
     >
+      <AgentHarness />
       <AgentDrawer />
     </AgentProvider>,
   )
@@ -87,7 +94,7 @@ async function mountPanel(options: MountOptions = {}) {
   socket.receive({ t: 'welcome', proto: 2, state: { isStreaming: false, queuedMessageCount: 0 } })
   socket.receive({ t: 'snapshot', sessionId: 'user-1-abc', isStreaming: false, messages: [], activeTools: [] })
 
-  return { socket, store, user }
+  return { socket, store, user, getAgent: () => agentApi }
 }
 
 describe('edit-history pure model', () => {
@@ -150,6 +157,53 @@ describe('edit-history pure model', () => {
     expect(latestRedoableEdit(history)?.target).toBe('Battery storage')
   })
 
+  it('truncates stale undone entries when a new edit is recorded and enforces strict LIFO in pure helpers', () => {
+    let tick = 100
+    const now = () => (tick += 10)
+
+    let history = recordAgentEdit(
+      EMPTY_EDIT_HISTORY,
+      { toolCallId: 'c1', label: 'Edit 1', target: 'PV array', before: 50, after: 80 },
+      now,
+    )
+    history = recordAgentEdit(
+      history,
+      { toolCallId: 'c2', label: 'Edit 2', target: 'Battery storage', before: 100, after: 200 },
+      now,
+    )
+
+    // Out-of-order undo of older applied edit is rejected (reference preserved).
+    expect(undoAgentEdit(history, 'edit_c1', now)).toBe(history)
+
+    history = undoAgentEdit(history, 'edit_c2', now)
+    expect(latestRedoableEdit(history)?.id).toBe('edit_c2')
+
+    // Replaying an active edit while an undone tail exists stays idempotent without truncating the tail.
+    expect(
+      recordAgentEdit(
+        history,
+        { toolCallId: 'c1', label: 'Edit 1', target: 'PV array', before: 50, after: 80 },
+        now,
+      ),
+    ).toBe(history)
+
+    // Recording a new edit drops the undone tail (`c2`) cleanly.
+    history = recordAgentEdit(
+      history,
+      { toolCallId: 'c3', label: 'Edit 3', target: 'Heat pump', before: 20, after: 40 },
+      now,
+    )
+    expect(history.map(item => item.id)).toEqual(['edit_c1', 'edit_c3'])
+    expect(latestRedoableEdit(history)).toBeNull()
+    expect(latestUndoableEdit(history)?.id).toBe('edit_c3')
+
+    // Undo both then verify out-of-order redo of the newer undone edit is rejected.
+    history = undoAgentEdit(history, 'edit_c3', now)
+    history = undoAgentEdit(history, 'edit_c1', now)
+    expect(redoAgentEdit(history, 'edit_c3')).toBe(history)
+    expect(latestRedoableEdit(history)?.id).toBe('edit_c1')
+  })
+
   it('extracts reversible edits only from successful mutating tool payloads', () => {
     expect(
       extractAgentEditFromToolResult('c1', 'read_timeseries', { outcome: 'ok', data: { rows: 8760 } }),
@@ -186,7 +240,7 @@ describe('edit-history pure model', () => {
 
 describe('Agent panel approval blocking and undoable agent edits', () => {
   it('blocks a mutating change until answered and applies it only after Allow', async () => {
-    const { socket, store, user } = await mountPanel()
+    const { socket, store, user } = await mountPanel({ onUndoAgentEdit: vi.fn(async () => {}) })
 
     await user.type(screen.getByLabelText('Agent message input'), 'Increase battery to 250 kWh{Enter}')
     await waitFor(() => expect(socket.framesOf('prompt')).toHaveLength(1))
@@ -427,5 +481,146 @@ describe('Agent panel approval blocking and undoable agent edits', () => {
     socket.receive({ t: 'snapshot', sessionId: 'user-1-new', isStreaming: false, messages: [], activeTools: [] })
     await waitFor(() => expect(store.getSnapshot().editHistory).toHaveLength(0))
     expect(screen.queryByRole('region', { name: 'Agent edits' })).toBeNull()
+  })
+
+  it('enforces strict LIFO order in undoEdit/redoEdit and truncates redo tail on new edit', async () => {
+    const onUndoAgentEdit = vi.fn(async () => {})
+    const onRedoAgentEdit = vi.fn(async () => {})
+    const { store, getAgent } = await mountPanel({ onUndoAgentEdit, onRedoAgentEdit })
+
+    act(() => {
+      store.recordAgentEdit({
+        toolCallId: 'c1',
+        target: 'PV array',
+        label: 'Resize PV',
+        before: 50,
+        after: 80,
+      })
+      store.recordAgentEdit({
+        toolCallId: 'c2',
+        target: 'Battery storage',
+        label: 'Resize battery',
+        before: 100,
+        after: 250,
+      })
+    })
+
+    // Direct call attempting to undo older edit out of order is rejected.
+    await expect(act(() => getAgent().undoEdit('edit_c1'))).resolves.toBe(false)
+    expect(onUndoAgentEdit).not.toHaveBeenCalled()
+    expect(store.getSnapshot().editHistory.every(item => !item.undone)).toBe(true)
+
+    // Undo top of stack (`edit_c2`), then record a new edit (`c3`) -> stale redo tail is dropped.
+    await expect(act(() => getAgent().undoEdit('edit_c2'))).resolves.toBe(true)
+    act(() => {
+      store.recordAgentEdit({
+        toolCallId: 'c3',
+        target: 'Heat pump',
+        label: 'Raise thermal limit',
+        before: 25,
+        after: 40,
+      })
+    })
+    expect(store.getSnapshot().editHistory.map(item => item.id)).toEqual(['edit_c1', 'edit_c3'])
+    await expect(act(() => getAgent().redoEdit('edit_c2'))).resolves.toBe(false)
+    await expect(act(() => getAgent().redoEdit())).resolves.toBe(false)
+    expect(onRedoAgentEdit).not.toHaveBeenCalled()
+
+    // Undo both remaining edits, then verify out-of-order redo of `edit_c3` is rejected.
+    await expect(act(() => getAgent().undoEdit())).resolves.toBe(true)
+    await expect(act(() => getAgent().undoEdit())).resolves.toBe(true)
+    await expect(act(() => getAgent().redoEdit('edit_c3'))).resolves.toBe(false)
+    expect(onRedoAgentEdit).not.toHaveBeenCalled()
+    await expect(act(() => getAgent().redoEdit('edit_c1'))).resolves.toBe(true)
+    expect(onRedoAgentEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails closed without mutating editHistory when undo or redo callbacks are omitted', async () => {
+    const { store, getAgent } = await mountPanel()
+
+    act(() => {
+      store.recordAgentEdit({
+        toolCallId: 'c-unwired',
+        target: 'Battery storage',
+        label: 'Set capacity to 250 kWh',
+        before: { kwh: 100 },
+        after: { kwh: 250 },
+      })
+    })
+
+    expect(getAgent().canUndoEdits).toBe(false)
+    expect(getAgent().canRedoEdits).toBe(false)
+
+    const editsRegion = await screen.findByRole('region', { name: 'Agent edits' })
+    expect(within(editsRegion).getByRole('button', { name: 'Undo Battery storage' })).toBeDisabled()
+
+    // Programmatic call fails closed: returns false, surfaces error alert, does not mutate store.
+    await expect(act(() => getAgent().undoEdit())).resolves.toBe(false)
+    expect(store.getSnapshot().editHistory[0]?.undone).toBe(false)
+    expect(await within(editsRegion).findByRole('alert')).toHaveTextContent(/no undo handler is connected/i)
+  })
+
+  it('fails closed on redo when only onUndoAgentEdit is wired', async () => {
+    const onUndoAgentEdit = vi.fn(async () => {})
+    const { store, getAgent } = await mountPanel({ onUndoAgentEdit })
+
+    act(() => {
+      store.recordAgentEdit({
+        toolCallId: 'c-undo-only',
+        target: 'Heat pump',
+        label: 'Raise thermal limit',
+        before: { kw: 25 },
+        after: { kw: 40 },
+      })
+    })
+
+    expect(getAgent().canUndoEdits).toBe(true)
+    expect(getAgent().canRedoEdits).toBe(false)
+
+    await expect(act(() => getAgent().undoEdit())).resolves.toBe(true)
+    expect(store.getSnapshot().editHistory[0]?.undone).toBe(true)
+
+    const editsRegion = await screen.findByRole('region', { name: 'Agent edits' })
+    expect(within(editsRegion).getByRole('button', { name: 'Redo Heat pump' })).toBeDisabled()
+
+    await expect(act(() => getAgent().redoEdit())).resolves.toBe(false)
+    expect(store.getSnapshot().editHistory[0]?.undone).toBe(true)
+    expect(await within(editsRegion).findByRole('alert')).toHaveTextContent(/no redo handler is connected/i)
+  })
+
+  it('blocks multi-question QuestionsCard submission until every approval gate is answered', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async () => {})
+    const approvalQuestion =
+      'Allow update_building_asset (resize battery)? Arguments: {"kwh":250}. Reply "approve" to run it or "deny" to block it.'
+    const regularQuestion = 'Which month should the study cover?'
+
+    render(<QuestionsCard questions={[approvalQuestion, regularQuestion]} onSubmit={onSubmit} />)
+
+    // Advance past Q1 (approval) via Next without answering it, then answer Q2 and go to Review.
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.type(screen.getByRole('textbox', { name: regularQuestion }), 'July{Enter}')
+    expect(screen.getByRole('tab', { name: 'Review' })).toHaveAttribute('aria-selected', 'true')
+
+    // Even though 1/2 questions are answered, Send answers must stay disabled until the approval gate is answered.
+    const sendButton = screen.getByRole('button', { name: 'Send answers' })
+    expect(sendButton).toBeDisabled()
+    await user.click(sendButton)
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    // Jump back to Q1, approve it, return to Review, and submit both answers.
+    await user.click(screen.getByRole('button', { name: `Edit answer to: ${approvalQuestion}` }))
+    await user.click(screen.getByRole('button', { name: /Allow update_building_asset/i }))
+    await user.click(screen.getByRole('tab', { name: 'Review' }))
+
+    const enabledSendButton = screen.getByRole('button', { name: 'Send answers' })
+    expect(enabledSendButton).toBeEnabled()
+    await user.click(enabledSendButton)
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith([
+      { question: approvalQuestion, answer: 'approve' },
+      { question: regularQuestion, answer: 'July' },
+    ])
   })
 })

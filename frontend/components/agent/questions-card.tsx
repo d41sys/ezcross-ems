@@ -49,6 +49,7 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
   const isAnswered = (i: number) => !skipped.has(i) && (answers[i] ?? '').trim().length > 0
   const answeredCount = questions.filter((_, i) => isAnswered(i)).length
   const hasApprovals = questions.some(isApprovalQuestion)
+  const allApprovalsAnswered = questions.every((q, i) => !isApprovalQuestion(q) || isAnswered(i))
   const sending = status === 'sending'
   const meta = (
     <div className="flex items-center gap-2">
@@ -89,7 +90,7 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
     }
   }
   const submit = () => {
-    if (answeredCount === 0) return
+    if (answeredCount === 0 || !allApprovalsAnswered) return
     void send(questions.flatMap((question, i) => (isAnswered(i) ? [{ question, answer: answers[i]! }] : [])))
   }
 
@@ -128,6 +129,11 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
             {SEND_ERROR}
           </Text>
         )}
+        {!allApprovalsAnswered && (
+          <Text as="p" size="xs" tone="muted">
+            Answer all approval requests before sending.
+          </Text>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {back}
           {!hasApprovals && (
@@ -135,7 +141,13 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
               Dismiss
             </Button>
           )}
-          <Button type="button" size="sm" onClick={() => void submit()} disabled={answeredCount === 0} loading={sending}>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void submit()}
+            disabled={answeredCount === 0 || !allApprovalsAnswered}
+            loading={sending}
+          >
             Send answers
           </Button>
         </div>

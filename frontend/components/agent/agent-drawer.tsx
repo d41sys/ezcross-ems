@@ -172,6 +172,8 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     pendingEditId,
     editError,
     clearEditError,
+    canUndoEdits,
+    canRedoEdits,
     undoEdit,
     redoEdit,
   } = useAgent()
@@ -284,12 +286,12 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       }
       const key = e.key.toLowerCase()
       if (key === 'z' && !e.shiftKey) {
-        if (editHistory.some(item => !item.undone) && !hasPendingApproval) {
+        if (canUndoEdits && editHistory.some(item => !item.undone) && !hasPendingApproval) {
           e.preventDefault()
           void undoEdit()
         }
       } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.metaKey)) {
-        if (editHistory.some(item => item.undone) && !hasPendingApproval) {
+        if (canRedoEdits && editHistory.some(item => item.undone) && !hasPendingApproval) {
           e.preventDefault()
           void redoEdit()
         }
@@ -297,7 +299,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [close, editHistory, hasPendingApproval, pendingDeleteConversation, redoEdit, undoEdit])
+  }, [canRedoEdits, canUndoEdits, close, editHistory, hasPendingApproval, pendingDeleteConversation, redoEdit, undoEdit])
 
   const state = conversation ? STATE_META[conversation.state] : null
   // A loaded conversation can hold inputs, a plan, edits or a run before any message (seeded, or created by API).
@@ -663,6 +665,8 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
               pendingEditId={pendingEditId}
               error={editError}
               blocked={hasPendingApproval}
+              undoAvailable={canUndoEdits}
+              redoAvailable={canRedoEdits}
               onUndo={undoEdit}
               onRedo={redoEdit}
               onClearError={clearEditError}

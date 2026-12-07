@@ -15,6 +15,10 @@ export interface AgentEditsCardProps {
   error: string | null
   /** True while a pending approval gate blocks conflicting workbench mutations. */
   blocked?: boolean
+  /** False when no workbench undo callback is wired; disables Undo controls cleanly. */
+  undoAvailable?: boolean
+  /** False when no workbench redo callback is wired; disables Redo controls cleanly. */
+  redoAvailable?: boolean
   onUndo: (id: string) => Promise<boolean> | void
   onRedo: (id: string) => Promise<boolean> | void
   onClearError?: () => void
@@ -31,6 +35,8 @@ export function AgentEditsCard({
   pendingEditId,
   error,
   blocked = false,
+  undoAvailable = true,
+  redoAvailable = true,
   onUndo,
   onRedo,
   onClearError,
@@ -86,17 +92,21 @@ export function AgentEditsCard({
         >
           {orderedEdits.map(record => {
             const isRowBusy = pendingEditId === record.id
-            const canUndo = !record.undone && latestUndoable?.id === record.id && !busy && !blocked
-            const canRedo = record.undone && latestRedoable?.id === record.id && !busy && !blocked
+            const canUndo = undoAvailable && !record.undone && latestUndoable?.id === record.id && !busy && !blocked
+            const canRedo = redoAvailable && record.undone && latestRedoable?.id === record.id && !busy && !blocked
             const disabledReason = blocked
               ? 'Answer the pending approval request first'
               : record.undone
-                ? latestRedoable?.id !== record.id
-                  ? 'Redo more recently undone edits first'
-                  : undefined
-                : latestUndoable?.id !== record.id
-                  ? 'Undo newer edits first'
-                  : undefined
+                ? !redoAvailable
+                  ? 'Redo is not connected for this view'
+                  : latestRedoable?.id !== record.id
+                    ? 'Redo more recently undone edits first'
+                    : undefined
+                : !undoAvailable
+                  ? 'Undo is not connected for this view'
+                  : latestUndoable?.id !== record.id
+                    ? 'Undo newer edits first'
+                    : undefined
 
             return (
               <li

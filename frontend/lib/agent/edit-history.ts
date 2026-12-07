@@ -45,7 +45,9 @@ function humanizeToolName(toolName: string): string {
 
 /**
  * Appends an edit record unless one with the same `id` or `toolCallId` already
- * exists (idempotent against replayed frames or duplicate toolResult/tool_end).
+ * exists among applied edits (idempotent against replayed frames or duplicate
+ * toolResult/tool_end). Any stale undone tail is truncated so recording a new
+ * edit starts a clean LIFO branch without corrupting redo history.
  */
 export function recordAgentEdit(
   history: AgentEditHistory,
@@ -53,7 +55,8 @@ export function recordAgentEdit(
   now: () => number = Date.now,
 ): AgentEditHistory {
   const id = nonEmptyString(input.id) ?? `edit_${input.toolCallId}`
-  if (history.some(item => item.id === id || item.toolCallId === input.toolCallId)) {
+  const active = history.filter(item => !item.undone)
+  if (active.some(item => item.id === id || item.toolCallId === input.toolCallId)) {
     return history
   }
   const record: AgentEditRecord = Object.freeze({
@@ -67,31 +70,39 @@ export function recordAgentEdit(
     undone: false,
     undoneAt: null,
   })
-  return Object.freeze([...history, record])
+  return Object.freeze([...active, record])
 }
 
-/** Marks an applied edit undone; returns the same reference if missing or already undone. */
+/**
+ * Marks the latest applied edit (LIFO stack top) undone; returns the same
+ * reference if missing, already undone, or not the latest applied edit.
+ */
 export function undoAgentEdit(
   history: AgentEditHistory,
   id: string,
   now: () => number = Date.now,
 ): AgentEditHistory {
+  const latest = latestUndoableEdit(history)
+  if (!latest || latest.id !== id) return history
   const index = history.findIndex(item => item.id === id)
-  if (index === -1 || history[index]!.undone) return history
   const updated: AgentEditRecord = Object.freeze({
-    ...history[index]!,
+    ...latest,
     undone: true,
     undoneAt: now(),
   })
   return Object.freeze(history.map((item, i) => (i === index ? updated : item)))
 }
 
-/** Re-applies an undone edit; returns the same reference if missing or already applied. */
+/**
+ * Re-applies the next undone edit in forward application order; returns the
+ * same reference if missing, already applied, or not the next redoable edit.
+ */
 export function redoAgentEdit(history: AgentEditHistory, id: string): AgentEditHistory {
+  const latest = latestRedoableEdit(history)
+  if (!latest || latest.id !== id) return history
   const index = history.findIndex(item => item.id === id)
-  if (index === -1 || !history[index]!.undone) return history
   const updated: AgentEditRecord = Object.freeze({
-    ...history[index]!,
+    ...latest,
     undone: false,
     undoneAt: null,
   })
@@ -108,25 +119,20 @@ export function latestUndoableEdit(history: AgentEditHistory): AgentEditRecord |
 }
 
 /**
- * Returns the next edit eligible for Redo: the most recently undone edit
- * (highest `undoneAt`), breaking ties toward the earliest undone entry so
- * LIFO undos redo in forward application order.
+ * Returns the next edit eligible for Redo: the first undone entry immediately
+ * after the latest applied edit so LIFO undos redo in forward application order
+ * and stale undone entries behind newer applied edits cannot be redone.
  */
 export function latestRedoableEdit(history: AgentEditHistory): AgentEditRecord | null {
-  let candidate: AgentEditRecord | null = null
-  for (const item of history) {
-    if (!item.undone) continue
-    if (!candidate) {
-      candidate = item
-      continue
-    }
-    const itemAt = item.undoneAt ?? -1
-    const bestAt = candidate.undoneAt ?? -1
-    if (itemAt > bestAt) {
-      candidate = item
+  let lastAppliedIndex = -1
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (!history[i]!.undone) {
+      lastAppliedIndex = i
+      break
     }
   }
-  return candidate
+  const candidate = history[lastAppliedIndex + 1]
+  return candidate?.undone ? candidate : null
 }
 
 const REJECTED_OUTCOMES = new Set(['error', 'denied', 'cancelled', 'aborted', 'failed'])
