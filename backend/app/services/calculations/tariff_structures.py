@@ -70,11 +70,41 @@ _CUMULATIVE_MONTH_DAYS: tuple[int, ...] = (
     334,
     365,
 )
+_LEAP_MONTH_DAYS: tuple[int, ...] = (
+    31,
+    29,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+)
+_LEAP_CUMULATIVE_MONTH_DAYS: tuple[int, ...] = (
+    31,
+    60,
+    91,
+    121,
+    152,
+    182,
+    213,
+    244,
+    274,
+    305,
+    335,
+    366,
+)
 _DAYS_PER_YEAR: int = 365
+_LEAP_DAYS_PER_YEAR: int = 366
 _HOURS_PER_DAY: float = 24.0
 _HOURS_PER_YEAR: float = 8760.0
 _MONTHS_PER_YEAR: int = 12
 _QUARTER_HOUR: float = 0.25
+_QUARTER_HOUR_YEAR_STEPS: frozenset[int] = frozenset({35040, 35136})
 
 _REL_TOL: float = 1e-9
 _ABS_TOL: float = 1e-12
@@ -248,10 +278,14 @@ def _validate_int_series(
     return out
 
 
-def _day_of_year_to_month(day_index: int) -> int:
-    """Map a 0-based day-of-year (0..364) to calendar month 1..12."""
-    d = day_index % _DAYS_PER_YEAR
-    for month_idx, upper_bound in enumerate(_CUMULATIVE_MONTH_DAYS, start=1):
+def _day_of_year_to_month(day_index: int, *, leap_year: bool = False) -> int:
+    """Map a 0-based day-of-year to calendar month 1..12."""
+    days_per_year = _LEAP_DAYS_PER_YEAR if leap_year else _DAYS_PER_YEAR
+    cumulative_days = (
+        _LEAP_CUMULATIVE_MONTH_DAYS if leap_year else _CUMULATIVE_MONTH_DAYS
+    )
+    d = day_index % days_per_year
+    for month_idx, upper_bound in enumerate(cumulative_days, start=1):
         if d < upper_bound:
             return month_idx
     return _MONTHS_PER_YEAR  # pragma: no cover
@@ -262,7 +296,12 @@ def _resolve_month_indices(
     dt_hours: float,
     month_indices: Any = None,
 ) -> list[int]:
-    """Validate explicit ``month_indices`` (1..12) or derive from standard calendar days."""
+    """Validate explicit ``month_indices`` (1..12) or derive from calendar days.
+
+    Uses 366-day leap-year month counts when the horizon covers exactly 366
+    calendar days (e.g. 8,784h or 35,136 15-min steps), preventing Dec 31 from
+    wrapping into January.
+    """
     if month_indices is not None:
         return _validate_int_series(
             month_indices,
@@ -280,14 +319,37 @@ def _resolve_month_indices(
         rel_tol=_REL_TOL,
         abs_tol=_ABS_TOL,
     ):
-        return [_day_of_year_to_month(i // steps_per_day) for i in range(n_steps)]
-
-    return [
-        _day_of_year_to_month(
+        day_indices = [i // steps_per_day for i in range(n_steps)]
+    else:
+        day_indices = [
             int(math.floor((i * dt_hours + _ABS_TOL) / _HOURS_PER_DAY))
-        )
-        for i in range(n_steps)
-    ]
+            for i in range(n_steps)
+        ]
+
+    total_days = day_indices[-1] + 1
+    is_leap_year = total_days == _LEAP_DAYS_PER_YEAR
+    return [_day_of_year_to_month(d, leap_year=is_leap_year) for d in day_indices]
+
+
+def _group_contiguous_month_peaks(
+    months: Sequence[int],
+    values: Sequence[float],
+) -> list[tuple[int, float]]:
+    """Group peak values chronologically by contiguous calendar-month runs.
+
+    Starts a new billing period whenever ``m != prev_m``, avoiding month-number
+    collisions across multi-year horizons while preserving exact 1..12 month
+    behavior.
+    """
+    periods: list[tuple[int, float]] = []
+    prev_m: int | None = None
+    for m, val in zip(months, values, strict=True):
+        if m != prev_m:
+            periods.append((m, val))
+            prev_m = m
+        elif val > periods[-1][1]:
+            periods[-1] = (m, val)
+    return periods
 
 
 def _extract_import_series(payload: dict[str, Any]) -> list[float]:
@@ -468,7 +530,7 @@ def compute_be_vreg_capacity_tariff(payload: dict[str, Any]) -> dict[str, Any]:
     import_series = _extract_import_series(data)
     n_steps = len(import_series)
 
-    default_dt = _QUARTER_HOUR if n_steps == 35040 else 1.0
+    default_dt = _QUARTER_HOUR if n_steps in _QUARTER_HOUR_YEAR_STEPS else 1.0
     dt_hours = _validate_finite_float(
         data.get("dt_hours", default_dt),
         "dt_hours",
@@ -516,17 +578,10 @@ def compute_be_vreg_capacity_tariff(payload: dict[str, Any]) -> dict[str, Any]:
         import_series = agg_import
         months = agg_months
 
-    # Group by calendar month in order of first appearance.
-    month_order: list[int] = []
-    month_peaks: dict[int, float] = {}
-    for m, p_kw in zip(months, import_series, strict=True):
-        if m not in month_peaks:
-            month_order.append(m)
-            month_peaks[m] = p_kw
-        elif p_kw > month_peaks[m]:
-            month_peaks[m] = p_kw
+    # Group chronologically by contiguous calendar-month runs.
+    period_peaks = _group_contiguous_month_peaks(months, import_series)
 
-    months_covered = len(month_order)
+    months_covered = len(period_peaks)
     monthly_rate = capacity_rate / _MONTHS_PER_YEAR
 
     actual_peaks: list[float] = []
@@ -535,8 +590,7 @@ def compute_be_vreg_capacity_tariff(payload: dict[str, Any]) -> dict[str, Any]:
     monthly_breakdown: list[dict[str, Any]] = []
     floor_binding_months = 0
 
-    for idx, m in enumerate(month_order):
-        actual_peak = month_peaks[m]
+    for idx, (m, actual_peak) in enumerate(period_peaks):
         billed_peak = max(actual_peak, min_billing_peak_kw)
         floor_applied = actual_peak < min_billing_peak_kw
         if floor_applied:
@@ -643,7 +697,7 @@ def compute_se_effektavgift_tariff(payload: dict[str, Any]) -> dict[str, Any]:
     import_series = _extract_import_series(data)
     n_steps = len(import_series)
 
-    default_dt = _QUARTER_HOUR if n_steps == 35040 else 1.0
+    default_dt = _QUARTER_HOUR if n_steps in _QUARTER_HOUR_YEAR_STEPS else 1.0
     dt_hours = _validate_finite_float(
         data.get("dt_hours", default_dt),
         "dt_hours",
@@ -784,10 +838,11 @@ def compute_se_effektavgift_tariff(payload: dict[str, Any]) -> dict[str, Any]:
                 f"got {len(validated_hod)}"
             )
 
-    # Group hourly records by month in order of first appearance.
+    # Group hourly records chronologically by contiguous calendar-month runs.
     # Each entry: (weighted_kw, raw_kw, hour_idx, day_idx, hod)
-    month_order: list[int] = []
-    month_records: dict[int, list[tuple[float, float, int, int, int]]] = {}
+    period_months: list[int] = []
+    period_records: list[list[tuple[float, float, int, int, int]]] = []
+    prev_m: int | None = None
     for hour_idx in range(n_hours):
         m = hourly_months[hour_idx]
         d = hourly_days[hour_idx]
@@ -795,17 +850,17 @@ def compute_se_effektavgift_tariff(payload: dict[str, Any]) -> dict[str, Any]:
         raw_p = hourly_kw[hour_idx]
         weight = off_peak_weight if hod in off_peak_hours_set else 1.0
         weighted_p = raw_p * weight
-        if m not in month_records:
-            month_order.append(m)
-            month_records[m] = []
-        month_records[m].append((weighted_p, raw_p, hour_idx, d, hod))
+        if m != prev_m:
+            period_months.append(m)
+            period_records.append([])
+            prev_m = m
+        period_records[-1].append((weighted_p, raw_p, hour_idx, d, hod))
 
     monthly_billed_peak_kw: list[float] = []
     monthly_costs_eur: list[float] = []
     monthly_breakdown: list[dict[str, Any]] = []
 
-    for m in month_order:
-        records = month_records[m]
+    for m, records in zip(period_months, period_records, strict=True):
         raw_month_peak = max(rec[1] for rec in records)
 
         if distinct_days:
@@ -846,7 +901,7 @@ def compute_se_effektavgift_tariff(payload: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    months_covered = len(month_order)
+    months_covered = len(period_months)
     mean_billed_peak_kw = math.fsum(monthly_billed_peak_kw) / months_covered
     max_billed_peak_kw = max(monthly_billed_peak_kw)
     total_capacity_cost_eur = math.fsum(monthly_costs_eur)
@@ -932,7 +987,7 @@ def compute_nl_kwmax_and_saldering(payload: dict[str, Any]) -> dict[str, Any]:
     import_series, export_series = _extract_import_export_series(data)
     n_steps = len(import_series)
 
-    default_dt = _QUARTER_HOUR if n_steps == 35040 else 1.0
+    default_dt = _QUARTER_HOUR if n_steps in _QUARTER_HOUR_YEAR_STEPS else 1.0
     dt_hours = _validate_finite_float(
         data.get("dt_hours", default_dt),
         "dt_hours",
@@ -1033,16 +1088,9 @@ def compute_nl_kwmax_and_saldering(payload: dict[str, Any]) -> dict[str, Any]:
         overshoot_penalty_eur = overshoot_kw * overshoot_rate
     else:
         months = _resolve_month_indices(n_steps, dt_hours, data.get("month_indices"))
-        month_order: list[int] = []
-        month_peaks: dict[int, float] = {}
-        for m, p_kw in zip(months, import_series, strict=True):
-            if m not in month_peaks:
-                month_order.append(m)
-                month_peaks[m] = p_kw
-            elif p_kw > month_peaks[m]:
-                month_peaks[m] = p_kw
+        period_peaks = _group_contiguous_month_peaks(months, import_series)
         monthly_overshoots_kw = [
-            max(0.0, month_peaks[m] - contracted_kw) for m in month_order
+            max(0.0, peak - contracted_kw) for _, peak in period_peaks
         ]
         overshoot_kw = math.fsum(monthly_overshoots_kw)
         overshoot_penalty_eur = math.fsum(
@@ -1230,7 +1278,7 @@ def compute_dynamic_energy_bill(payload: dict[str, Any]) -> dict[str, Any]:
     import_series, export_series = _extract_import_export_series(data)
     n_steps = len(import_series)
 
-    default_dt = _QUARTER_HOUR if n_steps == 35040 else 1.0
+    default_dt = _QUARTER_HOUR if n_steps in _QUARTER_HOUR_YEAR_STEPS else 1.0
     dt_hours = _validate_finite_float(
         data.get("dt_hours", default_dt),
         "dt_hours",
@@ -1528,7 +1576,7 @@ def compare_tariff_baseline_vs_controlled(payload: dict[str, Any]) -> dict[str, 
     )
 
     n_steps = len(baseline_kw)
-    default_dt = _QUARTER_HOUR if n_steps == 35040 else 1.0
+    default_dt = _QUARTER_HOUR if n_steps in _QUARTER_HOUR_YEAR_STEPS else 1.0
     dt_hours = _validate_finite_float(
         data.get("dt_hours", default_dt),
         "dt_hours",
@@ -1600,7 +1648,9 @@ def compare_tariff_baseline_vs_controlled(payload: dict[str, Any]) -> dict[str, 
     )
     base_total = float(base_bill["total_bill_eur"])
     total_net_savings_pct = (
-        (total_net_savings_eur / base_total) * 100.0 if abs(base_total) > 0.0 else 0.0
+        (total_net_savings_eur / abs(base_total)) * 100.0
+        if abs(base_total) > 0.0
+        else 0.0
     )
 
     # Savings reconciliation checks

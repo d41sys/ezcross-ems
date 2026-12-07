@@ -684,6 +684,213 @@ def test_compare_identical_profiles_zero_savings_and_fraction_override() -> None
     assert res["reconciliation"]["all_reconciled"] is True
 
 
+def test_multi_year_24_month_capacity_billing_be_se_and_nl() -> None:
+    """2-year (17,520h) profiles bill all 24 chronological months without month-key collisions."""
+    year1_be = [3.0] * 8760
+    year2_be = [6.0] * 8760
+    series_2yr = year1_be + year2_be
+    be_rate = 48.0
+
+    be_res = compute_be_vreg_capacity_tariff(
+        {
+            "import_kw": series_2yr,
+            "dt_hours": 1.0,
+            "capacity_rate_eur_per_kw_year": be_rate,
+        }
+    )
+    assert be_res["months_covered"] == 24
+    assert be_res["proration_factor"] == pytest.approx(2.0)
+    assert [row["month"] for row in be_res["monthly_breakdown"]] == list(
+        range(1, 13)
+    ) * 2
+    assert [row["billed_peak_kw"] for row in be_res["monthly_breakdown"][:12]] == (
+        pytest.approx([3.0] * 12)
+    )
+    assert [row["billed_peak_kw"] for row in be_res["monthly_breakdown"][12:]] == (
+        pytest.approx([6.0] * 12)
+    )
+    assert be_res["billed_peak_kw"] == pytest.approx(4.5)
+    assert be_res["annual_capacity_cost_eur"] == pytest.approx(
+        (12 * 3.0 + 12 * 6.0) * (be_rate / 12.0)
+    )
+    assert be_res["reconciled"] is True
+
+    se_rate = 7.0
+    se_res = compute_se_effektavgift_tariff(
+        {
+            "import_kw": series_2yr,
+            "dt_hours": 1.0,
+            "top_k": 3,
+            "distinct_days": True,
+            "off_peak_weight": 1.0,
+            "capacity_rate_eur_per_kw_month": se_rate,
+        }
+    )
+    assert se_res["months_covered"] == 24
+    assert len(se_res["monthly_billed_peak_kw"]) == 24
+    assert se_res["monthly_billed_peak_kw"][:12] == pytest.approx([3.0] * 12)
+    assert se_res["monthly_billed_peak_kw"][12:] == pytest.approx([6.0] * 12)
+    assert se_res["total_capacity_cost_eur"] == pytest.approx(
+        (12 * 3.0 + 12 * 6.0) * se_rate
+    )
+    assert se_res["reconciled"] is True
+
+    # NL monthly overshoot across 2 years: Jan Yr1 spikes to 12 kW (+2), Jan Yr2 spikes to 15 kW (+5)
+    nl_series = [5.0] * 17520
+    nl_series[10] = 12.0  # Year 1 January
+    nl_series[8760 + 10] = 15.0  # Year 2 January
+    nl_res = compute_nl_kwmax_and_saldering(
+        {
+            "import_kw": nl_series,
+            "dt_hours": 1.0,
+            "contracted_kw": 10.0,
+            "overshoot_rate_eur_per_kw": 25.0,
+            "overshoot_mode": "monthly",
+        }
+    )
+    assert len(nl_res["monthly_overshoots_kw"]) == 24
+    assert nl_res["monthly_overshoots_kw"][0] == pytest.approx(2.0)
+    assert nl_res["monthly_overshoots_kw"][12] == pytest.approx(5.0)
+    assert nl_res["overshoot_kw"] == pytest.approx(7.0)
+    assert nl_res["overshoot_penalty_eur"] == pytest.approx(175.0)
+    assert nl_res["reconciled"] is True
+
+
+def test_leap_year_366_day_dec31_spike_stays_in_december() -> None:
+    """366-day leap-year profiles (8,784h & 35,136 15-min) map Dec 31 to month 12, not Jan."""
+    leap_hourly = [3.0] * 8784
+    leap_hourly[365 * 24 + 12] = 12.0  # Dec 31 12:00 (day index 365)
+
+    be_res = compute_be_vreg_capacity_tariff(
+        {
+            "import_kw": leap_hourly,
+            "dt_hours": 1.0,
+            "capacity_rate_eur_per_kw_year": 48.0,
+        }
+    )
+    assert be_res["months_covered"] == 12
+    assert [row["month"] for row in be_res["monthly_breakdown"]] == list(range(1, 13))
+    assert be_res["monthly_breakdown"][0]["actual_peak_kw"] == pytest.approx(3.0)
+    assert be_res["monthly_breakdown"][11]["actual_peak_kw"] == pytest.approx(12.0)
+    assert be_res["reconciled"] is True
+
+    # 366-day 15-min series (35,136 steps) defaults to dt_hours=0.25 and keeps Dec 31 in Dec
+    leap_15m = [3.0] * 35136
+    leap_15m[365 * 96 + 48] = 12.0
+    be_15m_res = compute_be_vreg_capacity_tariff(
+        {
+            "import_kw": leap_15m,
+            "capacity_rate_eur_per_kw_year": 48.0,
+        }
+    )
+    assert be_15m_res["months_covered"] == 12
+    assert be_15m_res["monthly_breakdown"][0]["actual_peak_kw"] == pytest.approx(3.0)
+    assert be_15m_res["monthly_breakdown"][11]["actual_peak_kw"] == pytest.approx(12.0)
+    assert be_15m_res["reconciled"] is True
+
+    se_res = compute_se_effektavgift_tariff(
+        {
+            "import_kw": leap_hourly,
+            "dt_hours": 1.0,
+            "top_k": 1,
+            "off_peak_weight": 1.0,
+            "capacity_rate_eur_per_kw_month": 7.0,
+        }
+    )
+    assert se_res["months_covered"] == 12
+    assert se_res["monthly_billed_peak_kw"][0] == pytest.approx(3.0)
+    assert se_res["monthly_billed_peak_kw"][11] == pytest.approx(12.0)
+    assert se_res["reconciled"] is True
+
+    nl_res = compute_nl_kwmax_and_saldering(
+        {
+            "import_kw": leap_hourly,
+            "dt_hours": 1.0,
+            "contracted_kw": 10.0,
+            "overshoot_rate_eur_per_kw": 25.0,
+            "overshoot_mode": "monthly",
+        }
+    )
+    assert len(nl_res["monthly_overshoots_kw"]) == 12
+    assert nl_res["monthly_overshoots_kw"][0] == pytest.approx(0.0)
+    assert nl_res["monthly_overshoots_kw"][11] == pytest.approx(2.0)
+    assert nl_res["reconciled"] is True
+
+
+def test_be_vreg_rolling_12m_window_advances_across_13_plus_months() -> None:
+    """BE VREG 12-month rolling window drops Year 1 months once horizon exceeds 12 months."""
+    # 15 consecutive billing periods: Yr1 Jan=10.0, Yr1 Feb..Dec=4.0, Yr2 Jan=4.0, Yr2 Feb=16.0, Yr2 Mar=4.0
+    period_peaks = [10.0] + [4.0] * 11 + [4.0, 16.0, 4.0]
+    month_indices = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3]
+    res = compute_be_vreg_capacity_tariff(
+        {
+            "import_kw": period_peaks,
+            "month_indices": month_indices,
+            "capacity_rate_eur_per_kw_year": 48.0,
+        }
+    )
+    assert res["months_covered"] == 15
+    assert res["proration_factor"] == pytest.approx(15.0 / 12.0)
+    # Index 11 (Yr1 Dec): [10.0] + [4.0]*11 -> 54 / 12 = 4.5 kW
+    assert res["monthly_breakdown"][11]["rolling_12m_avg_peak_kw"] == pytest.approx(4.5)
+    # Index 12 (Yr2 Jan, 13th month): Yr1 Jan (10.0) drops out -> [4.0]*12 -> 4.0 kW
+    assert res["monthly_breakdown"][12]["rolling_12m_avg_peak_kw"] == pytest.approx(4.0)
+    # Index 13 (Yr2 Feb, 14th month): [4.0]*11 + [16.0] -> 60 / 12 = 5.0 kW
+    assert res["monthly_breakdown"][13]["rolling_12m_avg_peak_kw"] == pytest.approx(5.0)
+    # Index 14 (Yr2 Mar, 15th month): [4.0]*10 + [16.0, 4.0] -> 60 / 12 = 5.0 kW
+    assert res["monthly_breakdown"][14]["rolling_12m_avg_peak_kw"] == pytest.approx(5.0)
+    assert res["reconciled"] is True
+
+
+def test_compare_net_exporter_savings_pct_sign_matches_savings_direction() -> None:
+    """Positive revenue gain for a net-exporting prosumer yields positive total_net_savings_pct."""
+    # Baseline exports 10 kW at low price (0.10 EUR/kWh); controlled shifts export to high price (0.20 EUR/kWh)
+    baseline = [-10.0, 0.0] * 12
+    controlled = [0.0, -10.0] * 12
+    export_prices = [0.10, 0.20] * 12
+    params: dict[str, Any] = {
+        "import_price_eur_per_kwh": 0.25,
+        "export_price_eur_per_kwh": export_prices,
+        "energy_tax_eur_per_kwh": 0.0,
+        "fixed_daily_fee_eur": 0.0,
+        "min_billing_peak_kw": 0.0,
+        "capacity_rate_eur_per_kw_year": 0.0,
+        "vat_rate": 0.0,
+    }
+
+    res_gain = compare_tariff_baseline_vs_controlled(
+        {
+            "country": "BE",
+            "baseline_net_import_kw": baseline,
+            "controlled_net_import_kw": controlled,
+            "dt_hours": 1.0,
+            "tariff_params": params,
+        }
+    )
+    # Baseline bill = -12.0 EUR, controlled bill = -24.0 EUR -> savings = +12.0 EUR (+100%)
+    assert res_gain["baseline_bill"]["total_bill_eur"] == pytest.approx(-12.0)
+    assert res_gain["controlled_bill"]["total_bill_eur"] == pytest.approx(-24.0)
+    assert res_gain["total_net_savings_eur"] == pytest.approx(12.0)
+    assert res_gain["total_net_savings_pct"] > 0.0
+    assert res_gain["total_net_savings_pct"] == pytest.approx(100.0)
+    assert res_gain["reconciliation"]["all_reconciled"] is True
+
+    # Reverse direction: losing export revenue yields negative total_net_savings_pct
+    res_loss = compare_tariff_baseline_vs_controlled(
+        {
+            "country": "BE",
+            "baseline_net_import_kw": controlled,
+            "controlled_net_import_kw": baseline,
+            "dt_hours": 1.0,
+            "tariff_params": params,
+        }
+    )
+    assert res_loss["baseline_bill"]["total_bill_eur"] == pytest.approx(-24.0)
+    assert res_loss["total_net_savings_eur"] == pytest.approx(-12.0)
+    assert res_loss["total_net_savings_pct"] == pytest.approx(-50.0)
+    assert res_loss["reconciliation"]["all_reconciled"] is True
+
+
 # ---------------------------------------------------------------------------
 # 7. Strict NaN / Inf / bool / negative / domain validation tests
 # ---------------------------------------------------------------------------
