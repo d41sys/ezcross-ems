@@ -8,6 +8,7 @@ import inspect
 import math
 import random
 import sys
+import time
 from typing import Any
 
 import pytest
@@ -1227,3 +1228,273 @@ def test_validation_pipeline_errors() -> None:
     p["grid_export_limit_kw"] = 10.0
     with pytest.raises(ValueError, match="Infeasible"):
         calculate_intraday_redispatch(p)
+
+
+# ---------------------------------------------------------------------------
+# 9. Non-Convex Negative-Price Concave Kink Regression & Runtime Tests
+# ---------------------------------------------------------------------------
+
+
+def test_negative_price_concave_kink_two_step_reproducer() -> None:
+    """Negative prices create a concave kink at delta_e=0; DP must beat or match hold_da."""
+    base: dict[str, Any] = {
+        "da_demand_forecast_kw": [0.0, 0.0],
+        "da_pv_forecast_kw": [0.0, 0.0],
+        "id_demand_forecast_kw": [0.0, 0.0],
+        "id_pv_forecast_kw": [0.0, 0.0],
+        "actual_demand_kw": [0.0, 0.0],
+        "actual_pv_kw": [0.0, 0.0],
+        "da_import_price_eur_per_kwh": [-0.30, -0.30],
+        "da_export_price_eur_per_kwh": [-0.30, -0.30],
+        "id_ask_price_eur_per_kwh": [-0.30, -0.30],
+        "id_bid_price_eur_per_kwh": [-0.30, -0.30],
+        "imb_deficit_price_eur_per_kwh": [-0.30, -0.30],
+        "imb_surplus_price_eur_per_kwh": [-0.30, -0.30],
+        "bess": {
+            "capacity_kwh": 100.0,
+            "max_charge_kw": 10.0,
+            "max_discharge_kw": 10.0,
+            "charge_efficiency": 0.80,
+            "discharge_efficiency": 0.825,
+            "soc_min_kwh": 10.0,
+            "soc_max_kwh": 90.0,
+            "soc_init_kwh": 50.0,
+            "enforce_cyclic_soc": True,
+            "degradation_cost_eur_per_kwh": 0.0,
+        },
+    }
+
+    # Case A: Provided feasible cyclic DA schedule achieving exactly -1.02 EUR
+    # Charge 10 kW (+8 kWh) in step 0, discharge 6.6 kW (-8 kWh) in step 1 -> net 3.4 kWh * (-0.30) = -1.02
+    provided = copy.deepcopy(base)
+    provided["da_position_kw"] = [10.0, -6.6]
+    provided["da_bess_charge_kw"] = [10.0, 0.0]
+    provided["da_bess_discharge_kw"] = [0.0, 6.6]
+
+    res_prov = calculate_intraday_redispatch(provided)
+    _assert_additive_cost_reconciliation(res_prov, tol=1e-9)
+    _assert_physical_conservation(provided, res_prov, tol=1e-9)
+
+    bm_p = res_prov["benchmarks"]
+    assert math.isclose(bm_p["hold_da_baseline"]["total_cost_eur"], -1.02, abs_tol=1e-9)
+    assert bm_p["rt_bess_only"]["total_cost_eur"] <= -1.02 + 1e-9
+    assert bm_p["perfect_foresight_oracle"]["total_cost_eur"] <= -1.02 + 1e-9
+    assert res_prov["deltas"]["rt_bess_vs_hold_da_savings_eur"] >= -1e-9
+    assert res_prov["deltas"]["hold_da_information_regret_eur"] >= -1e-9
+    assert res_prov["deltas"]["information_regret_eur"] >= -1e-9
+
+    # Case B: Optimized DA (must also discover the exact -1.02 EUR single-mode cycle)
+    res_opt = calculate_intraday_redispatch(base)
+    _assert_additive_cost_reconciliation(res_opt, tol=1e-9)
+    _assert_physical_conservation(base, res_opt, tol=1e-9)
+
+    bm_o = res_opt["benchmarks"]
+    assert math.isclose(bm_o["hold_da_baseline"]["total_cost_eur"], -1.02, abs_tol=1e-9)
+    assert math.isclose(bm_o["rt_bess_only"]["total_cost_eur"], -1.02, abs_tol=1e-9)
+    assert math.isclose(
+        bm_o["perfect_foresight_oracle"]["total_cost_eur"], -1.02, abs_tol=1e-9
+    )
+    assert res_opt["deltas"]["rt_bess_vs_hold_da_savings_eur"] >= -1e-9
+    assert res_opt["deltas"]["hold_da_information_regret_eur"] >= -1e-9
+
+
+def test_negative_price_randomized_multistep_dominance_and_conservation() -> None:
+    """50 randomized multi-step negative-price trials maintain dominance and exact physics."""
+    rng = random.Random(26414)
+
+    for trial in range(50):
+        horizon = rng.randint(2, 16)
+        dt = rng.choice([0.25, 0.5, 1.0])
+        act_d = [rng.uniform(0.0, 50.0) for _ in range(horizon)]
+        act_pv = [rng.uniform(0.0, 40.0) for _ in range(horizon)]
+        da_d = [max(0.0, d + rng.uniform(-8.0, 8.0)) for d in act_d]
+        da_pv = [max(0.0, p + rng.uniform(-8.0, 8.0)) for p in act_pv]
+        id_d = [max(0.0, 0.5 * (d + a)) for d, a in zip(da_d, act_d, strict=True)]
+        id_pv = [max(0.0, 0.5 * (p + a)) for p, a in zip(da_pv, act_pv, strict=True)]
+
+        # Predominantly negative prices to trigger non-convex kinks across steps
+        da_imp = [rng.uniform(-0.55, 0.10) for _ in range(horizon)]
+        da_exp = [p - rng.uniform(0.0, 0.05) for p in da_imp]
+        id_fee = rng.uniform(0.0, 0.005)
+        id_ask = [p + rng.uniform(0.005, 0.04) for p in da_imp]
+        id_bid = [p - rng.uniform(0.005, 0.04) for p in da_exp]
+        imb_def = [a + id_fee + rng.uniform(0.01, 0.12) for a in id_ask]
+        imb_surp = [b - id_fee - rng.uniform(0.01, 0.12) for b in id_bid]
+
+        cap = rng.uniform(10.0, 120.0)
+        soc_min = cap * rng.uniform(0.0, 0.2)
+        soc_max = cap * rng.uniform(0.8, 1.0)
+        soc_init = rng.uniform(soc_min, soc_max)
+
+        params: dict[str, Any] = {
+            "da_demand_forecast_kw": da_d,
+            "da_pv_forecast_kw": da_pv,
+            "id_demand_forecast_kw": id_d,
+            "id_pv_forecast_kw": id_pv,
+            "actual_demand_kw": act_d,
+            "actual_pv_kw": act_pv,
+            "da_import_price_eur_per_kwh": da_imp,
+            "da_export_price_eur_per_kwh": da_exp,
+            "id_fee_eur_per_kwh": id_fee,
+            "imb_deficit_price_eur_per_kwh": imb_def,
+            "imb_surplus_price_eur_per_kwh": imb_surp,
+            "id_gate_open": [rng.random() > 0.25 for _ in range(horizon)],
+            "grid_import_limit_kw": 200.0,
+            "grid_export_limit_kw": 200.0,
+            "dt_hours": dt,
+            "voll_eur_per_kwh": 3.0,
+            "bess": {
+                "capacity_kwh": cap,
+                "max_charge_kw": rng.uniform(8.0, 50.0),
+                "max_discharge_kw": rng.uniform(8.0, 50.0),
+                "charge_efficiency": rng.uniform(0.75, 0.96),
+                "discharge_efficiency": rng.uniform(0.75, 0.96),
+                "soc_min_kwh": soc_min,
+                "soc_max_kwh": soc_max,
+                "soc_init_kwh": soc_init,
+                "enforce_cyclic_soc": (trial % 2 == 0),
+                "degradation_cost_eur_per_kwh": rng.choice([0.0, 0.002, 0.01]),
+            },
+        }
+        if trial % 2 == 0:
+            params["id_ask_tiers"] = [
+                [(id_ask[t], 15.0), (id_ask[t] + 0.02, 45.0)] for t in range(horizon)
+            ]
+            params["id_bid_tiers"] = [
+                [(id_bid[t], 15.0), (id_bid[t] - 0.02, 45.0)] for t in range(horizon)
+            ]
+        else:
+            params["id_ask_price_eur_per_kwh"] = id_ask
+            params["id_bid_price_eur_per_kwh"] = id_bid
+            params["id_liquidity_limit_kw"] = 80.0
+
+        res = calculate_intraday_redispatch(params)
+        _assert_additive_cost_reconciliation(res, tol=1e-7)
+        _assert_physical_conservation(params, res, tol=1e-7)
+        assert res["deltas"]["rt_bess_vs_hold_da_savings_eur"] >= -1e-6
+        assert res["deltas"]["hold_da_information_regret_eur"] >= -1e-6
+        assert res["deltas"]["information_regret_eur"] >= -1e-6
+
+
+@pytest.mark.parametrize(
+    ("usable_cap", "soc_min"),
+    [
+        (0.0, 0.0),
+        (1e-12, 0.0),
+        (1e-9, 0.0),
+        (1e-6, 0.0),
+        (1e-9, 1000.0),
+    ],
+)
+def test_negative_price_tiny_and_zero_usable_cap_no_crash(
+    usable_cap: float,
+    soc_min: float,
+) -> None:
+    """Scale-proportional x_tol and zero-cap guard prevent crashes on tiny usable capacity."""
+    params: dict[str, Any] = {
+        "da_demand_forecast_kw": [0.0, 0.0, 0.0, 0.0],
+        "da_pv_forecast_kw": [0.0, 0.0, 0.0, 0.0],
+        "id_demand_forecast_kw": [0.0, 0.0, 0.0, 0.0],
+        "id_pv_forecast_kw": [0.0, 0.0, 0.0, 0.0],
+        "actual_demand_kw": [0.0, 0.0, 0.0, 0.0],
+        "actual_pv_kw": [0.0, 0.0, 0.0, 0.0],
+        "da_import_price_eur_per_kwh": [-0.40, -0.35, -0.45, -0.30],
+        "da_export_price_eur_per_kwh": [-0.40, -0.35, -0.45, -0.30],
+        "id_ask_price_eur_per_kwh": [-0.38, -0.33, -0.43, -0.28],
+        "id_bid_price_eur_per_kwh": [-0.42, -0.37, -0.47, -0.32],
+        "imb_deficit_price_eur_per_kwh": [-0.35, -0.30, -0.40, -0.25],
+        "imb_surplus_price_eur_per_kwh": [-0.45, -0.40, -0.50, -0.35],
+        "bess": {
+            "capacity_kwh": soc_min + usable_cap + 1.0,
+            "max_charge_kw": 10.0,
+            "max_discharge_kw": 10.0,
+            "charge_efficiency": 0.90,
+            "discharge_efficiency": 0.90,
+            "soc_min_kwh": soc_min,
+            "soc_max_kwh": soc_min + usable_cap,
+            "soc_init_kwh": soc_min + 0.5 * usable_cap,
+            "enforce_cyclic_soc": True,
+            "degradation_cost_eur_per_kwh": 0.0,
+        },
+    }
+    res = calculate_intraday_redispatch(params)
+    _assert_additive_cost_reconciliation(res, tol=1e-8)
+    _assert_physical_conservation(params, res, tol=1e-8)
+    assert res["deltas"]["rt_bess_vs_hold_da_savings_eur"] >= -1e-9
+    assert res["deltas"]["hold_da_information_regret_eur"] >= -1e-9
+
+
+def test_negative_price_infeasible_trajectory_raises() -> None:
+    """Infeasible terminal SoC under negative prices raises ValueError cleanly."""
+    params = _make_base_params(horizon=1)
+    params["da_import_price_eur_per_kwh"] = [-0.30]
+    params["da_export_price_eur_per_kwh"] = [-0.30]
+    params["id_ask_price_eur_per_kwh"] = [-0.28]
+    params["id_bid_price_eur_per_kwh"] = [-0.32]
+    params["imb_deficit_price_eur_per_kwh"] = [-0.25]
+    params["imb_surplus_price_eur_per_kwh"] = [-0.35]
+    params["bess"]["soc_init_kwh"] = 10.0
+    params["bess"]["terminal_soc_min_kwh"] = 85.0
+    with pytest.raises(ValueError, match="Infeasible BESS trajectory"):
+        calculate_intraday_redispatch(params)
+
+
+def test_negative_price_168h_15min_runtime_and_feasibility() -> None:
+    """Sustained 168h 15-min (672-step) negative-price horizon stays fast and exact."""
+    steps = 672
+    rng = random.Random(16815)
+    da_imp = [
+        -0.15 - 0.15 * math.sin(2.0 * math.pi * i / 96) + rng.uniform(-0.04, 0.04)
+        for i in range(steps)
+    ]
+    da_exp = [p - 0.02 for p in da_imp]
+    id_ask = [p + 0.02 for p in da_imp]
+    id_bid = [p - 0.02 for p in da_exp]
+    imb_def = [a + 0.05 for a in id_ask]
+    imb_surp = [b - 0.05 for b in id_bid]
+
+    da_d = [40.0 + 15.0 * math.sin(2.0 * math.pi * i / 96) for i in range(steps)]
+    da_pv = [
+        max(0.0, 30.0 * math.sin(2.0 * math.pi * ((i % 96) - 24) / 48))
+        for i in range(steps)
+    ]
+    params: dict[str, Any] = {
+        "da_demand_forecast_kw": da_d,
+        "da_pv_forecast_kw": da_pv,
+        "id_demand_forecast_kw": [d * 1.02 for d in da_d],
+        "id_pv_forecast_kw": [p * 0.97 for p in da_pv],
+        "actual_demand_kw": [d * 1.03 for d in da_d],
+        "actual_pv_kw": [p * 0.95 for p in da_pv],
+        "da_import_price_eur_per_kwh": da_imp,
+        "da_export_price_eur_per_kwh": da_exp,
+        "id_ask_price_eur_per_kwh": id_ask,
+        "id_bid_price_eur_per_kwh": id_bid,
+        "imb_deficit_price_eur_per_kwh": imb_def,
+        "imb_surplus_price_eur_per_kwh": imb_surp,
+        "grid_import_limit_kw": 200.0,
+        "grid_export_limit_kw": 200.0,
+        "dt_hours": 0.25,
+        "bess": {
+            "capacity_kwh": 100.0,
+            "max_charge_kw": 40.0,
+            "max_discharge_kw": 40.0,
+            "charge_efficiency": 0.90,
+            "discharge_efficiency": 0.90,
+            "soc_min_kwh": 10.0,
+            "soc_max_kwh": 90.0,
+            "soc_init_kwh": 50.0,
+            "enforce_cyclic_soc": True,
+            "degradation_cost_eur_per_kwh": 0.002,
+        },
+    }
+
+    t0 = time.perf_counter()
+    res = calculate_intraday_redispatch(params)
+    elapsed = time.perf_counter() - t0
+
+    assert elapsed < 5.0, f"168h 15-min negative-price run too slow: {elapsed:.3f}s"
+    _assert_additive_cost_reconciliation(res, tol=1e-7)
+    _assert_physical_conservation(params, res, tol=1e-7)
+    assert res["deltas"]["rt_bess_vs_hold_da_savings_eur"] >= -1e-6
+    assert res["deltas"]["hold_da_information_regret_eur"] >= -1e-6
+    assert res["deltas"]["information_regret_eur"] >= -1e-6

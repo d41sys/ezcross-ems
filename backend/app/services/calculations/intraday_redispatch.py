@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import heapq
 import math
+from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -32,6 +33,7 @@ from typing import Any
 _SLOPE_TOL: float = 1e-12
 _TRIM_TOL: float = 1e-12
 _BOUND_TOL: float = 1e-9
+_MAX_PWL_POINTS: int = 256
 _DEFAULT_GRID_LIMIT_KW: float = 1_000_000.0
 _DEFAULT_VOLL_EUR_PER_KWH: float = 3.0
 
@@ -73,11 +75,14 @@ class _OrderBookStep:
 
 @dataclass(frozen=True)
 class _PwlFunction:
-    """Convex piecewise-linear function defined by domain start and (width, slope) segments."""
+    """Piecewise-linear stage cost function defined by domain and (width, slope) segments."""
 
     x_min: float
     x_max: float
     segments: tuple[tuple[float, float], ...]
+    neg_segments: tuple[tuple[float, float], ...] = ()
+    pos_segments: tuple[tuple[float, float], ...] = ()
+    is_convex: bool = True
 
 
 @dataclass(frozen=True)
@@ -960,9 +965,33 @@ def _build_storage_step_function(
         else pb_hi * dt_hours / bess.discharge_efficiency
     )
 
-    combined = neg_segs + pos_segs
-    convex_segs = _lower_convex_hull_segments(delta_min, combined)
-    return _PwlFunction(x_min=delta_min, x_max=delta_max, segments=convex_segs)
+    neg_merged = _merge_sorted_segments(neg_segs)
+    pos_merged = _merge_sorted_segments(pos_segs)
+
+    is_convex = True
+    if neg_merged and pos_merged:
+        if neg_merged[-1][1] > pos_merged[0][1] + _SLOPE_TOL:
+            is_convex = False
+
+    if is_convex:
+        convex_segs = _merge_sorted_segments(neg_merged + pos_merged)
+        return _PwlFunction(
+            x_min=delta_min,
+            x_max=delta_max,
+            segments=convex_segs,
+            neg_segments=neg_merged,
+            pos_segments=pos_merged,
+            is_convex=True,
+        )
+
+    return _PwlFunction(
+        x_min=delta_min,
+        x_max=delta_max,
+        segments=neg_merged + pos_merged,
+        neg_segments=neg_merged,
+        pos_segments=pos_merged,
+        is_convex=False,
+    )
 
 
 def _trim_left(
@@ -1037,17 +1066,668 @@ def _optimal_delta_interval(
     return (d_lo, d_hi)
 
 
+def _eval_pwl(verts: Sequence[tuple[float, float]], x: float) -> float:
+    """Evaluate a continuous PWL function defined by sorted (x, y) vertices."""
+    n = len(verts)
+    if n == 1 or x <= verts[0][0]:
+        return verts[0][1]
+    if x >= verts[-1][0]:
+        return verts[-1][1]
+    lo = 0
+    hi = n - 1
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        if verts[mid][0] <= x:
+            lo = mid
+        else:
+            hi = mid
+    x0, y0 = verts[lo]
+    x1, y1 = verts[hi]
+    dx = x1 - x0
+    if dx <= 0.0:
+        return min(y0, y1)
+    return y0 + ((x - x0) / dx) * (y1 - y0)
+
+
+def _clean_pwl(
+    verts: Sequence[tuple[float, float]],
+    x_tol: float,
+) -> list[tuple[float, float]]:
+    """Deduplicate near-identical x vertices and drop strictly collinear interior points."""
+    if len(verts) <= 1:
+        return list(verts)
+
+    dedup: list[tuple[float, float]] = [verts[0]]
+    last_idx = len(verts) - 1
+    for i in range(1, len(verts)):
+        x, y = verts[i]
+        px, py = dedup[-1]
+        if x - px <= x_tol:
+            if i == last_idx:
+                if len(dedup) == 1:
+                    dedup[0] = (px, min(py, y))
+                else:
+                    dedup[-1] = (x, min(py, y))
+            elif y < py:
+                dedup[-1] = (px, y)
+        else:
+            dedup.append((x, y))
+
+    if len(dedup) <= 2:
+        return dedup
+
+    # Drop collinear interior vertices by scale-proportional vertical chord deviation
+    max_abs_y = 0.0
+    for _, y in dedup:
+        ay = y if y >= 0.0 else -y
+        if ay > max_abs_y:
+            max_abs_y = ay
+    y_tol = _SLOPE_TOL * max_abs_y
+
+    out: list[tuple[float, float]] = [dedup[0]]
+    n_dedup = len(dedup)
+    for i in range(1, n_dedup - 1):
+        x0, y0 = out[-1]
+        x1, y1 = dedup[i]
+        x2, y2 = dedup[i + 1]
+        dx = x2 - x0
+        if dx <= x_tol:
+            continue
+        y_chord = y0 + ((x1 - x0) / dx) * (y2 - y0)
+        diff = y1 - y_chord
+        if diff < 0.0:
+            diff = -diff
+        if diff <= y_tol:
+            continue
+        out.append((x1, y1))
+    out.append(dedup[-1])
+    return out
+
+
+def _compress_pwl(
+    verts: list[tuple[float, float]],
+    max_points: int,
+    x_tol: float,
+) -> list[tuple[float, float]]:
+    """Reduce PWL vertex count to <= max_points via min-vertical-deviation pruning.
+
+    Preserves both domain endpoints so reachable SoC intervals stay exact.
+    """
+    n = len(verts)
+    if n <= max_points or max_points < 2:
+        return verts
+
+    prev_idx = [i - 1 for i in range(n)]
+    next_idx = [i + 1 for i in range(n)]
+    alive = [True] * n
+    cur_err = [math.inf] * n
+
+    def _vertex_err(idx: int) -> float:
+        li = prev_idx[idx]
+        ri = next_idx[idx]
+        xl, yl = verts[li]
+        xi, yi = verts[idx]
+        xr, yr = verts[ri]
+        dx = xr - xl
+        if dx <= x_tol:
+            return 0.0
+        y_chord = yl + ((xi - xl) / dx) * (yr - yl)
+        return abs(yi - y_chord)
+
+    heap: list[tuple[float, int]] = []
+    for i in range(1, n - 1):
+        err = _vertex_err(i)
+        cur_err[i] = err
+        heapq.heappush(heap, (err, i))
+
+    remaining = n
+    while remaining > max_points and heap:
+        err, i = heapq.heappop(heap)
+        if not alive[i] or err != cur_err[i]:
+            continue
+        alive[i] = False
+        remaining -= 1
+        li = prev_idx[i]
+        ri = next_idx[i]
+        next_idx[li] = ri
+        prev_idx[ri] = li
+        if li > 0:
+            new_err = _vertex_err(li)
+            cur_err[li] = new_err
+            heapq.heappush(heap, (new_err, li))
+        if ri < n - 1:
+            new_err = _vertex_err(ri)
+            cur_err[ri] = new_err
+            heapq.heappush(heap, (new_err, ri))
+
+    return [verts[i] for i in range(n) if alive[i]]
+
+
+def _clip_pwl(
+    verts: Sequence[tuple[float, float]],
+    box_lo: float,
+    box_hi: float,
+    x_tol: float,
+) -> list[tuple[float, float]]:
+    """Restrict a PWL function to [box_lo, box_hi]; return [] if disjoint."""
+    if not verts:
+        return []
+    x_first = verts[0][0]
+    x_last = verts[-1][0]
+    if x_last < box_lo - x_tol or x_first > box_hi + x_tol:
+        return []
+
+    left = max(x_first, box_lo)
+    right = min(x_last, box_hi)
+    if left >= right - x_tol:
+        mid = min(box_hi, max(box_lo, 0.5 * (left + right)))
+        x_eval = min(x_last, max(x_first, mid))
+        return [(mid, _eval_pwl(verts, x_eval))]
+
+    out: list[tuple[float, float]] = [(left, _eval_pwl(verts, left))]
+    for x, y in verts:
+        if left + x_tol < x < right - x_tol:
+            out.append((x, y))
+    out.append((right, _eval_pwl(verts, right)))
+    return _clean_pwl(out, x_tol)
+
+
+def _sliding_min_steps(
+    f: Sequence[tuple[float, float]],
+    width: float,
+) -> list[tuple[float, float, float]]:
+    """Compute piecewise-constant lower envelope of [(x_i, x_i + width, y_i)] in O(n)."""
+    n = len(f)
+    dq: deque[tuple[float, float]] = deque()
+    steps: list[tuple[float, float, float]] = []
+    i_add = 0
+    i_exp = 0
+
+    while i_add < n or i_exp < n:
+        next_add = f[i_add][0] if i_add < n else math.inf
+        next_exp = f[i_exp][0] + width if i_exp < n else math.inf
+        t_cur = next_add if next_add <= next_exp else next_exp
+
+        while i_exp < n and f[i_exp][0] + width <= t_cur:
+            i_exp += 1
+        while dq and dq[0][0] <= t_cur:
+            dq.popleft()
+
+        while i_add < n and f[i_add][0] <= t_cur:
+            xi, yi = f[i_add]
+            exp_x = xi + width
+            while dq and dq[-1][1] >= yi:
+                dq.pop()
+            dq.append((exp_x, yi))
+            i_add += 1
+
+        if not dq:
+            continue
+
+        n_add = f[i_add][0] if i_add < n else math.inf
+        n_exp = f[i_exp][0] + width if i_exp < n else math.inf
+        t_next = n_add if n_add <= n_exp else n_exp
+        if math.isfinite(t_next) and t_next > t_cur:
+            h_val = dq[0][1]
+            if steps and steps[-1][2] == h_val and steps[-1][1] == t_cur:
+                steps[-1] = (steps[-1][0], t_next, h_val)
+            else:
+                steps.append((t_cur, t_next, h_val))
+    return steps
+
+
+def _clamp_pwl_by_steps(
+    curve: Sequence[tuple[float, float]],
+    steps: Sequence[tuple[float, float, float]],
+    x_tol: float,
+) -> list[tuple[float, float]]:
+    """Return pointwise minimum of a continuous PWL curve and piecewise-constant steps."""
+    if not steps or len(curve) <= 1:
+        return list(curve)
+
+    out: list[tuple[float, float]] = []
+    n_steps = len(steps)
+    is_ = 0
+
+    for ic in range(len(curve) - 1):
+        x0, y0 = curve[ic]
+        x1, y1 = curve[ic + 1]
+        dx = x1 - x0
+        if dx <= 0.0:
+            continue
+        slope = (y1 - y0) / dx
+        x_cur = x0
+        while x_cur < x1:
+            while is_ < n_steps and steps[is_][1] <= x_cur:
+                is_ += 1
+            if is_ >= n_steps or steps[is_][0] >= x1:
+                out.append((x_cur, y0 + (x_cur - x0) * slope))
+                x_cur = x1
+            elif steps[is_][0] > x_cur:
+                x_next = steps[is_][0]
+                out.append((x_cur, y0 + (x_cur - x0) * slope))
+                x_cur = x_next
+            else:
+                s_hi = steps[is_][1]
+                h_val = steps[is_][2]
+                x_next = x1 if x1 <= s_hi else s_hi
+                m0 = y0 + (x_cur - x0) * slope
+                m1 = y0 + (x_next - x0) * slope
+                out.append((x_cur, m0 if m0 <= h_val else h_val))
+                if (m0 < h_val and m1 > h_val) or (m0 > h_val and m1 < h_val):
+                    t = (h_val - m0) / (m1 - m0)
+                    xc = x_cur + t * (x_next - x_cur)
+                    if x_cur + x_tol < xc < x_next - x_tol:
+                        out.append((xc, h_val))
+                x_cur = x_next
+
+    end_x, end_y = curve[-1]
+    while is_ < n_steps and steps[is_][1] < end_x:
+        is_ += 1
+    if is_ < n_steps and steps[is_][0] <= end_x <= steps[is_][1]:
+        h_end = steps[is_][2]
+        if h_end < end_y:
+            end_y = h_end
+    out.append((end_x, end_y))
+    return _clean_pwl(out, x_tol)
+
+
+def _convolve_single_segment(
+    verts: Sequence[tuple[float, float]],
+    width: float,
+    slope: float,
+    x_tol: float,
+) -> list[tuple[float, float]]:
+    """Exact O(n) infimal convolution of any PWL curve with segment [0, width] of given slope."""
+    if width <= 0.0 or not verts:
+        return list(verts)
+
+    if len(verts) == 1:
+        x0, y0 = verts[0]
+        return [(x0, y0), (x0 + width, y0 + width * slope)]
+
+    x_ref = verts[0][0]
+    tilted = [(x, y - slope * (x - x_ref)) for x, y in verts]
+    steps = _sliding_min_steps(tilted, width)
+
+    a = tilted[0][0]
+    b = tilted[-1][0]
+    shifted = [(x + width, y) for x, y in tilted]
+
+    if a + width <= b + x_tol:
+        edge_min = _min_two_pwl(tilted, shifted, x_tol)
+        f_env = _clamp_pwl_by_steps(edge_min, steps, x_tol)
+    else:
+        left_env = _clamp_pwl_by_steps(tilted, steps, x_tol)
+        right_env = _clamp_pwl_by_steps(shifted, steps, x_tol)
+        f_env = _clean_pwl(left_env + right_env, x_tol)
+
+    return [(x, y + slope * (x - x_ref)) for x, y in f_env]
+
+
+def _convolve_convex_branch(
+    verts: Sequence[tuple[float, float]],
+    branch_x_min: float,
+    branch_y_start: float,
+    branch_segs: Sequence[tuple[float, float]],
+    box_lo: float,
+    box_hi: float,
+    x_tol: float,
+    max_points: int,
+) -> list[tuple[float, float]]:
+    """Exact associative infimal convolution of any PWL curve with a convex stage branch."""
+    cur = [(x + branch_x_min, y + branch_y_start) for x, y in verts]
+    rem_w = math.fsum(w for w, _ in branch_segs if w > 0.0)
+    cur = _clip_pwl(cur, box_lo - rem_w, box_hi, x_tol)
+    if not cur:
+        return []
+    for w, s in branch_segs:
+        if w > 0.0:
+            rem_w -= w
+            if rem_w < 0.0:
+                rem_w = 0.0
+            cur = _convolve_single_segment(cur, w, s, x_tol)
+            cur = _clip_pwl(cur, box_lo - rem_w, box_hi, x_tol)
+            if not cur:
+                return []
+            if len(cur) > max_points:
+                cur = _compress_pwl(cur, max_points, x_tol)
+    return cur
+
+
+def _min_two_pwl(
+    a: Sequence[tuple[float, float]],
+    b: Sequence[tuple[float, float]],
+    x_tol: float,
+) -> list[tuple[float, float]]:
+    """Compute the exact pointwise lower envelope of two overlapping PWL curves."""
+    na = len(a)
+    nb = len(b)
+    if na == 0:
+        return list(b)
+    if nb == 0:
+        return list(a)
+    if na == 1 and nb == 1:
+        return [(a[0][0], min(a[0][1], b[0][1]))]
+    if na == 1:
+        xa, ya = a[0]
+        if abs(xa - b[0][0]) <= x_tol:
+            return [(b[0][0], min(ya, b[0][1]))] + list(b[1:])
+        if abs(xa - b[-1][0]) <= x_tol:
+            return list(b[:-1]) + [(b[-1][0], min(ya, b[-1][1]))]
+        return list(b)
+    if nb == 1:
+        xb, yb = b[0]
+        if abs(xb - a[0][0]) <= x_tol:
+            return [(a[0][0], min(yb, a[0][1]))] + list(a[1:])
+        if abs(xb - a[-1][0]) <= x_tol:
+            return list(a[:-1]) + [(a[-1][0], min(yb, a[-1][1]))]
+        return list(a)
+
+    ax_lo = a[0][0]
+    ax_hi = a[-1][0]
+    bx_lo = b[0][0]
+    bx_hi = b[-1][0]
+    ov_lo = max(ax_lo, bx_lo)
+    ov_hi = min(ax_hi, bx_hi)
+
+    out: list[tuple[float, float]] = []
+
+    if ax_lo < ov_lo - x_tol:
+        for pt in a:
+            if pt[0] < ov_lo - x_tol:
+                out.append(pt)
+            else:
+                break
+    elif bx_lo < ov_lo - x_tol:
+        for pt in b:
+            if pt[0] < ov_lo - x_tol:
+                out.append(pt)
+            else:
+                break
+
+    if ov_hi <= ov_lo + x_tol:
+        mid = 0.5 * (ov_lo + ov_hi)
+        ya = _eval_pwl(a, min(ax_hi, max(ax_lo, mid)))
+        yb = _eval_pwl(b, min(bx_hi, max(bx_lo, mid)))
+        out.append((mid, min(ya, yb)))
+    else:
+        ia = 0
+        while ia + 1 < na - 1 and a[ia + 1][0] <= ov_lo:
+            ia += 1
+        ib = 0
+        while ib + 1 < nb - 1 and b[ib + 1][0] <= ov_lo:
+            ib += 1
+
+        x_cur = ov_lo
+        while x_cur < ov_hi:
+            while ia + 1 < na - 1 and a[ia + 1][0] <= x_cur:
+                ia += 1
+            while ib + 1 < nb - 1 and b[ib + 1][0] <= x_cur:
+                ib += 1
+
+            ax0, ay0 = a[ia]
+            ax1, ay1 = a[ia + 1]
+            bx0, by0 = b[ib]
+            bx1, by1 = b[ib + 1]
+            x_next = min(ov_hi, ax1, bx1)
+            if x_next <= x_cur:
+                break
+
+            adx = ax1 - ax0
+            bdx = bx1 - bx0
+            ya0 = ay0 + ((x_cur - ax0) / adx) * (ay1 - ay0) if adx > 0.0 else ay0
+            ya1 = ay0 + ((x_next - ax0) / adx) * (ay1 - ay0) if adx > 0.0 else ay1
+            yb0 = by0 + ((x_cur - bx0) / bdx) * (by1 - by0) if bdx > 0.0 else by0
+            yb1 = by0 + ((x_next - bx0) / bdx) * (by1 - by0) if bdx > 0.0 else by1
+
+            out.append((x_cur, min(ya0, yb0)))
+
+            d0 = ya0 - yb0
+            d1 = ya1 - yb1
+            if (d0 > 0.0 and d1 < 0.0) or (d0 < 0.0 and d1 > 0.0):
+                t = d0 / (d0 - d1)
+                xc = x_cur + t * (x_next - x_cur)
+                yc = ya0 + t * (ya1 - ya0)
+                if x_cur + x_tol < xc < x_next - x_tol:
+                    out.append((xc, yc))
+
+            x_cur = x_next
+
+        out.append((ov_hi, min(_eval_pwl(a, ov_hi), _eval_pwl(b, ov_hi))))
+
+    if ax_hi > ov_hi + x_tol:
+        for pt in a:
+            if pt[0] > ov_hi + x_tol:
+                out.append(pt)
+    elif bx_hi > ov_hi + x_tol:
+        for pt in b:
+            if pt[0] > ov_hi + x_tol:
+                out.append(pt)
+
+    return _clean_pwl(out, x_tol)
+
+
+def _build_stage_pwl_and_branches(
+    fn: _PwlFunction,
+    x_tol: float,
+) -> tuple[
+    list[tuple[float, float]],
+    list[tuple[float, float, float, tuple[tuple[float, float], ...]]],
+]:
+    """Return exact stage-cost vertices and convex branches for one step function."""
+    if fn.is_convex:
+        verts: list[tuple[float, float]] = [(fn.x_min, 0.0)]
+        x_cur = fn.x_min
+        y_cur = 0.0
+        for w, s in fn.segments:
+            if w > 0.0:
+                x_cur += w
+                y_cur += w * s
+                verts.append((x_cur, y_cur))
+        if len(verts) >= 2:
+            verts[-1] = (fn.x_max, verts[-1][1])
+        branches = [(fn.x_min, fn.x_max, 0.0, fn.segments)]
+        return (_clean_pwl(verts, x_tol), branches)
+
+    y_neg_start = -math.fsum(w * s for w, s in fn.neg_segments)
+    verts = [(fn.x_min, y_neg_start)]
+    x_cur = fn.x_min
+    y_cur = y_neg_start
+    for w, s in fn.neg_segments:
+        if w > 0.0:
+            x_cur += w
+            y_cur += w * s
+            verts.append((x_cur, y_cur))
+    verts[-1] = (0.0, 0.0)
+
+    x_cur = 0.0
+    y_cur = 0.0
+    for w, s in fn.pos_segments:
+        if w > 0.0:
+            x_cur += w
+            y_cur += w * s
+            verts.append((x_cur, y_cur))
+    if len(verts) >= 2:
+        verts[-1] = (fn.x_max, verts[-1][1])
+
+    branches = [
+        (fn.x_min, 0.0, y_neg_start, fn.neg_segments),
+        (0.0, fn.x_max, 0.0, fn.pos_segments),
+    ]
+    return (_clean_pwl(verts, x_tol), branches)
+
+
+def _solve_bess_dp_nonconvex(
+    step_fns: Sequence[_PwlFunction],
+    bess: _BessSpec,
+) -> list[float]:
+    """Exact continuous PWL lower-envelope Bellman solver for single-mode BESS dispatch.
+
+    Handles concave negative-price kinks at delta_e = 0 without convex-hull
+    relaxation, using scale-proportional tolerances and bounded PWL vertex
+    compression for predictable runtime on long negative-price horizons.
+    """
+    horizon = len(step_fns)
+    e_min = bess.soc_min_kwh
+    e_max = bess.soc_max_kwh
+    usable_cap = e_max - e_min
+    if usable_cap <= 0.0:
+        return [bess.soc_init_kwh] * (horizon + 1)
+
+    x_tol = 1e-12 * usable_cap
+    rel_init = bess.soc_init_kwh - e_min
+    rel_t_min = bess.terminal_soc_min_kwh - e_min
+    rel_t_max = bess.terminal_soc_max_kwh - e_min
+
+    v_table: list[list[tuple[float, float]]] = [[(rel_init, 0.0)]]
+    stage_pwls: list[list[tuple[float, float]]] = []
+
+    for t in range(horizon):
+        fn = step_fns[t]
+        v_prev = v_table[t]
+        g_verts, branches = _build_stage_pwl_and_branches(fn, x_tol)
+        stage_pwls.append(g_verts)
+
+        lo_e = v_prev[0][0] + fn.x_min
+        hi_e = v_prev[-1][0] + fn.x_max
+        box_lo = rel_t_min if t == horizon - 1 else 0.0
+        box_hi = rel_t_max if t == horizon - 1 else usable_cap
+
+        if hi_e < box_lo - _BOUND_TOL or lo_e > box_hi + _BOUND_TOL:
+            raise ValueError(
+                f"Infeasible BESS trajectory at step {t}: reachable SoC "
+                f"[{e_min + lo_e:.6f}, {e_min + hi_e:.6f}] does not intersect "
+                f"[{e_min + box_lo:.6f}, {e_min + box_hi:.6f}]"
+            )
+
+        if hi_e <= box_lo + x_tol:
+            v_next: list[tuple[float, float]] = [(box_lo, 0.0)]
+        elif lo_e >= box_hi - x_tol:
+            v_next = [(box_hi, 0.0)]
+        else:
+            branch_envs: list[list[tuple[float, float]]] = []
+            for bx_min, _bx_max, by_start, b_segs in branches:
+                clipped = _convolve_convex_branch(
+                    v_prev,
+                    bx_min,
+                    by_start,
+                    b_segs,
+                    box_lo,
+                    box_hi,
+                    x_tol,
+                    _MAX_PWL_POINTS,
+                )
+                if clipped:
+                    branch_envs.append(clipped)
+
+            if not branch_envs:
+                mid = min(
+                    box_hi, max(box_lo, 0.5 * (max(lo_e, box_lo) + min(hi_e, box_hi)))
+                )
+                v_next = [(mid, 0.0)]
+            elif len(branch_envs) == 1:
+                v_next = branch_envs[0]
+            else:
+                v_next = _min_two_pwl(branch_envs[0], branch_envs[1], x_tol)
+
+            if len(v_next) > _MAX_PWL_POINTS:
+                v_next = _compress_pwl(v_next, _MAX_PWL_POINTS, x_tol)
+
+            # Re-zero minimum value at each step to prevent floating-point drift
+            min_y = min(y for _, y in v_next)
+            v_next = [(x, y - min_y) for x, y in v_next]
+
+        v_table.append(v_next)
+
+    # Backward trajectory recovery using exact stage costs
+    rel_soc = [0.0] * (horizon + 1)
+    v_term = v_table[horizon]
+    best_x = v_term[0][0]
+    best_y = v_term[0][1]
+    best_dist = abs(best_x - rel_init)
+    v_term_scale = max((abs(y) for _, y in v_term), default=0.0)
+    for x, y in v_term[1:]:
+        tol = _SLOPE_TOL * max(v_term_scale, abs(y), abs(best_y))
+        dist = abs(x - rel_init)
+        if y < best_y - tol or (abs(y - best_y) <= tol and dist < best_dist - x_tol):
+            best_x = x
+            best_y = y
+            best_dist = dist
+    rel_soc[horizon] = best_x
+
+    for t in range(horizon - 1, -1, -1):
+        v_prev = v_table[t]
+        g_verts = stage_pwls[t]
+        fn = step_fns[t]
+        e_next = rel_soc[t + 1]
+        a_t = v_prev[0][0]
+        b_t = v_prev[-1][0]
+        u_lo = max(a_t, e_next - fn.x_max)
+        u_hi = min(b_t, e_next - fn.x_min)
+
+        if u_lo >= u_hi - x_tol:
+            rel_soc[t] = min(b_t, max(a_t, 0.5 * (u_lo + u_hi)))
+            continue
+
+        candidates: list[float] = [u_lo, u_hi]
+        if u_lo < e_next < u_hi:
+            candidates.append(e_next)
+        for vx, _ in v_prev:
+            if u_lo < vx < u_hi:
+                candidates.append(vx)
+        for gx, _ in g_verts:
+            ce = e_next - gx
+            if u_lo < ce < u_hi:
+                candidates.append(ce)
+
+        step_scale = max(
+            max((abs(vy) for _, vy in v_prev), default=0.0),
+            max((abs(gy) for _, gy in g_verts), default=0.0),
+        )
+        chosen_e = u_lo
+        chosen_val = math.inf
+        chosen_dist = math.inf
+        for cand in candidates:
+            delta_e = min(fn.x_max, max(fn.x_min, e_next - cand))
+            val = _eval_pwl(v_prev, cand) + _eval_pwl(g_verts, delta_e)
+            dist = abs(cand - e_next)
+            tol = _SLOPE_TOL * max(
+                step_scale,
+                abs(val),
+                abs(chosen_val) if math.isfinite(chosen_val) else 0.0,
+            )
+            if val < chosen_val - tol or (
+                abs(val - chosen_val) <= tol and dist < chosen_dist - x_tol
+            ):
+                chosen_val = val
+                chosen_e = cand
+                chosen_dist = dist
+        rel_soc[t] = chosen_e
+
+    soc = [0.0] * (horizon + 1)
+    soc[0] = bess.soc_init_kwh
+    for t in range(1, horizon + 1):
+        box_lo_abs = bess.terminal_soc_min_kwh if t == horizon else e_min
+        box_hi_abs = bess.terminal_soc_max_kwh if t == horizon else e_max
+        soc[t] = min(box_hi_abs, max(box_lo_abs, e_min + rel_soc[t]))
+    return soc
+
+
 def _solve_bess_dp(
     step_fns: Sequence[_PwlFunction],
     bess: _BessSpec,
 ) -> list[float]:
-    """Exact O(T log T) convex piecewise-linear Bellman solver for 1D BESS dispatch.
+    """Exact BESS Bellman solver: O(T log T) convex DP, PWL lower-envelope for non-convex kinks.
 
     Returns an optimal energy trajectory ``soc[0..T]`` (length ``T + 1``).
     """
     horizon = len(step_fns)
     if not bess.active:
         return [bess.soc_init_kwh] * (horizon + 1)
+
+    if any(not fn.is_convex for fn in step_fns):
+        return _solve_bess_dp_nonconvex(step_fns, bess)
 
     e_min = bess.soc_min_kwh
     e_max = bess.soc_max_kwh
