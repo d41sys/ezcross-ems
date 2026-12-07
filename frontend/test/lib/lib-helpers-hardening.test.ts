@@ -230,6 +230,123 @@ describe('network-topology hardening', () => {
     const filtered = filterTopologyTree(root, { lecId: Number.NaN })
     expect(filtered.id).toBe('mvBus')
     expect(filtered.children.map((node) => node.id)).toEqual(['lvBus-0'])
+    expect(() => JSON.stringify(filtered)).not.toThrow()
+  })
+
+  it('returns an acyclic spanning copy from filterTopologyTree when no node matches on a cyclic graph', () => {
+    const child: TopologyNode = {
+      id: 'lvBus-0',
+      type: 'lv-bus',
+      label: 'LV',
+      children: [],
+      metadata: { voltage_level: '0.4 kV' },
+    }
+    const root: TopologyNode = {
+      id: 'mvBus',
+      type: 'substation',
+      label: 'MV',
+      children: [child],
+      metadata: { voltage_level: '10 kV' },
+    }
+    child.children.push(root, child)
+    root.children.push(root)
+
+    // Filter matches nothing (no node has nodeType === 'transformer' or voltageLevel === '999 kV')
+    const filtered = filterTopologyTree(root, { nodeType: 'transformer', voltageLevel: '999 kV' })
+    expect(filtered).not.toBe(root)
+    expect(filtered.id).toBe('mvBus')
+    expect(filtered.children.map((node) => node.id)).toEqual(['lvBus-0'])
+    expect(filtered.children[0].children).toEqual([])
+    expect(() => JSON.stringify(filtered)).not.toThrow()
+  })
+
+  it('handles deep 20,000-node chains in filterTopologyTree without call stack overflow', () => {
+    const depth = 20_000
+    let current: TopologyNode = {
+      id: `node-${depth - 1}`,
+      type: 'building',
+      label: 'Leaf building',
+      children: [],
+      metadata: { lec_id: 42, voltage_level: '0.4 kV' },
+    }
+    for (let i = depth - 2; i >= 0; i -= 1) {
+      current = {
+        id: `node-${i}`,
+        type: 'lv-bus',
+        label: `Bus ${i}`,
+        children: [current],
+        metadata: { voltage_level: '0.4 kV' },
+      }
+    }
+    const root = current
+
+    // Matching leaf filter walks entire 20,000-node chain iteratively
+    const matched = filterTopologyTree(root, { nodeType: 'building', lecId: 42 })
+    let count = 0
+    let cursor: TopologyNode | undefined = matched
+    let lastId = ''
+    while (cursor) {
+      count += 1
+      lastId = cursor.id
+      cursor = cursor.children[0]
+    }
+    expect(count).toBe(depth)
+    expect(lastId).toBe(`node-${depth - 1}`)
+
+    // Non-matching filter also builds spanning fallback iteratively without stack overflow
+    const fallback = filterTopologyTree(root, { nodeType: 'transformer' })
+    let fallbackCount = 0
+    let fallbackCursor: TopologyNode | undefined = fallback
+    while (fallbackCursor) {
+      fallbackCount += 1
+      fallbackCursor = fallbackCursor.children[0]
+    }
+    expect(fallbackCount).toBe(depth)
+  })
+
+  it('processes diamond DAGs in linear time in filterTopologyTree without exponential blowup', () => {
+    // 40-level diamond DAG has 2^40 (> 10^12) distinct root-to-leaf paths,
+    // which would hang exponential path-based traversal but finishes linearly over a spanning view.
+    const levels = 40
+    let next: TopologyNode = {
+      id: 'leaf-building',
+      type: 'building',
+      label: 'Target',
+      children: [],
+      metadata: { lec_id: 9, voltage_level: '0.4 kV' },
+    }
+
+    for (let i = levels - 1; i >= 0; i -= 1) {
+      const left: TopologyNode = {
+        id: `left-${i}`,
+        type: 'lv-bus',
+        label: `Left ${i}`,
+        children: [next],
+        metadata: { voltage_level: '0.4 kV' },
+      }
+      const right: TopologyNode = {
+        id: `right-${i}`,
+        type: 'lv-bus',
+        label: `Right ${i}`,
+        children: [next],
+        metadata: { voltage_level: '0.4 kV' },
+      }
+      next = {
+        id: `join-${i}`,
+        type: 'substation',
+        label: `Join ${i}`,
+        children: [left, right],
+        metadata: { voltage_level: '10 kV' },
+      }
+    }
+
+    const matched = filterTopologyTree(next, { nodeType: 'building', lecId: 9 })
+    expect(matched.id).toBe('join-0')
+    expect(JSON.stringify(matched)).toContain('leaf-building')
+
+    const unmatched = filterTopologyTree(next, { nodeType: 'transformer' })
+    expect(unmatched.id).toBe('join-0')
+    expect(() => JSON.stringify(unmatched)).not.toThrow()
   })
 
   it('returns finite zero bounds for empty layouts and handles sparse/NaN depths and card heights', () => {

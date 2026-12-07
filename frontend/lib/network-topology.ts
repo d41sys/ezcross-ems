@@ -283,14 +283,11 @@ function safeChildren(node: TopologyNode): TopologyNode[] {
     : []
 }
 
-/**
- * Lay out a tree top-down, returning flat positioned nodes.
- * Cycle-safe and O(N): any back-edge or duplicate node reference is skipped.
- */
-export function layoutTopologyTree(root: TopologyNode): FlatTopologyNode[] {
-  if (!root || typeof root !== 'object') return []
-
-  // Build an acyclic spanning view so cyclic graphs cannot overflow the stack.
+function buildSpanningTree(root: TopologyNode): {
+  order: TopologyNode[]
+  spanningChildren: Map<TopologyNode, TopologyNode[]>
+} {
+  // Build an acyclic spanning view so cyclic graphs and DAGs stay O(N) without recursion.
   const spanningChildren = new Map<TopologyNode, TopologyNode[]>()
   const seen = new Set<TopologyNode>([root])
   const order: TopologyNode[] = [root]
@@ -306,6 +303,18 @@ export function layoutTopologyTree(root: TopologyNode): FlatTopologyNode[] {
     }
     spanningChildren.set(current, uniqueChildren)
   }
+
+  return { order, spanningChildren }
+}
+
+/**
+ * Lay out a tree top-down, returning flat positioned nodes.
+ * Cycle-safe and O(N): any back-edge or duplicate node reference is skipped.
+ */
+export function layoutTopologyTree(root: TopologyNode): FlatTopologyNode[] {
+  if (!root || typeof root !== 'object') return []
+
+  const { order, spanningChildren } = buildSpanningTree(root)
 
   // Compute subtree widths bottom-up in O(N).
   const widthOf = new Map<TopologyNode, number>()
@@ -565,7 +574,9 @@ export function resolveFeederCables(
 }
 
 /**
- * Filter topology tree by criteria, returning a pruned copy.
+ * Filter topology tree by criteria, returning an acyclic pruned copy.
+ * Cycle-safe and O(N): runs iteratively over a BFS spanning view so deep chains,
+ * cycles, and diamond DAGs cannot overflow the stack or blow up exponentially.
  */
 export function filterTopologyTree(
   root: TopologyNode,
@@ -590,20 +601,37 @@ export function filterTopologyTree(
     return true
   }
 
-  const ancestors = new Set<TopologyNode>()
-  function pruneNode(node: TopologyNode): TopologyNode | null {
-    if (ancestors.has(node)) return null
-    ancestors.add(node)
-    const filteredChildren = safeChildren(node)
-      .map(pruneNode)
-      .filter((n): n is TopologyNode => n !== null)
-    ancestors.delete(node)
+  const { order, spanningChildren } = buildSpanningTree(root)
 
-    if (shouldInclude(node) || filteredChildren.length > 0) {
-      return { ...node, children: filteredChildren }
+  // Prune bottom-up in reverse BFS order in O(N).
+  const pruned = new Map<TopologyNode, TopologyNode>()
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const current = order[i]
+    const filteredChildren: TopologyNode[] = []
+    for (const child of spanningChildren.get(current) ?? []) {
+      const prunedChild = pruned.get(child)
+      if (prunedChild) filteredChildren.push(prunedChild)
     }
-    return null
+
+    if (shouldInclude(current) || filteredChildren.length > 0) {
+      pruned.set(current, { ...current, children: filteredChildren })
+    }
   }
 
-  return pruneNode(root) ?? root
+  const filteredRoot = pruned.get(root)
+  if (filteredRoot) return filteredRoot
+
+  // No node matched: return an acyclic spanning copy of root rather than the raw reference.
+  const spanningCopy = new Map<TopologyNode, TopologyNode>()
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const current = order[i]
+    const copiedChildren: TopologyNode[] = []
+    for (const child of spanningChildren.get(current) ?? []) {
+      const copiedChild = spanningCopy.get(child)
+      if (copiedChild) copiedChildren.push(copiedChild)
+    }
+    spanningCopy.set(current, { ...current, children: copiedChildren })
+  }
+
+  return spanningCopy.get(root)!
 }
