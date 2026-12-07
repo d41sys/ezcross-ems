@@ -927,6 +927,131 @@ def test_potline_long_horizon_underflow_and_slope_overflow_retirement() -> None:
     assert res_2b["economics"]["dispatch_economics_parity_error_eur"] < 1e-7
 
 
+def test_potline_backward_envelope_equilibrium_boundary_regressions() -> None:
+    # Probe linearized (beta, q0) for default potline parameters at ua = 0.156
+    ua = 0.156
+    probe = optimize_potline_virtual_battery_dispatch(
+        {
+            "potline": {"heat_loss_ua_mw_per_c": ua, "nominal_power_mw": 285.0},
+            "electricity_prices_eur_per_mwh": [50.0],
+        }
+    )
+    beta = float(probe["linearized_model"]["thermal_gain_mw_th_per_mw_ac"])
+    q0 = float(probe["linearized_model"]["thermal_intercept_mw_th"])
+    t_amb = 25.0
+    t_eq_250 = t_amb + (q0 + beta * 250.0) / ua
+    t_eq_285 = t_amb + (q0 + beta * 285.0) / ua
+    t_eq_310 = t_amb + (q0 + beta * 310.0) / ua
+
+    # Counterexample A: x in {10, 20, 38, 120, 690}, t_init = terminal_max = t_eq(250)
+    for x_val in (10.0, 20.0, 38.0, 120.0, 690.0):
+        payload_a: dict[str, Any] = {
+            "potline": {
+                "heat_loss_ua_mw_per_c": ua,
+                "thermal_capacitance_mwh_per_c": ua / x_val,
+                "nominal_power_mw": 285.0,
+                "min_power_mw": 250.0,
+                "max_power_mw": 310.0,
+                "t_freeze_c": 800.0,
+                "t_max_c": 1200.0,
+            },
+            "electricity_prices_eur_per_mwh": [-50.0] * 4,
+            "dt_hours": 1.0,
+            "ambient_temp_c": t_amb,
+            "initial_bath_temp_c": t_eq_250,
+            "t_min_c": 800.0,
+            "t_max_c": 1200.0,
+            "terminal_bath_temp_max_c": t_eq_250,
+        }
+        res_a = optimize_potline_virtual_battery_dispatch(payload_a)
+        opt_a = res_a["economics"]["optimized_net_cost_eur"]
+        assert res_a["economics"]["dispatch_economics_parity_error_eur"] < 1e-9
+        assert opt_a <= res_a["economics"]["baseline_net_cost_eur"] + 1e-9
+        assert opt_a <= res_a["economics"]["baseline_same_objective_cost_eur"] + 1e-9
+        assert res_a["kpis"]["terminal_bath_temp_c"] <= t_eq_250 + 1e-8
+        assert res_a["schedule"]["baseline_bath_temp_c"][-1] <= t_eq_250 + 1e-8
+        if x_val >= 38.0:
+            lp_a = _solve_potline_dense_lp_reference(payload_a)
+            assert abs(opt_a - lp_a) < 1e-9
+            assert abs(opt_a - (-59_000.0)) < 1e-9
+        else:
+            # Verify HiGHS parity on well-conditioned terminal cap for moderate x
+            payload_a_lp = dict(payload_a)
+            payload_a_lp["terminal_bath_temp_max_c"] = t_eq_250 + 1.0
+            res_a_lp = optimize_potline_virtual_battery_dispatch(payload_a_lp)
+            lp_a_lp = _solve_potline_dense_lp_reference(payload_a_lp)
+            assert abs(res_a_lp["economics"]["optimized_net_cost_eur"] - lp_a_lp) < 1e-9
+
+    # Counterexample B: fixed-power equilibrium P = 285 MW, equal_initial terminal [T_eq, T_eq]
+    for x_val in (20.0, 30.0, 37.0, 40.0, 116.0, 120.0, 300.0, 690.0):
+        payload_b: dict[str, Any] = {
+            "potline": {
+                "heat_loss_ua_mw_per_c": ua,
+                "thermal_capacitance_mwh_per_c": ua / x_val,
+                "nominal_power_mw": 285.0,
+                "min_power_mw": 285.0,
+                "max_power_mw": 285.0,
+                "t_freeze_c": 800.0,
+                "t_max_c": 1200.0,
+            },
+            "electricity_prices_eur_per_mwh": [60.0, 80.0, 40.0, 90.0],
+            "dt_hours": 1.0,
+            "ambient_temp_c": t_amb,
+            "initial_bath_temp_c": t_eq_285,
+            "t_min_c": 800.0,
+            "t_max_c": 1200.0,
+            "terminal_bath_temp_min_c": t_eq_285,
+            "terminal_bath_temp_max_c": t_eq_285,
+        }
+        res_b = optimize_potline_virtual_battery_dispatch(payload_b)
+        lp_b = _solve_potline_dense_lp_reference(payload_b)
+        opt_b = res_b["economics"]["optimized_net_cost_eur"]
+        assert abs(opt_b - lp_b) < 1e-9
+        assert res_b["economics"]["dispatch_economics_parity_error_eur"] < 1e-9
+        assert opt_b <= res_b["economics"]["baseline_net_cost_eur"] + 1e-9
+        assert all(abs(p - 285.0) < 1e-12 for p in res_b["schedule"]["power_ac_mw"])
+
+    # Counterexample C: tau = 5h, dt = 1h, T = 200, T_init = terminal_min = T_eq(310)
+    payload_c: dict[str, Any] = {
+        "potline": {
+            "heat_loss_ua_mw_per_c": ua,
+            "thermal_capacitance_mwh_per_c": ua * 5.0,
+            "nominal_power_mw": 285.0,
+            "min_power_mw": 250.0,
+            "max_power_mw": 310.0,
+            "t_freeze_c": 800.0,
+            "t_max_c": 1200.0,
+        },
+        "electricity_prices_eur_per_mwh": [
+            50.0 + 30.0 * math.sin(2.0 * math.pi * k / 24.0) for k in range(200)
+        ],
+        "dt_hours": 1.0,
+        "ambient_temp_c": t_amb,
+        "initial_bath_temp_c": t_eq_310,
+        "t_min_c": 800.0,
+        "t_max_c": 1200.0,
+        "terminal_bath_temp_min_c": t_eq_310,
+    }
+    res_c = optimize_potline_virtual_battery_dispatch(payload_c)
+    opt_c = res_c["economics"]["optimized_net_cost_eur"]
+    assert math.isfinite(opt_c)
+    assert res_c["economics"]["dispatch_economics_parity_error_eur"] < 1e-9
+    assert opt_c <= res_c["economics"]["baseline_net_cost_eur"] + 1e-9
+    assert opt_c <= res_c["economics"]["baseline_same_objective_cost_eur"] + 1e-9
+    assert res_c["kpis"]["terminal_bath_temp_c"] >= t_eq_310 - 1e-8
+    assert res_c["schedule"]["baseline_bath_temp_c"][-1] >= t_eq_310 - 1e-8
+
+    # Counterexample C with 1 C interior terminal slack: exact HiGHS LP cross-check
+    payload_c_lp = dict(payload_c)
+    payload_c_lp["terminal_bath_temp_min_c"] = t_eq_310 - 1.0
+    res_c_lp = optimize_potline_virtual_battery_dispatch(payload_c_lp)
+    lp_c_lp = _solve_potline_dense_lp_reference(payload_c_lp)
+    opt_c_lp = res_c_lp["economics"]["optimized_net_cost_eur"]
+    assert abs(opt_c_lp - lp_c_lp) / max(1.0, abs(lp_c_lp)) < 1e-13
+    assert res_c_lp["economics"]["dispatch_economics_parity_error_eur"] < 1e-9
+    assert opt_c_lp <= res_c_lp["economics"]["baseline_net_cost_eur"] + 1e-9
+
+
 # ---------------------------------------------------------------------------
 # 5. Exact Discrete EAF Batch Scheduler vs Brute-Force & Independent MILP
 # ---------------------------------------------------------------------------

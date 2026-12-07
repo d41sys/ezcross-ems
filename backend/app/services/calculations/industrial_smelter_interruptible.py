@@ -1403,58 +1403,112 @@ def _compute_backward_thermal_envelope(
     *,
     t_init: float,
     gamma_series: tuple[float, ...],
-    drift_series: tuple[float, ...],
+    shifted_drift_series: tuple[float, ...],
     kappa_series: tuple[float, ...],
     p_min_series: tuple[float, ...],
     p_max_series: tuple[float, ...],
     t_min_series: tuple[float, ...],
     t_max_series: tuple[float, ...],
 ) -> tuple[list[float], list[float]]:
-    """Compute exact backward-feasible thermal state envelope [B_min[t], B_max[t]]
-    for t = 0..T so any trajectory inside it can satisfy all future bounds and
-    the terminal temperature target.
+    """Compute exact shifted backward-feasible thermal envelope [B_min[t], B_max[t]]
+    in coordinates ``dT = T - t_init`` for ``t = 0..T``.
+
+    Uses a contractive forward reachable envelope first for exact feasibility
+    checking without ``(1/gamma)^k`` rounding blowup, then intersects the backward
+    pre-image with ``[F_min[t], F_max[t]]`` in step-``t+1`` temperature space
+    before any division by ``gamma``.
     """
     n_steps = len(gamma_series)
-    b_min = [0.0] * (n_steps + 1)
-    b_max = [0.0] * (n_steps + 1)
-    b_min[n_steps] = t_min_series[n_steps - 1]
-    b_max[n_steps] = t_max_series[n_steps - 1]
 
-    for t in range(n_steps - 1, -1, -1):
+    # 1. Contractive forward reachable envelope [f_min[t], f_max[t]] (in dT = T - t_init)
+    f_min = [0.0] * (n_steps + 1)
+    f_max = [0.0] * (n_steps + 1)
+    for t in range(n_steps):
         gamma = gamma_series[t]
-        drift = drift_series[t]
+        sdrift = shifted_drift_series[t]
         kappa = kappa_series[t]
         p_min = p_min_series[t]
         p_max = p_max_series[t]
-        lo_curr = t_init if t == 0 else t_min_series[t - 1]
-        hi_curr = t_init if t == 0 else t_max_series[t - 1]
+        box_lo = t_min_series[t] - t_init
+        box_hi = t_max_series[t] - t_init
 
         if gamma == 0.0:
-            reach_lo = drift + kappa * p_min
-            reach_hi = drift + kappa * p_max
-            if (
-                reach_lo > b_max[t + 1] + _FEAS_TOL
-                or reach_hi < b_min[t + 1] - _FEAS_TOL
-            ):
-                raise ValueError(
-                    f"Infeasible potline thermal trajectory at zero-retention step {t}"
-                )
+            raw_lo = sdrift + kappa * p_min
+            raw_hi = sdrift + kappa * p_max
+        else:
+            raw_lo = gamma * f_min[t] + sdrift + kappa * p_min
+            raw_hi = gamma * f_max[t] + sdrift + kappa * p_max
+
+        if raw_lo > box_hi + _FEAS_TOL or raw_hi < box_lo - _FEAS_TOL:
+            raise ValueError(
+                f"Infeasible potline thermal trajectory at step {t}: "
+                f"reachable [{raw_lo + t_init:.6f}, {raw_hi + t_init:.6f}] C "
+                f"does not intersect [{t_min_series[t]:.6f}, {t_max_series[t]:.6f}] C"
+            )
+        lo = max(box_lo, raw_lo)
+        hi = min(box_hi, raw_hi)
+        if lo > hi:
+            snap = min(box_hi, max(box_lo, 0.5 * (raw_lo + raw_hi)))
+            lo = snap
+            hi = snap
+        f_min[t + 1] = lo
+        f_max[t + 1] = hi
+
+    # 2. Backward pre-image intersected with [f_min[t], f_max[t]]
+    b_min = [0.0] * (n_steps + 1)
+    b_max = [0.0] * (n_steps + 1)
+    b_min[n_steps] = f_min[n_steps]
+    b_max[n_steps] = f_max[n_steps]
+
+    for t in range(n_steps - 1, -1, -1):
+        gamma = gamma_series[t]
+        sdrift = shifted_drift_series[t]
+        kappa = kappa_series[t]
+        p_min = p_min_series[t]
+        p_max = p_max_series[t]
+        lo_curr = f_min[t]
+        hi_curr = f_max[t]
+        next_lo = b_min[t + 1]
+        next_hi = b_max[t + 1]
+
+        if gamma == 0.0:
             b_min[t] = lo_curr
             b_max[t] = hi_curr
         else:
-            req_lo = (b_min[t + 1] - drift - kappa * p_max) / gamma
-            req_hi = (b_max[t + 1] - drift - kappa * p_min) / gamma
-            b_min[t] = max(lo_curr, req_lo)
-            b_max[t] = min(hi_curr, req_hi)
-            if b_min[t] > b_max[t] + _FEAS_TOL:
-                raise ValueError(
-                    f"Infeasible potline backward thermal envelope at step {t}: "
-                    f"[{b_min[t]:.6f}, {b_max[t]:.6f}] C"
+            # Step-space tolerance bounded so geometric sum over T -> inf stays << _FEAS_TOL.
+            step_tol = min(1e-11, 1e-10 * max(0.0, 1.0 - gamma)) + 1e-14
+
+            # Lower bound: need gamma * dT + sdrift + kappa * p_max >= next_lo
+            max_at_lo = gamma * lo_curr + sdrift + kappa * p_max
+            max_at_hi = gamma * hi_curr + sdrift + kappa * p_max
+            if max_at_lo >= next_lo - step_tol:
+                req_lo = lo_curr
+            elif max_at_hi <= next_lo:
+                req_lo = hi_curr
+            else:
+                req_lo = min(
+                    hi_curr, max(lo_curr, (next_lo - sdrift - kappa * p_max) / gamma)
                 )
-            if b_min[t] > b_max[t]:
-                mid = 0.5 * (b_min[t] + b_max[t])
+
+            # Upper bound: need gamma * dT + sdrift + kappa * p_min <= next_hi
+            min_at_hi = gamma * hi_curr + sdrift + kappa * p_min
+            min_at_lo = gamma * lo_curr + sdrift + kappa * p_min
+            if min_at_hi <= next_hi + step_tol:
+                req_hi = hi_curr
+            elif min_at_lo >= next_hi:
+                req_hi = lo_curr
+            else:
+                req_hi = max(
+                    lo_curr, min(hi_curr, (next_hi - sdrift - kappa * p_min) / gamma)
+                )
+
+            if req_lo > req_hi:
+                mid = min(hi_curr, max(lo_curr, 0.5 * (req_lo + req_hi)))
                 b_min[t] = mid
                 b_max[t] = mid
+            else:
+                b_min[t] = req_lo
+                b_max[t] = req_hi
 
     return b_min, b_max
 
@@ -1464,40 +1518,39 @@ def _simulate_constant_power_baseline(
     t_init: float,
     p_nom_series: tuple[float, ...],
     gamma_series: tuple[float, ...],
-    drift_series: tuple[float, ...],
+    shifted_drift_series: tuple[float, ...],
     kappa_series: tuple[float, ...],
     p_min_series: tuple[float, ...],
     p_max_series: tuple[float, ...],
-    b_min: list[float],
-    b_max: list[float],
+    b_min_shifted: list[float],
+    b_max_shifted: list[float],
 ) -> tuple[list[float], list[float]]:
-    """Simulate constant-power nominal baseline clamped to exact backward thermal envelope."""
+    """Simulate constant-power nominal baseline clamped to shifted backward thermal envelope."""
     n_steps = len(gamma_series)
     powers: list[float] = []
     temps: list[float] = [t_init]
-    t_curr = t_init
+    dt_curr = 0.0
 
     for t in range(n_steps):
         gamma = gamma_series[t]
-        drift = drift_series[t]
+        sdrift = shifted_drift_series[t]
         kappa = kappa_series[t]
         p_feas_min = max(
-            p_min_series[t], (b_min[t + 1] - gamma * t_curr - drift) / kappa
+            p_min_series[t], (b_min_shifted[t + 1] - gamma * dt_curr - sdrift) / kappa
         )
         p_feas_max = min(
-            p_max_series[t], (b_max[t + 1] - gamma * t_curr - drift) / kappa
+            p_max_series[t], (b_max_shifted[t + 1] - gamma * dt_curr - sdrift) / kappa
         )
         if p_feas_min > p_feas_max:
-            mid = min(
+            p_val = min(
                 p_max_series[t], max(p_min_series[t], 0.5 * (p_feas_min + p_feas_max))
             )
-            p_val = mid
         else:
             p_val = min(p_feas_max, max(p_feas_min, p_nom_series[t]))
-        t_next = gamma * t_curr + drift + kappa * p_val
+        dt_next = gamma * dt_curr + sdrift + kappa * p_val
         powers.append(p_val)
-        temps.append(t_next)
-        t_curr = t_next
+        temps.append(t_init + dt_next)
+        dt_curr = dt_next
 
     return powers, temps
 
@@ -1799,7 +1852,6 @@ def optimize_potline_virtual_battery_dispatch(
     )
 
     gammas: list[float] = []
-    drifts: list[float] = []
     shifted_drifts: list[float] = []
     kappas: list[float] = []
     t_mins: list[float] = []
@@ -1824,7 +1876,6 @@ def optimize_potline_virtual_battery_dispatch(
                 heat_coeff = dt_series[t] / params.thermal_capacitance_mwh_per_c
 
         gammas.append(gamma)
-        drifts.append(math.fsum((phi * t_amb_series[t], heat_coeff * q0)))
         shifted_drifts.append(
             math.fsum((phi * (t_amb_series[t] - t_init), heat_coeff * q0))
         )
@@ -1837,7 +1888,6 @@ def optimize_potline_virtual_battery_dispatch(
             t_maxs.append(eff_t_max)
 
     gamma_t = tuple(gammas)
-    drift_t = tuple(drifts)
     shifted_drift_t = tuple(shifted_drifts)
     kappa_t = tuple(kappas)
     t_min_t = tuple(t_mins)
@@ -1862,11 +1912,11 @@ def optimize_potline_virtual_battery_dispatch(
         for t in range(n_steps)
     ]
 
-    # Exact backward feasibility envelope for baseline (also verifies feasibility)
-    b_min, b_max = _compute_backward_thermal_envelope(
+    # Exact shifted backward feasibility envelope for baseline (also verifies feasibility)
+    b_min_shifted, b_max_shifted = _compute_backward_thermal_envelope(
         t_init=t_init,
         gamma_series=gamma_t,
-        drift_series=drift_t,
+        shifted_drift_series=shifted_drift_t,
         kappa_series=kappa_t,
         p_min_series=p_min_series,
         p_max_series=p_max_series,
@@ -1877,12 +1927,12 @@ def optimize_potline_virtual_battery_dispatch(
         t_init=t_init,
         p_nom_series=p_nom_series,
         gamma_series=gamma_t,
-        drift_series=drift_t,
+        shifted_drift_series=shifted_drift_t,
         kappa_series=kappa_t,
         p_min_series=p_min_series,
         p_max_series=p_max_series,
-        b_min=b_min,
-        b_max=b_max,
+        b_min_shifted=b_min_shifted,
+        b_max_shifted=b_max_shifted,
     )
 
     opt_powers, solver_obj, renorm_count, zero_gamma_steps = (
