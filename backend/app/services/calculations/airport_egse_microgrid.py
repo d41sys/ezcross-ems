@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -2733,67 +2733,21 @@ def _edf_allocate_unidir(
     return profiles, delivered
 
 
-def _maxflow_allocate_unidir(
-    sessions: Sequence[_ShiftableSession],
-    base_net_load: Sequence[float],
-    dt_hours: Sequence[float],
-    feeder_imp_limits: Sequence[float],
-) -> tuple[list[list[float]], list[float]]:
-    """Exact bipartite max-flow (iterative Dinic) for heterogeneous-cap feasibility.
+def _dinic_max_flow(
+    adj: Sequence[Sequence[int]],
+    edge_to: Sequence[int],
+    edge_cap: list[float],
+    source: int,
+    sink: int,
+) -> None:
+    """Iterative Dinic max-flow (strongly polynomial, zero recursion).
 
-    Models ``source -> session -> slot -> sink`` with energy capacities (kWh),
-    guaranteeing maximum aggregate delivered energy across heterogeneous
-    per-session power caps and aggregate feeder import limits.
+    Edges are stored in forward/reverse pairs (``e ^ 1`` is the reverse of ``e``);
+    ``edge_cap`` is updated in place to residual capacities, so the flow on a
+    forward edge ``e`` is ``edge_cap[e ^ 1]``.
     """
-    horizon = len(base_net_load)
-    n = len(sessions)
-    source = 0
-    sess_offset = 1
-    slot_offset = 1 + n
-    sink = 1 + n + horizon
-    num_nodes = sink + 1
+    num_nodes = len(adj)
     eps = 1e-12
-
-    adj: list[list[int]] = [[] for _ in range(num_nodes)]
-    edge_to: list[int] = []
-    edge_cap: list[float] = []
-
-    def _add_edge(u: int, v: int, cap: float) -> int:
-        fwd = len(edge_to)
-        edge_to.append(v)
-        edge_cap.append(cap)
-        adj[u].append(fwd)
-        edge_to.append(u)
-        edge_cap.append(0.0)
-        adj[v].append(fwd + 1)
-        return fwd
-
-    slot_cap_kwh: list[float] = [
-        max(0.0, feeder_imp_limits[t] - base_net_load[t]) * dt_hours[t]
-        for t in range(horizon)
-    ]
-    for t in range(horizon):
-        if slot_cap_kwh[t] > eps:
-            _add_edge(slot_offset + t, sink, slot_cap_kwh[t])
-
-    sess_slot_edges: list[list[tuple[int, int]]] = [[] for _ in range(n)]
-    for i, s in enumerate(sessions):
-        req_e = s.required_ac_kwh
-        if req_e <= eps:
-            continue
-        u_sess = sess_offset + i
-        _add_edge(source, u_sess, req_e)
-        for offset in range(s.t_dep - s.t_arr):
-            t = s.t_arr + offset
-            sc = slot_cap_kwh[t]
-            if sc <= eps:
-                continue
-            c_edge = min(req_e, s.p_charge_max_kw * dt_hours[t], sc)
-            if c_edge > eps:
-                fwd = _add_edge(u_sess, slot_offset + t, c_edge)
-                sess_slot_edges[i].append((offset, fwd))
-
-    # Iterative Dinic max-flow (strongly polynomial, zero recursion)
     while True:
         level = [-1] * num_nodes
         level[source] = 0
@@ -2857,6 +2811,69 @@ def _maxflow_allocate_unidir(
                 if path_edges:
                     path_edges.pop()
                     ptr[path_nodes[-1]] += 1
+
+
+def _maxflow_allocate_unidir(
+    sessions: Sequence[_ShiftableSession],
+    base_net_load: Sequence[float],
+    dt_hours: Sequence[float],
+    feeder_imp_limits: Sequence[float],
+) -> tuple[list[list[float]], list[float]]:
+    """Exact bipartite max-flow (iterative Dinic) for heterogeneous-cap feasibility.
+
+    Models ``source -> session -> slot -> sink`` with energy capacities (kWh),
+    guaranteeing maximum aggregate delivered energy across heterogeneous
+    per-session power caps and aggregate feeder import limits.
+    """
+    horizon = len(base_net_load)
+    n = len(sessions)
+    source = 0
+    sess_offset = 1
+    slot_offset = 1 + n
+    sink = 1 + n + horizon
+    num_nodes = sink + 1
+    eps = 1e-12
+
+    adj: list[list[int]] = [[] for _ in range(num_nodes)]
+    edge_to: list[int] = []
+    edge_cap: list[float] = []
+
+    def _add_edge(u: int, v: int, cap: float) -> int:
+        fwd = len(edge_to)
+        edge_to.append(v)
+        edge_cap.append(cap)
+        adj[u].append(fwd)
+        edge_to.append(u)
+        edge_cap.append(0.0)
+        adj[v].append(fwd + 1)
+        return fwd
+
+    slot_cap_kwh: list[float] = [
+        max(0.0, feeder_imp_limits[t] - base_net_load[t]) * dt_hours[t]
+        for t in range(horizon)
+    ]
+    for t in range(horizon):
+        if slot_cap_kwh[t] > eps:
+            _add_edge(slot_offset + t, sink, slot_cap_kwh[t])
+
+    sess_slot_edges: list[list[tuple[int, int]]] = [[] for _ in range(n)]
+    for i, s in enumerate(sessions):
+        req_e = s.required_ac_kwh
+        if req_e <= eps:
+            continue
+        u_sess = sess_offset + i
+        _add_edge(source, u_sess, req_e)
+        for offset in range(s.t_dep - s.t_arr):
+            t = s.t_arr + offset
+            sc = slot_cap_kwh[t]
+            if sc <= eps:
+                continue
+            c_edge = min(req_e, s.p_charge_max_kw * dt_hours[t], sc)
+            if c_edge > eps:
+                fwd = _add_edge(u_sess, slot_offset + t, c_edge)
+                sess_slot_edges[i].append((offset, fwd))
+
+    _dinic_max_flow(adj, edge_to, edge_cap, source, sink)
 
     profiles: list[list[float]] = [[0.0] * (s.t_dep - s.t_arr) for s in sessions]
     delivered: list[float] = [0.0] * n
@@ -3756,36 +3773,197 @@ def _estimate_bess_feeder_assist(
     return imp_assist, exp_assist
 
 
-def _min_bess_charge_reserve_kw(
+def _joint_bess_reserve_flow_kw(
+    demands: Sequence[tuple[int, int, float, float]],
+    slot_cap_kwh: Sequence[float],
+    dt_hours: Sequence[float],
+    bess_demand_kwh: Sequence[float],
+    bess_supply_kwh: float,
+    chain_cap_kwh: Sequence[float],
+    p_charge_max_kw: float,
+    p_discharge_max_kw: float,
+) -> list[float] | None:
+    """Max-flow split of feeder headroom between sessions and a virtual BESS.
+
+    Graph: ``source -> slot t`` (feeder headroom), ``slot t -> session -> sink``
+    (session energy, must saturate), ``slot t <-> bess t`` (charge / discharge
+    power), ``bess t -> bess t+1`` (stored energy, ``chain_cap_kwh[t]``),
+    ``bess t -> sink`` (``bess_demand_kwh[t]``, must saturate) and
+    ``source -> bess 0`` (``bess_supply_kwh``). Returns the BESS's net grid-side
+    charging per step (kW, negative = discharge) when every demand is served,
+    else ``None``.
+    """
+    horizon = len(slot_cap_kwh)
+    n = len(demands)
+    source = 0
+    slot_offset = 1
+    bess_offset = 1 + horizon
+    sess_offset = 1 + 2 * horizon
+    sink = sess_offset + n
+    eps = 1e-12
+
+    adj: list[list[int]] = [[] for _ in range(sink + 1)]
+    edge_to: list[int] = []
+    edge_cap: list[float] = []
+
+    def _add_edge(u: int, v: int, cap_kwh: float) -> int:
+        fwd = len(edge_to)
+        edge_to.append(v)
+        edge_cap.append(cap_kwh)
+        adj[u].append(fwd)
+        edge_to.append(u)
+        edge_cap.append(0.0)
+        adj[v].append(fwd + 1)
+        return fwd
+
+    sink_edges: list[int] = []
+    for i, (t_arr, t_dep, req_e, p_max) in enumerate(demands):
+        if req_e <= eps:
+            continue
+        sink_edges.append(_add_edge(sess_offset + i, sink, req_e))
+        for t in range(t_arr, t_dep):
+            c_edge = min(req_e, p_max * dt_hours[t])
+            if c_edge > eps:
+                _add_edge(slot_offset + t, sess_offset + i, c_edge)
+
+    if bess_supply_kwh > eps:
+        _add_edge(source, bess_offset, bess_supply_kwh)
+    charge_edges: list[int] = []
+    discharge_edges: list[int] = []
+    for t in range(horizon):
+        if slot_cap_kwh[t] > eps:
+            _add_edge(source, slot_offset + t, slot_cap_kwh[t])
+        if bess_demand_kwh[t] > eps:
+            sink_edges.append(_add_edge(bess_offset + t, sink, bess_demand_kwh[t]))
+        if t + 1 < horizon and chain_cap_kwh[t] > eps:
+            _add_edge(bess_offset + t, bess_offset + t + 1, chain_cap_kwh[t])
+        charge_edges.append(
+            _add_edge(slot_offset + t, bess_offset + t, p_charge_max_kw * dt_hours[t])
+        )
+        discharge_edges.append(
+            _add_edge(
+                bess_offset + t, slot_offset + t, p_discharge_max_kw * dt_hours[t]
+            )
+        )
+
+    total_demand = math.fsum(edge_cap[e] for e in sink_edges)
+    _dinic_max_flow(adj, edge_to, edge_cap, source, sink)
+    served = math.fsum(edge_cap[e ^ 1] for e in sink_edges)
+    if served < total_demand - _FEAS_TOL:
+        return None
+    return [
+        (edge_cap[c ^ 1] - edge_cap[d ^ 1]) / dt_hours[t]
+        for t, (c, d) in enumerate(zip(charge_edges, discharge_edges, strict=True))
+    ]
+
+
+def _joint_bess_reserve_candidates_kw(
+    unidir_sessions: Sequence[_ShiftableSession],
+    v2g_sessions: Sequence[_V2GSession],
+    base_net_load: Sequence[float],
     dt_hours: Sequence[float],
     gammas: Sequence[float],
     bess_cfg: _BessConfig,
-) -> list[float]:
-    """Compute the minimum grid-side BESS charging (kW) each step must keep available.
+    feeder_imp_limits: Sequence[float],
+) -> list[list[float]]:
+    """BESS net-charging reserves (kW) under which sessions and BESS SoC both fit.
 
-    Backward pass: lowest end-of-step energy from which ``soc_terminal_min`` (and
-    ``effective_soc_min``) stays reachable at full charge power under self-discharge.
-    Forward pass: charge as late as possible, only what that bound forces. Reserving
-    this headroom while scheduling sessions guarantees the BESS can meet its SoC
-    constraints without taking feeder import capacity the sessions already used.
+    Treats the BESS as a virtual session in the session max-flow, so the headroom
+    split is jointly feasible with the real sessions (V2G sessions enter as
+    charge-only). ``lower[t]`` is the lowest end-of-step energy from which
+    ``effective_soc_min`` and ``soc_terminal_min`` stay reachable at full charge
+    power; its increments are the BESS's must-serve demands.
+
+    1. Storage model (charge, discharge, stored energy up to ``soc_max``): exact
+       when the BESS is lossless, a relaxation otherwise.
+    2. With losses, a charge-only model in grid kWh whose cumulative deadlines
+       count self-discharge as if all charging happened at t=0 (sufficient).
     """
-    horizon = len(dt_hours)
+    horizon = len(base_net_load)
     cap = bess_cfg.capacity_kwh
     e_min = bess_cfg.effective_soc_min * cap
-    lower = [0.0] * horizon
-    lower[-1] = max(e_min, bess_cfg.soc_terminal_min * cap)
-    for t in range(horizon - 1, 0, -1):
-        max_gain = bess_cfg.eta_charge * bess_cfg.p_charge_max_kw * dt_hours[t]
-        lower[t - 1] = max(e_min, (lower[t] - max_gain) / gammas[t])
+    e_term = max(e_min, bess_cfg.soc_terminal_min * cap)
+    e_init = bess_cfg.soc_init * cap
+    slot_cap_kwh = [
+        max(0.0, feeder_imp_limits[t] - base_net_load[t]) * dt_hours[t]
+        for t in range(horizon)
+    ]
+    demands: list[tuple[int, int, float, float]] = [
+        (s.t_arr, s.t_dep, s.required_ac_kwh, s.p_charge_max_kw)
+        for s in unidir_sessions
+    ]
+    for v in v2g_sessions:
+        req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
+        demands.append(
+            (v.t_arr, v.t_dep, req_batt / v.charge_efficiency, v.p_charge_max_kw)
+        )
 
-    reserve = [0.0] * horizon
-    energy = bess_cfg.soc_init * cap
-    for t in range(horizon):
-        decayed = gammas[t] * energy
-        need_kw = max(0.0, lower[t] - decayed) / (bess_cfg.eta_charge * dt_hours[t])
-        reserve[t] = min(bess_cfg.p_charge_max_kw, need_kw)
-        energy = decayed + bess_cfg.eta_charge * reserve[t] * dt_hours[t]
-    return reserve
+    def _lower_bounds(eta_c: float, retention: Sequence[float]) -> list[float]:
+        lower = [0.0] * horizon
+        lower[-1] = e_term
+        for t in range(horizon - 1, 0, -1):
+            max_gain = eta_c * bess_cfg.p_charge_max_kw * dt_hours[t]
+            lower[t - 1] = max(e_min, (lower[t] - max_gain) / retention[t])
+        return lower
+
+    candidates: list[list[float]] = []
+
+    # 1) Lossless storage model (stored kWh above lower[t]).
+    lower = _lower_bounds(1.0, [1.0] * horizon)
+    storage_demand = [max(0.0, lower[0] - e_init)] + [
+        lower[t] - lower[t - 1] for t in range(1, horizon)
+    ]
+    reserve = _joint_bess_reserve_flow_kw(
+        demands,
+        slot_cap_kwh,
+        dt_hours,
+        storage_demand,
+        max(0.0, e_init - lower[0]),
+        [max(0.0, bess_cfg.soc_max * cap - lo) for lo in lower],
+        bess_cfg.p_charge_max_kw,
+        bess_cfg.p_discharge_max_kw,
+    )
+    if reserve is not None:
+        candidates.append(reserve)
+
+    lossless = (
+        bess_cfg.eta_charge == 1.0
+        and bess_cfg.eta_discharge == 1.0
+        and all(g == 1.0 for g in gammas)
+    )
+    if lossless:
+        return candidates
+
+    # 2) Conservative charge-only model (cumulative grid kWh drawn by end of step k).
+    lower = _lower_bounds(bess_cfg.eta_charge, gammas)
+    deadline_kwh = [0.0] * horizon
+    retention_from_0 = 1.0
+    retention_from_1 = 1.0
+    need_prev = 0.0
+    for k in range(horizon):
+        retention_from_0 *= gammas[k]
+        if k > 0:
+            retention_from_1 *= gammas[k]
+        need = max(
+            need_prev,
+            (lower[k] - e_init * retention_from_0)
+            / (bess_cfg.eta_charge * retention_from_1),
+        )
+        deadline_kwh[k] = need - need_prev
+        need_prev = need
+    reserve = _joint_bess_reserve_flow_kw(
+        demands,
+        slot_cap_kwh,
+        dt_hours,
+        deadline_kwh,
+        0.0,
+        [math.inf] * horizon,
+        bess_cfg.p_charge_max_kw,
+        0.0,
+    )
+    if reserve is not None:
+        candidates.append(reserve)
+    return candidates
 
 
 def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -4020,41 +4198,47 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
     ):
         has_imp_assist = feeder_imp is not None and any(a > 1e-12 for a in imp_assist)
         has_exp_assist = feeder_exp is not None and any(a > 1e-12 for a in exp_assist)
-        candidate_limits: list[tuple[list[float] | None, list[float] | None]] = []
-        if has_imp_assist or has_exp_assist:
-            tried_scales: set[tuple[float, float]] = {(1.0, 1.0)}
-            for raw_i, raw_e in (
-                (0.5, 0.5),
-                (0.0, 1.0),
-                (1.0, 0.0),
-                (0.25, 0.25),
-                (0.0, 0.5),
-                (0.5, 0.0),
-                (0.0, 0.0),
-            ):
-                eff_pair = (
-                    raw_i if has_imp_assist else 1.0,
-                    raw_e if has_exp_assist else 1.0,
-                )
-                if eff_pair in tried_scales:
-                    continue
-                tried_scales.add(eff_pair)
-                candidate_limits.append(
-                    _scaled_charging_limits(eff_pair[0], eff_pair[1])
-                )
-        if feeder_imp is not None:
-            reserve_kw = _min_bess_charge_reserve_kw(dt_hours, gammas, bess_cfg)
-            if any(r > 1e-12 for r in reserve_kw):
-                candidate_limits.append(
-                    (
-                        [
-                            lim - r
-                            for lim, r in zip(feeder_imp, reserve_kw, strict=True)
-                        ],
-                        list(feeder_exp) if feeder_exp is not None else None,
+
+        def _retry_limits() -> Iterator[tuple[list[float] | None, list[float] | None]]:
+            if has_imp_assist or has_exp_assist:
+                tried_scales: set[tuple[float, float]] = {(1.0, 1.0)}
+                for raw_i, raw_e in (
+                    (0.5, 0.5),
+                    (0.0, 1.0),
+                    (1.0, 0.0),
+                    (0.25, 0.25),
+                    (0.0, 0.5),
+                    (0.5, 0.0),
+                    (0.0, 0.0),
+                ):
+                    eff_pair = (
+                        raw_i if has_imp_assist else 1.0,
+                        raw_e if has_exp_assist else 1.0,
                     )
-                )
-        for cand_imp, cand_exp in candidate_limits:
+                    if eff_pair in tried_scales:
+                        continue
+                    tried_scales.add(eff_pair)
+                    yield _scaled_charging_limits(eff_pair[0], eff_pair[1])
+            if feeder_imp is not None:
+                for reserve_kw in _joint_bess_reserve_candidates_kw(
+                    unidir_sessions,
+                    v2g_sessions,
+                    base_fixed_net_load,
+                    dt_hours,
+                    gammas,
+                    bess_cfg,
+                    feeder_imp,
+                ):
+                    if any(abs(r) > 1e-12 for r in reserve_kw):
+                        yield (
+                            [
+                                lim - r
+                                for lim, r in zip(feeder_imp, reserve_kw, strict=True)
+                            ],
+                            list(feeder_exp) if feeder_exp is not None else None,
+                        )
+
+        for cand_imp, cand_exp in _retry_limits():
             try:
                 cand_sched = _schedule_sessions_core(
                     base_fixed_net_load,

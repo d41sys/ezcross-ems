@@ -2643,3 +2643,122 @@ def test_regression_sessions_leave_feeder_headroom_for_mandatory_bess_charging(
     assert max(res["profiles"]["flexible_grid_import_kw"]) <= 100.0 + 1e-9
     assert res["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
     assert res["flexible"]["bess_dispatch"]["soc_trajectory"][-1] >= 0.50 - 1e-9
+
+
+def test_regression_bess_charging_reserve_leaves_late_fixed_window_sessions_room() -> (
+    None
+):
+    """BESS charging must move early when late fixed-window sessions need the headroom.
+
+    Headroom is [30, 50, 30] kW. S1 + S2 need 25 kWh in the last step, so the BESS
+    (10 kWh -> 30 kWh at <= 10 kW) can take at most 5 kW there: a feasible plan is
+    S0 [20, 44], S1 + S2 [25] at t=2 and BESS [10, 5, 5] (grid [100, 99, 100]).
+    Charging the BESS as late as possible ([0, 10, 10]) leaves S1 + S2 only 20 kW.
+    """
+    res = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.158, 0.278, 0.103],
+            "terminal_base_load_kw": [70.0, 50.0, 70.0],
+            "feeder_import_limit_kw": 100.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "S0",
+                    "t_arr": 0,
+                    "t_dep": 2,
+                    "energy_kwh": 64.0,
+                    "p_max_kw": 50.0,
+                    "charge_efficiency": 1.0,
+                },
+                {
+                    "session_id": "S1",
+                    "t_arr": 2,
+                    "t_dep": 3,
+                    "energy_kwh": 16.0,
+                    "p_max_kw": 30.0,
+                    "charge_efficiency": 1.0,
+                },
+                {
+                    "session_id": "S2",
+                    "t_arr": 2,
+                    "t_dep": 3,
+                    "energy_kwh": 9.0,
+                    "p_max_kw": 20.0,
+                    "charge_efficiency": 1.0,
+                },
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 10.0,
+                "p_discharge_max_kw": 20.0,
+                "soc_init": 0.10,
+                "soc_min": 0.10,
+                "soc_max": 0.90,
+                "soc_terminal_min": 0.30,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+            },
+        }
+    )
+
+    assert max(res["profiles"]["flexible_grid_import_kw"]) <= 100.0 + 1e-9
+    assert res["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+    assert res["flexible"]["bess_dispatch"]["soc_trajectory"][-1] >= 0.30 - 1e-9
+
+
+def test_regression_bess_discharges_for_capped_session_then_recharges_to_terminal() -> (
+    None
+):
+    """The BESS reserve may be negative: it discharges to cover a session the feeder can't.
+
+    At t=4 the feeder leaves 30 kW but S0 needs 46 kWh, so the BESS must discharge
+    16 kWh there and still end at 40 kWh. It therefore has to gain 46 kWh at <= 20 kW
+    before t=4, which works only if S2 leaves it room in steps 1-3.
+    """
+    res = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.372, 0.338, 0.06, 0.068, 0.384],
+            "terminal_base_load_kw": [70.0, 30.0, 50.0, 30.0, 70.0],
+            "feeder_import_limit_kw": 100.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "S0",
+                    "t_arr": 4,
+                    "t_dep": 5,
+                    "energy_kwh": 46.0,
+                    "p_max_kw": 50.0,
+                    "charge_efficiency": 1.0,
+                },
+                {
+                    "session_id": "S1",
+                    "t_arr": 2,
+                    "t_dep": 3,
+                    "energy_kwh": 18.0,
+                    "p_max_kw": 20.0,
+                    "charge_efficiency": 1.0,
+                },
+                {
+                    "session_id": "S2",
+                    "t_arr": 0,
+                    "t_dep": 3,
+                    "energy_kwh": 79.0,
+                    "p_max_kw": 50.0,
+                    "charge_efficiency": 1.0,
+                },
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 20.0,
+                "p_discharge_max_kw": 20.0,
+                "soc_init": 0.10,
+                "soc_min": 0.10,
+                "soc_max": 0.90,
+                "soc_terminal_min": 0.40,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+            },
+        }
+    )
+
+    assert max(res["profiles"]["flexible_grid_import_kw"]) <= 100.0 + 1e-9
+    assert res["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+    assert res["flexible"]["bess_dispatch"]["soc_trajectory"][-1] >= 0.40 - 1e-9
