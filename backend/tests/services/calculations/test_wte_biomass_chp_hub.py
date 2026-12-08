@@ -318,6 +318,49 @@ def test_direct_condenser_vs_dh_return_temp_and_hp_cop_boost() -> None:
     assert high_ret["hp_cop_boost_ratio"] > 1.5
 
 
+def test_condensers_only_recover_heat_from_cooling_inlet_flue_gas() -> None:
+    cfg = {"moisture_fraction": 0.45, "hp_flue_gas_outlet_c": 30.0}
+    precooled = calculate_fuel_lhv_and_flue_gas(
+        {**cfg, "flue_gas_inlet_temp_c": 50.0, "dh_return_temp_c": 70.0}
+    )
+    cooled_on_site = calculate_fuel_lhv_and_flue_gas(
+        {**cfg, "flue_gas_inlet_temp_c": 140.0, "dh_return_temp_c": 45.0}
+    )
+
+    # Both HPs receive saturated gas at 50 C. Only the on-site condenser cooled it.
+    assert precooled["direct_yield_per_lhv"] == 0.0
+    assert cooled_on_site["direct_latent_mj_per_kg"] > 0.0
+    assert precooled["hp_evap_latent_mj_per_kg"] > 0.0
+    assert precooled["hp_evap_latent_mj_per_kg"] == pytest.approx(
+        cooled_on_site["hp_evap_latent_mj_per_kg"]
+    )
+    assert precooled["hp_evap_sensible_mj_per_kg"] == pytest.approx(
+        cooled_on_site["hp_evap_sensible_mj_per_kg"]
+    )
+
+
+def test_water_free_fuel_recovers_sensible_heat_without_a_dew_point() -> None:
+    cfg = {"moisture_fraction": 0.0, "hydrogen_dry_fraction": 0.0}
+    thermo = calculate_fuel_lhv_and_flue_gas(cfg)
+    assert thermo["water_partial_pressure_kpa"] == 0.0
+    assert thermo["flue_gas_dew_point_c"] is None
+    assert thermo["direct_sensible_mj_per_kg"] > 0.0
+    assert thermo["hp_evap_sensible_mj_per_kg"] > 0.0
+    assert (
+        thermo["direct_latent_mj_per_kg"] == thermo["hp_evap_latent_mj_per_kg"] == 0.0
+    )
+
+    dry = calculate_wte_biomass_chp_hub({**cfg, "heat_demand_mw": [10.0]})
+    assert dry["thermodynamics"]["mean_flue_gas_dew_point_c"] is None
+    mixed = calculate_wte_biomass_chp_hub(
+        {**cfg, "heat_demand_mw": [10.0, 10.0], "moisture_fraction": [0.0, 0.45]}
+    )["thermodynamics"]
+    dry_dew, wet_dew = mixed["flue_gas_dew_point_c"]
+    assert dry_dew is None
+    assert wet_dew > 0.0
+    assert mixed["mean_flue_gas_dew_point_c"] == pytest.approx(wet_dew)
+
+
 # ---------------------------------------------------------------------------
 # 2. Extraction-Condensing CHP Polygon & Negative Electricity Price Behavior
 # ---------------------------------------------------------------------------

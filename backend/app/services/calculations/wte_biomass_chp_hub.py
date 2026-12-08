@@ -399,7 +399,9 @@ def _compute_step_thermo(
     # When T_ret exceeds T_dew, direct condensation stops above T_dew so the HP
     # evaporator receives high-temperature latent condensation starting at T_dew,
     # yielding a strong COP boost over ambient-source heat pumps.
-    t_src_in = min(t_dir_out, t_dew) if q_lat_hp > 0.0 else t_dir_out
+    t_src_in = (
+        min(t_dir_out, t_dew) if q_lat_hp > 0.0 and t_dew is not None else t_dir_out
+    )
     t_src_c = 0.5 * (t_src_in + t_hp_out) - hp_evap_approach_k
     t_sink_c = 0.5 * (dh_return_temp_c + dh_supply_temp_c) + hp_cond_approach_k
 
@@ -1793,7 +1795,9 @@ def _solve_slope_trick_dp(
                 break
             else:
                 break
-        while l_u + (below_raw_w + equal_raw_w) * cur_w_scale < target_e - tol:
+        while (
+            l_u + (below_raw_w.value + equal_raw_w.value) * cur_w_scale < target_e - tol
+        ):
             # Pull lowest slope from above_heap
             while above_heap:
                 rs, sid = above_heap[0]
@@ -2413,6 +2417,18 @@ def _compile_dispatch_and_economics(
         heat_dump_mw.append(q_dump)
         tes_charge_mw.append(q_ch)
         tes_discharge_mw.append(q_dis)
+        cycling = min(q_ch, q_dis) * dt > _EPS_FEAS
+        cycled_mwh = 0.0
+        if cycling:
+            tes_simultaneous_cycle_steps += 1
+            # Match charging with discharge that offsets its SoC change.
+            cycled_mw = (
+                q_ch if q_dis >= q_ch * round_trip_eff else q_dis / round_trip_eff
+            )
+            cycled_mwh = cycled_mw * dt
+        tes_simultaneous_cycle.append(cycling)
+        tes_simultaneous_cycle_mwh.append(cycled_mwh)
+        tes_simultaneous_cycle_loss_mwh.append(cycled_mwh * (1.0 - round_trip_eff))
         step_net_cost_eur.append(step_cost)
 
         fuel_purchase_list.append(fuel_purch)
@@ -3225,6 +3241,17 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
     wet_hours = math.fsum(
         dt for th, dt in zip(step_thermos, dt_hours) if th.dew_point_c is not None
     )
+    mean_dew_pt: float | None = None
+    if wet_hours > 0.0:
+        mean_dew_pt = (
+            math.fsum(
+                dew_point * dt
+                for th, dt in zip(step_thermos, dt_hours)
+                if (dew_point := th.dew_point_c) is not None
+            )
+            / wet_hours
+        )
+
     hours_ret_above_dew = math.fsum(
         dt_hours[t] for t in range(horizon) if step_thermos[t].ret_exceeds_dew_point
     )
