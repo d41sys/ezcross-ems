@@ -333,6 +333,34 @@ def test_pay_as_bid_matched_pairs_and_settlement_rules() -> None:
     assert no_trade["volume_weighted_buy_price_eur_per_kwh"] is None
 
 
+@pytest.mark.parametrize(
+    ("bid_quantities", "supply"),
+    [([1.0] * 10, 5e-12), ([100.0] + [0.001] * 5_000, 1e-7)],
+)
+def test_pay_as_bid_settles_all_positive_pro_rata_shares(
+    bid_quantities: list[float], supply: float
+) -> None:
+    result = clear_pay_as_bid_double_auction(
+        {
+            "bids": [
+                {"order_id": f"b{i}", "price_eur_per_kwh": 0.25, "quantity_kwh": q}
+                for i, q in enumerate(bid_quantities)
+            ],
+            "asks": [
+                {"order_id": "a", "price_eur_per_kwh": 0.10, "quantity_kwh": supply}
+            ],
+        }
+    )
+
+    assert result["cleared_volume_kwh"] == pytest.approx(supply, rel=1e-12, abs=0)
+    demand = math.fsum(bid_quantities)
+    for cleared, requested in zip(result["cleared_bids"], bid_quantities, strict=True):
+        assert cleared["cleared_kwh"] == pytest.approx(
+            supply * (requested / demand), rel=1e-10, abs=0
+        )
+        assert cleared["effective_price_eur_per_kwh"] == pytest.approx(0.175)
+
+
 # ---------------------------------------------------------------------------
 # 4. McAfee (1992) DSIC Double Auction & Truthfulness Verification
 # ---------------------------------------------------------------------------
@@ -396,6 +424,43 @@ def test_mcafee_double_auction_full_efficiency_and_trade_reduction_cases() -> No
     assert res_c["cleared_volume_kwh"] == 0.0
     assert res_c["walrasian_welfare_eur"] == pytest.approx(0.80, abs=1e-12)
     assert res_c["efficiency_ratio"] == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("bid_quantities", "ask_quantities", "trade_reduced", "volume"),
+    [
+        ([1.0] * 4_000, [1.0 + 9e-13] * 4_000, True, 3_999.0),
+        ([1.0, 1.0], [0.6, 1.4], False, 2.0),
+    ],
+)
+def test_mcafee_full_clear_requires_equal_total_volume(
+    bid_quantities: list[float],
+    ask_quantities: list[float],
+    trade_reduced: bool,
+    volume: float,
+) -> None:
+    bids = [
+        {"order_id": f"b{i}", "price_eur_per_kwh": 0.50, "quantity_kwh": q}
+        for i, q in enumerate(bid_quantities)
+    ]
+    asks = [
+        {"order_id": f"a{i}", "price_eur_per_kwh": 0.10, "quantity_kwh": q}
+        for i, q in enumerate(ask_quantities)
+    ]
+    bids.append(
+        {"order_id": "outside_bid", "price_eur_per_kwh": 0.05, "quantity_kwh": 1.0}
+    )
+    asks.append(
+        {"order_id": "outside_ask", "price_eur_per_kwh": 0.55, "quantity_kwh": 1.0}
+    )
+
+    result = clear_mcafee_double_auction({"bids": bids, "asks": asks})
+
+    assert result["trade_reduced"] is trade_reduced
+    assert result["cleared_buy_kwh"] == pytest.approx(volume, rel=0, abs=1e-12)
+    assert result["cleared_sell_kwh"] == pytest.approx(volume, rel=0, abs=1e-12)
+    assert result["invariants"]["volume_balanced"]
+    assert result["invariants"]["weakly_budget_balanced"]
 
 
 def test_mcafee_dsic_truthfulness_120_randomized_unilateral_deviation_trials() -> None:
@@ -652,6 +717,51 @@ def test_ptdf_lmp_analytical_two_bus_congestion_and_explicit_ptdf() -> None:
     )
     assert res_explicit["social_welfare_eur"] == pytest.approx(2.0, abs=1e-12)
     assert res_explicit["nodal_lmp_eur_per_kwh"]["B1"] == pytest.approx(0.50, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("ask_price", "expected_price", "expected_volume"),
+    [(0.90, 0.50, 0.0), (0.10, 0.10, 5e-13)],
+)
+def test_ptdf_lmp_preserves_feasibility_and_prices_for_tiny_bids(
+    ask_price: float, expected_price: float, expected_volume: float
+) -> None:
+    result = clear_ptdf_lmp_market(
+        {
+            "bids": [
+                {
+                    "order_id": "b",
+                    "bus_id": "B1",
+                    "price_eur_per_kwh": 0.50,
+                    "quantity_kwh": 5e-13,
+                }
+            ],
+            "asks": [
+                {
+                    "order_id": "a",
+                    "bus_id": "B0",
+                    "price_eur_per_kwh": ask_price,
+                    "quantity_kwh": 10.0,
+                }
+            ],
+            "network": {
+                "buses": ["B0", "B1"],
+                "slack_bus": "B0",
+                "lines": [{"line_id": "L", "limit_kwh": 5.0}],
+                "ptdf_matrix": [[0.0, -1.0]],
+            },
+        }
+    )
+
+    assert result["nodal_lmp_eur_per_kwh"] == pytest.approx(
+        {"B0": expected_price, "B1": expected_price}
+    )
+    assert result["cleared_buy_kwh"] == pytest.approx(expected_volume, rel=1e-12, abs=0)
+    assert result["cleared_sell_kwh"] == pytest.approx(
+        expected_volume, rel=1e-12, abs=0
+    )
+    assert result["invariants"]["volume_balanced"]
+    assert result["invariants"]["kkt_optimal"]
 
 
 def test_ptdf_lmp_phase1_asymmetric_bounds_zero_limit_and_degenerate_cases() -> None:
@@ -1148,6 +1258,19 @@ def test_fairness_indices_analytical_properties() -> None:
     assert neg_only["gini_index"] == pytest.approx(0.0, abs=1e-12)
 
 
+@pytest.mark.parametrize("scale", [1e-300, 1e-6, 1e300])
+def test_fairness_indices_are_scale_invariant(scale: float) -> None:
+    result = compute_fairness_indices({"values": [scale, 0.0, 0.0, 0.0]})
+    assert result["jain_fairness_index"] == pytest.approx(0.25)
+    assert result["gini_index"] == pytest.approx(0.75)
+
+
+def test_gini_clips_negative_values_before_checking_for_zero_total() -> None:
+    result = compute_fairness_indices({"values": [100.0, -100.0]})
+    assert result["gini_index"] == pytest.approx(0.5)
+    assert result["jain_fairness_index"] == 0.0
+
+
 @pytest.mark.parametrize("mechanism", ["uniform", "pay_as_bid", "mcafee", "ptdf_lmp"])
 def test_simulate_community_market_all_mechanisms_baseline_delta_identity(
     mechanism: str,
@@ -1240,6 +1363,41 @@ def test_simulate_community_market_all_mechanisms_baseline_delta_identity(
     if mechanism == "ptdf_lmp":
         assert res["total_congestion_rent_eur"] > 0.0
         assert res["congested_periods"] >= 1
+
+
+def test_simulate_community_ptdf_rejects_idle_period_when_zero_flow_is_infeasible() -> (
+    None
+):
+    with pytest.raises(ValueError, match="bounds exclude zero flow"):
+        simulate_p2p_community_market(
+            {
+                "mechanism": "ptdf_lmp",
+                "agents": [
+                    {
+                        "agent_id": "seller",
+                        "bus_id": "B0",
+                        "load_kwh": [0.0, 0.0],
+                        "generation_kwh": [0.0, 4.0],
+                    },
+                    {
+                        "agent_id": "buyer",
+                        "bus_id": "B1",
+                        "load_kwh": [0.0, 4.0],
+                        "generation_kwh": [0.0, 0.0],
+                    },
+                ],
+                "retail_price_eur_per_kwh": 0.50,
+                "feed_in_tariff_eur_per_kwh": 0.10,
+                "network": {
+                    "buses": ["B0", "B1"],
+                    "slack_bus": "B0",
+                    "lines": [
+                        {"line_id": "L", "min_flow_kwh": 2.0, "max_flow_kwh": 5.0}
+                    ],
+                    "ptdf_matrix": [[0.0, -1.0]],
+                },
+            }
+        )
 
 
 def test_simulate_community_market_8760h_and_35040_15min_mtu_horizons() -> None:

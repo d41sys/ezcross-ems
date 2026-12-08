@@ -1164,17 +1164,18 @@ def _clear_pay_as_bid_core(
     ask_alloc = _allocate_volume_by_merit(sorted_asks, q_star, tie_breaking)
 
     # Active cleared orders in merit order
-    active_bids: list[tuple[_Order, float]] = [
-        (o, bid_alloc[o.order_id]) for o in sorted_bids if bid_alloc[o.order_id] > _TOL
+    active_bids = [
+        (o, bid_alloc[o.order_id]) for o in sorted_bids if bid_alloc[o.order_id] > 0.0
     ]
-    active_asks: list[tuple[_Order, float]] = [
-        (o, ask_alloc[o.order_id]) for o in sorted_asks if ask_alloc[o.order_id] > _TOL
+    active_asks = [
+        (o, ask_alloc[o.order_id]) for o in sorted_asks if ask_alloc[o.order_id] > 0.0
     ]
 
     bi = 0
     ai = 0
-    rem_b = active_bids[0][1]
-    rem_a = active_asks[0][1]
+    rem_b = active_bids[0][1] if active_bids else 0.0
+    rem_a = active_asks[0][1] if active_asks else 0.0
+    err_b = err_a = 0.0
 
     matched_pairs: list[dict[str, Any]] = []
     bid_payments_map: dict[str, list[float]] = {o.order_id: [] for o in bids}
@@ -1192,62 +1193,76 @@ def _clear_pay_as_bid_core(
         b_ord = active_bids[bi][0]
         a_ord = active_asks[ai][0]
         dq = rem_b if rem_b <= rem_a else rem_a
-        if dq > _TOL:
-            if settlement_rule == "bilateral_k":
-                pair_price = (1.0 - k_factor) * a_ord.price + k_factor * b_ord.price
-                buy_p = pair_price
-                sell_p = pair_price
-            else:
-                buy_p = b_ord.price
-                sell_p = a_ord.price
+        if settlement_rule == "bilateral_k":
+            pair_price = (1.0 - k_factor) * a_ord.price + k_factor * b_ord.price
+            buy_p = pair_price
+            sell_p = pair_price
+        else:
+            buy_p = b_ord.price
+            sell_p = a_ord.price
 
-            if buy_p > b_ord.price + _FEAS_TOL or sell_p < a_ord.price - _FEAS_TOL:
-                ir_ok = False
+        if buy_p > b_ord.price + _FEAS_TOL or sell_p < a_ord.price - _FEAS_TOL:
+            ir_ok = False
 
-            spread_unit = b_ord.price - a_ord.price
-            spread_eur = dq * spread_unit
-            b_pay = dq * buy_p
-            s_rev = dq * sell_p
-            b_surp = dq * (b_ord.price - buy_p)
-            s_surp = dq * (sell_p - a_ord.price)
-            plat_surp = b_pay - s_rev
+        spread_unit = b_ord.price - a_ord.price
+        spread_eur = dq * spread_unit
+        b_pay = dq * buy_p
+        s_rev = dq * sell_p
+        b_surp = dq * (b_ord.price - buy_p)
+        s_surp = dq * (sell_p - a_ord.price)
+        plat_surp = b_pay - s_rev
 
-            matched_pairs.append(
-                {
-                    "buy_order_id": b_ord.order_id,
-                    "sell_order_id": a_ord.order_id,
-                    "buyer_id": b_ord.agent_id,
-                    "seller_id": a_ord.agent_id,
-                    "quantity_kwh": dq,
-                    "bid_price_eur_per_kwh": b_ord.price,
-                    "ask_price_eur_per_kwh": a_ord.price,
-                    "buyer_price_eur_per_kwh": buy_p,
-                    "seller_price_eur_per_kwh": sell_p,
-                    "spread_eur_per_kwh": spread_unit,
-                    "spread_eur": spread_eur,
-                    "buyer_surplus_eur": b_surp,
-                    "seller_surplus_eur": s_surp,
-                    "platform_surplus_eur": plat_surp,
-                    "pair_welfare_eur": spread_eur,
-                }
-            )
-            bid_payments_map[b_ord.order_id].append(b_pay)
-            bid_surplus_map[b_ord.order_id].append(b_surp)
-            bid_qty_map[b_ord.order_id].append(dq)
-            ask_revenues_map[a_ord.order_id].append(s_rev)
-            ask_surplus_map[a_ord.order_id].append(s_surp)
-            ask_qty_map[a_ord.order_id].append(dq)
-            spread_chunks.append(spread_eur)
-            pair_qty_chunks.append(dq)
+        matched_pairs.append(
+            {
+                "buy_order_id": b_ord.order_id,
+                "sell_order_id": a_ord.order_id,
+                "buyer_id": b_ord.agent_id,
+                "seller_id": a_ord.agent_id,
+                "quantity_kwh": dq,
+                "bid_price_eur_per_kwh": b_ord.price,
+                "ask_price_eur_per_kwh": a_ord.price,
+                "buyer_price_eur_per_kwh": buy_p,
+                "seller_price_eur_per_kwh": sell_p,
+                "spread_eur_per_kwh": spread_unit,
+                "spread_eur": spread_eur,
+                "buyer_surplus_eur": b_surp,
+                "seller_surplus_eur": s_surp,
+                "platform_surplus_eur": plat_surp,
+                "pair_welfare_eur": spread_eur,
+            }
+        )
+        bid_payments_map[b_ord.order_id].append(b_pay)
+        bid_surplus_map[b_ord.order_id].append(b_surp)
+        bid_qty_map[b_ord.order_id].append(dq)
+        ask_revenues_map[a_ord.order_id].append(s_rev)
+        ask_surplus_map[a_ord.order_id].append(s_surp)
+        ask_qty_map[a_ord.order_id].append(dq)
+        spread_chunks.append(spread_eur)
+        pair_qty_chunks.append(dq)
 
-        rem_b -= dq
-        rem_a -= dq
-        if rem_b <= _TOL:
+        # Compensate repeated subtraction when one order spans many small fills.
+        if dq < rem_b:
+            delta_b = dq - err_b
+            next_b = rem_b - delta_b
+            err_b = (rem_b - next_b) - delta_b
+            rem_b = next_b
+        else:
+            rem_b = 0.0
+        if dq < rem_a:
+            delta_a = dq - err_a
+            next_a = rem_a - delta_a
+            err_a = (rem_a - next_a) - delta_a
+            rem_a = next_a
+        else:
+            rem_a = 0.0
+        if rem_b <= 0.0:
             bi += 1
             rem_b = active_bids[bi][1] if bi < len(active_bids) else 0.0
-        if rem_a <= _TOL:
+            err_b = 0.0
+        if rem_a <= 0.0:
             ai += 1
             rem_a = active_asks[ai][1] if ai < len(active_asks) else 0.0
+            err_a = 0.0
 
     cleared_bids: list[dict[str, Any]] = []
     all_buy_qtys: list[float] = []
@@ -1267,7 +1282,7 @@ def _clear_pay_as_bid_core(
                 "bid_price_eur_per_kwh": o.price,
                 "requested_kwh": o.quantity,
                 "cleared_kwh": q,
-                "effective_price_eur_per_kwh": (pay / q) if q > _TOL else None,
+                "effective_price_eur_per_kwh": (pay / q) if q > 0.0 else None,
                 "payment_eur": pay,
                 "surplus_eur": surp,
             }
@@ -1291,7 +1306,7 @@ def _clear_pay_as_bid_core(
                 "ask_price_eur_per_kwh": o.price,
                 "offered_kwh": o.quantity,
                 "cleared_kwh": q,
-                "effective_price_eur_per_kwh": (rev / q) if q > _TOL else None,
+                "effective_price_eur_per_kwh": (rev / q) if q > 0.0 else None,
                 "revenue_eur": rev,
                 "surplus_eur": surp,
             }
@@ -1319,10 +1334,10 @@ def _clear_pay_as_bid_core(
         "cleared_buy_kwh": cleared_buy,
         "cleared_sell_kwh": cleared_sell,
         "volume_weighted_buy_price_eur_per_kwh": (
-            total_pay / cleared_buy if cleared_buy > _TOL else None
+            total_pay / cleared_buy if cleared_buy > 0.0 else None
         ),
         "volume_weighted_sell_price_eur_per_kwh": (
-            total_rev / cleared_sell if cleared_sell > _TOL else None
+            total_rev / cleared_sell if cleared_sell > 0.0 else None
         ),
         "total_bid_ask_spread_eur": total_spread,
         "buyer_surplus_eur": buyer_surplus,
@@ -1471,8 +1486,7 @@ def _clear_mcafee_core(
     ai = 0
     rem_b = sorted_bids[0].quantity
     rem_a = sorted_asks[0].quantity
-    b_clr = [0.0] * len(sorted_bids)
-    a_clr = [0.0] * len(sorted_asks)
+    kb = ks = 0
     matched: list[float] = []
 
     while (
@@ -1481,33 +1495,20 @@ def _clear_mcafee_core(
         and sorted_bids[bi].price >= sorted_asks[ai].price
     ):
         dq = rem_b if rem_b <= rem_a else rem_a
-        b_clr[bi] += dq
-        a_clr[ai] += dq
+        kb, ks = bi, ai
         matched.append(dq)
         rem_b -= dq
         rem_a -= dq
-        if rem_b <= _TOL:
+        if rem_b == 0.0:
             bi += 1
             rem_b = sorted_bids[bi].quantity if bi < len(sorted_bids) else 0.0
-        if rem_a <= _TOL:
+        if rem_a == 0.0:
             ai += 1
             rem_a = sorted_asks[ai].quantity if ai < len(sorted_asks) else 0.0
 
     q_walrasian = math.fsum(matched)
     if q_walrasian <= _TOL:
         return _zero_result(trade_reduced=False, p0_val=None)
-
-    kb = -1
-    for i in range(len(sorted_bids)):
-        if b_clr[i] > _TOL:
-            kb = i
-    ks = -1
-    for j in range(len(sorted_asks)):
-        if a_clr[j] > _TOL:
-            ks = j
-
-    b_full = abs(b_clr[kb] - sorted_bids[kb].quantity) <= _TOL
-    a_full = abs(a_clr[ks] - sorted_asks[ks].quantity) <= _TOL
 
     p0_val: float | None = None
     if kb + 1 < len(sorted_bids) and ks + 1 < len(sorted_asks):
@@ -1517,10 +1518,10 @@ def _clear_mcafee_core(
     ask_alloc: dict[str, float] = {o.order_id: 0.0 for o in asks}
 
     if (
-        b_full
-        and a_full
-        and p0_val is not None
+        p0_val is not None
         and sorted_asks[ks].price <= p0_val <= sorted_bids[kb].price
+        and math.fsum(sorted_bids[i].quantity for i in range(kb + 1))
+        == math.fsum(sorted_asks[j].quantity for j in range(ks + 1))
     ):
         trade_reduced = False
         buyer_price = p0_val
@@ -1811,13 +1812,13 @@ def _solve_bounded_simplex(
             if step < 0.0:
                 step = 0.0
 
-            if step < best_theta - _TOL:
+            if step < best_theta or (step == best_theta and leave_row < 0):
                 best_theta = step
                 leave_row = r
                 leave_state = cand_state
                 is_art = 0 if v >= n_structural else 1
                 best_leave_key = (is_art, -abs(delta))
-            elif leave_row >= 0 and abs(step - best_theta) <= _TOL:
+            elif leave_row >= 0 and step == best_theta:
                 if use_bland:
                     if v < basis[leave_row]:
                         leave_row = r
@@ -1892,6 +1893,17 @@ def _solve_bounded_simplex(
     raise ValueError("Simplex solver exceeded maximum iterations without converging")
 
 
+def _require_feasible_zero_flow(network: _PreparedNetwork) -> None:
+    for line_id, min_flow, max_flow in zip(
+        network.line_ids, network.min_flows, network.max_flows, strict=True
+    ):
+        if min_flow > _FEAS_TOL or max_flow < -_FEAS_TOL:
+            raise ValueError(
+                "Network-constrained market clearing LP is infeasible: "
+                f"line {line_id!r} bounds exclude zero flow with empty bids or asks"
+            )
+
+
 def _clear_ptdf_lmp_core(
     bids: Sequence[_Order],
     asks: Sequence[_Order],
@@ -1922,16 +1934,7 @@ def _clear_ptdf_lmp_core(
 
     # Handle empty market side cleanly (verify zero flow is feasible!)
     if n_bids == 0 or n_asks == 0:
-        for l_idx in range(n_lines):
-            if (
-                network.min_flows[l_idx] > _FEAS_TOL
-                or network.max_flows[l_idx] < -_FEAS_TOL
-            ):
-                raise ValueError(
-                    "Network-constrained market clearing LP is infeasible: "
-                    f"line {network.line_ids[l_idx]!r} bounds exclude zero flow "
-                    "with empty bids or asks"
-                )
+        _require_feasible_zero_flow(network)
         return {
             "mechanism": "ptdf_lmp",
             "cleared_volume_kwh": 0.0,
@@ -2185,8 +2188,6 @@ def _clear_ptdf_lmp_core(
 
     for i, o in enumerate(bids):
         q = max(0.0, min(o.quantity, x_vals[i]))
-        if q <= _TOL:
-            q = 0.0
         lmp = nodal_lmp_vec[bid_bus_idx[i]]
         pay = q * lmp
         surp = q * (o.price - lmp)
@@ -2194,9 +2195,9 @@ def _clear_ptdf_lmp_core(
             ir_ok = False
         # KKT dual feasibility on buyer i: rc = lmp - b_i
         rc = lmp - o.price
-        if q <= _FEAS_TOL:
+        if q == 0.0:
             max_kkt_dual = max(max_kkt_dual, max(0.0, -rc))
-        elif q >= o.quantity - _FEAS_TOL:
+        elif q == o.quantity:
             max_kkt_dual = max(max_kkt_dual, max(0.0, rc))
         else:
             max_kkt_dual = max(max_kkt_dual, abs(rc))
@@ -2224,8 +2225,6 @@ def _clear_ptdf_lmp_core(
 
     for j, o in enumerate(asks):
         s = max(0.0, min(o.quantity, x_vals[n_bids + j]))
-        if s <= _TOL:
-            s = 0.0
         lmp = nodal_lmp_vec[ask_bus_idx[j]]
         rev = s * lmp
         surp = s * (lmp - o.price)
@@ -2233,9 +2232,9 @@ def _clear_ptdf_lmp_core(
             ir_ok = False
         # KKT dual feasibility on seller j: rc = a_j - lmp
         rc = o.price - lmp
-        if s <= _FEAS_TOL:
+        if s == 0.0:
             max_kkt_dual = max(max_kkt_dual, max(0.0, -rc))
-        elif s >= o.quantity - _FEAS_TOL:
+        elif s == o.quantity:
             max_kkt_dual = max(max_kkt_dual, max(0.0, rc))
         else:
             max_kkt_dual = max(max_kkt_dual, abs(rc))
@@ -2423,34 +2422,25 @@ def clear_ptdf_lmp_market(params: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _compute_fairness_core(values: Sequence[float]) -> dict[str, float]:
-    n = len(values)
-    if n == 0:
+    scale = max((abs(v) for v in values), default=0.0)
+    if scale == 0.0:
         return {"gini_index": 0.0, "jain_fairness_index": 1.0}
-    total = math.fsum(values)
-    sum_sq = math.fsum(v * v for v in values)
 
-    if sum_sq <= _TOL:
-        jain = 1.0
-    else:
-        jain = (total * total) / (n * sum_sq)
-        jain = max(0.0, min(1.0, jain))
+    n = len(values)
+    normalized = [v / scale for v in values]
+    total = math.fsum(normalized)
+    sum_sq = math.fsum(v * v for v in normalized)
+    jain = max(0.0, min(1.0, (total * total) / (n * sum_sq)))
 
-    # Standard Gini is defined for non-negative distributions; if any negative or
-    # zero total, return 0.0 when all equal or compute on shifted/non-negative values
-    if n == 1 or abs(total) <= _TOL:
-        gini = 0.0
-    else:
-        non_neg = [v if v > 0.0 else 0.0 for v in values]
-        pos_total = math.fsum(non_neg)
-        if pos_total <= _TOL:
-            gini = 0.0
-        else:
-            ordered = sorted(non_neg)
-            weighted = math.fsum(
-                (2 * (idx + 1) - n - 1) * val for idx, val in enumerate(ordered)
-            )
-            gini = weighted / (n * pos_total)
-            gini = max(0.0, min(1.0, gini))
+    # Gini is defined on non-negative values; clip losses before normalizing.
+    gini = 0.0
+    positive_scale = max(values)
+    if n > 1 and positive_scale > 0.0:
+        ordered = sorted(v / positive_scale if v > 0.0 else 0.0 for v in values)
+        weighted = math.fsum(
+            (2 * (idx + 1) - n - 1) * val for idx, val in enumerate(ordered)
+        )
+        gini = max(0.0, min(1.0, weighted / (n * math.fsum(ordered))))
 
     return {"gini_index": gini, "jain_fairness_index": jain}
 
@@ -2760,7 +2750,9 @@ def simulate_p2p_community_market(params: Mapping[str, Any]) -> dict[str, Any]:
                 )
 
         if not bids_t or not asks_t:
-            # No possible trade at period t; fast skip
+            # With no counterparty, only zero flow can satisfy power balance.
+            if prepared_network is not None:
+                _require_feasible_zero_flow(prepared_network)
             for i in range(n_agents):
                 buf_p2p_bill[i].append(deficits[i] * retail_t - surpluses[i] * fit_t)
             if min_plat_surplus > 0.0:
