@@ -102,7 +102,7 @@ def _to_site_clock(
     Must run before rows are grouped by timestamp, or the repeated autumn hour merges.
     """
     if site_tz is None:
-        return pd.to_datetime(values, errors="coerce")
+        return _parse_timestamps(values, utc=False)
     if pd.api.types.is_datetime64_any_dtype(values):
         parsed = values
         aware = parsed.dt.tz is not None
@@ -115,7 +115,7 @@ def _to_site_clock(
                 "The time column mixes timestamps with and without a UTC offset; "
                 "write all of them with an offset, or none"
             )
-        parsed = pd.to_datetime(values, errors="coerce", utc=aware)
+        parsed = _parse_timestamps(values, utc=aware)
     if aware:
         return parsed.dt.tz_convert(site_tz)
     if data_tz is None:
@@ -135,6 +135,22 @@ def _to_site_clock(
     return local.reindex(parsed.index).dt.tz_convert(site_tz)
 
 
+def _parse_timestamps(values: pd.Series, *, utc: bool) -> pd.Series:
+    """Parse a time column, keeping every ISO 8601 row.
+
+    Pandas infers one strftime pattern from the first row and turns rows that
+    deviate from it into NaT, so "2024-10-27" (a midnight row written without a
+    time) or "02:00+01:00" (no seconds) silently vanish from an otherwise ISO
+    column. ISO 8601 is parsed as such; only rows it cannot read fall back to
+    the inferred pattern, so non-ISO columns parse as before.
+    """
+    parsed = pd.to_datetime(values, errors="coerce", utc=utc, format="ISO8601")
+    unparsed = parsed.isna() & values.notna()
+    if unparsed.any():
+        parsed[unparsed] = pd.to_datetime(values[unparsed], errors="coerce", utc=utc)
+    return parsed
+
+
 def _resolution_label(minutes: int) -> str:
     if minutes == 60:
         return "1h"
@@ -145,7 +161,7 @@ def _resolution_label(minutes: int) -> str:
 
 def _infer_rows_per_day(timestamps: pd.Series) -> int:
     """Infer data resolution so validation_days means calendar days."""
-    ordered = timestamps.dropna().sort_values()
+    ordered = timestamps.dropna().drop_duplicates().sort_values()
     if len(ordered) < 2:
         return _HOURS_PER_DAY
     deltas = ordered.diff().dropna()
@@ -216,11 +232,32 @@ def _find_time_column(columns: list[str]) -> str | None:
     )
 
 
+def _numeric(values: pd.Series) -> pd.Series:
+    """Numeric values; unparsable cells and ±inf are missing."""
+    numeric = pd.to_numeric(values, errors="coerce")
+    return numeric.where(numeric.abs() != math.inf)
+
+
 def _coerce_numeric(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     next_df = df.copy()
     for column in columns:
-        next_df[column] = pd.to_numeric(next_df[column], errors="coerce")
+        next_df[column] = _numeric(next_df[column])
     return next_df.dropna(subset=columns)
+
+
+def _check_issued_leads(
+    issued_leads: dict[str, float], span_hours: float, span: str
+) -> None:
+    """A value used ``span_hours`` after an issue time must already be published."""
+    short_leads = {
+        name: lead for name, lead in issued_leads.items() if lead < span_hours
+    }
+    if short_leads:
+        raise ValueError(
+            f"Issued forecast(s) {short_leads} (lead hours) were not available at the "
+            f"issue time for a {span_hours:g} h {span}; use a forecast issued "
+            "at least that long before its valid time"
+        )
 
 
 def _calculate_metrics(
@@ -343,7 +380,7 @@ def _load_role_input(
         )
     frame = raw.loc[:, [time_column, value_column]].copy()
     frame[time_column] = _to_site_clock(frame[time_column], site_tz, data_tz)
-    frame[value_column] = pd.to_numeric(frame[value_column], errors="coerce")
+    frame[value_column] = _numeric(frame[value_column])
     frame = frame.dropna(subset=[time_column, value_column])
     if frame.empty:
         raise ValueError(f"Time-series input for role '{role}' has no valid rows")
@@ -558,9 +595,17 @@ def run_forecasting_workflow(
                         covariate_df[csv_time_col], site_tz, data_tz
                     )
                     covariate_df = covariate_df.dropna(subset=[csv_time_col]).rename(columns={csv_time_col: "timestamp"})
+                    for column in available_covariates:
+                        covariate_df[column] = _numeric(covariate_df[column])
 
                     # Merge covariates into the main dataframe
                     df = df.merge(covariate_df, on="timestamp", how="left")
+                    unaligned = [c for c in available_covariates if df[c].isna().any()]
+                    if unaligned:
+                        raise ValueError(
+                            f"Dataset covariate column(s) {unaligned} cannot align to "
+                            "target timestamps"
+                        )
 
                     # Update requested_covariates to include loaded ones (preserve order)
                     requested_covariates = role_covariates + [
@@ -628,7 +673,7 @@ def run_forecasting_workflow(
         ]
         df = _coerce_numeric(df, required_numeric_columns)
         for column in optional_numeric_columns:
-            df[column] = pd.to_numeric(df[column], errors="coerce")
+            df[column] = _numeric(df[column])
         numeric_columns = [
             target_column,
             *requested_covariates,
@@ -732,15 +777,7 @@ def run_forecasting_workflow(
     # so its forecast lead must cover the whole forecast span.
     row_hours = _HOURS_PER_DAY / rows_per_day
     span_hours = (max(steps for _, steps in schedule) - 1) * row_hours
-    short_leads = {
-        name: lead for name, lead in issued_leads.items() if lead < span_hours
-    }
-    if short_leads:
-        raise ValueError(
-            f"Issued forecast(s) {short_leads} (lead hours) were not available at the "
-            f"issue time for a {span_hours:g} h forecast span; use a forecast issued "
-            "at least that long before its valid time"
-        )
+    _check_issued_leads(issued_leads, span_hours, "forecast span")
 
     computed_arrays: dict[str, tuple[float, ...]] = {}
     if computed_covariates:
@@ -995,6 +1032,7 @@ def run_forecasting_workflow(
             horizon_steps=horizon_steps,
             covariates=candidate_covariates,
             covariate_arrays=covariate_arrays,
+            issued_arrays=issued_arrays,
             params=result.effective_params or params,
             input_params=params,
             lookback_days=lookback,
@@ -1260,6 +1298,9 @@ def run_forecasting_workflow(
             else int(backtest.get("stride") or rows_per_day)
         )
         backtest_windows = int(backtest["windows"]) if backtest.get("windows") else None
+        _check_issued_leads(
+            issued_leads, (backtest_horizon - 1) * row_hours, "backtest fold"
+        )
         _log(
             f"[Backtest] {backtest_windows or 'forward'} window(s), horizon "
             f"{backtest_horizon} rows, stride {backtest_stride} rows"
@@ -1279,6 +1320,7 @@ def run_forecasting_workflow(
             params=chosen.input_params,
             lookback_rows=chosen.lookback_rows,
             covariates=chosen.covariate_arrays,
+            issued_covariates=chosen.issued_arrays,
         )
         backtest_summary = {
             "windows": output["backtest"]["folds"],
@@ -1416,6 +1458,7 @@ class _CandidateRun:
     horizon_steps: int
     covariates: list[str]
     covariate_arrays: dict[str, tuple[float, ...]]
+    issued_arrays: dict[str, tuple[float, ...]]
     params: dict[str, Any]
     input_params: dict[str, Any]
     lookback_days: int | None
