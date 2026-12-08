@@ -690,7 +690,11 @@ class TestVerifierRound13Regressions:
             def metadata(self) -> AlgorithmMetadata:
                 return AlgorithmMetadata(name=self.name)
 
-            def solve(self, scenario: Scenario, forecast: ForecastBundle) -> Solution:
+            def solve(
+                self,
+                district: District | Scenario,
+                forecast: ForecastBundle | None = None,
+            ) -> Solution:
                 raise RecursionError("maximum recursion depth exceeded")
 
         with pytest.raises(RecursionError, match="maximum recursion depth"):
