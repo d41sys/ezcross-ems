@@ -624,8 +624,10 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
 
   useEffect(() => {
     if (!state.engineId || !state.service) return
+    let active = true
     void getAlgorithms(state.engineId, state.service, token)
       .then(algos => {
+        if (!active) return
         const fallback = state.engineId === 'metalearn'
           ? {
               id: 'metalearn_gurobi_aggregator',
@@ -644,13 +646,16 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
           : algos
         startTransition(() => setAlgorithms(nextAlgorithms))
       })
-      .catch(() => startTransition(() => setError('Failed to load algorithms.')))
+      .catch(() => { if (active) startTransition(() => setError('Failed to load algorithms.')) })
+    return () => { active = false }
   }, [state.engineId, state.service, token])
   useEffect(() => {
     if (!state.service) return
+    let active = true
     void getKpis(state.service)
-      .then((kpi) => startTransition(() => setKpis(kpi)))
-      .catch(() => startTransition(() => setError('Failed to load KPIs.')))
+      .then((kpi) => { if (active) startTransition(() => setKpis(kpi)) })
+      .catch(() => { if (active) startTransition(() => setError('Failed to load KPIs.')) })
+    return () => { active = false }
   }, [state.service])
 
   // Fetch available pre-trained models.
@@ -658,12 +663,14 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
     if (!token) return
     const selectedDataset = datasets.find(ds => ds.id === state.datasetId)
     const resolutionMinutes = selectedDataset?.metadata_?.resolution_minutes
+    let active = true
     void getForecastModels(token, {
       ...(state.service === 'forecasting' ? { targetRole: 'load' } : {}),
       ...(typeof resolutionMinutes === 'number' ? { resolutionMinutes } : {}),
     })
-      .then((fm) => startTransition(() => setForecastModels(fm)))
+      .then((fm) => { if (active) startTransition(() => setForecastModels(fm)) })
       .catch(() => { /* Non-blocking — models endpoint optional */ })
+    return () => { active = false }
   }, [state.service, state.datasetId, datasets, token])
 
   function handleClose() {
