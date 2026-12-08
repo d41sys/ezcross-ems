@@ -568,10 +568,13 @@ def compute_swro_membrane_physics(params: Mapping[str, Any]) -> dict[str, Any]:
         and brine_enrichment <= max_enrichment + 1e-9
     )
 
-    # Convex piecewise-linear multi-band SEC curve over [0, max_load_fraction * nominal_flow]
-    sec_bands: list[dict[str, float | int]] = []
-    prev_flow = 0.0
-    prev_power = 0.0
+    # Convex piecewise-linear multi-band SEC curve over [0, max_load_fraction * nominal_flow].
+    # The PX booster term max(0, hp_dP - erd * (brine_exit - intake)) can kink the
+    # (flow, power) curve concavely, so band slopes are pooled into the lower convex
+    # envelope of the load points. Envelope power between two load points is physically
+    # achievable within a step by time-sharing those two operating points.
+    flows: list[float] = []
+    powers: list[float] = []
     for b_idx in range(n_sec_bands):
         frac_hi = max_load_fraction * float(b_idx + 1) / float(n_sec_bands)
         pt_hi = _evaluate_swro_operating_point(
@@ -590,22 +593,50 @@ def compute_swro_membrane_physics(params: Mapping[str, Any]) -> dict[str, Any]:
             nominal_flow_m3_per_h=nominal_flow,
             load_fraction=frac_hi,
         )
-        curr_flow = pt_hi["permeate_flow_m3_per_h"]
-        curr_power = pt_hi["electrical_power_kw"]
-        dq = curr_flow - prev_flow
-        marginal_sec = (curr_power - prev_power) / dq
-        sec_bands.append(
-            {
-                "band_index": b_idx,
-                "capacity_m3_per_h": dq,
-                "marginal_sec_kwh_per_m3": marginal_sec,
-                "wear_cost_eur_per_m3": 0.0,
-                "cumulative_flow_m3_per_h": curr_flow,
-                "cumulative_power_kw": curr_power,
-            }
+        flows.append(pt_hi["permeate_flow_m3_per_h"])
+        powers.append(pt_hi["electrical_power_kw"])
+
+    # Pool adjacent violators: each block is (first band, d_flow, d_power) with
+    # non-decreasing d_power / d_flow from block to block.
+    blocks: list[tuple[int, float, float]] = []
+    prev_flow = 0.0
+    prev_power = 0.0
+    for b_idx in range(n_sec_bands):
+        start, dq_blk, dp_blk = (
+            b_idx,
+            flows[b_idx] - prev_flow,
+            powers[b_idx] - prev_power,
         )
-        prev_flow = curr_flow
-        prev_power = curr_power
+        while blocks and blocks[-1][2] / blocks[-1][1] > dp_blk / dq_blk:
+            start, dq_prev, dp_prev = blocks.pop()
+            dq_blk += dq_prev
+            dp_blk += dp_prev
+        blocks.append((start, dq_blk, dp_blk))
+        prev_flow = flows[b_idx]
+        prev_power = powers[b_idx]
+
+    sec_bands: list[dict[str, float | int]] = []
+    prev_flow = 0.0
+    cum_power = 0.0
+    for blk_idx, (start, dq_blk, dp_blk) in enumerate(blocks):
+        end = blocks[blk_idx + 1][0] if blk_idx + 1 < len(blocks) else n_sec_bands
+        marginal_sec = dp_blk / dq_blk
+        for b_idx in range(start, end):
+            dq = flows[b_idx] - prev_flow
+            cum_power = (
+                powers[b_idx] if b_idx == end - 1 else cum_power + marginal_sec * dq
+            )
+            sec_bands.append(
+                {
+                    "band_index": b_idx,
+                    "capacity_m3_per_h": dq,
+                    "marginal_sec_kwh_per_m3": marginal_sec,
+                    "wear_cost_eur_per_m3": 0.0,
+                    "cumulative_flow_m3_per_h": flows[b_idx],
+                    "cumulative_power_kw": cum_power,
+                }
+            )
+            prev_flow = flows[b_idx]
 
     return {
         "feed_salinity_g_per_l": salinity,
@@ -1282,6 +1313,8 @@ def _solve_optimal_dispatch_core(
     # Forward pass recording reachable domains, dual clamping bounds, and gamma==0 resets
     rec_lo: list[float] = [v_init]
     rec_hi: list[float] = [v_init]
+    raw_lo: list[float] = [v_init]
+    raw_hi: list[float] = [v_init]
     lam_pop_lo: list[float] = [-math.inf]
     lam_pop_hi: list[float] = [math.inf]
     decoupled_opt_lo: dict[int, float] = {}
@@ -1321,6 +1354,8 @@ def _solve_optimal_dispatch_core(
         for seg in sm.segments:
             _push_segment(seg.slope, seg.width)
 
+        raw_lo.append(dom_lo)
+        raw_hi.append(dom_hi)
         if dom_hi < v_min - _EPS_FEAS or dom_lo > v_max + _EPS_FEAS:
             raise ValueError(
                 f"Infeasible tank dispatch at step {t}: reachable [{dom_lo:.6f}, "
@@ -1392,19 +1427,25 @@ def _solve_optimal_dispatch_core(
         else:
             mu_curr = step_models[t].gamma * lam_t
 
-    # Backward optimal-control tube [tube_a[t], tube_b[t]] handling slope ties & gamma==0
+    # Backward optimal-control tube handling slope ties & gamma==0. The tube is kept as
+    # slacks from the forward-reachable bounds: tube_a = rec_lo + alpha and
+    # tube_b = rec_hi - beta. Writing a_t = (a_{t+1} + d - x_hi) / gamma in slack form
+    # cancels the gamma * V terms analytically; dividing absolute volumes by a small
+    # gamma would amplify their rounding noise by 1 / gamma on every step.
     x_lo_list: list[float] = [0.0] * n_steps
     x_hi_list: list[float] = [0.0] * n_steps
-    tube_a: list[float] = [0.0] * (n_steps + 1)
-    tube_b: list[float] = [0.0] * (n_steps + 1)
-    tube_a[n_steps] = term_opt_lo
-    tube_b[n_steps] = term_opt_hi
+    alpha: list[float] = [0.0] * (n_steps + 1)
+    beta: list[float] = [0.0] * (n_steps + 1)
+    alpha[n_steps] = max(0.0, term_opt_lo - rec_lo[n_steps])
+    beta[n_steps] = max(0.0, rec_hi[n_steps] - term_opt_hi)
+    eps_rel = 8.0 * math.ulp(1.0)
 
     for t in range(n_steps - 1, -1, -1):
         lam_t = shadow_prices[t]
         sm = step_models[t]
         w_strict: list[float] = []
         w_weak: list[float] = []
+        w_not_strict: list[float] = []
         for seg in sm.segments:
             tol_s = 1e-10 * max(1.0, abs(lam_t), abs(seg.slope))
             if seg.slope < lam_t - tol_s:
@@ -1412,43 +1453,48 @@ def _solve_optimal_dispatch_core(
                 w_weak.append(seg.width)
             elif seg.slope <= lam_t + tol_s:
                 w_weak.append(seg.width)
+                w_not_strict.append(seg.width)
+            else:
+                w_not_strict.append(seg.width)
 
-        x_lo_t = sm.x_min + math.fsum(w_strict)
-        x_hi_t = sm.x_min + math.fsum(w_weak)
-        x_lo_list[t] = x_lo_t
-        x_hi_list[t] = x_hi_t
+        flex_hi = math.fsum(w_weak)  # x_hi_t - x_min
+        flex_lo_gap = math.fsum(w_not_strict)  # x_max - x_lo_t
+        x_lo_list[t] = sm.x_min + math.fsum(w_strict)
+        x_hi_list[t] = sm.x_min + flex_hi
 
-        a_next = tube_a[t + 1]
-        b_next = tube_b[t + 1]
+        width_next = rec_hi[t + 1] - rec_lo[t + 1]
+        al = alpha[t + 1]
+        be = beta[t + 1]
+        # A forced dual pins V_{t+1} to its reachable bound exactly; it overrides the
+        # downstream slacks, which may still carry rounding amplified by 1 / gamma.
         if forced_lo[t + 1]:
-            a_next = max(a_next, rec_lo[t + 1])
-            b_next = min(b_next, rec_lo[t + 1])
-        if forced_hi[t + 1]:
-            a_next = max(a_next, rec_hi[t + 1])
-            b_next = min(b_next, rec_hi[t + 1])
-        a_next = max(a_next, rec_lo[t + 1])
-        b_next = min(b_next, rec_hi[t + 1])
-        if a_next > b_next:
-            mid_n = min(max(0.5 * (a_next + b_next), rec_lo[t + 1]), rec_hi[t + 1])
-            a_next = mid_n
-            b_next = mid_n
-        tube_a[t + 1] = a_next
-        tube_b[t + 1] = b_next
+            al = 0.0
+            be = width_next
+        elif forced_hi[t + 1]:
+            al = width_next
+            be = 0.0
+        elif al + be > width_next:
+            al = min(max(0.5 * (al + width_next - be), 0.0), width_next)
+            be = width_next - al
+        alpha[t + 1] = al
+        beta[t + 1] = be
 
         if sm.gamma == 0.0:
-            a_prev = max(decoupled_opt_lo[t], rec_lo[t])
-            b_prev = min(decoupled_opt_hi[t], rec_hi[t])
+            alpha[t] = max(0.0, decoupled_opt_lo[t] - rec_lo[t])
+            beta[t] = max(0.0, rec_hi[t] - decoupled_opt_hi[t])
         else:
-            a_prev = (a_next + sm.d_tilde - x_hi_t) / sm.gamma
-            b_prev = (b_next + sm.d_tilde - x_lo_t) / sm.gamma
-            a_prev = max(a_prev, rec_lo[t])
-            b_prev = min(b_prev, rec_hi[t])
-        if a_prev > b_prev:
-            mid_p = min(max(0.5 * (a_prev + b_prev), rec_lo[t]), rec_hi[t])
-            a_prev = mid_p
-            b_prev = mid_p
-        tube_a[t] = a_prev
-        tube_b[t] = b_prev
+            # rec_lo[t+1] = raw_lo[t+1] + lift and raw_lo[t+1] = gamma*rec_lo[t] - d + x_min
+            # (symmetrically for the upper bound), so only these slacks are divided.
+            lift_lo = rec_lo[t + 1] - raw_lo[t + 1]
+            drop_hi = raw_hi[t + 1] - rec_hi[t + 1]
+            num_a = al + lift_lo - flex_hi
+            num_b = be + drop_hi - flex_lo_gap
+            tol_a = eps_rel * (al + abs(rec_lo[t + 1]) + abs(raw_lo[t + 1]) + flex_hi)
+            tol_b = eps_rel * (
+                be + abs(rec_hi[t + 1]) + abs(raw_hi[t + 1]) + flex_lo_gap
+            )
+            alpha[t] = num_a / sm.gamma if num_a > tol_a else 0.0
+            beta[t] = num_b / sm.gamma if num_b > tol_b else 0.0
 
     # Forward primal reconstruction with exact mass, energy, and cost accounting
     vol_series: list[float] = [v_init]
@@ -1477,12 +1523,16 @@ def _solve_optimal_dispatch_core(
 
         cand_lo = base_next + x_lo_list[t]
         cand_hi = base_next + x_hi_list[t]
-        lo_bound = max(cand_lo, tube_a[t + 1])
-        hi_bound = min(cand_hi, tube_b[t + 1])
+        tube_lo = rec_lo[t + 1] + alpha[t + 1]
+        tube_hi = rec_hi[t + 1] - beta[t + 1]
+        lo_bound = max(cand_lo, tube_lo)
+        hi_bound = min(cand_hi, tube_hi)
         if lo_bound <= hi_bound:
             v_next = hi_bound if price < 0.0 else lo_bound
         else:
-            v_next = min(max(0.5 * (lo_bound + hi_bound), rec_lo[t + 1]), rec_hi[t + 1])
+            # Rounding left the tube empty or just outside this step's dual-optimal
+            # controls: stay inside [cand_lo, cand_hi] rather than an off-dual volume.
+            v_next = min(max(0.5 * (lo_bound + hi_bound), cand_lo), cand_hi)
 
         x_t = max(sm.x_min, min(sm.x_max, v_next - base_next))
         rem_x = max(0.0, x_t - sm.x_min)

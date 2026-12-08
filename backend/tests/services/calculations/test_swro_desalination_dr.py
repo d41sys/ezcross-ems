@@ -1398,3 +1398,162 @@ class TestRound17SwroReviewRegressions:
         assert eval_out["economics"]["optimized_total_cost_eur"] <= (
             eval_out["economics"]["baseline_total_cost_eur"] + 1e-9
         )
+
+
+_FLAT_EVAP_HALF: dict[str, Any] = {
+    "max_permeate_flow_m3_per_h": 60.0,
+    "sec_kwh_per_m3": 3.0,
+    "tank_capacity_m3": 500.0,
+    "evaporation_loss_per_hour": 0.5,
+    "min_train_flow_fraction": 0.2,
+}
+
+
+class TestSmallGammaTubePrecision:
+    """Chained small retention (gamma = 0.5**24 or 0.001) must not corrupt the tube.
+
+    Dividing absolute tube volumes by gamma amplified rounding by 1/gamma per step and
+    pushed the reconstruction onto infeasible volumes (spurious unserved water).
+    """
+
+    @pytest.mark.parametrize(
+        "scenario",
+        [
+            pytest.param(
+                {
+                    **_FLAT_EVAP_HALF,
+                    "water_demand_m3": [0.0, 9.8, 22.1],
+                    "electricity_price_eur_per_kwh": [0.1] * 3,
+                    "dt_hours": [24.0] * 3,
+                    "initial_tank_volume_m3": 0.0,
+                    "terminal_volume_min_m3": 10.0,
+                },
+                id="R1-three-daily-steps",
+            ),
+            pytest.param(
+                {
+                    **_FLAT_EVAP_HALF,
+                    "water_demand_m3": [0.0, 56.3, 35.4, 0.0, 33.4],
+                    "electricity_price_eur_per_kwh": [0.1] * 5,
+                    "dt_hours": [24.0, 1.0, 24.0, 24.0, 24.0],
+                    "initial_tank_volume_m3": 0.0,
+                    "terminal_volume_min_m3": 0.0,
+                },
+                id="R2-mixed-dt",
+            ),
+            pytest.param(
+                {
+                    "water_demand_m3": [
+                        0.0,
+                        65.90697233876396,
+                        52.84663500449095,
+                        29.030912096054806,
+                        29.85542435385927,
+                        0.0,
+                        47.40092842059041,
+                        0.0,
+                    ],
+                    "electricity_price_eur_per_kwh": [
+                        0.0,
+                        -0.09971948849353302,
+                        -0.05,
+                        -0.10398580456758047,
+                        -0.0957110465673051,
+                        -0.05,
+                        -0.05,
+                        -0.05,
+                    ],
+                    "tank_capacity_m3": 100.0,
+                    "dt_hours": 1.0,
+                    "max_permeate_flow_m3_per_h": 100.0,
+                    "sec_kwh_per_m3": 4.5,
+                    "initial_tank_volume_m3": 68.83348623603625,
+                    "terminal_volume_min_m3": 39.112185202195874,
+                    "evaporation_loss_per_hour": 0.999,
+                    "tank_inflow_efficiency": 0.9643221683073575,
+                },
+                id="R3-hourly-evap-0.999",
+            ),
+            pytest.param(
+                {
+                    **_FLAT_EVAP_HALF,
+                    "water_demand_m3": [0.0, 0.0, 3.6, 0.0],
+                    "electricity_price_eur_per_kwh": [-0.05, 0.0, 0.1, -0.05],
+                    "dt_hours": [24.0, 24.0, 24.0, 1.0],
+                    "initial_tank_volume_m3": 0.0,
+                    "terminal_volume_min_m3": 10.0,
+                },
+                id="R4-forced-upper-bound-before-tiny-gammas",
+            ),
+        ],
+    )
+    def test_dispatch_matches_lp_and_never_worse_than_baseline(
+        self, scenario: dict[str, Any]
+    ) -> None:
+        lp = _solve_reference_lp(scenario)
+        assert lp["success"]
+        eval_out = evaluate_swro_dr_economics(scenario)
+        dp = eval_out["dispatch"]
+        tol = 1e-7 * max(1.0, abs(lp["fun"]))
+        assert dp["total_cost_eur"] == pytest.approx(lp["fun"], abs=tol)
+        # The baseline is a feasible schedule, so the optimum can never cost more.
+        assert dp["total_cost_eur"] <= eval_out["baseline"]["total_cost_eur"] + tol
+        # Every scenario has enough capacity to serve all demand at a lower cost.
+        assert math.fsum(dp["unserved_water_m3"]) == pytest.approx(0.0, abs=1e-9)
+        _assert_dispatch_invariants(scenario, dp, tol=1e-7)
+
+
+class TestMembranePhysicsSecConvexity:
+    """The PX booster kink makes raw band SEC dip; bands must follow the convex envelope."""
+
+    _MP: dict[str, Any] = {
+        "feed_salinity_g_per_l": 1.0,
+        "recovery_ratio": 0.25,
+        "net_driving_pressure_nom_bar": 8.0,
+        "fouling_resistance_factor": 0.0,
+        "feed_spacer_dp_nom_bar": 1.5,
+        "intake_supply_pressure_bar": 8.0,
+        "erd_efficiency": 0.9,
+        "concentration_polarization_factor": 1.5,
+        "n_sec_bands": 10,
+        "max_load_fraction": 1.2,
+    }
+
+    def test_band_sec_non_decreasing_and_envelope_below_load_points(self) -> None:
+        bands = compute_swro_membrane_physics(self._MP)["sec_bands"]
+        secs = [b["marginal_sec_kwh_per_m3"] for b in bands]
+        assert all(s1 >= s0 for s0, s1 in zip(secs, secs[1:]))
+        for b in bands:
+            frac = self._MP["max_load_fraction"] * (b["band_index"] + 1) / 10
+            point = compute_swro_membrane_physics({**self._MP, "load_fraction": frac})
+            # Envelope power is a time-share of load points: never above any of them.
+            assert b["cumulative_power_kw"] <= point["electrical_power_kw"] + 1e-9
+        full = compute_swro_membrane_physics(
+            {**self._MP, "load_fraction": self._MP["max_load_fraction"]}
+        )
+        assert bands[-1]["cumulative_power_kw"] == pytest.approx(
+            full["electrical_power_kw"], rel=1e-12
+        )
+
+    def test_single_step_without_flexibility_fabricates_no_savings(self) -> None:
+        scenario: dict[str, Any] = {
+            "water_demand_m3": [390.0],
+            "electricity_price_eur_per_kwh": [0.2],
+            "membrane_physics": self._MP,
+            "tank_capacity_m3": 1000.0,
+            "initial_tank_volume_m3": 100.0,
+            "terminal_volume_min_m3": 100.0,
+            "chemical_membrane_vom_eur_per_m3": 0.0,
+        }
+        eval_out = evaluate_swro_dr_economics(scenario)
+        dp, base = eval_out["dispatch"], eval_out["baseline"]
+        # T=1 and terminal == initial: production is fixed, so the plants must match.
+        assert dp["plant_power_kw"][0] == pytest.approx(
+            base["plant_power_kw"][0], rel=1e-12
+        )
+        assert eval_out["economics"]["total_cost_savings_eur"] == pytest.approx(
+            0.0, abs=1e-9
+        )
+        band_q = dp["band_production_m3"][0]
+        first_empty = next(i for i, q in enumerate(band_q) if q <= 1e-12)
+        assert all(q <= 1e-12 for q in band_q[first_empty:])
