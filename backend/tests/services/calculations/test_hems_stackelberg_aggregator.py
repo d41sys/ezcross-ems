@@ -354,11 +354,19 @@ def _slsqp_leader_oracle(
                     options={"ftol": 1e-13, "maxiter": 400},
                 )
             p_cand = np.clip(np.asarray(res.x, dtype=float), p_min, p_max)
-            if (
-                p_avg_max is not None
-                and float(np.sum(p_cand)) > float(p_avg_max) * n + 1e-9
-            ):
-                continue
+            if p_avg_max is not None:
+                # SLSQP can stop slightly outside the cap (~1e-10 on sum(p)); with a
+                # cap multiplier of ~6 kWh that infeasibility alone is worth >1e-9 EUR,
+                # so project back onto the feasible set before scoring the reference.
+                cap_sum = float(p_avg_max) * n
+                for _ in range(n):
+                    excess = float(np.sum(p_cand)) - cap_sum
+                    free = p_cand > p_min
+                    if excess <= 0.0 or not free.any():
+                        break
+                    p_cand[free] = np.maximum(
+                        p_cand[free] - excess / int(free.sum()), p_min[free]
+                    )
             val = -neg_obj_and_grad(p_cand)[0]
             if val > best_obj:
                 best_obj = val
