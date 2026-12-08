@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import { History } from '@/components/ui/solar-icons'
@@ -90,12 +90,14 @@ export function ActivityClient() {
     router.replace(qs.size ? `${pathname}?${qs.toString()}` : pathname, { scroll: false })
   }
 
-  // Debounce typing into the URL; the URL drives the fetch below.
+  // Debounce typing into the URL; the URL drives the fetch below. The search is applied to the
+  // filters current when the timer fires, so a filter changed meanwhile is kept.
+  const commitSearch = useEffectEvent(() => {
+    if (query.trim() !== search.trim()) navigate({ search: query })
+  })
   useEffect(() => {
-    if (query.trim() === search.trim()) return
-    const timer = setTimeout(() => navigate({ search: query }), 300)
+    const timer = setTimeout(commitSearch, 300)
     return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `navigate` reads the current URL; only typing should re-arm the timer
   }, [query])
 
   useEffect(() => {

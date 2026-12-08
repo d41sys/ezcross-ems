@@ -659,14 +659,21 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
   useEffect(() => {
     if (runState.status !== 'COMPLETED' || !token || pollingRunId == null) return;
     let cancelled = false;
-    void getEnvironmentRun(token, envId, pollingRunId).then((run) => {
-      if (cancelled) return;
-      setPollingRunId(null);
-      setEnvironmentRuns((current) => {
-        const remaining = current.filter((entry) => entry.id !== run.id);
-        return [run, ...remaining];
-      });
-    });
+    void getEnvironmentRun(token, envId, pollingRunId).then(
+      (run) => {
+        if (cancelled) return;
+        setPollingRunId(null);
+        setEnvironmentRuns((current) => {
+          const remaining = current.filter((entry) => entry.id !== run.id);
+          return [run, ...remaining];
+        });
+      },
+      () => {
+        if (cancelled) return;
+        setPollingRunId(null);
+        setRunError('The run finished, but its results could not be loaded.');
+      },
+    );
     return () => {
       cancelled = true;
     };

@@ -355,7 +355,8 @@ describe('BuildingDetailDialog', () => {
 
     const preview = await screen.findByTestId('building-preview')
     await waitFor(() => expect(preview).toHaveAttribute('data-state', 'fallback'))
-    expect(preview.querySelector('img')?.getAttribute('src')).toMatch(/^\/models\/buildings\/previews\/.+\.png$/)
+    // Served through the Next.js image optimizer (AVIF/WebP), not as the raw PNG.
+    expect(preview.querySelector('img')?.getAttribute('src')).toMatch(/\/_next\/image\?url=%2Fmodels%2Fbuildings%2Fpreviews%2F.+\.png&w=\d+&q=\d+$/)
   })
 })
 
