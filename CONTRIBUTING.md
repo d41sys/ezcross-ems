@@ -16,19 +16,17 @@ By participating you agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md)
 
 ```bash
 # Clone and enter the repo
-git clone https://github.com/digires/enecross-ems.git
-cd enecross-ems
+git clone https://github.com/d41sys/ezcross-ems.git
+cd ezcross-ems
 
 # Start infrastructure
 kiri compose up -d
 
 # Backend
 cd backend
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-alembic upgrade head
-uvicorn app.main:app --reload --port 8000 --http h11
+uv sync --extra dev --extra rl
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload --port 8000 --http h11
 
 # Frontend (separate terminal)
 cd frontend
