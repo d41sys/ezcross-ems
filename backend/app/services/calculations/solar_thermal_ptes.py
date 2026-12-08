@@ -2542,7 +2542,7 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
         e_curr = e_next
         soc_opt.append(e_curr)
 
-    # 4. Naive Solar-First Greedy Baseline under identical feasibility envelope
+    # 4. Naive Solar-First Greedy Baseline under the same SoC and terminal constraints
     soc_base: list[float] = [e0]
     sol_used_kw_base: list[float] = []
     hp_kw_base: list[float] = []
@@ -2550,15 +2550,41 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
     ch_kw_base: list[float] = []
     dis_kw_base: list[float] = []
     step_cost_base: list[float] = []
+    waived_kwh_base: list[float] = []
+
+    # The baseline stays inside the envelope reachable without waived standby loss when
+    # the horizon has one; otherwise it shares the optimizer's envelope (waivers included).
+    base_u_mins: Sequence[float] = u_mins
+    base_u_maxs: Sequence[float] = u_maxs
+    base_feas_min, base_feas_max = feas_min, feas_max
+    if any(d != 0.0 for d in offset_kwh):
+        u_net_mins = [lo - d for lo, d in zip(u_phys_mins, offset_kwh)]
+        u_net_maxs = [hi - d for hi, d in zip(u_phys_maxs, offset_kwh)]
+        try:
+            _, _, base_feas_min, base_feas_max = _compute_feasibility_envelopes(
+                e0=e0,
+                e_min=e_min,
+                e_max=e_max,
+                alpha_eff=alpha_eff,
+                u_mins=u_net_mins,
+                u_maxs=u_net_maxs,
+                terminal_mode=terminal_mode,
+                terminal_target_kwh=terminal_target_kwh,
+                terminal_min_kwh=terminal_min_kwh,
+                terminal_max_kwh=terminal_max_kwh,
+            )
+            base_u_mins, base_u_maxs = u_net_mins, u_net_maxs
+        except ValueError:
+            pass
 
     e_b = e0
     for t in range(n_steps):
         spec = specs[t]
         y_b = alpha_eff * e_b
-        u_lo_b = max(u_mins[t], feas_min[t + 1] - y_b)
-        u_hi_b = min(u_maxs[t], feas_max[t + 1] - y_b)
+        u_lo_b = max(base_u_mins[t], base_feas_min[t + 1] - y_b)
+        u_hi_b = min(base_u_maxs[t], base_feas_max[t + 1] - y_b)
         if u_lo_b > u_hi_b:
-            mid_u = min(max(0.5 * (u_lo_b + u_hi_b), u_mins[t]), u_maxs[t])
+            mid_u = min(max(0.5 * (u_lo_b + u_hi_b), base_u_mins[t]), base_u_maxs[t])
             u_lo_b = mid_u
             u_hi_b = mid_u
 
@@ -2570,11 +2596,20 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
         else:
             u_greedy = 0.0
 
-        u_b = min(max(u_greedy - offset_kwh[t], u_lo_b), u_hi_b)
+        # Like the optimizer, waive standby loss only when no physical u keeps E feasible.
+        u_net_lo = max(u_lo_b, u_phys_mins[t] - offset_kwh[t])
+        u_net_hi = min(u_hi_b, u_phys_maxs[t] - offset_kwh[t])
+        if u_net_lo <= u_net_hi:
+            u_b = min(max(u_greedy - offset_kwh[t], u_net_lo), u_net_hi)
+        else:
+            # Nearest envelope point to the physical range: the smallest waiver.
+            phys_hi = u_phys_maxs[t] - offset_kwh[t]
+            u_b = u_lo_b if u_lo_b > phys_hi else u_hi_b
         e_b_next = y_b + u_b
-        u_b_phys, _ = _split_offset_step(
+        u_b_phys, waived_b = _split_offset_step(
             u_b, offset_kwh[t], u_phys_mins[t], u_phys_maxs[t]
         )
+        waived_kwh_base.append(waived_b)
 
         q_sol_b, q_hp_b, q_boiler_b, q_ch_b, q_dis_b, c_step_b = _solve_step_primal(
             spec, u_b_phys, allow_simultaneous_burn=False
@@ -2591,6 +2626,7 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
     # Aggregate totals via math.fsum
     opt_cost = math.fsum(step_cost_opt)
     base_cost = math.fsum(step_cost_base)
+    base_waived_kwh = math.fsum(waived_kwh_base)
     cost_savings = base_cost - opt_cost
     cost_savings_pct = (
         (cost_savings / abs(base_cost)) * 100.0 if abs(base_cost) > 1e-12 else 0.0
@@ -2653,6 +2689,8 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
         "baseline_backup_thermal_kw": boiler_kw_base,
         "baseline_ptes_charge_kw": ch_kw_base,
         "baseline_ptes_discharge_kw": dis_kw_base,
+        "baseline_standby_loss_waived_kwh": waived_kwh_base,
+        "total_baseline_standby_loss_waived_kwh": base_waived_kwh,
         "forward_min_soc_kwh": fwd_min,
         "forward_max_soc_kwh": fwd_max,
         "feasible_min_soc_kwh": feas_min,

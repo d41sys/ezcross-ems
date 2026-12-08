@@ -1092,6 +1092,10 @@ def test_annual_8760h_integrated_sdh_ptes_and_highs_parity() -> None:
     # The dispatch loses the T_min-to-surroundings part of UA (T - T_env) as a constant
     # standby offset, so both models lose about the same heat and end at the same state.
     assert disp["total_standby_loss_waived_kwh"] == pytest.approx(0.0, abs=1e-9)
+    assert disp["total_baseline_standby_loss_waived_kwh"] == pytest.approx(
+        0.0, abs=1e-9
+    )
+    assert disp["baseline_cost_eur"] >= disp["optimized_cost_eur"]
     assert strat["total_heat_loss_kwh"] == pytest.approx(
         disp["total_standby_loss_kwh"], rel=0.02
     )
@@ -1200,6 +1204,47 @@ def test_standby_offset_loss_is_covered_or_waived_at_the_soc_bounds() -> None:
     assert res_gain["optimized_cost_eur"] + penalty * 20.0 == pytest.approx(
         highs_gain, rel=1e-9
     )
+
+
+def test_baseline_pays_standby_offset_loss_and_never_beats_the_optimum() -> None:
+    """The greedy baseline covers the standby offset like the optimizer, so it cannot win.
+
+    Fuzz case seed 11 / trial 243: the baseline used to drain the store to E_min and then
+    waive 0.59 kWh of standby loss for free, costing 7.866 EUR against the optimum's 7.978.
+    """
+    params: dict[str, Any] = {
+        "demand_kw": [0.0, 0.0],
+        "solar_available_kw": [38.06177445926193, 0.0],
+        "electricity_price_eur_per_kwh": [0.2996451650458278, 0.2514855538948734],
+        "backup_heat_price_eur_per_kwh": [0.06614203466117674, 0.020312754881907518],
+        "dt_hours": 0.25,
+        "ptes_capacity_kwh": 1000.0,
+        "ptes_min_soc_kwh": 200.0,
+        "ptes_initial_soc_kwh": 324.88151021791293,
+        "ptes_max_charge_kw": 500.0,
+        "ptes_max_discharge_kw": 5.0,
+        "eta_charge": 0.7,
+        "eta_discharge": 0.7,
+        "alpha": 0.5,
+        "hp_max_thermal_kw": 0.0,
+        "backup_max_power_kw": 1000.0,
+        "standby_offset_loss_kw": [0.11523887653871656, 2.370739709854754],
+    }
+    res = stp.optimize_seasonal_ptes_dispatch(params)
+    assert res["total_standby_loss_waived_kwh"] == pytest.approx(0.0, abs=1e-12)
+    assert res["total_baseline_standby_loss_waived_kwh"] == pytest.approx(
+        0.0, abs=1e-12
+    )
+    assert res["baseline_cost_eur"] >= res["optimized_cost_eur"] - 1e-12
+    # Baseline SoC obeys the same physics: E' = alpha E + eta_c q_ch - q_dis / eta_d - d.
+    for k in range(2):
+        e_next = (
+            0.5 * res["baseline_soc_kwh"][k]
+            + 0.7 * res["baseline_ptes_charge_kw"][k] * 0.25
+            - res["baseline_ptes_discharge_kw"][k] * 0.25 / 0.7
+            - params["standby_offset_loss_kw"][k] * 0.25
+        )
+        assert res["baseline_soc_kwh"][k + 1] == pytest.approx(e_next, abs=1e-9)
 
 
 def test_35040_step_annual_and_heavy_decay_underflow_stability() -> None:
