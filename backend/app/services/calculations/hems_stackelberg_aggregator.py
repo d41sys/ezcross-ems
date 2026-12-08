@@ -328,7 +328,11 @@ def _parse_chp_spec(
         if h < 0.0:
             raise ValueError(f"chp.thermal_demand_kw[{idx}] must be >= 0, got {h}")
 
-    allow_heat_dump = bool(raw.get("allow_heat_dump", True))
+    allow_heat_dump = raw.get("allow_heat_dump", True)
+    if not isinstance(allow_heat_dump, bool):
+        raise ValueError(
+            f"chp.allow_heat_dump must be a bool, got {type(allow_heat_dump).__name__}"
+        )
 
     return _CHPSpec(
         technology=technology,
@@ -3234,6 +3238,8 @@ def _slice_follower_spec(
     raw: Mapping[str, Any],
     start: int,
     end: int,
+    block_idx: int,
+    num_blocks: int,
     full_horizon: int,
     timestep_hours: float,
     default_grid_co2: float,
@@ -3272,13 +3278,17 @@ def _slice_follower_spec(
     # If daily_target_energy_kwh is provided, pick block index; else if scalar
     # target_energy_kwh is provided over the full horizon, scale proportionally
     # to block preferred demand; else default to block preferred demand sum.
-    block_idx = start // block_len if block_len > 0 else 0
     daily_targets = raw.get("daily_target_energy_kwh")
     if daily_targets is not None:
         if isinstance(daily_targets, (str, bytes)) or not isinstance(
             daily_targets, Sequence
         ):
             raise ValueError(f"{default_id}.daily_target_energy_kwh must be a sequence")
+        if len(daily_targets) != num_blocks:
+            raise ValueError(
+                f"{default_id}.daily_target_energy_kwh must have one entry per block "
+                f"({num_blocks}), got {len(daily_targets)}"
+            )
         sliced["target_energy_kwh"] = daily_targets[block_idx]
     elif raw.get("target_energy_kwh") is not None:
         total_target = _as_finite_float(
@@ -3557,7 +3567,7 @@ def solve_stackelberg_aggregator_game(payload: Mapping[str, Any]) -> dict[str, A
     hh_ids: list[str] = [""] * num_households
     hh_last_lambda: list[float] = [0.0] * num_households
 
-    for b_start, b_end in block_ranges:
+    for b_idx, (b_start, b_end) in enumerate(block_ranges):
         b_len = b_end - b_start
         b_wholesale = wholesale[b_start:b_end]
         b_p_min = p_min[b_start:b_end]
@@ -3574,6 +3584,8 @@ def solve_stackelberg_aggregator_game(payload: Mapping[str, Any]) -> dict[str, A
                     hh,
                     b_start,
                     b_end,
+                    b_idx,
+                    len(block_ranges),
                     horizon,
                     dt,
                     grid_co2,

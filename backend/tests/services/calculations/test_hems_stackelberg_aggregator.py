@@ -2020,3 +2020,63 @@ def test_r3_regression_ramp_coupled_pem_chp_leaves_cap_and_converges() -> None:
     assert res["leader_profit_eur"] == pytest.approx(0.15819995, abs=1e-7)
     assert abs(res["leader_objective_eur"] - slsqp_obj) < 1e-8
     assert res["max_follower_kkt_residual"] < 1e-12
+
+
+def test_daily_target_uses_block_ordinal_when_last_block_is_partial() -> None:
+    """A 30-step horizon with 24 h blocks has a 6-step final day; its target is entry 1.
+
+    Indexing by ``start // len(this block)`` gave 24 // 6 = 4 and picked the wrong day.
+    """
+    horizon = 30
+    household = {
+        "preferred_demand_kw": [1.0] * horizon,
+        "min_demand_kw": 0.0,
+        "max_demand_kw": 3.0,
+        "daily_target_energy_kwh": [20.0, 5.0],
+    }
+    res = solve_stackelberg_aggregator_game(
+        {
+            "wholesale_prices_eur_per_kwh": [0.1] * horizon,
+            "households": [household],
+            "block_hours": 24.0,
+        }
+    )
+    demand = res["households"][0]["shiftable_demand_kw"]
+    assert res["num_blocks"] == 2
+    assert math.fsum(demand[:24]) == pytest.approx(20.0, abs=1e-9)
+    assert math.fsum(demand[24:]) == pytest.approx(5.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("targets", [[20.0], [20.0, 5.0, 11.0, 13.0, 7.0]])
+def test_daily_target_count_must_match_block_count(targets: list[float]) -> None:
+    with pytest.raises(ValueError, match="one entry per block"):
+        solve_stackelberg_aggregator_game(
+            {
+                "wholesale_prices_eur_per_kwh": [0.1] * 30,
+                "households": [
+                    {
+                        "preferred_demand_kw": [1.0] * 30,
+                        "max_demand_kw": 3.0,
+                        "daily_target_energy_kwh": targets,
+                    }
+                ],
+                "block_hours": 24.0,
+            }
+        )
+
+
+@pytest.mark.parametrize("flag", ["false", "0", 0, None])
+def test_chp_allow_heat_dump_rejects_non_bool(flag: Any) -> None:
+    """Truthiness coercion made the string "false" enable heat dumping."""
+    with pytest.raises(ValueError, match="allow_heat_dump must be a bool"):
+        solve_hems_follower_response(
+            {
+                "prices_eur_per_kwh": [0.45, 0.45],
+                "preferred_demand_kw": [1.0, 1.0],
+                "chp": {
+                    "technology": "sofc",
+                    "thermal_demand_kw": [0.1, 0.1],
+                    "allow_heat_dump": flag,
+                },
+            }
+        )
