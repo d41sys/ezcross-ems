@@ -12,6 +12,8 @@ import { Alert, AlertDescription } from '@/components/ui'
 export default function EditForecastPage() {
   const params = useParams()
   const taskId = Number(params?.taskId)
+  // `/forecasting/abc` names no task: fetching nothing would leave the skeleton up forever.
+  const isTaskId = Number.isInteger(taskId) && taskId > 0
   const { data: session } = useSession()
   const token = session?.user?.accessToken ?? ''
 
@@ -20,7 +22,7 @@ export default function EditForecastPage() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!token || !taskId) return
+    if (!token || !isTaskId) return
     let cancelled = false
     getForecastTask(taskId, token)
       .then((data) => {
@@ -38,11 +40,11 @@ export default function EditForecastPage() {
     return () => {
       cancelled = true
     }
-  }, [taskId, token])
+  }, [isTaskId, taskId, token])
 
-  if (loading) return <Loading />
+  if (loading && isTaskId) return <Loading />
 
-  if (error || !task) {
+  if (!isTaskId || error || !task) {
     return (
       <DashboardPageShell>
         <Alert variant="danger">
