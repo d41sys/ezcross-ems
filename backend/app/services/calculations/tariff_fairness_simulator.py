@@ -66,6 +66,12 @@ _LP_OPTIMALITY_TOL = 1e-10
 _LP_FEASIBILITY_TOL = 1e-9
 _LP_MAX_ITERATIONS = 5000
 
+
+def _revenue_tol(revenue_eur: float) -> float:
+    """Revenue match tolerance: 1e-9 EUR floor, widened to a few ulps at large scale."""
+    return max(_REVENUE_TOL_EUR, 4.0 * math.ulp(revenue_eur))
+
+
 _VALID_TARIFF_TYPES: tuple[str, ...] = (
     "volumetric_net",
     "volumetric_gross",
@@ -470,7 +476,7 @@ def _solve_ramsey_pricing(
                     "ramsey_mode='lerner' requires marginal_cost_eur_per_kwh > 0 "
                     "for all active customers"
                 )
-        if revenue_target_eur < mc_revenue - _REVENUE_TOL_EUR:
+        if revenue_target_eur < mc_revenue - _revenue_tol(revenue_target_eur):
             raise ValueError(
                 "ramsey_mode='lerner' requires dso_revenue_requirement_eur >= "
                 "total marginal cost revenue"
@@ -487,7 +493,7 @@ def _solve_ramsey_pricing(
                 terms.append((marginal_costs[i] / denom) * volumes_kwh[i])
             return math.fsum(terms)
 
-        if abs(revenue_target_eur - mc_revenue) <= _REVENUE_TOL_EUR:
+        if abs(revenue_target_eur - mc_revenue) <= _revenue_tol(revenue_target_eur):
             eta_star = 1.0
         else:
             eta_hi = 1.0
@@ -1866,7 +1872,7 @@ def simulate_network_tariff(payload: dict[str, Any]) -> dict[str, Any]:
                 min_value=0.0,
             )
             fixed_total = fixed_charge_per_customer * n
-            if fixed_total > r_dso + _REVENUE_TOL_EUR:
+            if fixed_total > r_dso + _revenue_tol(r_dso):
                 raise ValueError(
                     f"Total fixed charges ({fixed_total:.4f} EUR) exceed "
                     f"dso_revenue_requirement_eur ({r_dso:.4f} EUR)"
@@ -2029,7 +2035,7 @@ def simulate_network_tariff(payload: dict[str, Any]) -> dict[str, Any]:
         "dso_revenue_requirement_eur": r_dso,
         "total_collected_eur": total_collected,
         "revenue_residual_eur": revenue_residual,
-        "revenue_adequate": revenue_residual < _REVENUE_TOL_EUR,
+        "revenue_adequate": revenue_residual < _revenue_tol(r_dso),
         "unit_rate": unit_rate,
         "unit_rate_units": unit_rate_units,
         "fixed_charge_per_customer_eur": fixed_charge_per_customer,

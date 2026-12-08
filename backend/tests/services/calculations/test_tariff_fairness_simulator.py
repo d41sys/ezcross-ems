@@ -1514,3 +1514,63 @@ def test_two_part_zero_fixed_charge_with_pure_exporter_never_produces_negative_b
     assert res["revenue_adequate"] is True
     assert abs(math.fsum(bills) - r_dso) < 1e-9
     assert res["fairness"]["gini_coefficient"] >= 0.0
+
+
+@pytest.mark.parametrize(
+    "tariff_type",
+    [
+        "volumetric_net",
+        "volumetric_gross",
+        "non_coincident_capacity",
+        "coincident_peak_capacity",
+        "two_part",
+        "ramsey",
+    ],
+)
+def test_revenue_adequacy_holds_at_dso_scale_revenue(tariff_type: str) -> None:
+    """Regression: at R = 2.5e8 EUR one ulp is ~3e-8 EUR, above an absolute 1e-9 tolerance.
+
+    Bills that recover R to within float precision must still be revenue adequate.
+    """
+    r_dso = 2.5e8
+    rng = random.Random(3)
+    for _ in range(20):
+        n = rng.randint(3, 40)
+        customers = [
+            {
+                "customer_id": f"c{i}",
+                "load_kw": [rng.uniform(0.2, 8.0) for _ in range(24)],
+                "pv_generation_kw": [
+                    rng.uniform(0.0, 6.0) if i % 3 == 0 else 0.0 for _ in range(24)
+                ],
+            }
+            for i in range(n)
+        ]
+        res = simulate_network_tariff(
+            {
+                "customers": customers,
+                "dso_revenue_requirement_eur": r_dso,
+                "tariff_type": tariff_type,
+            }
+        )
+        assert res["revenue_adequate"] is True
+        assert res["revenue_residual_eur"] <= 4.0 * math.ulp(r_dso)
+
+
+def test_two_part_fixed_charge_equal_to_revenue_at_dso_scale_is_accepted() -> None:
+    """Regression: fixed charges summing to R up to rounding must not be rejected as excess."""
+    r_dso = 250000000.9
+    n = 3
+    fixed_charge = r_dso / n
+    assert fixed_charge * n > r_dso + 1e-9  # the product rounds above R by > 1e-9
+    res = simulate_network_tariff(
+        {
+            "customers": [
+                {"customer_id": f"c{i}", "load_kw": [1.0 + i]} for i in range(n)
+            ],
+            "dso_revenue_requirement_eur": r_dso,
+            "tariff_type": "two_part",
+            "fixed_charge_per_customer_eur": fixed_charge,
+        }
+    )
+    assert res["revenue_adequate"] is True
