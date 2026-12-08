@@ -1164,6 +1164,14 @@ def solve_optimal_temporal_shift(params: Mapping[str, Any]) -> dict[str, Any]:
             # 4. Contractive state scaling V_t(e) = W_t(alpha * e)
             pwl.scale_state(alpha)
 
+            # 5. Tiny alpha: alpha * (alpha * dE) underflows after a zero-power
+            # step and the clip wipes the representation although the envelope
+            # still has positive width. There V_t has slope O(alpha^k), i.e. 0
+            # against any step slope, so restore it as flat over the envelope.
+            span_t = feas_max[t] - feas_min[t]
+            if span_t > 0.0 and pwl.total_width() <= 0.0:
+                pwl = _ConvexPWL(span_t)
+
         # Contractive forward primal rollout
         for t in range(horizon):
             step = steps[t]

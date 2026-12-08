@@ -528,6 +528,37 @@ def test_highs_lp_parity_negative_price_charge_only_and_tiny_alpha() -> None:
         assert abs(out["optimized_cost_eur"] - lp_opt) < 1e-9
 
 
+def test_tiny_coupled_alpha_after_zero_power_step_keeps_lp_optimum() -> None:
+    """A zero-power step must not wipe the value function at tiny coupled alpha.
+
+    Exporting 5 MWh at 50 EUR/MWh earns 250 EUR and charging 1 MWh in each of
+    the two -20 EUR/MWh steps earns 40 EUR more (the SoC decays by alpha in
+    between, so the second charge is never blocked): LP optimum -290 EUR.
+    With alpha=1e-200, alpha * (alpha * dE) underflows after the zero-power
+    step, which used to wipe the value function and return -270 EUR.
+    """
+    alpha = 1e-200
+    prices = [-20.0, 10.0, -20.0, 50.0]
+    params: dict[str, Any] = {
+        "net_load_mwh": [0.0, 0.0, 0.0, -5.0],
+        "import_price_eur_mwh": prices,
+        "export_price_eur_mwh": prices,
+        "energy_capacity_mwh": 1.0,
+        "min_soc_mwh": 0.0,
+        "initial_soc_mwh": 0.0,
+        "max_charge_mwh": [1.0, 0.0, 1.0, 1.0],
+        "max_discharge_mwh": 0.0,
+        "charge_efficiency": 0.5,
+        "discharge_efficiency": 0.5,
+        "retention_per_step": alpha,
+        "terminal_mode": "free",
+    }
+    out = solve_optimal_temporal_shift(params)
+    _assert_primal_feasible(params, out)
+    assert out["optimized_cost_eur"] == pytest.approx(-290.0, abs=1e-9)
+    assert abs(out["optimized_cost_eur"] - _solve_highs_lp(params)) < 1e-9
+
+
 def test_highs_lp_parity_equilibrium_boundary_trajectories() -> None:
     """Exact equilibrium boundary trajectories (alpha * e_eq + delta_plus == e_eq)."""
     # Upper-charge equilibrium: alpha=0.9, e_eq=50, delta_plus=5.0 => 0.9*50 + 5 = 50 exactly!
