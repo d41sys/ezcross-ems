@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from scipy.optimize import linprog  # type: ignore[import-untyped]
+from scipy.optimize import (  # type: ignore[import-untyped]
+    Bounds,
+    LinearConstraint,
+    linprog,
+    milp,
+)
 
 from app.services.calculations.wte_biomass_chp_hub import (
     calculate_chp_operating_polygon,
@@ -26,11 +31,15 @@ from app.services.calculations.wte_biomass_chp_hub import (
 # ---------------------------------------------------------------------------
 # Independent Dense Scipy/HiGHS LP Reference Oracle
 # ---------------------------------------------------------------------------
-def _solve_reference_highs_lp(params: dict[str, Any], result: dict[str, Any]) -> float:
+def _solve_reference_highs_lp(
+    params: dict[str, Any], result: dict[str, Any], *, one_way_tes: bool = False
+) -> float:
     """Build and solve an independent dense LP via scipy.optimize.linprog (HiGHS).
 
     Uses the thermodynamic yields and per-step inputs directly without invoking any
-    internal helper from the Slope Trick DP solver.
+    internal helper from the Slope Trick DP solver. ``one_way_tes`` solves the MILP
+    that forbids simultaneous TES charge and discharge, returning ``math.inf`` when
+    it is infeasible.
     """
     demand: list[float] = [float(x) for x in params["heat_demand_mw"]]
     horizon = len(demand)
@@ -227,6 +236,43 @@ def _solve_reference_highs_lp(params: dict[str, Any], result: dict[str, Any]) ->
         row_hp[base + 4] = 1.0
         a_ub_rows.append(row_hp)
         b_ub.append(0.0)
+
+    if one_way_tes:
+        # Binary z_t forbids simultaneous charge and discharge:
+        # q_ch <= ch_max * z_t and q_dis <= dis_max * (1 - z_t).
+        n_cont = total_vars
+        pad = [0.0] * horizon
+        rows_eq = [row + pad for row in a_eq_rows]
+        rows_ub = [row + pad for row in a_ub_rows]
+        rhs_ub = list(b_ub)
+        for t in range(horizon):
+            row_ch = [0.0] * (n_cont + horizon)
+            row_ch[nv * t + 7] = 1.0
+            row_ch[n_cont + t] = -tes_ch_max
+            rows_ub.append(row_ch)
+            rhs_ub.append(0.0)
+            row_dis = [0.0] * (n_cont + horizon)
+            row_dis[nv * t + 8] = 1.0
+            row_dis[n_cont + t] = tes_dis_max
+            rows_ub.append(row_dis)
+            rhs_ub.append(tes_dis_max)
+        mip_res = milp(
+            c=c_obj + pad,
+            constraints=[
+                LinearConstraint(rows_eq, b_eq, b_eq),
+                LinearConstraint(rows_ub, -math.inf, rhs_ub),
+            ],
+            integrality=[0] * n_cont + [1] * horizon,
+            bounds=Bounds(
+                [lo for lo, _ in bounds] + pad,
+                [math.inf if hi is None else hi for _, hi in bounds] + [1.0] * horizon,
+            ),
+            options={"mip_rel_gap": 1e-12},
+        )
+        if mip_res.status == 2:
+            return math.inf
+        assert mip_res.success, f"Reference HiGHS MILP failed: {mip_res.message}"
+        return float(mip_res.fun)
 
     lp_res = linprog(
         c=c_obj,
@@ -858,6 +904,82 @@ def test_no_dump_dispatch_reports_heat_dissipated_by_tes_cycling() -> None:
     )
     assert result["economics"]["tes_simultaneous_cycle_loss_mwh"] > 0.0
     assert result["baseline_dispatch"]["tes_simultaneous_cycle"] == [False]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"tes_charge_efficiency": 1.0, "tes_discharge_efficiency": 1.0},
+        {
+            "tes_charge_efficiency": 1.0,
+            "tes_discharge_efficiency": 1.0,
+            "allow_heat_dump": False,
+        },
+    ],
+    ids=["free-dump", "lossless-free-dump", "lossless-no-dump"],
+)
+def test_tes_does_not_cycle_when_one_way_flow_costs_the_same(
+    extra: dict[str, Any],
+) -> None:
+    # Free dump absorbs heat at no cost and lossless cycling absorbs none, so
+    # charging and discharging together never beats one-way flow here.
+    params: dict[str, Any] = {
+        "heat_demand_mw": [10.0] * 3,
+        "elec_price_eur_per_mwh": [-120.0] * 3,
+        **extra,
+    }
+    res = calculate_wte_biomass_chp_hub(params)
+    dispatch = res["dispatch"]
+    assert dispatch["tes_simultaneous_cycle"] == [False] * 3
+    assert res["economics"]["tes_simultaneous_cycle_steps"] == 0
+    assert all(
+        min(q_ch, q_dis) == 0.0
+        for q_ch, q_dis in zip(dispatch["tes_charge_mw"], dispatch["tes_discharge_mw"])
+    )
+    assert res["economics"]["net_operating_cost_eur"] == pytest.approx(
+        _solve_reference_highs_lp(params, res), abs=1e-6, rel=0.0
+    )
+
+
+def test_tes_cycles_only_when_one_way_schedules_cost_more() -> None:
+    rng = random.Random(308)
+    cycling_cases = 0
+    for _ in range(60):
+        horizon = rng.randint(1, 3)
+        cap = rng.uniform(10.0, 120.0)
+        params: dict[str, Any] = {
+            "heat_demand_mw": [
+                rng.choice([0.0, rng.uniform(0.0, 60.0)]) for _ in range(horizon)
+            ],
+            "elec_price_eur_per_mwh": [
+                rng.uniform(-200.0, 200.0) for _ in range(horizon)
+            ],
+            "allow_heat_dump": rng.random() < 0.5,
+            "heat_dump_cost_eur_per_mwh": rng.choice([0.0, 5.0]),
+            "tes_capacity_mwh": cap,
+            "tes_initial_soc_mwh": rng.uniform(0.0, cap),
+            "tes_terminal_soc_mwh": rng.uniform(0.0, cap),
+            "tes_standby_loss_per_hour": rng.choice([0.0, 0.002, 0.3]),
+            "tes_charge_efficiency": rng.choice([1.0, rng.uniform(0.6, 1.0)]),
+            "tes_discharge_efficiency": rng.choice([1.0, rng.uniform(0.6, 1.0)]),
+            "tes_max_charge_mw": rng.uniform(5.0, 40.0),
+            "tes_max_discharge_mw": rng.uniform(5.0, 40.0),
+        }
+        try:
+            res = calculate_wte_biomass_chp_hub(params)
+        except ValueError:
+            continue
+        lp_obj = _solve_reference_highs_lp(params, res)
+        tol = 1e-9 * max(1.0, abs(lp_obj))
+        assert res["economics"]["net_operating_cost_eur"] == pytest.approx(
+            lp_obj, abs=tol, rel=0.0
+        )
+        if any(res["dispatch"]["tes_simultaneous_cycle"]):
+            cycling_cases += 1
+            one_way_obj = _solve_reference_highs_lp(params, res, one_way_tes=True)
+            assert one_way_obj > lp_obj + tol
+    assert cycling_cases > 0
 
 
 def test_grate_mass_throughput_limit_firing_diagram_and_bunker_tracking() -> None:

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -1231,6 +1231,141 @@ def _eval_tes_stage(curve: _PwlCurve, delta_e: float) -> tuple[float, _TesStageS
     return val, _lerp_tes_stage(st_a, st_b, theta)
 
 
+@dataclass(frozen=True)
+class _TesStageSpec:
+    g_curve: _PwlCurve
+    dt_h: float
+    demand_mw: float
+    q_ch_max_mw: float
+    q_dis_max_mw: float
+    eta_ch: float
+    eta_dis: float
+    c_ch_eur_per_mwh: float
+    c_dis_eur_per_mwh: float
+
+
+def _eval_one_way_tes_flow(
+    spec: _TesStageSpec, delta_e: float
+) -> tuple[float, _TesStageState] | None:
+    """Cost and primal of the flow that reaches delta_e by charging or discharging only.
+
+    Returns ``None`` when that flow breaks the power or hub heat limits.
+    """
+    if delta_e >= 0.0:
+        q_ch = delta_e / (spec.eta_ch * spec.dt_h)
+        q_dis = 0.0
+    else:
+        q_ch = 0.0
+        q_dis = -delta_e * spec.eta_dis / spec.dt_h
+    if q_ch > spec.q_ch_max_mw + _EPS_FEAS or q_dis > spec.q_dis_max_mw + _EPS_FEAS:
+        return None
+    g_curve = spec.g_curve
+    h_mw = spec.demand_mw + q_ch - q_dis
+    if h_mw < g_curve.xs[0] - _EPS_FEAS or h_mw > g_curve.xs[-1] + _EPS_FEAS:
+        return None
+    g_eur_per_h, plant = _eval_pwl_plant(
+        g_curve, max(g_curve.xs[0], min(g_curve.xs[-1], h_mw))
+    )
+    cost_eur = math.fsum(
+        [
+            g_eur_per_h * spec.dt_h,
+            spec.c_ch_eur_per_mwh * q_ch * spec.dt_h,
+            spec.c_dis_eur_per_mwh * q_dis * spec.dt_h,
+        ]
+    )
+    return cost_eur, _TesStageState(q_ch_mw=q_ch, q_dis_mw=q_dis, plant=plant)
+
+
+def _cycling_tie_tol(cost_eur: float) -> float:
+    return _EPS_FEAS * max(1.0, abs(cost_eur))
+
+
+def _pick_least_cycling_delta_e(
+    j_curve: _PwlCurve, spec: _TesStageSpec, de_lo: float, de_hi: float
+) -> float:
+    """Pick delta_e in [de_lo, de_hi], where J_t is affine, that needs no cycling.
+
+    Every point of the interval is optimal for the DP. One-way flow costs D(delta_e)
+    >= J_t(delta_e), and D - J_t is convex and piecewise linear with kinks at
+    delta_e = 0 and where the hub heat crosses a breakpoint of g_t, so its minimum
+    lies on one of those candidates. Returns the midpoint when no candidate ties J_t.
+    """
+    cands = [de_lo, de_hi, 0.0]
+    for h_k in spec.g_curve.xs:
+        u = h_k - spec.demand_mw
+        cands.append(
+            u * spec.eta_ch * spec.dt_h if u >= 0.0 else u / spec.eta_dis * spec.dt_h
+        )
+    best = 0.5 * (de_lo + de_hi)
+    best_excess = math.inf
+    for de in cands:
+        if de < de_lo or de > de_hi:
+            continue
+        one_way = _eval_one_way_tes_flow(spec, de)
+        if one_way is None:
+            continue
+        j_cost = _eval_tes_stage(j_curve, de)[0]
+        excess = one_way[0] - j_cost
+        if excess <= _cycling_tie_tol(j_cost) and excess < best_excess:
+            best, best_excess = de, excess
+    return best
+
+
+def _net_out_tes_cycling(
+    j_curve: _PwlCurve, spec: _TesStageSpec, delta_e: float
+) -> _TesStageState:
+    """Recover the stage primal at delta_e, without cycling when that costs no more.
+
+    The hull of J_t can return simultaneous charge and discharge on cost ties.
+    The one-way flow with the same delta_e keeps SoC and the heat balance; the
+    plant curve g_t moves the netted heat to dump or to lower production.
+    """
+    cost_eur, st = _eval_tes_stage(j_curve, delta_e)
+    if min(st.q_ch_mw, st.q_dis_mw) <= 0.0:
+        return st
+    one_way = _eval_one_way_tes_flow(spec, delta_e)
+    if one_way is None or one_way[0] > cost_eur + _cycling_tie_tol(cost_eur):
+        return st
+    return one_way[1]
+
+
+def _one_way_stage_curve(j_curve: _PwlCurve, spec: _TesStageSpec) -> _PwlCurve | None:
+    """Restrict J_t to the delta_e set that one-way TES flow reaches at equal cost.
+
+    One-way cost D(delta_e) >= J_t(delta_e), and D - J_t is convex and piecewise
+    linear between the knots of J_t, delta_e = 0, the one-way flow limits and the
+    knots of g_t mapped to delta_e. The returned curve equals J_t on the interval
+    where D - J_t <= 0 within tolerance and carries one-way payloads. Returns
+    ``None`` when no delta_e qualifies.
+    """
+    g_curve = spec.g_curve
+
+    def _de_of_u(u: float) -> float:
+        return u * spec.eta_ch * spec.dt_h if u >= 0.0 else u / spec.eta_dis * spec.dt_h
+
+    u_lo = max(-spec.q_dis_max_mw, g_curve.xs[0] - spec.demand_mw)
+    u_hi = min(spec.q_ch_max_mw, g_curve.xs[-1] - spec.demand_mw)
+    if u_lo > u_hi:
+        return None
+    de_lo = max(j_curve.xs[0], _de_of_u(u_lo))
+    de_hi = min(j_curve.xs[-1], _de_of_u(u_hi))
+    raw = [de_lo, de_hi, 0.0, *j_curve.xs]
+    raw.extend(_de_of_u(h_k - spec.demand_mw) for h_k in g_curve.xs)
+    xs = sorted({x for x in raw if de_lo <= x <= de_hi})
+
+    pts: list[_HullPoint2D] = []
+    for x in xs:
+        one_way = _eval_one_way_tes_flow(spec, x)
+        if one_way is None:
+            continue
+        j_cost = _eval_tes_stage(j_curve, x)[0]
+        if one_way[0] - j_cost <= _cycling_tie_tol(j_cost):
+            pts.append(_HullPoint2D(x=x, y=j_cost, payload=one_way[1]))
+    if not pts:
+        return None
+    return _hull_to_pwl(_lower_convex_hull_2d(pts))
+
+
 def _stage_subdiff_inverse(curve: _PwlCurve, mu: float) -> tuple[float, float]:
     """Return [a_J(mu), b_J(mu)] = {delta_e : mu in dJ(delta_e)}."""
     eps = 1e-10 * max(1.0, abs(mu))
@@ -1321,6 +1456,7 @@ def _solve_slope_trick_dp(
     e_init: float,
     e_term_min: float,
     e_term_max: float,
+    pick_delta_e: Callable[[int, float, float], float],
 ) -> tuple[float, list[float], list[float], int]:
     """Solve exact 1D convex PWL Bellman DP via two-heap Slope Trick with renormalization.
 
@@ -1880,7 +2016,7 @@ def _solve_slope_trick_dp(
         de_lo = max(a_j, e_next - b_v, j_curve.xs[0], e_next - rec.r_pre)
         de_hi = min(b_j, e_next - a_v, j_curve.xs[-1], e_next - rec.l_pre)
         if de_lo <= de_hi:
-            delta_e = 0.5 * (de_lo + de_hi)
+            delta_e = pick_delta_e(t, de_lo, de_hi)
         else:
             # Clamp smoothly within strict feasibility bounds
             feas_lo = max(j_curve.xs[0], e_next - rec.r_pre)
@@ -2602,7 +2738,8 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
     """Run thermodynamic, CHP polygon, exact Slope Trick DP, and baseline-delta hub analysis.
 
     The convex TES model permits simultaneous charge and discharge, even when
-    ``allow_heat_dump`` disables explicit heat rejection. Both schedules report
+    ``allow_heat_dump`` disables explicit heat rejection. The optimizer keeps it
+    only when every schedule without it costs more. Both schedules report
     ``tes_simultaneous_cycle`` flags, the input energy cycled at unchanged SoC,
     and the round-trip heat loss from that energy, excluding standby loss.
     The energy limit disables all TES flows at zero capacity. Standby retention
@@ -3035,6 +3172,7 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
     step_thermos: list[_StepThermo] = []
     step_econs: list[_StepEconomics] = []
     stage_curves: list[_PwlCurve] = []
+    stage_specs: list[_TesStageSpec] = []
 
     for t in range(horizon):
         th = _compute_step_thermo(
@@ -3104,9 +3242,8 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
         )
         step_econs.append(se)
 
-        g_curve = _build_plant_heat_curve(se, heat_demand_mw[t], tes_dis_max)
-        j_curve = _build_tes_stage_curve(
-            g_curve,
+        spec = _TesStageSpec(
+            g_curve=_build_plant_heat_curve(se, heat_demand_mw[t], tes_dis_max),
             dt_h=dt_hours[t],
             demand_mw=heat_demand_mw[t],
             q_ch_max_mw=tes_ch_max,
@@ -3116,7 +3253,20 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
             c_ch_eur_per_mwh=tes_ch_cost,
             c_dis_eur_per_mwh=tes_dis_cost,
         )
-        stage_curves.append(j_curve)
+        stage_specs.append(spec)
+        stage_curves.append(
+            _build_tes_stage_curve(
+                spec.g_curve,
+                dt_h=spec.dt_h,
+                demand_mw=spec.demand_mw,
+                q_ch_max_mw=spec.q_ch_max_mw,
+                q_dis_max_mw=spec.q_dis_max_mw,
+                eta_ch=spec.eta_ch,
+                eta_dis=spec.eta_dis,
+                c_ch_eur_per_mwh=spec.c_ch_eur_per_mwh,
+                c_dis_eur_per_mwh=spec.c_dis_eur_per_mwh,
+            )
+        )
 
     # Default waste delivery matches nominal mid-load fuel mass flow if unspecified
     default_delivery_tph = (
@@ -3139,10 +3289,47 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
         e_init=tes_init,
         e_term_min=tes_term_min,
         e_term_max=tes_term_max,
+        pick_delta_e=lambda t, lo, hi: _pick_least_cycling_delta_e(
+            stage_curves[t], stage_specs[t], lo, hi
+        ),
     )
     opt_stage_states = [
-        _eval_tes_stage(stage_curves[t], opt_delta_e[t])[1] for t in range(horizon)
+        _net_out_tes_cycling(stage_curves[t], stage_specs[t], opt_delta_e[t])
+        for t in range(horizon)
     ]
+    # The relaxation may cycle where a one-way schedule costs the same overall.
+    # Re-solve on the one-way part of every J_t and keep it if it ties the optimum.
+    if any(
+        min(st.q_ch_mw, st.q_dis_mw) * dt > _EPS_FEAS
+        for st, dt in zip(opt_stage_states, dt_hours)
+    ):
+        one_way_curves = [
+            _one_way_stage_curve(j_curve, spec)
+            for j_curve, spec in zip(stage_curves, stage_specs)
+        ]
+        if all(curve is not None for curve in one_way_curves):
+            ow_curves = [curve for curve in one_way_curves if curve is not None]
+            try:
+                ow_solution = _solve_slope_trick_dp(
+                    ow_curves,
+                    gammas,
+                    e_min=tes_min,
+                    e_max=tes_cap,
+                    e_init=tes_init,
+                    e_term_min=tes_term_min,
+                    e_term_max=tes_term_max,
+                    pick_delta_e=lambda t, lo, hi: 0.5 * (lo + hi),
+                )
+            except ValueError:
+                ow_solution = None
+            if ow_solution is not None and ow_solution[0] <= dp_obj_eur + (
+                _cycling_tie_tol(dp_obj_eur)
+            ):
+                dp_obj_eur, opt_e_traj, opt_delta_e, renorm_count = ow_solution
+                opt_stage_states = [
+                    _eval_tes_stage(ow_curves[t], opt_delta_e[t])[1]
+                    for t in range(horizon)
+                ]
 
     # 3. Fixed-heat-following CHP baseline with exact backward feasibility envelope
     baseline_mode, base_e_traj, base_stage_states = _solve_baseline(
