@@ -67,10 +67,6 @@ def escape_ilike(term: str) -> str:
 def _validate_file_stem(file_path: Any) -> str:
     if not isinstance(file_path, str):
         raise ValueError("reference file_path must be a string")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in file_path):
-        raise ValueError("reference file_path must not contain control characters")
-    if "\\" in file_path or (len(file_path) >= 2 and file_path[1] == ":"):
-        raise ValueError("reference file_path is invalid")
     path = PurePosixPath(file_path)
     if path.is_absolute() or ".." in path.parts or not path.stem:
         raise ValueError("reference file_path is invalid")

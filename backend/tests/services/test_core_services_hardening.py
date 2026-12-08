@@ -704,21 +704,16 @@ class TestReferenceSearchServiceHardening:
     ) -> None:
         monkeypatch.setattr(library_service, "UPLOAD_DIR", tmp_path)
 
-        assert (
-            reference_search_service._validate_file_stem("1/references/paper.pdf")
-            == "paper"
-        )
-        for bad_fp in (
-            123,
-            "a\x00.pdf",
-            "../escape.pdf",
-            "",
-            "/etc/passwd",
-            "/tmp/evil.pdf",
-            r"..\escape.pdf",
-            r"C:\secret.pdf",
-            "C:secret.pdf",
+        # the stem is only an opaque ragkit document id, never a filesystem path:
+        # backslashes, drive letters and control characters are legal POSIX names
+        for fp, stem in (
+            ("1/references/paper.pdf", "paper"),
+            ("1/references/notes\\v2.pdf", "notes\\v2"),
+            (r"C:\secret.pdf", r"C:\secret"),
+            ("a\x00.pdf", "a\x00"),
         ):
+            assert reference_search_service._validate_file_stem(fp) == stem
+        for bad_fp in (123, "../escape.pdf", "", "/etc/passwd", "/tmp/evil.pdf"):
             with pytest.raises(ValueError, match="file_path"):
                 reference_search_service._validate_file_stem(bad_fp)
 
@@ -1074,7 +1069,7 @@ class TestReferenceSearchServiceHardening:
             url=None,
             file_path="1/references/good.pdf",
         )
-        # an upload named r"notes\v2.pdf" is stored verbatim on POSIX
+        # an upload named r"notes\v2.pdf" is stored verbatim on POSIX: searchable
         poisoned = SimpleNamespace(
             id=2,
             workspace_id=1,
@@ -1085,6 +1080,17 @@ class TestReferenceSearchServiceHardening:
             url=None,
             file_path="1/references/notes\\v2.pdf",
         )
+        broken = SimpleNamespace(
+            id=3,
+            workspace_id=1,
+            title="Broken",
+            authors=None,
+            year=2022,
+            doi=None,
+            url=None,
+            file_path="../escape.pdf",
+        )
+        refs = {r.id: r for r in (good, poisoned, broken)}
         monkeypatch.setattr(
             workspace_repository,
             "list_for_user",
@@ -1098,34 +1104,43 @@ class TestReferenceSearchServiceHardening:
         monkeypatch.setattr(
             reference_repository,
             "list_for_workspace",
-            AsyncMock(return_value=[good, poisoned]),
+            AsyncMock(return_value=list(refs.values())),
         )
         monkeypatch.setattr(
-            reference_repository, "get_by_id", AsyncMock(return_value=poisoned)
+            reference_repository,
+            "get_by_id",
+            AsyncMock(side_effect=lambda _db, ref_id: refs.get(ref_id)),
         )
         queries: list[str] = []
+        documents: list[Any] = []
 
         def _search(query: str, **kwargs: Any) -> SimpleNamespace:
             if not query.strip():
                 raise ValueError("query is empty")  # what ragkit does
             queries.append(query)
+            documents.append(kwargs["documents"])
             payload = {
                 "retriever": "bm25",
                 "estimated_tokens": 1,
-                "articles": [{"id": "good", "text": "x", "pages": None}],
+                "articles": [
+                    {"id": "good", "text": "x", "pages": None},
+                    {"id": "notes\\v2", "text": "y", "pages": None},
+                    {"id": "escape", "text": "z", "pages": None},
+                ],
                 "also_matched": [],
             }
             return SimpleNamespace(to_dict=lambda: payload)
 
         monkeypatch.setitem(sys.modules, "ragkit", _make_ragkit_module(_search))
 
-        # multi-line and tab questions reach ragkit unchanged; one bad stored
-        # file_path in the workspace does not break the search for the others
+        # multi-line and tab questions reach ragkit unchanged; a backslash in a
+        # stored name does not hide the paper, and an unusable stored path hides
+        # only its own paper
         for q in ("What is the COP\nof the heat pump?", "COP\tvalues"):
             resp = await search_references(
                 fake_db, user, ReferenceSearchRequest(query=q)
             )
-            assert [p.title for p in resp.papers] == ["Good"]
+            assert [p.title for p in resp.papers] == ["Good", "Notes"]
         assert queries == ["What is the COP\nof the heat pump?", "COP\tvalues"]
 
         # a blank query is ragkit's to reject: 422, as before hardening
@@ -1145,7 +1160,12 @@ class TestReferenceSearchServiceHardening:
                     fake_db, user, ReferenceSearchRequest(query="cop", workspace_id=wid)
                 )
             assert ws_nf.value.status_code == 404
-        for rid in (0, 2):  # 2 is the paper whose stored path is unusable
+        resp = await search_references(
+            fake_db, user, ReferenceSearchRequest(query="cop", reference_id=2)
+        )
+        assert documents[-1] == ["notes\\v2"]
+        assert [p.title for p in resp.papers] == ["Good", "Notes"]
+        for rid in (0, 3):  # 3 is the paper whose stored path is unusable
             with pytest.raises(HTTPException) as ref_nf:
                 await search_references(
                     fake_db, user, ReferenceSearchRequest(query="cop", reference_id=rid)
