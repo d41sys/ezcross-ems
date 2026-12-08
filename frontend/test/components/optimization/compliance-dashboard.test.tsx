@@ -103,6 +103,18 @@ describe('ComplianceDashboard', () => {
     }, { timeout: 3000 })
   })
 
+  it('shows a bare dash, without a unit, when cost and solve time were not recorded', async () => {
+    vi.mocked(complianceApi.getComplianceReport).mockResolvedValue({
+      ...mockReport,
+      algorithm_summary: { ...mockReport.algorithm_summary, total_cost_eur: null, solve_time_s: null },
+    })
+    render(<ComplianceDashboard {...defaultProps} />)
+    const cost = await screen.findByText('Total cost')
+    const time = screen.getByText('Solve time')
+    expect(cost.nextElementSibling?.textContent).toBe('—')
+    expect(time.nextElementSibling?.textContent).toBe('—')
+  })
+
   it('shows compliance checklist', async () => {
     render(<ComplianceDashboard {...defaultProps} />)
     await waitFor(() => {

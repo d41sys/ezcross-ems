@@ -271,8 +271,8 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
                   { label: 'Algorithm', value: report.algorithm_summary.algorithm_used },
                   { label: 'Type', value: report.algorithm_summary.algorithm_type },
                   { label: 'Objective', value: report.algorithm_summary.objective },
-                  { label: 'Total cost', value: `€${report.algorithm_summary.total_cost_eur?.toFixed(2) || '—'}`, mono: true },
-                  { label: 'Solve time', value: `${report.algorithm_summary.solve_time_s?.toFixed(2) || '—'}s`, mono: true },
+                  { label: 'Total cost', value: report.algorithm_summary.total_cost_eur != null ? `€${report.algorithm_summary.total_cost_eur.toFixed(2)}` : '—', mono: true },
+                  { label: 'Solve time', value: report.algorithm_summary.solve_time_s != null ? `${report.algorithm_summary.solve_time_s.toFixed(2)}s` : '—', mono: true },
                   { label: 'Violations', value: report.algorithm_summary.violations || 0, mono: true },
                 ].map((item) => (
                   <div key={item.label} className="flex flex-col gap-1">

@@ -120,8 +120,9 @@ export function SimulationsClient({ envId, simulationId }: { envId: number; simu
       pvFactor: s.pv_factor,
       bessFactor: s.bess_factor,
       horizonHours: s.horizon_hours,
-      selfConsumption: s.kpis?.self_consumption_rate ?? null,
-      selfSufficiency: s.kpis?.self_sufficiency_rate ?? null,
+      // Simulation KPIs are stored as percentages (0–100); the table takes fractions.
+      selfConsumption: s.kpis?.self_consumption_pct != null ? s.kpis.self_consumption_pct / 100 : null,
+      selfSufficiency: s.kpis?.self_sufficiency_pct != null ? s.kpis.self_sufficiency_pct / 100 : null,
       createdAt: s.created_at,
       errorMessage: s.error_message,
       viewHref: simulationId === undefined && s.status === 'COMPLETED' ? `/environments/${envId}/visualization` : null,
