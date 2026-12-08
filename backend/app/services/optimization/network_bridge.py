@@ -23,6 +23,7 @@ from ezcross_engine.results import Solution
 
 from app.services.optimization.district_bridge import (
     _build_buildings,
+    _unique_label,
     _validate_finite_float,
     _validate_label,
     _validate_positive_int,
@@ -79,10 +80,10 @@ def build_network(
                     f"district_inputs[{idx}] missing required key '{required_key}'"
                 )
 
-        d_name = _validate_label(d_spec["name"], f"district_inputs[{idx}].name")
-        if d_name in seen_districts:
-            raise ValueError(f"Duplicate district name '{d_name}' in network")
-        seen_districts.add(d_name)
+        d_name = _unique_label(
+            _validate_label(d_spec["name"], f"district_inputs[{idx}].name"),
+            seen_districts,
+        )
 
         transformer_limit = _validate_finite_float(
             d_spec["transformer_limit_kw"],

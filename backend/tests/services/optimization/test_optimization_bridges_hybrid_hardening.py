@@ -393,17 +393,6 @@ class TestDistrictBridgeHardening:
                 transformer_limit_kw=30.0,
                 horizon_hours=4,
             )
-        # Duplicate building names
-        dup = _sample_buildings(4)
-        dup[1]["name"] = "house-1"
-        with pytest.raises(ValueError, match="Duplicate building name"):
-            build_district(
-                name="lec",
-                building_inputs=dup,
-                grid_limit_kw=50.0,
-                transformer_limit_kw=30.0,
-                horizon_hours=4,
-            )
         # Mismatched length
         short = _sample_buildings(4)
         short[0]["demand"] = [1.0, 2.0]
@@ -428,6 +417,38 @@ class TestDistrictBridgeHardening:
                         transformer_limit_kw=30.0,
                         horizon_hours=4,
                     )
+
+    def test_duplicate_building_names_get_unique_engine_names_and_solve(
+        self,
+    ) -> None:
+        # Building.name is not unique in the DB; the engine keys state by name,
+        # so the bridge must disambiguate rather than reject or collide.
+        dup = _sample_buildings(4)
+        dup[1]["name"] = "house-1"
+        dup.append({**_sample_buildings(4)[1], "name": "house-1#2"})
+        district = build_district(
+            name="lec",
+            building_inputs=dup,
+            grid_limit_kw=50.0,
+            transformer_limit_kw=30.0,
+            horizon_hours=4,
+        )
+        assert [b.name for b in district.buildings] == [
+            "house-1",
+            "house-1#2",
+            "house-1#2#2",
+        ]
+        solution = run_district_optimization(
+            name="lec",
+            building_inputs=dup,
+            grid_limit_kw=50.0,
+            transformer_limit_kw=30.0,
+            horizon_hours=4,
+            import_prices=[0.2] * 4,
+            export_prices=[0.05] * 4,
+            algorithm="district_milp",
+        )
+        assert solution.algorithm == "district_milp"
 
     def test_build_district_battery_validation(self) -> None:
         # Zero capacity cleanly yields no battery
@@ -634,16 +655,6 @@ class TestNetworkBridgeHardening:
                 substation_limit_kw=40.0,
                 horizon_hours=4,
             )
-        # Duplicate district names
-        dup = _sample_districts(4)
-        dup[1]["name"] = "lec-a"
-        with pytest.raises(ValueError, match="Duplicate district name"):
-            build_network(
-                name="net",
-                district_inputs=dup,
-                substation_limit_kw=40.0,
-                horizon_hours=4,
-            )
         # Invalid transformer_limit_kw and optional grid_limit_kw
         bad_tf = _sample_districts(4)
         bad_tf[0]["transformer_limit_kw"] = math.nan
@@ -663,6 +674,28 @@ class TestNetworkBridgeHardening:
                 substation_limit_kw=40.0,
                 horizon_hours=4,
             )
+
+    def test_duplicate_district_names_get_unique_engine_names_and_solve(
+        self,
+    ) -> None:
+        dup = _sample_districts(4)
+        dup[1]["name"] = "lec-a"
+        net = build_network(
+            name="net",
+            district_inputs=dup,
+            substation_limit_kw=40.0,
+            horizon_hours=4,
+        )
+        assert [d.name for d in net.districts] == ["lec-a", "lec-a#2"]
+        solution = run_network_optimization(
+            name="net",
+            district_inputs=dup,
+            substation_limit_kw=40.0,
+            horizon_hours=4,
+            import_prices=[0.2] * 4,
+            export_prices=[0.05] * 4,
+        )
+        assert solution.algorithm == "network_milp"
 
     def test_run_network_optimization_valid_and_rejects_bad_prices(self) -> None:
         sol = run_network_optimization(
@@ -1163,6 +1196,39 @@ class TestHybridMILPOptimizerHardening:
             opt.optimize(prices, [-1.0, 0.0, 0.0, 0.0], demand, 10.0, 5.0)
         with pytest.raises(ValueError, match="demand_forecast"):
             opt.optimize(prices, pv, [1.0, -0.5, 1.0, 1.0], 10.0, 5.0)
+
+    @pytest.mark.parametrize("power_kw", [3.33336, 12.345678])
+    def test_optimize_accepts_power_whose_4dp_rounding_exceeds_rating(
+        self, tmp_path: Path, power_kw: float
+    ) -> None:
+        # The rule-based warm start dispatches at full power and rounds to 4 dp;
+        # 3.33336 -> 3.3334 > rating, which used to fail warm-start validation.
+        opt = HybridMILPOptimizer(warmstart_model_dir=tmp_path / "no-models")
+        result = opt.optimize(
+            prices=[0.10] * 12 + [0.40] * 12,
+            pv_forecast=[0.0] * 24,
+            demand_forecast=[1.0] * 24,
+            battery_capacity_kwh=100.0,
+            battery_power_kw=power_kw,
+            soc_initial=0.5,
+            soc_min=0.1,
+            soc_max=0.9,
+            efficiency=0.95,
+        )
+        assert math.isfinite(result["cost_eur"])
+        schedule = XGBoostWarmStart(tmp_path / "no-models").predict_actions(
+            np.array([0.10] * 12 + [0.40] * 12),
+            np.full(24, 0.5),
+            np.zeros(24),
+            np.ones(24),
+            capacity_kwh=100.0,
+            max_power_kw=power_kw,
+        )
+        assert max(s["charge_kw"] for s in schedule) == pytest.approx(power_kw)
+        assert all(
+            s["charge_kw"] <= power_kw and s["discharge_kw"] <= power_kw
+            for s in schedule
+        )
 
     def test_estimate_soc_trajectory_respects_custom_soc_bounds(self) -> None:
         opt = HybridMILPOptimizer()

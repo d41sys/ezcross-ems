@@ -51,6 +51,21 @@ def _validate_label(value: Any, field_name: str) -> str:
     return value
 
 
+def _unique_label(label: str, seen: set[str]) -> str:
+    """Return ``label``, suffixed ``#2``, ``#3``… if taken, and record it in ``seen``.
+
+    DB names are not unique, but the engine keys per-entity state by name, so
+    duplicates would silently share state; rename instead of rejecting.
+    """
+    unique = label
+    n = 2
+    while unique in seen:
+        unique = f"{label}#{n}"
+        n += 1
+    seen.add(unique)
+    return unique
+
+
 def _validate_positive_int(value: Any, field_name: str) -> int:
     """Validate a strict positive integer (rejecting booleans and floats)."""
     if isinstance(value, bool) or not isinstance(value, int):
@@ -256,10 +271,9 @@ def _build_buildings(building_inputs: Any, *, horizon_hours: int) -> list[Buildi
                     f"building_inputs[{idx}] missing required key '{required_key}'"
                 )
 
-        b_name = _validate_label(spec["name"], f"building_inputs[{idx}].name")
-        if b_name in seen_names:
-            raise ValueError(f"Duplicate building name '{b_name}' in district")
-        seen_names.add(b_name)
+        b_name = _unique_label(
+            _validate_label(spec["name"], f"building_inputs[{idx}].name"), seen_names
+        )
 
         demand = _validate_series(
             spec["demand"],

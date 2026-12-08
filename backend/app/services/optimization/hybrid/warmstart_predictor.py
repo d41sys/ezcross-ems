@@ -36,6 +36,11 @@ def _clean_float(value: float, digits: int = 4) -> float:
     return 0.0 if rounded == 0.0 else rounded
 
 
+def _clean_power(value: float, max_power_kw: float) -> float:
+    """Round a power like ``_clean_float`` without rounding it above ``max_power_kw``."""
+    return min(_clean_float(value), max_power_kw)
+
+
 def _validate_model_dir(model_dir: str | Path | None) -> Path:
     """Validate optional model directory path."""
     if model_dir is None:
@@ -357,8 +362,8 @@ class XGBoostWarmStart:
             dispatch.append(
                 {
                     "action": _ACTION_NAMES[action],
-                    "charge_kw": _clean_float(charge_kw),
-                    "discharge_kw": _clean_float(discharge_kw),
+                    "charge_kw": _clean_power(charge_kw, valid_max_power),
+                    "discharge_kw": _clean_power(discharge_kw, valid_max_power),
                     "soc": _clean_float(soc_t),
                 }
             )
@@ -466,8 +471,8 @@ class XGBoostWarmStart:
             dispatch.append(
                 {
                     "action": action,
-                    "charge_kw": _clean_float(charge_kw),
-                    "discharge_kw": _clean_float(discharge_kw),
+                    "charge_kw": _clean_power(charge_kw, max_power_kw),
+                    "discharge_kw": _clean_power(discharge_kw, max_power_kw),
                     "soc": _clean_float(soc_t),
                 }
             )
