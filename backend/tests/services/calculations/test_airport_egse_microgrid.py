@@ -2854,3 +2854,44 @@ def test_regression_v2g_session_shares_feeder_headroom_with_unidirectional_sessi
     assert math.fsum(res["profiles"]["flexible_egse_kw"]) == pytest.approx(
         33.0 + 13.6, abs=1e-6
     )
+
+
+def test_regression_v2g_charge_only_fallback_never_breaks_export_cap() -> None:
+    """The joint charge-only V2G fallback must not return a schedule over the export cap.
+
+    PV leaves -60 kW at t=1 under an export cap of 0. The V2G solver fails, and the
+    charge-only re-allocation charges E0 + E1 only 37.8 kWh there, leaving 22.2 kW of
+    export. The scheduler must raise or return a cap-compliant schedule, never that one.
+    """
+
+    def _v2g(sid: str, soc_target: float, p_max_kw: float) -> dict[str, Any]:
+        return {
+            "session_id": sid,
+            "equipment_type": "pushback_tug",
+            "t_arr": 1,
+            "t_dep": 2,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.40,
+            "soc_target": soc_target,
+            "soc_min": 0.10,
+            "soc_max": 0.95,
+            "p_charge_max_kw": p_max_kw,
+            "p_discharge_max_kw": p_max_kw,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": True,
+        }
+
+    try:
+        res = schedule_egse_and_aircraft_charging(
+            {
+                "import_prices_eur_per_kwh": [0.295, 0.05],
+                "base_net_load_kw": [50.0, -60.0],
+                "feeder_import_limit_kw": 100.0,
+                "feeder_export_limit_kw": 0.0,
+                "egse_sessions": [_v2g("E0", 0.477, 20.0), _v2g("E1", 0.701, 40.0)],
+            }
+        )
+    except ValueError:
+        return
+    assert min(res["flexible_total_net_load_kw"]) >= -1e-9

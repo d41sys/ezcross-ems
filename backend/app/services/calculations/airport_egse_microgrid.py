@@ -3269,7 +3269,6 @@ def _schedule_sessions_core(
     flex_v2g_discharge_profiles: list[list[float]] = []
     flex_v2g_delivered_batt: list[float] = []
     v2g_deg_cost_terms: list[float] = []
-
     for v in v2g_sessions:
         a = v.t_arr
         d = v.t_dep
@@ -3334,6 +3333,24 @@ def _schedule_sessions_core(
                     if feeder_imp_limits is not None
                     else None
                 )
+                if joint is not None and feeder_exp_limits is not None:
+                    # Charge-only allocation ignores export caps: accept it only when
+                    # it leaves no export-cap violation (export relief: issue #443).
+                    joint_load = list(base_net_load)
+                    joint_sessions: list[_ShiftableSession | _V2GSession] = [
+                        *unidir_sessions,
+                        *v2g_sessions,
+                    ]
+                    for sess, prof in zip(
+                        joint_sessions, [*joint[0], *joint[2]], strict=True
+                    ):
+                        for offset, kw in enumerate(prof):
+                            joint_load[sess.t_arr + offset] += kw
+                    if (
+                        _export_excess_kwh(joint_load, feeder_exp_limits, dt_hours)
+                        > _FEAS_TOL
+                    ):
+                        joint = None
                 if joint is None:
                     raise ValueError(
                         f"V2G eGSE session {v.session_id} infeasible under feeder/target constraints"
