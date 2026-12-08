@@ -2762,3 +2762,95 @@ def test_regression_bess_discharges_for_capped_session_then_recharges_to_termina
     assert max(res["profiles"]["flexible_grid_import_kw"]) <= 100.0 + 1e-9
     assert res["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
     assert res["flexible"]["bess_dispatch"]["soc_trajectory"][-1] >= 0.40 - 1e-9
+
+
+def test_regression_lossy_bess_reserve_falls_back_to_late_charging() -> None:
+    """A self-discharging BESS still reaches its terminal SoC when sessions crowd the feeder.
+
+    The conservative charge-only reserve over-counts self-discharge (0.2/h) and rejects
+    this case, while charging only what the SoC floor forces, as late as possible
+    (BESS ~[2.9, 10, 10, 10] kW), leaves A0 enough headroom.
+    """
+    res = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.351, 0.39, 0.399, 0.26],
+            "terminal_base_load_kw": [30.0, 70.0, 70.0, 30.0],
+            "feeder_import_limit_kw": 100.0,
+            "aircraft_charging_sessions": [
+                {
+                    "session_id": "A0",
+                    "t_arr": 1,
+                    "t_dep": 4,
+                    "energy_kwh": 76.0,
+                    "p_max_kw": 50.0,
+                    "charge_efficiency": 0.95,
+                }
+            ],
+            "bess": {
+                "capacity_kwh": 100.0,
+                "p_charge_max_kw": 10.0,
+                "p_discharge_max_kw": 20.0,
+                "soc_init": 0.10,
+                "soc_min": 0.10,
+                "soc_max": 0.90,
+                "soc_terminal_min": 0.30,
+                "eta_charge": 1.0,
+                "eta_discharge": 1.0,
+                "self_discharge_per_hour": 0.2,
+            },
+        }
+    )
+
+    assert max(res["profiles"]["flexible_grid_import_kw"]) <= 100.0 + 1e-9
+    assert res["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+    assert res["flexible"]["bess_dispatch"]["soc_trajectory"][-1] >= 0.30 - 1e-9
+
+
+@pytest.mark.parametrize("e0_v2g_enabled", [False, True])
+def test_regression_v2g_session_shares_feeder_headroom_with_unidirectional_session(
+    e0_v2g_enabled: bool,
+) -> None:
+    """Enabling V2G must not turn a feasible charge-only schedule infeasible.
+
+    The feeder leaves 20 kW per step. E1 (13.6 kWh over t=[1,3)) is scheduled first and
+    takes the cheap t=1, leaving E0 (33 kWh over t=[0,2) at <= 20 kW) short. Charge-only
+    E0 = [20, 13], E1 = [7, 6.6] fits (grid [90, 90, 76.6]).
+    """
+
+    def _session(
+        sid: str, t_arr: int, t_dep: int, soc_target: float, v2g: bool
+    ) -> dict[str, Any]:
+        return {
+            "session_id": sid,
+            "equipment_type": "pushback_tug",
+            "t_arr": t_arr,
+            "t_dep": t_dep,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.40,
+            "soc_target": soc_target,
+            "soc_min": 0.10,
+            "soc_max": 0.95,
+            "p_charge_max_kw": 20.0,
+            "p_discharge_max_kw": 20.0,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": v2g,
+        }
+
+    res = simulate_airport_egse_microgrid(
+        {
+            "import_prices_eur_per_kwh": [0.201, 0.053, 0.358],
+            "terminal_base_load_kw": [70.0, 70.0, 70.0],
+            "feeder_import_limit_kw": 90.0,
+            "egse_sessions": [
+                _session("E0", 0, 2, 0.73, e0_v2g_enabled),
+                _session("E1", 1, 3, 0.536, False),
+            ],
+        }
+    )
+
+    assert max(res["profiles"]["flexible_grid_import_kw"]) <= 90.0 + 1e-9
+    assert res["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+    assert math.fsum(res["profiles"]["flexible_egse_kw"]) == pytest.approx(
+        33.0 + 13.6, abs=1e-6
+    )

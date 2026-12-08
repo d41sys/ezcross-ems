@@ -2889,6 +2889,47 @@ def _maxflow_allocate_unidir(
     return profiles, delivered
 
 
+def _joint_charge_only_allocation(
+    unidir_sessions: Sequence[_ShiftableSession],
+    v2g_sessions: Sequence[_V2GSession],
+    base_net_load: Sequence[float],
+    dt_hours: Sequence[float],
+    feeder_imp_limits: Sequence[float],
+) -> tuple[list[list[float]], list[float], list[list[float]]] | None:
+    """Allocate unidirectional and V2G sessions (charge-only) in one exact max-flow.
+
+    Returns ``(unidir_profiles, unidir_delivered_ac, v2g_charge_profiles)`` when
+    every session reaches its target under the feeder import caps, else ``None``.
+    """
+    sessions = list(unidir_sessions)
+    for v in v2g_sessions:
+        req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
+        sessions.append(
+            _ShiftableSession(
+                session_id=v.session_id,
+                category="egse",
+                equipment_type=v.equipment_type,
+                t_arr=v.t_arr,
+                t_dep=v.t_dep,
+                required_batt_kwh=req_batt,
+                required_ac_kwh=req_batt / v.charge_efficiency,
+                p_charge_max_kw=v.p_charge_max_kw,
+                charge_efficiency=v.charge_efficiency,
+                diesel_equiv_l_per_kwh=v.diesel_equiv_l_per_kwh,
+            )
+        )
+    profiles, delivered = _maxflow_allocate_unidir(
+        sessions, base_net_load, dt_hours, feeder_imp_limits
+    )
+    if any(
+        s.required_batt_kwh - deliv * s.charge_efficiency > _FEAS_TOL
+        for s, deliv in zip(sessions, delivered, strict=True)
+    ):
+        return None
+    n_unidir = len(unidir_sessions)
+    return profiles[:n_unidir], delivered[:n_unidir], profiles[n_unidir:]
+
+
 def _export_excess_kwh(
     net_load: Sequence[float],
     feeder_exp_limits: Sequence[float] | None,
@@ -3280,9 +3321,35 @@ def _schedule_sessions_core(
         req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
         if not v_sol.feasible:
             if not allow_unserved_energy:
-                raise ValueError(
-                    f"V2G eGSE session {v.session_id} infeasible under feeder/target constraints"
+                # Sessions scheduled earlier may have taken headroom this one needs:
+                # re-allocate every session charge-only in one exact max-flow.
+                joint = (
+                    _joint_charge_only_allocation(
+                        unidir_sessions,
+                        v2g_sessions,
+                        base_net_load,
+                        dt_hours,
+                        feeder_imp_limits,
+                    )
+                    if feeder_imp_limits is not None
+                    else None
                 )
+                if joint is None:
+                    raise ValueError(
+                        f"V2G eGSE session {v.session_id} infeasible under feeder/target constraints"
+                    )
+                flex_unidir_profiles, flex_unidir_deliv_ac, v2g_charge = joint
+                flex_v2g_net_profiles = v2g_charge
+                flex_v2g_charge_profiles = [list(p) for p in v2g_charge]
+                flex_v2g_discharge_profiles = [
+                    [0.0] * (s.t_dep - s.t_arr) for s in v2g_sessions
+                ]
+                flex_v2g_delivered_batt = [
+                    max(0.0, (s.soc_target - s.soc_init) * s.battery_capacity_kwh)
+                    for s in v2g_sessions
+                ]
+                v2g_deg_cost_terms = []
+                break
             # Fall back to feeder-capped ASAP charge profile and track actual delivered energy
             slot_caps: list[float] | None = None
             if feeder_imp_limits is not None:
@@ -3878,6 +3945,8 @@ def _joint_bess_reserve_candidates_kw(
        when the BESS is lossless, a relaxation otherwise.
     2. With losses, a charge-only model in grid kWh whose cumulative deadlines
        count self-discharge as if all charging happened at t=0 (sufficient).
+    3. Last, charging only what ``lower`` forces, as late as possible (ignores the
+       sessions; it can still succeed when the conservative model is too strict).
     """
     horizon = len(base_net_load)
     cap = bess_cfg.capacity_kwh
@@ -3931,38 +4000,46 @@ def _joint_bess_reserve_candidates_kw(
         and bess_cfg.eta_discharge == 1.0
         and all(g == 1.0 for g in gammas)
     )
-    if lossless:
-        return candidates
-
-    # 2) Conservative charge-only model (cumulative grid kWh drawn by end of step k).
     lower = _lower_bounds(bess_cfg.eta_charge, gammas)
-    deadline_kwh = [0.0] * horizon
-    retention_from_0 = 1.0
-    retention_from_1 = 1.0
-    need_prev = 0.0
-    for k in range(horizon):
-        retention_from_0 *= gammas[k]
-        if k > 0:
-            retention_from_1 *= gammas[k]
-        need = max(
-            need_prev,
-            (lower[k] - e_init * retention_from_0)
-            / (bess_cfg.eta_charge * retention_from_1),
+    if not lossless:
+        # 2) Conservative charge-only model (cumulative grid kWh drawn by end of step k).
+        deadline_kwh = [0.0] * horizon
+        retention_from_0 = 1.0
+        retention_from_1 = 1.0
+        need_prev = 0.0
+        for k in range(horizon):
+            retention_from_0 *= gammas[k]
+            if k > 0:
+                retention_from_1 *= gammas[k]
+            need = max(
+                need_prev,
+                (lower[k] - e_init * retention_from_0)
+                / (bess_cfg.eta_charge * retention_from_1),
+            )
+            deadline_kwh[k] = need - need_prev
+            need_prev = need
+        reserve = _joint_bess_reserve_flow_kw(
+            demands,
+            slot_cap_kwh,
+            dt_hours,
+            deadline_kwh,
+            0.0,
+            [math.inf] * horizon,
+            bess_cfg.p_charge_max_kw,
+            0.0,
         )
-        deadline_kwh[k] = need - need_prev
-        need_prev = need
-    reserve = _joint_bess_reserve_flow_kw(
-        demands,
-        slot_cap_kwh,
-        dt_hours,
-        deadline_kwh,
-        0.0,
-        [math.inf] * horizon,
-        bess_cfg.p_charge_max_kw,
-        0.0,
-    )
-    if reserve is not None:
-        candidates.append(reserve)
+        if reserve is not None:
+            candidates.append(reserve)
+
+    # 3) As-late-as-possible charging of exactly what ``lower`` forces.
+    alap = [0.0] * horizon
+    energy = e_init
+    for t in range(horizon):
+        decayed = gammas[t] * energy
+        need_kw = max(0.0, lower[t] - decayed) / (bess_cfg.eta_charge * dt_hours[t])
+        alap[t] = min(bess_cfg.p_charge_max_kw, need_kw)
+        energy = decayed + bess_cfg.eta_charge * alap[t] * dt_hours[t]
+    candidates.append(alap)
     return candidates
 
 
@@ -4238,6 +4315,8 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
                             list(feeder_exp) if feeder_exp is not None else None,
                         )
 
+        # Retries only run once the first schedule failed; keep the cheapest that works.
+        best_total = math.inf
         for cand_imp, cand_exp in _retry_limits():
             try:
                 cand_sched = _schedule_sessions_core(
@@ -4265,13 +4344,16 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
                 feeder_imp,
                 feeder_exp,
             )
-            if cand_bess_sol.feasible:
+            cand_total = math.fsum(
+                (cand_bess_sol.objective_eur, cand_sched["v2g_degradation_cost_eur"])
+            )
+            if cand_bess_sol.feasible and cand_total < best_total - 1e-9:
+                best_total = cand_total
                 sched = cand_sched
                 flexible_net_load = cand_flex_load
                 v2g_deg_cost = cand_sched["v2g_degradation_cost_eur"]
                 flex_bess_sol = cand_bess_sol
                 flex_peak_iters = cand_peak_iters
-                break
 
     base_bess_sol, base_peak_iters = _solve_bess_with_peak_charge(
         baseline_net_load,
