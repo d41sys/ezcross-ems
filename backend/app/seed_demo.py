@@ -920,18 +920,17 @@ async def _upsert_scenarios(
     db: AsyncSession, env_id: int, building_id: int
 ) -> list[Scenario]:
     """Create 2 demo scenarios, each with a strategy and simulation."""
-    _SCENARIOS = [
+    _SCENARIOS: list[dict[str, Any]] = [
         {
             "name": "Rule-Based Dispatch",
             "strategy": ScenarioStrategy.SELF_CONSUMPTION,
             "algorithm": AlgorithmType.RULE_BASED,
+            # Same keys and scale as compute_full_kpi_suite writes for a real run.
             "kpis": {
-                "SC": 0.698,
-                "SS": 0.170,
-                "BESS": 0.208,
-                "FP": 0.216,
-                "Cap": 15.0,
-                "Cost": 29800.0,
+                "self_consumption_pct": 69.8,
+                "self_sufficiency_pct": 17.0,
+                "battery_cycles": 75.92,
+                "total_cost_eur": 29800.0,
             },
         },
         {
@@ -939,12 +938,10 @@ async def _upsert_scenarios(
             "strategy": ScenarioStrategy.BALANCED,
             "algorithm": AlgorithmType.MILP,
             "kpis": {
-                "SC": 0.770,
-                "SS": 0.230,
-                "BESS": 0.520,
-                "FP": 0.540,
-                "Cap": 15.0,
-                "Cost": 34000.0,
+                "self_consumption_pct": 77.0,
+                "self_sufficiency_pct": 23.0,
+                "battery_cycles": 189.8,
+                "total_cost_eur": 34000.0,
             },
         },
     ]
@@ -1008,6 +1005,10 @@ async def _upsert_scenarios(
                 kpis=cfg["kpis"],
             )
             db.add(sim)
+            await db.flush()
+        elif sim.kpis is not None and "SC" in sim.kpis:
+            # Demo DBs seeded before #434 carry the legacy SC/SS fraction keys.
+            sim.kpis = cfg["kpis"]
             await db.flush()
 
         scenarios.append(sc)
