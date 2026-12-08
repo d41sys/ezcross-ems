@@ -99,7 +99,7 @@ def _normalise_fraction(value: float) -> float:
     return value / 100.0 if value > 1.0 else value
 
 
-def _battery_inputs(scenario: Scenario) -> _BatteryInputs:
+def _battery_inputs(scenario: Scenario, dt_hours: float) -> _BatteryInputs:
     battery = scenario.district.buildings[0].battery
     if battery is None:
         return _BatteryInputs(
@@ -148,7 +148,7 @@ def _battery_inputs(scenario: Scenario) -> _BatteryInputs:
         default=battery.max_cycles_per_day,
     )
     cycle_budget = (
-        cycle_limit * (scenario.horizon_hours / 24.0) * power_use_factor
+        cycle_limit * (scenario.horizon_hours * dt_hours / 24.0) * power_use_factor
         if battery.capacity_kwh > 0.0 and cycle_limit > 0.0
         else None
     )
@@ -337,7 +337,7 @@ def _build_constraints(
 
         if battery.cycle_budget is not None:
             cycle_m = lil_matrix((1, N), dtype=float)
-            coeff = dt_hours / battery.capacity_kwh
+            coeff = dt_hours / (2.0 * battery.capacity_kwh)
             for step in range(H):
                 cycle_m[0, var_map.idx(step, _VarMap.BC)] = coeff
                 cycle_m[0, var_map.idx(step, _VarMap.BD)] = coeff
@@ -360,7 +360,7 @@ def _build_constraints(
                 ramp_m[row, var_map.idx(step, _VarMap.BD)] = 1.0
                 ramp_m[row, var_map.idx(step - 1, _VarMap.BD)] = -1.0
                 row += 1
-            limit = np.full(rows, battery.ramp_kw_per_hour, dtype=float)
+            limit = np.full(rows, battery.ramp_kw_per_hour * dt_hours, dtype=float)
             constraints.append(LinearConstraint(ramp_m.tocsr(), -limit, limit))
 
     else:
@@ -491,8 +491,8 @@ class MILPDispatch(OptimizationAlgorithm):
     ) -> Solution:
         scenario = _coerce_scenario(district, forecast)
         sliced = scenario.slice_forecasts()
-        battery = _battery_inputs(scenario)
         dt_hours = sliced.demand.cadence_minutes / 60.0
+        battery = _battery_inputs(scenario, dt_hours)
         demand = tuple(float(value) for value in sliced.demand.values)
         pv = tuple(float(value) for value in sliced.pv.values)
         var_map = _VarMap(scenario.horizon_hours)

@@ -104,6 +104,7 @@ def _building_pv_demand(
     building: Any,  # ezcross_engine.building.Building
     fallback_demand: tuple[float, ...],
     fallback_pv: tuple[float, ...],
+    offset: int,
 ) -> tuple[tuple[float, ...], tuple[float, ...]]:
     """Return (demand_kw, pv_kw) for a building.
 
@@ -113,20 +114,22 @@ def _building_pv_demand(
     """
     profile = getattr(building, "energy_profile", None)
     demand = (
-        tuple(float(v) for v in profile.values)
-        if profile is not None and profile.values
+        tuple(float(v) for v in profile.values[offset:])
+        if profile is not None and profile.values[offset:]
         else fallback_demand
     )
     pv_gen = getattr(building, "pv_generation", None)
     pv = (
-        tuple(float(v) for v in pv_gen.values)
-        if pv_gen is not None and pv_gen.values
+        tuple(float(v) for v in pv_gen.values[offset:])
+        if pv_gen is not None and pv_gen.values[offset:]
         else fallback_pv
     )
     return demand, pv
 
 
-def _house_inputs(scenario: Scenario, horizon: int) -> list[_HouseInputs]:
+def _house_inputs(
+    scenario: Scenario, horizon: int, dt_hours: float
+) -> list[_HouseInputs]:
     """Build per-house inputs from the district's buildings.
 
     When a building lacks its own profile, the shared district forecast is used
@@ -145,7 +148,9 @@ def _house_inputs(scenario: Scenario, horizon: int) -> list[_HouseInputs]:
 
     houses: list[_HouseInputs] = []
     for building in buildings:
-        demand, pv = _building_pv_demand(building, even_demand, even_pv)
+        demand, pv = _building_pv_demand(
+            building, even_demand, even_pv, scenario.start_offset_hours
+        )
         demand = _fit_length(demand, horizon)
         pv = _fit_length(pv, horizon)
 
@@ -176,7 +181,7 @@ def _house_inputs(scenario: Scenario, horizon: int) -> list[_HouseInputs]:
             continue
 
         cycle_budget = (
-            float(battery.max_cycles_per_day)
+            float(battery.max_cycles_per_day) * horizon * dt_hours / 24.0
             if getattr(battery, "max_cycles_per_day", None)
             else None
         )
@@ -225,6 +230,7 @@ try:
         Constraint,
         Binary,
         NonNegativeReals,
+        Reals,
         minimize,
         SolverFactory,
         value,
@@ -283,12 +289,14 @@ def _build_model(
         initialize={i: houses[i].soc_min for i in model.Houses},
         mutable=False,
     )
-    model.Pess_limit = Param(
+    model.Pch_limit = Param(
         model.Houses,
-        initialize={
-            i: max(houses[i].max_charge_kw, houses[i].max_discharge_kw)
-            for i in model.Houses
-        },
+        initialize={i: houses[i].max_charge_kw for i in model.Houses},
+        mutable=False,
+    )
+    model.Pdis_limit = Param(
+        model.Houses,
+        initialize={i: houses[i].max_discharge_kw for i in model.Houses},
         mutable=False,
     )
     model.EC = Param(
@@ -320,7 +328,7 @@ def _build_model(
     model.alpha = Var(model.Houses, model.Time, within=NonNegativeReals, bounds=(0, 1))
     model.beta = Var(model.Houses, model.Time, within=NonNegativeReals, bounds=(0, 1))
     # House power exchange
-    model.PH = Var(model.Houses, model.Time, within=NonNegativeReals, initialize=0)
+    model.PH = Var(model.Houses, model.Time, within=Reals, initialize=0)
     # Transformer import/export (shared across LEC)
     model.PS_imp = Var(model.Time, within=NonNegativeReals, bounds=(0, ps_limit_kw))
     model.PS_exp = Var(model.Time, within=NonNegativeReals, bounds=(0, ps_limit_kw))
@@ -414,17 +422,36 @@ def _build_model(
 
     # Charge limit (binary anti-simultaneity)
     def pess_ch_limit_rule(m, i, t):
-        return m.Pess_ch[i, t] <= m.mu_Pess[i, t] * m.Pess_limit[i]
+        return m.Pess_ch[i, t] <= m.mu_Pess[i, t] * m.Pch_limit[i]
 
     model.Pess_ch_limit = Constraint(model.Houses, model.Time, rule=pess_ch_limit_rule)
 
     # Discharge limit (binary anti-simultaneity)
     def pess_dis_limit_rule(m, i, t):
-        return m.Pess_dis[i, t] <= (1 - m.mu_Pess[i, t]) * m.Pess_limit[i]
+        return m.Pess_dis[i, t] <= (1 - m.mu_Pess[i, t]) * m.Pdis_limit[i]
 
     model.Pess_dis_limit = Constraint(
         model.Houses, model.Time, rule=pess_dis_limit_rule
     )
+
+    # Ramp limits (optional; kW/h scaled to the step length)
+    def pess_ch_ramp_rule(m, i, t):
+        ramp = houses[i].ramp_kw
+        if ramp is None or t == 1:
+            return Constraint.Skip
+        step = ramp * dt_hours
+        return (-step, m.Pess_ch[i, t] - m.Pess_ch[i, t - 1], step)
+
+    model.Pess_ch_ramp = Constraint(model.Houses, model.Time, rule=pess_ch_ramp_rule)
+
+    def pess_dis_ramp_rule(m, i, t):
+        ramp = houses[i].ramp_kw
+        if ramp is None or t == 1:
+            return Constraint.Skip
+        step = ramp * dt_hours
+        return (-step, m.Pess_dis[i, t] - m.Pess_dis[i, t - 1], step)
+
+    model.Pess_dis_ramp = Constraint(model.Houses, model.Time, rule=pess_dis_ramp_rule)
 
     # Lifecycle constraint (optional, only if cycle_budget specified)
     def bess_lifecycle_rule(m, i, t):
@@ -432,8 +459,8 @@ def _build_model(
         if house.cycle_budget is None or house.capacity_kwh == 0:
             return Constraint.Skip
         return (
-            sum(m.Pess_ch[i, tt] * m.dT[tt] for tt in m.Time) / m.EC[i]
-            + sum(m.Pess_dis[i, tt] * m.dT[tt] for tt in m.Time) / m.EC[i]
+            sum((m.Pess_ch[i, tt] + m.Pess_dis[i, tt]) * m.dT[tt] for tt in m.Time)
+            / (2.0 * m.EC[i])
             <= house.cycle_budget
         )
 
@@ -512,9 +539,9 @@ def _extract_solution(
         "pv_curtailed": total_pv_available - total_pv_used,
         "battery_charge_kw": total_bess_ch,
         "battery_discharge_kw": total_bess_dis,
-        "soc_kwh": soc.sum(axis=0) * np.array(
-            [houses[i].capacity_kwh for i in range(n)]
-        ).sum() / max(1, n),
+        "soc_kwh": (
+            soc * np.array([houses[i].capacity_kwh for i in range(n)])[:, None]
+        ).sum(axis=0),
         "grid_import_kw": ps_imp,
         "grid_export_kw": ps_exp,
         # Per-building detail (optional; for multi-building dispatch breakdown)
@@ -559,9 +586,15 @@ def _compute_kpis(
     peak_import = float(grid_import.max(initial=0.0))
 
     # Self-consumption / self-sufficiency
-    onsite_pv_used = max(0.0, total_pv_used_kwh)
-    sc_pct = (onsite_pv_used / total_pv_kwh * 100.0) if total_pv_kwh > 0 else 0.0
-    ss_pct = (onsite_pv_used / total_demand_kwh * 100.0) if total_demand_kwh > 0 else 0.0
+    onsite_pv_used = max(0.0, total_pv_used_kwh - total_export_kwh)
+    sc_pct = (
+        min(100.0, onsite_pv_used / total_pv_kwh * 100.0) if total_pv_kwh > 0 else 0.0
+    )
+    ss_pct = (
+        min(100.0, onsite_pv_used / total_demand_kwh * 100.0)
+        if total_demand_kwh > 0
+        else 0.0
+    )
 
     # BESS cycles (aggregate across all houses)
     total_capacity_kwh = sum(h.capacity_kwh for h in houses)
@@ -648,9 +681,12 @@ class DistrictMILP(OptimizationAlgorithm):
         if not _PYOMO_AVAILABLE or _find_solver() is None:
             return self._fallback(scenario, reason="pyomo/solver unavailable")
 
-        houses = _house_inputs(scenario, horizon)
+        houses = _house_inputs(scenario, horizon, dt_hours)
+        transformer_limit = scenario.district.transformer_limit_kw
         ps_limit = float(
-            scenario.district.transformer_limit_kw or scenario.district.grid_limit_kw
+            scenario.district.grid_limit_kw
+            if transformer_limit is None
+            else transformer_limit
         )
 
         try:
@@ -667,7 +703,7 @@ class DistrictMILP(OptimizationAlgorithm):
             term = str(results.solver.termination_condition).lower()
             if "optimal" in term:
                 status = OptimisationStatus.OPTIMAL
-            elif "feasible" in term:
+            elif term == "feasible":
                 status = OptimisationStatus.FEASIBLE
             else:
                 return self._fallback(

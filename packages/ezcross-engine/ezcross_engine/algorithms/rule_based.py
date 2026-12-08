@@ -109,7 +109,9 @@ class RuleBasedDispatch(OptimizationAlgorithm):
             net_after_pv = demand_kw - pv_kw
 
             if battery is not None and net_after_pv < 0.0:
-                charge_room_kw = max(0.0, (soc_max_kwh - soc) / dt_hours)
+                charge_room_kw = max(
+                    0.0, (soc_max_kwh - soc) / (dt_hours * battery.charge_efficiency)
+                )
                 charge_kw = min(-net_after_pv, charge_room_kw, battery.max_charge_kw)
                 soc += charge_kw * dt_hours * battery.charge_efficiency
                 remaining_surplus = -net_after_pv - charge_kw
