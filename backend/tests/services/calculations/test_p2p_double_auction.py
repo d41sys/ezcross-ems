@@ -431,6 +431,10 @@ def test_mcafee_double_auction_full_efficiency_and_trade_reduction_cases() -> No
     [
         ([1.0] * 4_000, [1.0 + 9e-13] * 4_000, True, 3_999.0),
         ([1.0, 1.0], [0.6, 1.4], False, 2.0),
+        # 0.1 + 0.2 != 0.3 in binary; rounding noise must not force a reduction.
+        ([0.1, 0.2], [0.3], False, 0.3),
+        ([0.7, 0.1], [0.8], False, 0.8),
+        ([1.1, 2.2], [3.3], False, 3.3),
     ],
 )
 def test_mcafee_full_clear_requires_equal_total_volume(

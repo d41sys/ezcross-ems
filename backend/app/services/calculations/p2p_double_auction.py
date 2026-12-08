@@ -1486,7 +1486,8 @@ def _clear_mcafee_core(
     ai = 0
     rem_b = sorted_bids[0].quantity
     rem_a = sorted_asks[0].quantity
-    kb = ks = 0
+    b_clr = [0.0] * len(sorted_bids)
+    a_clr = [0.0] * len(sorted_asks)
     matched: list[float] = []
 
     while (
@@ -1495,20 +1496,33 @@ def _clear_mcafee_core(
         and sorted_bids[bi].price >= sorted_asks[ai].price
     ):
         dq = rem_b if rem_b <= rem_a else rem_a
-        kb, ks = bi, ai
+        b_clr[bi] += dq
+        a_clr[ai] += dq
         matched.append(dq)
         rem_b -= dq
         rem_a -= dq
-        if rem_b == 0.0:
+        if rem_b <= _TOL:
             bi += 1
             rem_b = sorted_bids[bi].quantity if bi < len(sorted_bids) else 0.0
-        if rem_a == 0.0:
+        if rem_a <= _TOL:
             ai += 1
             rem_a = sorted_asks[ai].quantity if ai < len(sorted_asks) else 0.0
 
     q_walrasian = math.fsum(matched)
     if q_walrasian <= _TOL:
         return _zero_result(trade_reduced=False, p0_val=None)
+
+    kb = -1
+    for i in range(len(sorted_bids)):
+        if b_clr[i] > _TOL:
+            kb = i
+    ks = -1
+    for j in range(len(sorted_asks)):
+        if a_clr[j] > _TOL:
+            ks = j
+
+    b_full = abs(b_clr[kb] - sorted_bids[kb].quantity) <= _TOL
+    a_full = abs(a_clr[ks] - sorted_asks[ks].quantity) <= _TOL
 
     p0_val: float | None = None
     if kb + 1 < len(sorted_bids) and ks + 1 < len(sorted_asks):
@@ -1518,10 +1532,16 @@ def _clear_mcafee_core(
     ask_alloc: dict[str, float] = {o.order_id: 0.0 for o in asks}
 
     if (
-        p0_val is not None
+        b_full
+        and a_full
+        and p0_val is not None
         and sorted_asks[ks].price <= p0_val <= sorted_bids[kb].price
-        and math.fsum(sorted_bids[i].quantity for i in range(kb + 1))
-        == math.fsum(sorted_asks[j].quantity for j in range(ks + 1))
+        # Per-order fill tolerance can hide drift summed over many orders.
+        and abs(
+            math.fsum(sorted_bids[i].quantity for i in range(kb + 1))
+            - math.fsum(sorted_asks[j].quantity for j in range(ks + 1))
+        )
+        <= _TOL
     ):
         trade_reduced = False
         buyer_price = p0_val
