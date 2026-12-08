@@ -54,6 +54,7 @@ _ANTOINE_C = 233.426
 # Numerical tolerances
 _EPS_HULL = 1e-12
 _EPS_FEAS = 1e-9
+_MIN_TES_RETENTION = 1e-12
 _RENORM_LOW = 1e-3
 _RENORM_HIGH = 1e3
 
@@ -280,7 +281,7 @@ class _StepThermo:
     lhv_ar_mwh_per_tonne: float
     water_vapor_mole_fraction: float
     water_partial_pressure_kpa: float
-    dew_point_c: float
+    dew_point_c: float | None
     direct_cond_outlet_c: float
     direct_sensible_mj_per_kg: float
     direct_latent_mj_per_kg: float
@@ -350,10 +351,10 @@ def _compute_step_thermo(
     n_fg_dry = m_fg_dry / _MOLAR_MASS_DRY_FLUE_GAS
     y_h2o = n_h2o / (n_h2o + n_fg_dry)
     p_h2o = y_h2o * flue_gas_pressure_kpa
-    t_dew = flue_gas_dew_point_c(y_h2o, flue_gas_pressure_kpa)
+    t_dew = flue_gas_dew_point_c(y_h2o, flue_gas_pressure_kpa) if y_h2o > 0 else None
 
     def _condensed_water_mass(t_out_c: float) -> float:
-        if t_out_c >= t_dew:
+        if t_dew is None or t_out_c >= t_dew:
             return 0.0
         p_sat = saturation_vapor_pressure_kpa(t_out_c)
         y_sat = min(y_h2o, p_sat / flue_gas_pressure_kpa)
@@ -366,13 +367,15 @@ def _compute_step_thermo(
     t_dir_target = max(direct_cond_min_outlet_c, dh_return_temp_c + direct_cond_pinch_k)
     t_dir_out = min(flue_gas_inlet_temp_c, t_dir_target)
     dt_dir = max(0.0, flue_gas_inlet_temp_c - t_dir_out)
+    # Water already condensed upstream cannot supply latent or vapor sensible heat.
+    m_cond_in = _condensed_water_mass(flue_gas_inlet_temp_c)
+    m_cond_at_dir = _condensed_water_mass(t_dir_out) if dt_dir > 0.0 else m_cond_in
     cp_fg_in = (
         m_fg_dry * _CP_DRY_FLUE_GAS_MJ_PER_KG_K
-        + m_h2o_total * _CP_WATER_VAPOR_MJ_PER_KG_K
+        + (m_h2o_total - m_cond_in) * _CP_WATER_VAPOR_MJ_PER_KG_K
     )
     q_sens_dir = cp_fg_in * dt_dir
-    m_cond_dir = _condensed_water_mass(t_dir_out)
-    q_lat_dir = m_cond_dir * _H_FG_H2O_MJ_PER_KG
+    q_lat_dir = (m_cond_at_dir - m_cond_in) * _H_FG_H2O_MJ_PER_KG
     q_dir_total = q_sens_dir + q_lat_dir
     direct_yield = direct_cond_hx_eff * q_dir_total / lhv_ar
     direct_latent_share = (q_lat_dir / q_dir_total) if q_dir_total > 0.0 else 0.0
@@ -380,15 +383,14 @@ def _compute_step_thermo(
     # Flue-gas condensation heat pump (sub-cooling flue gas from t_dir_out down to hp_flue_gas_outlet_c)
     t_hp_out = min(t_dir_out, hp_flue_gas_outlet_c)
     dt_hp = max(0.0, t_dir_out - t_hp_out)
-    m_h2o_after_dir = max(0.0, m_h2o_total - m_cond_dir)
+    m_h2o_after_dir = m_h2o_total - m_cond_at_dir
     cp_fg_after_dir = (
         m_fg_dry * _CP_DRY_FLUE_GAS_MJ_PER_KG_K
         + m_h2o_after_dir * _CP_WATER_VAPOR_MJ_PER_KG_K
     )
     q_sens_hp = cp_fg_after_dir * dt_hp
-    m_cond_total_hp = _condensed_water_mass(t_hp_out)
-    m_cond_hp = max(0.0, m_cond_total_hp - m_cond_dir)
-    q_lat_hp = m_cond_hp * _H_FG_H2O_MJ_PER_KG
+    m_cond_at_hp = _condensed_water_mass(t_hp_out) if dt_hp > 0.0 else m_cond_at_dir
+    q_lat_hp = (m_cond_at_hp - m_cond_at_dir) * _H_FG_H2O_MJ_PER_KG
     q_evap_total = q_sens_hp + q_lat_hp
     hp_evap_yield = hp_hx_eff * q_evap_total / lhv_ar
     hp_evap_latent_share = (q_lat_hp / q_evap_total) if q_evap_total > 0.0 else 0.0
@@ -437,7 +439,9 @@ def _compute_step_thermo(
         hp_ambient_ref_cop=hp_ambient_ref_cop,
         hp_cop_boost_ratio=hp_cop_boost_ratio,
         hp_thermal_yield_per_lhv=hp_thermal_yield,
-        ret_exceeds_dew_point=(dh_return_temp_c + direct_cond_pinch_k >= t_dew),
+        ret_exceeds_dew_point=(
+            t_dew is not None and dh_return_temp_c + direct_cond_pinch_k >= t_dew
+        ),
     )
 
 
@@ -452,6 +456,8 @@ def calculate_fuel_lhv_and_flue_gas(params: Mapping[str, Any]) -> dict[str, Any]
         Dictionary with ``lhv_ar_mj_per_kg``, ``lhv_ar_mwh_per_tonne``,
         ``flue_gas_dew_point_c``, ``water_vapor_mole_fraction``, direct and HP
         recovery yields (per unit fuel LHV), ``hp_cop``, and ``hp_cop_boost_ratio``.
+        The dew point is based on the combustion water balance before cooling and
+        is ``None`` for flue gas without water.
     """
     lhv_dry = _require_finite_float(
         params.get("lhv_dry_mj_per_kg", _DEFAULT_LHV_DRY_MJ_PER_KG),
@@ -758,6 +764,15 @@ def calculate_chp_operating_polygon(params: Mapping[str, Any]) -> dict[str, Any]
                 "p_mw": p_max_byp_per_f * f_min,
             }
         )
+        if max_byp_frac < 1.0:
+            for label, fuel_mw in (("max", f_max), ("min", f_min)):
+                vertices.append(
+                    {
+                        "mode": f"{label}_fuel_bypass_condensing",
+                        "q_mw": max_byp_frac * byp_eff * fuel_mw,
+                        "p_mw": (1.0 - max_byp_frac) * eta_e_cond * fuel_mw,
+                    }
+                )
 
     return {
         "boiler_efficiency": boiler_eff,
@@ -1233,6 +1248,37 @@ def _stage_subdiff_inverse(curve: _PwlCurve, mu: float) -> tuple[float, float]:
 # ---------------------------------------------------------------------------
 # Exact O(T log T) Two-Heap Convex PWL Bellman DP (Slope Trick)
 # ---------------------------------------------------------------------------
+class _CompensatedSum:
+    """Neumaier running sum whose error is bounded by the rounding of its result.
+
+    The cursor split adds raw widths of normal size and removes them again
+    around widths of size gamma; a plain float sum keeps residue of the larger
+    terms, which the division by gamma then amplifies.
+    """
+
+    __slots__ = ("_comp", "_total")
+
+    def __init__(self) -> None:
+        self._total = 0.0
+        self._comp = 0.0
+
+    def reset(self, values: Sequence[float]) -> None:
+        self._total = math.fsum(values)
+        self._comp = math.fsum([*values, -self._total])
+
+    def add(self, x: float) -> None:
+        t = self._total + x
+        if abs(self._total) >= abs(x):
+            self._comp += (self._total - t) + x
+        else:
+            self._comp += (x - t) + self._total
+        self._total = t
+
+    @property
+    def value(self) -> float:
+        return self._total + self._comp
+
+
 @dataclass
 class _StepUndoRecord:
     gamma: float
@@ -1605,8 +1651,8 @@ def _solve_slope_trick_dp(
     below_heap: list[tuple[float, int]] = []
     above_heap: list[tuple[float, int]] = []
     equal_ids: set[int] = set()
-    below_raw_w = 0.0
-    equal_raw_w = 0.0
+    below_raw_w = _CompensatedSum()
+    equal_raw_w = _CompensatedSum()
 
     cur_s_scale = s_scale
     cur_w_scale = w_scale
@@ -1616,7 +1662,7 @@ def _solve_slope_trick_dp(
         return (1e-11 * max(1.0, abs(rm * cur_s_scale))) / cur_s_scale
 
     def _rebuild_cursor_split(rm: float) -> None:
-        nonlocal below_raw_w, equal_raw_w, cur_raw_mu
+        nonlocal cur_raw_mu
         cur_raw_mu = rm
         eps = _raw_eps(rm)
         below_heap.clear()
@@ -1640,41 +1686,39 @@ def _solve_slope_trick_dp(
                 above_heap.append((rs, sid))
         heapq.heapify(below_heap)
         heapq.heapify(above_heap)
-        below_raw_w = math.fsum(bw_list)
-        equal_raw_w = math.fsum(ew_list)
+        below_raw_w.reset(bw_list)
+        equal_raw_w.reset(ew_list)
 
     def _insert_back_seg(sid: int, rs: float, rw: float) -> None:
-        nonlocal below_raw_w, equal_raw_w
         b_live_s[sid] = rs
         b_live_w[sid] = rw
         eps = _raw_eps(cur_raw_mu)
         if rs < cur_raw_mu - eps:
             b_region[sid] = -1
             heapq.heappush(below_heap, (-rs, sid))
-            below_raw_w += rw
+            below_raw_w.add(rw)
         elif rs <= cur_raw_mu + eps:
             b_region[sid] = 0
             equal_ids.add(sid)
-            equal_raw_w += rw
+            equal_raw_w.add(rw)
         else:
             b_region[sid] = 1
             heapq.heappush(above_heap, (rs, sid))
 
     def _delete_back_seg(sid: int) -> None:
-        nonlocal below_raw_w, equal_raw_w
         if sid not in b_live_w:
             return
         rw = b_live_w.pop(sid)
         b_live_s.pop(sid)
         reg = b_region.pop(sid)
         if reg == -1:
-            below_raw_w -= rw
+            below_raw_w.add(-rw)
         elif reg == 0:
             equal_ids.discard(sid)
-            equal_raw_w -= rw
+            equal_raw_w.add(-rw)
 
     def _move_cursor(new_rm: float) -> None:
-        nonlocal cur_raw_mu, below_raw_w, equal_raw_w
+        nonlocal cur_raw_mu
         cur_raw_mu = new_rm
         eps = _raw_eps(new_rm)
         # Re-classify current equal_ids
@@ -1686,13 +1730,13 @@ def _solve_slope_trick_dp(
             rw = b_live_w[sid]
             if rs < new_rm - eps:
                 equal_ids.discard(sid)
-                equal_raw_w -= rw
+                equal_raw_w.add(-rw)
                 b_region[sid] = -1
                 heapq.heappush(below_heap, (-rs, sid))
-                below_raw_w += rw
+                below_raw_w.add(rw)
             elif rs > new_rm + eps:
                 equal_ids.discard(sid)
-                equal_raw_w -= rw
+                equal_raw_w.add(-rw)
                 b_region[sid] = 1
                 heapq.heappush(above_heap, (rs, sid))
         # Pull from below_heap if max raw_s >= new_rm - eps
@@ -1705,11 +1749,11 @@ def _solve_slope_trick_dp(
             if rs >= new_rm - eps:
                 heapq.heappop(below_heap)
                 rw = b_live_w[sid]
-                below_raw_w -= rw
+                below_raw_w.add(-rw)
                 if rs <= new_rm + eps:
                     b_region[sid] = 0
                     equal_ids.add(sid)
-                    equal_raw_w += rw
+                    equal_raw_w.add(rw)
                 else:
                     b_region[sid] = 1
                     heapq.heappush(above_heap, (rs, sid))
@@ -1727,18 +1771,18 @@ def _solve_slope_trick_dp(
                 if rs >= new_rm - eps:
                     b_region[sid] = 0
                     equal_ids.add(sid)
-                    equal_raw_w += rw
+                    equal_raw_w.add(rw)
                 else:
                     b_region[sid] = -1
                     heapq.heappush(below_heap, (-rs, sid))
-                    below_raw_w += rw
+                    below_raw_w.add(rw)
             else:
                 break
 
     def _align_cursor_to_point(target_e: float, l_u: float) -> None:
         """Self-healing guard: adjust cur_raw_mu if float rounding nudged target_e."""
         tol = 1e-9 * max(1.0, abs(target_e), abs(l_u))
-        while l_u + below_raw_w * cur_w_scale > target_e + tol:
+        while l_u + below_raw_w.value * cur_w_scale > target_e + tol:
             # Pull highest slope from below_heap
             while below_heap:
                 neg_rs, sid = below_heap[0]
@@ -1822,8 +1866,8 @@ def _solve_slope_trick_dp(
             continue
 
         # Clamp below/equal widths to avoid tiny negative float drift from subtractions
-        bw_act = max(0.0, below_raw_w * cur_w_scale)
-        ew_act = max(0.0, equal_raw_w * cur_w_scale)
+        bw_act = max(0.0, below_raw_w.value * cur_w_scale)
+        ew_act = max(0.0, equal_raw_w.value * cur_w_scale)
         a_v = max(rec.l_pre, min(rec.r_pre, rec.l_pre + bw_act))
         b_v = max(a_v, min(rec.r_pre, rec.l_pre + bw_act + ew_act))
 
@@ -1840,9 +1884,18 @@ def _solve_slope_trick_dp(
             delta_e = max(feas_lo, min(feas_hi, 0.5 * (de_lo + de_hi)))
 
         e_pre = max(rec.l_pre, min(rec.r_pre, e_next - delta_e))
-        delta_e = e_next - e_pre
-        delta_e_list[t] = delta_e
-        e_traj[t] = max(e_min, min(e_max, e_pre / rec.gamma))
+        # e_pre / gamma amplifies the rounding error of e_pre by 1 / gamma, so keep
+        # E_t in the region of V_t that has subgradient mu_t, located from the
+        # raw widths with relative precision. The region exists for the exact
+        # dual mu_t even when rounding left the intersection above empty.
+        l_t = undo_records[t - 1].l_clipped if t > 0 else e_init
+        r_t = undo_records[t - 1].r_clipped if t > 0 else e_init
+        a_t = max(l_t, min(r_t, l_t + bw_act / rec.gamma))
+        b_t = max(a_t, min(r_t, l_t + (bw_act + ew_act) / rec.gamma))
+        e_t = max(a_t, min(b_t, e_pre / rec.gamma))
+        e_pre = rec.gamma * e_t
+        delta_e_list[t] = e_next - e_pre
+        e_traj[t] = e_t
         lam_cur = rec.gamma * mu_t
 
         # If a forward renormalization happened at step t, restore previous epoch scales
@@ -1931,27 +1984,16 @@ def _compute_backward_feasibility_envelope(
             allow_bypass=allow_bypass,
             allow_hp=allow_hp,
         )
-        # Feasible delta_e without simultaneous charge/discharge:
-        #   charging (q_ch in [0, q_ch_max]): h = dem + q_ch in [h_min, h_max]
-        #   discharging (q_dis in [0, q_dis_max]): h = dem - q_dis in [h_min, h_max]
-        # Charge feasible interval: q_ch in [max(0, h_min - dem), min(q_ch_max, h_max - dem)]
-        # Discharge feasible interval: q_dis in [max(0, dem - h_max), min(q_dis_max, dem - h_min)]
-        ch_lo = max(0.0, h_min - dem)
-        ch_hi = min(q_ch_max_mw, h_max - dem)
-        dis_lo = max(0.0, dem - h_max)
-        dis_hi = min(q_dis_max_mw, dem - h_min)
-
-        cands: list[float] = []
-        if ch_lo <= ch_hi + _EPS_FEAS:
-            cands.append(eta_ch * max(0.0, ch_lo) * dt)
-            cands.append(eta_ch * max(0.0, ch_hi) * dt)
-        if dis_lo <= dis_hi + _EPS_FEAS:
-            cands.append(-(max(0.0, dis_hi) / eta_dis) * dt)
-            cands.append(-(max(0.0, dis_lo) / eta_dis) * dt)
-        if not cands:
+        # At fixed net charging u = q_ch - q_dis, ΔE decreases with q_dis.
+        # Both endpoint values increase with u, so evaluate only the extreme u.
+        u_lo = max(-q_dis_max_mw, h_min - dem)
+        u_hi = min(q_ch_max_mw, h_max - dem)
+        if u_lo > u_hi + _EPS_FEAS:
             return None
-        de_lo = min(cands)
-        de_hi = max(cands)
+        dis_hi = min(q_dis_max_mw, q_ch_max_mw - u_lo)
+        dis_lo = max(0.0, -u_hi)
+        de_lo = (eta_ch * (u_lo + dis_hi) - dis_hi / eta_dis) * dt
+        de_hi = (eta_ch * (u_hi + dis_lo) - dis_lo / eta_dis) * dt
         de_min_arr[t] = de_lo
         de_max_arr[t] = de_hi
 
@@ -2126,9 +2168,12 @@ def _solve_baseline(
     e_traj = [0.0] * (horizon + 1)
     e_traj[0] = e_init
     stage_states: list[_TesStageState] = []
+    round_trip_eff = eta_ch * eta_dis
 
     for t in range(horizon):
         dt = dt_hours[t]
+        se = step_econs[t]
+        demand = heat_demand_mw[t]
         g = gammas[t]
         e_pre = g * e_traj[t]
         # Minimal-intervention TES action: prefer delta_e = 0 (no active TES cycling),
@@ -2150,11 +2195,16 @@ def _solve_baseline(
         else:
             q_ch = 0.0
             q_dis = min(q_dis_max_mw, (-de_t * eta_dis) / dt) if dt > 0.0 else 0.0
+            if not se.allow_heat_dump and q_dis > demand and round_trip_eff < 1.0:
+                # Add the least circulation that keeps net heat supply nonnegative
+                # without changing ΔE: each extra MW charged adds η_ch η_dis MW discharged.
+                q_ch = min(q_ch_max_mw, (q_dis - demand) / (1.0 - round_trip_eff))
+                q_dis = min(q_dis_max_mw, demand + q_ch)
 
-        h_target = heat_demand_mw[t] + q_ch - q_dis
+        h_target = demand + q_ch - q_dis
         plant = _dispatch_baseline_step(
-            step_econs[t],
-            h_target,
+            se,
+            h_target if se.allow_heat_dump else max(0.0, h_target),
             allow_direct=a_dir,
             allow_bypass=a_byp,
             allow_hp=a_hp,
@@ -2218,6 +2268,9 @@ def _compile_dispatch_and_economics(
     heat_dump_mw: list[float] = []
     tes_charge_mw: list[float] = []
     tes_discharge_mw: list[float] = []
+    tes_simultaneous_cycle: list[bool] = []
+    tes_simultaneous_cycle_mwh: list[float] = []
+    tes_simultaneous_cycle_loss_mwh: list[float] = []
     step_net_cost_eur: list[float] = []
 
     fuel_purchase_list: list[float] = []
@@ -2258,6 +2311,8 @@ def _compile_dispatch_and_economics(
 
     max_heat_balance_err = 0.0
     max_tes_balance_err = 0.0
+    tes_simultaneous_cycle_steps = 0
+    round_trip_eff = eta_ch * eta_dis
 
     for t in range(horizon):
         st = stage_states[t]
@@ -2451,6 +2506,9 @@ def _compile_dispatch_and_economics(
         "heat_dump_mw": heat_dump_mw,
         "tes_charge_mw": tes_charge_mw,
         "tes_discharge_mw": tes_discharge_mw,
+        "tes_simultaneous_cycle": tes_simultaneous_cycle,
+        "tes_simultaneous_cycle_mwh": tes_simultaneous_cycle_mwh,
+        "tes_simultaneous_cycle_loss_mwh": tes_simultaneous_cycle_loss_mwh,
         "tes_soc_mwh": list(e_traj),
         "step_net_cost_eur": step_net_cost_eur,
         "max_heat_balance_error_mw": max_heat_balance_err,
@@ -2493,6 +2551,9 @@ def _compile_dispatch_and_economics(
         "aux_boiler_heat_mwh": math.fsum(aux_heat_mwh_list),
         "tes_charged_mwh": math.fsum(tes_ch_mwh_list),
         "tes_discharged_mwh": math.fsum(tes_dis_mwh_list),
+        "tes_simultaneous_cycle_steps": tes_simultaneous_cycle_steps,
+        "tes_simultaneous_cycle_mwh": math.fsum(tes_simultaneous_cycle_mwh),
+        "tes_simultaneous_cycle_loss_mwh": math.fsum(tes_simultaneous_cycle_loss_mwh),
         "tes_standby_loss_mwh": math.fsum(tes_loss_mwh_list),
         "primary_fuel_utilization_lhv_pct": util_lhv_pct,
     }
@@ -2523,6 +2584,13 @@ def _compile_dispatch_and_economics(
 # ---------------------------------------------------------------------------
 def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
     """Run thermodynamic, CHP polygon, exact Slope Trick DP, and baseline-delta hub analysis.
+
+    The convex TES model permits simultaneous charge and discharge, even when
+    ``allow_heat_dump`` disables explicit heat rejection. Both schedules report
+    ``tes_simultaneous_cycle`` flags, the input energy cycled at unchanged SoC,
+    and the round-trip heat loss from that energy, excluding standby loss.
+    The energy limit disables all TES flows at zero capacity. Standby retention
+    at or below 1e-12 is treated as complete loss.
 
     Args:
         params: Input configuration mapping (never mutated). Required key:
@@ -2882,6 +2950,8 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
         "tes_max_discharge_mw",
         min_value=0.0,
     )
+    if tes_cap == 0.0:
+        tes_ch_max = tes_dis_max = 0.0
     eta_ch = _require_finite_float(
         params.get("tes_charge_efficiency", _DEFAULT_TES_CHARGE_EFFICIENCY),
         "tes_charge_efficiency",
@@ -2904,10 +2974,11 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
         min_value=0.0,
         max_value=1.0,
     )
-    gammas = [
-        0.0 if loss_per_h[t] >= 1.0 else (1.0 - loss_per_h[t]) ** dt_hours[t]
-        for t in range(horizon)
-    ]
+    gammas = [(1.0 - loss) ** dt for loss, dt in zip(loss_per_h, dt_hours)]
+    # Use the same reset in dispatch, baseline feasibility, and energy accounting.
+    for t, gamma in enumerate(gammas):
+        if gamma <= _MIN_TES_RETENTION:
+            gammas[t] = 0.0
     tes_ch_cost = _require_finite_float(
         params.get("tes_charge_cost_eur_per_mwh", _DEFAULT_TES_CHARGE_COST_EUR_PER_MWH),
         "tes_charge_cost_eur_per_mwh",
@@ -3151,9 +3222,8 @@ def calculate_wte_biomass_chp_hub(params: Mapping[str, Any]) -> dict[str, Any]:
         )
         / total_hours
     )
-    mean_dew_pt = (
-        math.fsum(step_thermos[t].dew_point_c * dt_hours[t] for t in range(horizon))
-        / total_hours
+    wet_hours = math.fsum(
+        dt for th, dt in zip(step_thermos, dt_hours) if th.dew_point_c is not None
     )
     hours_ret_above_dew = math.fsum(
         dt_hours[t] for t in range(horizon) if step_thermos[t].ret_exceeds_dew_point

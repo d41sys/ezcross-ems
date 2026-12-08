@@ -350,6 +350,17 @@ def test_chp_operating_polygon_geometry_and_ets_split() -> None:
     assert no_byp["max_bypass_fraction"] == 0.0
 
 
+def test_polygon_contains_partial_bypass_condensing_vertices() -> None:
+    polygon = calculate_chp_operating_polygon(
+        {"fuel_min_mw": 10.0, "fuel_max_mw": 50.0, "max_bypass_fraction": 0.5}
+    )
+    vertices = {v["mode"]: (v["q_mw"], v["p_mw"]) for v in polygon["vertices"]}
+    # Bypassing half the fuel produces heat at 85%; condensing the other half
+    # produces electricity at 28% without supplying heat from the turbine.
+    assert vertices["min_fuel_bypass_condensing"] == pytest.approx((4.25, 1.4))
+    assert vertices["max_fuel_bypass_condensing"] == pytest.approx((21.25, 7.0))
+
+
 def test_negative_electricity_prices_trigger_bypass_hp_and_tes_charge() -> None:
     # 12h scenario: hours 0..5 deeply negative EPEX (-60 EUR/MWh), hours 6..11 high (+130 EUR/MWh)
     params: dict[str, Any] = {
@@ -639,6 +650,45 @@ def test_slope_trick_matches_highs_lp_to_1e_9_eur(seed: int) -> None:
     assert opt_cost <= base_cost + 1e-9
 
 
+def test_subnormal_tes_retention_matches_full_standby_loss() -> None:
+    params = {
+        "heat_demand_mw": [10.0, 20.0, 30.0],
+        "dt_hours": [1.0, 1024.0, 1.0],
+        "tes_initial_soc_mwh": 50.0,
+        "tes_terminal_soc_mwh": 0.0,
+    }
+    complete_loss = calculate_wte_biomass_chp_hub(
+        {**params, "tes_standby_loss_per_hour": [0.0, 1.0, 0.0]}
+    )
+    almost_complete_loss = calculate_wte_biomass_chp_hub(
+        {**params, "tes_standby_loss_per_hour": [0.0, 0.5, 0.0]}
+    )
+    assert almost_complete_loss["solver_diagnostics"]["dp_vs_economics_gap_eur"] < 1e-8
+    assert almost_complete_loss["economics"]["net_operating_cost_eur"] == pytest.approx(
+        complete_loss["economics"]["net_operating_cost_eur"], abs=1e-8, rel=0.0
+    )
+    assert almost_complete_loss["dispatch"]["tes_soc_mwh"] == pytest.approx(
+        complete_loss["dispatch"]["tes_soc_mwh"]
+    )
+
+
+def test_tiny_tes_retention_matches_highs_lp() -> None:
+    # Retention factors of 1e-8 and 1e-11 are normal floats; dividing the stored
+    # SoC back by them must not amplify rounding into a suboptimal schedule.
+    params: dict[str, Any] = {
+        "heat_demand_mw": [27.0, 2.0, 10.0],
+        "elec_price_eur_per_mwh": [158.0, -45.0, 116.0],
+        "tes_standby_loss_per_hour": [0.0, 1.0 - 1e-8, 1.0 - 1e-11],
+        "tes_initial_soc_mwh": 24.0,
+        "allow_heat_dump": False,
+    }
+    res = calculate_wte_biomass_chp_hub(params)
+    assert res["solver_diagnostics"]["dp_vs_economics_gap_eur"] < 1e-9
+    assert res["economics"]["net_operating_cost_eur"] == pytest.approx(
+        _solve_reference_highs_lp(params, res), abs=1e-6, rel=0.0
+    )
+
+
 # ---------------------------------------------------------------------------
 # 4. Tight-Capacity Baseline Fallback & Unconditional Dominance Tests
 # ---------------------------------------------------------------------------
@@ -691,6 +741,80 @@ def test_baseline_capacity_fallback_tiers_preserve_dominance() -> None:
         )
         < 1e-9
     )
+
+
+@pytest.mark.parametrize(
+    "power_limits", [{}, {"tes_max_charge_mw": 20.0, "tes_max_discharge_mw": 20.0}]
+)
+def test_zero_capacity_tes_cannot_charge_or_discharge(
+    power_limits: dict[str, float],
+) -> None:
+    result = calculate_wte_biomass_chp_hub(
+        {
+            "heat_demand_mw": [10.0] * 4,
+            "elec_price_eur_per_mwh": [-100.0] * 4,
+            "allow_heat_dump": False,
+            "tes_capacity_mwh": 0.0,
+            **power_limits,
+        }
+    )
+    for key in ("dispatch", "baseline_dispatch"):
+        assert result[key]["tes_soc_mwh"] == [0.0] * 5
+        assert result[key]["tes_charge_mw"] == [0.0] * 4
+        assert result[key]["tes_discharge_mw"] == [0.0] * 4
+
+
+def test_baseline_can_meet_terminal_soc_with_reported_tes_cycling() -> None:
+    params = {
+        "heat_demand_mw": [0.0],
+        "allow_heat_dump": False,
+        "tes_capacity_mwh": 100.0,
+        "tes_initial_soc_mwh": 50.0,
+        "tes_terminal_soc_mwh": 40.0,
+        "tes_standby_loss_per_hour": 0.0,
+        "tes_charge_efficiency": 0.8,
+        "tes_discharge_efficiency": 0.8,
+    }
+    result = calculate_wte_biomass_chp_hub(params)
+    baseline = result["baseline_dispatch"]
+    # Without a heat load or dump, equal flows with losses lower SoC by 10 MWh.
+    assert baseline["tes_charge_mw"] == pytest.approx([200.0 / 9.0])
+    assert baseline["tes_discharge_mw"] == pytest.approx(baseline["tes_charge_mw"])
+    assert baseline["tes_soc_mwh"] == pytest.approx([50.0, 40.0])
+    assert baseline["tes_simultaneous_cycle"] == [True]
+    assert baseline["heat_dump_mw"] == [0.0]
+    assert result["solver_diagnostics"]["baseline_max_heat_balance_error_mw"] < 1e-9
+    assert result["solver_diagnostics"]["baseline_max_tes_balance_error_mwh"] < 1e-9
+
+
+def test_no_dump_dispatch_reports_heat_dissipated_by_tes_cycling() -> None:
+    result = calculate_wte_biomass_chp_hub(
+        {
+            "heat_demand_mw": [10.0],
+            "elec_price_eur_per_mwh": [-120.0],
+            "allow_heat_dump": False,
+            "tes_capacity_mwh": 100.0,
+            "tes_initial_soc_mwh": 50.0,
+            "tes_terminal_soc_mwh": 50.0,
+            "tes_standby_loss_per_hour": 0.0,
+            "tes_charge_efficiency": 0.85,
+            "tes_discharge_efficiency": 0.85,
+        }
+    )
+    dispatch = result["dispatch"]
+    assert dispatch["heat_dump_mw"] == [0.0]
+    assert dispatch["tes_simultaneous_cycle"] == [True]
+    assert result["economics"]["tes_simultaneous_cycle_steps"] == 1
+    # With no SoC change or standby loss, all excess heat went into cycling.
+    charged = dispatch["tes_charge_mw"][0]
+    discharged = dispatch["tes_discharge_mw"][0]
+    assert charged > discharged > 0.0
+    assert dispatch["tes_simultaneous_cycle_mwh"] == pytest.approx([charged])
+    assert dispatch["tes_simultaneous_cycle_loss_mwh"] == pytest.approx(
+        [charged - discharged]
+    )
+    assert result["economics"]["tes_simultaneous_cycle_loss_mwh"] > 0.0
+    assert result["baseline_dispatch"]["tes_simultaneous_cycle"] == [False]
 
 
 def test_grate_mass_throughput_limit_firing_diagram_and_bunker_tracking() -> None:
