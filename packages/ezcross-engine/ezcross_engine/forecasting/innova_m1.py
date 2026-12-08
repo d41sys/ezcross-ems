@@ -342,7 +342,7 @@ def day_inputs(
     else:  # no run crawled for D-2 18Z: both members are ICON (Korea: missing run -> d2)
         frames = {"ec18": icon, "d2icon": icon}
         ec_issue = None
-    icon_issue = pd.Timestamp(d2_issue[visible].max())
+    icon_issue = d2_issue[visible].max()  # NaT: no ICON hour was issued by the gate
     covs, issued = {}, {}
     for key in WEATHER_KEYS:
         w = obs.loc[idx].copy()
@@ -352,7 +352,9 @@ def day_inputs(
                 f"{day.date()}: no forecast issued by the gate for some horizon hours"
             )
         covs[key] = w
-        issued[key] = max(icon_issue, ec_issue) if ec_issue is not None else icon_issue
+        issued[key] = max(
+            t for t in (icon_issue, ec_issue) if t is not None and not pd.isna(t)
+        )
     return DayInputs(
         day,
         g,

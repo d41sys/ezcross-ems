@@ -86,6 +86,9 @@ def _effective_ets_config(
     effective = dict(params)
     period = rows_per_day * _DAYS_PER_SEASON[params["seasonal_period"]]
     notes: list[str] = []
+    if effective["seasonal"] != "none" and period < 2:
+        notes.append("seasonal disabled: one row per season")
+        effective["seasonal"] = "none"
     if effective["seasonal"] != "none" and len(train) < 2 * period:
         notes.append(
             f"seasonal disabled: {len(train)} fit rows < two periods ({2 * period})"

@@ -1,8 +1,8 @@
 """Adapter that runs inference with a registry-loaded model artifact.
 
 The artifact is whatever ``load_forecast_model`` unpickled. We treat it
-duck-typed: a Darts-style model is run through ``historical_forecasts``, one
-forecast per scheduled block (issue window). If the
+duck-typed: a Darts-style model is run through ``predict``, one forecast per
+scheduled block (issue window) from the history before its origin. If the
 artifact is not a usable predictor, or Darts is unavailable, or inference
 raises, we fall back to the seasonal-naive forecast so the workflow never
 crashes — manifest metadata is still surfaced upstream.
@@ -112,6 +112,11 @@ class ArtifactForecaster:
         logger.info("[Darts] ========== SCALING ENABLED ==========")
 
         full_values = list(ctx.values)
+        dtype = self._trained_dtype()
+        blocks = list(ctx.blocks())
+        # One forecast per block, all of the longest block length; a shorter
+        # block keeps its first ``steps`` values.
+        forecast_horizon = max(steps for _, steps in blocks)
 
         # Convert resolution_minutes to pandas frequency string
         freq = f"{ctx.resolution_minutes}min" if ctx.resolution_minutes else None
@@ -119,8 +124,9 @@ class ArtifactForecaster:
         # Anchor the datetime index on the dataset's real first timestamp when
         # available. The notebook uses real timestamps (2024-01-01); a fabricated
         # start would feed wrong calendar features to any datetime add_encoders.
+        # The index stays in the data clock (Darts drops a UTC offset anyway).
         if ctx.start_timestamp:
-            start_date = pd.Timestamp(ctx.start_timestamp)
+            start_date = pd.Timestamp(ctx.start_timestamp).tz_localize(None)
         else:
             start_date = pd.Timestamp("2020-01-01 00:00:00")
 
@@ -129,13 +135,14 @@ class ArtifactForecaster:
             start=start_date, periods=len(full_values), freq=freq
         )
         full_series = TimeSeries.from_times_and_values(
-            full_time_index, _as_2d(full_values)
+            full_time_index, _as_2d(full_values, dtype)
         )
-        # The forecast schedule (and so the covariates) may run past the last target row.
+        # Every forecast needs covariates over its full forecast_horizon, which
+        # may run past the last target row.
         schedule_length = max(
             [
                 len(full_values),
-                *(origin + steps for origin, steps in ctx.blocks()),
+                *(origin + forecast_horizon for origin, _ in blocks),
                 *(len(series) for series in ctx.covariates.values()),
             ]
         )
@@ -218,10 +225,10 @@ class ArtifactForecaster:
 
             # Covariates span the whole schedule, which may run past the last target row.
             cov_df = pd.DataFrame(covariate_data, index=covariate_index)
-            # Cast to float32 to match model dtype (notebook does this explicitly)
-            cov_df = cov_df.astype("float32")
+            # Match the model's precision (a torch model rejects any other).
+            cov_df = cov_df.astype(dtype)
             logger.info(
-                f"[Darts] Covariate DataFrame shape: {cov_df.shape}, columns: {list(cov_df.columns)}, dtype: float32"
+                f"[Darts] Covariate DataFrame shape: {cov_df.shape}, columns: {list(cov_df.columns)}, dtype: {dtype}"
             )
 
             # Validate covariate order matches model expectations
@@ -264,11 +271,6 @@ class ArtifactForecaster:
         model_is_probabilistic = self._supports_sampling()
         use_sampling = want_quantiles and model_is_probabilistic
         num_samples = 200 if use_sampling else 1
-        blocks = list(ctx.blocks())
-        # One forecast per block: issue windows share one length and a fixed
-        # stride; the rolling schedule is back-to-back model_horizon_steps blocks.
-        forecast_horizon = max(steps for _, steps in blocks)
-        stride = blocks[1][0] - blocks[0][0] if len(blocks) > 1 else forecast_horizon
 
         logger.info(
             f"[Darts] Starting inference: {len(blocks)} forecast(s), {ctx.horizon} rows"
@@ -289,85 +291,65 @@ class ArtifactForecaster:
         cov_kwarg_name = self._get_covariate_arg_name()
         logger.info(f"[Darts] Using covariate argument: {cov_kwarg_name}")
 
-        if ctx.issued_covariates and future_covariates is not None:
-            # Weather as issued: every origin gets its own covariate series (observed
-            # before the origin, the forecast available at issue time from it on).
-            # Overlapping windows need different values for the same hour, which a
-            # single historical_forecasts covariate series cannot hold.
-            input_rows = int(getattr(self._artifact, "input_chunk_length", 0) or 0)
-            series_list = []
-            covariate_list = []
-            for origin, _steps in blocks:
-                start = max(0, origin - input_rows) if input_rows else 0
-                end = origin + forecast_horizon
-                frame = cov_df.iloc[start:end].copy()
-                window = ctx.window_covariates(origin)
-                for col in expected_order:
-                    issued = window.get(col)
-                    if issued is None or col not in ctx.issued_covariates:
-                        continue
-                    frame[col] = [
-                        issued[min(row, len(issued) - 1)] for row in range(start, end)
-                    ]
-                covariate_list.append(
-                    covariate_scaler.transform(
-                        TimeSeries.from_dataframe(frame.astype("float32"))
-                    )
+        # One history per block, so a forecast issued at any origin (a 23-row
+        # DST day, overlapping windows) only sees the actuals before it.
+        input_rows = int(getattr(self._artifact, "input_chunk_length", 0) or 0)
+        series_list = []
+        covariate_list = []
+        for origin, _steps in blocks:
+            start = max(0, origin - input_rows) if input_rows else 0
+            series_list.append(full_series_scaled[start:origin])
+            if future_covariates is None:
+                continue
+            if not ctx.issued_covariates:
+                covariate_list.append(future_covariates)
+                continue
+            # Weather as issued: observed before the origin, the forecast
+            # available at issue time from it on. Overlapping windows need
+            # different values for the same hour, so each origin gets its own
+            # covariate series.
+            end = origin + forecast_horizon
+            frame = cov_df.iloc[start:end].copy()
+            window = ctx.window_covariates(origin)
+            for col in expected_order:
+                issued = window.get(col)
+                if issued is None or col not in ctx.issued_covariates:
+                    continue
+                frame[col] = [
+                    issued[min(row, len(issued) - 1)] for row in range(start, end)
+                ]
+            covariate_list.append(
+                covariate_scaler.transform(
+                    TimeSeries.from_dataframe(frame.astype(dtype))
                 )
-                series_list.append(full_series_scaled[start:origin])
-            logger.info(
-                f"[Darts] Predicting {len(blocks)} forecast(s) with as-issued "
-                f"covariates {sorted(ctx.issued_covariates)}"
             )
-            forecasts_scaled = self._artifact.predict(
-                n=forecast_horizon,
-                series=series_list,
-                num_samples=num_samples,
-                verbose=False,
-                **{cov_kwarg_name: covariate_list},
-            )
-        else:
-            # historical_forecasts with retrain=False: every forecast only sees the
-            # actuals before its own origin (notebook approach).
-            first_origin = covariate_index[blocks[0][0]]
-            logger.info(f"[Darts] Running historical_forecasts from {first_origin}")
-            logger.info(
-                f"[Darts] Forecast horizon: {forecast_horizon} steps, stride: {stride}"
-            )
-            hf_kwargs = {
-                "series": full_series_scaled,  # train + validation actuals, scaled
-                "start": first_origin,
-                "forecast_horizon": forecast_horizon,
-                "stride": stride,
-                "last_points_only": False,
-                "retrain": False,
-                "verbose": False,
-                "num_samples": num_samples,
-                "overlap_end": True,
-            }
-            if future_covariates is not None:
-                hf_kwargs[cov_kwarg_name] = future_covariates
-                logger.info(f"[Darts] Passing covariates as '{cov_kwarg_name}'")
-            forecasts_scaled = self._artifact.historical_forecasts(**hf_kwargs)
+        predict_kwargs: dict[str, Any] = {}
+        if covariate_list:
+            predict_kwargs[cov_kwarg_name] = covariate_list
+            logger.info(f"[Darts] Passing covariates as '{cov_kwarg_name}'")
+        logger.info(
+            f"[Darts] Predicting {len(blocks)} forecast(s) of {forecast_horizon} steps"
+        )
+        forecasts_scaled = self._artifact.predict(
+            n=forecast_horizon,
+            series=series_list,
+            num_samples=num_samples,
+            verbose=False,
+            **predict_kwargs,
+        )
         if not isinstance(forecasts_scaled, list):
             forecasts_scaled = [forecasts_scaled]
         if not forecasts_scaled:
-            source = (
-                "predict"
-                if ctx.issued_covariates and future_covariates is not None
-                else "historical_forecasts"
+            raise ValueError("Darts predict returned empty list")
+        if len(forecasts_scaled) != len(blocks):
+            raise ValueError(
+                f"Darts predict returned {len(forecasts_scaled)} forecast(s) for "
+                f"{len(blocks)} scheduled block(s)"
             )
-            raise ValueError(f"Darts {source} returned empty list")
-        by_origin = {forecast.start_time(): forecast for forecast in forecasts_scaled}
 
         # Inverse transform each forecast back to the original scale, in block order.
         values: list[list[float]] = []
-        for origin, steps in blocks:
-            forecast = by_origin.get(covariate_index[origin])
-            if forecast is None:
-                raise ValueError(
-                    f"historical_forecasts returned no forecast issued at {covariate_index[origin]}"
-                )
+        for (origin, steps), forecast in zip(blocks, forecasts_scaled, strict=True):
             block_values = _prediction_values(
                 target_scaler.inverse_transform(forecast)
             )[:steps]
@@ -413,13 +395,35 @@ class ArtifactForecaster:
         likelihood = getattr(self._artifact, "likelihood", None)
         return likelihood is not None
 
+    def _trained_dtype(self) -> Any:  # noqa: ANN401 — numpy dtype
+        """Precision the artifact was trained with; a torch model rejects any other.
+
+        Darts keeps one training sample on the model. Without one (sklearn-style
+        models accept any float) the notebook's float32 is used.
+        """
+        import numpy as np
+
+        for item in getattr(self._artifact, "train_sample", None) or ():
+            item_dtype = getattr(item, "dtype", None)
+            if item_dtype is not None:
+                return np.dtype(item_dtype)
+        return np.dtype("float32")
+
     def _get_covariate_arg_name(self) -> str:
         """Determine the correct covariate argument name for this model type.
 
-        Returns:
+        A fitted Darts model records which covariates it was trained with;
+        otherwise the class name decides:
             - 'past_covariates' for transformer, nbeats, random_forest, xgboost
             - 'future_covariates' for tide, lstm, gru, tft, tsmixer (default)
         """
+        for flag, name in (
+            ("uses_future_covariates", "future_covariates"),
+            ("uses_past_covariates", "past_covariates"),
+        ):
+            if getattr(self._artifact, flag, None) is True:
+                return name
+
         # Check model class name if available
         model_class = self._artifact.__class__.__name__.lower()
 
@@ -475,10 +479,10 @@ class ArtifactForecaster:
         )
 
 
-def _as_2d(values: list[float]) -> Any:  # noqa: ANN401 — numpy array
+def _as_2d(values: list[float], dtype: Any) -> Any:  # noqa: ANN401 — numpy array
     import numpy as np
 
-    return np.asarray(values, dtype=float).reshape(-1, 1)
+    return np.asarray(values, dtype=dtype).reshape(-1, 1)
 
 
 def _prediction_values(prediction: Any) -> list[list[float]]:  # noqa: ANN401
