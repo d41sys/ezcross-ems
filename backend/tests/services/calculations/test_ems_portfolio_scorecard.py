@@ -17,6 +17,7 @@ import inspect
 import math
 import random
 import sys
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -1146,6 +1147,50 @@ def test_portfolio_default_criteria_minimal_fallback() -> None:
     )
     assert "npv_eur" in res["mcda_ranking"]["normalized_weights"]
     assert "annual_net_savings_eur" in res["mcda_ranking"]["normalized_weights"]
+
+
+def test_portfolio_best_npv_tie_picks_first_scenario_like_mcda() -> None:
+    # Identical scenarios tie on every metric; every "best" must name the same
+    # scenario (smallest scenario_id, as in the MCDA leaderboards).
+    res = evaluate_ems_portfolio_scorecard(
+        {"baseline": {}, "scenarios": [{"scenario_id": "a"}, {"scenario_id": "b"}]}
+    )
+    summary = res["portfolio_summary"]
+    assert summary["best_npv_scenario_id"] == "a"
+    assert summary["best_topsis_scenario_id"] == "a"
+    assert summary["best_weighted_sum_scenario_id"] == "a"
+
+
+def _exact_npv(cfs: list[float], rate: str) -> Fraction:
+    r = Fraction(rate)
+    return sum(
+        (Fraction(c) / (1 + r) ** t for t, c in enumerate(cfs)), start=Fraction(0)
+    )
+
+
+def test_irr_keeps_genuine_roots_near_minus_one() -> None:
+    # Capex, ten years of savings, small decommissioning cost: two sign changes.
+    # Exact NPV changes sign on [-0.91, -0.90], so a second IRR exists near -0.909
+    # besides the ~3.3% one, and the IRR must be flagged as ambiguous.
+    multi = [-100000.0] + [12000.0] * 10 + [-1200.0]
+    assert _exact_npv(multi, "-0.91") * _exact_npv(multi, "-0.90") < 0
+    res = evaluate_financial_metrics({"cashflows_eur": multi})
+    assert res["irr_status"] == "multiple_roots"
+    assert res["irr"] is None
+    assert len(res["irr_roots"]) == 2
+    assert -0.91 < res["irr_roots"][0] < -0.90
+    assert res["irr_roots"][1] == pytest.approx(0.0329468, abs=1e-6)
+
+    scorecard = evaluate_scenario_scorecard(
+        {"baseline": {}, "scenario": {"finance": {"cashflows_eur": multi}}}
+    )
+    assert "irr" not in scorecard["kpi_vector"]
+
+    # One sign change: Descartes guarantees exactly one root, here r ~ -10/11.
+    single = [-100.0] * 10 + [10.0]
+    res = evaluate_financial_metrics({"cashflows_eur": single})
+    assert res["irr_status"] == "unique"
+    assert res["irr"] == pytest.approx(-10.0 / 11.0, rel=1e-8)
 
 
 # ---------------------------------------------------------------------------

@@ -780,15 +780,25 @@ def _solve_irr(
         if math.isfinite(r_cand) and r_cand > -1.0:
             raw_rates.append(_polish_irr_root(norm_cfs, r_cand))
 
-    # Verify each candidate actually zeros NPV within scale-invariant tolerance
-    cf_scale = _safe_fsum([abs(c) for c in norm_cfs], "irr_scale")
+    # Verify each candidate actually zeros NPV within a tolerance scaled by the
+    # evaluation's own magnitude sum_t |cf_t| / (1 + r)^t. Near r -> -1 the
+    # discount factors reach 1e10+, so a fixed sum_t |cf_t| scale would reject
+    # genuine roots whose residual is pure float64 rounding.
     verified: list[float] = []
     for r in _dedup_irr_roots(norm_cfs, raw_rates):
         if r <= -1.0 or not math.isfinite(r):
             continue
         try:
+            log_base = math.log1p(r)
+            cond = _safe_fsum(
+                [
+                    abs(_discount_cashflow(c, t, r, log_base))
+                    for t, c in enumerate(norm_cfs)
+                ],
+                "irr_cond",
+            )
             res = abs(_compute_npv(norm_cfs, r))
-            if res <= 1e-9 * cf_scale:
+            if res <= 1e-9 * cond:
                 verified.append(r)
         except (ValueError, OverflowError, ZeroDivisionError):
             if r < 0.0 and abs(_eval_poly(norm_q, 1.0 + r)) <= 1e-9:
@@ -2186,9 +2196,10 @@ def evaluate_ems_portfolio_scorecard(payload: Mapping[str, Any]) -> dict[str, An
     best_ws_minmax = mcda_ranking["weighted_sum_minmax"]["leaderboard"][0][
         "scenario_id"
     ]
-    best_npv_id = max(
+    # Ties resolve to the smallest scenario_id, matching the MCDA leaderboards.
+    best_npv_id = min(
         ordered_ids,
-        key=lambda sid: (scorecards[sid]["financial_summary"]["npv_eur"], sid),
+        key=lambda sid: (-scorecards[sid]["financial_summary"]["npv_eur"], sid),
     )
     avg_coverage = _safe_fsum(
         [
