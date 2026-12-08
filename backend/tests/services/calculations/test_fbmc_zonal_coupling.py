@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 from scipy.optimize import linprog  # type: ignore[import-untyped]
 
+from app.services.calculations import fbmc_zonal_coupling as fbmc_module
 from app.services.calculations.fbmc_zonal_coupling import (
     _solve_bounded_lp,
     apply_minram_floor,
@@ -1602,6 +1603,98 @@ class TestMultiPeriodAndAnnualSimulation:
         assert comp["compliance_rate_pct"] == pytest.approx(87.5)
         assert comp["fully_compliant_periods"] == 6570
         assert comp["total_minram_uplift_mw_hours"] > 0.0
+
+
+# ---------------------------------------------------------------------------
+# 5b. Simplex iteration cap scales with problem size and is never silent
+# ---------------------------------------------------------------------------
+def _step_order_book(zones: list[str], steps: int) -> dict[str, Any]:
+    """One-MW in-the-money supply/demand steps per zone plus one CNEC.
+
+    Every step clears, so the bounded simplex needs at least one iteration per
+    step (bound flip or basis entry): iterations grow with the book size.
+    """
+    bids = {
+        z: {
+            "supply": [
+                {"price_eur_mwh": 10.0 + (i % 7) * 0.01 + z_idx, "quantity_mw": 1.0}
+                for i in range(steps)
+            ],
+            "demand": [
+                {"price_eur_mwh": 100.0 - (i % 7) * 0.01 - z_idx, "quantity_mw": 1.0}
+                for i in range(steps)
+            ],
+        }
+        for z_idx, z in enumerate(zones)
+    }
+    return {
+        "zones": zones,
+        "zonal_bids": bids,
+        "cnecs": [
+            {"cnec_id": "c", "ptdf": {zones[0]: 0.5, zones[1]: -0.5}, "ram_mw": 5.0}
+        ],
+    }
+
+
+class TestSimplexIterationCap:
+    def test_cap_scales_with_order_book_so_large_books_reach_optimum(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Floor lowered so the 160-step book needs more iterations than the
+        # floor: only the size-scaled cap lets the solve reach the optimum.
+        monkeypatch.setattr(fbmc_module, "_SIMPLEX_ITERATION_CAP_FLOOR", 50)
+        market = _step_order_book(["A", "B", "C", "D"], 40)
+        res = clear_fbmc_market(market)
+        assert res["status"] == "optimal"
+        assert res["solver_diagnostics"]["phase2_iterations"] > 50
+        _assert_kkt_and_identities(market, res)
+        highs = _solve_with_scipy_highs(market)
+        assert res["social_welfare_eur"] == pytest.approx(
+            highs["social_welfare_eur"], rel=1e-9
+        )
+
+    def test_cap_hit_reports_iteration_limit_not_optimal_or_infeasible(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(fbmc_module, "_SIMPLEX_ITERATION_CAP_FLOOR", 3)
+        monkeypatch.setattr(fbmc_module, "_SIMPLEX_ITERATIONS_PER_DIMENSION", 0)
+        # The market is feasible (HiGHS solves it), so "infeasible" would be a lie.
+        market = _step_order_book(["A", "B", "C", "D"], 40)
+        assert _solve_with_scipy_highs(market)["status"] == "optimal"
+        res = clear_fbmc_market(market)
+        assert res["status"] == "iteration_limit"
+        assert "iteration cap" in res["infeasible_reason"]
+
+    @pytest.mark.validation
+    def test_two_zone_22k_step_book_reaches_highs_optimum(self) -> None:
+        # Review repro: 2 x 11,000 one-MW steps crossed the old fixed
+        # 20,000-iteration cap and returned "optimal" 9.1% below the optimum.
+        n = 5500
+        bids = {
+            z: {
+                "supply": [
+                    {"price_eur_mwh": 10.0 + (i % 7) * 0.01, "quantity_mw": 1.0}
+                    for i in range(n)
+                ],
+                "demand": [
+                    {"price_eur_mwh": 100.0 - (i % 7) * 0.01, "quantity_mw": 1.0}
+                    for i in range(n)
+                ],
+            }
+            for z in ("Z0", "Z1")
+        }
+        market: dict[str, Any] = {
+            "zones": ["Z0", "Z1"],
+            "zonal_bids": bids,
+            "cnecs": [
+                {"cnec_id": "c", "ptdf": {"Z0": 0.5, "Z1": -0.5}, "ram_mw": 50.0}
+            ],
+        }
+        res = clear_fbmc_market(market)
+        assert res["status"] == "optimal"
+        assert res["social_welfare_eur"] == pytest.approx(
+            _solve_with_scipy_highs(market)["social_welfare_eur"], rel=1e-9
+        )
 
 
 # ---------------------------------------------------------------------------

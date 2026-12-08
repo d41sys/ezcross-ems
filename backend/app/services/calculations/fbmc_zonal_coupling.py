@@ -50,7 +50,11 @@ _FEAS_TOL: float = 1e-10
 _PHASE1_INFEAS_TOL: float = 1e-8
 _REFACTOR_INTERVAL: int = 32
 _BLAND_DEGENERATE_THRESHOLD: int = 5
-_MAX_SIMPLEX_ITERATIONS: int = 20000
+# Per-phase iteration cap: max(floor, per_dimension * (n_vars + m)). Every
+# accepted bid step costs at least one bound flip or basis entry, so a fixed
+# cap would silently truncate large order books.
+_SIMPLEX_ITERATION_CAP_FLOOR: int = 20000
+_SIMPLEX_ITERATIONS_PER_DIMENSION: int = 10
 
 _STATUS_LOWER: int = 0
 _STATUS_UPPER: int = 1
@@ -113,7 +117,7 @@ class _ValidatedMarket:
 
 @dataclass(frozen=True)
 class _LPSolution:
-    status: str  # "optimal" | "infeasible"
+    status: str  # "optimal" | "infeasible" | "iteration_limit"
     primal: tuple[float, ...]
     duals: tuple[float, ...]
     reduced_costs: tuple[float, ...]
@@ -782,10 +786,12 @@ def _run_simplex_phase(
     status: list[int],
     x_vals: list[float],
     b_inv: list[list[float]],
-) -> tuple[int, list[float], list[float], list[list[float]], bool]:
+) -> tuple[int, list[float], list[float], list[list[float]], bool, bool]:
     """Execute bounded-variable Revised Simplex with Bland's anti-cycling rule.
 
-    Returns ``(iterations, duals, reduced_costs, b_inv, used_bland_rule)``.
+    Returns ``(iterations, duals, reduced_costs, b_inv, used_bland_rule,
+    converged)``; ``converged`` is False when the iteration cap was hit before
+    the optimality test passed.
     """
     max_abs_c = max((abs(c) for c in costs), default=1.0)
     opt_tol = 1e-11 * max(1.0, max_abs_c)
@@ -795,11 +801,16 @@ def _run_simplex_phase(
     degenerate_streak = 0
     used_bland_rule = False
     rechecked_after_refactor = False
+    converged = False
+    max_iterations = max(
+        _SIMPLEX_ITERATION_CAP_FLOOR,
+        _SIMPLEX_ITERATIONS_PER_DIMENSION * (n_vars + m),
+    )
 
     duals: list[float] = [0.0] * m
     reduced_costs: list[float] = [0.0] * n_vars
 
-    while iterations < _MAX_SIMPLEX_ITERATIONS:
+    while iterations < max_iterations:
         # 1. Compute duals y^T = c_B^T B^{-1}
         for i in range(m):
             duals[i] = math.fsum(costs[basis[k]] * b_inv[k][i] for k in range(m))
@@ -850,6 +861,7 @@ def _run_simplex_phase(
                 iters_since_refactor = 0
                 rechecked_after_refactor = True
                 continue
+            converged = True
             break
 
         rechecked_after_refactor = False
@@ -991,7 +1003,7 @@ def _run_simplex_phase(
         else:
             reduced_costs[j] = costs[j] - math.fsum(duals[r] * v for r, v in col_nz[j])
 
-    return iterations, duals, reduced_costs, b_inv, used_bland_rule
+    return iterations, duals, reduced_costs, b_inv, used_bland_rule, converged
 
 
 def _solve_bounded_lp(
@@ -1095,7 +1107,7 @@ def _solve_bounded_lp(
     phase1_iters = 0
     used_bland = False
     if art_indices:
-        phase1_iters, _, _, b_inv, bland1 = _run_simplex_phase(
+        phase1_iters, _, _, b_inv, bland1, converged1 = _run_simplex_phase(
             m_orig,
             n_phase1,
             phase1_costs,
@@ -1114,7 +1126,7 @@ def _solve_bounded_lp(
         phase1_tol = _PHASE1_INFEAS_TOL * max(1.0, max_rhs)
         if phase1_obj > phase1_tol or any(x_vals[a] < -phase1_tol for a in art_indices):
             return _LPSolution(
-                status="infeasible",
+                status="infeasible" if converged1 else "iteration_limit",
                 primal=(),
                 duals=(),
                 reduced_costs=(),
@@ -1126,6 +1138,11 @@ def _solve_bounded_lp(
                 used_bland_rule=used_bland,
                 infeasible_reason=(
                     f"Phase-I infeasibility detected (artificial sum = {phase1_obj:.6g} MW)"
+                    if converged1
+                    else (
+                        f"Phase-I simplex hit the iteration cap ({phase1_iters}) "
+                        f"with artificial sum {phase1_obj:.6g} MW"
+                    )
                 ),
             )
 
@@ -1215,7 +1232,7 @@ def _solve_bounded_lp(
             val = u_v
         phase2_x[var_idx] = val
 
-    phase2_iters, duals_active, reduced_costs, phase2_b_inv, bland2 = (
+    phase2_iters, duals_active, reduced_costs, phase2_b_inv, bland2, converged2 = (
         _run_simplex_phase(
             m_active,
             n_orig,
@@ -1230,6 +1247,23 @@ def _solve_bounded_lp(
         )
     )
     used_bland = used_bland or bland2
+    if not converged2:
+        return _LPSolution(
+            status="iteration_limit",
+            primal=(),
+            duals=(),
+            reduced_costs=(),
+            objective=0.0,
+            phase1_iterations=phase1_iters,
+            phase2_iterations=phase2_iters,
+            primal_residual=0.0,
+            dual_residual=0.0,
+            used_bland_rule=used_bland,
+            infeasible_reason=(
+                f"Phase-II simplex hit the iteration cap ({phase2_iters}) "
+                "before reaching optimality"
+            ),
+        )
 
     # Final exact refactorization + three-step unshifted iterative refinement
     phase2_b_inv = _refactorize_basis(m_active, phase2_basis, phase2_col_nz)
@@ -1520,9 +1554,10 @@ def _solve_fbmc_validated(
         primal_residual: float = 0.0,
         dual_residual: float = 0.0,
         used_bland_rule: bool = False,
+        status: str = "infeasible",
     ) -> dict[str, Any]:
         return {
-            "status": "infeasible",
+            "status": status,
             "infeasible_reason": reason,
             "mtu_hours": mtu_hours,
             "enforce_minram": market.enforce_minram,
@@ -1646,6 +1681,7 @@ def _solve_fbmc_validated(
             primal_residual=lp_sol.primal_residual,
             dual_residual=lp_sol.dual_residual,
             used_bland_rule=lp_sol.used_bland_rule,
+            status=lp_sol.status,
         )
 
     # Recover exact zonal clearing prices, net positions, and duals
