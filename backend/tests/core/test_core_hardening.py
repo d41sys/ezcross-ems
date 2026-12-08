@@ -1365,7 +1365,7 @@ class TestRound17CoreHardeningRegressions:
         )
         signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
         sig = hmac.new(
-            security_mod.settings.SECRET_KEY.encode("utf-8"),
+            settings.SECRET_KEY.encode("utf-8"),
             signing_input,
             hashlib.sha256,
         ).digest()
@@ -1376,9 +1376,7 @@ class TestRound17CoreHardeningRegressions:
 
         hashed = security_mod.hash_password("ValidPass123!")
         assert security_mod.verify_password("\ud800", hashed) is False
-        monkeypatch.setattr(
-            security_mod.settings, "EZC_SERVER_SECRET", "expected-secret"
-        )
+        monkeypatch.setattr(settings, "EZC_SERVER_SECRET", "expected-secret")
         assert security_mod.server_secret_matches("\ud800") is False
-        monkeypatch.setattr(security_mod.settings, "EZC_SERVER_SECRET", "\ud800")
+        monkeypatch.setattr(settings, "EZC_SERVER_SECRET", "\ud800")
         assert security_mod.server_secret_matches("actual-secret") is False

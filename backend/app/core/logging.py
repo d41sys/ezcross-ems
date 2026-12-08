@@ -65,8 +65,17 @@ _INLINE_SECRET_KEYS = (
     r"|[A-Za-z0-9]+(?:password|passwd|secret|token|apikey|accesstoken|"
     r"refreshtoken|privatekey|clientsecret|sessionid|accesskey))"
 )
+# Bare keys use lookbehinds instead of a consumed prefix so scanning stays linear.
+_BARE_SECRET_KEYS = (
+    r"(?:(?:\b|(?<=[_-]))(?:password|passwd|pwd|secret|token|"
+    r"api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key|"
+    r"client[_-]?secret|session[_-]?id|access[_-]?key|credential|"
+    r"database[_-]?url|connection[_-]?string|dsn)"
+    r"|(?<=[A-Za-z0-9])(?:password|passwd|secret|token|apikey|accesstoken|"
+    r"refreshtoken|privatekey|clientsecret|sessionid|accesskey))"
+)
 _INLINE_SECRET_RE = re.compile(
-    rf"""(?i)(?P<prefix>(?:(?P<kq>["']){_INLINE_SECRET_KEYS}(?P=kq)|\b{_INLINE_SECRET_KEYS}\b)[ \t]*[=:][ \t]*)"""
+    rf"""(?i)(?P<prefix>(?:(?P<kq>["']){_INLINE_SECRET_KEYS}(?P=kq)|{_BARE_SECRET_KEYS}\b)[ \t]*[=:][ \t]*)"""
     r"""(?:(?P<dq>"(?:\\.|[^"\\\r\n])*")|(?P<sq>'(?:\\.|[^'\\\r\n])*')|(?!\[REDACTED\])[^\s,;'"\r\n)}\]]+)"""
 )
 
