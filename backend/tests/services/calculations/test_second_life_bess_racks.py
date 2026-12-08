@@ -1609,3 +1609,54 @@ def test_binning_with_mixed_module_voltages_never_loses_capacity() -> None:
             {"modules": pool, "modules_per_string": rng.randint(1, 4)}
         )
         assert fuzz["unlocked_capacity_kwh"] >= -1e-9
+
+
+@pytest.mark.parametrize(
+    ("nominals", "soh"),
+    [([15.0] * 6 + [7.5] * 2, 0.70), ([15.0] * 7 + [10.0], 0.68)],
+)
+def test_pipeline_entry_soh_is_module_soh_not_bottleneck_ratio(
+    nominals: list[float], soh: float
+) -> None:
+    """Regression (#335-5): mixed module sizes must not push entry SOH below EOL.
+
+    Every module is at ``soh`` > 0.60 floor, but mixing 15 kWh with smaller
+    modules in a series string strands capacity, so usable/nominal falls to
+    <= 0.60 and the old pipeline raised in economics.
+    """
+    modules = [
+        {
+            "module_id": f"m{i}",
+            "nominal_capacity_kwh": q,
+            "soh": soh,
+            "internal_resistance_ohm": 0.02,
+            "nominal_voltage_v": 48.0,
+        }
+        for i, q in enumerate(nominals)
+    ]
+    dispatch = {
+        "buy_prices_eur_per_kwh": [0.05] * 8 + [0.28] * 8 + [0.02] * 8,
+        "load_kw": [20.0] * 24,
+        "dt_hours": 1.0,
+    }
+    out = analyze_second_life_bess_racks(
+        {"binning": {"modules": modules, "modules_per_string": 4}, "dispatch": dispatch}
+    )
+    binned = out["binning"]
+    assert binned["binned_usable_capacity_kwh"] / math.fsum(nominals) <= 0.60
+    assert out["economics"]["viable"] is True
+    assert out["economics"]["initial_soh"] == pytest.approx(soh, abs=1e-12)
+    assert out["economics"]["rul_years"] > 0.0
+
+    # An EOL floor above the entry SOH is a no-go result, not an exception.
+    no_go = analyze_second_life_bess_racks(
+        {
+            "binning": {"modules": modules, "modules_per_string": 4},
+            "dispatch": dispatch,
+            "economics": {"eol_soh_threshold": soh},
+        }
+    )
+    assert no_go["economics"]["viable"] is False
+    assert no_go["summary"]["rul_years"] == 0.0
+    assert no_go["summary"]["npv_eur"] is None
+    assert no_go["summary"]["lcos_eur_per_kwh"] is None

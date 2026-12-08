@@ -219,6 +219,10 @@ def _assemble_strings(
         min_soh = min(m["soh"] for m in group)
         max_soh = max(m["soh"] for m in group)
         mean_soh = math.fsum(m["soh"] for m in group) / float(len(group))
+        nominal_weighted_soh = (
+            math.fsum(m["soh"] * m["nominal_capacity_kwh"] for m in group)
+            / nominal_capacity_kwh
+        )
         min_r = min(m["internal_resistance_ohm"] for m in group)
         max_r = max(m["internal_resistance_ohm"] for m in group)
         ref_power_kw = reference_crate * usable_capacity_kwh
@@ -245,6 +249,7 @@ def _assemble_strings(
                 "min_soh": min_soh,
                 "max_soh": max_soh,
                 "mean_soh": mean_soh,
+                "nominal_weighted_soh": nominal_weighted_soh,
                 "soh_spread": max_soh - min_soh,
                 "resistance_spread_ohm": max_r - min_r,
                 "reference_power_kw": ref_power_kw,
@@ -2564,7 +2569,8 @@ def analyze_second_life_bess_racks(params: Mapping[str, Any]) -> dict[str, Any]:
 
     Returns:
         Dict with keys ``binning``, ``dispatch``, ``rack_sharing``,
-        ``economics``, and ``summary``.
+        ``economics``, and ``summary``. ``economics["viable"]`` is False (no-go,
+        zero RUL, no LCOS/NPV) when the entry SOH is at or below the EOL floor.
     """
     cfg = _require_mapping(params, "params")
     binning_params = _require_mapping(cfg.get("binning"), "binning")
@@ -2710,8 +2716,14 @@ def analyze_second_life_bess_racks(params: Mapping[str, Any]) -> dict[str, Any]:
     annual_savings_eur = max(
         0.0, dispatch_result["cost_savings_eur"] * annualization_factor
     )
+    # Entry SOH of the modules placed in strings, weighted by nominal capacity.
+    # The series-bottleneck usable/nominal ratio also contains capacity
+    # mismatch and can fall below every module SOH that passed screening.
     weighted_initial_soh = (
-        pack_usable_kwh / pack_nominal_kwh if pack_nominal_kwh > 0.0 else 0.80
+        math.fsum(
+            r["nominal_weighted_soh"] * r["nominal_capacity_kwh"] for r in racks_meta
+        )
+        / pack_nominal_kwh
     )
 
     econ_params = dict(economics_overrides)
@@ -2726,7 +2738,39 @@ def analyze_second_life_bess_racks(params: Mapping[str, Any]) -> dict[str, Any]:
     econ_params.setdefault("round_trip_efficiency", eta_c * eta_d)
     econ_params.setdefault("annual_revenue_eur", annual_savings_eur)
 
-    economics_result = evaluate_second_life_economics(econ_params)
+    entry_soh = _require_finite_float(
+        econ_params["initial_soh"],
+        "economics.initial_soh",
+        min_value=0.0,
+        max_value=1.0,
+        strict_min=True,
+    )
+    eol_soh = _require_finite_float(
+        econ_params["eol_soh_threshold"],
+        "economics.eol_soh_threshold",
+        min_value=0.0,
+        max_value=1.0,
+        strict_min=True,
+    )
+    economics_result: dict[str, Any]
+    # Tolerance: a weighted mean of equal module SOHs can round a hair above EOL.
+    if entry_soh <= eol_soh + _TOL:
+        economics_result = {
+            "viable": False,
+            "no_go_reason": "initial_soh_at_or_below_eol_soh_threshold",
+            "initial_soh": entry_soh,
+            "eol_soh_threshold": eol_soh,
+            "rul_years": 0.0,
+            "effective_lifetime_years": 0.0,
+            "lcos_eur_per_kwh": None,
+            "npv_eur": None,
+            "net_avoided_carbon_kg_co2e": 0.0,
+        }
+    else:
+        economics_result = {
+            **evaluate_second_life_economics(econ_params),
+            "viable": True,
+        }
 
     return {
         "binning": binning_result,
