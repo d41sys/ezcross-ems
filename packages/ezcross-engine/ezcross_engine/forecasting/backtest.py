@@ -79,7 +79,7 @@ def historical_forecasts(
         lookback_rows: Training-window rows forwarded to every fold context.
         covariates: Full-length covariate arrays forwarded to every fold.
         issued_covariates: Per covariate, the forecast available at each issue
-            time; a fold must have one for every row it covers.
+            time; folds it does not fully cover are skipped (``truncated``).
 
     Returns:
         Dict with ``mode``, ``stride``, ``horizon``, ``folds`` count,
@@ -119,12 +119,16 @@ def historical_forecasts(
         steps = min(horizon, len(values) - origin)
         if steps <= 0:
             break
-        for name, issued in (issued_covariates or {}).items():
-            if any(math.isnan(issued[row]) for row in range(origin, origin + steps)):
-                raise ValueError(
-                    f"Backtest fold issued at row {origin} has no '{name}' forecast "
-                    "for every row it covers; fill the issued column or start later"
-                )
+        # Issued columns may cover only the forecast period; a fold without a
+        # published forecast for every row it scores is skipped rather than
+        # scored on observed weather.
+        if any(
+            math.isnan(issued[row])
+            for issued in (issued_covariates or {}).values()
+            for row in range(origin, origin + steps)
+        ):
+            truncated = True
+            continue
         # One issue per fold: rolling model_horizon blocks inside it would
         # re-anchor on actuals observed after the fold's origin.
         ctx = ForecastContext(

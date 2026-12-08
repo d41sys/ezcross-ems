@@ -103,24 +103,77 @@ def test_workflow_backtest_uses_weather_available_at_issue_time(
     assert report["backtest"]["aggregate"]["mae"]["mean"] == 4.0
 
 
-@pytest.mark.parametrize(("lead", "gap"), [(1.0, False), (2.0, True)])
-def test_backtest_rejects_weather_unavailable_at_earlier_issue(
-    tmp_path: Path, lead: float, gap: bool
-) -> None:
+def test_backtest_rejects_weather_unavailable_at_earlier_issue(tmp_path: Path) -> None:
     with pytest.raises(
         ValueError, match=r"(?i)backtest.*temperature|temperature.*backtest"
     ):
         run_forecasting_workflow(
-            csv_path=_weather_csv(tmp_path / "weather.csv", gap=gap),
+            csv_path=_weather_csv(tmp_path / "weather.csv"),
             target_column="load",
             validation_days=1,
             forecast_horizon_steps=2,
             covariate_columns=["temperature"],
             issued_covariates={
-                "temperature": {"column": "temperature_issued", "lead_hours": lead}
+                "temperature": {"column": "temperature_issued", "lead_hours": 1.0}
             },
             backtest={"horizon": 3, "stride": 100, "start": 24},
         )
+
+
+def test_backtest_skips_folds_without_issued_weather(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(BASELINE_REGISTRY, "seasonal_naive", _TemperatureForecast)
+    # Published forecasts exist only for the test day, as uploads usually have.
+    frame = pd.DataFrame(
+        {
+            "timestamp": pd.date_range("2026-01-01", periods=24 * 6, freq="h"),
+            "load": 20.0,
+            "temperature": 10.0,
+            "temperature_issued": float("nan"),
+        }
+    )
+    frame.loc[24 * 5 :, "temperature_issued"] = 12.0
+    frame.to_csv(tmp_path / "weather.csv", index=False)
+
+    report = run_forecasting_workflow(
+        csv_path=tmp_path / "weather.csv",
+        target_column="load",
+        validation_days=1,
+        forecast_horizon_hours=24,
+        covariate_columns=["temperature"],
+        issued_covariates={
+            "temperature": {"column": "temperature_issued", "lead_hours": 48}
+        },
+        backtest={"windows": 3, "horizon_hours": 24, "stride_hours": 24},
+    )
+
+    backtest = report["backtest"]
+    # Only the test-day fold has a published forecast; the other two are skipped.
+    assert backtest["folds"] == 1
+    assert backtest["truncated"] is True
+    assert backtest["perFold"][0]["originIndex"] == 24 * 5
+    # Scored on the published 12 (predicts 24), not the observed 10 (predicts 20).
+    assert backtest["aggregate"]["mae"]["mean"] == 4.0
+
+
+def test_backtest_without_covered_folds_reports_none(tmp_path: Path) -> None:
+    report = run_forecasting_workflow(
+        csv_path=_weather_csv(tmp_path / "weather.csv", gap=True),
+        target_column="load",
+        validation_days=1,
+        forecast_horizon_steps=2,
+        covariate_columns=["temperature"],
+        issued_covariates={
+            "temperature": {"column": "temperature_issued", "lead_hours": 2.0}
+        },
+        backtest={"horizon": 3, "stride": 100, "start": 24},
+    )
+
+    # The only fold lacks a published forecast: no score, but the run survives.
+    assert report["backtest"]["folds"] == 0
+    assert report["backtest"]["truncated"] is True
+    assert report["backtest"]["aggregate"] == {}
 
 
 def test_mixed_iso_precision_keeps_both_fall_back_hours(tmp_path: Path) -> None:
