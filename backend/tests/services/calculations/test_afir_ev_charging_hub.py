@@ -2172,3 +2172,58 @@ def test_nearly_lossless_dispatch_at_maximum_net_discharge_balances_power() -> N
     )
     assert result["solver_diagnostics"]["max_power_balance_residual_kw"] < 1e-9
     assert all(map(math.isfinite, result["timeseries"]["shadow_price_eur_per_kwh"]))
+
+
+def test_sizing_treats_float_noise_above_grid_cap_as_no_booster() -> None:
+    # 300.1 + 90.8 == 390.90000000000003 in float64: rounding noise, not a shortfall.
+    result = size_bess_booster(
+        {
+            "charging_demand_kw": [300.1 + 90.8, 0.0],
+            "spot_price_eur_per_kwh": [0.1, 0.1],
+            "grid_import_cap_kw": 390.9,
+        }
+    )
+    assert result["feasible"] is True
+    assert result["min_bess_capacity_kwh"] == 0.0
+    verification = result["dispatch_verification"]["energy_summary"]
+    assert verification["total_unserved_kwh"] == 0.0
+    assert verification["total_grid_import_kwh"] == pytest.approx(390.9)
+
+
+def test_hub_sessions_at_exact_grid_cap_need_no_booster() -> None:
+    result = analyze_afir_ev_charging_hub(
+        {
+            "dispensers": [
+                {"dispenser_id": "d1", "rated_kw": 300.1},
+                {"dispenser_id": "d2", "rated_kw": 90.8},
+            ],
+            "sessions": [
+                {
+                    "session_id": "s1",
+                    "vehicle_class": "ldv",
+                    "arrival_step": 0,
+                    "departure_step": 4,
+                    "battery_capacity_kwh": 400.0,
+                    "arrival_soc": 0.1,
+                    "target_soc": 0.9,
+                    "max_charge_kw": 300.1,
+                },
+                {
+                    "session_id": "s2",
+                    "vehicle_class": "ldv",
+                    "arrival_step": 0,
+                    "departure_step": 4,
+                    "battery_capacity_kwh": 400.0,
+                    "arrival_soc": 0.1,
+                    "target_soc": 0.9,
+                    "max_charge_kw": 90.8,
+                },
+            ],
+            "spot_price_eur_per_kwh": [0.2, 0.2, 0.1, 0.1],
+            "grid_import_cap_kw": 390.9,
+        }
+    )
+    sizing = result["bess_sizing"]
+    assert sizing["feasible"] is True
+    assert sizing["min_bess_capacity_kwh"] == 0.0
+    assert result["bess_dispatch"]["energy_summary"]["total_unserved_kwh"] == 0.0

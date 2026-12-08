@@ -2847,7 +2847,20 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
         verification_inp = baseline_inp
         opt_sol = base_sol
         if baseline_unserved_kwh > 0.0:
-            verification_inp = replace(baseline_inp, allow_shortage=False)
+            # Every deficit here is <= 1e-12 kW, so clamping only removes float noise.
+            verification_inp = replace(
+                baseline_inp,
+                allow_shortage=False,
+                charging_demand_kw=[
+                    min(d, g + cap)
+                    for d, g, cap in zip(
+                        baseline_inp.charging_demand_kw,
+                        baseline_inp.pv_generation_kw,
+                        baseline_inp.grid_import_cap_kw,
+                        strict=True,
+                    )
+                ],
+            )
             opt_sol, peak_iters = _solve_dispatch_with_peak_charge(verification_inp)
         econ = _compute_booster_economics(
             bess_capacity_kwh=0.0,
