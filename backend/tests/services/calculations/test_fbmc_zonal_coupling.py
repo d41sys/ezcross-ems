@@ -1665,6 +1665,60 @@ class TestSimplexIterationCap:
         assert res["status"] == "iteration_limit"
         assert "iteration cap" in res["infeasible_reason"]
 
+    def test_horizon_counts_iteration_limit_apart_from_infeasible(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Fixed cap of 50: the tiny infeasible period's Phase I finishes well
+        # within it, the 160-step book's Phase II cannot.
+        monkeypatch.setattr(fbmc_module, "_SIMPLEX_ITERATION_CAP_FLOOR", 50)
+        monkeypatch.setattr(fbmc_module, "_SIMPLEX_ITERATIONS_PER_DIMENSION", 0)
+        infeasible_period: dict[str, Any] = {
+            "period_id": "INFEASIBLE",
+            "cnecs": [
+                {
+                    "cnec_id": "L_POS",
+                    "ptdf": {"NL": 0.5, "BE": -0.5},
+                    "f_max_mw": 200.0,
+                    "f_ref_mw": 240.0,
+                },
+                {
+                    "cnec_id": "L_NEG",
+                    "ptdf": {"NL": -0.5, "BE": 0.5},
+                    "f_max_mw": 200.0,
+                    "f_ref_mw": 240.0,
+                },
+            ],
+            "zonal_bids": {
+                "NL": {
+                    "supply": [{"price_eur_mwh": 20.0, "quantity_mw": 200.0}],
+                    "demand": [{"price_eur_mwh": 100.0, "quantity_mw": 100.0}],
+                },
+                "BE": {
+                    "supply": [{"price_eur_mwh": 80.0, "quantity_mw": 200.0}],
+                    "demand": [{"price_eur_mwh": 120.0, "quantity_mw": 150.0}],
+                },
+            },
+        }
+        book = _step_order_book(["NL", "BE"], 40)
+        capped_period = {
+            "period_id": "CAPPED",
+            "cnecs": book["cnecs"],
+            "zonal_bids": book["zonal_bids"],
+        }
+        out = simulate_fbmc_horizon(
+            {"zones": ["NL", "BE"], "periods": [infeasible_period, capped_period]}
+        )
+        assert out["feasible_fbmc_periods"] == 0
+        assert out["infeasible_fbmc_periods"] == 1
+        assert out["iteration_limit_fbmc_periods"] == 1
+        assert out["fbmc_kpis"]["infeasible_periods"] == 1
+        assert out["fbmc_kpis"]["iteration_limit_periods"] == 1
+        # minRAM uplift makes INFEASIBLE solvable; CAPPED still hits the cap.
+        assert out["feasible_minram70_periods"] == 1
+        assert out["infeasible_minram70_periods"] == 0
+        assert out["iteration_limit_minram70_periods"] == 1
+        assert out["baseline_deltas"]["minram70_unlocked_feasible_periods"] == 1
+
     @pytest.mark.validation
     def test_two_zone_22k_step_book_reaches_highs_optimum(self) -> None:
         # Review repro: 2 x 11,000 one-MW steps crossed the old fixed

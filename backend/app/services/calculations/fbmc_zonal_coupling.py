@@ -2229,6 +2229,7 @@ def simulate_fbmc_horizon(simulation_input: dict[str, Any]) -> dict[str, Any]:
         return {
             "feasible_count": 0,
             "infeasible_count": 0,
+            "iteration_limit_count": 0,
             "feasible_hours": [],
             "welfare": [],
             "cs": [],
@@ -2273,7 +2274,10 @@ def simulate_fbmc_horizon(simulation_input: dict[str, Any]) -> dict[str, Any]:
         p_hours: float,
     ) -> None:
         if res["status"] != "optimal":
-            acc["infeasible_count"] += 1
+            if res["status"] == "iteration_limit":
+                acc["iteration_limit_count"] += 1
+            else:
+                acc["infeasible_count"] += 1
             return
         acc["feasible_count"] += 1
         acc["feasible_hours"].append(p_hours)
@@ -2490,7 +2494,7 @@ def simulate_fbmc_horizon(simulation_input: dict[str, Any]) -> dict[str, Any]:
                 delta_minram_vs_fbmc_terms.append(gain_minram_fbmc)
                 if gain_minram_fbmc < -1e-7:
                     all_minram_dom_fbmc = False
-            else:
+            elif fbmc_res["status"] == "infeasible":
                 unlocked_feasible_periods += 1
 
         if include_details:
@@ -2522,6 +2526,7 @@ def simulate_fbmc_horizon(simulation_input: dict[str, Any]) -> dict[str, Any]:
         return {
             "feasible_periods": f_count,
             "infeasible_periods": acc["infeasible_count"],
+            "iteration_limit_periods": acc["iteration_limit_count"],
             "total_welfare_eur": math.fsum(acc["welfare"]),
             "total_consumer_surplus_eur": math.fsum(acc["cs"]),
             "total_producer_surplus_eur": math.fsum(acc["ps"]),
@@ -2579,8 +2584,10 @@ def simulate_fbmc_horizon(simulation_input: dict[str, Any]) -> dict[str, Any]:
         "period_count": period_count,
         "feasible_fbmc_periods": fbmc_acc["feasible_count"],
         "infeasible_fbmc_periods": fbmc_acc["infeasible_count"],
+        "iteration_limit_fbmc_periods": fbmc_acc["iteration_limit_count"],
         "feasible_minram70_periods": minram_acc["feasible_count"],
         "infeasible_minram70_periods": minram_acc["infeasible_count"],
+        "iteration_limit_minram70_periods": minram_acc["iteration_limit_count"],
         "total_mtu_hours": total_hours,
         "isolated_kpis": isolated_kpis,
         "fbmc_kpis": fbmc_kpis,
