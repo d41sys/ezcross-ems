@@ -38,7 +38,7 @@ from ezcross_engine.results import (
 from ezcross_engine.scenario import Scenario
 
 if TYPE_CHECKING:
-    from ezcross_engine.data import ForecastBundle
+    from ezcross_engine.data import EnergyProfile, ForecastBundle
     from ezcross_engine.district import District
 
 # Default hyperparameters (overridable via Scenario.overrides["qmix_*"]).
@@ -116,6 +116,39 @@ def _coerce_scenario(
     )
 
 
+def _window_district(scenario: Scenario, cadence_minutes: int) -> District:
+    """District restricted to the scenario window.
+
+    The env terminates after ``district.horizon_hours`` steps and steps the
+    battery physics at ``district.timestep_minutes``; both must match the
+    sliced forecast the solution is assembled against.
+    """
+    start = scenario.start_offset_hours
+    stop = start + scenario.horizon_hours
+
+    def window(profile: EnergyProfile | None) -> EnergyProfile | None:
+        if profile is None:
+            return None
+        return profile.model_copy(update={"values": profile.values[start:stop]})
+
+    buildings = tuple(
+        b.model_copy(
+            update={
+                "energy_profile": window(b.energy_profile),
+                "pv_generation": window(b.pv_generation),
+            }
+        )
+        for b in scenario.district.buildings
+    )
+    return scenario.district.model_copy(
+        update={
+            "buildings": buildings,
+            "horizon_hours": scenario.horizon_hours,
+            "timestep_minutes": cadence_minutes,
+        }
+    )
+
+
 # ── Networks (only defined when torch is present) ────────────────────────────
 
 if _TORCH_AVAILABLE:
@@ -134,7 +167,8 @@ if _TORCH_AVAILABLE:
             )
 
         def forward(self, obs: torch.Tensor) -> torch.Tensor:
-            return self.net(obs)
+            q: torch.Tensor = self.net(obs)
+            return q
 
     class _MixingNet(nn.Module):
         """Monotonic mixing network with hypernetworks (QMIX core).
@@ -159,9 +193,7 @@ if _TORCH_AVAILABLE:
                 nn.Linear(mixer_hidden, 1),
             )
 
-        def forward(
-            self, agent_qs: torch.Tensor, state: torch.Tensor
-        ) -> torch.Tensor:
+        def forward(self, agent_qs: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
             # agent_qs: (batch, n_agents); state: (batch, state_size)
             batch = agent_qs.size(0)
             w1 = torch.abs(self.hyper_w1(state)).view(
@@ -173,7 +205,7 @@ if _TORCH_AVAILABLE:
             )
             w2 = torch.abs(self.hyper_w2(state)).view(batch, self.mixer_hidden, 1)
             b2 = self.hyper_b2(state).view(batch, 1, 1)
-            q_tot = torch.bmm(hidden, w2) + b2
+            q_tot: torch.Tensor = torch.bmm(hidden, w2) + b2
             return q_tot.view(batch, 1)
 
 
@@ -199,7 +231,9 @@ class QMIX(OptimizationAlgorithm):
         if not _TORCH_AVAILABLE:
             return self._fallback(scenario, reason="pytorch unavailable")
         try:
-            return self._solve_with_torch(scenario)
+            # Fork so seeding the solver never changes the caller's RNG stream.
+            with torch.random.fork_rng(devices=[]):
+                return self._solve_with_torch(scenario)
         except Exception as exc:  # noqa: BLE001 — never crash the engine
             return self._fallback(scenario, reason=f"{type(exc).__name__}: {exc}")
 
@@ -211,7 +245,9 @@ class QMIX(OptimizationAlgorithm):
         torch.manual_seed(cfg.seed)
         rng = np.random.default_rng(cfg.seed)
 
-        env = EzcrossMultiAgentEnv(scenario.district, scenario.slice_forecasts())
+        sliced = scenario.slice_forecasts()
+        district = _window_district(scenario, sliced.demand.cadence_minutes)
+        env = EzcrossMultiAgentEnv(district, sliced)
         agent_names = [a.name for a in env.agents]
         n_agents = env.n_agents
         n_actions = env.n_actions
@@ -243,7 +279,7 @@ class QMIX(OptimizationAlgorithm):
 
         dispatch = self._greedy_rollout(env, agent_names, agent_net)
         solve_time = round(time.perf_counter() - t0, 4)
-        return self._build_solution(scenario, env, dispatch, cfg, solve_time)
+        return self._build_solution(scenario, district, env, dispatch, cfg, solve_time)
 
     def _train(
         self,
@@ -344,9 +380,7 @@ class QMIX(OptimizationAlgorithm):
             -1, 1
         )
         next_obs = torch.tensor([b["next_obs"] for b in batch], dtype=torch.float32)
-        next_state = torch.tensor(
-            [b["next_state"] for b in batch], dtype=torch.float32
-        )
+        next_state = torch.tensor([b["next_state"] for b in batch], dtype=torch.float32)
         dones = torch.tensor([b["done"] for b in batch], dtype=torch.float32).view(
             -1, 1
         )
@@ -394,6 +428,7 @@ class QMIX(OptimizationAlgorithm):
                 {
                     "import_kw": float(info["import_kw"]),  # type: ignore[arg-type]
                     "export_kw": float(info["export_kw"]),  # type: ignore[arg-type]
+                    "curtailed_kw": float(info["curtailed_kw"]),  # type: ignore[arg-type]
                     "charge_kw": charge,
                     "discharge_kw": discharge,
                     "soc_kwh": soc,
@@ -408,6 +443,7 @@ class QMIX(OptimizationAlgorithm):
     def _build_solution(
         self,
         scenario: Scenario,
+        district: District,
         env: EzcrossMultiAgentEnv,
         dispatch: list[dict[str, float]],
         cfg: _Config,
@@ -421,7 +457,7 @@ class QMIX(OptimizationAlgorithm):
         demand = [
             sum(
                 float(b.energy_profile.values[t])
-                for b in scenario.district.buildings
+                for b in district.buildings
                 if t < len(b.energy_profile.values)
             )
             for t in range(horizon)
@@ -429,7 +465,7 @@ class QMIX(OptimizationAlgorithm):
         pv = [
             sum(
                 float(b.pv_generation.values[t])
-                for b in scenario.district.buildings
+                for b in district.buildings
                 if b.pv_generation is not None and t < len(b.pv_generation.values)
             )
             for t in range(horizon)
@@ -439,6 +475,7 @@ class QMIX(OptimizationAlgorithm):
         charge = [r["charge_kw"] for r in dispatch]
         discharge = [r["discharge_kw"] for r in dispatch]
         soc = [r["soc_kwh"] for r in dispatch]
+        curtailed = [r["curtailed_kw"] for r in dispatch]
 
         price = (
             [float(v) for v in sliced.price.values[:horizon]]
@@ -457,10 +494,11 @@ class QMIX(OptimizationAlgorithm):
             grid_export=grid_export,
             charge=charge,
             discharge=discharge,
+            curtailed=curtailed,
             price=price,
             export_price=export_price,
             dt_hours=dt_hours,
-            total_capacity_kwh=scenario.district.total_storage_kwh,
+            total_capacity_kwh=district.total_storage_kwh,
         )
         sequences = xr.Dataset(
             data_vars={
@@ -471,6 +509,7 @@ class QMIX(OptimizationAlgorithm):
                 "soc_kwh": ("time", soc),
                 "grid_import_kw": ("time", grid_import),
                 "grid_export_kw": ("time", grid_export),
+                "curtailment_kw": ("time", curtailed),
             },
             coords={"time": timestamps},
         )
@@ -507,6 +546,7 @@ class QMIX(OptimizationAlgorithm):
         charge: list[float],
         discharge: list[float],
         price: list[float],
+        curtailed: list[float],
         export_price: list[float],
         dt_hours: float,
         total_capacity_kwh: float,
@@ -519,7 +559,8 @@ class QMIX(OptimizationAlgorithm):
             imp * p * dt_hours - exp * ep * dt_hours
             for imp, exp, p, ep in zip(grid_import, grid_export, price, export_price)
         )
-        onsite_pv_used = max(0.0, total_pv - total_export)
+        total_curtailed = sum(curtailed) * dt_hours
+        onsite_pv_used = max(0.0, total_pv - total_export - total_curtailed)
         peak_import = max(grid_import, default=0.0)
         no_storage_peak = max(
             (max(0.0, d - p) for d, p in zip(demand, pv)), default=0.0
@@ -531,12 +572,14 @@ class QMIX(OptimizationAlgorithm):
             "grid_import_kwh": total_import,
             "grid_export_kwh": total_export,
             "pv_generation_kwh": total_pv,
-            "pv_curtailed_kwh": 0.0,
+            "pv_curtailed_kwh": total_curtailed,
             "self_consumption_pct": (
                 onsite_pv_used / total_pv * 100.0 if total_pv > 0 else 0.0
             ),
             "self_sufficiency_pct": (
-                onsite_pv_used / total_demand * 100.0 if total_demand > 0 else 0.0
+                min(100.0, onsite_pv_used / total_demand * 100.0)
+                if total_demand > 0
+                else 0.0
             ),
             "bess_cycles": (
                 throughput / (2.0 * total_capacity_kwh)

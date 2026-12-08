@@ -102,6 +102,12 @@ def _extract_building_params(
     district = scenario.district
     fallback_demand = shared_demand[:horizon]
     fallback_pv = shared_pv[:horizon] if shared_pv else tuple([0.0] * horizon)
+    # A building's own profile is the source of truth; the district forecast is
+    # only split across buildings when none of them carries its own PV profile.
+    has_pv_profiles = any(
+        b.pv_generation is not None and len(b.pv_generation.values) >= horizon
+        for b in district.buildings
+    )
 
     for idx, b in enumerate(district.buildings):
         profile = getattr(b, "energy_profile", None)
@@ -115,6 +121,8 @@ def _extract_building_params(
         pv_prof = getattr(b, "pv_generation", None)
         if pv_prof is not None and len(pv_prof.values) >= horizon:
             pv = np.array(pv_prof.values[:horizon], dtype=float)
+        elif has_pv_profiles:
+            pv = np.zeros(horizon)
         elif len(district.buildings) > 1:
             pv = np.array(fallback_pv, dtype=float) / len(district.buildings)
         else:
@@ -162,6 +170,19 @@ def _extract_building_params(
             )
         )
     return params
+
+
+def _pv_usable(bp: _BuildingParams) -> np.ndarray:
+    """PV that the primal balance can absorb; the rest is curtailed.
+
+    ponytail: without a battery, PV beyond demand + export capacity has
+    nowhere to go — cap usable PV input so the primal balance stays
+    feasible instead of curtailing implicitly via infeasibility. Assumes
+    full charge headroom every hour (ignores mid-episode SOC state);
+    upgrade path: an explicit curtailment variable + matching KKT terms.
+    """
+    usable: np.ndarray = np.minimum(bp.pv, bp.demand + bp.p_ch_max + bp.p_grid_max)
+    return usable
 
 
 def _solve_episode(
@@ -372,12 +393,7 @@ def _solve_episode(
         e_init = current_soc_inits[i] * bp.capacity_kwh
         e_min = bp.soc_min * bp.capacity_kwh
         e_max = bp.soc_max * bp.capacity_kwh
-        # ponytail: without a battery, PV beyond demand + export capacity has
-        # nowhere to go — cap usable PV input so the primal balance stays
-        # feasible instead of curtailing implicitly via infeasibility. Assumes
-        # full charge headroom every hour (ignores mid-episode SOC state);
-        # upgrade path: an explicit curtailment variable + matching KKT terms.
-        pv_usable = np.minimum(bp.pv, bp.demand + bp.p_ch_max + bp.p_grid_max)
+        pv_usable = _pv_usable(bp)
 
         for t in range(T):
             net_l = float(bp.demand[t] - pv_usable[t])
@@ -607,6 +623,7 @@ def _solve_episode(
                 "soc_kwh": b_e,
                 "soc": b_soc,
                 "net_load_kw": b_p_imp - b_p_exp,
+                "pv_curtailed_kw": bp.pv - _pv_usable(bp),
             }
         )
 
@@ -729,6 +746,7 @@ class DayAheadAggregator(OptimizationAlgorithm):
                 "soc_kwh": [],
                 "soc": [],
                 "net_load_kw": [],
+                "pv_curtailed_kw": [],
             }
             for _ in range(len(buildings))
         ]
@@ -866,6 +884,12 @@ class DayAheadAggregator(OptimizationAlgorithm):
                     for b_i in range(len(buildings))
                 ]
             )
+            b_curts = np.column_stack(
+                [
+                    np.concatenate(building_data_accum[b_i]["pv_curtailed_kw"])
+                    for b_i in range(len(buildings))
+                ]
+            )
 
             timestamps = list(sliced.demand.timestamps[:total_steps])
             b_names = [b.name for b in buildings]
@@ -887,6 +911,7 @@ class DayAheadAggregator(OptimizationAlgorithm):
                     "grid_import_kw": ("time", agg_import),
                     "grid_export_kw": ("time", agg_export),
                     "soc_kwh": ("time", np.sum(b_soc_kwhs, axis=1)),
+                    "curtailment_kw": ("time", np.sum(b_curts, axis=1)),
                     # Per-building variables with coordinate dimension 'building'
                     "building_demand_kw": (("time", "building"), b_demands),
                     "building_pv_kw": (("time", "building"), b_pvs),
@@ -898,6 +923,7 @@ class DayAheadAggregator(OptimizationAlgorithm):
                     "building_soc": (("time", "building"), b_socs),
                     "building_soe": (("time", "building"), b_soc_kwhs),
                     "building_net_load_kw": (("time", "building"), b_nets),
+                    "building_pv_curtailed_kw": (("time", "building"), b_curts),
                 },
                 coords={
                     "time": timestamps,
@@ -917,11 +943,14 @@ class DayAheadAggregator(OptimizationAlgorithm):
             demand_total_kwh = float(np.sum(b_demands) * dt_hours)
             grid_import_kwh = float(np.sum(agg_import) * dt_hours)
             grid_export_kwh = float(np.sum(agg_export) * dt_hours)
+            pv_curtailed_kwh = float(np.sum(b_curts) * dt_hours)
 
             sc_pct = (
                 float(
                     np.clip(
-                        100.0 * (pv_total_kwh - grid_export_kwh) / pv_total_kwh,
+                        100.0
+                        * (pv_total_kwh - grid_export_kwh - pv_curtailed_kwh)
+                        / pv_total_kwh,
                         0.0,
                         100.0,
                     )
@@ -961,7 +990,7 @@ class DayAheadAggregator(OptimizationAlgorithm):
                 "grid_import_kwh": round(grid_import_kwh, 4),
                 "grid_export_kwh": round(grid_export_kwh, 4),
                 "pv_generation_kwh": round(pv_total_kwh, 4),
-                "pv_curtailed_kwh": 0.0,
+                "pv_curtailed_kwh": round(pv_curtailed_kwh, 4),
                 "self_consumption_pct": round(sc_pct, 2),
                 "self_sufficiency_pct": round(ss_pct, 2),
                 "bess_cycles": round(
