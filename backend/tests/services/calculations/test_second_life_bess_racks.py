@@ -1368,3 +1368,244 @@ def test_integrated_second_life_bess_pipeline_end_to_end() -> None:
                 "dispatch": {"buy_prices_eur_per_kwh": [0.10]},
             }
         )
+
+
+def test_negative_prices_dp_discharges_early_to_absorb_deeper_negative_price() -> None:
+    """Regression (#335-1): nonconvex negative-price steps are solved exactly.
+
+    The pack starts full at a mildly negative price. Discharging 45 kWh into the
+    -0.01 step frees room to charge 50 kW at -0.10, which beats idling; the old
+    charge-only preference stayed idle (cost 0.0).
+    """
+    params: dict[str, Any] = {
+        "usable_capacity_kwh": 100.0,
+        "max_charge_kw": 50.0,
+        "max_discharge_kw": 50.0,
+        "buy_prices_eur_per_kwh": [-0.01, -0.10],
+        "dt_hours": 1.0,
+        "soc_min": 0.1,
+        "soc_max": 0.9,
+        "initial_soc": 0.9,
+        "charge_efficiency": 0.95,
+        "discharge_efficiency": 0.95,
+        "self_discharge_gamma": 0.0,
+        "degradation_cost_eur_per_kwh": 0.0,
+    }
+    ok_milp, milp_obj = _solve_dispatch_highs_milp_no_simul(params)
+    assert ok_milp
+    res = optimize_second_life_dispatch(params)
+    # Discharge 45.125 kW (47.5 kWh out of the pack) at -0.01, charge 50 kW at -0.10.
+    assert res["flexible_cost_eur"] == pytest.approx(-4.54875, abs=1e-9)
+    assert res["flexible_cost_eur"] == pytest.approx(milp_obj, abs=1e-6)
+    assert res["dp_objective_eur"] == pytest.approx(res["flexible_cost_eur"], abs=1e-9)
+    assert res["simultaneous_charge_discharge_steps"] == 0
+
+
+def test_negative_prices_dp_never_worse_than_no_simul_milp_fuzz() -> None:
+    """Regression (#335-1): DP cost <= HiGHS MILP (no simultaneous charge/discharge).
+
+    With degradation 0 every negative price makes the step cost nonconvex. The
+    MILP stops at its default relative gap, so the DP may be slightly below it,
+    never above.
+    """
+    rng = random.Random(33501)
+    checked = 0
+    for _ in range(120):
+        n = rng.randint(2, 12)
+        params: dict[str, Any] = {
+            "usable_capacity_kwh": 100.0,
+            "max_charge_kw": rng.choice([20.0, 40.0, 60.0]),
+            "max_discharge_kw": rng.choice([20.0, 40.0, 60.0]),
+            "buy_prices_eur_per_kwh": [
+                round(rng.uniform(-0.8, 0.3), 3) for _ in range(n)
+            ],
+            "load_kw": [round(rng.uniform(-30.0, 40.0), 2) for _ in range(n)],
+            "dt_hours": 1.0,
+            "soc_min": 0.1,
+            "soc_max": 0.9,
+            "initial_soc": round(rng.uniform(0.1, 0.9), 3),
+            "degradation_cost_eur_per_kwh": rng.choice([0.0, 0.0, 0.03]),
+            "self_discharge_gamma": rng.choice([0.0, 0.001, 0.05]),
+            "feeder_import_cap_kw": rng.choice([None, 60.0]),
+            "feeder_export_cap_kw": rng.choice([None, 50.0]),
+        }
+        if rng.random() < 0.3:
+            params["terminal_soc_target"] = round(rng.uniform(0.2, 0.8), 3)
+        try:
+            res = optimize_second_life_dispatch(params)
+        except ValueError:
+            continue
+        ok_milp, milp_obj = _solve_dispatch_highs_milp_no_simul(params)
+        if not ok_milp:
+            continue
+        checked += 1
+        assert res["simultaneous_charge_discharge_steps"] == 0
+        assert res["flexible_cost_eur"] <= milp_obj + 1e-6, params
+    assert checked >= 100
+
+
+def test_screening_rejects_modules_at_eol_floor_and_pipeline_uses_same_floor() -> None:
+    """Regression (#335-2): screening and economics share one SOH floor.
+
+    A module at exactly the floor has no service life left before EOL, so it is
+    rejected instead of passing screening and crashing the economics stage.
+    """
+    at_floor = [
+        {
+            "module_id": f"m{i}",
+            "nominal_capacity_kwh": 15.0,
+            "soh": 0.60,
+            "internal_resistance_ohm": 0.02,
+            "nominal_voltage_v": 48.0,
+        }
+        for i in range(8)
+    ]
+    screened = synthesize_second_life_racks(
+        {"modules": at_floor, "modules_per_string": 4}
+    )
+    assert screened["rejected_module_count"] == 8
+    assert screened["num_strings"] == 0
+
+    dispatch = {
+        "buy_prices_eur_per_kwh": [0.05] * 8 + [0.28] * 8 + [0.02] * 8,
+        "load_kw": [20.0] * 24,
+        "dt_hours": 1.0,
+    }
+    with pytest.raises(ValueError, match="No valid series strings"):
+        analyze_second_life_bess_racks(
+            {
+                "binning": {"modules": at_floor, "modules_per_string": 4},
+                "dispatch": dispatch,
+            }
+        )
+
+    # A lower screening floor carries into economics: SOH 0.55 modules have
+    # 0.05 of SOH budget left above a 0.50 EOL instead of failing a 0.60 default.
+    lower_floor = [{**m, "soh": 0.55} for m in at_floor]
+    out = analyze_second_life_bess_racks(
+        {
+            "binning": {
+                "modules": lower_floor,
+                "modules_per_string": 4,
+                "min_soh_threshold": 0.50,
+            },
+            "dispatch": dispatch,
+        }
+    )
+    assert out["economics"]["eol_soh_threshold"] == pytest.approx(0.50)
+    assert out["economics"]["initial_soh"] == pytest.approx(0.55)
+    assert out["economics"]["rul_years"] > 0.0
+
+
+def test_pipeline_naive_rack_socs_follow_naive_trajectory() -> None:
+    """Regression (#335-3): naive split is simulated from its own SoC state."""
+    modules = [
+        {
+            "module_id": f"m_{i}",
+            "nominal_capacity_kwh": 15.0,
+            "soh": 0.88 if i % 2 == 0 else 0.68,
+            "internal_resistance_ohm": 0.012 if i % 2 == 0 else 0.030,
+            "nominal_voltage_v": 48.0,
+        }
+        for i in range(12)
+    ]
+    out = analyze_second_life_bess_racks(
+        {
+            "binning": {"modules": modules, "modules_per_string": 4},
+            "dispatch": {
+                "buy_prices_eur_per_kwh": [0.05] * 8 + [0.28] * 8 + [0.02] * 8,
+                "load_kw": [20.0] * 24,
+                "dt_hours": 1.0,
+                "initial_soc": 0.50,
+                "terminal_soc_target": 0.50,
+                "self_discharge_gamma": 0.001,
+                "degradation_cost_eur_per_kwh": 0.02,
+            },
+        }
+    )
+    racks = out["binning"]["racks"]
+    disp = out["dispatch"]
+    alpha = 1.0 - disp["self_discharge_gamma"]
+    socs = [0.5] * len(racks)
+    naive_losses: list[float] = []
+    for t in range(disp["n_steps"]):
+        step = allocate_parallel_rack_power(
+            {
+                "racks": [
+                    {
+                        "rack_id": r["rack_id"],
+                        "usable_capacity_kwh": r["usable_capacity_kwh"],
+                        "soc": socs[i] * alpha,
+                        "soc_min": 0.1,
+                        "soc_max": 0.9,
+                        "effective_resistance_ohm": r["effective_resistance_ohm"],
+                        "nominal_voltage_v": r["nominal_voltage_v"],
+                        "max_charge_kw": r["max_charge_kw"],
+                        "max_discharge_kw": r["max_discharge_kw"],
+                        "charge_efficiency": 0.95,
+                        "discharge_efficiency": 0.95,
+                    }
+                    for i, r in enumerate(racks)
+                ],
+                "requested_power_kw": disp["schedule"]["discharge_kw"][t]
+                - disp["schedule"]["charge_kw"][t],
+                "dt_hours": 1.0,
+                "allow_curtailment": True,
+            }
+        )
+        naive_losses.append(step["naive_ohmic_loss_kwh"])
+        socs = [a["naive_next_soc"] for a in step["allocations"]]
+
+    sharing = out["rack_sharing"]
+    assert sharing["final_naive_rack_socs"] == pytest.approx(socs, abs=1e-12)
+    assert sharing["total_naive_ohmic_loss_kwh"] == pytest.approx(
+        math.fsum(naive_losses), abs=1e-12
+    )
+    # Equal-power sharing drifts the racks apart differently than KKT sharing.
+    assert sharing["final_naive_rack_socs"] != pytest.approx(
+        sharing["final_optimal_rack_socs"], abs=1e-3
+    )
+
+
+def test_binning_with_mixed_module_voltages_never_loses_capacity() -> None:
+    """Regression (#335-4): string energy is min(Ah) * sum(V), not Ah alone."""
+
+    def _mod(mid: str, ah: float, volts: float, soh: float) -> dict[str, Any]:
+        return {
+            "module_id": mid,
+            "nominal_capacity_kwh": ah * volts / 1000.0 / soh,
+            "soh": soh,
+            "internal_resistance_ohm": 0.02,
+            "nominal_voltage_v": volts,
+        }
+
+    # Two module families (51.8 V and 44.4 V). Ah-only sorting pairs A+B and
+    # C+D: 59*96.2 + 40*96.2 Wh = 9.5238 kWh. Pairing within each voltage
+    # class gives 58*103.6 + 40*88.8 Wh = 9.5608 kWh, the best of all pairings.
+    mods = [
+        _mod("A", 60.0, 51.8, 0.80),
+        _mod("C", 58.0, 51.8, 0.78),
+        _mod("B", 59.0, 44.4, 0.80),
+        _mod("D", 40.0, 44.4, 0.65),
+    ]
+    res = synthesize_second_life_racks({"modules": mods, "modules_per_string": 2})
+    assert res["binned_usable_capacity_kwh"] == pytest.approx(9.5608, abs=1e-9)
+    assert res["unlocked_capacity_kwh"] >= 0.0
+    assert res["capacity_gain_pct"] >= 0.0
+
+    rng = random.Random(33504)
+    for _ in range(200):
+        n = rng.randint(2, 12)
+        pool = [
+            _mod(
+                f"m{i}",
+                rng.uniform(30.0, 70.0),
+                rng.choice([44.4, 51.8, 58.4]),
+                rng.uniform(0.65, 0.95),
+            )
+            for i in range(n)
+        ]
+        fuzz = synthesize_second_life_racks(
+            {"modules": pool, "modules_per_string": rng.randint(1, 4)}
+        )
+        assert fuzz["unlocked_capacity_kwh"] >= -1e-9

@@ -11,7 +11,7 @@ Regulation 2023/1542):
    allocation across heterogeneous parallel racks via KKT breakpoint active-set
    water-filling vs naive equal-power sharing.
 3. ``optimize_second_life_dispatch`` — exact multi-period arbitrage and
-   peak-shaving dispatch via piecewise-linear convex Slope Trick DP (supporting
+   peak-shaving dispatch via exact piecewise-linear Slope Trick DP (supporting
    ``gamma == 0`` and ``gamma > 0``, negative electricity prices without
    simultaneous charge/discharge, asymmetric efficiencies, throughput
    degradation, feeder import/export caps, and fixed or free terminal SoC)
@@ -294,8 +294,9 @@ def synthesize_second_life_racks(params: Mapping[str, Any]) -> dict[str, Any]:
               ``internal_resistance_ohm`` (Ohm), ``nominal_voltage_v`` (V),
               and optional ``module_id``, ``cycle_count``, ``chemistry``.
             - ``modules_per_string`` (int): Series modules per string (>= 1).
-            - ``min_soh_threshold`` (float, optional): Screening SOH floor
-              (default 0.60).
+            - ``min_soh_threshold`` (float, optional): Screening SOH floor;
+              modules must be strictly above it (default 0.60, the default
+              economics EOL threshold, where no service life remains).
             - ``max_resistance_ohm`` (float | None, optional): Screening DC
               internal resistance ceiling in Ohm (default None).
             - ``reference_crate`` (float, optional): Reference C-rate for
@@ -342,7 +343,7 @@ def synthesize_second_life_racks(params: Mapping[str, Any]) -> dict[str, Any]:
     rejected: list[dict[str, Any]] = []
     for mod in parsed_modules:
         reasons: list[str] = []
-        if mod["soh"] < min_soh_threshold:
+        if mod["soh"] <= min_soh_threshold:
             reasons.append("below_min_soh_threshold")
         if (
             max_resistance_ohm is not None
@@ -354,21 +355,36 @@ def synthesize_second_life_racks(params: Mapping[str, Any]) -> dict[str, Any]:
         else:
             qualified.append(mod)
 
-    # Globally optimal series bottleneck binning: descending usable Ah capacity,
-    # breaking ties by ascending DC internal resistance and descending SOH.
-    binned_order = sorted(
-        qualified,
-        key=lambda m: (
+    # Series bottleneck binning. With one nominal voltage, descending usable Ah
+    # is optimal (ties broken by ascending DC resistance and descending SOH).
+    # With mixed voltages, string energy min(Ah) * sum(V) also depends on how
+    # voltage classes mix, so keep the best of: global Ah order, Ah order within
+    # each voltage class, and input order (binning never loses capacity).
+    def _ah_key(m: dict[str, Any]) -> tuple[float, float, float, str]:
+        return (
             -m["usable_charge_ah"],
             m["internal_resistance_ohm"],
             -m["soh"],
             m["module_id"],
-        ),
-    )
+        )
 
+    candidate_orders = [
+        sorted(qualified, key=_ah_key),
+        sorted(qualified, key=lambda m: (-m["nominal_voltage_v"], *_ah_key(m))),
+        list(qualified),
+    ]
     binned_strings, binned_unassigned = _assemble_strings(
-        binned_order, modules_per_string, reference_crate, prefix="rack"
+        candidate_orders[0], modules_per_string, reference_crate, prefix="rack"
     )
+    best_kwh = math.fsum(s["usable_capacity_kwh"] for s in binned_strings)
+    for order in candidate_orders[1:]:
+        cand_strings, cand_unassigned = _assemble_strings(
+            order, modules_per_string, reference_crate, prefix="rack"
+        )
+        cand_kwh = math.fsum(s["usable_capacity_kwh"] for s in cand_strings)
+        if cand_kwh > best_kwh + _TOL * max(1.0, best_kwh):
+            binned_strings, binned_unassigned = cand_strings, cand_unassigned
+            best_kwh = cand_kwh
     unsorted_strings, unsorted_unassigned = _assemble_strings(
         qualified, modules_per_string, reference_crate, prefix="unsorted_rack"
     )
@@ -1219,34 +1235,201 @@ def _step_energy_cost_no_simul(
     )
 
 
-def _lower_convex_hull_segments(
-    points: Sequence[tuple[float, float]],
-) -> tuple[float, float, list[tuple[float, float]]]:
-    """Compute exact lower convex hull of sorted 2D points ``(u, cost)``."""
-    hull: list[tuple[float, float]] = []
-    for pt in points:
-        if hull and abs(pt[0] - hull[-1][0]) <= 1e-13:
-            if pt[1] < hull[-1][1]:
-                hull[-1] = pt
+_PiecewiseLinear = tuple[list[float], list[float]]
+
+
+def _pl_eval(xs: Sequence[float], ys: Sequence[float], x: float) -> float:
+    """Evaluate a continuous piecewise-linear function, clamped to its domain."""
+    if x <= xs[0]:
+        return ys[0]
+    if x >= xs[-1]:
+        return ys[-1]
+    k = bisect.bisect_right(xs, x) - 1
+    x0 = xs[k]
+    x1 = xs[k + 1]
+    return ys[k] + (ys[k + 1] - ys[k]) * ((x - x0) / (x1 - x0))
+
+
+def _pl_simplify(xs: list[float], ys: list[float]) -> _PiecewiseLinear:
+    """Drop duplicate abscissae and collinear interior breakpoints."""
+    out_x: list[float] = [xs[0]]
+    out_y: list[float] = [ys[0]]
+    for x, y in zip(xs[1:], ys[1:], strict=True):
+        if x - out_x[-1] <= 1e-12 * max(1.0, abs(x)):
+            out_y[-1] = min(out_y[-1], y)
             continue
-        while len(hull) >= 2:
-            x1, y1 = hull[-2]
-            x2, y2 = hull[-1]
-            x3, y3 = pt
-            cross = (x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1)
-            if cross <= 1e-14:
-                hull.pop()
-            else:
-                break
-        hull.append(pt)
-    u0, y0 = hull[0]
-    segs: list[tuple[float, float]] = []
-    for idx in range(len(hull) - 1):
-        du = hull[idx + 1][0] - hull[idx][0]
-        if du > 1e-14:
-            slope = (hull[idx + 1][1] - hull[idx][1]) / du
-            segs.append((du, slope))
-    return u0, y0, segs
+        if len(out_x) >= 2:
+            x0, y0 = out_x[-2], out_y[-2]
+            x1, y1 = out_x[-1], out_y[-1]
+            interp = y0 + (y - y0) * ((x1 - x0) / (x - x0))
+            if abs(y1 - interp) <= 1e-12 * max(1.0, abs(y1)):
+                out_x[-1] = x
+                out_y[-1] = y
+                continue
+        out_x.append(x)
+        out_y.append(y)
+    return out_x, out_y
+
+
+def _pl_lower_envelope(
+    pieces: Sequence[_PiecewiseLinear], lo: float, hi: float
+) -> _PiecewiseLinear:
+    """Exact lower envelope on ``[lo, hi]`` of continuous piecewise-linear pieces."""
+    grid_set = {lo, hi}
+    for p_xs, _ in pieces:
+        for x in p_xs:
+            if lo < x < hi:
+                grid_set.add(x)
+    grid = sorted(grid_set)
+    n_grid = len(grid)
+    values: list[list[float | None]] = []
+    for p_xs, p_ys in pieces:
+        tol_lo = 1e-12 * max(1.0, abs(p_xs[0]))
+        tol_hi = 1e-12 * max(1.0, abs(p_xs[-1]))
+        row: list[float | None] = [
+            _pl_eval(p_xs, p_ys, g)
+            if p_xs[0] - tol_lo <= g <= p_xs[-1] + tol_hi
+            else None
+            for g in grid
+        ]
+        values.append(row)
+
+    out_x: list[float] = []
+    out_y: list[float] = []
+    for k in range(n_grid):
+        at_k = [row[k] for row in values if row[k] is not None]
+        if at_k:
+            out_x.append(grid[k])
+            out_y.append(min(v for v in at_k if v is not None))
+        if k == n_grid - 1:
+            break
+        lines = [
+            (v0, v1)
+            for row in values
+            if (v0 := row[k]) is not None and (v1 := row[k + 1]) is not None
+        ]
+        crossings: list[float] = []
+        for i in range(len(lines)):
+            for j in range(i + 1, len(lines)):
+                d0 = lines[i][0] - lines[j][0]
+                d1 = lines[i][1] - lines[j][1]
+                if d0 * d1 < 0.0:
+                    crossings.append(d0 / (d0 - d1))
+        width = grid[k + 1] - grid[k]
+        for frac in sorted(crossings):
+            out_x.append(grid[k] + frac * width)
+            out_y.append(min(v0 + frac * (v1 - v0) for v0, v1 in lines))
+    if not out_x:
+        raise ValueError(
+            "Dispatch problem is infeasible: empty value-function domain "
+            f"[{lo}, {hi}] kWh"
+        )
+    return _pl_simplify(out_x, out_y)
+
+
+def _pl_dispatch_step(
+    value_next: _PiecewiseLinear,
+    h_us: Sequence[float],
+    h_vals: Sequence[float],
+    alpha: float,
+    e_lo: float,
+    e_hi: float,
+) -> _PiecewiseLinear:
+    """Exact Bellman step for a general (possibly nonconvex) PL value function.
+
+    Computes ``V_t(E) = min_u h(u) + V_{t+1}(alpha * E + u)`` on ``[e_lo, e_hi]``,
+    where ``h`` is the continuous PL step cost with breakpoints ``(h_us, h_vals)``.
+    On every linear piece of ``h`` the minimum is attained at a piece endpoint or
+    where ``alpha * E + u`` sits on a local minimum of ``V_{t+1}(z) + s z``, so the
+    lower envelope of those candidates is exact.
+    """
+    f_xs, f_ys = value_next
+    f_lo = f_xs[0]
+    f_hi = f_xs[-1]
+    f_slopes = [
+        (f_ys[i + 1] - f_ys[i]) / (f_xs[i + 1] - f_xs[i]) for i in range(len(f_xs) - 1)
+    ]
+    pieces: list[_PiecewiseLinear] = [
+        ([x - u_k for x in f_xs], [y + h_k for y in f_ys])
+        for u_k, h_k in zip(h_us, h_vals, strict=True)
+    ]
+    for j in range(len(h_us) - 1):
+        a = h_us[j]
+        b = h_us[j + 1]
+        if b - a <= 1e-14:
+            continue
+        s = (h_vals[j + 1] - h_vals[j]) / (b - a)
+        for i, (x_i, f_i) in enumerate(zip(f_xs, f_ys, strict=True)):
+            left_ok = i == 0 or f_slopes[i - 1] + s <= 1e-12
+            right_ok = i == len(f_xs) - 1 or f_slopes[i] + s >= -1e-12
+            if (i == 0 or i == len(f_xs) - 1) or (left_ok and right_ok):
+                pieces.append(
+                    ([x_i - b, x_i - a], [h_vals[j + 1] + f_i, h_vals[j] + f_i])
+                )
+
+    y_lo = max(alpha * e_lo, f_lo - h_us[-1])
+    y_hi = min(alpha * e_hi, f_hi - h_us[0])
+    if y_lo > y_hi:
+        if y_lo > y_hi + _FEAS_TOL:
+            raise ValueError(
+                "Dispatch problem is infeasible: reachable energy does not "
+                f"intersect [{e_lo}, {e_hi}] kWh"
+            )
+        y_lo = y_hi = 0.5 * (y_lo + y_hi)
+    w_xs, w_ys = _pl_lower_envelope(pieces, y_lo, y_hi)
+    return [x / alpha for x in w_xs], w_ys
+
+
+def _pl_argmin_step(
+    value_next: _PiecewiseLinear,
+    h_us: Sequence[float],
+    h_vals: Sequence[float],
+    y: float,
+) -> float:
+    """Return the exact minimizer ``u`` of ``h(u) + V_{t+1}(y + u)``."""
+    f_xs, f_ys = value_next
+    u_lo = max(h_us[0], f_xs[0] - y)
+    u_hi = min(h_us[-1], f_xs[-1] - y)
+    if u_lo > u_hi:
+        return 0.5 * (u_lo + u_hi)
+    candidates = [u_lo, u_hi]
+    candidates.extend(u for u in h_us if u_lo < u < u_hi)
+    candidates.extend(x - y for x in f_xs if u_lo < x - y < u_hi)
+    best_u = u_lo
+    best_cost = math.inf
+    for u in candidates:
+        cost = _pl_eval(h_us, h_vals, u) + _pl_eval(f_xs, f_ys, y + u)
+        if cost < best_cost - 1e-12 * max(1.0, abs(cost)) or (
+            cost <= best_cost + 1e-12 * max(1.0, abs(cost)) and abs(u) < abs(best_u)
+        ):
+            best_u = u
+            best_cost = min(best_cost, cost)
+    return best_u
+
+
+def _curve_to_pl(curve: _SlopeTrickCurve) -> _PiecewiseLinear:
+    xs = [curve.left_x]
+    ys = [curve.left_y]
+    for block in curve.blocks:
+        for raw_s, raw_w in block:
+            width = raw_w * curve.w_scale
+            if width <= 1e-14:
+                continue
+            xs.append(xs[-1] + width)
+            ys.append(ys[-1] + raw_s * curve.s_scale * width)
+    return xs, ys
+
+
+def _pl_to_curve_if_convex(value: _PiecewiseLinear) -> _SlopeTrickCurve | None:
+    xs, ys = value
+    slopes = [(ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]) for i in range(len(xs) - 1)]
+    for i in range(len(slopes) - 1):
+        if slopes[i] > slopes[i + 1] + 1e-12 * max(1.0, abs(slopes[i])):
+            return None
+    curve = _SlopeTrickCurve(xs[0], ys[0])
+    for i, slope in enumerate(slopes):
+        curve.insert_segment(slope, xs[i + 1] - xs[i])
+    return curve
 
 
 def _build_step_transition(
@@ -1263,7 +1446,7 @@ def _build_step_transition(
     exp_cap: float | None,
     step_idx: int,
 ) -> dict[str, Any]:
-    """Construct exact feasible interval and convex piecewise-linear step cost h_t(u)."""
+    """Construct exact feasible interval and piecewise-linear step cost h_t(u)."""
     p_c_lo = 0.0 if exp_cap is None else max(0.0, -exp_cap - load_kw)
     p_c_hi = p_c_max if imp_cap is None else min(p_c_max, imp_cap - load_kw)
     charge_ok = p_c_lo <= p_c_hi + _FEAS_TOL
@@ -1339,7 +1522,6 @@ def _build_step_transition(
             "h_u_min": h_u_min,
             "segments": discharge_segs,
             "nonconvex_deep_negative": False,
-            "charge_only_info": None,
         }
 
     if charge_ok and not discharge_ok:
@@ -1353,7 +1535,6 @@ def _build_step_transition(
             "h_u_min": h_u_min,
             "segments": charge_segs,
             "nonconvex_deep_negative": False,
-            "charge_only_info": None,
         }
 
     # Both discharge and charge branches are feasible (they meet at u = 0).
@@ -1366,62 +1547,18 @@ def _build_step_transition(
             is_convex = False
             break
 
-    if is_convex:
-        h_u_min = _step_energy_cost_no_simul(
-            u_min, load_kw, buy_price, sell_price, eta_c, eta_d, deg_cost, dt_hours
-        )
-        return {
-            "u_min": u_min,
-            "u_max": u_max,
-            "h_u_min": h_u_min,
-            "segments": combined_segs,
-            "nonconvex_deep_negative": False,
-            "charge_only_info": None,
-        }
-
-    # Deeply negative price regime (pi < -deg * (1 + eta_c*eta_d)/(1 - eta_c*eta_d)):
-    # Prepare both the exact charge-only branch [0, u_c_max] (preferred whenever
-    # terminal feasibility allows it) and the exact lower-convex-hull fallback
-    # over [u_d_min, u_c_max] when forced terminal drawdown requires u < 0.
-    h_zero = _step_energy_cost_no_simul(
-        0.0, load_kw, buy_price, sell_price, eta_c, eta_d, deg_cost, dt_hours
+    # Negative-price regime: charging earns more per stored kWh than discharging,
+    # so h_t is concave at u = 0. The DP handles these steps exactly with a
+    # general piecewise-linear value function (see ``_pl_dispatch_step``).
+    h_u_min = _step_energy_cost_no_simul(
+        u_min, load_kw, buy_price, sell_price, eta_c, eta_d, deg_cost, dt_hours
     )
-    charge_only_info = (0.0, u_c_max, h_zero, charge_segs)
-
-    candidate_us = sorted(
-        {
-            u_d_min,
-            0.0,
-            u_c_max,
-            *(
-                [-(load_kw * dt_hours) / eta_d]
-                if u_d_min < -(load_kw * dt_hours) / eta_d < 0.0
-                else []
-            ),
-            *(
-                [-eta_c * load_kw * dt_hours]
-                if 0.0 < -eta_c * load_kw * dt_hours < u_c_max
-                else []
-            ),
-        }
-    )
-    pts = [
-        (
-            u_val,
-            _step_energy_cost_no_simul(
-                u_val, load_kw, buy_price, sell_price, eta_c, eta_d, deg_cost, dt_hours
-            ),
-        )
-        for u_val in candidate_us
-    ]
-    hull_u0, hull_y0, hull_segs = _lower_convex_hull_segments(pts)
     return {
-        "u_min": hull_u0,
-        "u_max": u_c_max,
-        "h_u_min": hull_y0,
-        "segments": hull_segs,
-        "nonconvex_deep_negative": True,
-        "charge_only_info": charge_only_info,
+        "u_min": u_min,
+        "u_max": u_max,
+        "h_u_min": h_u_min,
+        "segments": combined_segs,
+        "nonconvex_deep_negative": not is_convex,
     }
 
 
@@ -1512,8 +1649,10 @@ def _evaluate_schedule(
 def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
     """Solve exact multi-period BESS arbitrage and peak-shaving dispatch.
 
-    Uses exact piecewise-linear convex Slope Trick dynamic programming with
-    O(1) lazy self-discharge scaling and O(T) backtracking memory. Supports
+    Uses exact piecewise-linear Slope Trick dynamic programming with O(1) lazy
+    self-discharge scaling on convex steps; negative-price steps, whose cost is
+    nonconvex without simultaneous charge/discharge, switch to an exact general
+    piecewise-linear value function until it is convex again. Supports
     ``gamma == 0`` (lossless) and ``gamma > 0`` (self-discharge), negative
     electricity prices without simultaneous charge/discharge, asymmetric
     efficiencies, throughput degradation cost, feeder import/export caps, and
@@ -1826,8 +1965,11 @@ def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         feas_min[t] = lo_t
         feas_max[t] = hi_t
 
-    # 3) Backward Slope Trick DP: V_t(E_t) = min_u { h_t(u) + V_{t+1}(alpha * E_t + u) }
-    # Slopes contract by alpha <= 1 at each step (never overflow to +-inf/NaN).
+    # 3) Backward DP: V_t(E_t) = min_u { h_t(u) + V_{t+1}(alpha * E_t + u) }
+    # Convex steps use the Slope Trick curve; slopes contract by alpha <= 1 at
+    # each step (never overflow to +-inf/NaN). A nonconvex (negative-price) step
+    # switches to an exact general piecewise-linear value function, which goes
+    # back to the Slope Trick curve as soon as it is convex again.
     curve = _SlopeTrickCurve(feas_min[n_steps], 0.0)
     if feas_max[n_steps] > feas_min[n_steps]:
         curve.insert_segment(0.0, feas_max[n_steps] - feas_min[n_steps])
@@ -1835,32 +1977,42 @@ def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
     step_records: list[
         tuple[float, float, float, float, tuple[tuple[float, float], ...]]
     ] = [(0.0, 0.0, 0.0, 0.0, ())] * n_steps
+    pl_records: list[tuple[_PiecewiseLinear, list[float], list[float]] | None] = [
+        None
+    ] * n_steps
+    pl_value: _PiecewiseLinear | None = None
     deep_negative_steps = 0
 
     for t in range(n_steps - 1, -1, -1):
-        v_left = curve.left_x
-        v_right = curve.right_x
         tr = transitions[t]
-
         u_min = tr["u_min"]
         u_max = tr["u_max"]
         h_u_min = tr["h_u_min"]
         h_segments = tr["segments"]
 
-        if tr["nonconvex_deep_negative"] and tr["charge_only_info"] is not None:
+        if tr["nonconvex_deep_negative"]:
             deep_negative_steps += 1
-            c_u_min, c_u_max, c_h0, c_segs = tr["charge_only_info"]
-            # Prefer exact charge-only branch only when V_t remains feasible
-            # inside [feas_min[t], feas_max[t]] after dividing by alpha.
-            if (
-                v_left - c_u_max <= alpha * feas_max[t]
-                and v_right - c_u_min >= alpha * feas_min[t]
-            ):
-                u_min = c_u_min
-                u_max = c_u_max
-                h_u_min = c_h0
-                h_segments = c_segs
+            if pl_value is None:
+                pl_value = _curve_to_pl(curve)
 
+        if pl_value is not None:
+            h_us = [u_min]
+            h_vals = [h_u_min]
+            for w, s in h_segments:
+                h_us.append(h_us[-1] + w)
+                h_vals.append(h_vals[-1] + w * s)
+            pl_records[t] = (pl_value, h_us, h_vals)
+            pl_value = _pl_dispatch_step(
+                pl_value, h_us, h_vals, alpha, feas_min[t], feas_max[t]
+            )
+            convex_curve = _pl_to_curve_if_convex(pl_value)
+            if convex_curve is not None:
+                curve = convex_curve
+                pl_value = None
+            continue
+
+        v_left = curve.left_x
+        v_right = curve.right_x
         # Reflect h_t(u) -> h_tilde_t(v) = h_t(-v) on [-u_max, -u_min]
         v_min = -u_max
         v_max = -u_min
@@ -1879,13 +2031,19 @@ def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         curve.clip_domain(feas_min[t], feas_max[t])
         curve.maybe_renormalize()
 
-    dp_obj_eur = curve.left_y
+    dp_obj_eur = curve.left_y if pl_value is None else _pl_eval(*pl_value, e0)
 
     # 4) Exact O(T) unconditionally contractive forward primal rollout from e0
     u_opt = [0.0] * n_steps
     e_curr = e0
     for t in range(n_steps):
         y = alpha * e_curr
+        pl_record = pl_records[t]
+        if pl_record is not None:
+            u_star = _pl_argmin_step(pl_record[0], pl_record[1], pl_record[2], y)
+            u_opt[t] = u_star
+            e_curr = min(feas_max[t + 1], max(feas_min[t + 1], y + u_star))
+            continue
         v_min, v_max, v_left, v_right, seg_pairs = step_records[t]
         v_cum = v_min
         v_star = v_max
@@ -1968,7 +2126,7 @@ def optimize_second_life_dispatch(params: Mapping[str, Any]) -> dict[str, Any]:
         dt_hours,
     )
 
-    # Guard for rare deeply-negative-price forced-discharge convex-hull fallback
+    # Numerical safety guard: the baseline is feasible, so the exact DP never loses
     if flex_eval["total_cost_eur"] > base_eval["total_cost_eur"] + _TOL:
         flex_eval = dict(base_eval)
 
@@ -2401,7 +2559,8 @@ def analyze_second_life_bess_racks(params: Mapping[str, Any]) -> dict[str, Any]:
             - ``economics`` (Mapping, optional): Overrides for
               ``evaluate_second_life_economics`` (``nominal_capacity_kwh``,
               ``initial_soh``, ``annual_discharged_kwh``, ``annual_revenue_eur``
-              default from stages 1-2).
+              default from stages 1-2; ``eol_soh_threshold`` defaults to the
+              binning ``min_soh_threshold``).
 
     Returns:
         Dict with keys ``binning``, ``dispatch``, ``rack_sharing``,
@@ -2480,38 +2639,45 @@ def analyze_second_life_bess_racks(params: Mapping[str, Any]) -> dict[str, Any]:
 
     charge_sched = dispatch_result["schedule"]["charge_kw"]
     discharge_sched = dispatch_result["schedule"]["discharge_kw"]
-    for t in range(dispatch_result["n_steps"]):
-        req_kw = discharge_sched[t] - charge_sched[t]
-        racks_step_opt = [
+
+    def _step_alloc(rack_socs: Sequence[float], req_kw: float) -> dict[str, Any]:
+        return allocate_parallel_rack_power(
             {
-                "rack_id": r["rack_id"],
-                "usable_capacity_kwh": r["usable_capacity_kwh"],
-                "soc": rack_socs_opt[idx] * alpha,
-                "soc_min": soc_min,
-                "soc_max": soc_max,
-                "effective_resistance_ohm": r["effective_resistance_ohm"],
-                "nominal_voltage_v": r["nominal_voltage_v"],
-                "max_charge_kw": r["max_charge_kw"],
-                "max_discharge_kw": r["max_discharge_kw"],
-                "charge_efficiency": eta_c,
-                "discharge_efficiency": eta_d,
-            }
-            for idx, r in enumerate(racks_meta)
-        ]
-        step_alloc = allocate_parallel_rack_power(
-            {
-                "racks": racks_step_opt,
+                "racks": [
+                    {
+                        "rack_id": r["rack_id"],
+                        "usable_capacity_kwh": r["usable_capacity_kwh"],
+                        "soc": rack_socs[idx] * alpha,
+                        "soc_min": soc_min,
+                        "soc_max": soc_max,
+                        "effective_resistance_ohm": r["effective_resistance_ohm"],
+                        "nominal_voltage_v": r["nominal_voltage_v"],
+                        "max_charge_kw": r["max_charge_kw"],
+                        "max_discharge_kw": r["max_discharge_kw"],
+                        "charge_efficiency": eta_c,
+                        "discharge_efficiency": eta_d,
+                    }
+                    for idx, r in enumerate(racks_meta)
+                ],
                 "requested_power_kw": req_kw,
                 "dt_hours": dt_hours,
                 "allow_curtailment": True,
             }
         )
+
+    for t in range(dispatch_result["n_steps"]):
+        req_kw = discharge_sched[t] - charge_sched[t]
+
+        # The optimal and naive splits each follow their own SoC trajectory.
+        step_alloc = _step_alloc(rack_socs_opt, req_kw)
+        naive_alloc = _step_alloc(rack_socs_naive, req_kw)
         opt_loss_kwh_terms.append(step_alloc["optimal_ohmic_loss_kwh"])
-        naive_loss_kwh_terms.append(step_alloc["naive_ohmic_loss_kwh"])
+        naive_loss_kwh_terms.append(naive_alloc["naive_ohmic_loss_kwh"])
         max_kkt_res = max(max_kkt_res, step_alloc["kkt_max_residual"])
         total_prevented_cutoffs += len(step_alloc["prevented_cutoff_racks"])
         for idx, alloc in enumerate(step_alloc["allocations"]):
             rack_socs_opt[idx] = alloc["optimal_next_soc"]
+        for idx, alloc in enumerate(naive_alloc["allocations"]):
             rack_socs_naive[idx] = alloc["naive_next_soc"]
 
     total_opt_ohmic_loss_kwh = math.fsum(opt_loss_kwh_terms)
@@ -2551,6 +2717,10 @@ def analyze_second_life_bess_racks(params: Mapping[str, Any]) -> dict[str, Any]:
     econ_params = dict(economics_overrides)
     econ_params.setdefault("nominal_capacity_kwh", pack_nominal_kwh)
     econ_params.setdefault("initial_soh", min(1.0, weighted_initial_soh))
+    econ_params.setdefault(
+        "eol_soh_threshold",
+        binning_params.get("min_soh_threshold", _DEFAULT_MIN_SOH_THRESHOLD),
+    )
     econ_params.setdefault("annual_discharged_kwh", annual_discharged_kwh)
     econ_params.setdefault("annual_charged_kwh", annual_charged_kwh)
     econ_params.setdefault("round_trip_efficiency", eta_c * eta_d)
