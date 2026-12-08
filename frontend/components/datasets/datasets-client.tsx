@@ -104,7 +104,7 @@ export function DatasetsClient({
       )}
 
       {/* ── Empty state ── */}
-      {!loading && !hasDatasets && (
+      {!loading && !error && !hasDatasets && (
         <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
           <EmptyState
             variant="dashed"
