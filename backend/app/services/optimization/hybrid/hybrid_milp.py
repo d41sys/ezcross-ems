@@ -22,6 +22,7 @@ from numpy.typing import NDArray
 from app.services.optimization.hybrid.warmstart_predictor import (
     XGBoostWarmStart,
     _clean_float,
+    _clean_power,
     _validate_finite_scalar,
     get_warmstart_predictor,
 )
@@ -136,8 +137,8 @@ def _validate_warmstart_schedule(
         validated.append(
             {
                 "action": action,
-                "charge_kw": _clean_float(min(charge_kw, max_power_kw)),
-                "discharge_kw": _clean_float(min(discharge_kw, max_power_kw)),
+                "charge_kw": _clean_power(charge_kw, max_power_kw),
+                "discharge_kw": _clean_power(discharge_kw, max_power_kw),
                 "soc": _clean_float(min(max(soc, soc_min), soc_max)),
             }
         )
@@ -580,8 +581,8 @@ class HybridMILPOptimizer:
             ):
                 raise RuntimeError(f"MILP solver returned non-finite value at hour {t}")
 
-            charge_val = min(max(charge_val, 0.0), power_kw)
-            discharge_val = min(max(discharge_val, 0.0), power_kw)
+            charge_val = max(charge_val, 0.0)
+            discharge_val = max(discharge_val, 0.0)
             soc_val = min(max(soc_val, soc_min), soc_max)
 
             action = (
@@ -592,8 +593,8 @@ class HybridMILPOptimizer:
             refined_schedule.append(
                 {
                     "action": action,
-                    "charge_kw": _clean_float(charge_val),
-                    "discharge_kw": _clean_float(discharge_val),
+                    "charge_kw": _clean_power(charge_val, power_kw),
+                    "discharge_kw": _clean_power(discharge_val, power_kw),
                     "soc": _clean_float(soc_val),
                 }
             )

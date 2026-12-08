@@ -1216,6 +1216,10 @@ class TestHybridMILPOptimizerHardening:
             efficiency=0.95,
         )
         assert math.isfinite(result["cost_eur"])
+        assert all(
+            s["charge_kw"] <= power_kw and s["discharge_kw"] <= power_kw
+            for s in result["schedule"]
+        )
         schedule = XGBoostWarmStart(tmp_path / "no-models").predict_actions(
             np.array([0.10] * 12 + [0.40] * 12),
             np.full(24, 0.5),
@@ -1228,6 +1232,57 @@ class TestHybridMILPOptimizerHardening:
         assert all(
             s["charge_kw"] <= power_kw and s["discharge_kw"] <= power_kw
             for s in schedule
+        )
+
+    @pytest.mark.parametrize("power_kw", [3.33336, 12.345678])
+    def test_validated_warmstart_never_exceeds_rating(self, power_kw: float) -> None:
+        # Clamping then rounding to 4 dp must not round back above the rating.
+        validated = _validate_warmstart_schedule(
+            [
+                {
+                    "action": "charge",
+                    "charge_kw": power_kw,
+                    "discharge_kw": 0.0,
+                    "soc": 0.5,
+                },
+                {
+                    "action": "discharge",
+                    "charge_kw": 0.0,
+                    "discharge_kw": power_kw,
+                    "soc": 0.5,
+                },
+            ],
+            horizon=2,
+            max_power_kw=power_kw,
+            soc_min=0.1,
+            soc_max=0.9,
+        )
+        assert validated[0]["charge_kw"] <= power_kw
+        assert validated[1]["discharge_kw"] <= power_kw
+
+    @pytest.mark.parametrize("power_kw", [3.33336, 12.345678])
+    def test_milp_refines_power_whose_4dp_rounding_exceeds_rating(
+        self, tmp_path: Path, power_kw: float
+    ) -> None:
+        pytest.importorskip("pulp")
+        opt = HybridMILPOptimizer(warmstart_model_dir=tmp_path / "no-models")
+        result = opt.optimize(
+            prices=[0.10] * 12 + [0.40] * 12,
+            pv_forecast=[0.0] * 24,
+            demand_forecast=[1.0] * 24,
+            battery_capacity_kwh=100.0,
+            battery_power_kw=power_kw,
+            soc_initial=0.5,
+            soc_min=0.1,
+            soc_max=0.9,
+            efficiency=0.95,
+        )
+        # A warm start above the rating makes PuLP reject the initial value
+        # and silently fall back to the unrefined warm start.
+        assert result["metadata"]["method"] == "hybrid_milp_warmstart"
+        assert all(
+            s["charge_kw"] <= power_kw and s["discharge_kw"] <= power_kw
+            for s in result["schedule"]
         )
 
     def test_estimate_soc_trajectory_respects_custom_soc_bounds(self) -> None:
