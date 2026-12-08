@@ -92,7 +92,8 @@ export function WorkspacesClient({ token, openCreate = false }: WorkspacesClient
     }
   }, [setActiveWorkspace, setStoredWorkspaces, token])
 
-  const loadWorkspaceAccess = useCallback(async () => {
+  /** `isCurrent` drops a response that arrives after the user switched to another workspace. */
+  const loadWorkspaceAccess = useCallback(async (isCurrent: () => boolean) => {
     if (!selectedWorkspaceId) {
       setMembers([])
       setInvites([])
@@ -104,11 +105,13 @@ export function WorkspacesClient({ token, openCreate = false }: WorkspacesClient
         getWorkspaceMembers(token, selectedWorkspaceId),
         getWorkspaceInvites(token, selectedWorkspaceId),
       ])
+      if (!isCurrent()) return
       startTransition(() => {
         setMembers(membersData)
         setInvites(invitesData)
       })
     } catch (err) {
+      if (!isCurrent()) return
       startTransition(() => {
         setError(err instanceof Error ? err.message : 'Failed to load workspace access')
       })
@@ -120,9 +123,14 @@ export function WorkspacesClient({ token, openCreate = false }: WorkspacesClient
   }, [loadWorkspaces])
 
   useEffect(() => {
-    void loadWorkspaceAccess()
+    let current = true
+    void loadWorkspaceAccess(() => current)
+    return () => {
+      current = false
+    }
   }, [loadWorkspaceAccess])
 
+  /** Rejects on failure so the create dialog stays open with the error and the draft. */
   async function handleCreateWorkspace(data: { name: string; description: string }) {
     setSaving(true)
     setError(null)
@@ -133,8 +141,6 @@ export function WorkspacesClient({ token, openCreate = false }: WorkspacesClient
         setStoredWorkspaces([created, ...workspaces])
         setActiveWorkspace(created.id)
       })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create workspace')
     } finally {
       setSaving(false)
     }
@@ -159,6 +165,7 @@ export function WorkspacesClient({ token, openCreate = false }: WorkspacesClient
     }
   }
 
+  /** Shows the error and rejects, so the invite form keeps the typed email. */
   async function handleInviteMember(
     workspaceId: number,
     data: { email: string; role: WorkspaceRole },
@@ -171,6 +178,7 @@ export function WorkspacesClient({ token, openCreate = false }: WorkspacesClient
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to invite member')
+      throw err
     }
   }
 

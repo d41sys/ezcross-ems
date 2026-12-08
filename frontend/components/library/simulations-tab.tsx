@@ -45,7 +45,8 @@ export function SimulationsTab({ token, workspaceId }: SimulationsTabProps) {
       algorithm: sim.algorithm,
       createdAt: sim.created_at,
       completedAt: sim.completed_at,
-      viewHref: `/dashboard/visualization?id=${sim.environment_id}`,
+      // Library rows are environment runs: open that run in its environment's monitoring view.
+      viewHref: `/environments/${sim.environment_id}/visualization?run_id=${sim.id}`,
     }))
   }, [simulations])
 

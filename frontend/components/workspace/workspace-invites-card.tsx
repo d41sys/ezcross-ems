@@ -65,6 +65,8 @@ export function WorkspaceInvitesCard({
         role: draft.role,
       })
       setDraft({ email: '', role: 'MEMBER' })
+    } catch {
+      // The page shows the error; keep the typed email so the user can retry.
     } finally {
       setSending(false)
     }
@@ -86,7 +88,6 @@ export function WorkspaceInvitesCard({
           <div className="flex-1">
             <Input
               label="Email address"
-              aria-label="Invite email"
               type="email"
               autoComplete="email"
               placeholder="name@example.com"

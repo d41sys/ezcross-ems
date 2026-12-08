@@ -5,6 +5,7 @@ import type { SimulationRecord } from '@/components/simulations/simulations-tabl
 import { SimulationsTable } from '@/components/simulations/simulations-table'
 import { SimulationsFormDialog } from '@/components/simulations/simulations-form-dialog'
 import { ReferencesTab } from '@/components/library/references-tab'
+import { SimulationsTab } from '@/components/library/simulations-tab'
 import { DatasetsTab } from '@/components/library/datasets-tab'
 import { LibraryClient } from '@/components/library/library-client'
 import * as api from '@/lib/api'
@@ -171,6 +172,85 @@ describe('ReferencesTab', () => {
     fireEvent.click(addBtn)
 
     expect(screen.getByRole('heading', { name: 'Add reference' })).toBeTruthy()
+  })
+
+  it('opens an idle, empty form again after a reference was added', async () => {
+    vi.mocked(api.createLibraryReference).mockResolvedValue({
+      id: 2,
+      workspace_id: 1,
+      name: 'IEA heat pump report',
+      ref_type: 'PAPER',
+      url: null,
+      file_path: null,
+      authors: null,
+      year: null,
+      doi: null,
+      tags: [],
+      description: null,
+      uploaded_by: 1,
+      created_at: '2026-05-02T12:00:00Z',
+    })
+    render(<ReferencesTab token="test-token" workspaceId={1} />)
+    await screen.findByText('EN 15232 Standard')
+
+    fireEvent.click(screen.getByRole('button', { name: /add reference/i }))
+    fireEvent.change(screen.getByRole('textbox', { name: /^name/i }), {
+      target: { value: 'IEA heat pump report' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save reference' }))
+    await screen.findByText('IEA heat pump report')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // A second reference must be addable: the form is empty and its buttons are not stuck in the pending state.
+    fireEvent.click(screen.getByRole('button', { name: /add reference/i }))
+    expect(screen.getByRole('textbox', { name: /^name/i })).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save reference' })).toBeEnabled()
+  })
+
+  it('offers no open link for a file-only reference, which the API cannot serve', async () => {
+    vi.mocked(api.getLibraryReferences).mockResolvedValue([
+      {
+        id: 3,
+        workspace_id: 1,
+        name: 'Scanned grid code',
+        ref_type: 'REPORT',
+        url: null,
+        file_path: 'library/1/grid-code.pdf',
+        authors: null,
+        year: null,
+        doi: null,
+        tags: [],
+        description: null,
+        uploaded_by: 1,
+        created_at: '2026-05-03T12:00:00Z',
+      },
+    ])
+    render(<ReferencesTab token="test-token" workspaceId={1} />)
+    await screen.findByText('Scanned grid code')
+
+    expect(screen.queryByRole('link', { name: /open link for scanned grid code/i })).not.toBeInTheDocument()
+  })
+})
+
+describe('SimulationsTab', () => {
+  it('links each library run to that run in its environment monitoring view', async () => {
+    vi.mocked(api.getLibrarySimulations).mockResolvedValue([
+      {
+        id: 42,
+        workspace_id: 1,
+        environment_id: 5,
+        environment_name: 'Amsterdam Noord',
+        algorithm: 'MILP',
+        status: 'COMPLETED',
+        created_at: '2026-06-01T10:00:00Z',
+        completed_at: '2026-06-01T10:02:00Z',
+      },
+    ])
+    render(<SimulationsTab token="test-token" workspaceId={1} />)
+
+    const [link] = await screen.findAllByRole('link', { name: /view results/i })
+    expect(link).toHaveAttribute('href', '/environments/5/visualization?run_id=42')
   })
 })
 

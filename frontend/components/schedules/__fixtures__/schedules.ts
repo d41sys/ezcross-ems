@@ -24,15 +24,16 @@ export const schedules: Schedule[] = [
     nextRunAt: '2026-06-16T06:00:00Z',
     lastRunExperimentId: 812,
     createdAt: '2026-05-01T09:00:00Z',
+    // Newest first, as `GET /api/v1/schedules` returns `recent_runs`.
     recentRuns: [
-      run(801, 'completed', 8, 184, 41.2),
-      run(803, 'completed', 9, 176, 39.8),
-      run(805, 'failed', 10, 12, null),
-      run(807, 'completed', 11, 181, 38.1),
-      run(809, 'completed', 12, 179, 36.9),
-      run(810, 'completed', 13, 188, 35.4),
-      run(811, 'completed', 14, 172, 34.8),
       run(812, 'completed', 15, 169, 33.6),
+      run(811, 'completed', 14, 172, 34.8),
+      run(810, 'completed', 13, 188, 35.4),
+      run(809, 'completed', 12, 179, 36.9),
+      run(807, 'completed', 11, 181, 38.1),
+      run(805, 'failed', 10, 12, null),
+      run(803, 'completed', 9, 176, 39.8),
+      run(801, 'completed', 8, 184, 41.2),
     ],
   },
   {
@@ -46,7 +47,7 @@ export const schedules: Schedule[] = [
     nextRunAt: '2026-06-15T12:00:00Z',
     lastRunExperimentId: 820,
     createdAt: '2026-05-20T09:00:00Z',
-    recentRuns: [run(818, 'completed', 15, 64, null), run(819, 'completed', 15, 61, null), run(820, 'running', 15, null, null)],
+    recentRuns: [run(820, 'running', 15, null, null), run(819, 'completed', 15, 61, null), run(818, 'completed', 15, 64, null)],
   },
   {
     id: 3,
@@ -59,7 +60,7 @@ export const schedules: Schedule[] = [
     nextRunAt: null,
     lastRunExperimentId: null,
     createdAt: '2026-04-11T09:00:00Z',
-    recentRuns: [run(700, 'failed', 1, 30, null), run(701, 'completed', 8, 402, 52.3)],
+    recentRuns: [run(701, 'completed', 8, 402, 52.3), run(700, 'failed', 1, 30, null)],
   },
 ]
 
