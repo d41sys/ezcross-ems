@@ -27,7 +27,7 @@ from __future__ import annotations
 import heapq
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 # ---------------------------------------------------------------------------
@@ -366,12 +366,13 @@ def _evaluate_afir_for_milestone(
     for p_kw in hdv_chargers_kw:
         if p_kw >= _MCS_MIN_POINT_KW - _EPS:
             mcs_capable_points += 1
+    mcs_pool_kw = min_mcs_points * _MCS_MIN_POINT_KW
     if min_mcs_points > 0:
         mcs_spec = _AfirRuleSpec(
             rule_id=f"afir_mcs_{corridor_tier}_{milestone_year}",
             article="Art. 4 / MCS 1 MW",
             vehicle_class="hdv_mcs",
-            min_pool_kw=float(min_mcs_points) * _MCS_MIN_POINT_KW,
+            min_pool_kw=mcs_pool_kw,
             min_high_power_points=min_mcs_points,
             min_point_kw=_MCS_MIN_POINT_KW,
         )
@@ -388,11 +389,14 @@ def _evaluate_afir_for_milestone(
         required_components.append(
             _AFIR_LDV_RULES[(corridor_tier, milestone_year)].min_pool_kw
         )
-    if evaluate_hdv:
+    if evaluate_hdv or min_mcs_points > 0:
         installed_components.append(math.fsum(hdv_chargers_kw))
-        required_components.append(
+        hdv_pool_kw = (
             _AFIR_HDV_RULES[(corridor_tier, milestone_year)].min_pool_kw
+            if evaluate_hdv
+            else 0.0
         )
+        required_components.append(max(hdv_pool_kw, mcs_pool_kw))
     if evaluate_safe_parking:
         installed_components.append(math.fsum(safe_parking_chargers_kw))
         required_components.append(_AFIR_SAFE_PARKING_RULES[milestone_year].min_pool_kw)
@@ -1375,7 +1379,7 @@ def _build_step_cost_model(
     theta = (1.0 / (eta_c * eta_d)) - 1.0
 
     # Critical bus slope below which simultaneous charge/discharge is LP-profitable
-    if theta > 1e-15:
+    if theta > 0.0:
         tau_star = -(deg_c + eta_c * eta_d * deg_d) / (1.0 - eta_c * eta_d)
     else:
         tau_star = -math.inf
@@ -1426,12 +1430,12 @@ def _build_step_cost_model(
     def eval_g_at(z: float) -> float:
         b_lo = max(0.0, -eta_d * z)
         b_hi = min(b_cap, eta_d * (eta_c * a_cap - z))
-        if theta > 1e-15:
+        if theta > 0.0:
             b_lo = max(b_lo, (u_min - z / eta_c) / theta)
             b_hi = min(b_hi, (u_max - z / eta_c) / theta)
         if b_hi < b_lo:
             b_hi = b_lo
-        if theta > 1e-15 and math.isfinite(u_dump):
+        if theta > 0.0 and math.isfinite(u_dump):
             b_target = (u_dump - z / eta_c) / theta
             b_val = min(b_hi, max(b_lo, b_target))
         else:
@@ -1597,12 +1601,12 @@ def _recover_step_flows(
     b_lo = max(0.0, -eta_d * z)
     b_hi = min(b_cap, eta_d * (eta_c * a_cap - z))
     u_max = model.u_max
-    if theta > 1e-15:
+    if theta > 0.0:
         b_lo = max(b_lo, (model.u_min - z / eta_c) / theta)
         b_hi = min(b_hi, (u_max - z / eta_c) / theta)
     if b_hi < b_lo:
         b_hi = b_lo
-    if theta > 1e-15 and math.isfinite(model.u_dump):
+    if theta > 0.0 and math.isfinite(model.u_dump):
         b_target = (model.u_dump - z / eta_c) / theta
         b_kwh = min(b_hi, max(b_lo, b_target))
     else:
@@ -2033,7 +2037,16 @@ def _solve_dispatch_with_peak_charge(
     pts: list[tuple[float, float]] = []
 
     res_tol_soc = 1e-12 * max(1.0, inp.bess_capacity_kwh)
-    res_tol_p = 1e-12 * max(1.0, p_hi)
+    # The bus balance can cancel large demand and PV even at a small grid peak.
+    res_tol_p = 1e-12 * max(
+        1.0,
+        p_hi,
+        max(inp.charging_demand_kw),
+        max(inp.pv_generation_kw),
+        inp.bess_charge_power_kw,
+        inp.bess_discharge_power_kw,
+        inp.grid_export_cap_kw,
+    )
 
     def _try_solve(p_cap: float) -> _SolvedDispatch:
         sol = _solve_fixed_cap_slope_trick(inp, peak_cap_override_kw=p_cap)
@@ -2314,6 +2327,9 @@ def _parse_dispatch_inputs(params: Mapping[str, Any]) -> _DispatchInputs:
         max_value=1.0,
         strict_min=True,
     )
+    # Use the same lossless limit in sizing, dispatch bounds and flow recovery.
+    if 1.0 - eta_c * eta_d <= 1e-15:
+        eta_c = eta_d = 1.0
     sd_per_hour = _require_finite_float(
         cfg.get("self_discharge_rate_per_hour", 0.0),
         "self_discharge_rate_per_hour",
@@ -2812,7 +2828,7 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
 
     # Compute exact grid-only baseline first
     baseline_inp = _make_baseline_inputs(base_inp)
-    base_sol, _ = _solve_dispatch_with_peak_charge(baseline_inp)
+    base_sol, peak_iters = _solve_dispatch_with_peak_charge(baseline_inp)
     baseline_unserved_kwh = math.fsum(base_sol.unserved_kw) * dt
 
     deficits_kw = [
@@ -2828,6 +2844,11 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
     total_deficit_kwh = math.fsum(deficits_kw) * dt
 
     if min_discharge_kw <= 1e-12:
+        verification_inp = baseline_inp
+        opt_sol = base_sol
+        if baseline_unserved_kwh > 0.0:
+            verification_inp = replace(baseline_inp, allow_shortage=False)
+            opt_sol, peak_iters = _solve_dispatch_with_peak_charge(verification_inp)
         econ = _compute_booster_economics(
             bess_capacity_kwh=0.0,
             bess_power_kw=0.0,
@@ -2850,7 +2871,7 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
             "avoided_grid_upgrade_kw": 0.0,
             "binary_search_iterations": 0,
             "dispatch_verification": _format_dispatch_output(
-                baseline_inp, base_sol, base_sol, 1
+                verification_inp, opt_sol, base_sol, peak_iters
             ),
             "economics": econ,
         }
@@ -3035,7 +3056,7 @@ def size_bess_booster(params: Mapping[str, Any]) -> dict[str, Any]:
                 if e_feas is None:
                     mid_g = 0.5 * (a_g + b_g)
                     iters += 1
-                    if margin_of_cap(mid_g) >= -1e-11 * max(1.0, mid_g):
+                    if check_cap(mid_g):
                         e_feas = mid_g
 
         if e_feas is not None:
@@ -3165,6 +3186,7 @@ def analyze_afir_ev_charging_hub(params: Mapping[str, Any]) -> dict[str, Any]:
     session_grid_only: dict[str, Any] | None = None
     session_with_booster: dict[str, Any] | None = None
 
+    dispatch_cfg: dict[str, Any] = dict(cfg)
     has_sessions = cfg.get("dispensers") is not None and cfg.get("sessions") is not None
     if has_sessions:
         spot_raw = cfg.get("spot_price_eur_per_kwh")
@@ -3179,6 +3201,7 @@ def analyze_afir_ev_charging_hub(params: Mapping[str, Any]) -> dict[str, Any]:
         dt_hours = _require_finite_float(
             cfg.get("dt_hours", 0.25), "dt_hours", min_value=0.0, strict_min=True
         )
+        dispatch_cfg["dt_hours"] = dt_hours
         base_session_cfg: dict[str, Any] = {
             "horizon_steps": horizon_steps,
             "dt_hours": dt_hours,
@@ -3195,7 +3218,6 @@ def analyze_afir_ev_charging_hub(params: Mapping[str, Any]) -> dict[str, Any]:
             cfg.get("charging_demand_kw"), "charging_demand_kw", min_value=0.0
         )
 
-    dispatch_cfg: dict[str, Any] = dict(cfg)
     dispatch_cfg["charging_demand_kw"] = list(demand_kw)
 
     bess_sizing: dict[str, Any] | None = None
@@ -3209,11 +3231,10 @@ def analyze_afir_ev_charging_hub(params: Mapping[str, Any]) -> dict[str, Any]:
             booster_power_kw = float(bess_sizing["min_bess_power_kw"])
     else:
         bess_dispatch = optimize_bess_booster_dispatch(dispatch_cfg)
-        booster_power_kw = _require_finite_float(
-            cfg.get("bess_discharge_power_kw", cfg.get("bess_power_kw", 0.0)),
-            "bess_discharge_power_kw",
-            min_value=0.0,
-        )
+        if cfg.get("bess_capacity_kwh", 0.0) > 0.0:
+            booster_power_kw = float(
+                cfg.get("bess_discharge_power_kw", cfg.get("bess_power_kw", 0.0))
+            )
 
     if has_sessions and session_unconstrained is not None:
         horizon_steps = int(session_unconstrained["summary"]["horizon_steps"])
@@ -3316,15 +3337,15 @@ def analyze_afir_ev_charging_hub(params: Mapping[str, Any]) -> dict[str, Any]:
         afir_cfg["hdv_chargers_kw"] = hdv_kw
         afir_cfg["safe_parking_chargers_kw"] = park_kw
 
-    if cfg.get("grid_import_cap_kw") is not None:
-        afir_cfg["grid_import_cap_kw"] = cfg["grid_import_cap_kw"]
-    elif cfg.get("grid_import_cap_profile_kw") is not None:
+    if cfg.get("grid_import_cap_profile_kw") is not None:
         caps_tmp = _require_float_series(
             cfg["grid_import_cap_profile_kw"],
             "grid_import_cap_profile_kw",
             min_value=0.0,
         )
         afir_cfg["grid_import_cap_kw"] = min(caps_tmp)
+    else:
+        afir_cfg["grid_import_cap_kw"] = cfg["grid_import_cap_kw"]
 
     afir_without_booster = evaluate_afir_compliance({**afir_cfg, "bess_power_kw": 0.0})
     afir_with_booster = evaluate_afir_compliance(

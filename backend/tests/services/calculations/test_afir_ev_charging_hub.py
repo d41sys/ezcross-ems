@@ -1985,3 +1985,190 @@ def test_r1_defect4_tight_p_lo_and_100_peak_charge_sizing_trials() -> None:
             assert diag["max_power_balance_residual_kw"] < 1e-8
             assert diag["max_soc_balance_residual_kwh"] < 1e-8
     assert feasible_count >= 90
+
+
+@pytest.mark.parametrize("auto_size", [True, False])
+def test_hub_session_default_step_preserves_delivered_energy(auto_size: bool) -> None:
+    result = analyze_afir_ev_charging_hub(
+        {
+            "dispensers": [{"dispenser_id": "d1", "rated_kw": 300.0}],
+            "sessions": [
+                {
+                    "session_id": "s1",
+                    "vehicle_class": "ldv",
+                    "arrival_step": 0,
+                    "departure_step": 2,
+                    "battery_capacity_kwh": 100.0,
+                    "arrival_soc": 0.2,
+                    "target_soc": 0.8,
+                    "max_charge_kw": 300.0,
+                }
+            ],
+            "spot_price_eur_per_kwh": [0.20, 0.20, 0.10, 0.10],
+            "grid_import_cap_kw": 100.0,
+            "auto_size_bess": auto_size,
+        }
+    )
+    dispatch = result["bess_dispatch"]
+    # The EV charges from 20% to 80% of a 100 kWh battery.
+    assert dispatch["energy_summary"]["total_demand_kwh"] == pytest.approx(60.0)
+    assert dispatch["solver_diagnostics"]["dt_hours"] == 0.25
+    if auto_size:
+        # 35 kWh above the grid limit, 95% efficiency, 40% usable initial SoC.
+        assert result["bess_sizing"]["min_bess_capacity_kwh"] == pytest.approx(
+            35.0 / (0.95 * 0.4), abs=1e-4
+        )
+
+
+def test_zero_bess_sizing_verifies_full_service_despite_economic_shedding() -> None:
+    result = size_bess_booster(
+        {
+            "charging_demand_kw": [100.0, 0.0],
+            "spot_price_eur_per_kwh": [0.10, 0.10],
+            "grid_import_cap_kw": 200.0,
+            "peak_demand_charge_eur_per_kw": 20.0,
+            "voll_eur_per_kwh": 5.0,
+        }
+    )
+    assert result["min_bess_capacity_kwh"] == 0.0
+    assert result["baseline_unserved_kwh"] == pytest.approx(100.0)
+    dispatch = result["dispatch_verification"]["energy_summary"]
+    assert dispatch["total_unserved_kwh"] == result["sized_unserved_kwh"] == 0.0
+    assert dispatch["total_grid_import_kwh"] == pytest.approx(100.0)
+
+
+def test_sizing_rejects_recharge_even_slightly_below_required_energy() -> None:
+    result = size_bess_booster(
+        {
+            "charging_demand_kw": [200.0 + 1e-10, 0.0],
+            "spot_price_eur_per_kwh": [0.20, 0.10],
+            "grid_import_cap_profile_kw": [100.0, 100.0 - 1e-10],
+            "soc_min_fraction": 0.0,
+            "soc_max_fraction": 1.0,
+            "initial_soc_fraction": 0.5,
+            "terminal_soc_min_fraction": 0.5,
+            "terminal_soc_max_fraction": 0.5,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "max_bess_capacity_kwh": 1000.0,
+        }
+    )
+    # The second step cannot replace the first step's discharge at any capacity.
+    assert result["feasible"] is False
+    assert result["infeasibility_reason"] == "insufficient_recharge_energy_or_cap"
+
+
+def test_peak_dispatch_matches_lp_when_large_pv_nearly_cancels_load() -> None:
+    params = {
+        "charging_demand_kw": [50000.5, 50000.0],
+        "pv_generation_kw": [50000.0, 50000.0],
+        "spot_price_eur_per_kwh": [0.30, 0.10],
+        "grid_import_cap_kw": 100.0,
+        "peak_demand_charge_eur_per_kw": 10.0,
+        "voll_eur_per_kwh": 5.0,
+        "bess_capacity_kwh": 100.0,
+        "bess_power_kw": 50.0,
+        "charge_efficiency": 0.93,
+        "discharge_efficiency": 0.94,
+    }
+    result = optimize_bess_booster_dispatch(params)
+    assert result["costs"]["total_cost_eur"] == pytest.approx(
+        _solve_reference_lp(params), abs=1e-8
+    )
+    assert result["solver_diagnostics"]["max_power_balance_residual_kw"] < 1e-8
+
+
+def test_hub_zero_capacity_booster_cannot_supply_sessions_or_afir_pool() -> None:
+    result = analyze_afir_ev_charging_hub(
+        {
+            "milestone_year": 2025,
+            "dispensers": [{"dispenser_id": "d1", "rated_kw": 400.0}],
+            "sessions": [
+                {
+                    "session_id": "s1",
+                    "vehicle_class": "ldv",
+                    "arrival_step": 0,
+                    "departure_step": 1,
+                    "battery_capacity_kwh": 1000.0,
+                    "arrival_soc": 0.1,
+                    "target_soc": 0.5,
+                    "max_charge_kw": 400.0,
+                }
+            ],
+            "dt_hours": 1.0,
+            "spot_price_eur_per_kwh": [0.10],
+            "grid_import_cap_kw": 200.0,
+            "auto_size_bess": False,
+            "bess_capacity_kwh": 0.0,
+            "bess_power_kw": 1400.0,
+        }
+    )
+    simulations = result["session_simulation"]
+    assert simulations["grid_only"]["summary"]["total_delivered_kwh"] == 200.0
+    assert simulations["with_booster"]["summary"]["total_delivered_kwh"] == 200.0
+    compliance = result["afir_compliance_with_booster"]
+    assert compliance["hub_simultaneous_power_kw"] == 200.0
+    assert compliance["overall_compliant"] is False
+
+
+def test_hub_compliance_uses_lowest_cap_from_the_dispatch_profile() -> None:
+    result = analyze_afir_ev_charging_hub(
+        {
+            "ldv_chargers_kw": [300.0, 300.0],
+            "charging_demand_kw": [600.0, 600.0],
+            "spot_price_eur_per_kwh": [0.10, 0.10],
+            "auto_size_bess": False,
+            "grid_import_cap_kw": 5000.0,
+            "grid_import_cap_profile_kw": [700.0, 500.0],
+        }
+    )
+    assert result["bess_dispatch"]["timeseries"]["grid_import_kw"] == [600.0, 500.0]
+    compliance = result["afir_compliance_without_booster"]
+    assert compliance["hub_simultaneous_power_kw"] == 500.0
+    assert compliance["overall_compliant"] is False
+
+
+@pytest.mark.parametrize("evaluate_hdv", [True, False])
+def test_afir_mcs_requirement_shares_hdv_pool_but_not_ldv_power(
+    evaluate_hdv: bool,
+) -> None:
+    result = evaluate_afir_compliance(
+        {
+            "corridor_tier": "ten_t_core",
+            "milestone_year": 2025,
+            "ldv_chargers_kw": [400.0],
+            "hdv_chargers_kw": [1000.0] * 3,
+            "evaluate_hdv": evaluate_hdv,
+            "require_mcs": True,
+            "min_mcs_points": 3,
+            "grid_import_cap_kw": 3000.0,
+        }
+    )
+    # The existing HDV pool serves MCS; the separate LDV pool needs another 400 kW.
+    assert result["total_required_pool_kw"] == 3400.0
+    assert result["total_installed_pool_kw"] == 3400.0
+    assert result["hub_power_ceiling_deficit_kw"] == 400.0
+    assert result["overall_compliant"] is False
+
+
+def test_nearly_lossless_dispatch_at_maximum_net_discharge_balances_power() -> None:
+    result = optimize_bess_booster_dispatch(
+        {
+            "charging_demand_kw": [100.0, 100.0000004],
+            "spot_price_eur_per_kwh": [0.20, 0.10],
+            "grid_import_cap_kw": 100.0,
+            "bess_capacity_kwh": 1000.0,
+            "bess_power_kw": 1e9,
+            "initial_soc_fraction": 0.5,
+            "terminal_soc_min_fraction": 0.1,
+            "terminal_soc_max_fraction": (300.0 - 4e-7) / 1000.0,
+            "charge_efficiency": 1.0 - 4e-16,
+            "discharge_efficiency": 1.0,
+        }
+    )
+    # The battery can meet the SoC target by serving exactly the two EV loads.
+    assert result["timeseries"]["bess_discharge_kw"] == pytest.approx(
+        [100.0, 100.0000004], rel=0.0, abs=1e-9
+    )
+    assert result["solver_diagnostics"]["max_power_balance_residual_kw"] < 1e-9
+    assert all(map(math.isfinite, result["timeseries"]["shadow_price_eur_per_kwh"]))
