@@ -906,6 +906,76 @@ def _apply_buoyancy_mixing(temps: list[float], caps: Sequence[float]) -> list[fl
     return out
 
 
+def _stratified_plug_flow(
+    temps: Sequence[float],
+    caps: Sequence[float],
+    energy_j: float,
+    inlet_temp_c: float,
+) -> list[float]:
+    """Move ``energy_j`` of heat into (> 0) or out of (< 0) a layer column by plug flow.
+
+    The column is ordered from the inflow end to the outflow end. Inflow at
+    ``inlet_temp_c`` enters at the first layer that is not more extreme than the inlet
+    (stratified inlet) and displaces the same heat capacity (mass) out of the far end,
+    so each displaced J/K changes stored heat by ``T_in - T_out``. Flow stops when that
+    no longer has the requested sign (column saturated at ``T_in``), so less than
+    ``energy_j`` may be moved. Layers are re-binned by capacitance (fully mixed within a
+    layer), which conserves enthalpy and keeps every layer inside the hull of the old
+    profile and ``T_in``.
+    """
+    n = len(temps)
+    sign = 1.0 if energy_j > 0.0 else -1.0
+    entry = next((i for i in range(n) if sign * (inlet_temp_c - temps[i]) >= 0.0), None)
+    if entry is None or energy_j == 0.0:
+        return list(temps)
+
+    remaining = abs(energy_j)
+    displaced = 0.0
+    for j in range(n - 1, entry - 1, -1):
+        gain_per_cap = sign * (inlet_temp_c - temps[j])
+        if gain_per_cap <= 0.0:
+            break
+        full_gain = caps[j] * gain_per_cap
+        if full_gain >= remaining:
+            displaced += remaining / gain_per_cap
+            break
+        displaced += caps[j]
+        remaining -= full_gain
+    if displaced <= 0.0:
+        return list(temps)
+
+    # Column after the shift: inflow parcel inserted at `entry`, `displaced` J/K
+    # removed from the outflow end.
+    parcels: list[list[float]] = [[caps[i], temps[i]] for i in range(n)]
+    parcels.insert(entry, [displaced, inlet_temp_c])
+    to_remove = displaced
+    while to_remove > 0.0 and parcels:
+        if parcels[-1][0] <= to_remove:
+            to_remove -= parcels.pop()[0]
+        else:
+            parcels[-1][0] -= to_remove
+            to_remove = 0.0
+
+    out: list[float] = []
+    idx = 0
+    for layer in range(n):
+        need = caps[layer]
+        heat: list[float] = []
+        taken: list[float] = []
+        while idx < len(parcels) and (need > 0.0 or layer == n - 1):
+            cap_p, t_p = parcels[idx]
+            take = cap_p if layer == n - 1 else min(need, cap_p)
+            heat.append(take * t_p)
+            taken.append(take)
+            need -= take
+            parcels[idx][0] = cap_p - take
+            if parcels[idx][0] <= 0.0 or layer == n - 1:
+                idx += 1
+        total_taken = math.fsum(taken)
+        out.append(math.fsum(heat) / total_taken if total_taken > 0.0 else temps[layer])
+    return out
+
+
 def simulate_stratified_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
     """Simulate N-layer stratified PTES thermal dynamics with exact matrix exponential.
 
@@ -922,13 +992,21 @@ def simulate_stratified_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
             - n_steps (int, optional): Number of steps (inferred from series if omitted).
             - dt_hours (float, optional): Step duration (h, default 1.0).
             - ground_temp_c (float | Sequence[float], optional): Ground temp (degC, default 10).
-            - charge_power_kw (float | Sequence[float], optional): Thermal charge into top layer (kW_th).
-            - discharge_power_kw (float | Sequence[float], optional): Thermal extraction from top layer (kW_th).
+            - charge_power_kw (float | Sequence[float], optional): Stored heat added per step
+              (kW_th) by stratified plug flow: inflow at charge_inlet_temp_c enters at the
+              matching layer (top for T_in = t_max) and the return is drawn from the bottom.
+            - discharge_power_kw (float | Sequence[float], optional): Stored heat extracted
+              (kW_th) by plug flow from the top with the return at discharge_return_temp_c
+              entering the matching layer from the bottom. Charge and discharge are netted per
+              step; heat the column cannot take or give within its temperatures is reported
+              as unserved.
             - layer_heat_input_kw (Sequence[Sequence[float]], optional): Direct per-layer power (kW_th).
             - charge_flow_kg_s (float | Sequence[float], optional): Stratified charging mass flow (kg/s).
-            - charge_inlet_temp_c (float | Sequence[float], optional): Charging inlet temp (degC).
+            - charge_inlet_temp_c (float | Sequence[float], optional): Charging inlet temp
+              (degC, default t_max_c).
             - discharge_flow_kg_s (float | Sequence[float], optional): Stratified discharge flow (kg/s).
-            - discharge_return_temp_c (float | Sequence[float], optional): Discharge return temp (degC).
+            - discharge_return_temp_c (float | Sequence[float], optional): Discharge return temp
+              (degC, default t_min_c).
             - enable_buoyancy_mixing (bool, optional): Enforce T_0 >= ... >= T_{N-1} post-step (default True).
 
     Returns:
@@ -1031,6 +1109,8 @@ def simulate_stratified_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
     loss_bot_kwh: list[float] = []
     net_direct_in_kwh: list[float] = []
     net_advective_in_kwh: list[float] = []
+    unserved_charge_kwh: list[float] = []
+    unserved_discharge_kwh: list[float] = []
 
     for step in range(n_steps):
         if custom_layer_q is not None:
@@ -1039,7 +1119,6 @@ def simulate_stratified_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
             )
         else:
             q_vec_kw = [0.0] * n_layers
-            q_vec_kw[0] = q_ch[step] - q_dis[step]
 
         flow_key = (m_ch[step], m_dis[step])
         if flow_key not in integrator_cache:
@@ -1094,6 +1173,33 @@ def simulate_stratified_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
             adv_in_j += m_ch[step] * cp * (t_ch_in[step] * dt_s - j_int[n_layers - 1])
         if m_dis[step] > 0.0:
             adv_in_j += m_dis[step] * cp * (t_dis_ret[step] * dt_s - j_int[0])
+
+        # Charge/discharge power as stratified plug flow (losses act on the start-of-step
+        # state first, matching the dispatch update soc' = alpha * soc + flows).
+        plug_req_j = (q_ch[step] - q_dis[step]) * 1000.0 * dt_s
+        plug_j = 0.0
+        if plug_req_j != 0.0:
+            if plug_req_j > 0.0:
+                temps_plug = _stratified_plug_flow(
+                    temps_next, caps, plug_req_j, t_ch_in[step]
+                )
+            else:
+                temps_plug = _stratified_plug_flow(
+                    temps_next[::-1], caps[::-1], plug_req_j, t_dis_ret[step]
+                )[::-1]
+            plug_j = math.fsum(
+                c * (t_new - t_old)
+                for c, t_new, t_old in zip(caps, temps_plug, temps_next)
+            )
+            temps_next = temps_plug
+        adv_in_j += plug_j
+        unserved_j = max(0.0, abs(plug_req_j) - abs(plug_j))
+        unserved_charge_kwh.append(
+            unserved_j / _JOULES_PER_KWH if plug_req_j > 0.0 else 0.0
+        )
+        unserved_discharge_kwh.append(
+            unserved_j / _JOULES_PER_KWH if plug_req_j < 0.0 else 0.0
+        )
 
         if enable_buoyancy and n_layers > 1:
             temps_next = _apply_buoyancy_mixing(temps_next, caps)
@@ -1161,6 +1267,10 @@ def simulate_stratified_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
         "total_heat_loss_kwh": tot_loss,
         "total_direct_heat_in_kwh": tot_direct_in,
         "total_advective_heat_in_kwh": tot_adv_in,
+        "unserved_charge_kwh": unserved_charge_kwh,
+        "unserved_discharge_kwh": unserved_discharge_kwh,
+        "total_unserved_charge_kwh": math.fsum(unserved_charge_kwh),
+        "total_unserved_discharge_kwh": math.fsum(unserved_discharge_kwh),
         "energy_balance_error_kwh": balance_err,
         "equivalent_alpha": float(geom["equivalent_alpha"]),
         "stratified_alpha_effective": strat_alpha,
@@ -1219,7 +1329,7 @@ class _StepSpec:
     sol_min_kwh: float
     sol_max_kwh: float
     hp_max_kwh: float
-    boiler_max_kwh: float | None  # None => unbounded backup grid heat
+    boiler_max_kwh: float  # unbounded input => implied cap demand + ch_max
     ch_max_kwh: float
     dis_max_kwh: float
     c_sol: float
@@ -1232,7 +1342,7 @@ class _StepSpec:
     eta_rt: float
     # Precomputed merit-order stack for G_t(S)
     s_min: float
-    s_max: float  # math.inf if boiler unbounded
+    s_max: float
     s_star: float  # optimal S minimizing G_t(S) + c_burn * S
     c_burn: float  # (c_ch + eta_rt * c_dis) / (1 - eta_rt), or math.inf if eta_rt == 1
     gen_order: tuple[tuple[str, float, float, float], ...]  # (name, cost, lo, hi)
@@ -1276,35 +1386,27 @@ def _build_step_spec(
     sol_max = sol_avail_kwh
     eta_rt = eta_c * eta_d
 
+    # An unbounded boiler is still bounded by the bus balance in every feasible
+    # solution: q_boiler <= S = D + q_ch - q_dis <= D + ch_max.
+    if boiler_max_kwh is None:
+        boiler_max_kwh = demand_kwh + ch_max_kwh
+
     # Build merit-order generator list: (name, marginal_cost, lo, hi)
     # Fixed lower bound sol_min is always dispatched first; remaining capacity is variable.
     gens: list[tuple[str, float, float, float]] = [
         ("sol", c_sol, sol_min, sol_max),
         ("hp", c_hp, 0.0, hp_max_kwh),
-        (
-            "boiler",
-            c_boiler,
-            0.0,
-            math.inf if boiler_max_kwh is None else boiler_max_kwh,
-        ),
+        ("boiler", c_boiler, 0.0, boiler_max_kwh),
     ]
     gens.sort(key=lambda item: (item[1], item[0]))
 
     s_min = sol_min
-    if boiler_max_kwh is None:
-        s_max = math.inf
-    else:
-        s_max = math.fsum([sol_max, hp_max_kwh, boiler_max_kwh])
+    s_max = math.fsum([sol_max, hp_max_kwh, boiler_max_kwh])
 
     if 1.0 - eta_rt > 1e-15:
         c_burn = (c_ch + eta_rt * c_dis) / (1.0 - eta_rt)
     else:
         c_burn = math.inf
-
-    if boiler_max_kwh is None and c_boiler < -c_burn - 1e-12:
-        raise ValueError(
-            "Unbounded backup boiler with strongly negative price yields unbounded LP"
-        )
 
     # Breakpoints of G_t(S) and optimal burn target s_star
     breaks: list[float] = [s_min]
@@ -1314,15 +1416,11 @@ def _build_step_spec(
         cap = hi - lo
         if cap <= 0.0:
             continue
-        if math.isfinite(cap):
-            next_s = cur_s + cap
-            if cost + c_burn < 0.0:
-                s_star = next_s
-            breaks.append(next_s)
-            cur_s = next_s
-        else:
-            # Unbounded tail: cost + c_burn >= 0 guaranteed above
-            break
+        next_s = cur_s + cap
+        if cost + c_burn < 0.0:
+            s_star = next_s
+        breaks.append(next_s)
+        cur_s = next_s
 
     return _StepSpec(
         demand_kwh=demand_kwh,
@@ -1367,7 +1465,7 @@ def _dispatch_generators_for_s(
         cap = hi - lo
         if cap <= 0.0:
             continue
-        take = rem if not math.isfinite(cap) else min(rem, cap)
+        take = min(rem, cap)
         if name == "sol":
             q_sol += take
         elif name == "hp":
@@ -1455,15 +1553,12 @@ def _build_step_cost_pwl(spec: _StepSpec) -> _StepCostPWL:
 
     # Compute exact feasible bounds [u_feas_min, u_feas_max]
     # 1. Upper bound from S_lo(u) <= s_max:
-    if math.isfinite(spec.s_max):
-        max_net_pos = spec.s_max - spec.demand_kwh
-        if max_net_pos >= 0.0:
-            u_upper_smax = spec.eta_c * max_net_pos
-        else:
-            # Must discharge at least -max_net_pos
-            u_upper_smax = max_net_pos / spec.eta_d
+    max_net_pos = spec.s_max - spec.demand_kwh
+    if max_net_pos >= 0.0:
+        u_upper_smax = spec.eta_c * max_net_pos
     else:
-        u_upper_smax = u_box_max
+        # Must discharge at least -max_net_pos
+        u_upper_smax = max_net_pos / spec.eta_d
 
     # 2. Lower bound from S_hi(u) >= s_min:
     # S_hi(u) is non-decreasing in u (slope >= eta_rt / eta_c > 0 on u>=0,
@@ -2733,10 +2828,20 @@ def calculate_solar_thermal_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
             if n_layers == 1:
                 init_temps = [t_mean_init]
             else:
-                init_temps = [
-                    t_mean_init + half_spread * (1.0 - 2.0 * i / (n_layers - 1))
-                    for i in range(n_layers)
-                ]
+                # Linear offsets re-centred on the capacitance-weighted mean, so the
+                # stored heat matches the dispatch initial SoC (layers differ in volume).
+                layer_caps = [float(c) for c in geom["layer_capacitances_j_k"]]
+                raw = [1.0 - 2.0 * i / (n_layers - 1) for i in range(n_layers)]
+                shift = math.fsum(c * o for c, o in zip(layer_caps, raw)) / math.fsum(
+                    layer_caps
+                )
+                offsets = [o - shift for o in raw]
+                spread = half_spread
+                if offsets[0] > 0.0:
+                    spread = min(spread, (t_max_c - t_mean_init) / offsets[0])
+                if offsets[-1] < 0.0:
+                    spread = min(spread, (t_mean_init - t_min_c) / -offsets[-1])
+                init_temps = [t_mean_init + spread * o for o in offsets]
         strat_res = simulate_stratified_ptes(
             {
                 "geometry": geom,

@@ -401,6 +401,9 @@ def test_stratified_ptes_matches_dop853_ode_idle_and_active(n_layers: int) -> No
     q_ch = [400.0 if k < 10 else 0.0 for k in range(n_steps)]
     q_dis = [0.0 if k < 20 else 350.0 for k in range(n_steps)]
 
+    # Direct heat into the top layer via layer_heat_input_kw (the plain ODE source term);
+    # charge_power_kw is stratified plug flow and is covered separately.
+    layer_q = [[q_ch[k] - q_dis[k]] + [0.0] * (n_layers - 1) for k in range(n_steps)]
     res = stp.simulate_stratified_ptes(
         {
             "geometry": geom,
@@ -409,8 +412,7 @@ def test_stratified_ptes_matches_dop853_ode_idle_and_active(n_layers: int) -> No
             "initial_layer_temps_c": init_temps,
             "ambient_temp_c": t_amb,
             "ground_temp_c": 10.0,
-            "charge_power_kw": q_ch,
-            "discharge_power_kw": q_dis,
+            "layer_heat_input_kw": layer_q,
             "enable_buoyancy_mixing": False,
         }
     )
@@ -547,6 +549,67 @@ def test_stratified_ptes_buoyancy_mixing_and_adiabatic_limit() -> None:
         assert final_t[i] >= final_t[i + 1] - 1e-12
     assert res_mix["total_heat_loss_kwh"] == pytest.approx(0.0, abs=1e-12)
     assert res_mix["energy_balance_error_kwh"] < 1e-9
+
+
+def test_stratified_plug_flow_keeps_layers_between_return_and_supply_temps() -> None:
+    """Charge power enters as t_max inflow at the top with the return drawn from the bottom.
+
+    Before the fix the whole charge was injected as heat into layer 0, which heated it far
+    above the supply temperature while the rest of the pit stayed cold.
+    """
+    geom = stp.calculate_ptes_geometry(
+        {
+            "volume_m3": 60_000.0,
+            "depth_m": 15.0,
+            "sidewall_slope_deg": 30.0,
+            "n_layers": 6,
+            "u_lid_w_m2_k": 0.0,
+            "u_side_w_m2_k": 0.0,
+            "u_bot_w_m2_k": 0.0,
+        }
+    )
+    t_min, t_max = geom["t_min_c"], geom["t_max_c"]
+    cap_kwh = geom["total_capacitance_j_k"] / 3.6e6
+    usable = geom["usable_capacity_kwh"]
+    # 0.5 * usable in, 0.75 * usable out, then 0.9 * usable in again (net +0.65 usable).
+    q_ch = [usable * 0.5 / 100.0] * 100 + [0.0] * 150 + [usable * 0.9 / 100.0] * 100
+    q_dis = [0.0] * 100 + [usable * 0.75 / 150.0] * 150 + [0.0] * 100
+    res = stp.simulate_stratified_ptes(
+        {
+            "geometry": geom,
+            "dt_hours": 1.0,
+            "initial_layer_temps_c": [t_min + 0.3 * (t_max - t_min)] * 6,
+            "ambient_temp_c": 5.0,
+            "charge_power_kw": q_ch,
+            "discharge_power_kw": q_dis,
+        }
+    )
+    for layer_t in res["layer_temperatures_c"]:
+        assert all(t_min - 1e-6 <= t <= t_max + 1e-6 for t in layer_t)
+    # Lossless pit: every requested kWh is stored/extracted, so the mean temperature is
+    # exactly the energy-implied one: 0.3 + 0.5 - 0.75 + 0.9 = 0.95 of the usable range.
+    assert res["total_unserved_charge_kwh"] == pytest.approx(0.0, abs=1e-6)
+    assert res["total_unserved_discharge_kwh"] == pytest.approx(0.0, abs=1e-6)
+    assert res["mean_temperature_c"][-1] == pytest.approx(
+        t_min + 0.95 * (t_max - t_min), abs=1e-9
+    )
+    assert res["total_advective_heat_in_kwh"] == pytest.approx(0.65 * usable, rel=1e-12)
+    assert res["energy_balance_error_kwh"] < 1e-6 * cap_kwh
+
+    # Overcharging a full pit only fills it to the supply temperature; the excess is unserved.
+    res_full = stp.simulate_stratified_ptes(
+        {
+            "geometry": geom,
+            "dt_hours": 1.0,
+            "initial_layer_temps_c": [t_max - 1.0] * 6,
+            "ambient_temp_c": 5.0,
+            "charge_power_kw": [cap_kwh * 3.0],
+        }
+    )
+    assert res_full["layer_temperatures_c"][-1] == pytest.approx([t_max] * 6, abs=1e-9)
+    assert res_full["total_unserved_charge_kwh"] == pytest.approx(
+        cap_kwh * 2.0, rel=1e-9
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -995,6 +1058,27 @@ def test_annual_8760h_integrated_sdh_ptes_and_highs_parity() -> None:
     assert kpis["system_energy_balance_error_kwh"] < 1e-7
     assert strat is not None
     assert strat["energy_balance_error_kwh"] < 1e-4
+    # Stratified run is driven by plug flow at t_max: no layer ever exceeds the supply
+    # temperature (the old top-layer heat injection reached ~190 degC here).
+    geo = res["ptes_geometry"]
+    t_min, t_max = geo["t_min_c"], geo["t_max_c"]
+    assert max(max(row) for row in strat["layer_temperatures_c"]) <= t_max + 1e-6
+    # Same stored heat at start, and the end-state gap to the dispatch SoC is exactly the
+    # loss-model difference (pit losses to ~10 degC ground vs lumped alpha above t_min)
+    # plus heat the pit could not deliver.
+    cap_kwh = geo["total_capacitance_j_k"] / 3.6e6
+    soc0 = 0.35 * geo["usable_capacity_kwh"]
+    assert cap_kwh * (strat["mean_temperature_c"][0] - t_min) == pytest.approx(
+        soc0, rel=1e-12
+    )
+    gap_kwh = cap_kwh * (strat["mean_temperature_c"][-1] - t_min) - disp["soc_kwh"][-1]
+    expected_gap_kwh = (
+        disp["total_standby_loss_kwh"]
+        - strat["total_heat_loss_kwh"]
+        - strat["total_unserved_charge_kwh"]
+        + strat["total_unserved_discharge_kwh"]
+    )
+    assert gap_kwh == pytest.approx(expected_gap_kwh, abs=1e-2)
 
     # Independent 8,760h HiGHS LP parity check (< 1e-9 EUR)
     lp_in: dict[str, Any] = {
@@ -1250,21 +1334,25 @@ def test_validation_errors() -> None:
             }
         )
 
-    # Unbounded backup boiler with strongly negative price
-    with pytest.raises(ValueError, match="unbounded LP"):
-        stp.optimize_seasonal_ptes_dispatch(
-            {
-                "demand_kw": [100.0],
-                "solar_available_kw": [0.0],
-                "electricity_price_eur_per_kwh": [0.1],
-                "backup_heat_price_eur_per_kwh": [-1.0],
-                "ptes_capacity_kwh": 500.0,
-                "ptes_max_charge_kw": 100.0,
-                "ptes_max_discharge_kw": 100.0,
-                "eta_charge": 0.9,
-                "eta_discharge": 0.9,
-            }
-        )
+    # Unbounded backup boiler with strongly negative price is still a bounded LP:
+    # bus balance caps q_boiler <= D + ch_max = 200 kWh, so the optimum burns
+    # 100 kWh for demand + 100 kWh into the PTES at -1 EUR/kWh (HiGHS: -200.0).
+    res_neg = stp.optimize_seasonal_ptes_dispatch(
+        {
+            "demand_kw": [100.0],
+            "solar_available_kw": [0.0],
+            "electricity_price_eur_per_kwh": [0.1],
+            "backup_heat_price_eur_per_kwh": [-1.0],
+            "ptes_capacity_kwh": 500.0,
+            "ptes_max_charge_kw": 100.0,
+            "ptes_max_discharge_kw": 100.0,
+            "eta_charge": 0.9,
+            "eta_discharge": 0.9,
+        }
+    )
+    assert res_neg["optimized_cost_eur"] == pytest.approx(-200.0, abs=1e-9)
+    assert res_neg["total_backup_thermal_kwh"] == pytest.approx(200.0, abs=1e-9)
+    assert res_neg["total_ptes_charged_kwh"] == pytest.approx(100.0, abs=1e-9)
 
     # Invalid alpha / terminal_mode
     with pytest.raises(ValueError, match="alpha"):
