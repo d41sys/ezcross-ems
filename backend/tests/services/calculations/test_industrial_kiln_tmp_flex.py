@@ -2268,3 +2268,30 @@ def test_coupled_r3_counterexamples_tiny_kinks_small_tariffs_and_large_lambda() 
     # Exact analytical optimum: 0.01 / (1e-4)^4 * 10 + 5.0 * 10 = 1e15 + 50 EUR
     assert r2["kpis"]["optimized_cost_eur"] == pytest.approx(1e15 + 50.0, rel=1e-12)
     assert r2["lagrange_multiplier_eur_per_mwh_th"] == pytest.approx(1e17, rel=1e-12)
+
+
+def test_kiln_cumulative_effort_equals_exact_fsum_of_increments() -> None:
+    # The running effort must equal the correctly rounded sum of all past
+    # increments (math.fsum), not a drifting float accumulation. Widely spread
+    # magnitudes make naive summation diverge from fsum.
+    rng = random.Random(357)
+    powers = [
+        0.0
+        if rng.random() < 0.1
+        else rng.uniform(0.0, 1.0) * 10.0 ** rng.randint(-6, 3)
+        for _ in range(3000)
+    ]
+    dt_h, dry_mass, h_fg, eta = 0.25, 7.0, 0.627, 0.92
+    sim = simulate_kiln_moisture_kinetics(
+        {
+            "thermal_power_mw": powers,
+            "dt_h": dt_h,
+            "dry_mass_tonnes": dry_mass,
+            "latent_heat_mwh_per_tonne": h_fg,
+            "evaporation_efficiency": eta,
+        }
+    )
+    effort_per_mwh = eta / (dry_mass * h_fg)
+    increments = [q * dt_h * effort_per_mwh for q in powers]
+    expected = [0.0] + [math.fsum(increments[: t + 1]) for t in range(len(powers))]
+    assert sim["cumulative_drying_effort"] == expected

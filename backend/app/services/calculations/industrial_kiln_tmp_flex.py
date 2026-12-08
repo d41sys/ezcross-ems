@@ -1103,6 +1103,21 @@ def _validate_moisture_params(
         )
 
 
+def _add_to_partials(partials: list[float], x: float) -> None:
+    """Add ``x`` to non-overlapping Shewchuk partials in place (msum recipe)."""
+    i = 0
+    for y in partials:
+        if abs(x) < abs(y):
+            x, y = y, x
+        hi = x + y
+        lo = y - (hi - x)
+        if lo:
+            partials[i] = lo
+            i += 1
+        x = hi
+    partials[i:] = [x]
+
+
 def _moisture_at_effort(
     *,
     theta: float,
@@ -1260,14 +1275,17 @@ def simulate_kiln_moisture_kinetics(params: dict[str, Any]) -> dict[str, Any]:
     cum_theta: list[float] = [0.0]
     regimes: list[str] = []
     prod_temps: list[float] = []
-    effort_increments: list[float] = []
+    # Shewchuk partials of the increments so far: their exact sum equals the
+    # exact sum of every increment, so fsum(partials) == fsum(increments)
+    # while each step stays O(len(partials)) instead of O(t).
+    effort_partials: list[float] = []
     transition_time_h: float | None = 0.0 if x0 <= xc else None
 
     for t in range(horizon):
         prev_theta = cum_theta[-1]
         d_theta = q_th[t] * dt_h * effort_per_mwh
-        effort_increments.append(d_theta)
-        next_theta = math.fsum(effort_increments)
+        _add_to_partials(effort_partials, d_theta)
+        next_theta = math.fsum(effort_partials)
         cum_theta.append(next_theta)
 
         x_next = _moisture_at_effort(
