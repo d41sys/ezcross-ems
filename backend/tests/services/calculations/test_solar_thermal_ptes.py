@@ -86,6 +86,12 @@ def _solve_dispatch_highs_lp(params: dict[str, Any]) -> tuple[float, Any]:
     pump_frac = float(params.get("solar_pump_electric_fraction", 0.015))
     sol_om = float(params.get("solar_om_eur_per_kwh", 0.0))
     allow_curt = bool(params.get("allow_solar_curtailment", True))
+    raw_off = params.get("standby_offset_loss_kw", 0.0)
+    offset = (
+        [float(raw_off) * dt] * n_steps
+        if isinstance(raw_off, (int, float))
+        else [float(x) * dt for x in raw_off]
+    )
 
     # Variables:
     # For t = 0..T-1:
@@ -94,9 +100,10 @@ def _solve_dispatch_highs_lp(params: dict[str, Any]) -> tuple[float, Any]:
     #   5*t + 2: q_bk_t  (kWh_th)
     #   5*t + 3: q_ch_t  (kWh_th)
     #   5*t + 4: q_dis_t (kWh_th)
-    # For k = 0..T:
     #   5*T + k: E_k     (kWh_th)
-    n_vars = 5 * n_steps + (n_steps + 1)
+    # For t = 0..T-1:
+    #   6*T + 1 + t: f_t waived standby offset loss, between 0 and d_t (penalised)
+    n_vars = 5 * n_steps + (n_steps + 1) + n_steps
     c = np.zeros(n_vars, dtype=np.float64)
     bounds: list[tuple[float, float | None]] = []
 
@@ -135,10 +142,14 @@ def _solve_dispatch_highs_lp(params: dict[str, Any]) -> tuple[float, Any]:
     for _ in range(1, n_steps):
         bounds.append((e_min, e_max))
     bounds.append((t_lo, t_hi))
+    penalty = stp._STANDBY_WAIVER_PENALTY_EUR_PER_KWH
+    for t in range(n_steps):
+        c[6 * n_steps + 1 + t] = penalty if offset[t] >= 0.0 else -penalty
+        bounds.append((min(0.0, offset[t]), max(0.0, offset[t])))
 
     # Equality rows:
     # 0..T-1:       q_sol + q_hp + q_bk - q_ch + q_dis = D_t
-    # T..2*T-1:     E_{t+1} - alpha * E_t - eta_c * q_ch + (1/eta_d) * q_dis = 0
+    # T..2*T-1:     E_{t+1} - alpha * E_t - eta_c * q_ch + (1/eta_d) * q_dis - f_t = -d_t
     rows: list[int] = []
     cols: list[int] = []
     vals: list[float] = []
@@ -155,10 +166,10 @@ def _solve_dispatch_highs_lp(params: dict[str, Any]) -> tuple[float, Any]:
         # State transition row T + t
         r = n_steps + t
         e_idx = 5 * n_steps + t
-        rows.extend([r, r, r, r])
-        cols.extend([e_idx + 1, e_idx, base + 3, base + 4])
-        vals.extend([1.0, -alpha, -eta_c, 1.0 / eta_d])
-        b_eq[r] = 0.0
+        rows.extend([r, r, r, r, r])
+        cols.extend([e_idx + 1, e_idx, base + 3, base + 4, 6 * n_steps + 1 + t])
+        vals.extend([1.0, -alpha, -eta_c, 1.0 / eta_d, -1.0])
+        b_eq[r] = -offset[t]
 
     a_eq = csc_matrix((vals, (rows, cols)), shape=(2 * n_steps, n_vars))
     res = linprog(
@@ -1064,8 +1075,7 @@ def test_annual_8760h_integrated_sdh_ptes_and_highs_parity() -> None:
     t_min, t_max = geo["t_min_c"], geo["t_max_c"]
     assert max(max(row) for row in strat["layer_temperatures_c"]) <= t_max + 1e-6
     # Same stored heat at start, and the end-state gap to the dispatch SoC is exactly the
-    # loss-model difference (pit losses to ~10 degC ground vs lumped alpha above t_min)
-    # plus heat the pit could not deliver.
+    # difference between pit and lumped dispatch losses plus heat the pit could not deliver.
     cap_kwh = geo["total_capacitance_j_k"] / 3.6e6
     soc0 = 0.35 * geo["usable_capacity_kwh"]
     assert cap_kwh * (strat["mean_temperature_c"][0] - t_min) == pytest.approx(
@@ -1079,6 +1089,23 @@ def test_annual_8760h_integrated_sdh_ptes_and_highs_parity() -> None:
         + strat["total_unserved_discharge_kwh"]
     )
     assert gap_kwh == pytest.approx(expected_gap_kwh, abs=1e-2)
+    # The dispatch loses the T_min-to-surroundings part of UA (T - T_env) as a constant
+    # standby offset, so both models lose about the same heat and end at the same state.
+    assert disp["total_standby_loss_waived_kwh"] == pytest.approx(0.0, abs=1e-9)
+    assert strat["total_heat_loss_kwh"] == pytest.approx(
+        disp["total_standby_loss_kwh"], rel=0.02
+    )
+    assert strat["total_unserved_charge_kwh"] == pytest.approx(0.0, abs=1e-6)
+    assert strat["total_unserved_discharge_kwh"] == pytest.approx(0.0, abs=1e-6)
+    t_end_dispatch = t_min + disp["soc_kwh"][-1] / cap_kwh
+    assert abs(strat["mean_temperature_c"][-1] - t_end_dispatch) < 0.5
+    # The mean never drops below T_min, but a stratified pit near empty keeps its bottom
+    # water below T_min and ground losses cool it further (1.7 K at worst in spring);
+    # real PTES bottoms also run below the return temperature. Ground (10 degC) is the
+    # physical floor; T_min - 2 K is the regression bound.
+    min_layer_t = min(min(row) for row in strat["layer_temperatures_c"])
+    assert min_layer_t >= 10.0
+    assert min_layer_t >= t_min - 2.0
 
     # Independent 8,760h HiGHS LP parity check (< 1e-9 EUR)
     lp_in: dict[str, Any] = {
@@ -1096,6 +1123,21 @@ def test_annual_8760h_integrated_sdh_ptes_and_highs_parity() -> None:
         "eta_charge": 0.98,
         "eta_discharge": 0.98,
         "alpha": res["ptes_geometry"]["equivalent_alpha"],
+        # Lumped loss to surroundings (lid -> air, sides/bottom -> 10 degC ground)
+        # relative to T_min: E' = alpha E - (1 - alpha) C (T_min - T_env).
+        "standby_offset_loss_kw": [
+            (1.0 - geo["equivalent_alpha"])
+            * cap_kwh
+            * (
+                t_min
+                - (
+                    geo["ua_lid_w_k"] * t_amb[k]
+                    + (geo["ua_total_w_k"] - geo["ua_lid_w_k"]) * 10.0
+                )
+                / geo["ua_total_w_k"]
+            )
+            for k in range(n_steps)
+        ],
         "throughput_cost_eur_per_kwh": 0.001,
         "hp_max_thermal_kw": 2500.0,
         "hp_cop": res["hp_cop_series"],
@@ -1107,6 +1149,57 @@ def test_annual_8760h_integrated_sdh_ptes_and_highs_parity() -> None:
     highs_obj, _ = _solve_dispatch_highs_lp(lp_in)
     # 8,760h cyclic 3.76 GWh LP: relative agreement < 1e-12 (float64 ULP floor over 8,760 steps)
     assert disp["optimized_cost_eur"] == pytest.approx(highs_obj, rel=1e-12, abs=1e-9)
+
+
+def test_standby_offset_loss_is_covered_or_waived_at_the_soc_bounds() -> None:
+    """Constant standby loss d: E' = alpha E + u - d, waived only when no u can cover it."""
+    base: dict[str, Any] = {
+        "demand_kw": [50.0] * 4,
+        "solar_available_kw": 0.0,
+        "electricity_price_eur_per_kwh": 0.2,
+        "backup_heat_price_eur_per_kwh": 0.08,
+        "ptes_capacity_kwh": 100.0,
+        "ptes_initial_soc_kwh": 10.0,
+        "ptes_max_charge_kw": 0.0,
+        "ptes_max_discharge_kw": 0.0,
+        "alpha": 0.99,
+        "standby_offset_loss_kw": 5.0,
+    }
+    penalty = stp._STANDBY_WAIVER_PENALTY_EUR_PER_KWH
+
+    # No charging possible: 10 -> 4.9, then the floor holds and the rest is waived:
+    # (5 - 0.99 * 4.9) + 5 + 5 = 10.149 kWh. Previously this would be infeasible.
+    res = stp.optimize_seasonal_ptes_dispatch(base)
+    assert res["soc_kwh"] == pytest.approx([10.0, 4.9, 0.0, 0.0, 0.0], abs=1e-12)
+    assert res["total_standby_loss_waived_kwh"] == pytest.approx(10.149, abs=1e-12)
+    assert res["optimized_cost_eur"] == pytest.approx(4 * 50.0 * 0.08, abs=1e-12)
+    highs_obj, _ = _solve_dispatch_highs_lp(base)
+    assert res["optimized_cost_eur"] + penalty * 10.149 == pytest.approx(
+        highs_obj, rel=1e-9
+    )
+
+    # With charging available the boiler keeps the store at its floor: nothing waived.
+    with_charge = {**base, "ptes_max_charge_kw": 20.0, "eta_charge": 1.0}
+    res_ch = stp.optimize_seasonal_ptes_dispatch(with_charge)
+    assert res_ch["total_standby_loss_waived_kwh"] == pytest.approx(0.0, abs=1e-12)
+    assert min(res_ch["soc_kwh"]) >= -1e-12
+    highs_ch, _ = _solve_dispatch_highs_lp(with_charge)
+    assert res_ch["optimized_cost_eur"] == pytest.approx(highs_ch, rel=1e-12)
+
+    # A heat gain (d < 0) into a full store that cannot discharge is waived at the ceiling.
+    full_gain = {
+        **base,
+        "ptes_initial_soc_kwh": 100.0,
+        "alpha": 1.0,
+        "standby_offset_loss_kw": -5.0,
+    }
+    res_gain = stp.optimize_seasonal_ptes_dispatch(full_gain)
+    assert res_gain["soc_kwh"] == pytest.approx([100.0] * 5, abs=1e-12)
+    assert res_gain["total_standby_loss_waived_kwh"] == pytest.approx(-20.0, abs=1e-12)
+    highs_gain, _ = _solve_dispatch_highs_lp(full_gain)
+    assert res_gain["optimized_cost_eur"] + penalty * 20.0 == pytest.approx(
+        highs_gain, rel=1e-9
+    )
 
 
 def test_35040_step_annual_and_heavy_decay_underflow_stability() -> None:

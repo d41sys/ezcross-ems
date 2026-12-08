@@ -72,6 +72,10 @@ _DEFAULT_DISCOUNT_RATE = 0.05
 _DEFAULT_LIFETIME_YEARS = 25
 
 _ALPHA_ZERO_THRESHOLD = 1e-300
+# Cost per kWh of standby offset loss waived at a SoC bound (store held at its floor or
+# ceiling). Far above any heat price, so the waiver is used only when no dispatch can
+# cover the loss.
+_STANDBY_WAIVER_PENALTY_EUR_PER_KWH = 1e6
 _LAZY_PUSH_THRESHOLD = 1e-100
 _SECONDS_PER_HOUR = 3600.0
 _JOULES_PER_KWH = 3_600_000.0
@@ -1970,6 +1974,39 @@ class _SlopeTreap:
             self._apply_scale(self.root, alpha)
 
 
+def _offset_step_pwl(pwl: _StepCostPWL, offset_kwh: float) -> _StepCostPWL:
+    """Re-express a step cost in the SoC change u - d + f (constant standby loss d).
+
+    The waived loss f lies between 0 and d and costs _STANDBY_WAIVER_PENALTY_EUR_PER_KWH
+    per kWh; it is the steepest segment at the end of the range it extends, so it is
+    used only when u alone cannot keep the SoC within its bounds.
+    """
+    penalty = _STANDBY_WAIVER_PENALTY_EUR_PER_KWH
+    if offset_kwh > 0.0:
+        return _StepCostPWL(
+            u_min=pwl.u_min - offset_kwh,
+            u_max=pwl.u_max,
+            v0=-pwl.u_max,
+            g_segments=((-penalty, offset_kwh), *pwl.g_segments),
+        )
+    if offset_kwh < 0.0:
+        return _StepCostPWL(
+            u_min=pwl.u_min,
+            u_max=pwl.u_max - offset_kwh,
+            v0=-(pwl.u_max - offset_kwh),
+            g_segments=(*pwl.g_segments, (penalty, -offset_kwh)),
+        )
+    return pwl
+
+
+def _split_offset_step(
+    u_net: float, offset_kwh: float, u_min: float, u_max: float
+) -> tuple[float, float]:
+    """Split the SoC change u_net = u - d + f into the physical u and waived loss f."""
+    u_phys = min(max(u_net + offset_kwh, u_min), u_max)
+    return u_phys, u_net + offset_kwh - u_phys
+
+
 def _compute_feasibility_envelopes(
     *,
     e0: float,
@@ -2130,6 +2167,11 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
             - eta_charge (float, optional): PTES charge HX efficiency in (0, 1] (default 0.98).
             - eta_discharge (float, optional): PTES discharge HX efficiency in (0, 1] (default 0.98).
             - alpha (float, optional): Per-step standby retention in [0, 1] (default 0.9999).
+            - standby_offset_loss_kw (float | Sequence[float], optional): Constant standby
+              loss on top of (1 - alpha) * E (kW_th, default 0): E' = alpha E + u - d. With E
+              the heat above T_min this is the loss of a store at T_min to its surroundings.
+              Where E would leave [E_min, E_max] and charge/discharge cannot prevent it, the
+              loss is waived (store held at its floor) and reported as standby_loss_waived_kwh.
             - throughput_cost_eur_per_kwh (float, optional): Symmetric charge/discharge cost (EUR/kWh_th, default 0.0).
             - charge_cost_eur_per_kwh (float, optional): Charge throughput cost override (EUR/kWh_th).
             - discharge_cost_eur_per_kwh (float, optional): Discharge throughput cost override (EUR/kWh_th).
@@ -2232,6 +2274,10 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
     if not (0.0 <= alpha_raw <= 1.0):
         raise ValueError("alpha must be in [0, 1]")
     alpha_eff = 0.0 if alpha_raw < _ALPHA_ZERO_THRESHOLD else alpha_raw
+    offset_kw = _as_series(
+        params.get("standby_offset_loss_kw", 0.0), n_steps, "standby_offset_loss_kw"
+    )
+    offset_kwh = [d * dt_hours for d in offset_kw]
 
     tp_default = _require_finite_float(
         params.get("throughput_cost_eur_per_kwh", 0.0), "throughput_cost_eur_per_kwh"
@@ -2295,6 +2341,8 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
     pwls: list[_StepCostPWL] = []
     u_mins: list[float] = []
     u_maxs: list[float] = []
+    u_phys_mins: list[float] = []
+    u_phys_maxs: list[float] = []
 
     for t in range(n_steps):
         c_sol_t = pump_frac * elec_price[t] + solar_om
@@ -2317,6 +2365,9 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
             eta_d=eta_d,
         )
         pwl = _build_step_cost_pwl(spec)
+        u_phys_mins.append(pwl.u_min)
+        u_phys_maxs.append(pwl.u_max)
+        pwl = _offset_step_pwl(pwl, offset_kwh[t])
         specs.append(spec)
         pwls.append(pwl)
         u_mins.append(pwl.u_min)
@@ -2424,6 +2475,7 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
     hp_elec_kwh_opt: list[float] = []
     pump_elec_kwh_opt: list[float] = []
     standby_loss_kwh_opt: list[float] = []
+    waived_kwh_opt: list[float] = []
     conv_loss_kwh_opt: list[float] = []
     max_bus_err = 0.0
 
@@ -2459,8 +2511,11 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
         e_next = y + u_star
 
         spec = specs[t]
+        u_phys, waived = _split_offset_step(
+            u_star, offset_kwh[t], u_phys_mins[t], u_phys_maxs[t]
+        )
         q_sol, q_hp, q_boiler, q_ch, q_dis, c_step = _solve_step_primal(
-            spec, u_star, allow_simultaneous_burn=True
+            spec, u_phys, allow_simultaneous_burn=True
         )
         bus_err = abs(
             math.fsum([q_sol, q_hp, q_boiler, q_dis, -q_ch, -spec.demand_kwh])
@@ -2477,7 +2532,10 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
         step_cost_opt.append(c_step)
         hp_elec_kwh_opt.append(q_hp / hp_cop[t])
         pump_elec_kwh_opt.append(pump_frac * q_sol)
-        standby_loss_kwh_opt.append((1.0 - alpha_eff) * e_curr)
+        standby_loss_kwh_opt.append(
+            math.fsum([(1.0 - alpha_eff) * e_curr, offset_kwh[t], -waived])
+        )
+        waived_kwh_opt.append(waived)
         conv_loss_kwh_opt.append(
             math.fsum([(1.0 - eta_c) * q_ch, (1.0 / eta_d - 1.0) * q_dis])
         )
@@ -2512,11 +2570,14 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
         else:
             u_greedy = 0.0
 
-        u_b = min(max(u_greedy, u_lo_b), u_hi_b)
+        u_b = min(max(u_greedy - offset_kwh[t], u_lo_b), u_hi_b)
         e_b_next = y_b + u_b
+        u_b_phys, _ = _split_offset_step(
+            u_b, offset_kwh[t], u_phys_mins[t], u_phys_maxs[t]
+        )
 
         q_sol_b, q_hp_b, q_boiler_b, q_ch_b, q_dis_b, c_step_b = _solve_step_primal(
-            spec, u_b, allow_simultaneous_burn=False
+            spec, u_b_phys, allow_simultaneous_burn=False
         )
         sol_used_kw_base.append(q_sol_b / dt_hours)
         hp_kw_base.append(q_hp_b / dt_hours)
@@ -2607,6 +2668,9 @@ def optimize_seasonal_ptes_dispatch(params: Mapping[str, Any]) -> dict[str, Any]
         "total_hp_electricity_kwh": tot_hp_elec_kwh,
         "total_pump_electricity_kwh": tot_pump_elec_kwh,
         "total_standby_loss_kwh": tot_standby_loss_kwh,
+        "standby_offset_loss_kw": offset_kw,
+        "standby_loss_waived_kwh": waived_kwh_opt,
+        "total_standby_loss_waived_kwh": math.fsum(waived_kwh_opt),
         "total_conversion_loss_kwh": tot_conv_loss_kwh,
         "ptes_utilization_efficiency": ptes_util_eff,
         "ptes_utilization_efficiency_pct": ptes_util_eff * 100.0,
@@ -2712,6 +2776,36 @@ def calculate_solar_thermal_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
     alpha_dispatch = _require_finite_float(
         ptes_in.get("alpha", geom["equivalent_alpha"]), "alpha"
     )
+    # The pit loses UA (T - T_env) to air (lid) and ground; with E = C (T - T_min) the
+    # exact lumped step is E' = alpha E - (1 - alpha) C (T_min - T_env), so the dispatch
+    # gets the T_min-to-surroundings part as a constant standby loss.
+    ua_total = float(geom["ua_total_w_k"])
+    standby_offset_kw = [0.0] * n_steps
+    if ua_total > 0.0:
+        t_amb_series = _as_series(
+            collector_in["ambient_temp_c"], n_steps, "collector.ambient_temp_c"
+        )
+        t_gnd_series = _as_series(
+            ptes_in.get("ground_temp_c", _DEFAULT_GROUND_TEMP_C),
+            n_steps,
+            "ptes.ground_temp_c",
+        )
+        ua_lid = float(geom["ua_lid_w_k"])
+        ua_ground = ua_total - ua_lid
+        offset_scale = (
+            (1.0 - alpha_dispatch)
+            * float(geom["total_capacitance_j_k"])
+            / _JOULES_PER_KWH
+            / dt_hours
+        )
+        standby_offset_kw = [
+            offset_scale
+            * (
+                float(geom["t_min_c"])
+                - (ua_lid * t_amb_series[t] + ua_ground * t_gnd_series[t]) / ua_total
+            )
+            for t in range(n_steps)
+        ]
 
     # 3. Booster HP COP schedule
     hp_cfg = dict(params.get("heat_pump", {}))
@@ -2780,6 +2874,7 @@ def calculate_solar_thermal_ptes(params: Mapping[str, Any]) -> dict[str, Any]:
         "eta_charge": ptes_in.get("eta_charge", 0.98),
         "eta_discharge": ptes_in.get("eta_discharge", 0.98),
         "alpha": alpha_dispatch,
+        "standby_offset_loss_kw": standby_offset_kw,
         "throughput_cost_eur_per_kwh": ptes_in.get("throughput_cost_eur_per_kwh", 0.0),
         "hp_max_thermal_kw": hp_max_kw,
         "hp_cop": hp_cop_series,
