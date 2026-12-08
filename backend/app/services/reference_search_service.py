@@ -123,7 +123,12 @@ async def _resolve_authorized_workspace_ids(
             }
         )
 
-    wid = _validate_positive_id(workspace_id, "workspace_id")
+    try:
+        wid = _validate_positive_id(workspace_id, "workspace_id")
+    except ValueError as exc:  # no workspace has a non-positive id
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found"
+        ) from exc
     member = await workspace_repository.get_member(db, wid, user_id)
     if (
         not member
@@ -190,7 +195,17 @@ async def search_references(
     if data is None:
         raise ValueError("data must not be None")
 
-    query = _validate_query(getattr(data, "query", None))
+    query = getattr(data, "query", None)
+    if not isinstance(query, str):
+        raise ValueError("query must be a string")
+    # newlines and tabs are ordinary in a question; other control characters are not
+    if any((ord(ch) < 32 and ch not in "\t\n\r") or ord(ch) == 127 for ch in query):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="query must not contain control characters",
+        )
+    # a blank query reaches ragkit, which rejects it (422) when there is a corpus
+    query = query.strip() or query
     compare = getattr(data, "compare", False)
     if not isinstance(compare, bool):
         raise ValueError("compare must be a boolean")
@@ -217,18 +232,29 @@ async def search_references(
     documents: list[str] | None = None  # ragkit file ids to search inside
     raw_ref_id = getattr(data, "reference_id", None)
     if raw_ref_id is not None:
-        ref_id = _validate_positive_id(raw_ref_id, "reference_id")
+        try:
+            ref_id = _validate_positive_id(raw_ref_id, "reference_id")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Paper not found"
+            ) from exc
         reference = await reference_repository.get_by_id(db, ref_id)
+        stem: str | None = None
         if (
-            reference is None
-            or reference.workspace_id not in workspace_ids
-            or not reference.file_path
+            reference is not None
+            and reference.workspace_id in workspace_ids
+            and reference.file_path
         ):
+            try:
+                stem = _validate_file_stem(reference.file_path)
+            except ValueError:  # an unusable stored path: the paper can't be searched
+                pass
+        if reference is None or stem is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Paper not found"
             )
         workspace_ids = [reference.workspace_id]
-        documents = [_validate_file_stem(reference.file_path)]
+        documents = [stem]
 
     corpora: list[tuple[int, Path]] = []
     for workspace_id in workspace_ids:
@@ -261,7 +287,11 @@ async def search_references(
         for ref in references:
             if ref.workspace_id != workspace_id or not ref.file_path:
                 continue
-            by_file[_validate_file_stem(ref.file_path)] = ref
+            try:
+                file_stem = _validate_file_stem(ref.file_path)
+            except ValueError:  # an unusable stored path hides that paper only
+                continue
+            by_file[file_stem] = ref
 
         try:
             # ragkit is synchronous and CPU-bound; keep it off the event loop.

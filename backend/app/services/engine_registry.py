@@ -102,6 +102,8 @@ def list_algorithms(
     norm_engine_id = (
         _validate_identifier(engine_id, "engine_id") if engine_id is not None else None
     )
+    if isinstance(service, str) and not service.strip():
+        return []  # an empty filter matches no service, as upstream does
     norm_service = (
         _validate_identifier(service, "service") if service is not None else None
     )

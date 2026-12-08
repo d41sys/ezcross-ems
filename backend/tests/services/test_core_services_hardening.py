@@ -1054,6 +1054,104 @@ class TestReferenceSearchServiceHardening:
                     ),
                 )
 
+    async def test_schema_valid_requests_are_served_not_500(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(library_service, "UPLOAD_DIR", tmp_path)
+        fake_db: Any = AsyncMock()
+        user: Any = SimpleNamespace(id=3)
+        corpus = tmp_path / "1" / "references"
+        corpus.mkdir(parents=True)
+        (corpus / "good.pdf").write_bytes(b"%PDF-1.4")
+        (corpus / "notes\\v2.pdf").write_bytes(b"%PDF-1.4")
+        good = SimpleNamespace(
+            id=1,
+            workspace_id=1,
+            title="Good",
+            authors=None,
+            year=2020,
+            doi=None,
+            url=None,
+            file_path="1/references/good.pdf",
+        )
+        # an upload named r"notes\v2.pdf" is stored verbatim on POSIX
+        poisoned = SimpleNamespace(
+            id=2,
+            workspace_id=1,
+            title="Notes",
+            authors=None,
+            year=2021,
+            doi=None,
+            url=None,
+            file_path="1/references/notes\\v2.pdf",
+        )
+        monkeypatch.setattr(
+            workspace_repository,
+            "list_for_user",
+            AsyncMock(return_value=[SimpleNamespace(id=1)]),
+        )
+        monkeypatch.setattr(
+            workspace_repository,
+            "get_member",
+            AsyncMock(return_value=SimpleNamespace(workspace_id=1, user_id=3)),
+        )
+        monkeypatch.setattr(
+            reference_repository,
+            "list_for_workspace",
+            AsyncMock(return_value=[good, poisoned]),
+        )
+        monkeypatch.setattr(
+            reference_repository, "get_by_id", AsyncMock(return_value=poisoned)
+        )
+        queries: list[str] = []
+
+        def _search(query: str, **kwargs: Any) -> SimpleNamespace:
+            if not query.strip():
+                raise ValueError("query is empty")  # what ragkit does
+            queries.append(query)
+            payload = {
+                "retriever": "bm25",
+                "estimated_tokens": 1,
+                "articles": [{"id": "good", "text": "x", "pages": None}],
+                "also_matched": [],
+            }
+            return SimpleNamespace(to_dict=lambda: payload)
+
+        monkeypatch.setitem(sys.modules, "ragkit", _make_ragkit_module(_search))
+
+        # multi-line and tab questions reach ragkit unchanged; one bad stored
+        # file_path in the workspace does not break the search for the others
+        for q in ("What is the COP\nof the heat pump?", "COP\tvalues"):
+            resp = await search_references(
+                fake_db, user, ReferenceSearchRequest(query=q)
+            )
+            assert [p.title for p in resp.papers] == ["Good"]
+        assert queries == ["What is the COP\nof the heat pump?", "COP\tvalues"]
+
+        # a blank query is ragkit's to reject: 422, as before hardening
+        with pytest.raises(HTTPException) as blank:
+            await search_references(fake_db, user, ReferenceSearchRequest(query="   "))
+        assert blank.value.status_code == 422
+        with pytest.raises(HTTPException) as nul:
+            await search_references(
+                fake_db, user, ReferenceSearchRequest(query="a\x00b")
+            )
+        assert nul.value.status_code == 422
+
+        # no workspace or paper has a non-positive id: 404, not a 500
+        for wid in (0, -5):
+            with pytest.raises(HTTPException) as ws_nf:
+                await search_references(
+                    fake_db, user, ReferenceSearchRequest(query="cop", workspace_id=wid)
+                )
+            assert ws_nf.value.status_code == 404
+        for rid in (0, 2):  # 2 is the paper whose stored path is unusable
+            with pytest.raises(HTTPException) as ref_nf:
+                await search_references(
+                    fake_db, user, ReferenceSearchRequest(query="cop", reference_id=rid)
+                )
+            assert ref_nf.value.status_code == 404
+
 
 # ===========================================================================
 # 5. app.services.engine_registry
@@ -1091,12 +1189,19 @@ class TestEngineRegistryHardening:
         for bad in ("", "   ", "ezcross\x00", "ezcross\n", 123, True, "a" * 129):
             with pytest.raises(ValueError):
                 list_algorithms(engine_id=cast(Any, bad))
-            with pytest.raises(ValueError):
-                list_algorithms(service=cast(Any, bad))
+            if not (isinstance(bad, str) and not bad.strip()):
+                with pytest.raises(ValueError):
+                    list_algorithms(service=cast(Any, bad))
             with pytest.raises(ValueError):
                 get_engine(cast(Any, bad))
             with pytest.raises(ValueError):
                 get_algorithm(cast(Any, bad))
+
+    def test_empty_service_filter_matches_nothing_like_upstream(self) -> None:
+        # GET /engines/{id}/algorithms?service= sends "": upstream returns [] (HTTP
+        # 200), so the wrapper must too instead of raising into an HTTP 500.
+        assert list_algorithms(engine_id="ezcross", service="") == []
+        assert list_algorithms(service="   ") == []
 
     def test_upstream_duplicate_and_malformed_entry_protection(
         self, monkeypatch: pytest.MonkeyPatch
