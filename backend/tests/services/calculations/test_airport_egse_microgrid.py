@@ -2578,3 +2578,68 @@ def test_regression_r16_verifier_cumulative_renorm_overflow_and_underflow() -> N
     )
     assert res_underflow["bess_charge_kw"][0] == pytest.approx(2.0, abs=1e-6)
     assert res_underflow["total_cost_eur"] == pytest.approx(-0.10, abs=1e-6)
+
+
+@pytest.mark.parametrize("variant", ["aircraft", "v2g_egse"])
+def test_regression_sessions_leave_feeder_headroom_for_mandatory_bess_charging(
+    variant: str,
+) -> None:
+    """Sessions must not take the feeder headroom the BESS needs to reach soc_terminal_min.
+
+    The BESS must gain 30 kWh (soc 0.2 -> 0.5) at <= 20 kW over two 1 h steps, so it
+    needs >= 10 kW of import headroom at t=0. Charging the 60 kWh session as cheaply as
+    possible ([50, 10]) fills t=0 to the 100 kW cap and leaves the BESS 20 kWh short,
+    yet [40, 20] + BESS [10, 20] is feasible.
+    """
+    params: dict[str, Any] = {
+        "import_prices_eur_per_kwh": [0.10, 0.30],
+        "terminal_base_load_kw": [50.0, 50.0],
+        "feeder_import_limit_kw": 100.0,
+        "bess": {
+            "capacity_kwh": 100.0,
+            "p_charge_max_kw": 20.0,
+            "p_discharge_max_kw": 20.0,
+            "soc_init": 0.20,
+            "soc_min": 0.10,
+            "soc_max": 0.90,
+            "soc_terminal_min": 0.50,
+            "eta_charge": 1.0,
+            "eta_discharge": 1.0,
+        },
+    }
+    if variant == "aircraft":
+        params["aircraft_charging_sessions"] = [
+            {
+                "session_id": "AC-RESERVE",
+                "t_arr": 0,
+                "t_dep": 2,
+                "energy_kwh": 60.0,
+                "p_max_kw": 50.0,
+                "charge_efficiency": 1.0,
+            }
+        ]
+    else:
+        params["egse_sessions"] = [
+            {
+                "session_id": "V2G-RESERVE",
+                "equipment_type": "pushback_tug",
+                "t_arr": 0,
+                "t_dep": 2,
+                "battery_capacity_kwh": 100.0,
+                "soc_init": 0.30,
+                "soc_target": 0.90,
+                "soc_min": 0.10,
+                "soc_max": 0.95,
+                "p_charge_max_kw": 50.0,
+                "p_discharge_max_kw": 50.0,
+                "charge_efficiency": 1.0,
+                "discharge_efficiency": 1.0,
+                "v2g_enabled": True,
+            }
+        ]
+
+    res = simulate_airport_egse_microgrid(params)
+
+    assert max(res["profiles"]["flexible_grid_import_kw"]) <= 100.0 + 1e-9
+    assert res["kpis"]["unserved_turnaround_energy_kwh"] == 0.0
+    assert res["flexible"]["bess_dispatch"]["soc_trajectory"][-1] >= 0.50 - 1e-9

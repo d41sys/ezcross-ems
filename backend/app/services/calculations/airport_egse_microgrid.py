@@ -3756,6 +3756,38 @@ def _estimate_bess_feeder_assist(
     return imp_assist, exp_assist
 
 
+def _min_bess_charge_reserve_kw(
+    dt_hours: Sequence[float],
+    gammas: Sequence[float],
+    bess_cfg: _BessConfig,
+) -> list[float]:
+    """Compute the minimum grid-side BESS charging (kW) each step must keep available.
+
+    Backward pass: lowest end-of-step energy from which ``soc_terminal_min`` (and
+    ``effective_soc_min``) stays reachable at full charge power under self-discharge.
+    Forward pass: charge as late as possible, only what that bound forces. Reserving
+    this headroom while scheduling sessions guarantees the BESS can meet its SoC
+    constraints without taking feeder import capacity the sessions already used.
+    """
+    horizon = len(dt_hours)
+    cap = bess_cfg.capacity_kwh
+    e_min = bess_cfg.effective_soc_min * cap
+    lower = [0.0] * horizon
+    lower[-1] = max(e_min, bess_cfg.soc_terminal_min * cap)
+    for t in range(horizon - 1, 0, -1):
+        max_gain = bess_cfg.eta_charge * bess_cfg.p_charge_max_kw * dt_hours[t]
+        lower[t - 1] = max(e_min, (lower[t] - max_gain) / gammas[t])
+
+    reserve = [0.0] * horizon
+    energy = bess_cfg.soc_init * cap
+    for t in range(horizon):
+        decayed = gammas[t] * energy
+        need_kw = max(0.0, lower[t] - decayed) / (bess_cfg.eta_charge * dt_hours[t])
+        reserve[t] = min(bess_cfg.p_charge_max_kw, need_kw)
+        energy = decayed + bess_cfg.eta_charge * reserve[t] * dt_hours[t]
+    return reserve
+
+
 def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]:
     """Run full airport eGSE, electric aircraft turnaround, PV & BESS microgrid simulation.
 
@@ -3979,7 +4011,8 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
     )
 
     # If multi-step BESS energy coupling makes the pre-BESS assisted schedule infeasible
-    # under strict feeder caps, re-run charging with tightened / zero BESS assist.
+    # under strict feeder caps, re-run charging with tightened / zero BESS assist, and
+    # finally with import headroom reserved for the BESS's mandatory charging.
     if (
         not flex_bess_sol.feasible
         and bess_cfg.capacity_kwh > 0.0
@@ -3987,6 +4020,7 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
     ):
         has_imp_assist = feeder_imp is not None and any(a > 1e-12 for a in imp_assist)
         has_exp_assist = feeder_exp is not None and any(a > 1e-12 for a in exp_assist)
+        candidate_limits: list[tuple[list[float] | None, list[float] | None]] = []
         if has_imp_assist or has_exp_assist:
             tried_scales: set[tuple[float, float]] = {(1.0, 1.0)}
             for raw_i, raw_e in (
@@ -4005,40 +4039,55 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
                 if eff_pair in tried_scales:
                     continue
                 tried_scales.add(eff_pair)
-                cand_imp, cand_exp = _scaled_charging_limits(eff_pair[0], eff_pair[1])
-                try:
-                    cand_sched = _schedule_sessions_core(
-                        base_fixed_net_load,
-                        import_prices,
-                        export_prices,
-                        dt_hours,
-                        unidir_sessions,
-                        v2g_sessions,
-                        cand_imp,
-                        cand_exp,
-                        bess_cfg.peak_demand_charge_eur_per_kw,
-                        allow_unserved_energy=allow_unserved,
+                candidate_limits.append(
+                    _scaled_charging_limits(eff_pair[0], eff_pair[1])
+                )
+        if feeder_imp is not None:
+            reserve_kw = _min_bess_charge_reserve_kw(dt_hours, gammas, bess_cfg)
+            if any(r > 1e-12 for r in reserve_kw):
+                candidate_limits.append(
+                    (
+                        [
+                            lim - r
+                            for lim, r in zip(feeder_imp, reserve_kw, strict=True)
+                        ],
+                        list(feeder_exp) if feeder_exp is not None else None,
                     )
-                except ValueError:
-                    continue
-                cand_flex_load: list[float] = cand_sched["flexible_total_net_load_kw"]
-                cand_bess_sol, cand_peak_iters = _solve_bess_with_peak_charge(
-                    cand_flex_load,
+                )
+        for cand_imp, cand_exp in candidate_limits:
+            try:
+                cand_sched = _schedule_sessions_core(
+                    base_fixed_net_load,
                     import_prices,
                     export_prices,
                     dt_hours,
-                    gammas,
-                    bess_cfg,
-                    feeder_imp,
-                    feeder_exp,
+                    unidir_sessions,
+                    v2g_sessions,
+                    cand_imp,
+                    cand_exp,
+                    bess_cfg.peak_demand_charge_eur_per_kw,
+                    allow_unserved_energy=allow_unserved,
                 )
-                if cand_bess_sol.feasible:
-                    sched = cand_sched
-                    flexible_net_load = cand_flex_load
-                    v2g_deg_cost = cand_sched["v2g_degradation_cost_eur"]
-                    flex_bess_sol = cand_bess_sol
-                    flex_peak_iters = cand_peak_iters
-                    break
+            except ValueError:
+                continue
+            cand_flex_load: list[float] = cand_sched["flexible_total_net_load_kw"]
+            cand_bess_sol, cand_peak_iters = _solve_bess_with_peak_charge(
+                cand_flex_load,
+                import_prices,
+                export_prices,
+                dt_hours,
+                gammas,
+                bess_cfg,
+                feeder_imp,
+                feeder_exp,
+            )
+            if cand_bess_sol.feasible:
+                sched = cand_sched
+                flexible_net_load = cand_flex_load
+                v2g_deg_cost = cand_sched["v2g_degradation_cost_eur"]
+                flex_bess_sol = cand_bess_sol
+                flex_peak_iters = cand_peak_iters
+                break
 
     base_bess_sol, base_peak_iters = _solve_bess_with_peak_charge(
         baseline_net_load,
