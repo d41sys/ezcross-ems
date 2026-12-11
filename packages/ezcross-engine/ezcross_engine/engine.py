@@ -13,28 +13,52 @@ calls. It handles:
 from __future__ import annotations
 
 import importlib
+import inspect
 import warnings
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from types import MappingProxyType
 
 from ezcross_engine.algorithms.base import OptimizationAlgorithm
 from ezcross_engine.algorithms.rule_based import RuleBasedDispatch
+from ezcross_engine.data import ForecastBundle
+from ezcross_engine.district import District
+from ezcross_engine.results import OptimisationStatus, Solution
+from ezcross_engine.scenario import Scenario
 
-if TYPE_CHECKING:
-    from ezcross_engine.data import ForecastBundle
-    from ezcross_engine.district import District
-    from ezcross_engine.results import Solution
-    from ezcross_engine.scenario import Scenario
+# String → module.ClassName mapping for all built-in algorithms (read-only)
+_ALGORITHM_CLASS_MAP: Mapping[str, str] = MappingProxyType(
+    {
+        "rule_based": "ezcross_engine.algorithms.rule_based.RuleBasedDispatch",
+        "ai_dispatch": "ezcross_engine.algorithms.ai_dispatch.SimpleAIDispatch",
+        "milp": "ezcross_engine.algorithms.milp.MILPDispatch",
+        "mpc": "ezcross_engine.algorithms.mpc.MPCDispatch",
+        "district_milp": "ezcross_engine.algorithms.district_milp.DistrictMILP",
+        "day_ahead_aggregator": (
+            "ezcross_engine.algorithms.day_ahead_aggregator.DayAheadAggregator"
+        ),
+        "qmix": "ezcross_engine.algorithms.qmix.QMIX",
+    }
+)
 
-# String → module.ClassName mapping for all built-in algorithms
-_ALGORITHM_CLASS_MAP: dict[str, str] = {
-    "rule_based": "ezcross_engine.algorithms.rule_based.RuleBasedDispatch",
-    "ai_dispatch": "ezcross_engine.algorithms.ai_dispatch.SimpleAIDispatch",
-    "milp":       "ezcross_engine.algorithms.milp.MILPDispatch",
-    "mpc":        "ezcross_engine.algorithms.mpc.MPCDispatch",
-    "district_milp": "ezcross_engine.algorithms.district_milp.DistrictMILP",
-    "day_ahead_aggregator": "ezcross_engine.algorithms.day_ahead_aggregator.DayAheadAggregator",
-    "qmix":       "ezcross_engine.algorithms.qmix.QMIX",
-}
+# Operational / solver exceptions eligible for fallback to rule_based.
+# Programming errors (TypeError, AttributeError, NameError, RecursionError) and
+# NotImplementedError are intentionally NOT caught here.
+_FALLBACK_EXCEPTIONS: tuple[type[Exception], ...] = (
+    ValueError,
+    RuntimeError,
+    ArithmeticError,
+    LookupError,
+    ImportError,
+    OSError,
+)
+
+
+def _is_valid_dotted_path(module_path: str, class_name: str) -> bool:
+    if not module_path or not class_name:
+        return False
+    if not class_name.isidentifier():
+        return False
+    return all(part.isidentifier() for part in module_path.split("."))
 
 
 def _load_algorithm(name: str) -> OptimizationAlgorithm:
@@ -48,16 +72,39 @@ def _load_algorithm(name: str) -> OptimizationAlgorithm:
         Built-in slug (``"rule_based"``, ``"milp"``, ``"mpc"``) or a fully
         qualified class path (``"mypackage.algos.CustomDispatch"``).
     """
-    class_path = _ALGORITHM_CLASS_MAP.get(name, name)
-    module_path, _, class_name = class_path.rpartition(".")
-    if not module_path:
+    if not isinstance(name, str):
+        raise TypeError(f"algorithm name must be a str, got {type(name).__name__}")
+    cleaned = name.strip()
+    if not cleaned:
         raise ValueError(
             f"Unknown algorithm {name!r}. Built-ins: {list(_ALGORITHM_CLASS_MAP)}. "
             "Or pass a fully qualified class path: 'mypackage.algos.MyAlgo'."
         )
+
+    class_path = _ALGORITHM_CLASS_MAP.get(cleaned, cleaned)
+    module_path, sep, class_name = class_path.rpartition(".")
+    if not sep or not _is_valid_dotted_path(module_path, class_name):
+        raise ValueError(
+            f"Unknown algorithm {name!r}. Built-ins: {list(_ALGORITHM_CLASS_MAP)}. "
+            "Or pass a fully qualified class path: 'mypackage.algos.MyAlgo'."
+        )
+
     module = importlib.import_module(module_path)
-    cls: type[OptimizationAlgorithm] = getattr(module, class_name)
-    return cls()
+    cls_obj: object = getattr(module, class_name, None)
+    if cls_obj is None:
+        raise ValueError(
+            f"Algorithm class {class_name!r} not found in module {module_path!r}."
+        )
+    if (
+        not isinstance(cls_obj, type)
+        or not issubclass(cls_obj, OptimizationAlgorithm)
+        or inspect.isabstract(cls_obj)
+    ):
+        raise TypeError(
+            f"Resolved object {class_path!r} is not a concrete "
+            "OptimizationAlgorithm subclass."
+        )
+    return cls_obj()
 
 
 def run_optimization(
@@ -73,10 +120,10 @@ def run_optimization(
 
     Parameters
     ----------
-    district:
-        Immutable district description (buildings, devices, grid limits).
+    scenario:
+        Immutable scenario or legacy district description.
     forecast:
-        Forecast bundle covering the full horizon.
+        Forecast bundle covering the full horizon (legacy call style with District).
     algorithm:
         Algorithm to use. Either:
         * A slug string: ``"rule_based"`` | ``"milp"`` | ``"mpc"``.
@@ -84,8 +131,8 @@ def run_optimization(
         * A pre-instantiated ``OptimizationAlgorithm`` object.
         Defaults to ``"rule_based"`` (always available, no extras required).
     fallback_on_error:
-        If True and the requested algorithm raises an error (e.g. solver
-        infeasibility), automatically retry with ``RuleBasedDispatch``.
+        If True and the requested algorithm raises an operational error (e.g.
+        solver infeasibility), automatically retry with ``RuleBasedDispatch``.
         The returned ``Solution.status`` will be ``"fallback"``.
 
     Returns
@@ -118,6 +165,23 @@ def run_optimization(
 
         solution = run_optimization(district, forecast, algorithm=MyCustomDispatch())
     """
+    if not isinstance(scenario, (Scenario, District)):
+        raise TypeError(
+            f"scenario must be a Scenario or District, got {type(scenario).__name__}"
+        )
+    if forecast is not None and not isinstance(forecast, ForecastBundle):
+        raise TypeError(
+            f"forecast must be a ForecastBundle or None, got {type(forecast).__name__}"
+        )
+    if not isinstance(fallback_on_error, bool):
+        raise TypeError(
+            f"fallback_on_error must be a bool, got {type(fallback_on_error).__name__}"
+        )
+    if isinstance(scenario, District) and forecast is None:
+        raise TypeError(
+            "forecast is required when run_optimization() is called with a District"
+        )
+
     if forecast is not None:
         warnings.warn(
             "run_optimization(district, forecast, ...) is deprecated; "
@@ -135,28 +199,24 @@ def run_optimization(
             f"algorithm must be a str or OptimizationAlgorithm, got {type(algorithm)}"
         )
 
-    # Run with optional fallback
+    # Run with optional fallback on operational/solver errors
     try:
-        return algo.solve(scenario, forecast)
-    except NotImplementedError:
+        solution = algo.solve(scenario, forecast)
+    except (NotImplementedError, RecursionError):
         raise
-    except Exception as exc:
+    except _FALLBACK_EXCEPTIONS as exc:
         if not fallback_on_error or isinstance(algo, RuleBasedDispatch):
             raise
-        # Fallback to rule-based and tag solution as FALLBACK status
-        from ezcross_engine.results import OptimisationStatus
-
         fallback = RuleBasedDispatch()
-        solution = fallback.solve(scenario, forecast)
-        # Return new Solution with FALLBACK status and error info
-        return solution.model_copy(
+        fallback_solution = fallback.solve(scenario, forecast)
+        return fallback_solution.model_copy(
             update={
                 "status": OptimisationStatus.FALLBACK,
-                "metadata": solution.metadata.model_copy(
+                "metadata": fallback_solution.metadata.model_copy(
                     update={
                         "name": algo.name,
                         "extra_info": {
-                            **solution.metadata.extra_info,
+                            **fallback_solution.metadata.extra_info,
                             "fallback_reason": str(exc),
                             "original_algorithm": algo.name,
                             "fallback_algorithm": "rule_based",
@@ -165,3 +225,10 @@ def run_optimization(
                 ),
             }
         )
+
+    if not isinstance(solution, Solution):
+        raise TypeError(
+            f"Algorithm {algo.name!r} returned {type(solution).__name__}, "
+            "expected Solution."
+        )
+    return solution
