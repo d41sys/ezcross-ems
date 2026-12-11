@@ -490,16 +490,19 @@ class TestGatewayHardening:
     async def test_stream_validates_request_and_narrows_exceptions(self) -> None:
         gateway = AgentModelGateway(adapter=_MutatingAdapter([Completed()]))
         msgs = [{"role": "user", "content": "hi"}]
-        with pytest.raises(ValueError, match="profile"):
-            await gateway.stream(GatewayRequest(profile="", messages=msgs))
-        with pytest.raises(ValueError, match="max_tokens"):
-            await gateway.stream(
-                GatewayRequest(profile="lead", messages=msgs, max_tokens=0)
-            )
-        with pytest.raises(ValueError, match="temperature"):
-            await gateway.stream(
-                GatewayRequest(profile="lead", messages=msgs, temperature=float("nan"))
-            )
+        # The GatewayRequest contract rejects these at construction; stream()
+        # still rejects requests that bypassed it.
+        for field, bad in (
+            ("profile", ""),
+            ("max_tokens", 0),
+            ("temperature", float("nan")),
+        ):
+            with pytest.raises(ValueError, match=field):
+                GatewayRequest(**{"profile": "lead", "messages": msgs, field: bad})
+            unvalidated = GatewayRequest(profile="lead", messages=msgs)
+            object.__setattr__(unvalidated, field, bad)
+            with pytest.raises(ValueError, match=f"request.{field}"):
+                await gateway.stream(unvalidated)
 
         # Expected transport error is retried and returned as GatewayError
         http_adapter = _ErrorAdapter(httpx.ConnectError("network down"))

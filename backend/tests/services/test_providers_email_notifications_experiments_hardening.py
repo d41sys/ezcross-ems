@@ -227,6 +227,12 @@ class TestOpenAIResponsesAdapterHardening:
         adapter = OpenAIResponsesAdapter()
         with pytest.raises(error):
             await adapter.stream(_make_gateway_request(**overrides))
+        # The adapter still rejects values that bypassed the contract.
+        unvalidated = _make_gateway_request()
+        for field, value in overrides.items():
+            object.__setattr__(unvalidated, field, value)
+        with pytest.raises(ValueError):
+            await adapter.stream(unvalidated)
 
     @pytest.mark.asyncio
     async def test_rejects_oversized_response_payload(
