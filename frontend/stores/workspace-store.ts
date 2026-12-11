@@ -1,22 +1,143 @@
 'use client'
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware'
 import type { Workspace } from '@/types/workspace'
 
-const DEFAULT_WORKSPACES: Workspace[] = [
-  {
-    id: 1,
-    name: 'My Workspace',
-    slug: 'my-workspace',
-    description: null,
-    owner_id: 1,
-    created_at: '2024-01-01T00:00:00Z',
-    updated_at: '2024-01-01T00:00:00Z',
-    member_count: 1,
-  },
-]
+const DEFAULT_WORKSPACE: Readonly<Workspace> = Object.freeze({
+  id: 1,
+  name: 'My Workspace',
+  slug: 'my-workspace',
+  description: null,
+  owner_id: 1,
+  created_at: '2024-01-01T00:00:00Z',
+  updated_at: '2024-01-01T00:00:00Z',
+  member_count: 1,
+})
 
-interface WorkspaceStore {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isPositiveSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function freezeObject<T extends object>(value: T): T {
+  Object.freeze(value)
+  return value
+}
+
+function freezeList<T>(items: T[]): T[] {
+  Object.freeze(items)
+  return items
+}
+
+function createDefaultWorkspaces(): Workspace[] {
+  return freezeList([freezeObject({ ...DEFAULT_WORKSPACE })])
+}
+
+function sanitizeWorkspace(raw: unknown): Workspace | null {
+  if (!isRecord(raw)) return null
+  if (!isPositiveSafeInteger(raw.id)) return null
+  if (typeof raw.name !== 'string' || raw.name.trim().length === 0) return null
+  if (typeof raw.slug !== 'string') return null
+  if (!isNonNegativeSafeInteger(raw.owner_id)) return null
+
+  const workspace: Workspace = {
+    id: raw.id,
+    name: raw.name,
+    slug: raw.slug,
+    description: typeof raw.description === 'string' ? raw.description : null,
+    owner_id: raw.owner_id,
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : '',
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : '',
+  }
+  if (isNonNegativeSafeInteger(raw.member_count)) {
+    workspace.member_count = raw.member_count
+  }
+  return freezeObject(workspace)
+}
+
+function sanitizeWorkspaces(raw: unknown): Workspace[] {
+  if (!Array.isArray(raw)) return freezeList([])
+  const seen = new Set<number>()
+  const result: Workspace[] = []
+  for (const item of raw) {
+    const clean = sanitizeWorkspace(item)
+    if (!clean || seen.has(clean.id)) continue
+    seen.add(clean.id)
+    result.push(clean)
+  }
+  return freezeList(result)
+}
+
+function resolveActiveWorkspaceId(candidate: unknown, workspaces: Workspace[]): number | null {
+  if (workspaces.length === 0) return null
+  if (isPositiveSafeInteger(candidate) && workspaces.some((w) => w.id === candidate)) {
+    return candidate
+  }
+  return workspaces[0].id
+}
+
+function readBrowserLocalStorage(): Storage | null {
+  try {
+    if (typeof window === 'undefined') return null
+    const storage = window.localStorage
+    if (
+      !storage ||
+      typeof storage.getItem !== 'function' ||
+      typeof storage.setItem !== 'function' ||
+      typeof storage.removeItem !== 'function'
+    ) {
+      return null
+    }
+    return storage
+  } catch {
+    return null
+  }
+}
+
+function createSafeLocalStorage(): StateStorage {
+  return {
+    getItem: (name) => {
+      const storage = readBrowserLocalStorage()
+      if (!storage) return null
+      try {
+        const raw = storage.getItem(name)
+        if (typeof raw !== 'string' || raw.length === 0) return null
+        const parsed: unknown = JSON.parse(raw)
+        if (!isRecord(parsed)) return null
+        return raw
+      } catch {
+        return null
+      }
+    },
+    setItem: (name, value) => {
+      const storage = readBrowserLocalStorage()
+      if (!storage) return
+      try {
+        storage.setItem(name, value)
+      } catch {
+        // Ignore QuotaExceededError / SecurityError so workspace updates never crash.
+      }
+    },
+    removeItem: (name) => {
+      const storage = readBrowserLocalStorage()
+      if (!storage) return
+      try {
+        storage.removeItem(name)
+      } catch {
+        // Ignore SecurityError when storage is blocked.
+      }
+    },
+  }
+}
+
+export interface WorkspaceStore {
   activeWorkspaceId: number | null
   workspaces: Workspace[]
   setActiveWorkspace: (id: number) => void
@@ -27,23 +148,49 @@ interface WorkspaceStore {
 export const useWorkspaceStore = create<WorkspaceStore>()(
   persist(
     (set, get) => ({
-      activeWorkspaceId: 1,
-      workspaces: DEFAULT_WORKSPACES,
-      setActiveWorkspace: (id) => set({ activeWorkspaceId: id }),
-      setWorkspaces: (workspaces) => set({ workspaces }),
+      activeWorkspaceId: DEFAULT_WORKSPACE.id,
+      workspaces: createDefaultWorkspaces(),
+      setActiveWorkspace: (id) =>
+        set((state) => {
+          if (!isPositiveSafeInteger(id)) return state
+          if (!state.workspaces.some((w) => w.id === id)) return state
+          if (state.activeWorkspaceId === id) return state
+          return { activeWorkspaceId: id }
+        }),
+      setWorkspaces: (workspaces) =>
+        set((state) => {
+          if (!Array.isArray(workspaces)) return state
+          const sanitized = sanitizeWorkspaces(workspaces)
+          const nextActiveId = resolveActiveWorkspaceId(state.activeWorkspaceId, sanitized)
+          return { workspaces: sanitized, activeWorkspaceId: nextActiveId }
+        }),
       getActiveWorkspace: () => {
         const { activeWorkspaceId, workspaces } = get()
+        if (!isPositiveSafeInteger(activeWorkspaceId) || !Array.isArray(workspaces)) return null
         return workspaces.find((w) => w.id === activeWorkspaceId) ?? null
       },
     }),
     {
       name: 'digires-workspace',
+      storage: createJSONStorage(createSafeLocalStorage),
+      partialize: (state) => ({
+        activeWorkspaceId: state.activeWorkspaceId,
+        workspaces: state.workspaces,
+      }),
+      migrate: (persistedState) => persistedState,
       merge: (persisted, current) => {
-        const state = persisted as Partial<WorkspaceStore>
-        if (!state.workspaces?.length) {
-          return { ...current, workspaces: DEFAULT_WORKSPACES, activeWorkspaceId: 1 }
+        if (!isRecord(persisted)) {
+          return { ...current, workspaces: createDefaultWorkspaces(), activeWorkspaceId: DEFAULT_WORKSPACE.id }
         }
-        return { ...current, ...state }
+        const sanitized = sanitizeWorkspaces(persisted.workspaces)
+        if (sanitized.length === 0) {
+          return { ...current, workspaces: createDefaultWorkspaces(), activeWorkspaceId: DEFAULT_WORKSPACE.id }
+        }
+        return {
+          ...current,
+          workspaces: sanitized,
+          activeWorkspaceId: resolveActiveWorkspaceId(persisted.activeWorkspaceId, sanitized),
+        }
       },
     },
   ),
