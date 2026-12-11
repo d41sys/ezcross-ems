@@ -1,7 +1,13 @@
-from fastapi import APIRouter, Depends
+"""Backward-compatible task status endpoint routed through JobService."""
 
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.api.v1.endpoints.jobs import get_job_service
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.services.job_service import JobNotFoundError, JobService
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -9,8 +15,20 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 @router.get("/{task_id}/status")
 async def get_task_status(
     task_id: str,
-    _current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
+    job_service: JobService = Depends(get_job_service),
 ) -> dict[str, object]:
+    """Return task status, enforcing ownership when tracked by JobService."""
+    try:
+        job = await job_service.get_job_by_task_or_job_id(task_id, current_user.id)
+    except JobNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Task not found"
+        ) from exc
+
+    if job is not None:
+        return job_service.format_celery_task_status(job, task_id)
+
     from app.tasks.celery_app import celery_app
 
     result = celery_app.AsyncResult(task_id)

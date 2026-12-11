@@ -29,6 +29,7 @@ from app.api.v1.endpoints.experiments import router as experiments_router
 from app.api.v1.endpoints.explanations import router as explanations_router
 from app.api.v1.endpoints.forecast_tasks import router as forecast_tasks_router
 from app.api.v1.endpoints.import_export import router as import_export_router
+from app.api.v1.endpoints.jobs import router as jobs_router
 from app.api.v1.endpoints.lecs import router as lecs_router
 from app.api.v1.endpoints.library import router as library_router
 from app.api.v1.endpoints.models import router as models_router
@@ -66,6 +67,7 @@ api_router.include_router(confidence_intervals_router)
 api_router.include_router(pareto_router)
 api_router.include_router(algorithm_ranking_router)
 api_router.include_router(benchmark_report_router)
+api_router.include_router(jobs_router)
 api_router.include_router(tasks_router)
 api_router.include_router(import_export_router)
 api_router.include_router(csv_upload_router)
