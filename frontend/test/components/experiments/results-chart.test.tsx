@@ -102,6 +102,26 @@ describe('OptimizationResultsChart', () => {
     expect(option.color).toHaveLength(10)
   })
 
+  it('keeps a negative percent KPI inside the percent axis on a split-axis chart', () => {
+    // The aggregator does not clamp peak reduction: a run that raises the peak reports a negative %.
+    render(
+      <OptimizationResultsChart
+        perAlgorithm={{
+          rule_based: { status: 'optimal', kpis: { cost_saving: 1200, peak_reduction: 8.5 } },
+          milp: { status: 'optimal', kpis: { cost_saving: -40, peak_reduction: -12.5 } },
+        }}
+        kpiIds={['cost_saving', 'peak_reduction']}
+      />,
+    )
+
+    const option = JSON.parse(screen.getByTestId('echarts').getAttribute('data-option') ?? '{}')
+    const pctAxis = option.yAxis[option.series[1].yAxisIndex]
+    for (const value of option.series[1].data) {
+      expect(value).toBeGreaterThanOrEqual(pctAxis.min)
+      expect(value).toBeLessThanOrEqual(pctAxis.max)
+    }
+  })
+
   it('renders a no-data state when no KPI values are available', () => {
     render(<OptimizationResultsChart perAlgorithm={{ mpc: { status: 'error', kpis: {}, error: 'Unavailable' } }} kpiIds={['cost_saving']} />)
 

@@ -298,6 +298,14 @@ export const OptimizationResultsChart = memo(function OptimizationResultsChart({
   const hasPct = useMemo(() => numericKpiIds.some(isPercentKpi), [numericKpiIds])
   const hasNonPct = useMemo(() => numericKpiIds.some((id) => !isPercentKpi(id)), [numericKpiIds])
   const splitAxes = hasPct && hasNonPct
+  // Percent KPIs can leave 0–100 (a negative peak reduction when the run raises the peak): widen the axis to fit them.
+  const pctAxisBounds = useMemo(() => {
+    const values = numericKpiIds
+      .filter(isPercentKpi)
+      .flatMap((kpiId) => algorithms.map((algorithmId) => perAlgorithm[algorithmId]?.kpis?.[kpiId]))
+      .filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+    return { min: Math.floor(Math.min(0, ...values)), max: Math.ceil(Math.max(100, ...values)) }
+  }, [algorithms, numericKpiIds, perAlgorithm])
 
   const option = useMemo(() => ({
     color: colors,
@@ -322,8 +330,8 @@ export const OptimizationResultsChart = memo(function OptimizationResultsChart({
           },
           {
             type: 'value' as const,
-            min: 0,
-            max: 100,
+            min: pctAxisBounds.min,
+            max: pctAxisBounds.max,
             position: 'right' as const,
             axisLabel: { formatter: (v: number) => `${formatNumber(v)}%`, margin: 8 },
             splitLine: { show: false },
@@ -355,7 +363,7 @@ export const OptimizationResultsChart = memo(function OptimizationResultsChart({
         barMaxWidth: 28,
       }
     }),
-  }), [algorithms, colors, hasPct, numericKpiIds, perAlgorithm, splitAxes])
+  }), [algorithms, colors, hasPct, numericKpiIds, pctAxisBounds, perAlgorithm, splitAxes])
 
   const toolbar = (
     <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
