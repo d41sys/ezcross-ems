@@ -53,6 +53,20 @@ interface LecInput {
   name: string
 }
 
+function isFiniteNonNegativeNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function normalizeZoneIndex(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : 0
+}
+
 /**
  * Build a hierarchical tree from buildings and grid canvas state.
  * Structure: Grid Source -> MV Bus -> Transformer(s) -> LV Bus -> Building(s)
@@ -65,11 +79,17 @@ export function buildTopologyTree(
   _customEdges: GridCanvasCustomEdge[],
   zoneLabels: readonly string[] = [],
 ): TopologyNode {
-  // Group buildings by zone
+  const safeBuildings = Array.isArray(buildings) ? buildings : []
+  const safeZoneLabels = Array.isArray(zoneLabels) ? zoneLabels : []
+
+  // Group buildings by zone (deduplicating repeated building IDs)
   const zoneMap = new Map<number, BuildingInput[]>()
-  for (const b of buildings) {
-    if (!b.connected_to_network) continue
-    const zoneIdx = b.zone_index ?? 0
+  const seenBuildingIds = new Set<number>()
+  for (const b of safeBuildings) {
+    if (!b || typeof b !== 'object' || !b.connected_to_network) continue
+    if (typeof b.id !== 'number' || !Number.isFinite(b.id) || seenBuildingIds.has(b.id)) continue
+    seenBuildingIds.add(b.id)
+    const zoneIdx = normalizeZoneIndex(b.zone_index)
     const existing = zoneMap.get(zoneIdx) ?? []
     zoneMap.set(zoneIdx, [...existing, b])
   }
@@ -77,14 +97,17 @@ export function buildTopologyTree(
   // Build zone subtrees
   const transformerNodes: TopologyNode[] = []
   for (const [zoneIdx, zoneBuildings] of [...zoneMap.entries()].sort((a, b) => a[0] - b[0])) {
+    const rawZoneLabel = safeZoneLabels[zoneIdx]
+    const zoneLabel = typeof rawZoneLabel === 'string' && rawZoneLabel.trim() ? rawZoneLabel.trim() : ''
+
     const buildingNodes: TopologyNode[] = zoneBuildings.map(b => ({
       id: `building-${b.id}`,
       type: 'building' as TopologyNodeType,
-      label: b.name,
+      label: typeof b.name === 'string' ? b.name : '',
       children: [],
       metadata: {
         building_id: b.id,
-        lec_id: b.lec_id ?? null,
+        lec_id: typeof b.lec_id === 'number' && Number.isFinite(b.lec_id) ? b.lec_id : null,
         voltage_level: '0.4 kV',
       },
     }))
@@ -92,7 +115,7 @@ export function buildTopologyTree(
     const lvBus: TopologyNode = {
       id: `lvBus-${zoneIdx}`,
       type: 'lv-bus',
-      label: zoneLabels[zoneIdx] ? `${zoneLabels[zoneIdx]} LV bus` : `LV bus ${zoneIdx + 1}`,
+      label: zoneLabel ? `${zoneLabel} LV bus` : `LV bus ${zoneIdx + 1}`,
       children: buildingNodes,
       metadata: { voltage_level: '0.4 kV' },
     }
@@ -100,7 +123,7 @@ export function buildTopologyTree(
     const transformer: TopologyNode = {
       id: `transformer-${zoneIdx}`,
       type: 'transformer',
-      label: zoneLabels[zoneIdx] ? `${zoneLabels[zoneIdx]} Transformer` : `Transformer ${zoneIdx + 1}`,
+      label: zoneLabel ? `${zoneLabel} Transformer` : `Transformer ${zoneIdx + 1}`,
       children: [lvBus],
       metadata: { voltage_level: '10/0.4 kV' },
     }
@@ -128,54 +151,81 @@ export function buildTopologyTree(
 export function buildTopologyEdgeLabels(
   customEdges: GridCanvasCustomEdge[],
 ): TopologyEdgeLabel[] {
-  return customEdges.map((edge) => ({
-    from: edge.source,
-    to: edge.target,
-    label: edge.label,
-    cable_length_m: edge.distance_meters,
-    cable_type: edge.cable_type,
-    capacity_kw: edge.max_capacity_kw,
-  }))
+  if (!Array.isArray(customEdges)) return []
+  return customEdges.flatMap((edge) => {
+    if (!edge || typeof edge !== 'object' || !isNonEmptyString(edge.source) || !isNonEmptyString(edge.target)) {
+      return []
+    }
+    return [
+      {
+        from: edge.source,
+        to: edge.target,
+        label: typeof edge.label === 'string' ? edge.label : undefined,
+        cable_length_m: isFiniteNonNegativeNumber(edge.distance_meters) ? edge.distance_meters : undefined,
+        cable_type: edge.cable_type,
+        capacity_kw: isFiniteNonNegativeNumber(edge.max_capacity_kw) ? edge.max_capacity_kw : undefined,
+      },
+    ]
+  })
 }
 
 function findCycle(edges: GridCanvasCustomEdge[]): string[] | null {
-  const adjacency = new Map<string, string[]>()
+  if (!Array.isArray(edges)) return null
+
+  const adjacency = new Map<string, Set<string>>()
   for (const edge of edges) {
-    const existing = adjacency.get(edge.source) ?? []
-    adjacency.set(edge.source, [...existing, edge.target])
+    if (!edge || typeof edge !== 'object' || !isNonEmptyString(edge.source) || !isNonEmptyString(edge.target)) {
+      continue
+    }
+    let targets = adjacency.get(edge.source)
+    if (!targets) {
+      targets = new Set<string>()
+      adjacency.set(edge.source, targets)
+    }
+    targets.add(edge.target)
   }
 
   const visited = new Set<string>()
   const visiting = new Set<string>()
   const path: string[] = []
 
-  function visit(nodeId: string): string[] | null {
-    if (visiting.has(nodeId)) {
-      const cycleStart = path.indexOf(nodeId)
-      return cycleStart >= 0 ? [...path.slice(cycleStart), nodeId] : [nodeId]
-    }
-    if (visited.has(nodeId)) {
-      return null
-    }
+  for (const startId of adjacency.keys()) {
+    if (visited.has(startId)) continue
 
-    visiting.add(nodeId)
-    path.push(nodeId)
-    for (const nextId of adjacency.get(nodeId) ?? []) {
-      const cycle = visit(nextId)
-      if (cycle) {
-        return cycle
+    const stack: Array<{ nodeId: string; neighbors: string[]; index: number }> = [
+      { nodeId: startId, neighbors: [...(adjacency.get(startId) ?? [])], index: 0 },
+    ]
+    visiting.add(startId)
+    path.push(startId)
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]
+      if (frame.index >= frame.neighbors.length) {
+        stack.pop()
+        path.pop()
+        visiting.delete(frame.nodeId)
+        visited.add(frame.nodeId)
+        continue
       }
-    }
-    path.pop()
-    visiting.delete(nodeId)
-    visited.add(nodeId)
-    return null
-  }
 
-  for (const nodeId of adjacency.keys()) {
-    const cycle = visit(nodeId)
-    if (cycle) {
-      return cycle
+      const nextId = frame.neighbors[frame.index]
+      frame.index += 1
+
+      if (visiting.has(nextId)) {
+        const cycleStart = path.indexOf(nextId)
+        return cycleStart >= 0 ? [...path.slice(cycleStart), nextId] : [nextId]
+      }
+      if (visited.has(nextId)) {
+        continue
+      }
+
+      visiting.add(nextId)
+      path.push(nextId)
+      stack.push({
+        nodeId: nextId,
+        neighbors: [...(adjacency.get(nextId) ?? [])],
+        index: 0,
+      })
     }
   }
 
@@ -186,12 +236,13 @@ export function getTopologyDiagnostics(
   buildings: BuildingInput[],
   customEdges: GridCanvasCustomEdge[],
 ): TopologyDiagnostics {
-  const unconnectedWarnings: TopologyWarning[] = buildings
-    .filter((building) => !building.connected_to_network)
+  const safeBuildings = Array.isArray(buildings) ? buildings : []
+  const unconnectedWarnings: TopologyWarning[] = safeBuildings
+    .filter((building) => building && typeof building === 'object' && !building.connected_to_network)
     .map((building) => ({
       code: 'building_unconnected',
       nodeId: `building-${building.id}`,
-      message: `${building.name} is not connected to the network topology.`,
+      message: `${typeof building.name === 'string' ? building.name : ''} is not connected to the network topology.`,
       severity: 'warning',
     }))
 
@@ -226,42 +277,99 @@ const NODE_HEIGHT = 60
 const LEVEL_GAP = 100
 const SIBLING_GAP = 48
 
-/** Compute subtree width for layout */
-function subtreeWidth(node: TopologyNode): number {
-  if (node.children.length === 0) return NODE_WIDTH
-  const childrenWidth = node.children.reduce(
-    (sum, child) => sum + subtreeWidth(child), 0,
-  )
-  return childrenWidth + (node.children.length - 1) * SIBLING_GAP
+function safeChildren(node: TopologyNode): TopologyNode[] {
+  return Array.isArray(node.children)
+    ? node.children.filter((child): child is TopologyNode => child != null && typeof child === 'object')
+    : []
+}
+
+function buildSpanningTree(root: TopologyNode): {
+  order: TopologyNode[]
+  spanningChildren: Map<TopologyNode, TopologyNode[]>
+} {
+  // Build an acyclic spanning view so cyclic graphs and DAGs stay O(N) without recursion.
+  const spanningChildren = new Map<TopologyNode, TopologyNode[]>()
+  const seen = new Set<TopologyNode>([root])
+  const order: TopologyNode[] = [root]
+
+  for (let i = 0; i < order.length; i += 1) {
+    const current = order[i]
+    const uniqueChildren: TopologyNode[] = []
+    for (const child of safeChildren(current)) {
+      if (seen.has(child)) continue
+      seen.add(child)
+      uniqueChildren.push(child)
+      order.push(child)
+    }
+    spanningChildren.set(current, uniqueChildren)
+  }
+
+  return { order, spanningChildren }
 }
 
 /**
  * Lay out a tree top-down, returning flat positioned nodes.
+ * Cycle-safe and O(N): any back-edge or duplicate node reference is skipped.
  */
 export function layoutTopologyTree(root: TopologyNode): FlatTopologyNode[] {
-  const result: FlatTopologyNode[] = []
+  if (!root || typeof root !== 'object') return []
 
-  function layoutNode(
-    node: TopologyNode,
-    depth: number,
-    leftX: number,
-    parentId: string | null,
-  ): void {
-    const width = subtreeWidth(node)
-    const x = leftX + width / 2
-    const y = depth * (NODE_HEIGHT + LEVEL_GAP)
+  const { order, spanningChildren } = buildSpanningTree(root)
 
-    result.push({ node, depth, x, y, parentId })
-
-    let childLeft = leftX
-    for (const child of node.children) {
-      const childWidth = subtreeWidth(child)
-      layoutNode(child, depth + 1, childLeft, node.id)
-      childLeft += childWidth + SIBLING_GAP
+  // Compute subtree widths bottom-up in O(N).
+  const widthOf = new Map<TopologyNode, number>()
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const current = order[i]
+    const children = spanningChildren.get(current) ?? []
+    if (children.length === 0) {
+      widthOf.set(current, NODE_WIDTH)
+    } else {
+      let childrenWidth = 0
+      for (const child of children) {
+        childrenWidth += widthOf.get(child) ?? NODE_WIDTH
+      }
+      widthOf.set(current, childrenWidth + (children.length - 1) * SIBLING_GAP)
     }
   }
 
-  layoutNode(root, 0, 0, null)
+  const result: FlatTopologyNode[] = []
+  const stack: Array<{ node: TopologyNode; depth: number; leftX: number; parentId: string | null }> = [
+    { node: root, depth: 0, leftX: 0, parentId: null },
+  ]
+
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    const width = widthOf.get(current.node) ?? NODE_WIDTH
+    const x = current.leftX + width / 2
+    const y = current.depth * (NODE_HEIGHT + LEVEL_GAP)
+
+    result.push({
+      node: current.node,
+      depth: current.depth,
+      x,
+      y,
+      parentId: current.parentId,
+    })
+
+    const children = spanningChildren.get(current.node) ?? []
+    let childLeft = current.leftX
+    const childFrames: Array<{ node: TopologyNode; depth: number; leftX: number; parentId: string | null }> = []
+    for (const child of children) {
+      const childWidth = widthOf.get(child) ?? NODE_WIDTH
+      childFrames.push({
+        node: child,
+        depth: current.depth + 1,
+        leftX: childLeft,
+        parentId: current.node.id,
+      })
+      childLeft += childWidth + SIBLING_GAP
+    }
+    // Push in reverse so children are emitted in left-to-right pre-order.
+    for (let i = childFrames.length - 1; i >= 0; i -= 1) {
+      stack.push(childFrames[i])
+    }
+  }
+
   return result
 }
 
@@ -317,41 +425,88 @@ export function layoutPowerDiagram(
   flat: FlatTopologyNode[],
   cardHeight: (node: TopologyNode) => number = () => DIAGRAM.cardHeight,
 ): PowerDiagramLayout {
-  const columnOf = new Map(flat.map((item) => [item.node.id, item.x]))
-  const isBar = (node: TopologyNode) => node.type === 'substation' || node.type === 'lv-bus'
-  const heightOf = (node: TopologyNode) => (isBar(node) ? DIAGRAM.barHeight : cardHeight(node))
+  const safeFlat = Array.isArray(flat)
+    ? flat.filter((item): item is FlatTopologyNode => Boolean(item && item.node && typeof item.node.id === 'string'))
+    : []
 
-  const rowHeight: number[] = []
-  for (const { node, depth } of flat) rowHeight[depth] = Math.max(rowHeight[depth] ?? 0, heightOf(node))
-  const rowTop: number[] = []
-  rowHeight.forEach((_, depth) => {
-    rowTop[depth] = depth === 0 ? 0 : rowTop[depth - 1] + rowHeight[depth - 1] + DIAGRAM.levelGap
-  })
+  if (safeFlat.length === 0) {
+    return {
+      boxes: [],
+      feeders: [],
+      bounds: { left: 0, top: 0, right: 0, bottom: 0 },
+    }
+  }
+
+  const normalizedFlat = safeFlat.map((item) => ({
+    ...item,
+    depth: typeof item.depth === 'number' && Number.isFinite(item.depth) && item.depth >= 0
+      ? Math.floor(item.depth)
+      : 0,
+    x: typeof item.x === 'number' && Number.isFinite(item.x) ? item.x : 0,
+  }))
+
+  const columnOf = new Map(normalizedFlat.map((item) => [item.node.id, item.x]))
+  const isBar = (node: TopologyNode) => node.type === 'substation' || node.type === 'lv-bus'
+  const heightOf = (node: TopologyNode) => {
+    if (isBar(node)) return DIAGRAM.barHeight
+    const computed = cardHeight(node)
+    return typeof computed === 'number' && Number.isFinite(computed) && computed > 0
+      ? computed
+      : DIAGRAM.cardHeight
+  }
+
+  const rowHeight = new Map<number, number>()
+  for (const { node, depth } of normalizedFlat) {
+    rowHeight.set(depth, Math.max(rowHeight.get(depth) ?? 0, heightOf(node)))
+  }
+
+  const sortedDepths = [...rowHeight.keys()].sort((a, b) => a - b)
+  const rowTop = new Map<number, number>()
+  let currentTop = 0
+  for (const depth of sortedDepths) {
+    rowTop.set(depth, currentTop)
+    currentTop += (rowHeight.get(depth) ?? 0) + DIAGRAM.levelGap
+  }
 
   const boxes = new Map<string, DiagramBox>()
-  for (const { node, depth, x } of flat) {
+  for (const { node, depth, x } of normalizedFlat) {
+    const top = rowTop.get(depth) ?? 0
     if (isBar(node)) {
-      const columns = [x, ...node.children.map((child) => columnOf.get(child.id) ?? x)]
-      const left = Math.min(...columns) - DIAGRAM.barReach
-      const right = Math.max(...columns) + DIAGRAM.barReach
-      boxes.set(node.id, { node, kind: 'bar', x, left, top: rowTop[depth], width: right - left, height: DIAGRAM.barHeight })
+      let minCol = x
+      let maxCol = x
+      for (const child of safeChildren(node)) {
+        const col = columnOf.get(child.id)
+        if (col !== undefined && Number.isFinite(col)) {
+          if (col < minCol) minCol = col
+          if (col > maxCol) maxCol = col
+        }
+      }
+      const left = minCol - DIAGRAM.barReach
+      const right = maxCol + DIAGRAM.barReach
+      boxes.set(node.id, { node, kind: 'bar', x, left, top, width: right - left, height: DIAGRAM.barHeight })
     } else {
-      boxes.set(node.id, { node, kind: 'card', x, left: x - DIAGRAM.cardWidth / 2, top: rowTop[depth], width: DIAGRAM.cardWidth, height: heightOf(node) })
+      boxes.set(node.id, { node, kind: 'card', x, left: x - DIAGRAM.cardWidth / 2, top, width: DIAGRAM.cardWidth, height: heightOf(node) })
     }
   }
 
   const feeders: DiagramFeeder[] = []
-  for (const { node, parentId } of flat) {
-    const parent = parentId ? boxes.get(parentId) : undefined
+  const seenFeederIds = new Set<string>()
+  for (const { node, parentId } of normalizedFlat) {
+    if (!parentId || parentId === node.id) continue
+    const parent = boxes.get(parentId)
     const child = boxes.get(node.id)
     if (!parent || !child) continue
+    const feederId = `${parent.node.id}>${node.id}`
+    if (seenFeederIds.has(feederId)) continue
+    seenFeederIds.add(feederId)
+
     const startX = parent.kind === 'bar' ? Math.min(Math.max(child.x, parent.left), parent.left + parent.width) : parent.x
     const endX = child.kind === 'bar' ? Math.min(Math.max(startX, child.left), child.left + child.width) : child.x
     const startY = parent.top + parent.height
     const endY = child.top
     const midY = (startY + endY) / 2
     feeders.push({
-      id: `${parent.node.id}>${node.id}`,
+      id: feederId,
       parentId: parent.node.id,
       childId: node.id,
       points: startX === endX
@@ -366,15 +521,23 @@ export function layoutPowerDiagram(
   }
 
   const all = [...boxes.values()]
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (const box of all) {
+    if (box.left < left) left = box.left
+    if (box.top < top) top = box.top
+    if (box.left + box.width > right) right = box.left + box.width
+    if (box.top + box.height > bottom) bottom = box.top + box.height
+  }
+
   return {
     boxes: all,
     feeders,
-    bounds: {
-      left: Math.min(...all.map((box) => box.left)),
-      top: Math.min(...all.map((box) => box.top)),
-      right: Math.max(...all.map((box) => box.left + box.width)),
-      bottom: Math.max(...all.map((box) => box.top + box.height)),
-    },
+    bounds: all.length > 0
+      ? { left, top, right, bottom }
+      : { left: 0, top: 0, right: 0, bottom: 0 },
   }
 }
 
@@ -386,16 +549,24 @@ export function resolveFeederCables(
   cables: TopologyEdgeLabel[],
   feeders: DiagramFeeder[],
 ): Map<string, TopologyEdgeLabel> {
-  const nodeOf = (id: string) => (id.startsWith('tap-') ? `building-${id.slice(4)}` : id)
+  const resolved = new Map<string, TopologyEdgeLabel>()
+  if (!Array.isArray(cables) || !Array.isArray(feeders)) return resolved
+
+  const nodeOf = (id: string) => (id.length > 4 && id.startsWith('tap-') ? `building-${id.slice(4)}` : id)
   const byEnds = new Map<string, TopologyEdgeLabel>()
   for (const cable of cables) {
+    if (!cable || typeof cable !== 'object' || !isNonEmptyString(cable.from) || !isNonEmptyString(cable.to)) {
+      continue
+    }
     const from = nodeOf(cable.from)
     const to = nodeOf(cable.to)
     if (from === to) continue
-    for (const key of [`${from}>${to}`, `${to}>${from}`]) if (!byEnds.has(key)) byEnds.set(key, cable)
+    for (const key of [`${from}>${to}`, `${to}>${from}`]) {
+      if (!byEnds.has(key)) byEnds.set(key, cable)
+    }
   }
-  const resolved = new Map<string, TopologyEdgeLabel>()
   for (const feeder of feeders) {
+    if (!feeder || typeof feeder.id !== 'string') continue
     const cable = byEnds.get(feeder.id)
     if (cable) resolved.set(feeder.id, cable)
   }
@@ -403,7 +574,9 @@ export function resolveFeederCables(
 }
 
 /**
- * Filter topology tree by criteria, returning a pruned copy.
+ * Filter topology tree by criteria, returning an acyclic pruned copy.
+ * Cycle-safe and O(N): runs iteratively over a BFS spanning view so deep chains,
+ * cycles, and diamond DAGs cannot overflow the stack or blow up exponentially.
  */
 export function filterTopologyTree(
   root: TopologyNode,
@@ -413,23 +586,52 @@ export function filterTopologyTree(
     nodeType?: TopologyNodeType
   },
 ): TopologyNode {
+  if (!root || typeof root !== 'object') return root
+  const safeFilter = filter ?? {}
+  const filterLecId =
+    typeof safeFilter.lecId === 'number' && Number.isFinite(safeFilter.lecId)
+      ? safeFilter.lecId
+      : null
+
   function shouldInclude(node: TopologyNode): boolean {
-    if (filter.nodeType && node.type !== filter.nodeType) return false
-    if (filter.voltageLevel && node.metadata.voltage_level !== filter.voltageLevel) return false
-    if (filter.lecId != null && node.type === 'building' && node.metadata.lec_id !== filter.lecId) return false
+    const metadata = node.metadata ?? {}
+    if (safeFilter.nodeType && node.type !== safeFilter.nodeType) return false
+    if (safeFilter.voltageLevel && metadata.voltage_level !== safeFilter.voltageLevel) return false
+    if (filterLecId != null && node.type === 'building' && metadata.lec_id !== filterLecId) return false
     return true
   }
 
-  function pruneNode(node: TopologyNode): TopologyNode | null {
-    const filteredChildren = node.children
-      .map(pruneNode)
-      .filter((n): n is TopologyNode => n !== null)
+  const { order, spanningChildren } = buildSpanningTree(root)
 
-    if (shouldInclude(node) || filteredChildren.length > 0) {
-      return { ...node, children: filteredChildren }
+  // Prune bottom-up in reverse BFS order in O(N).
+  const pruned = new Map<TopologyNode, TopologyNode>()
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const current = order[i]
+    const filteredChildren: TopologyNode[] = []
+    for (const child of spanningChildren.get(current) ?? []) {
+      const prunedChild = pruned.get(child)
+      if (prunedChild) filteredChildren.push(prunedChild)
     }
-    return null
+
+    if (shouldInclude(current) || filteredChildren.length > 0) {
+      pruned.set(current, { ...current, children: filteredChildren })
+    }
   }
 
-  return pruneNode(root) ?? root
+  const filteredRoot = pruned.get(root)
+  if (filteredRoot) return filteredRoot
+
+  // No node matched: return an acyclic spanning copy of root rather than the raw reference.
+  const spanningCopy = new Map<TopologyNode, TopologyNode>()
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const current = order[i]
+    const copiedChildren: TopologyNode[] = []
+    for (const child of spanningChildren.get(current) ?? []) {
+      const copiedChild = spanningCopy.get(child)
+      if (copiedChild) copiedChildren.push(copiedChild)
+    }
+    spanningCopy.set(current, { ...current, children: copiedChildren })
+  }
+
+  return spanningCopy.get(root)!
 }
