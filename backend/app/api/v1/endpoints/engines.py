@@ -12,12 +12,14 @@ from pydantic import BaseModel
 from app.core.config import settings
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.schemas.provider import ProviderDescriptor, ProviderServiceKind
 from app.services.engine_registry import (
     AlgorithmInfo,
     EngineInfo,
     list_algorithms,
     list_engines,
 )
+from app.services.providers import ProviderRegistry, get_default_provider_registry
 
 router = APIRouter(prefix="/engines", tags=["engines"])
 
@@ -111,6 +113,18 @@ METALEARN_ALGORITHM = AlgorithmOut(
     service="optimisation",
     engine_id="metalearn",
 )
+
+
+@router.get("/providers", response_model=list[ProviderDescriptor])
+async def get_providers(
+    _current_user: CurrentUser,
+    service_kind: ProviderServiceKind | None = Query(
+        default=None, description="Filter by provider service kind"
+    ),
+    registry: ProviderRegistry = Depends(get_default_provider_registry),
+) -> list[ProviderDescriptor]:
+    """List registered local algorithm providers and their capabilities."""
+    return registry.list_providers(service_kind=service_kind)
 
 
 @router.get("/{engine_id}/algorithms", response_model=list[AlgorithmOut])
