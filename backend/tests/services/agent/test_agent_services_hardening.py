@@ -530,18 +530,22 @@ class TestInputServiceHardening:
         confirmed = (
             InputCard(field="algorithm_ids", value=existing_algs, status="confirmed"),
         )
-        # The StructuredOutput contract owns non-finite rejection.
+        # The StructuredOutput contract owns non-finite rejection; the collector
+        # still drops non-finite values from outputs built without validation.
         with pytest.raises(ValueError, match="non-finite"):
             StructuredOutput(value={"bad_float": float("nan")})
-        events: list[GatewayEvent] = [
-            StructuredOutput(
-                value={
-                    "": "blank-key",
-                    "x" * 200: "too-long-key",
-                    "kpi_ids": ["rmse"],
-                }
-            )
-        ]
+        unvalidated = StructuredOutput(value={})
+        object.__setattr__(
+            unvalidated,
+            "value",
+            {
+                "": "blank-key",
+                "x" * 200: "too-long-key",
+                "bad_float": float("nan"),
+                "kpi_ids": ["rmse"],
+            },
+        )
+        events: list[GatewayEvent] = [unvalidated]
         result = await collector.collect(
             message="Please run optimization",
             confirmed_cards=confirmed,
@@ -555,6 +559,7 @@ class TestInputServiceHardening:
         assert by_field["environment_id"].label == ""
         assert by_field["kpi_ids"].status == "proposed"
         assert "" not in by_field
+        assert "bad_float" not in by_field
 
         # Proposed kpi_ids does NOT mark plan_ready
         assert result.plan_ready is False
@@ -1003,21 +1008,24 @@ class TestConversationServiceHardening:
                 return_value=None,
             ),
         ):
-            # ReasoningSummary owns non-finite duration rejection.
+            # ReasoningSummary owns non-finite duration rejection; send_message
+            # still drops a non-finite duration from unvalidated events.
             with pytest.raises(ValueError, match="finite"):
                 ReasoningSummary(summary="Valid step", duration_s=float("nan"))
+            unvalidated = ReasoningSummary(summary="Valid step", duration_s=1.5)
+            object.__setattr__(unvalidated, "duration_s", float("nan"))
             turn = await svc.send_message(
                 1,
                 "Run forecasting",
                 user_id=1,
                 workspace_id=10,
                 context=ResolvedContext(workspace_id=10),
-                gateway_events=[ReasoningSummary(summary="Valid step", duration_s=1.5)],
+                gateway_events=[unvalidated],
             )
             assert isinstance(turn, ConversationTurn)
             assistant_call = mock_append.call_args_list[-1]
             assert assistant_call.kwargs["reasoning_summary"] == "Valid step"
-            assert assistant_call.kwargs["reasoning_duration_s"] == 1.5
+            assert assistant_call.kwargs["reasoning_duration_s"] is None
 
     @pytest.mark.asyncio
     async def test_approve_plan_concurrent_integrity_error_is_idempotent(self) -> None:

@@ -412,13 +412,16 @@ async def test_agent_execute_lead_run_guards_tool_arguments_and_redacts_tool_err
         enqueue_mock,
     )
 
-    # The ToolCallProposed contract owns non-finite argument rejection.
+    # The ToolCallProposed contract owns non-finite argument rejection; the lead
+    # run still refuses non-finite arguments from calls that bypassed it.
     with pytest.raises(ValueError, match="non-finite"):
         ToolCallProposed(
             call_id="c-nan",
             name="create_experiment",
             arguments={"horizon": float("nan")},
         )
+    nan_call = ToolCallProposed(call_id="c-nan", name="create_experiment", arguments={})
+    object.__setattr__(nan_call, "arguments", {"horizon": float("nan")})
 
     gateway = SimpleNamespace(
         stream=AsyncMock(
@@ -428,6 +431,7 @@ async def test_agent_execute_lead_run_guards_tool_arguments_and_redacts_tool_err
                     name="create_experiment",
                     arguments={"created_by": 999, "name": "spoof"},
                 ),
+                nan_call,
                 ToolCallProposed(
                     call_id="c-fail",
                     name="create_experiment",
@@ -454,13 +458,14 @@ async def test_agent_execute_lead_run_guards_tool_arguments_and_redacts_tool_err
 
     assert result == {"status": "completed", "run_id": 16}
     assert enqueue_mock.await_count == 2
-    assert len(events_appended) == 3
+    assert len(events_appended) == 4
     assert all(ev_type == "tool_error" for ev_type, _ in events_appended)
     assert "created_by" in events_appended[0][1]["message"]
-    assert "topsecret99" not in events_appended[1][1]["message"]
-    assert "hunter2" not in events_appended[1][1]["message"]
-    assert "[REDACTED]" in events_appended[1][1]["message"]
-    assert "malformed" in events_appended[2][1]["message"]
+    assert "non-finite" in events_appended[1][1]["message"]
+    assert "topsecret99" not in events_appended[2][1]["message"]
+    assert "hunter2" not in events_appended[2][1]["message"]
+    assert "[REDACTED]" in events_appended[2][1]["message"]
+    assert "malformed" in events_appended[3][1]["message"]
     assert db.rollbacks >= 2
 
 
