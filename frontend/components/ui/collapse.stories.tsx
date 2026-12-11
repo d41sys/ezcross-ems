@@ -82,7 +82,9 @@ export const LazyDisclosureScrollsIntoView: Story = {
     const log = canvas.getByTestId('log')
     const before = log.scrollTop
     await userEvent.click(canvas.getByRole('button', { name: /run log/i }))
-    await expect(await canvas.findByText(/status: optimal/)).toBeVisible()
+    // A lazy body mounts at 0fr and expands a couple of frames later, so wait for the reveal.
+    const body = await canvas.findByText(/status: optimal/)
+    await waitFor(() => expect(body).toBeVisible())
     await waitFor(() => expect(log.scrollTop).toBeGreaterThan(before))
   },
 }

@@ -190,7 +190,9 @@ export const Overview: Story = {
     const [tasksTable] = canvas.getAllByRole('table')
     // Header row + the single PV task.
     await expect(within(tasksTable).getAllByRole('row')).toHaveLength(2)
-    await expect(within(tasksTable).getByRole('link', { name: 'View results' })).toHaveAttribute('href', '/forecasting/8/result/91')
+    await expect(
+      within(tasksTable).getByRole('link', { name: 'View results for Leuven campus PV 250 kWp' })
+    ).toHaveAttribute('href', '/forecasting/8/result/91')
   },
 }
 

@@ -59,7 +59,6 @@ const Collapse = React.forwardRef<HTMLDivElement, CollapseProps>(
     if (open && !mounted) setMounted(true)
     const ref = React.useRef<HTMLDivElement>(null)
     React.useImperativeHandle(forwardedRef, () => ref.current as HTMLDivElement)
-    useScrollIntoViewOnOpen(ref, open, scrollIntoViewOnOpen)
 
     React.useEffect(() => {
       if (!mounted || lazyReady) return
@@ -75,6 +74,8 @@ const Collapse = React.forwardRef<HTMLDivElement, CollapseProps>(
     }, [mounted, lazyReady])
 
     const expanded = open && (!lazy || lazyReady)
+    // Keyed to `expanded`, not `open`: a lazy body is still at 0fr for its first frames.
+    useScrollIntoViewOnOpen(ref, expanded, scrollIntoViewOnOpen)
 
     return (
       <div

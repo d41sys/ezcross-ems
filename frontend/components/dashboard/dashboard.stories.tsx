@@ -415,11 +415,15 @@ export const CreateScenarioAdvanced: Story = {
   },
 }
 
-/** Retrofit package panel open: rows are as tall as the h-10 trigger. */
+/** Retrofit package picked from the toggle group: the chosen package becomes the checked item. */
 export const CreateScenarioRetrofitOpen: Story = {
   render: CreateScenario.render,
   play: async () => {
-    await userEvent.click(await screen.findByRole('combobox', { name: 'Retrofit package' }))
+    const group = await screen.findByRole('radiogroup', { name: 'Retrofit package' })
+    const advanced = within(group).getByRole('radio', { name: 'Advanced' })
+    await userEvent.click(advanced)
+    await expect(advanced).toHaveAttribute('aria-checked', 'true')
+    await expect(within(group).getByRole('radio', { name: 'Basecase' })).toHaveAttribute('aria-checked', 'false')
   },
 }
 
