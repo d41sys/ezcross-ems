@@ -2,14 +2,16 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Network } from '@/components/ui/solar-icons'
+import { Network } from 'lucide-react'
 import { Text } from '@/components/ui'
+import type { NodeResultOverlay } from '../types'
 import { NodeShell } from './node-shell'
 
 interface LecNodeData {
   label: string
   lecId: number
   buildingCount?: number
+  resultOverlay?: NodeResultOverlay
 }
 
 export const LecNode = memo(function LecNode({ data, selected }: NodeProps) {
@@ -30,8 +32,9 @@ export const LecNode = memo(function LecNode({ data, selected }: NodeProps) {
         spec="Energy community"
         specColor="text-(--success-foreground)"
         showSpec={false}
+        resultOverlay={d.resultOverlay}
       >
-        <div className="flex h-7 items-center justify-between gap-3 rounded-sm bg-(--surface-subtle) px-2">
+        <div className="flex h-7 items-center justify-between gap-3 rounded-[6px] bg-(--surface-subtle) px-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <div className="h-2 w-2 shrink-0 rounded-full bg-(--node-elec-demand)" />
             <Text size="xs" tone="muted" truncate>Members</Text>

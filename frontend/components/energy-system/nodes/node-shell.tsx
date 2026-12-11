@@ -3,6 +3,8 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 import { Badge, Text } from '@/components/ui'
+import type { NodeResultOverlay } from '../types'
+import { NodeResultBadge } from './node-result-badge'
 
 interface NodeShellProps {
   selected: boolean
@@ -19,6 +21,7 @@ interface NodeShellProps {
   specColor?: string
   showSpec?: boolean
   badge?: ReactNode
+  resultOverlay?: NodeResultOverlay
   children?: ReactNode
   className?: string
 }
@@ -35,6 +38,7 @@ export function NodeShell({
   specColor = 'text-(--text-soft)',
   showSpec = true,
   badge,
+  resultOverlay,
   children,
   className,
 }: NodeShellProps) {
@@ -49,11 +53,11 @@ export function NodeShell({
         filter: enabled ? 'none' : 'grayscale(0.85) saturate(0.35)',
         transition: 'border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.2s ease, filter 0.2s ease',
       }}
-      className={cn('relative flex rounded-lg border p-0', className)}
+      className={cn('relative flex rounded-[12px] border p-0', className)}
     >
       <div
         className={cn(
-          'group relative w-[200px] overflow-hidden rounded-lg border pb-1 transition-[background-color,border-color] duration-150',
+          'group relative w-[200px] overflow-hidden rounded-[12px] border pb-1 transition-[background-color,border-color] duration-150',
           enabled
             ? 'border-(--border-subtle) bg-(--surface-bg) hover:border-(--border-default)'
             : 'border-(--border-subtle) bg-(--surface-subtle)',
@@ -67,10 +71,10 @@ export function NodeShell({
             </Badge>
           </>
         )}
-        <div className="flex items-center rounded-t-2xl px-3 pb-2 pt-3">
+        <div className="flex items-center rounded-t-[12px] px-3 pb-2 pt-3">
           <div
             style={{ backgroundColor: iconBg }}
-            className="mr-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-sm text-(--interactive-primary-text)"
+            className="mr-2 flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-(--interactive-primary-text)"
           >
             {icon}
           </div>
@@ -81,12 +85,17 @@ export function NodeShell({
         </div>
         {spec && showSpec && (
           <div className="mb-1 px-3 py-1">
-            <div className="flex h-7 items-center rounded-sm bg-(--surface-subtle) px-2">
+            <div className="flex h-7 items-center rounded-[6px] bg-(--surface-subtle) px-2">
               <Text mono size="sm" className={specColor}>{spec}</Text>
             </div>
           </div>
         )}
         {children && <div className="px-3 pb-2">{children}</div>}
+        {resultOverlay && (
+          <div className="px-3 pb-2">
+            <NodeResultBadge overlay={resultOverlay} />
+          </div>
+        )}
       </div>
     </div>
   )

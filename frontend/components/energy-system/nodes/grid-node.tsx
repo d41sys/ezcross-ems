@@ -2,6 +2,8 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
+import type { EnergyNodeData } from '../types'
+import { NodeResultBadge } from './node-result-badge'
 
 export const GRID_NODE_SIZE = 63
 
@@ -9,7 +11,8 @@ const W = GRID_NODE_SIZE
 const H = GRID_NODE_SIZE
 const HATCH_STEP = 5.25
 
-export const GridNode = memo(function GridNode({ selected }: NodeProps) {
+export const GridNode = memo(function GridNode({ data, selected }: NodeProps) {
+  const d = (data as unknown as Partial<EnergyNodeData>) ?? {}
   const stroke = selected ? 'var(--interactive-primary-bg)' : 'var(--text-soft)'
   const sw = selected ? 2.5 : 2
 
@@ -65,6 +68,11 @@ export const GridNode = memo(function GridNode({ selected }: NodeProps) {
         id="elec-out"
         style={{ opacity: 0, left: '50%', transform: 'translateX(-50%)', top: H, bottom: 'auto' }}
       />
+      {d.resultOverlay && (
+        <div className="pointer-events-none absolute left-1/2 top-full -translate-x-1/2">
+          <NodeResultBadge overlay={d.resultOverlay} compact />
+        </div>
+      )}
     </div>
   )
 })

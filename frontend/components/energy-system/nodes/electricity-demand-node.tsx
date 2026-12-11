@@ -2,7 +2,7 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Zap } from '@/components/ui/solar-icons'
+import { Zap } from 'lucide-react'
 import { Text } from '@/components/ui'
 import { NodeShell } from './node-shell'
 import type { EnergyNodeData } from '../types'
@@ -23,8 +23,9 @@ export const ElectricityDemandNode = memo(function ElectricityDemandNode({ data,
         spec="Electricity demand"
         specColor="text-(--success-foreground)"
         showSpec={false}
+        resultOverlay={d.resultOverlay}
       >
-        <div className="flex h-7 items-center justify-between gap-3 rounded-sm bg-(--surface-subtle) px-2">
+        <div className="flex h-7 items-center justify-between gap-3 rounded-[6px] bg-(--surface-subtle) px-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <div className="h-2 w-2 shrink-0 rounded-full bg-(--node-elec-demand)" />
             <Text size="xs" tone="muted" truncate>Demand</Text>

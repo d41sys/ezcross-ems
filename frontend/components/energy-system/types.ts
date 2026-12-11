@@ -1,3 +1,63 @@
+export type ResultStatusTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info'
+
+export type EdgeFlowDirection = 'forward' | 'reverse' | 'bidirectional' | 'idle'
+
+export interface DiagramNodeMetricInput {
+  powerKw?: number | null
+  energyKwh?: number | null
+  socPct?: number | null
+  selfConsumptionPct?: number | null
+  selfSufficiencyPct?: number | null
+  baselineDeltaPct?: number | null
+  label?: string
+}
+
+export interface DiagramEdgeFlowInput {
+  flowKw: number
+  utilizationPct?: number | null
+  direction?: EdgeFlowDirection
+  carrier?: 'electricity' | 'heat' | 'conductor' | 'heat-conductor'
+}
+
+export interface DiagramRunKpis {
+  selfConsumptionPct?: number | null
+  selfSufficiencyPct?: number | null
+  peakImportKw?: number | null
+  gridImportKwh?: number | null
+  gridExportKwh?: number | null
+  baselineCostDeltaPct?: number | null
+  baselinePeakDeltaPct?: number | null
+  pvGenerationKw?: number | null
+  batterySocPct?: number | null
+  buildingDemandKw?: number | null
+}
+
+export interface SchematicRunResults {
+  runId?: number | string
+  label?: string
+  kpis?: DiagramRunKpis | null
+  nodeMetrics?: Record<string, DiagramNodeMetricInput>
+  edgeFlows?: Record<string, DiagramEdgeFlowInput>
+}
+
+export interface NodeResultOverlay {
+  primaryLabel: string
+  secondaryLabel?: string
+  deltaLabel?: string
+  socPct?: number | null
+  tone: ResultStatusTone
+  metrics: DiagramNodeMetricInput
+}
+
+export interface EdgeResultOverlay {
+  flowKw: number
+  formattedFlow: string
+  utilizationPct: number | null
+  formattedUtilization?: string
+  direction: EdgeFlowDirection
+  tone: ResultStatusTone
+}
+
 export interface NodeState {
   enabled: boolean
   capacity_kw: number
@@ -83,6 +143,7 @@ export interface EnergyNodeData extends Record<string, unknown> {
   live_pv_generation_kw?: number | null
   live_battery_soc_pct?: number | null
   live_building_demand_kw?: number | null
+  resultOverlay?: NodeResultOverlay
   // callbacks (set by the flow, not serialised)
   onToggle: (id: string) => void
   onSelect: (id: string) => void

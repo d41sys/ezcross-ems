@@ -25,6 +25,10 @@ import type {
   PlannerLiveSnapshot,
   SystemConfig,
 } from '@/components/energy-system/energy-system-flow'
+import {
+  buildSchematicRunResultsFromRun,
+  hasSchematicRunResults,
+} from '@/components/energy-system/diagram-results-overlay'
 import { EnvironmentEditorToolbar } from '@/components/energy-system/environment-editor-toolbar'
 import { CanvasViewToggle, type CanvasView } from '@/components/energy-system/canvas-view-toggle'
 import { SiteSummary } from '@/components/energy-system/site-panels'
@@ -50,7 +54,7 @@ import { useEnvironmentData } from './hooks/use-environment-data'
 import { useCanvasHistory } from './hooks/use-canvas-history'
 import { useEnvironmentAutosave } from './hooks/use-environment-autosave'
 import { useEditorKeyboardShortcuts } from './hooks/use-editor-keyboard-shortcuts'
-import { useGridCanvas } from './hooks/use-grid-canvas'
+import { snapshotGridPositions, useGridCanvas } from './hooks/use-grid-canvas'
 import { useEnvironmentMutations } from './hooks/use-environment-mutations'
 import { useSpatialTemplates } from './hooks/use-spatial-templates'
 import { useSimulationRun } from './hooks/use-simulation-run'
@@ -117,6 +121,9 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [simulationPanelHeight, setSimulationPanelHeight] = useState(216)
   const [panelCloseSignal, setPanelCloseSignal] = useState(0)
   const [mapSearchOpen, setMapSearchOpen] = useState(false)
+  const [showResultsOverlay, setShowResultsOverlay] = useState(false)
+  const [autoLayoutTrigger, setAutoLayoutTrigger] = useState(0)
+  const [positionSyncVersion, setPositionSyncVersion] = useState(0)
 
   const requestEditorAction = useCallback((action: () => void) => {
     if (buildingEditorDirty) setPendingEditorAction(() => action)
@@ -291,6 +298,45 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     startRunPolling,
   })
 
+  const handleAutoLayoutTrigger = useCallback(() => {
+    setAutoLayoutTrigger((count) => count + 1)
+  }, [])
+
+  const handleAutoLayoutApplied = useCallback(
+    (positions: Record<string, { x: number; y: number }>) => {
+      const before = gridCanvasState ? snapshotGridPositions(gridCanvasState) : {}
+      const after: Record<string, { x: number; y: number }> = {}
+      for (const [nodeId, pos] of Object.entries(positions)) {
+        after[nodeId] = { x: pos.x, y: pos.y }
+      }
+      grid.handleApplyAutoLayout(after)
+      commitConfigUpdate(
+        (prev) => ({
+          ...prev,
+          nodePositions: after,
+        }),
+        { gridPositions: { before, after } },
+      )
+    },
+    [commitConfigUpdate, grid, gridCanvasState],
+  )
+
+  const handleSchematicUndo = useCallback(() => {
+    const restoredPositions = handleUndo()
+    if (restoredPositions !== null) {
+      grid.handleNodePositionChange(restoredPositions)
+      setPositionSyncVersion((version) => version + 1)
+    }
+  }, [grid, handleUndo])
+
+  const handleSchematicRedo = useCallback(() => {
+    const restoredPositions = handleRedo()
+    if (restoredPositions !== null) {
+      grid.handleNodePositionChange(restoredPositions)
+      setPositionSyncVersion((version) => version + 1)
+    }
+  }, [grid, handleRedo])
+
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useEditorKeyboardShortcuts({
     selectedNodeId,
@@ -299,8 +345,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
       setSelectedNodeId(null)
     }),
     onDelete: (id) => void handleDeleteNode(id),
-    onUndo: handleUndo,
-    onRedo: handleRedo,
+    onUndo: handleSchematicUndo,
+    onRedo: handleSchematicRedo,
   })
 
   // Node menu (FloatingMenu / Radix) self-dismisses via its onClose → setNodeMenu(null).
@@ -424,6 +470,15 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
         : null,
     buildingDemandKw: latestCompletedRun?.series?.demand.at(-1) ?? null,
   }), [latestCompletedRun])
+
+  const diagramResults = useMemo(
+    () => buildSchematicRunResultsFromRun(latestCompletedRun, plannerLiveSnapshot, buildings),
+    [buildings, latestCompletedRun, plannerLiveSnapshot],
+  )
+  const hasDiagramResults = useMemo(
+    () => hasSchematicRunResults(diagramResults),
+    [diagramResults],
+  )
 
   const lecsWithColors = useMemo(
     () => lecs.map((lec, index) => ({
@@ -575,6 +630,12 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 gridCanvasState={gridCanvasState}
                 selectedNodeId={selectedNodeId}
                 liveSnapshot={plannerLiveSnapshot}
+                diagramResults={diagramResults}
+                showResultsOverlay={showResultsOverlay}
+                onToggleResultsOverlay={setShowResultsOverlay}
+                autoLayoutTrigger={autoLayoutTrigger}
+                positionSyncVersion={positionSyncVersion}
+                showToolbar={false}
                 lecs={lecs}
                 activeLecId={activeLecId}
                 hoveredLecId={hoveredLecId}
@@ -590,6 +651,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 onAddBuildingAtPosition={grid.handleAddBuildingAtPosition}
                 onCreateLec={() => setShowCreateLecDialog(true)}
                 onOrganizeGrid={grid.handleOrganizeGrid}
+                onAutoLayout={handleAutoLayoutApplied}
                 onDropNode={grid.handleDropNode}
                 onSelectionChange={setSelectedNodeIds}
                 onPaneClick={closeAllPanels}
@@ -638,7 +700,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                     icon={<BuildingEnvIcon aria-hidden="true" />}
                     title="No buildings yet"
                     description="Open Components to drag in a building, or right-click the diagram to add one. In Map view, right-click a mapped building and choose Add and configure."
-                    className="pointer-events-auto rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-8 py-6"
+                    className="pointer-events-auto rounded-[12px] border border-(--border-subtle) bg-(--surface-bg) px-8 py-6"
                   />
                 </div>
               )}
@@ -662,11 +724,15 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                         : 'right-14',
                   )}
                   style={floatingToolbarStyle}
-                  onUndo={handleUndo}
-                  onRedo={handleRedo}
+                  onUndo={handleSchematicUndo}
+                  onRedo={handleSchematicRedo}
                   canUndo={canUndo}
                   canRedo={canRedo}
                   onOrganizeGrid={grid.handleOrganizeGrid}
+                  onAutoLayout={handleAutoLayoutTrigger}
+                  showResultsOverlay={showResultsOverlay}
+                  hasResultsData={hasDiagramResults}
+                  onToggleResultsOverlay={() => setShowResultsOverlay((current) => !current)}
                 />
               )}
 

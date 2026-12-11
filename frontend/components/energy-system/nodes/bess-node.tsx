@@ -2,7 +2,7 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { BatteryCharging } from '@/components/ui/solar-icons'
+import { BatteryCharging } from 'lucide-react'
 import { Progress, Text } from '@/components/ui'
 import { NodeShell } from './node-shell'
 import type { EnergyNodeData } from '../types'
@@ -34,9 +34,10 @@ export const BessNode = memo(function BessNode({ data, selected }: NodeProps) {
         spec={`${d.storage_kwh} kWh · ${d.capacity_kw} kW`}
         specColor="text-(--info-foreground)"
         showSpec={false}
+        resultOverlay={d.resultOverlay}
       >
         {/* SoC mini bar */}
-        <div className="rounded-sm bg-(--surface-subtle) px-2 py-1.5">
+        <div className="rounded-[6px] bg-(--surface-subtle) px-2 py-1.5">
           {soc != null ? (
             <>
               <div className="mb-0.5 flex justify-between">
