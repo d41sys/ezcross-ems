@@ -69,13 +69,22 @@ import {
   type BuildingProfileSummary,
 } from '@/lib/api/comparisons'
 import { ASSET_FIELDS, type FieldDef } from '@/components/asset-forms/field-schemas'
+import {
+  assetDefinitionFromNumericFields,
+  getAssetDefinition,
+  listAssetDefinitions,
+  validateAssetConfig,
+  type AssetTypeDefinition,
+  type AssetValidationResult,
+} from '@/lib/asset-definitions'
 import type { BuildingInfoState } from '@/types/environment-metadata'
+import { AssetDefinitionForm } from './asset-definition-form'
 import { BuildingInfoForm } from './building-info-form'
 import { BuildingPreview } from './building-preview'
 import { BuildingRunResults } from './building-run-results'
 import { AssetSourceField, ASSET_SOURCE_SLOTS, type SourceRef } from './asset-sources'
 import { ForecastProfileSource } from './forecast-profile-source'
-import { FormSection, ParamRow, ProfileSourceField, type AppliedProfile } from './config-fields'
+import { FormSection, ProfileSourceField, type AppliedProfile } from './config-fields'
 import { SITE_ASSET_META, heatPumpCop, siteAssetFigures, siteAssetFromApi } from './site-assets'
 import { useFocusTrap } from '@/hooks/use-focus-trap'
 import { reverseGeocode } from '@/lib/api/site-map'
@@ -116,8 +125,6 @@ export interface BuildingDetailDialogProps {
   mapLocation?: { latitude: number | null; longitude: number | null } | null
 }
 
-type AssetKind = 'pvNode' | 'bessNode' | 'heatPumpNode' | 'boilerNode' | 'evChargerNode'
-
 type Section = 'building' | 'assets'
 
 /** One profile kind's upload from this dialog. */
@@ -129,24 +136,36 @@ interface ProfileSlot {
 
 const IDLE_PROFILE: ProfileSlot = { applied: null, applying: false, error: null }
 
-interface AssetDefinition {
-  kind: AssetKind
+interface AssetCatalogueEntry {
   assetType: string
   label: string
-  chipKey: keyof typeof CHIP_COLORS
+  shortLabel: string
+  chipStyle: { background: string; color: string }
   icon: WorkbenchIcon
   defaultCapacityKw: number
   defaultStorageKwh?: number | null
   defaultEfficiency?: number | null
+  creatable: boolean
 }
 
 // ── Catalogue ─────────────────────────────────────────────────────────────────
 
-const ASSET_DEFINITIONS: AssetDefinition[] = [
-  { kind: 'pvNode', assetType: 'SOLAR_PV', label: 'Solar PV', chipKey: 'PV', icon: SunWorkbenchIcon, defaultCapacityKw: 10 },
+const DEFAULT_CHIP_STYLE = { background: 'var(--surface-subtle)', color: 'var(--text-muted)' }
+
+const VISUAL_META_BY_TYPE: Record<
+  string,
   {
-    kind: 'bessNode',
-    assetType: 'BATTERY',
+    label?: string
+    chipKey?: keyof typeof CHIP_COLORS
+    icon: WorkbenchIcon
+    defaultCapacityKw?: number
+    defaultStorageKwh?: number | null
+    defaultEfficiency?: number | null
+  }
+> = {
+  SOLAR_PV: { label: 'Solar PV', chipKey: 'PV', icon: SunWorkbenchIcon, defaultCapacityKw: 10 },
+  SOLAR_THERMAL: { chipKey: 'PV', icon: SunWorkbenchIcon },
+  BATTERY: {
     label: 'Battery',
     chipKey: 'BESS',
     icon: PeakBatteryIcon,
@@ -154,22 +173,34 @@ const ASSET_DEFINITIONS: AssetDefinition[] = [
     defaultStorageKwh: 40,
     defaultEfficiency: 0.95,
   },
-  {
-    kind: 'heatPumpNode',
-    assetType: 'HEAT_PUMP',
+  HEAT_PUMP: {
     label: 'Heat pump',
     chipKey: 'HP',
     icon: HeatPumpWorkbenchIcon,
     defaultCapacityKw: 12,
     defaultEfficiency: 0.35,
   },
-  { kind: 'boilerNode', assetType: 'BOILER', label: 'Boiler', chipKey: 'Boiler', icon: FlameWorkbenchIcon, defaultCapacityKw: 20, defaultEfficiency: 0.9 },
-  { kind: 'evChargerNode', assetType: 'EV_CHARGER', label: 'EV charger', chipKey: 'EV', icon: EvChargerWorkbenchIcon, defaultCapacityKw: 11 },
-]
+  BOILER: { label: 'Boiler', chipKey: 'Boiler', icon: FlameWorkbenchIcon, defaultCapacityKw: 20, defaultEfficiency: 0.9 },
+  EV_CHARGER: { label: 'EV charger', chipKey: 'EV', icon: EvChargerWorkbenchIcon, defaultCapacityKw: 11 },
+  THERMAL_STORAGE: { chipKey: 'HP', icon: HeatPumpWorkbenchIcon },
+  CHP: { chipKey: 'Boiler', icon: FlameWorkbenchIcon },
+  P2X: { icon: BoltWorkbenchIcon },
+}
 
-const DEF_BY_TYPE: Record<string, AssetDefinition> = Object.fromEntries(
-  ASSET_DEFINITIONS.map((d) => [d.assetType, d])
-)
+function toCatalogueEntry(def: AssetTypeDefinition): AssetCatalogueEntry {
+  const visual = VISUAL_META_BY_TYPE[def.type]
+  return {
+    assetType: def.type,
+    label: visual?.label ?? def.label,
+    shortLabel: def.shortLabel,
+    chipStyle: visual?.chipKey ? (CHIP_COLORS[visual.chipKey] ?? DEFAULT_CHIP_STYLE) : DEFAULT_CHIP_STYLE,
+    icon: visual?.icon ?? BoltWorkbenchIcon,
+    defaultCapacityKw: visual?.defaultCapacityKw ?? def.defaultCapacityKw ?? 10,
+    defaultStorageKwh: visual?.defaultStorageKwh ?? def.defaultStorageKwh,
+    defaultEfficiency: visual?.defaultEfficiency ?? def.defaultEfficiency,
+    creatable: def.creatable !== false,
+  }
+}
 
 /** PV sizing next to its generation profile (the shared schema has no PV fields). */
 const PV_FIELDS: FieldDef[] = [
@@ -181,20 +212,147 @@ const BUILDING_TYPE_LABEL: Record<string, string> = Object.fromEntries(
   BUILDING_TYPES.map((t) => [t.value, t.label])
 )
 
-function paramKey(field: FieldDef) {
-  return `assets.${field.key}`
+const BESS_INSPECTOR_DEFAULTS: Record<string, number> = {
+  cycle_limit_per_day: 1,
+  battery_use: 100,
+  initial_soc: 50,
+  soc_max: 95,
+  soc_min: 10,
+  end_soc: 50,
+  ramp_rate_kw: 0,
+  charge_efficiency: 95,
+  discharge_efficiency: 95,
 }
 
-function defaultParamValue(asset: Asset, field: FieldDef): number {
-  if (field.key === 'capacity_kw') return asset.capacity_kw
-  if (field.key === 'storage_kwh') return asset.storage_kwh ?? 0
-  if (field.key === 'pv_factor') return 1
-  if (field.key === 'efficiency') {
-    const eff = asset.efficiency ?? 0
-    if (asset.asset_type === 'HEAT_PUMP') return heatPumpCop(eff)
-    return field.max > 10 ? eff * 100 : eff
+function paramKey(fieldKey: string) {
+  return `assets.${fieldKey}`
+}
+
+/**
+ * Resolves the `AssetTypeDefinition` rendered inside the building inspector.
+ * Legacy building-panel asset types keep their persisted `assets.*` field schemas,
+ * while newer or custom-registered asset types render directly from the registry.
+ */
+function resolveInspectorDefinition(asset: Asset): AssetTypeDefinition | undefined {
+  const assetType = asset.asset_type.toUpperCase()
+  const registryDef = getAssetDefinition(assetType)
+
+  if (assetType === 'SOLAR_PV') {
+    return assetDefinitionFromNumericFields({
+      type: 'SOLAR_PV',
+      label: 'Solar PV',
+      shortLabel: 'PV',
+      carrier: 'electricity',
+      description: registryDef?.description ?? 'Solar PV sizing parameters.',
+      fields: PV_FIELDS,
+      defaults: { capacity_kw: asset.capacity_kw, pv_factor: 1 },
+    })
   }
-  return field.min
+
+  if (assetType === 'BATTERY' || assetType === 'BESS') {
+    return assetDefinitionFromNumericFields({
+      type: 'BATTERY',
+      label: 'Battery',
+      shortLabel: 'BESS',
+      carrier: 'electricity',
+      description: registryDef?.description ?? 'Battery storage parameters.',
+      fields: ASSET_FIELDS.bessNode ?? [],
+      defaults: {
+        ...BESS_INSPECTOR_DEFAULTS,
+        storage_kwh: asset.storage_kwh ?? 40,
+        battery_rate: asset.capacity_kw,
+      },
+      crossFieldRules: [
+        {
+          id: 'soc_min_lte_soc_max',
+          fields: ['soc_min', 'soc_max'],
+          validate: (values) => {
+            const minSoc = Number(values.soc_min)
+            const maxSoc = Number(values.soc_max)
+            if (minSoc > maxSoc) {
+              return `SoC min (${minSoc} %) cannot exceed SoC max (${maxSoc} %)`
+            }
+            return null
+          },
+        },
+        {
+          id: 'initial_soc_within_bounds',
+          fields: ['soc_min', 'soc_max', 'initial_soc'],
+          validate: (values) => {
+            const minSoc = Number(values.soc_min)
+            const maxSoc = Number(values.soc_max)
+            const initialSoc = Number(values.initial_soc)
+            if (minSoc <= maxSoc && (initialSoc < minSoc || initialSoc > maxSoc)) {
+              return `Initial SoC (${initialSoc} %) must be between SoC min (${minSoc} %) and SoC max (${maxSoc} %)`
+            }
+            return null
+          },
+        },
+      ],
+    })
+  }
+
+  if (assetType === 'HEAT_PUMP') {
+    return assetDefinitionFromNumericFields({
+      type: 'HEAT_PUMP',
+      label: 'Heat pump',
+      shortLabel: 'HP',
+      carrier: 'heat',
+      description: registryDef?.description ?? 'Heat pump operating parameters.',
+      fields: ASSET_FIELDS.heatPumpNode ?? [],
+      defaults: {
+        capacity_kw: asset.capacity_kw,
+        efficiency: heatPumpCop(asset.efficiency ?? 0.35),
+        ramp_rate_kw: 0,
+      },
+    })
+  }
+
+  if (assetType === 'BOILER') {
+    const eff = asset.efficiency ?? 0.9
+    return assetDefinitionFromNumericFields({
+      type: 'BOILER',
+      label: 'Boiler',
+      shortLabel: 'Boiler',
+      carrier: 'heat',
+      description: registryDef?.description ?? 'Boiler operating parameters.',
+      fields: ASSET_FIELDS.boilerNode ?? [],
+      defaults: {
+        capacity_kw: asset.capacity_kw,
+        efficiency: eff <= 1 ? eff * 100 : eff,
+      },
+    })
+  }
+
+  if (assetType === 'EV_CHARGER') {
+    return assetDefinitionFromNumericFields({
+      type: 'EV_CHARGER',
+      label: 'EV charger',
+      shortLabel: 'EV',
+      carrier: 'mobility',
+      description: registryDef?.description ?? 'EV charger operating parameters.',
+      fields: ASSET_FIELDS.evChargerNode ?? [],
+      defaults: {
+        capacity_kw: asset.capacity_kw,
+      },
+    })
+  }
+
+  return registryDef
+}
+
+function extractAssetFieldValues(
+  definition: AssetTypeDefinition,
+  draft: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const values: Record<string, unknown> = {}
+  for (const field of definition.fields) {
+    const storedKey = paramKey(field.key)
+    values[field.key] = Object.prototype.hasOwnProperty.call(draft, storedKey)
+      ? draft[storedKey]
+      : field.defaultValue
+  }
+  return values
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -375,12 +533,27 @@ export function BuildingDetailDialog({
     }
   }, [token])
 
-  const enabledTypes = useMemo(() => new Set(assets.map((a) => a.asset_type)), [assets])
+  const enabledTypes = useMemo(() => new Set(assets.map((a) => a.asset_type.toUpperCase())), [assets])
 
-  const availableToAdd = useMemo(
-    () => ASSET_DEFINITIONS.filter((d) => !enabledTypes.has(d.assetType)),
-    [enabledTypes]
-  )
+  const catalogue = listAssetDefinitions().map(toCatalogueEntry)
+  const availableToAdd = catalogue.filter((d) => d.creatable && !enabledTypes.has(d.assetType))
+
+  const invalidAssetIds = useMemo(() => {
+    const invalid = new Set<number>()
+    for (const asset of assets) {
+      if (!dirtyIds.has(asset.id)) continue
+      const formDef = resolveInspectorDefinition(asset)
+      if (!formDef) continue
+      const fieldValues = extractAssetFieldValues(formDef, paramDrafts[asset.id] ?? {})
+      const result = validateAssetConfig(formDef, fieldValues)
+      if (!result.valid) {
+        invalid.add(asset.id)
+      }
+    }
+    return invalid
+  }, [assets, dirtyIds, paramDrafts])
+
+  const hasInvalidAssets = invalidAssetIds.size > 0
 
   const demandIntensity =
     (building.heating_demand_kwh_m2_yr ?? 0) +
@@ -388,9 +561,10 @@ export function BuildingDetailDialog({
     (building.electricity_demand_kwh_m2_yr ?? 0)
   const annualDemandMwh = (demandIntensity * building.floor_area_m2) / 1000
 
-  async function handleAddAsset(def: AssetDefinition) {
+  async function handleAddAsset(def: AssetCatalogueEntry) {
     setAddMenuOpen(false)
     setCreatingType(def.assetType)
+    setSaveError(null)
     try {
       const created = await createAsset(token, {
         name: def.label,
@@ -411,6 +585,12 @@ export function BuildingDetailDialog({
       }
       setSection('assets')
       setOpenAssetId(String(created.id))
+    } catch (err) {
+      setSaveError(
+        err instanceof Error
+          ? `Could not add ${def.label}: ${err.message}`
+          : `Could not add ${def.label}.`,
+      )
     } finally {
       setCreatingType(null)
     }
@@ -435,6 +615,10 @@ export function BuildingDetailDialog({
   }
 
   async function handleSave() {
+    if (hasInvalidAssets) {
+      setSaveError('Fix invalid asset parameters before saving.')
+      return
+    }
     setSaving(true)
     setSaveError(null)
     try {
@@ -477,13 +661,33 @@ export function BuildingDetailDialog({
     setParamDrafts((p) => ({ ...p, [asset.id]: { ...(p[asset.id] ?? {}), [key]: stored.parameters[key] ?? null } }))
   }
 
-  function handleParamChange(asset: Asset, field: FieldDef, raw: string) {
-    const v = parseFloat(raw)
-    if (Number.isNaN(v)) return
-    setParamDrafts((p) => ({
-      ...p,
-      [asset.id]: { ...(p[asset.id] ?? {}), [paramKey(field)]: v },
-    }))
+  function handleAssetValuesChange(
+    asset: Asset,
+    definition: AssetTypeDefinition,
+    nextRawValues: Record<string, unknown>,
+    validation: AssetValidationResult,
+  ) {
+    setParamDrafts((prev) => {
+      const currentDraft = prev[asset.id] ?? {}
+      const updatedDraft: Record<string, unknown> = { ...currentDraft }
+      for (const field of definition.fields) {
+        const storedKey = paramKey(field.key)
+        const currentValue = Object.prototype.hasOwnProperty.call(currentDraft, storedKey)
+          ? currentDraft[storedKey]
+          : field.defaultValue
+        const nextRaw = nextRawValues[field.key]
+        const nextStored = validation.fieldErrors[field.key] === undefined && validation.values[field.key] !== undefined
+          ? validation.values[field.key]
+          : nextRaw
+        if (nextStored !== currentValue) {
+          updatedDraft[storedKey] = nextStored
+        }
+      }
+      return {
+        ...prev,
+        [asset.id]: updatedDraft,
+      }
+    })
     setDirtyIds((prev) => new Set(prev).add(asset.id))
   }
 
@@ -546,7 +750,7 @@ export function BuildingDetailDialog({
             <span
               aria-hidden="true"
               className="flex size-5 shrink-0 items-center justify-center rounded-[5px]"
-              style={CHIP_COLORS[def.chipKey]}
+              style={def.chipStyle}
             >
               <def.icon className="size-3.5" />
             </span>
@@ -592,7 +796,7 @@ export function BuildingDetailDialog({
   }
 
   /** What one installed asset needs configured: its profile source (CSV, dataset or forecast), parameters and removal. */
-  function renderAssetBody(asset: Asset, def: AssetDefinition, fields: FieldDef[]) {
+  function renderAssetBody(asset: Asset, def: AssetCatalogueEntry, formDef: AssetTypeDefinition) {
     const draft = paramDrafts[asset.id] ?? {}
     const isPv = asset.asset_type === 'SOLAR_PV'
     const sourceSlot = ASSET_SOURCE_SLOTS[asset.asset_type]
@@ -615,26 +819,19 @@ export function BuildingDetailDialog({
         ) : null}
       </>
     )
-    const settings = fields.length > 0 ? (
-      <div className="flex flex-col gap-1">
-        {fields.map((field) => (
-          <ParamRow
-            key={field.key}
-            label={field.label}
-            hint={field.hint}
-            unit={field.unit || undefined}
-            min={field.min}
-            max={field.max}
-            step={field.step}
-            value={String(draft[paramKey(field)] ?? defaultParamValue(asset, field))}
-            onChange={(raw) => handleParamChange(asset, field, raw)}
-          />
-        ))}
-      </div>
-    ) : (
-      <Text size="sm" tone="muted">
-        No configurable parameters: this asset runs on fixed system defaults.
-      </Text>
+    const fieldValues = extractAssetFieldValues(formDef, draft)
+    const settings = (
+      <AssetDefinitionForm
+        definition={formDef}
+        values={fieldValues}
+        showHeader={false}
+        showSections={formDef.fields.some((field) => Boolean(field.section))}
+        showAllErrors={invalidAssetIds.has(asset.id)}
+        compact
+        onValuesChange={(nextRaw, nextValidation) =>
+          handleAssetValuesChange(asset, formDef, nextRaw, nextValidation)
+        }
+      />
     )
     return (
       <>
@@ -654,16 +851,13 @@ export function BuildingDetailDialog({
     )
   }
 
-  function assetFields(def: AssetDefinition): FieldDef[] {
-    return def.kind === 'pvNode' ? PV_FIELDS : (ASSET_FIELDS[def.kind] ?? [])
-  }
-
   function renderAssetItem(asset: Asset) {
-    const def = DEF_BY_TYPE[asset.asset_type]
-    if (!def) return null
+    const formDef = resolveInspectorDefinition(asset)
+    if (!formDef) return null
+    const def = toCatalogueEntry(formDef)
     const site = siteAssetFromApi(asset)
     const summary = [
-      site ? SITE_ASSET_META[site.kind].short : def.label,
+      site ? SITE_ASSET_META[site.kind].short : def.shortLabel,
       ...(site ? siteAssetFigures(site).map((f) => (f.label === 'COP' ? `COP ${f.value}` : f.value)) : []),
     ].join(' · ')
 
@@ -703,7 +897,7 @@ export function BuildingDetailDialog({
             <span
               aria-hidden="true"
               className="flex size-7 shrink-0 items-center justify-center rounded-[7px]"
-              style={CHIP_COLORS[def.chipKey]}
+              style={def.chipStyle}
             >
               <def.icon className="size-3.5" />
             </span>
@@ -716,14 +910,18 @@ export function BuildingDetailDialog({
               </Text>
             </div>
           </div>
-          {dirtyIds.has(asset.id) ? (
+          {invalidAssetIds.has(asset.id) ? (
+            <Badge variant="danger" size="xs">
+              Invalid
+            </Badge>
+          ) : dirtyIds.has(asset.id) ? (
             <Badge variant="warning" size="xs">
               Edited
             </Badge>
           ) : null}
         </AccordionTrigger>
         <AccordionContent className={cn('flex flex-col gap-3', embedded && 'gap-3.5 px-3 py-3')}>
-          {renderAssetBody(asset, def, assetFields(def))}
+          {renderAssetBody(asset, def, formDef)}
         </AccordionContent>
       </AccordionItem>
     )
@@ -741,6 +939,10 @@ export function BuildingDetailDialog({
   const statusLine = saveError ? (
     <Text size="xs" role="alert" className="text-(--danger-foreground)" truncate>
       {saveError}
+    </Text>
+  ) : hasInvalidAssets ? (
+    <Text size="xs" role="alert" className="text-(--danger-foreground)" truncate>
+      Fix invalid asset parameters before saving.
     </Text>
   ) : (
     <Text size="xs" tone="muted" truncate>
@@ -993,12 +1195,12 @@ export function BuildingDetailDialog({
               aria-hidden="true"
               className={cn(
                 'size-1.5 shrink-0 rounded-full',
-                saveError ? 'bg-(--danger-solid)' : dirty ? 'bg-(--warning-solid)' : 'bg-(--text-muted)/40',
+                saveError || hasInvalidAssets ? 'bg-(--danger-solid)' : dirty ? 'bg-(--warning-solid)' : 'bg-(--text-muted)/40',
               )}
             />
             {statusLine}
           </div>
-          <Button type="button" size="sm" className="h-7 shrink-0 rounded-[7px] px-3 text-xs" disabled={!dirty || nameInvalid || saving} onClick={() => void handleSave()}>
+          <Button type="button" size="sm" className="h-7 shrink-0 rounded-[7px] px-3 text-xs" disabled={!dirty || nameInvalid || hasInvalidAssets || saving} onClick={() => void handleSave()}>
             {saving ? 'Saving…' : 'Save changes'}
           </Button>
         </div>
@@ -1154,7 +1356,7 @@ export function BuildingDetailDialog({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={!dirty || saving}
+                    disabled={!dirty || hasInvalidAssets || saving}
                     onClick={() => void handleSave()}
                   >
                     {saving ? 'Saving…' : 'Save changes'}
