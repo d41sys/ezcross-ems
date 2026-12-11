@@ -13,6 +13,7 @@
  * Rewritten for @ezcross/ezc-harness; no omp source copied verbatim.
  */
 
+import { lstatSync } from "node:fs";
 import { type AppendEntriesResult, type BackendClient, BackendError } from "../ems/backend.ts";
 import type { SessionEntry, SessionLog } from "./session-log.ts";
 
@@ -25,6 +26,12 @@ export interface AuditStatus {
 	/** Entries the backend refused for good (422 and similar) and the sink moved past. */
 	skipped: number;
 	lastError?: string;
+}
+
+export interface AuditSinkErrorEvent {
+	source: "attach" | "flush" | "listener" | "sanitize" | "drain" | "reconcile" | "append";
+	message: string;
+	error?: unknown;
 }
 
 export interface AuditSink {
@@ -53,6 +60,8 @@ export interface AuditSinkOptions {
 	requestTimeoutMs?: number;
 	/** Jitter source in [0, 1) (tests inject a constant). */
 	random?: () => number;
+	/** Structured diagnostic callback invoked for sink, listener, path, and sanitization errors. */
+	onError?: (event: AuditSinkErrorEvent) => void;
 }
 
 export const MAX_BATCH_ENTRIES = 100;
@@ -60,33 +69,139 @@ export const MAX_BATCH_ENTRIES = 100;
 const MAX_BATCH_BYTES = 2 * 1024 * 1024;
 export const MAX_STRING_CHARS = 100_000;
 export const FLUSH_TIMEOUT_MS = 3000;
+const MAX_SANITIZE_DEPTH = 64;
 /** The backend rejected the entry itself; retrying cannot help, so the sink moves past it. */
 const POISON_STATUSES = new Set([400, 413, 422]);
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-const SECRET_PATTERNS: RegExp[] = [/sk-ant-[\w-]+/g, /sk-[\w-]{20,}/g, /Bearer\s+\S+/gi, /eyJ[\w-]+\.[\w-]+\.[\w-]+/g];
+const SECRET_PATTERNS: ReadonlyArray<{ pattern: RegExp; replacement: string }> = [
+	{ pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, replacement: "[redacted]" },
+	{ pattern: /sk-ant-[\w-]+/g, replacement: "[redacted]" },
+	{ pattern: /sk-[\w-]{20,}/g, replacement: "[redacted]" },
+	{ pattern: /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, replacement: "[redacted]" },
+	{ pattern: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, replacement: "[redacted]" },
+	{ pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, replacement: "[redacted]" },
+	{ pattern: /Bearer\s+\S+/gi, replacement: "[redacted]" },
+	{ pattern: /Basic\s+[A-Za-z0-9+/=]{8,}/gi, replacement: "[redacted]" },
+	{ pattern: /eyJ[\w-]+\.[\w-]+\.[\w-]+/g, replacement: "[redacted]" },
+	{ pattern: /(https?:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, replacement: "$1[redacted]@" },
+];
 
 /**
  * Copy of `entry` that is safe to leave the machine: secrets redacted, image data dropped,
- * oversized strings cut. The local log is never touched.
+ * oversized strings cut, non-finite numbers normalized, cycles and BigInts rendered safely.
+ * The local log is never touched.
  */
 export function sanitizeEntry(entry: SessionEntry): unknown {
-	const json = JSON.stringify(entry, (_key, value: unknown) => {
-		if (typeof value === "string") return sanitizeString(value);
-		if (isImageBlock(value)) return { type: "image", omitted: true, mimeType: value.mimeType };
-		return value;
-	});
-	return JSON.parse(json) as unknown;
+	const seen = new WeakSet<object>();
+	return sanitizeValue(entry, seen, 0);
+}
+
+function sanitizeValue(value: unknown, seen: WeakSet<object>, depth: number): unknown {
+	if (value === null || value === undefined) return value;
+	switch (typeof value) {
+		case "string":
+			return sanitizeString(value);
+		case "number":
+			return Number.isFinite(value) ? value : null;
+		case "boolean":
+			return value;
+		case "bigint":
+			return value.toString();
+		case "symbol":
+		case "function":
+			return undefined;
+		default:
+			break;
+	}
+
+	if (typeof value !== "object") return undefined;
+	if (depth >= MAX_SANITIZE_DEPTH) return "[max-depth]";
+	if (seen.has(value)) return "[circular]";
+
+	// Respect custom toJSON (e.g. Date) while isolating any throwing implementation.
+	const maybeToJson = safeGetProperty(value, "toJSON");
+	if (maybeToJson.ok && typeof maybeToJson.value === "function") {
+		try {
+			const serialized = (maybeToJson.value as () => unknown).call(value);
+			if (serialized !== value) {
+				seen.add(value);
+				try {
+					return sanitizeValue(serialized, seen, depth + 1);
+				} finally {
+					seen.delete(value);
+				}
+			}
+		} catch {
+			return "[unreadable]";
+		}
+	}
+
+	if (isImageBlock(value)) {
+		const mimeType = typeof value.mimeType === "string" ? sanitizeString(value.mimeType) : value.mimeType;
+		return mimeType === undefined ? { type: "image", omitted: true } : { type: "image", omitted: true, mimeType };
+	}
+
+	seen.add(value);
+	try {
+		if (Array.isArray(value)) {
+			const out: unknown[] = [];
+			for (let i = 0; i < value.length; i++) {
+				const prop = safeGetProperty(value, i);
+				if (!prop.ok) {
+					out.push("[unreadable]");
+					continue;
+				}
+				const sanitized = sanitizeValue(prop.value, seen, depth + 1);
+				out.push(sanitized === undefined ? null : sanitized);
+			}
+			return out;
+		}
+
+		const out: Record<string, unknown> = {};
+		let keys: string[];
+		try {
+			keys = Object.keys(value);
+		} catch {
+			return "[unreadable]";
+		}
+		for (const key of keys) {
+			if (FORBIDDEN_KEYS.has(key)) continue;
+			const prop = safeGetProperty(value, key);
+			if (!prop.ok) {
+				out[key] = "[unreadable]";
+				continue;
+			}
+			const sanitized = sanitizeValue(prop.value, seen, depth + 1);
+			if (sanitized !== undefined) out[key] = sanitized;
+		}
+		return out;
+	} finally {
+		seen.delete(value);
+	}
+}
+
+function safeGetProperty(target: object, key: PropertyKey): { ok: true; value: unknown } | { ok: false } {
+	try {
+		return { ok: true, value: Reflect.get(target, key) };
+	} catch {
+		return { ok: false };
+	}
 }
 
 function isImageBlock(value: unknown): value is { type: "image"; data: string; mimeType?: string } {
-	if (typeof value !== "object" || value === null) return false;
-	const block = value as { type?: unknown; data?: unknown };
-	return block.type === "image" && typeof block.data === "string";
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const typeProp = safeGetProperty(value, "type");
+	const dataProp = safeGetProperty(value, "data");
+	return typeProp.ok && dataProp.ok && typeProp.value === "image" && typeof dataProp.value === "string";
 }
 
 function sanitizeString(text: string): string {
 	let out = text;
-	for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, "[redacted]");
+	for (const { pattern, replacement } of SECRET_PATTERNS) {
+		pattern.lastIndex = 0;
+		out = out.replace(pattern, replacement);
+	}
 	if (out.length > MAX_STRING_CHARS) {
 		out = `${out.slice(0, MAX_STRING_CHARS)}…[truncated ${out.length - MAX_STRING_CHARS} chars]`;
 	}
@@ -95,6 +210,25 @@ function sanitizeString(text: string): string {
 
 function describe(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
+}
+
+function clampDurationMs(value: number | undefined, fallback: number, min = 0): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+	return Math.max(min, value);
+}
+
+function isEnoent(error: unknown): boolean {
+	return typeof error === "object" && error !== null && "code" in error && (error as { code?: unknown }).code === "ENOENT";
+}
+
+function minFiniteNumber(values: readonly unknown[]): number | undefined {
+	let min: number | undefined;
+	for (const value of values) {
+		if (typeof value === "number" && Number.isFinite(value)) {
+			min = min === undefined ? value : Math.min(min, value);
+		}
+	}
+	return min;
 }
 
 export function createBackendAuditSink(options: AuditSinkOptions): AuditSink {
@@ -108,6 +242,7 @@ class BackendAuditSink implements AuditSink {
 	readonly #backoffMaxMs: number;
 	readonly #requestTimeoutMs: number;
 	readonly #random: () => number;
+	readonly #onError: ((event: AuditSinkErrorEvent) => void) | undefined;
 	readonly #listeners = new Set<(status: AuditStatus) => void>();
 	#log: SessionLog | undefined;
 	#unsubscribeLog: (() => void) | undefined;
@@ -119,21 +254,29 @@ class BackendAuditSink implements AuditSink {
 	#failures = 0;
 	#halted = false;
 	#closed = false;
+	#closing: Promise<void> | undefined;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#inflight: Promise<void> | undefined;
 
 	constructor(options: AuditSinkOptions) {
 		this.#client = options.client;
-		this.#debounceMs = options.debounceMs ?? 300;
-		this.#backoffMinMs = options.backoffMinMs ?? 1000;
-		this.#backoffMaxMs = options.backoffMaxMs ?? 60_000;
-		this.#requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
+		this.#debounceMs = clampDurationMs(options.debounceMs, 300, 0);
+		this.#backoffMinMs = clampDurationMs(options.backoffMinMs, 1000, 1);
+		this.#backoffMaxMs = Math.max(this.#backoffMinMs, clampDurationMs(options.backoffMaxMs, 60_000, 1));
+		this.#requestTimeoutMs = clampDurationMs(options.requestTimeoutMs, 15_000, 1);
 		this.#random = options.random ?? Math.random;
+		this.#onError = options.onError;
 	}
 
 	attach(log: SessionLog): void {
-		if (this.#log) return;
+		if (this.#log || this.#closed) return;
 		this.#log = log;
+		const pathProblem = this.#validateLogPath(log.file);
+		if (pathProblem) {
+			this.#reportError("attach", pathProblem);
+			this.#halt(pathProblem);
+			return;
+		}
 		this.#unsubscribeLog = log.onAppend(() => this.#schedule(this.#debounceMs));
 		this.#schedule(0);
 	}
@@ -154,15 +297,16 @@ class BackendAuditSink implements AuditSink {
 	}
 
 	async flush(options: { timeoutMs?: number } = {}): Promise<void> {
-		if (!this.#log || this.#halted) return;
+		if (!this.#log || this.#halted || this.#closed) return;
 		this.#clearTimer();
-		const timeoutMs = options.timeoutMs ?? FLUSH_TIMEOUT_MS;
+		const timeoutMs = clampDurationMs(options.timeoutMs, FLUSH_TIMEOUT_MS, 0);
 		const { promise: expired, resolve } = Promise.withResolvers<void>();
 		const timeout = setTimeout(resolve, timeoutMs);
 		try {
 			await Promise.race([this.#ensureDrain(), expired]);
-		} catch {
-			// #drain never rejects; belt and braces for the fail-open contract
+		} catch (error) {
+			// #drain never rejects; report any unexpected failure rather than swallowing silently.
+			this.#reportError("flush", `unexpected flush error: ${describe(error)}`, error);
 		} finally {
 			clearTimeout(timeout);
 		}
@@ -170,11 +314,42 @@ class BackendAuditSink implements AuditSink {
 
 	async close(options: { timeoutMs?: number } = {}): Promise<void> {
 		if (this.#closed) return;
-		await this.flush(options);
-		this.#closed = true;
-		this.#clearTimer();
-		this.#unsubscribeLog?.();
-		this.#unsubscribeLog = undefined;
+		if (this.#closing) return this.#closing;
+		this.#closing = (async () => {
+			try {
+				await this.flush(options);
+			} finally {
+				this.#closed = true;
+				this.#clearTimer();
+				this.#unsubscribeLog?.();
+				this.#unsubscribeLog = undefined;
+				this.#closing = undefined;
+			}
+		})();
+		return this.#closing;
+	}
+
+	#validateLogPath(file: string): string | undefined {
+		if (typeof file !== "string" || file.trim().length === 0) {
+			return "audit refused: session log path is empty";
+		}
+		if (file.includes("\0")) {
+			return "audit refused: session log path contains NUL byte";
+		}
+		try {
+			const stat = lstatSync(file);
+			if (stat.isSymbolicLink()) {
+				return `audit refused: session log path is a symlink: ${file}`;
+			}
+			if (!stat.isFile()) {
+				return `audit refused: session log path is not a regular file: ${file}`;
+			}
+		} catch (error) {
+			if (!isEnoent(error)) {
+				return `audit refused: cannot inspect session log path ${file}: ${describe(error)}`;
+			}
+		}
+		return undefined;
 	}
 
 	#schedule(delayMs: number): void {
@@ -201,12 +376,16 @@ class BackendAuditSink implements AuditSink {
 		try {
 			await this.#run();
 		} catch (error) {
-			this.#fail(describe(error));
+			const message = describe(error);
+			this.#reportError("drain", message, error);
+			this.#fail(message);
 		} finally {
 			this.#inflight = undefined;
-			if (this.#state === "degraded") this.#schedule(this.#retryDelay());
-			// An append may land between #run's last length check and here (microtask gap).
-			else if ((this.#log?.entries.length ?? 0) > this.#ackedSeq) this.#schedule(this.#debounceMs);
+			if (!this.#closed && !this.#halted) {
+				if (this.#state === "degraded") this.#schedule(this.#retryDelay());
+				// An append may land between #run's last length check and here (microtask gap).
+				else if ((this.#log?.entries.length ?? 0) > this.#ackedSeq) this.#schedule(this.#debounceMs);
+			}
 		}
 	}
 
@@ -219,6 +398,7 @@ class BackendAuditSink implements AuditSink {
 		let batchLimit = MAX_BATCH_ENTRIES;
 		while (!this.#halted && this.#ackedSeq < log.entries.length) {
 			const batch = this.#nextBatch(log, batchLimit);
+			if (batch.length === 0) break;
 			const last = batch[batch.length - 1]!.seq;
 			let result: AppendEntriesResult;
 			try {
@@ -234,15 +414,23 @@ class BackendAuditSink implements AuditSink {
 						batchLimit = 1;
 						continue;
 					}
+					this.#reportError("append", `skipped poison entry at seq ${last}: ${this.#describeFailure(error)}`, error);
 					this.#skipped += 1;
 					this.#ackedSeq = last;
 					continue;
 				}
-				this.#fail(this.#describeFailure(error));
+				const message = this.#describeFailure(error);
+				this.#reportError("append", message, error);
+				this.#fail(message);
 				return;
 			}
-			if (result.divergent.length > 0) {
-				this.#halt(`audit divergence at seq ${Math.min(...result.divergent)}`);
+			const divergent = Array.isArray(result?.divergent) ? result.divergent : [];
+			if (divergent.length > 0) {
+				const firstDivergent = minFiniteNumber(divergent);
+				const message =
+					firstDivergent !== undefined ? `audit divergence at seq ${firstDivergent}` : "audit divergence detected";
+				this.#reportError("append", message);
+				this.#halt(message);
 				return;
 			}
 			this.#ackedSeq = last;
@@ -255,14 +443,24 @@ class BackendAuditSink implements AuditSink {
 	async #reconcile(log: SessionLog): Promise<boolean> {
 		try {
 			const summary = await this.#client.getSessionSummary(log.header.id, AbortSignal.timeout(this.#requestTimeoutMs));
+			if (!Number.isInteger(summary.last_seq) || summary.last_seq < 0) {
+				const message = `invalid backend summary last_seq: ${String(summary.last_seq)}`;
+				this.#reportError("reconcile", message);
+				this.#fail(message);
+				return false;
+			}
 			if (summary.last_seq > log.entries.length) {
-				this.#halt(`audit divergence: backend has seq ${summary.last_seq}, local log ends at ${log.entries.length}`);
+				const message = `audit divergence: backend has seq ${summary.last_seq}, local log ends at ${log.entries.length}`;
+				this.#reportError("reconcile", message);
+				this.#halt(message);
 				return false;
 			}
 			this.#ackedSeq = summary.last_seq;
 		} catch (error) {
 			if (!(error instanceof BackendError && error.status === 404)) {
-				this.#fail(this.#describeFailure(error));
+				const message = this.#describeFailure(error);
+				this.#reportError("reconcile", message, error);
+				this.#fail(message);
 				return false;
 			}
 			this.#ackedSeq = 0;
@@ -275,8 +473,11 @@ class BackendAuditSink implements AuditSink {
 		const batch: Array<{ seq: number; entry: unknown }> = [];
 		let bytes = 0;
 		for (let i = this.#ackedSeq; i < log.entries.length && batch.length < limit; i++) {
-			const entry = sanitizeEntry(log.entries[i]!);
-			bytes += JSON.stringify(entry).length;
+			const rawEntry = log.entries[i];
+			if (!rawEntry) continue;
+			const entry = sanitizeEntry(rawEntry);
+			const serialized = JSON.stringify(entry) ?? "null";
+			bytes += Buffer.byteLength(serialized, "utf8");
 			if (batch.length > 0 && bytes > MAX_BATCH_BYTES) break;
 			batch.push({ seq: i + 1, entry });
 		}
@@ -316,19 +517,38 @@ class BackendAuditSink implements AuditSink {
 	}
 
 	#retryDelay(): number {
-		const base = Math.min(this.#backoffMaxMs, this.#backoffMinMs * 2 ** Math.max(0, this.#failures - 1));
+		let sample: number;
+		try {
+			sample = this.#random();
+		} catch (error) {
+			this.#reportError("drain", `random source threw: ${describe(error)}`, error);
+			sample = 0.5;
+		}
+		const jitter = typeof sample === "number" && Number.isFinite(sample) ? Math.min(1, Math.max(0, sample)) : 0.5;
+		const exponent = Math.min(30, Math.max(0, this.#failures - 1));
+		const base = Math.min(this.#backoffMaxMs, this.#backoffMinMs * 2 ** exponent);
 		// Full range 50-100 % of the step: spreads reconnect storms without dropping below the minimum.
-		return Math.min(this.#backoffMaxMs, Math.max(this.#backoffMinMs, base * (0.5 + this.#random() * 0.5)));
+		return Math.min(this.#backoffMaxMs, Math.max(this.#backoffMinMs, base * (0.5 + jitter * 0.5)));
 	}
 
 	#emit(): void {
 		const status = this.status();
-		for (const listener of this.#listeners) {
+		for (const listener of [...this.#listeners]) {
 			try {
 				listener(status);
-			} catch {
-				// a status observer must never break the sink
+			} catch (error) {
+				// A status observer must never break the sink, but report its failure explicitly.
+				this.#reportError("listener", `status listener threw: ${describe(error)}`, error);
 			}
+		}
+	}
+
+	#reportError(source: AuditSinkErrorEvent["source"], message: string, error?: unknown): void {
+		if (!this.#onError) return;
+		try {
+			this.#onError(error === undefined ? { source, message } : { source, message, error });
+		} catch (callbackError) {
+			process.stderr.write(`[audit-sink] onError callback threw (${source}): ${describe(callbackError)}\n`);
 		}
 	}
 }
