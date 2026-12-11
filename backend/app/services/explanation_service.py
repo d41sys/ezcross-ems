@@ -8,7 +8,9 @@ This module re-exports it so that existing imports like
 continue to work.
 """
 
-from app.services.explanation.explanation_service import (  # noqa: F401
+from __future__ import annotations
+
+from app.services.explanation.explanation_service import (
     ExplanationService,
 )
 
