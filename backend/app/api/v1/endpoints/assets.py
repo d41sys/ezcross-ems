@@ -208,6 +208,13 @@ async def update_asset_endpoint(
     current_user: User = Depends(get_current_user),
 ) -> AssetResponse:
     asset = await _get_asset_or_404(db, asset_id, current_user.id)
+    if payload.building_id is not None:
+        building = await get_building(db, payload.building_id)
+        if building is None or building.environment_id != asset.environment_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Building not found",
+            )
     updated = await update_asset(db, asset, **payload.model_dump(exclude_none=True))
     await invalidate("project_summary")
     return AssetResponse.model_validate(updated)

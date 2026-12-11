@@ -6,7 +6,9 @@ from app.core.deps import get_current_user
 from app.models.enums import SimulationScope
 from app.models.scenario import Scenario
 from app.models.user import User
+from app.repositories.building import get_building
 from app.repositories.environment import get_environment
+from app.repositories.lec import get_lec
 from app.repositories.scenario import get_scenario
 from app.repositories.strategy import (
     create_strategy,
@@ -61,8 +63,22 @@ async def create_strategy_endpoint(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> StrategyResponse:
-    await _get_scenario_or_404(db, scenario_id, current_user.id)
+    scenario = await _get_scenario_or_404(db, scenario_id, current_user.id)
     _validate_scope_target(payload)
+    if payload.building_id is not None:
+        building = await get_building(db, payload.building_id)
+        if building is None or building.environment_id != scenario.environment_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Building not found",
+            )
+    if payload.lec_id is not None:
+        lec = await get_lec(db, payload.lec_id)
+        if lec is None or lec.environment_id != scenario.environment_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="LEC not found",
+            )
     strategy = await create_strategy(db, scenario_id=scenario_id, data=payload)
     return StrategyResponse.model_validate(strategy)
 
