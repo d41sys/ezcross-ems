@@ -1,0 +1,42 @@
+# Lab server image for Next.js standalone production server.
+# Build context: repository root.
+
+FROM node:24-alpine AS deps
+WORKDIR /app/frontend
+RUN corepack enable && corepack prepare pnpm@10.11.0 --activate
+COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+FROM node:24-alpine AS builder
+WORKDIR /app/frontend
+RUN corepack enable && corepack prepare pnpm@10.11.0 --activate
+COPY --from=deps /app/frontend/node_modules ./node_modules
+COPY frontend ./
+
+ARG API_URL=http://backend:8000
+ARG NEXT_PUBLIC_EZC_WIRE_SOURCE=0
+ARG NEXT_PUBLIC_EZC_SERVER_URL=""
+ENV API_URL=${API_URL} \
+    NEXT_PUBLIC_EZC_WIRE_SOURCE=${NEXT_PUBLIC_EZC_WIRE_SOURCE} \
+    NEXT_PUBLIC_EZC_SERVER_URL=${NEXT_PUBLIC_EZC_SERVER_URL} \
+    NEXT_TELEMETRY_DISABLED=1
+
+RUN pnpm build
+
+FROM node:24-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    HOSTNAME=0.0.0.0 \
+    PORT=3000
+
+RUN addgroup -S nextjs && adduser -S -u 10001 nextjs -G nextjs
+
+COPY --from=builder --chown=nextjs:nextjs /app/frontend/public ./public
+COPY --from=builder --chown=nextjs:nextjs /app/frontend/.next/standalone ./
+COPY --from=builder --chown=nextjs:nextjs /app/frontend/.next/static ./.next/static
+
+USER nextjs
+EXPOSE 3000
+
+CMD ["node", "server.js"]

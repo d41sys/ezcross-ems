@@ -1,0 +1,8 @@
+# Lab server secrets and TLS private keys must never be committed.
+.env.lab
+.env.lab.*
+!.env.lab.example
+certs/*.pem
+certs/*.key
+certs/*.crt
+htpasswd
