@@ -14,11 +14,68 @@ These solutions form the Pareto frontier - the set of optimal trade-offs.
 
 from __future__ import annotations
 
+import copy
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_finite_objective_value(value: Any, obj: str, algo: str) -> float:
+    """Validate that an objective value is a finite non-boolean number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            f"Objective '{obj}' for algorithm '{algo}' must be a finite number"
+        )
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(
+            f"Objective '{obj}' for algorithm '{algo}' must be a finite number"
+        )
+    return result
+
+
+def _validate_objectives(objectives: list[str] | None) -> list[str]:
+    """Validate objective names list is non-empty with unique non-blank strings."""
+    if objectives is None:
+        return ["cost_eur", "solve_time_s"]
+    if not isinstance(objectives, list) or len(objectives) == 0:
+        raise ValueError(
+            "objectives must be a non-empty list of unique non-blank strings"
+        )
+    seen: set[str] = set()
+    validated: list[str] = []
+    for obj in objectives:
+        if not isinstance(obj, str) or not obj.strip():
+            raise ValueError("Each objective name must be a non-blank string")
+        if obj in seen:
+            raise ValueError(f"Duplicate objective name: '{obj}'")
+        seen.add(obj)
+        validated.append(obj)
+    return validated
+
+
+def _validate_is_maximization(
+    is_maximization: dict[str, bool] | None,
+    objectives: list[str],
+) -> dict[str, bool]:
+    """Validate is_maximization mapping contains only actual bool values."""
+    if is_maximization is None:
+        return {obj: False for obj in objectives}
+    if not isinstance(is_maximization, dict):
+        raise ValueError(
+            "is_maximization must be a dict mapping objective names to booleans"
+        )
+    for key, val in is_maximization.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("is_maximization keys must be non-blank strings")
+        if not isinstance(val, bool):
+            raise ValueError(
+                f"is_maximization['{key}'] must be a boolean, got {type(val).__name__}"
+            )
+    return {obj: is_maximization.get(obj, False) for obj in objectives}
 
 
 @dataclass
@@ -33,8 +90,8 @@ class ParetoPoint:
         """Convert to JSON-serializable dict."""
         return {
             "algorithm": self.algorithm,
-            "objectives": self.objectives,
-            "metadata": self.metadata,
+            "objectives": dict(self.objectives),
+            "metadata": copy.deepcopy(self.metadata),
         }
 
 
@@ -49,19 +106,15 @@ class ParetoFrontier:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to JSON-serializable dict."""
+        total = len(self.non_dominated) + len(self.dominated)
         return {
             "non_dominated": [p.to_dict() for p in self.non_dominated],
             "dominated": [p.to_dict() for p in self.dominated],
-            "objectives": self.objectives,
-            "is_maximization": self.is_maximization,
+            "objectives": list(self.objectives),
+            "is_maximization": dict(self.is_maximization),
             "num_non_dominated": len(self.non_dominated),
-            "num_total": len(self.non_dominated) + len(self.dominated),
-            "pareto_ratio": (
-                len(self.non_dominated)
-                / (len(self.non_dominated) + len(self.dominated))
-                if (len(self.non_dominated) + len(self.dominated)) > 0
-                else 0.0
-            ),
+            "num_total": total,
+            "pareto_ratio": (len(self.non_dominated) / total if total > 0 else 0.0),
         }
 
 
@@ -96,8 +149,8 @@ def _dominates(
     at_least_one_better = False
 
     for obj in objectives:
-        val_a = point_a[obj]
-        val_b = point_b[obj]
+        val_a = _validate_finite_objective_value(point_a[obj], obj, "point_a")
+        val_b = _validate_finite_objective_value(point_b[obj], obj, "point_b")
         is_max = is_maximization.get(obj, False)
 
         if is_max:
@@ -120,14 +173,31 @@ def _validate_inputs(
     algorithm_results: list[dict[str, Any]],
     objectives: list[str],
 ) -> None:
-    """Validate algorithm results contain all required objectives."""
-    for result in algorithm_results:
+    """Validate algorithm results contain valid names, dicts, and finite objectives."""
+    for idx, result in enumerate(algorithm_results):
+        if not isinstance(result, dict):
+            raise ValueError(f"Algorithm result at index {idx} must be a dict")
+        algo = result.get("algorithm")
+        if not isinstance(algo, str) or not algo.strip():
+            raise ValueError(
+                f"Algorithm result at index {idx} must have a non-blank string 'algorithm'"
+            )
+        obj_map = result.get("objectives")
+        if not isinstance(obj_map, dict):
+            raise ValueError(
+                f"Result for algorithm '{algo}' must have a dict 'objectives'"
+            )
         for obj in objectives:
-            if obj not in result.get("objectives", {}):
+            if obj not in obj_map:
                 raise ValueError(
-                    f"Objective '{obj}' not found in result for "
-                    f"algorithm '{result.get('algorithm')}'"
+                    f"Objective '{obj}' not found in result for algorithm '{algo}'"
                 )
+            _validate_finite_objective_value(obj_map[obj], obj, algo)
+        meta = result.get("metadata")
+        if meta is not None and not isinstance(meta, dict):
+            raise ValueError(
+                f"Result for algorithm '{algo}' must have a dict 'metadata' when provided"
+            )
 
 
 def _compute_utopia(
@@ -152,18 +222,24 @@ def _distance_to_utopia(
     is_maximization: dict[str, bool],
 ) -> float:
     """Normalized Euclidean distance from a point to the utopia point."""
-    total_dist = 0.0
+    sq_terms: list[float] = []
     for obj in objectives:
         is_max = is_maximization.get(obj, False)
         values = [p.objectives[obj] for p in non_dominated]
-        obj_range = max(values) - min(values)
-        if obj_range == 0:
+        min_val = min(values)
+        max_val = max(values)
+        obj_range = max_val - min_val
+        if obj_range == 0.0:
             continue
-        normalized = (point.objectives[obj] - utopia[obj]) / obj_range
+        if math.isinf(obj_range):
+            half_range = max_val / 2.0 - min_val / 2.0
+            normalized = (point.objectives[obj] / 2.0 - utopia[obj] / 2.0) / half_range
+        else:
+            normalized = (point.objectives[obj] - utopia[obj]) / obj_range
         if is_max:
             normalized = -normalized
-        total_dist += normalized**2
-    return float(total_dist**0.5)
+        sq_terms.append(normalized * normalized)
+    return math.sqrt(math.fsum(sq_terms))
 
 
 def compute_pareto_frontier(
@@ -193,35 +269,37 @@ def compute_pareto_frontier(
     Raises
     ------
     ValueError
-        If fewer than 2 algorithm results provided
+        If fewer than 2 algorithm results provided or inputs are invalid
     """
-    if len(algorithm_results) < 2:
+    if not isinstance(algorithm_results, list) or len(algorithm_results) < 2:
         raise ValueError("Need at least 2 algorithm results to compute Pareto frontier")
 
-    if objectives is None:
-        objectives = ["cost_eur", "solve_time_s"]
+    validated_objectives = _validate_objectives(objectives)
+    validated_is_max = _validate_is_maximization(is_maximization, validated_objectives)
 
-    if is_maximization is None:
-        is_maximization = {obj: False for obj in objectives}
-
-    _validate_inputs(algorithm_results, objectives)
+    _validate_inputs(algorithm_results, validated_objectives)
 
     logger.info(
         f"Computing Pareto frontier for {len(algorithm_results)} algorithms, "
-        f"objectives: {objectives}"
+        f"objectives: {validated_objectives}"
     )
 
     non_dominated: list[ParetoPoint] = []
     dominated: list[ParetoPoint] = []
 
-    for _i, result in enumerate(algorithm_results):
+    for result in algorithm_results:
+        raw_meta = result.get("metadata")
         point = ParetoPoint(
             algorithm=result["algorithm"],
-            objectives=result["objectives"],
-            metadata=result.get("metadata", {}),
+            objectives={
+                obj: float(result["objectives"][obj]) for obj in validated_objectives
+            },
+            metadata=copy.deepcopy(raw_meta) if raw_meta is not None else {},
         )
         is_dominated = any(
-            _dominates(nd.objectives, point.objectives, is_maximization, objectives)
+            _dominates(
+                nd.objectives, point.objectives, validated_is_max, validated_objectives
+            )
             for nd in non_dominated
         )
 
@@ -235,8 +313,8 @@ def compute_pareto_frontier(
                 if _dominates(
                     point.objectives,
                     nd.objectives,
-                    is_maximization,
-                    objectives,
+                    validated_is_max,
+                    validated_objectives,
                 )
             ]
             # Keep only non-dominated points
@@ -246,8 +324,8 @@ def compute_pareto_frontier(
                 if not _dominates(
                     point.objectives,
                     nd.objectives,
-                    is_maximization,
-                    objectives,
+                    validated_is_max,
+                    validated_objectives,
                 )
             ]
             # Move newly dominated points to the dominated list
@@ -262,8 +340,8 @@ def compute_pareto_frontier(
     return ParetoFrontier(
         non_dominated=non_dominated,
         dominated=dominated,
-        objectives=objectives,
-        is_maximization=is_maximization,
+        objectives=validated_objectives,
+        is_maximization=validated_is_max,
     )
 
 
@@ -290,44 +368,52 @@ def get_trade_off_recommendations(
     if not frontier.non_dominated:
         return recommendations
 
-    # Find best for each objective
+    # Find best for each objective (ties broken deterministically by algorithm name)
     for obj in frontier.objectives:
         is_max = frontier.is_maximization.get(obj, False)
         points = [p for p in frontier.non_dominated if obj in p.objectives]
         if not points:
             continue
         best = (
-            max(points, key=lambda p: p.objectives[obj])
+            min(points, key=lambda p: (-p.objectives[obj], p.algorithm))
             if is_max
-            else min(points, key=lambda p: p.objectives[obj])
+            else min(points, key=lambda p: (p.objectives[obj], p.algorithm))
         )
         recommendations[f"best_{obj}"] = {
             "algorithm": best.algorithm,
             "value": best.objectives[obj],
             "objective": obj,
-            "all_objectives": best.objectives,
+            "all_objectives": dict(best.objectives),
         }
 
     # Find most balanced solution (closest to utopia point)
-    if len(frontier.non_dominated) > 1:
+    complete_points = [
+        p
+        for p in frontier.non_dominated
+        if all(obj in p.objectives for obj in frontier.objectives)
+    ]
+    if len(complete_points) > 1:
         utopia = _compute_utopia(
-            frontier.non_dominated,
+            complete_points,
             frontier.objectives,
             frontier.is_maximization,
         )
         most_balanced = min(
-            frontier.non_dominated,
-            key=lambda p: _distance_to_utopia(
-                p,
-                utopia,
-                frontier.non_dominated,
-                frontier.objectives,
-                frontier.is_maximization,
+            complete_points,
+            key=lambda p: (
+                _distance_to_utopia(
+                    p,
+                    utopia,
+                    complete_points,
+                    frontier.objectives,
+                    frontier.is_maximization,
+                ),
+                p.algorithm,
             ),
         )
         recommendations["most_balanced"] = {
             "algorithm": most_balanced.algorithm,
-            "all_objectives": most_balanced.objectives,
+            "all_objectives": dict(most_balanced.objectives),
             "objective": "balanced",
         }
 

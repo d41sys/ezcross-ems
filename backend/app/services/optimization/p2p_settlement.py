@@ -17,12 +17,87 @@ P2P Trading Rules:
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any
 
-import numpy as np
-
 logger = logging.getLogger(__name__)
+
+_ENERGY_TOL_KWH = 0.001
+_VALID_PREFERENCES = frozenset({"buyer", "seller", "mid"})
+
+
+def _validate_finite_float(
+    value: Any,
+    name: str,
+    *,
+    allow_negative: bool = True,
+) -> float:
+    """Validate that a numeric input is a finite, non-boolean float."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"{name} must be a finite number")
+    if not allow_negative and result < 0.0:
+        raise ValueError(f"{name} must be non-negative")
+    return result
+
+
+def _validate_prices(price_import: Any, price_export: Any) -> tuple[float, float]:
+    """Validate grid import/export prices and non-arbitrage ordering."""
+    imp = _validate_finite_float(price_import, "price_import")
+    exp = _validate_finite_float(price_export, "price_export")
+    if imp < exp:
+        raise ValueError(
+            f"price_import ({imp}) must be greater than or equal to price_export ({exp})"
+        )
+    return imp, exp
+
+
+def _validate_location(
+    location: Any,
+    lec_id: int,
+) -> tuple[float, float] | None:
+    """Validate optional 2D coordinates for an LEC."""
+    if location is None:
+        return None
+    if not isinstance(location, (tuple, list)) or len(location) != 2:
+        raise ValueError(
+            f"location for LEC {lec_id} must be None or a 2-element (x, y) sequence"
+        )
+    x = _validate_finite_float(location[0], f"location[0] for LEC {lec_id}")
+    y = _validate_finite_float(location[1], f"location[1] for LEC {lec_id}")
+    return (x, y)
+
+
+def _validate_lec_states(lec_states: list[LECEnergyState]) -> None:
+    """Validate all LEC energy states before matching or settlement."""
+    if not isinstance(lec_states, list):
+        raise ValueError("lec_states must be a list of LECEnergyState instances")
+    seen_ids: set[int] = set()
+    for idx, state in enumerate(lec_states):
+        if not isinstance(state, LECEnergyState):
+            raise ValueError(f"lec_states[{idx}] must be an LECEnergyState instance")
+        if isinstance(state.lec_id, bool) or not isinstance(state.lec_id, int):
+            raise ValueError(f"lec_states[{idx}].lec_id must be an integer")
+        if state.lec_id in seen_ids:
+            raise ValueError(f"Duplicate lec_id: {state.lec_id}")
+        seen_ids.add(state.lec_id)
+        _validate_finite_float(
+            state.net_energy_kWh, f"net_energy_kWh for LEC {state.lec_id}"
+        )
+        _validate_finite_float(
+            state.max_export_kW,
+            f"max_export_kW for LEC {state.lec_id}",
+            allow_negative=False,
+        )
+        _validate_finite_float(
+            state.max_import_kW,
+            f"max_import_kW for LEC {state.lec_id}",
+            allow_negative=False,
+        )
+        _validate_location(state.location, state.lec_id)
 
 
 @dataclass
@@ -94,22 +169,32 @@ def calculate_p2p_price(
         "seller" (closer to import), "mid" (middle)
 
     Returns:
-        P2P price in €/kWh
+        P2P price in €/kWh, strictly clamped to [price_export, price_import]
     """
+    imp, exp = _validate_prices(price_import, price_export)
+    dist = _validate_finite_float(distance_km, "distance_km", allow_negative=False)
+    if not isinstance(preference, str) or preference not in _VALID_PREFERENCES:
+        raise ValueError(
+            f"Invalid preference {preference!r}; must be one of 'buyer', 'mid', 'seller'"
+        )
+
+    spread = imp - exp
     if preference == "buyer":
         # Buyer-friendly: closer to grid export price
-        base_price = price_export + 0.3 * (price_import - price_export)
+        base_price = exp + 0.3 * spread
     elif preference == "seller":
         # Seller-friendly: closer to grid import price
-        base_price = price_export + 0.7 * (price_import - price_export)
+        base_price = exp + 0.7 * spread
     else:
         # Fair middle price
-        base_price = (price_import + price_export) / 2.0
+        base_price = exp + 0.5 * spread
 
-    # Add distance penalty (optional)
-    distance_penalty = distance_km * 0.001  # 0.1 cent per km
+    # Add distance penalty and clamp strictly to [price_export, price_import]
+    # so Rule #1 / Individual Rationality always holds.
+    distance_penalty = dist * 0.001  # 0.1 cent per km
+    raw_price = base_price + distance_penalty
 
-    return base_price + distance_penalty
+    return min(max(raw_price, exp), imp)
 
 
 def match_p2p_transactions(
@@ -124,7 +209,7 @@ def match_p2p_transactions(
     1. Sort sellers by surplus (descending)
     2. Sort buyers by deficit (descending)
     3. Match greedily until all energy traded or no more matches possible
-    4. Respect line capacity constraints
+    4. Respect cumulative per-LEC line capacity constraints across all trades
 
     Args:
         lec_states: List of LEC energy states
@@ -135,52 +220,70 @@ def match_p2p_transactions(
     Returns:
         List of P2P transactions
     """
+    imp, exp = _validate_prices(price_import, price_export)
+    if (
+        isinstance(max_iterations, bool)
+        or not isinstance(max_iterations, int)
+        or max_iterations < 1
+    ):
+        raise ValueError("max_iterations must be a positive integer")
+    _validate_lec_states(lec_states)
+
     # Separate sellers (surplus) and buyers (deficit)
-    sellers = [s for s in lec_states if s.net_energy_kWh > 0.001]
-    buyers = [s for s in lec_states if s.net_energy_kWh < -0.001]
+    sellers = [s for s in lec_states if float(s.net_energy_kWh) > _ENERGY_TOL_KWH]
+    buyers = [s for s in lec_states if float(s.net_energy_kWh) < -_ENERGY_TOL_KWH]
 
     if not sellers or not buyers:
         return []
 
-    # Sort by magnitude (largest first for better matching)
-    sellers.sort(key=lambda s: s.net_energy_kWh, reverse=True)
-    buyers.sort(key=lambda s: abs(s.net_energy_kWh), reverse=True)
+    # Sort by magnitude descending with deterministic lec_id tie-breaking
+    sellers.sort(key=lambda s: (-float(s.net_energy_kWh), s.lec_id))
+    buyers.sort(key=lambda s: (-abs(float(s.net_energy_kWh)), s.lec_id))
 
-    transactions = []
+    transactions: list[P2PTransaction] = []
 
-    # Track remaining energy for each LEC
-    seller_remaining = {s.lec_id: s.net_energy_kWh for s in sellers}
-    buyer_remaining = {b.lec_id: abs(b.net_energy_kWh) for b in buyers}
+    # Track remaining energy AND remaining line capacity for each LEC
+    seller_remaining = {s.lec_id: float(s.net_energy_kWh) for s in sellers}
+    buyer_remaining = {b.lec_id: abs(float(b.net_energy_kWh)) for b in buyers}
+    seller_export_cap_remaining = {s.lec_id: float(s.max_export_kW) for s in sellers}
+    buyer_import_cap_remaining = {b.lec_id: float(b.max_import_kW) for b in buyers}
 
     # Greedy matching
     for _ in range(max_iterations):
         matched = False
 
         for seller in sellers:
-            if seller_remaining.get(seller.lec_id, 0) < 0.001:
+            seller_available = min(
+                seller_remaining[seller.lec_id],
+                seller_export_cap_remaining[seller.lec_id],
+            )
+            if seller_available < _ENERGY_TOL_KWH:
                 continue
 
             for buyer in buyers:
-                if buyer_remaining.get(buyer.lec_id, 0) < 0.001:
+                seller_available = min(
+                    seller_remaining[seller.lec_id],
+                    seller_export_cap_remaining[seller.lec_id],
+                )
+                if seller_available < _ENERGY_TOL_KWH:
+                    break
+
+                buyer_needed = min(
+                    buyer_remaining[buyer.lec_id],
+                    buyer_import_cap_remaining[buyer.lec_id],
+                )
+                if buyer_needed < _ENERGY_TOL_KWH:
                     continue
-
-                # Calculate transaction volume
-                # (limited by both parties and line capacity)
-                seller_available = seller_remaining[seller.lec_id]
-                buyer_needed = buyer_remaining[buyer.lec_id]
-
-                # Respect line limits
-                seller_available = min(seller_available, seller.max_export_kW)
-                buyer_needed = min(buyer_needed, buyer.max_import_kW)
 
                 energy_traded = min(seller_available, buyer_needed)
 
-                if energy_traded < 0.001:
+                if energy_traded < _ENERGY_TOL_KWH:
                     continue
 
                 # Calculate P2P price
                 distance = _calculate_distance(seller.location, buyer.location)
-                p2p_price = calculate_p2p_price(price_import, price_export, distance)
+                p2p_price = calculate_p2p_price(imp, exp, distance)
+                trade_value = energy_traded * p2p_price
 
                 # Create transaction
                 transaction = P2PTransaction(
@@ -188,16 +291,18 @@ def match_p2p_transactions(
                     buyer_id=buyer.lec_id,
                     energy_kWh=energy_traded,
                     price_per_kWh=p2p_price,
-                    revenue_eur=energy_traded * p2p_price,
-                    cost_eur=energy_traded * p2p_price,
+                    revenue_eur=trade_value,
+                    cost_eur=trade_value,
                     line_id=f"line_{seller.lec_id}_{buyer.lec_id}",
                 )
 
                 transactions.append(transaction)
 
-                # Update remaining energy
+                # Update remaining energy AND cumulative line capacity
                 seller_remaining[seller.lec_id] -= energy_traded
                 buyer_remaining[buyer.lec_id] -= energy_traded
+                seller_export_cap_remaining[seller.lec_id] -= energy_traded
+                buyer_import_cap_remaining[buyer.lec_id] -= energy_traded
 
                 matched = True
 
@@ -222,11 +327,18 @@ def compute_settlement(
     Returns:
         Complete settlement with transactions and LEC-level summaries
     """
-    # Match P2P transactions
-    transactions = match_p2p_transactions(lec_states, price_import, price_export)
+    imp, exp = _validate_prices(price_import, price_export)
 
-    # Initialize LEC settlements
+    # Match P2P transactions (also validates lec_states)
+    transactions = match_p2p_transactions(lec_states, imp, exp)
+
+    # Initialize LEC settlements and exact summation buckets
     lec_settlements: dict[int, LECSettlement] = {}
+    p2p_exports: dict[int, list[float]] = {}
+    p2p_imports: dict[int, list[float]] = {}
+    p2p_revenues: dict[int, list[float]] = {}
+    p2p_costs: dict[int, list[float]] = {}
+
     for state in lec_states:
         lec_settlements[state.lec_id] = LECSettlement(
             lec_id=state.lec_id,
@@ -240,51 +352,62 @@ def compute_settlement(
             grid_cost_eur=0.0,
             net_balance_eur=0.0,
         )
+        p2p_exports[state.lec_id] = []
+        p2p_imports[state.lec_id] = []
+        p2p_revenues[state.lec_id] = []
+        p2p_costs[state.lec_id] = []
 
     # Accumulate P2P transactions
     for txn in transactions:
-        # Seller
-        lec_settlements[txn.seller_id].p2p_export_kWh += txn.energy_kWh
-        lec_settlements[txn.seller_id].p2p_revenue_eur += txn.revenue_eur
-
-        # Buyer
-        lec_settlements[txn.buyer_id].p2p_import_kWh += txn.energy_kWh
-        lec_settlements[txn.buyer_id].p2p_cost_eur += txn.cost_eur
+        p2p_exports[txn.seller_id].append(txn.energy_kWh)
+        p2p_revenues[txn.seller_id].append(txn.revenue_eur)
+        p2p_imports[txn.buyer_id].append(txn.energy_kWh)
+        p2p_costs[txn.buyer_id].append(txn.cost_eur)
 
     # Calculate residual grid transactions
     for state in lec_states:
         settlement = lec_settlements[state.lec_id]
+        settlement.p2p_export_kWh = math.fsum(p2p_exports[state.lec_id])
+        settlement.p2p_revenue_eur = math.fsum(p2p_revenues[state.lec_id])
+        settlement.p2p_import_kWh = math.fsum(p2p_imports[state.lec_id])
+        settlement.p2p_cost_eur = math.fsum(p2p_costs[state.lec_id])
 
         # Residual energy after P2P trading
-        residual = state.net_energy_kWh
-        residual -= settlement.p2p_export_kWh  # Subtract what was sold via P2P
-        residual += settlement.p2p_import_kWh  # Add what was bought via P2P
-
-        if residual > 0.001:
-            # Still surplus -> export to grid
-            settlement.grid_export_kWh = residual
-            settlement.grid_revenue_eur = residual * price_export
-        elif residual < -0.001:
-            # Still deficit -> import from grid
-            settlement.grid_import_kWh = abs(residual)
-            settlement.grid_cost_eur = abs(residual) * price_import
-
-        # Net balance (positive = revenue, negative = cost)
-        settlement.net_balance_eur = (
-            settlement.p2p_revenue_eur
-            + settlement.grid_revenue_eur
-            - settlement.p2p_cost_eur
-            - settlement.grid_cost_eur
+        residual = math.fsum(
+            [
+                float(state.net_energy_kWh),
+                -settlement.p2p_export_kWh,
+                settlement.p2p_import_kWh,
+            ]
         )
 
-    # Calculate summary metrics
-    total_p2p_volume = sum(txn.energy_kWh for txn in transactions)
-    total_p2p_revenue = sum(txn.revenue_eur for txn in transactions)
+        if residual > _ENERGY_TOL_KWH:
+            # Still surplus -> export to grid
+            settlement.grid_export_kWh = residual
+            settlement.grid_revenue_eur = residual * exp
+        elif residual < -_ENERGY_TOL_KWH:
+            # Still deficit -> import from grid
+            settlement.grid_import_kWh = abs(residual)
+            settlement.grid_cost_eur = abs(residual) * imp
 
-    # Grid dependency reduction
-    total_energy = sum(abs(s.net_energy_kWh) for s in lec_states)
+        # Net balance (positive = revenue, negative = cost)
+        settlement.net_balance_eur = math.fsum(
+            [
+                settlement.p2p_revenue_eur,
+                settlement.grid_revenue_eur,
+                -settlement.p2p_cost_eur,
+                -settlement.grid_cost_eur,
+            ]
+        )
+
+    # Calculate summary metrics using math.fsum for numerical accuracy
+    total_p2p_volume = math.fsum(txn.energy_kWh for txn in transactions)
+    total_p2p_revenue = math.fsum(txn.revenue_eur for txn in transactions)
+
+    # Grid dependency reduction (guarded against zero total energy)
+    total_energy = math.fsum(abs(float(s.net_energy_kWh)) for s in lec_states)
     grid_dependency_reduced = (
-        (total_p2p_volume / total_energy * 100) if total_energy > 0 else 0.0
+        (total_p2p_volume / total_energy * 100.0) if total_energy > 0.0 else 0.0
     )
 
     return SettlementResult(
@@ -306,9 +429,9 @@ def _calculate_distance(
     if loc1 is None or loc2 is None:
         return 0.0
 
-    dx = loc1[0] - loc2[0]
-    dy = loc1[1] - loc2[1]
-    return float(np.sqrt(dx**2 + dy**2))
+    dx = float(loc1[0]) - float(loc2[0])
+    dy = float(loc1[1]) - float(loc2[1])
+    return math.hypot(dx, dy)
 
 
 def generate_p2p_report(result: SettlementResult) -> dict[str, Any]:
