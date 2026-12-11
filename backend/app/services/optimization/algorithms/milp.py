@@ -1,12 +1,12 @@
-"""MILP-based optimal dispatch algorithm using scipy.optimize.linprog.
+"""MILP-based optimal dispatch algorithm using scipy.optimize.linprog (HiGHS).
 
-Phase C.4 — Linear program formulation:
+Phase C.4 — Linear / Mixed-Integer Linear Program formulation:
 
-Variables (per hour h, total n*H):
+Variables (per step h, total 5*H continuous + optional complementarity binaries):
   grid_import[h], grid_export[h], bat_charge[h], bat_discharge[h], soc[h]
 
 Objective:
-  minimize  sum_h( grid_import[h]*import_price[h] - grid_export[h]*export_price[h] )
+  minimize  sum_h( (grid_import[h]*import_price[h] - grid_export[h]*export_price[h]) * dt )
 
 Constraints:
   Energy balance (equality):
@@ -14,53 +14,300 @@ Constraints:
       == demand[h] + grid_export[h] + bat_charge[h]
 
   SoC dynamics (equality):
-    soc[h] = soc[h-1] + bat_charge[h]*eta_c - bat_discharge[h]/eta_d
-    soc[0]  = initial_soc + bat_charge[0]*eta_c - bat_discharge[0]/eta_d
+    soc[h] = soc[h-1] + (bat_charge[h]*eta_c - bat_discharge[h]/eta_d) * dt
+    soc[0] = initial_soc + (bat_charge[0]*eta_c - bat_discharge[0]/eta_d) * dt
 
   SoC bounds:
     soc_min_kwh <= soc[h] <= soc_max_kwh
 
-  Non-negativity + grid limits:
+  Non-negativity + grid/power limits:
     0 <= grid_import[h]   <= grid_limit_kw
     0 <= grid_export[h]   <= grid_limit_kw
     0 <= bat_charge[h]    <= bat_capacity_kw
     0 <= bat_discharge[h] <= bat_capacity_kw
-    0 <= soc[h]           <= capacity_kwh
 
-If no battery is present, bat_* and soc variables are still created but
-bounded to zero, keeping the LP structure uniform.
+  Complementarity (enforced via binary variables whenever tariffs or degeneracy
+  could induce simultaneous import/export or charge/discharge):
+    grid_import[h] <= grid_limit_kw * y_grid[h]
+    grid_export[h] <= grid_limit_kw * (1 - y_grid[h])
+    bat_charge[h]  <= bat_capacity_kw * y_bat[h]
+    bat_discharge[h] <= bat_capacity_kw * (1 - y_bat[h])
 """
+
+from __future__ import annotations
 
 import time
 from typing import Any
 
 import numpy as np
 
-from app.services.optimization.kpi import compute_kpis
 from app.services.optimization.registry import OptimizationAlgorithm, registry
 from app.services.optimization.schemas import (
     AssetSpec,
     HourlyDispatch,
+    OptimizationStatusStr,
     ProblemInputs,
     Solution,
+    aggregate_batteries,
+    compute_dispatch_kpis,
+    normalize_zero,
+    validate_initial_soc,
 )
 
 try:
     from scipy.optimize import linprog as _linprog  # type: ignore[import-untyped]
+    from scipy.sparse import csc_matrix as _csc_matrix  # type: ignore[import-untyped]
 
     _SCIPY_AVAILABLE = True
 except ImportError:
     _SCIPY_AVAILABLE = False
 
 _BATTERY_TYPES = {"BATTERY"}
-_BIG_M = 1e6  # fallback upper bound when grid_limit is not a binding constraint
+_ZERO_TOL = 1e-9
+_SIMULTANEOUS_TOL = 1e-6
 
 
 def _find_battery(assets: list[AssetSpec]) -> AssetSpec | None:
+    """Return first active BATTERY asset, or None if none exists."""
     for asset in assets:
-        if asset.asset_type in _BATTERY_TYPES:
+        if (
+            asset.asset_type in _BATTERY_TYPES
+            and asset.capacity_kwh is not None
+            and asset.capacity_kwh > 0.0
+        ):
             return asset
     return None
+
+
+def _build_base_lp_matrices(
+    n_steps: int,
+    dt_hours: float,
+    pv_kw: list[float],
+    dem_kw: list[float],
+    imp_prices: list[float],
+    exp_prices: list[float],
+    glim: float,
+    bat_kw: float,
+    soc_min_kwh: float,
+    soc_max_kwh: float,
+    soc_0: float,
+    eta_c: float,
+    eta_d: float,
+) -> tuple[
+    np.ndarray,
+    list[int],
+    list[int],
+    list[float],
+    np.ndarray,
+    list[tuple[float, float]],
+]:
+    """Construct objective vector, sparse equality triplets, RHS, and bounds."""
+    n_vars = 5 * n_steps
+    c = np.zeros(n_vars, dtype=np.float64)
+    bounds: list[tuple[float, float]] = []
+
+    rows: list[int] = []
+    cols: list[int] = []
+    vals: list[float] = []
+    b_eq = np.zeros(2 * n_steps, dtype=np.float64)
+
+    eta_c_dt = eta_c * dt_hours
+    inv_eta_d_dt = dt_hours / eta_d
+
+    for h in range(n_steps):
+        base = h * 5
+        gi_col, ge_col, bc_col, bd_col, sc_col = (
+            base,
+            base + 1,
+            base + 2,
+            base + 3,
+            base + 4,
+        )
+
+        c[gi_col] = imp_prices[h] * dt_hours
+        c[ge_col] = -exp_prices[h] * dt_hours
+
+        bounds.append((0.0, glim))
+        bounds.append((0.0, glim))
+        bounds.append((0.0, bat_kw))
+        bounds.append((0.0, bat_kw))
+        bounds.append((soc_min_kwh, soc_max_kwh))
+
+        # Row h: gi - ge + bd - bc = dem - pv
+        rows.extend((h, h, h, h))
+        cols.extend((gi_col, ge_col, bd_col, bc_col))
+        vals.extend((1.0, -1.0, 1.0, -1.0))
+        b_eq[h] = dem_kw[h] - pv_kw[h]
+
+        # Row n_steps + h: soc[h] - soc[h-1] - bc*eta_c*dt + bd*(dt/eta_d) = 0 (or soc_0)
+        row_soc = n_steps + h
+        rows.extend((row_soc, row_soc, row_soc))
+        cols.extend((sc_col, bc_col, bd_col))
+        vals.extend((1.0, -eta_c_dt, inv_eta_d_dt))
+        if h == 0:
+            b_eq[row_soc] = soc_0
+        else:
+            rows.append(row_soc)
+            cols.append((h - 1) * 5 + 4)
+            vals.append(-1.0)
+            b_eq[row_soc] = 0.0
+
+    return c, rows, cols, vals, b_eq, bounds
+
+
+def _solve_with_complementarity(
+    n_steps: int,
+    c: np.ndarray,
+    eq_rows: list[int],
+    eq_cols: list[int],
+    eq_vals: list[float],
+    b_eq: np.ndarray,
+    bounds: list[tuple[float, float]],
+    glim: float,
+    bat_kw: float,
+    grid_bin_hours: list[int],
+    bat_bin_hours: list[int],
+) -> Any:
+    """Solve LP or MILP (with complementarity binaries when needed) via HiGHS."""
+    n_base = 5 * n_steps
+    n_eq = 2 * n_steps
+    n_grid_bin = len(grid_bin_hours)
+    n_bat_bin = len(bat_bin_hours)
+    n_bin = n_grid_bin + n_bat_bin
+
+    if n_bin == 0:
+        a_eq = _csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(n_eq, n_base))
+        return _linprog(c, A_eq=a_eq, b_eq=b_eq, bounds=bounds, method="highs")
+
+    n_total = n_base + n_bin
+    c_ext = np.zeros(n_total, dtype=np.float64)
+    c_ext[:n_base] = c
+    bounds_ext = list(bounds) + [(0.0, 1.0)] * n_bin
+    integrality = np.zeros(n_total, dtype=np.int8)
+    integrality[n_base:] = 1
+
+    a_eq = _csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(n_eq, n_total))
+
+    ub_rows: list[int] = []
+    ub_cols: list[int] = []
+    ub_vals: list[float] = []
+    b_ub = np.zeros(2 * n_bin, dtype=np.float64)
+
+    row_idx = 0
+    bin_col = n_base
+
+    for h in grid_bin_hours:
+        gi_col = h * 5 + 0
+        ge_col = h * 5 + 1
+        # gi - glim * y <= 0
+        ub_rows.extend((row_idx, row_idx))
+        ub_cols.extend((gi_col, bin_col))
+        ub_vals.extend((1.0, -glim))
+        b_ub[row_idx] = 0.0
+        row_idx += 1
+        # ge + glim * y <= glim
+        ub_rows.extend((row_idx, row_idx))
+        ub_cols.extend((ge_col, bin_col))
+        ub_vals.extend((1.0, glim))
+        b_ub[row_idx] = glim
+        row_idx += 1
+        bin_col += 1
+
+    for h in bat_bin_hours:
+        bc_col = h * 5 + 2
+        bd_col = h * 5 + 3
+        # bc - bat_kw * y <= 0
+        ub_rows.extend((row_idx, row_idx))
+        ub_cols.extend((bc_col, bin_col))
+        ub_vals.extend((1.0, -bat_kw))
+        b_ub[row_idx] = 0.0
+        row_idx += 1
+        # bd + bat_kw * y <= bat_kw
+        ub_rows.extend((row_idx, row_idx))
+        ub_cols.extend((bd_col, bin_col))
+        ub_vals.extend((1.0, bat_kw))
+        b_ub[row_idx] = bat_kw
+        row_idx += 1
+        bin_col += 1
+
+    a_ub = _csc_matrix((ub_vals, (ub_rows, ub_cols)), shape=(2 * n_bin, n_total))
+    return _linprog(
+        c_ext,
+        A_ub=a_ub,
+        b_ub=b_ub,
+        A_eq=a_eq,
+        b_eq=b_eq,
+        bounds=bounds_ext,
+        integrality=integrality,
+        method="highs",
+    )
+
+
+def _cleanup_degenerate_solution(
+    x: np.ndarray,
+    n_steps: int,
+    glim: float,
+    bat_kw: float,
+    soc_min_kwh: float,
+    soc_max_kwh: float,
+    eta_c: float,
+    eta_d: float,
+) -> tuple[np.ndarray, list[int], list[int]]:
+    """Cancel degenerate simultaneous flows and report any remaining violations."""
+    cleaned = np.array(x[: 5 * n_steps], dtype=np.float64, copy=True)
+    unit_roundtrip = abs(eta_c * eta_d - 1.0) <= 1e-12
+    violating_grid: list[int] = []
+    violating_bat: list[int] = []
+
+    for h in range(n_steps):
+        base = h * 5
+        gi = min(glim, max(0.0, float(cleaned[base + 0])))
+        ge = min(glim, max(0.0, float(cleaned[base + 1])))
+        bc = min(bat_kw, max(0.0, float(cleaned[base + 2])))
+        bd = min(bat_kw, max(0.0, float(cleaned[base + 3])))
+        sc = min(soc_max_kwh, max(soc_min_kwh, float(cleaned[base + 4])))
+
+        if gi > 0.0 and ge > 0.0:
+            net_grid = gi - ge
+            if net_grid >= 0.0:
+                gi, ge = net_grid, 0.0
+            else:
+                gi, ge = 0.0, -net_grid
+
+        if bc > _ZERO_TOL and bd > _ZERO_TOL:
+            if unit_roundtrip:
+                net_bat = bc - bd
+                if net_bat >= 0.0:
+                    bc, bd = net_bat, 0.0
+                else:
+                    bc, bd = 0.0, -net_bat
+            elif min(bc, bd) <= _SIMULTANEOUS_TOL:
+                if bc >= bd:
+                    bd = 0.0
+                else:
+                    bc = 0.0
+            else:
+                violating_bat.append(h)
+
+        if gi <= _ZERO_TOL:
+            gi = 0.0
+        if ge <= _ZERO_TOL:
+            ge = 0.0
+        if bc <= _ZERO_TOL:
+            bc = 0.0
+        if bd <= _ZERO_TOL:
+            bd = 0.0
+
+        if gi > _SIMULTANEOUS_TOL and ge > _SIMULTANEOUS_TOL:
+            violating_grid.append(h)
+
+        cleaned[base + 0] = gi
+        cleaned[base + 1] = ge
+        cleaned[base + 2] = bc
+        cleaned[base + 3] = bd
+        cleaned[base + 4] = sc
+
+    return cleaned, violating_grid, violating_bat
 
 
 def solve_milp(
@@ -80,15 +327,17 @@ def solve_milp(
     Returns
     -------
     Solution
-        status "optimal" if scipy linprog succeeded, "infeasible" or
+        status "optimal" if scipy HiGHS succeeded, "infeasible" or
         "error" otherwise.  Falls back to rule_based with
         status="fallback" when scipy is not installed.
     """
+    battery = aggregate_batteries(inputs.assets)
+    soc_0 = validate_initial_soc(initial_soc, battery)
+
     if not _SCIPY_AVAILABLE:
         from app.services.optimization.algorithms.rule_based import solve_rule_based
 
-        sol = solve_rule_based(inputs)
-        # Return as immutable new Solution (no mutation)
+        sol = solve_rule_based(inputs, initial_soc=soc_0 if battery else None)
         return Solution(
             algorithm="milp",
             status="fallback",
@@ -99,20 +348,17 @@ def solve_milp(
         )
 
     t0 = time.perf_counter()
-    H = inputs.horizon_hours
-    battery = _find_battery(inputs.assets)
+    n_steps = inputs.horizon_steps
+    dt_hours = float(inputs.step_minutes) / 60.0
 
-    # Battery parameters
-    if battery is not None and battery.capacity_kwh is not None:
-        cap_kwh = battery.capacity_kwh
+    if battery is not None:
         bat_kw = battery.capacity_kw
-        soc_min_kwh = battery.soc_min * cap_kwh
-        soc_max_kwh = battery.soc_max * cap_kwh
+        soc_min_kwh = battery.soc_min_kwh
+        soc_max_kwh = battery.soc_max_kwh
         eta_c = battery.charge_efficiency
         eta_d = battery.discharge_efficiency
         has_battery = True
     else:
-        cap_kwh = 0.0
         bat_kw = 0.0
         soc_min_kwh = 0.0
         soc_max_kwh = 0.0
@@ -120,153 +366,219 @@ def solve_milp(
         eta_d = 1.0
         has_battery = False
 
-    if initial_soc is None:
-        soc_0 = (soc_min_kwh + soc_max_kwh) / 2.0 if has_battery else 0.0
-    else:
-        soc_0 = float(initial_soc)
-
     glim = inputs.grid_limit_kw
+    pv_kw = [
+        max(0.0, inputs.pv_forecast_p50[h] / dt_hours)
+        if h < len(inputs.pv_forecast_p50)
+        else 0.0
+        for h in range(n_steps)
+    ]
+    dem_kw = [
+        inputs.demand_forecast[h] / dt_hours if h < len(inputs.demand_forecast) else 0.0
+        for h in range(n_steps)
+    ]
+    imp_prices = [
+        inputs.tariffs.import_prices[h]
+        if h < len(inputs.tariffs.import_prices)
+        else 0.0
+        for h in range(n_steps)
+    ]
+    exp_prices = [
+        inputs.tariffs.export_prices[h]
+        if h < len(inputs.tariffs.export_prices)
+        else 0.0
+        for h in range(n_steps)
+    ]
 
-    # Variable ordering per hour h:
-    #   gi[h] = h*5 + 0   (grid_import)
-    #   ge[h] = h*5 + 1   (grid_export)
-    #   bc[h] = h*5 + 2   (bat_charge)
-    #   bd[h] = h*5 + 3   (bat_discharge)
-    #   sc[h] = h*5 + 4   (soc)
-    N = 5 * H
+    c, eq_rows, eq_cols, eq_vals, b_eq, bounds = _build_base_lp_matrices(
+        n_steps=n_steps,
+        dt_hours=dt_hours,
+        pv_kw=pv_kw,
+        dem_kw=dem_kw,
+        imp_prices=imp_prices,
+        exp_prices=exp_prices,
+        glim=glim,
+        bat_kw=bat_kw,
+        soc_min_kwh=soc_min_kwh,
+        soc_max_kwh=soc_max_kwh,
+        soc_0=soc_0,
+        eta_c=eta_c,
+        eta_d=eta_d,
+    )
 
-    def _idx(h: int, var: int) -> int:
-        return h * 5 + var
+    # Identify hours where LP relaxation could arbitrage or burn energy via loss
+    grid_bin_hours = (
+        [h for h in range(n_steps) if imp_prices[h] < exp_prices[h]]
+        if glim > 0.0
+        else []
+    )
+    has_loss = eta_c * eta_d < 1.0 - 1e-12
+    bat_bin_hours = (
+        [h for h in range(n_steps) if imp_prices[h] <= 0.0 or exp_prices[h] <= 0.0]
+        if (has_battery and bat_kw > 0.0 and has_loss)
+        else []
+    )
 
-    GI, GE, BC, BD, SC = 0, 1, 2, 3, 4
+    cleaned_x: np.ndarray | None = None
+    unresolved_violations = False
 
-    # ── Objective coefficients ───────────────────────────────────────────────
-    c = np.zeros(N)
-    import_prices = inputs.tariffs.import_prices
-    export_prices = inputs.tariffs.export_prices
-    for h in range(H):
-        imp_p = import_prices[h] if h < len(import_prices) else 0.0
-        exp_p = export_prices[h] if h < len(export_prices) else 0.0
-        c[_idx(h, GI)] = imp_p
-        c[_idx(h, GE)] = -exp_p
-
-    # ── Bounds ───────────────────────────────────────────────────────────────
-    bounds: list[tuple[float, float]] = []
-    for _h in range(H):
-        bounds.append((0.0, glim))  # grid_import
-        bounds.append((0.0, glim))  # grid_export
-        bounds.append((0.0, bat_kw))  # bat_charge
-        bounds.append((0.0, bat_kw))  # bat_discharge
-        bounds.append((soc_min_kwh, soc_max_kwh))  # soc
-
-    # ── Equality constraints ─────────────────────────────────────────────────
-    # (1) Energy balance: gi + bd + pv == demand + ge + bc
-    #     => gi - ge + bd - bc = demand - pv  (RHS can be negative)
-    # (2) SoC dynamics: soc[h] = soc[h-1] + bc[h]*eta_c - bd[h]/eta_d
-    #     => soc[h] - soc[h-1] - bc[h]*eta_c + bd[h]/eta_d = 0
-    #     For h==0: soc[0] - bc[0]*eta_c + bd[0]/eta_d = soc_0
-
-    n_eq = 2 * H
-    A_eq = np.zeros((n_eq, N))
-    b_eq = np.zeros(n_eq)
-
-    for h in range(H):
-        pv_h = inputs.pv_forecast_p50[h] if h < len(inputs.pv_forecast_p50) else 0.0
-        dem_h = inputs.demand_forecast[h] if h < len(inputs.demand_forecast) else 0.0
-
-        # Row (h): energy balance
-        row_bal = h
-        A_eq[row_bal, _idx(h, GI)] = 1.0
-        A_eq[row_bal, _idx(h, GE)] = -1.0
-        A_eq[row_bal, _idx(h, BD)] = 1.0
-        A_eq[row_bal, _idx(h, BC)] = -1.0
-        b_eq[row_bal] = dem_h - pv_h
-
-        # Row (H + h): SoC dynamics
-        row_soc = H + h
-        A_eq[row_soc, _idx(h, SC)] = 1.0
-        A_eq[row_soc, _idx(h, BC)] = -eta_c
-        A_eq[row_soc, _idx(h, BD)] = 1.0 / eta_d if eta_d > 0.0 else _BIG_M
-        if h == 0:
-            b_eq[row_soc] = soc_0
-        else:
-            A_eq[row_soc, _idx(h - 1, SC)] = -1.0
-            b_eq[row_soc] = 0.0
-
-    # ── Solve ─────────────────────────────────────────────────────────────────
     try:
-        result = _linprog(c, A_eq=A_eq, b_eq=b_eq, bounds=bounds, method="highs")
+        result = _solve_with_complementarity(
+            n_steps=n_steps,
+            c=c,
+            eq_rows=eq_rows,
+            eq_cols=eq_cols,
+            eq_vals=eq_vals,
+            b_eq=b_eq,
+            bounds=bounds,
+            glim=glim,
+            bat_kw=bat_kw,
+            grid_bin_hours=grid_bin_hours,
+            bat_bin_hours=bat_bin_hours,
+        )
+        grid_bin_set = set(grid_bin_hours)
+        bat_bin_set = set(bat_bin_hours)
+        max_refinements = 2 * n_steps
+        refinements = 0
+
+        while (
+            result.status == 0
+            and result.x is not None
+            and bool(np.all(np.isfinite(result.x)))
+        ):
+            cleaned_x, extra_grid_bins, extra_bat_bins = _cleanup_degenerate_solution(
+                result.x,
+                n_steps=n_steps,
+                glim=glim,
+                bat_kw=bat_kw,
+                soc_min_kwh=soc_min_kwh,
+                soc_max_kwh=soc_max_kwh,
+                eta_c=eta_c,
+                eta_d=eta_d,
+            )
+            if not extra_grid_bins and not extra_bat_bins:
+                break
+
+            new_grid_bins = [
+                h for h in extra_grid_bins if glim > 0.0 and h not in grid_bin_set
+            ]
+            new_bat_bins = [
+                h
+                for h in extra_bat_bins
+                if has_battery and bat_kw > 0.0 and h not in bat_bin_set
+            ]
+            if (
+                not new_grid_bins and not new_bat_bins
+            ) or refinements >= max_refinements:
+                unresolved_violations = True
+                break
+
+            grid_bin_set.update(new_grid_bins)
+            bat_bin_set.update(new_bat_bins)
+            grid_bin_hours = sorted(grid_bin_set)
+            bat_bin_hours = sorted(bat_bin_set)
+            refinements += 1
+
+            result = _solve_with_complementarity(
+                n_steps=n_steps,
+                c=c,
+                eq_rows=eq_rows,
+                eq_cols=eq_cols,
+                eq_vals=eq_vals,
+                b_eq=b_eq,
+                bounds=bounds,
+                glim=glim,
+                bat_kw=bat_kw,
+                grid_bin_hours=grid_bin_hours,
+                bat_bin_hours=bat_bin_hours,
+            )
     except Exception as exc:
-        solve_time = time.perf_counter() - t0
+        solve_time = max(0.0, time.perf_counter() - t0)
         from app.services.optimization.algorithms.rule_based import solve_rule_based
 
-        fallback = solve_rule_based(inputs)
+        fallback = solve_rule_based(inputs, initial_soc=soc_0 if has_battery else None)
         return Solution(
             algorithm="milp",
             status="error",
             dispatch=fallback.dispatch,
             kpis=fallback.kpis,
-            solve_time_s=round(solve_time, 6),
+            solve_time_s=normalize_zero(round(solve_time, 6)),
             metadata={"error": str(exc), "fallback": "rule_based"},
         )
 
-    solve_time = time.perf_counter() - t0
+    solve_time = max(0.0, time.perf_counter() - t0)
 
-    if result.status != 0:  # 0 = optimal
-        status_map = {1: "infeasible", 2: "infeasible", 3: "infeasible"}
-        opt_status = status_map.get(result.status, "error")
+    if (
+        result.status != 0
+        or result.x is None
+        or not bool(np.all(np.isfinite(result.x)))
+        or cleaned_x is None
+        or unresolved_violations
+    ):
+        status_map: dict[int, OptimizationStatusStr] = {
+            1: "error",
+            2: "infeasible",
+            3: "infeasible",
+            4: "error",
+        }
+        opt_status: OptimizationStatusStr = (
+            "error" if unresolved_violations else status_map.get(result.status, "error")
+        )
         from app.services.optimization.algorithms.rule_based import solve_rule_based
 
-        fallback = solve_rule_based(inputs)
+        fallback = solve_rule_based(inputs, initial_soc=soc_0 if has_battery else None)
+        meta: dict[str, Any] = {
+            "scipy_status": int(result.status),
+            "scipy_message": str(result.message),
+            "fallback": "rule_based",
+        }
+        if unresolved_violations:
+            meta["complementarity_violation"] = True
         return Solution(
             algorithm="milp",
-            status=opt_status,  # type: ignore[arg-type]
+            status=opt_status,
             dispatch=fallback.dispatch,
             kpis=fallback.kpis,
-            solve_time_s=round(solve_time, 6),
-            metadata={
-                "scipy_status": result.status,
-                "scipy_message": result.message,
-                "fallback": "rule_based",
-            },
+            solve_time_s=normalize_zero(round(solve_time, 6)),
+            metadata=meta,
         )
 
-    x = result.x
     dispatch: list[HourlyDispatch] = []
-    for h in range(H):
+    for h in range(n_steps):
+        base = h * 5
         dispatch.append(
             HourlyDispatch(
                 hour=h,
-                pv_kw=round(
-                    max(
-                        0.0,
-                        (
-                            inputs.pv_forecast_p50[h]
-                            if h < len(inputs.pv_forecast_p50)
-                            else 0.0
-                        ),
-                    ),
-                    6,
+                pv_kw=normalize_zero(round(pv_kw[h], 6)),
+                battery_charge_kw=normalize_zero(round(float(cleaned_x[base + 2]), 6)),
+                battery_discharge_kw=normalize_zero(
+                    round(float(cleaned_x[base + 3]), 6)
                 ),
-                battery_charge_kw=round(max(0.0, x[_idx(h, BC)]), 6),
-                battery_discharge_kw=round(max(0.0, x[_idx(h, BD)]), 6),
-                grid_import_kw=round(max(0.0, x[_idx(h, GI)]), 6),
-                grid_export_kw=round(max(0.0, x[_idx(h, GE)]), 6),
-                battery_soc=round(max(0.0, x[_idx(h, SC)]), 6),
+                grid_import_kw=normalize_zero(round(float(cleaned_x[base + 0]), 6)),
+                grid_export_kw=normalize_zero(round(float(cleaned_x[base + 1]), 6)),
+                battery_soc=normalize_zero(round(float(cleaned_x[base + 4]), 6)),
             )
         )
 
-    kpis = compute_kpis(dispatch, inputs.tariffs, inputs.pv_forecast_p50)
+    kpis = compute_dispatch_kpis(
+        dispatch,
+        inputs.tariffs,
+        inputs.pv_forecast_p50,
+        step_minutes=inputs.step_minutes,
+    )
+    n_binaries = len(grid_bin_hours) + len(bat_bin_hours)
     return Solution(
         algorithm="milp",
         status="optimal",
         dispatch=dispatch,
         kpis=kpis,
-        solve_time_s=round(solve_time, 6),
+        solve_time_s=normalize_zero(round(solve_time, 6)),
         metadata={
             "solver": "scipy-highs",
-            "n_variables": N,
-            "n_constraints_eq": n_eq,
+            "n_variables": 5 * n_steps + n_binaries,
+            "n_binary_variables": n_binaries,
+            "n_constraints_eq": 2 * n_steps,
+            "battery_count": battery.battery_count if battery is not None else 0,
         },
     )
 
@@ -287,8 +599,9 @@ class MILPAlgorithm(OptimizationAlgorithm):
         """Return algorithm capabilities and performance characteristics."""
         return {
             "description": (
-                "LP optimal dispatch via scipy.optimize.linprog (HiGHS backend). "
-                "Minimises grid cost subject to energy balance and SoC dynamics."
+                "LP/MILP optimal dispatch via scipy.optimize.linprog (HiGHS backend). "
+                "Minimises grid cost subject to energy balance, SoC dynamics, and "
+                "non-simultaneity constraints."
             ),
             "supports_battery": True,
             "solve_complexity": "O(H * 5 variables + 2H constraints)",
