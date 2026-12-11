@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 
 import pytest
+from pydantic import ValidationError
 
 from ezcross_engine import Building, District, ForecastBundle, Scenario
 from ezcross_engine.algorithms.ai_dispatch import (
@@ -122,12 +123,20 @@ def test_ai_dispatch_charges_to_soc_ceiling_with_losses() -> None:
     assert step.soc == pytest.approx(9.0)
 
 
-def test_ai_dispatch_rejects_nonfinite_tariff() -> None:
-    scenario = _scenario(
-        (_building("load", (2.0,)),), (2.0,), (0.0,), price=float("nan")
-    )
+def test_ai_dispatch_rejects_nonfinite_tariff(monkeypatch: pytest.MonkeyPatch) -> None:
+    building = _building("load", (2.0,))
+    with pytest.raises(ValidationError, match="finite number"):
+        _scenario((building,), (2.0,), (0.0,), price=float("nan"))
 
-    with pytest.raises(ValueError, match="price.*finite"):
+    # TimeSeries rejects NaN at construction and slicing rebuilds the series, so
+    # bypass both to reach the dispatch guard.
+    scenario = _scenario((building,), (2.0,), (0.0,))
+    assert scenario.forecasts.price is not None
+    nan_price = scenario.forecasts.price.model_copy(update={"values": (float("nan"),)})
+    forecasts = scenario.forecasts.model_copy(update={"price": nan_price})
+    monkeypatch.setattr(Scenario, "slice_forecasts", lambda self: forecasts)
+
+    with pytest.raises(ValueError, match="price forecast contains non-finite values"):
         SimpleAIDispatch().solve(scenario)
 
 

@@ -369,28 +369,53 @@ class TestControllerStateHardening:
             BuildingControllerInputs(**kwargs)
 
     @pytest.mark.parametrize(
-        "field,bad_values",
+        "field,bad_values,message",
         [
-            ("demand", (1.0, float("nan"))),
-            ("demand", (1.0, -0.1)),
-            ("pv_generation", (0.0, float("inf"))),
-            ("pv_generation", (-1.0, 0.0)),
-            ("price", (0.1, float("nan"))),
-            ("carbon_intensity", (0.2, -0.05)),
-            ("carbon_intensity", (0.2, float("inf"))),
-            ("outdoor_temperature", (10.0, float("-inf"))),
+            ("demand", (1.0, float("nan")), "'demand' contains non-finite value"),
+            ("demand", (1.0, -0.1), "'demand' must be non-negative"),
+            (
+                "pv_generation",
+                (0.0, float("inf")),
+                "'pv_generation' contains non-finite value",
+            ),
+            ("pv_generation", (-1.0, 0.0), "'pv_generation' must be non-negative"),
+            ("price", (0.1, float("nan")), "'price' contains non-finite value"),
+            (
+                "carbon_intensity",
+                (0.2, -0.05),
+                "'carbon_intensity' must be non-negative",
+            ),
+            (
+                "carbon_intensity",
+                (0.2, float("inf")),
+                "'carbon_intensity' contains non-finite value",
+            ),
+            (
+                "outdoor_temperature",
+                (10.0, float("-inf")),
+                "'outdoor_temperature' contains non-finite value",
+            ),
         ],
     )
     def test_inputs_reject_invalid_series_values(
-        self, field: str, bad_values: tuple[float, ...]
+        self, field: str, bad_values: tuple[float, ...], message: str
     ) -> None:
+        if all(math.isfinite(v) for v in bad_values):
+            series = _make_series(field, bad_values)
+        else:
+            # TimeSeries already rejects NaN/Inf; bypass it to reach the inputs guard.
+            with pytest.raises(ValidationError, match="finite number"):
+                _make_series(field, bad_values)
+            series = _make_series(field, (0.0, 0.0)).model_copy(
+                update={"values": bad_values}
+            )
         kwargs: dict[str, Any] = {
             "config": _valid_config(),
             "demand": _make_series("electric_demand", (1.0, 2.0)),
             "pv_generation": _make_series("pv_generation", (0.5, 0.5)),
-            field: _make_series(field, bad_values),
+            field: series,
         }
-        with pytest.raises(ValidationError):
+        with pytest.raises(ValidationError, match=message):
             BuildingControllerInputs(**kwargs)
 
     def test_inputs_allow_negative_price_and_outdoor_temp(self) -> None:

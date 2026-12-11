@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Literal
 
 import pytest
+from pydantic import ValidationError
 
 from ezcross_engine import Building, District, ForecastBundle, Network, Scenario
 from ezcross_engine.algorithms import network_milp
@@ -23,8 +24,10 @@ def _building(
     *,
     battery: Battery | None = None,
     cadence: int = 60,
+    name: str = "building",
 ) -> Building:
     return Building(
+        name=name,
         energy_profile=EnergyProfile(values=demand, unit="kW", cadence_minutes=cadence),
         pv_generation=EnergyProfile(values=pv, unit="kW", cadence_minutes=cadence),
         battery=battery,
@@ -69,21 +72,29 @@ def _battery(
 
 
 def _solve(
-    district: District, tier: _Tier, *, substation_limit: float | None = None
+    district: District,
+    tier: _Tier,
+    *,
+    substation_limit: float | None = None,
+    validate_network: bool = True,
 ) -> Solution:
     pytest.importorskip("pyomo.environ")
     if network_milp._find_solver() is None:
         pytest.skip("no Pyomo MILP solver available")
     if tier == "district":
         return DistrictMILP().solve(_scenario(district))
-    return NetworkMILP().solve(
-        Network(
-            districts=(district,),
-            horizon_hours=district.horizon_hours,
-            timestep_minutes=district.timestep_minutes,
-            substation_limit_kw=substation_limit,
-        )
+    network_fields = {
+        "districts": (district,),
+        "horizon_hours": district.horizon_hours,
+        "timestep_minutes": district.timestep_minutes,
+        "substation_limit_kw": substation_limit,
+    }
+    network = (
+        Network(**network_fields)
+        if validate_network
+        else Network.model_construct(**network_fields)
     )
+    return NetworkMILP().solve(network)
 
 
 def test_rule_based_fills_the_battery_with_lossy_charging() -> None:
@@ -140,8 +151,8 @@ def test_district_milp_offsets_attached_profiles_with_the_forecast() -> None:
 def test_district_milp_sums_stored_energy_not_soc_fractions() -> None:
     district = District(
         buildings=(
-            _building((0.0,), (0.0,), battery=_battery()),
-            _building((0.0,), (0.0,)),
+            _building((0.0,), (0.0,), battery=_battery(), name="storage-house"),
+            _building((0.0,), (0.0,), name="plain-house"),
         ),
         horizon_hours=1,
     )
@@ -216,13 +227,19 @@ def test_coupled_milps_prorate_daily_cycle_budget_to_the_horizon(tier: _Tier) ->
 
 @pytest.mark.parametrize("tier", ["district", "network"])
 def test_coupled_milps_respect_an_explicit_zero_transformer_limit(tier: _Tier) -> None:
-    district = District(
-        buildings=(_building((2.0,), (0.0,)),),
-        horizon_hours=1,
-        transformer_limit_kw=0.0,
+    building = _building((2.0,), (0.0,))
+    with pytest.raises(ValidationError, match="transformer_limit_kw"):
+        District(buildings=(building,), horizon_hours=1, transformer_limit_kw=0.0)
+    # The schemas reject a zero limit; bypass them so the MILP must still read
+    # an explicit zero as a limit rather than as unset.
+    district = District(buildings=(building,), horizon_hours=1).model_copy(
+        update={"transformer_limit_kw": 0.0}
     )
+    if tier == "network":
+        with pytest.raises(ValidationError, match="transformer_limit_kw must be > 0"):
+            Network(districts=(district,), horizon_hours=1)
 
-    result = _solve(district, tier)
+    result = _solve(district, tier, validate_network=False)
 
     assert result.is_feasible
     assert result.dispatch[0].grid_import_kw == pytest.approx(0.0)
@@ -230,8 +247,12 @@ def test_coupled_milps_respect_an_explicit_zero_transformer_limit(tier: _Tier) -
 
 def test_network_milp_respects_an_explicit_zero_substation_limit() -> None:
     district = District(buildings=(_building((2.0,), (0.0,)),), horizon_hours=1)
+    with pytest.raises(ValidationError, match="substation_limit_kw"):
+        Network(districts=(district,), horizon_hours=1, substation_limit_kw=0.0)
 
-    result = _solve(district, "network", substation_limit=0.0)
+    # Network rejects a zero limit; bypass it so the MILP must still read an
+    # explicit zero as a limit rather than as unset.
+    result = _solve(district, "network", substation_limit=0.0, validate_network=False)
 
     assert result.is_feasible
     assert result.dispatch[0].grid_import_kw == pytest.approx(0.0)
@@ -239,8 +260,14 @@ def test_network_milp_respects_an_explicit_zero_substation_limit() -> None:
 
 @pytest.mark.parametrize("tier", ["district", "network"])
 def test_infeasible_coupled_milp_preserves_solver_diagnosis(tier: _Tier) -> None:
-    # The required final SoC equals the initial 5 kWh, below the 6 kWh minimum.
-    building = _building((1.0,), (0.0,), battery=_battery(soc_min=0.6))
+    with pytest.raises(ValidationError, match="soc_initial"):
+        _battery(soc_min=0.6)
+    # Battery rejects soc_initial below soc_min; bypass it so the final-SoC
+    # requirement (the initial 5 kWh) sits below the 6 kWh minimum.
+    battery = _battery().model_copy(update={"soc_min": 0.6})
+    building = _building((1.0,), (0.0,), battery=_battery()).model_copy(
+        update={"battery": battery}
+    )
     district = District(buildings=(building,), horizon_hours=1)
 
     result = _solve(district, tier)

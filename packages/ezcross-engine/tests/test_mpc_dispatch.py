@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from pydantic import ValidationError
 
 from ezcross_engine import (
     Building,
@@ -377,8 +378,20 @@ class TestMPCEdgeCases:
         assert sol.horizon_hours == 24
         _assert_physics_invariants(sol, scenario)
 
-    def test_non_finite_price_raises_value_error(self) -> None:
+    def test_non_finite_price_raises_value_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         bad_prices = (float("nan"),) + REFERENCE_IMPORT[1:]
-        scenario = _make_scenario(import_prices=bad_prices)
-        with pytest.raises(ValueError, match="finite"):
+        with pytest.raises(ValidationError, match="finite number"):
+            _make_scenario(import_prices=bad_prices)
+
+        # TimeSeries rejects NaN at construction and slicing rebuilds the series,
+        # so bypass both to reach the MPC input guard.
+        scenario = _make_scenario()
+        assert scenario.forecasts.price is not None
+        nan_price = scenario.forecasts.price.model_copy(update={"values": bad_prices})
+        forecasts = scenario.forecasts.model_copy(update={"price": nan_price})
+        monkeypatch.setattr(Scenario, "slice_forecasts", lambda self: forecasts)
+
+        with pytest.raises(ValueError, match=r"price\[0\] must be finite"):
             MPCDispatch().solve(scenario)

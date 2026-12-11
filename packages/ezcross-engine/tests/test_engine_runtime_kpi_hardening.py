@@ -291,40 +291,70 @@ class TestEnvHardening:
         with pytest.raises(TypeError, match="ForecastBundle"):
             EzcrossMultiAgentEnv(_district(), forecast="bad")  # type: ignore[arg-type]
 
-        # Duplicate building names
-        dup_district = District(
-            name="dup",
-            buildings=(
-                Building(name="same", energy_profile=EnergyProfile(values=(1.0, 1.0))),
-                Building(name="same", energy_profile=EnergyProfile(values=(2.0, 2.0))),
-            ),
-            horizon_hours=2,
+        # Duplicate building names: District rejects them; bypass it to reach the env.
+        with pytest.raises(ValidationError, match="Duplicate building name"):
+            District(
+                name="dup",
+                buildings=(
+                    Building(name="same", energy_profile=EnergyProfile(values=(1.0,))),
+                    Building(name="same", energy_profile=EnergyProfile(values=(2.0,))),
+                ),
+                horizon_hours=1,
+            )
+        district = _district()
+        dup_district = district.model_copy(
+            update={
+                "buildings": tuple(
+                    b.model_copy(update={"name": "same"}) for b in district.buildings
+                )
+            }
         )
         with pytest.raises(ValueError, match="duplicate building name"):
             EzcrossMultiAgentEnv(dup_district)
 
         # Invalid transformer limits (non-positive, NaN, Inf, bool)
         for bad_limit in (0.0, -5.0, float("nan"), float("inf")):
-            with pytest.raises(ValueError, match="transformer_limit_kw"):
-                EzcrossMultiAgentEnv(_district(transformer_limit_kw=bad_limit))
+            with pytest.raises(ValidationError, match="transformer_limit_kw"):
+                _district(transformer_limit_kw=bad_limit)
+            with pytest.raises(ValueError, match="district.transformer_limit_kw must"):
+                EzcrossMultiAgentEnv(
+                    _district().model_copy(update={"transformer_limit_kw": bad_limit})
+                )
         bool_limit_district = _district().model_copy(
             update={"transformer_limit_kw": True}
         )
         with pytest.raises(TypeError, match="transformer_limit_kw"):
             EzcrossMultiAgentEnv(bool_limit_district)
 
-        # Non-finite energy profile
-        nan_district = _district(demand_values=(1.0, float("nan"), 1.0, 1.0))
-        with pytest.raises(ValueError, match="finite"):
+        # Non-finite energy profile: EnergyProfile rejects NaN; bypass it.
+        nan_demand = (1.0, float("nan"), 1.0, 1.0)
+        with pytest.raises(ValidationError, match="finite number"):
+            _district(demand_values=nan_demand)
+        first, *rest = district.buildings
+        nan_profile = first.energy_profile.model_copy(update={"values": nan_demand})
+        nan_district = district.model_copy(
+            update={
+                "buildings": (
+                    first.model_copy(update={"energy_profile": nan_profile}),
+                    *rest,
+                )
+            }
+        )
+        with pytest.raises(ValueError, match=r"energy_profile\.values\[1\] must be"):
             EzcrossMultiAgentEnv(nan_district)
 
-        # Non-finite forecast price
+        # Non-finite forecast price: TimeSeries rejects Inf; bypass it.
+        inf_price = (0.2, float("inf"), 0.2, 0.2)
+        with pytest.raises(ValidationError, match="finite number"):
+            _series("price", inf_price, unit="EUR/kWh")
         bad_forecast = ForecastBundle(
             demand=_series("electric_demand", (2.0, 2.0, 2.0, 2.0)),
             pv=_series("pv_generation", (0.5, 0.5, 0.5, 0.5)),
-            price=_series("price", (0.2, float("inf"), 0.2, 0.2), unit="EUR/kWh"),
+            price=_series("price", (0.2,) * 4, unit="EUR/kWh").model_copy(
+                update={"values": inf_price}
+            ),
         )
-        with pytest.raises(ValueError, match="forecast.price.values"):
+        with pytest.raises(ValueError, match=r"forecast\.price\.values\[1\] must be"):
             EzcrossMultiAgentEnv(_district(), forecast=bad_forecast)
 
     def test_env_step_rejects_bad_action_indices(self) -> None:
@@ -408,8 +438,22 @@ class TestNetworkHardening:
         with pytest.raises(ValidationError):
             Network(districts=(d1, _district("lec-1")), horizon_hours=4)
 
-        nan_d = _district("lec-nan", demand_values=(1.0, float("nan"), 1.0, 1.0))
-        with pytest.raises(ValidationError):
+        # EnergyProfile rejects NaN; bypass it to reach the Network guard.
+        nan_demand = (1.0, float("nan"), 1.0, 1.0)
+        with pytest.raises(ValidationError, match="finite number"):
+            _district("lec-nan", demand_values=nan_demand)
+        nan_d = _district("lec-nan")
+        first, *rest = nan_d.buildings
+        nan_profile = first.energy_profile.model_copy(update={"values": nan_demand})
+        nan_d = nan_d.model_copy(
+            update={
+                "buildings": (
+                    first.model_copy(update={"energy_profile": nan_profile}),
+                    *rest,
+                )
+            }
+        )
+        with pytest.raises(ValidationError, match="energy_profile must be finite"):
             Network(districts=(nan_d,), horizon_hours=4)
 
     def test_network_net_load_rejects_mismatched_district_lengths(self) -> None:
@@ -650,20 +694,33 @@ class TestKpiMetricsHardening:
         with pytest.raises(TypeError, match="not bool"):
             compute_kpis((bool_record,))
 
-        # Non-finite pricing
-        bad_pricing = PricingSchedule(
-            import_prices=(float("nan"),), export_prices=(0.05,)
+        # Non-finite pricing: PricingSchedule rejects NaN; bypass it. The bad
+        # price sits past the single dispatch hour, so only the up-front input
+        # check (not the per-hour lookup) can reject it.
+        with pytest.raises(ValidationError, match="finite number"):
+            PricingSchedule(
+                import_prices=(0.25, float("nan")), export_prices=(0.05, 0.05)
+            )
+        bad_pricing = PricingSchedule.model_construct(
+            import_prices=(0.25, float("nan")), export_prices=(0.05, 0.05)
         )
-        with pytest.raises(ValueError, match="pricing.import_prices"):
+        with pytest.raises(ValueError, match=r"pricing\.import_prices\[1\] must be"):
             compute_kpis((_dispatch_hour(),), pricing=bad_pricing)
 
-        # Negative or non-finite carbon
-        with pytest.raises(ValueError, match="carbon.values"):
-            compute_kpis((_dispatch_hour(),), carbon=CarbonIntensity(values=(-0.1,)))
-        with pytest.raises(ValueError, match="carbon.values"):
-            compute_kpis(
-                (_dispatch_hour(),), carbon=CarbonIntensity(values=(float("inf"),))
-            )
+        # Negative or non-finite carbon: CarbonIntensity rejects both; bypass it.
+        for bad_factor, schema_msg, guard_msg in (
+            (-0.1, "greater than or equal to 0", "must be >= 0.0"),
+            (float("inf"), "finite number", "must be finite"),
+        ):
+            with pytest.raises(ValidationError, match=schema_msg):
+                CarbonIntensity(values=(0.4, bad_factor))
+            with pytest.raises(ValueError, match=rf"carbon\.values\[1\] {guard_msg}"):
+                compute_kpis(
+                    (_dispatch_hour(),),
+                    carbon=CarbonIntensity.model_construct(
+                        values=(0.4, bad_factor), country="NL"
+                    ),
+                )
 
     def test_rejects_float_overflow_on_sum(self) -> None:
         huge = _dispatch_hour(hour=0, grid_import_kw=1e308, demand_kw=1e308)
