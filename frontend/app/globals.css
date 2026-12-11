@@ -481,7 +481,7 @@
     --border-default: var(--neutral-border);
     --border-subtle: var(--neutral-border-subtle);
     --interactive-primary-bg: var(--accent-background-strong);
-    --interactive-primary-hover: #159955;
+    --interactive-primary-hover: #0e703d;
     --interactive-primary-text: var(--accent-on-background-strong);
     --interactive-secondary-bg: var(--graphite-800);
     --interactive-secondary-hover: var(--graphite-750);
@@ -667,6 +667,14 @@
       [tabindex='-1']
     ):focus-visible {
     box-shadow: 0 0 0 2px var(--ring);
+  }
+
+  /* WCAG 2.2 SC 2.4.11 (Focus Not Obscured — Minimum): keep focused controls and hash targets clear of the sticky topbar (40px). */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus,
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible,
+  :target {
+    scroll-margin-top: 56px;
+    scroll-margin-bottom: 24px;
   }
 
   /* Hide scrollbars */
