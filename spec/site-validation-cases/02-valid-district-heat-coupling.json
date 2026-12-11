@@ -1,0 +1,189 @@
+{
+  "id": "02-valid-district-heat-coupling",
+  "description": "Valid multi-energy campus microgrid inspired by Chalmers campus coupling electricity and district heat across all canonical asset types.",
+  "site": {
+    "id": "chalmers-campus",
+    "grid_export_limit_kw": 2000.0,
+    "assets": [
+      {
+        "id": "grid-12kv",
+        "asset_type": "GRID",
+        "capacity_kw": 5000.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "bus-th",
+        "asset_type": "BUS",
+        "carrier": "heat"
+      },
+      {
+        "id": "pv-campus",
+        "asset_type": "SOLAR_PV",
+        "capacity_kw": 831.0,
+        "efficiency": 0.95
+      },
+      {
+        "id": "bess-campus",
+        "asset_type": "BATTERY",
+        "capacity_kw": 150.0,
+        "storage_kwh": 300.0,
+        "efficiency": 0.94,
+        "min_soc": 0.1,
+        "max_soc": 0.9,
+        "initial_soc": 0.5
+      },
+      {
+        "id": "chp-main",
+        "asset_type": "CHP",
+        "capacity_kw": 9000.0,
+        "electric_efficiency": 0.38,
+        "thermal_efficiency": 0.48
+      },
+      {
+        "id": "hp-central",
+        "asset_type": "HEAT_PUMP",
+        "capacity_kw": 400.0,
+        "cop": 3.6
+      },
+      {
+        "id": "tes-buffer",
+        "asset_type": "THERMAL_STORAGE",
+        "capacity_kw": 500.0,
+        "storage_kwh": 2000.0,
+        "efficiency": 0.92,
+        "min_soc": 0.15,
+        "max_soc": 0.95,
+        "initial_soc": 0.5
+      },
+      {
+        "id": "boiler-peak",
+        "asset_type": "BOILER",
+        "capacity_kw": 1200.0,
+        "efficiency": 0.9
+      },
+      {
+        "id": "st-collectors",
+        "asset_type": "SOLAR_THERMAL",
+        "capacity_kw": 150.0,
+        "efficiency": 0.75
+      },
+      {
+        "id": "p2x-unit",
+        "asset_type": "P2X",
+        "capacity_kw": 250.0,
+        "efficiency": 0.7
+      },
+      {
+        "id": "ev-fast",
+        "asset_type": "EV_CHARGER",
+        "capacity_kw": 180.0,
+        "efficiency": 0.95
+      },
+      {
+        "id": "el-demand",
+        "asset_type": "ELECTRICITY_DEMAND"
+      },
+      {
+        "id": "heat-demand",
+        "asset_type": "HEAT_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-el",
+        "source_id": "grid-12kv",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-pv-el",
+        "source_id": "pv-campus",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bess-el",
+        "source_id": "bess-campus",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-chp-el",
+        "source_id": "chp-main",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-chp-th",
+        "source_id": "chp-main",
+        "target_id": "bus-th",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-el-hp",
+        "source_id": "bus-el",
+        "target_id": "hp-central",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-hp-th",
+        "source_id": "hp-central",
+        "target_id": "bus-th",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-tes-th",
+        "source_id": "tes-buffer",
+        "target_id": "bus-th",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-boiler-th",
+        "source_id": "boiler-peak",
+        "target_id": "bus-th",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-st-th",
+        "source_id": "st-collectors",
+        "target_id": "bus-th",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-el-p2x",
+        "source_id": "bus-el",
+        "target_id": "p2x-unit",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-p2x-th",
+        "source_id": "p2x-unit",
+        "target_id": "bus-th",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-el-ev",
+        "source_id": "bus-el",
+        "target_id": "ev-fast",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-el-demand",
+        "source_id": "bus-el",
+        "target_id": "el-demand",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-th-demand",
+        "source_id": "bus-th",
+        "target_id": "heat-demand",
+        "carrier": "heat"
+      }
+    ]
+  },
+  "expected_issues": []
+}

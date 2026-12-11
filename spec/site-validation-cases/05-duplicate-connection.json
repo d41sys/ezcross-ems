@@ -1,0 +1,89 @@
+{
+  "id": "05-duplicate-connection",
+  "description": "Directed and reversed undirected duplicate connections on the same carrier are flagged, while distinct carriers between the same two multi-carrier endpoints remain valid.",
+  "site": {
+    "id": "duplicate-conn-site",
+    "assets": [
+      {
+        "id": "grid-1",
+        "asset_type": "GRID",
+        "capacity_kw": 150.0
+      },
+      {
+        "id": "bus-shared",
+        "asset_type": "BUS"
+      },
+      {
+        "id": "pv-1",
+        "asset_type": "SOLAR_PV",
+        "capacity_kw": 40.0
+      },
+      {
+        "id": "hp-1",
+        "asset_type": "HEAT_PUMP",
+        "capacity_kw": 30.0,
+        "cop": 3.4
+      },
+      {
+        "id": "load-el",
+        "asset_type": "ELECTRICITY_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-1",
+        "target_id": "bus-shared",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-pv-bus",
+        "source_id": "pv-1",
+        "target_id": "bus-shared",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-pv-bus-dup",
+        "source_id": "pv-1",
+        "target_id": "bus-shared",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-pv-rev",
+        "source_id": "bus-shared",
+        "target_id": "pv-1",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-hp-bus-el",
+        "source_id": "bus-shared",
+        "target_id": "hp-1",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-hp-bus-heat",
+        "source_id": "hp-1",
+        "target_id": "bus-shared",
+        "carrier": "heat"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-shared",
+        "target_id": "load-el",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "DUPLICATE_CONNECTION",
+      "severity": "error",
+      "target_id": "conn-bus-pv-rev"
+    },
+    {
+      "code": "DUPLICATE_CONNECTION",
+      "severity": "error",
+      "target_id": "conn-pv-bus-dup"
+    }
+  ]
+}

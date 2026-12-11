@@ -1,0 +1,105 @@
+{
+  "id": "10-invalid-asset-capacity-or-efficiency",
+  "description": "Assets violating capacity, storage, efficiency, COP, CHP thermodynamic sum, and canonical asset type constraints.",
+  "site": {
+    "id": "invalid-params-site",
+    "assets": [
+      {
+        "id": "grid-1",
+        "asset_type": "GRID",
+        "capacity_kw": 300.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "pv-zero-cap",
+        "asset_type": "SOLAR_PV",
+        "capacity_kw": 0.0
+      },
+      {
+        "id": "bess-neg-storage",
+        "asset_type": "BATTERY",
+        "capacity_kw": 50.0,
+        "storage_kwh": -10.0,
+        "efficiency": 0.95
+      },
+      {
+        "id": "boiler-bad-eff",
+        "asset_type": "BOILER",
+        "capacity_kw": 100.0,
+        "efficiency": 1.15
+      },
+      {
+        "id": "hp-bad-cop",
+        "asset_type": "HEAT_PUMP",
+        "capacity_kw": 80.0,
+        "cop": 0.9
+      },
+      {
+        "id": "chp-over-unity",
+        "asset_type": "CHP",
+        "capacity_kw": 200.0,
+        "electric_efficiency": 0.45,
+        "thermal_efficiency": 0.65
+      },
+      {
+        "id": "mystery-asset",
+        "asset_type": "FUSION_REACTOR",
+        "capacity_kw": 500.0
+      },
+      {
+        "id": "load-el",
+        "asset_type": "ELECTRICITY_DEMAND"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-1",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-el",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "INVALID_ASSET_TYPE",
+      "severity": "error",
+      "target_id": "mystery-asset"
+    },
+    {
+      "code": "INVALID_CAPACITY",
+      "severity": "error",
+      "target_id": "bess-neg-storage"
+    },
+    {
+      "code": "INVALID_CAPACITY",
+      "severity": "error",
+      "target_id": "pv-zero-cap"
+    },
+    {
+      "code": "INVALID_EFFICIENCY",
+      "severity": "error",
+      "target_id": "boiler-bad-eff"
+    },
+    {
+      "code": "INVALID_EFFICIENCY",
+      "severity": "error",
+      "target_id": "chp-over-unity"
+    },
+    {
+      "code": "INVALID_EFFICIENCY",
+      "severity": "error",
+      "target_id": "hp-bad-cop"
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "id": "12-zero-export-site-without-curtailment-or-storage",
+  "description": "Net-congested zero-export industrial site inspired by Befo Almelo: 168 kWp PV with curtailment_allowed=false and no BATTERY triggers a warning while keeping valid=true.",
+  "site": {
+    "id": "befo-almelo",
+    "grid_export_limit_kw": 0.0,
+    "assets": [
+      {
+        "id": "grid-befo",
+        "asset_type": "GRID",
+        "capacity_kw": 300.0
+      },
+      {
+        "id": "bus-el",
+        "asset_type": "BUS",
+        "carrier": "electricity"
+      },
+      {
+        "id": "pv-befo",
+        "asset_type": "SOLAR_PV",
+        "name": "Befo Factory Rooftop PV",
+        "capacity_kw": 168.0,
+        "efficiency": 0.96,
+        "curtailment_allowed": false
+      },
+      {
+        "id": "load-factory",
+        "asset_type": "ELECTRICITY_DEMAND",
+        "name": "Befo Industrial Load"
+      }
+    ],
+    "connections": [
+      {
+        "id": "conn-grid-bus",
+        "source_id": "grid-befo",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-pv-bus",
+        "source_id": "pv-befo",
+        "target_id": "bus-el",
+        "carrier": "electricity"
+      },
+      {
+        "id": "conn-bus-load",
+        "source_id": "bus-el",
+        "target_id": "load-factory",
+        "carrier": "electricity"
+      }
+    ]
+  },
+  "expected_issues": [
+    {
+      "code": "CONFLICTING_ZERO_EXPORT_PV",
+      "severity": "warning",
+      "target_id": "pv-befo"
+    }
+  ]
+}
