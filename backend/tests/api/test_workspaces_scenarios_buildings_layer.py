@@ -559,6 +559,64 @@ async def test_workspace_service_only_owner_can_invite_as_owner(
     assert created == [WorkspaceRole.ADMIN, WorkspaceRole.OWNER]
 
 
+async def test_accept_invite_rechecks_that_owner_invites_come_from_an_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An OWNER invite sent before the send-time check (#451), or by an owner
+    demoted since, must not grant OWNER when accepted."""
+    from app.models.enums import InviteStatus, WorkspaceRole
+    from app.repositories import workspace_repository
+    from app.services import workspace_service
+
+    inviter = _make_fake_member(user_id=1, role=WorkspaceRole.ADMIN)
+    invite = _make_fake_invite(email="new@example.com", role=WorkspaceRole.OWNER)
+    invite.invited_by = 1
+    invite.expires_at = datetime.now(UTC) + timedelta(days=1)
+    granted: list[WorkspaceRole] = []
+
+    async def fake_get_invite(db: AsyncSession, token: str) -> SimpleNamespace:
+        return invite
+
+    async def fake_get_member(
+        db: AsyncSession, workspace_id: int, user_id: int
+    ) -> SimpleNamespace | None:
+        return inviter if user_id == inviter.user_id else None
+
+    async def fake_add_member(
+        db: AsyncSession, workspace_id: int, user_id: int, role: WorkspaceRole
+    ) -> SimpleNamespace:
+        granted.append(role)
+        return _make_fake_member(user_id=user_id, role=role)
+
+    async def fake_update_status(
+        db: AsyncSession, inv: SimpleNamespace, new_status: InviteStatus
+    ) -> None:
+        inv.status = new_status
+
+    monkeypatch.setattr(workspace_repository, "get_invite_by_token", fake_get_invite)
+    monkeypatch.setattr(workspace_repository, "get_member", fake_get_member)
+    monkeypatch.setattr(workspace_repository, "add_member", fake_add_member)
+    monkeypatch.setattr(
+        workspace_repository, "update_invite_status", fake_update_status
+    )
+
+    async def accept() -> object:
+        return await workspace_service.accept_invite(
+            _fake_db(), "tok-abc", 2, "new@example.com"
+        )
+
+    with pytest.raises(HTTPException) as exc:
+        await accept()
+    assert exc.value.status_code == 403
+    assert granted == []
+    assert invite.status == InviteStatus.PENDING
+
+    inviter.role = WorkspaceRole.OWNER
+    await accept()
+    assert granted == [WorkspaceRole.OWNER]
+    assert invite.status == InviteStatus.ACCEPTED
+
+
 # ── Scenario endpoint service unit tests ────────────────────────────────────────
 
 

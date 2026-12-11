@@ -79,13 +79,15 @@ async def completed_simulation(
     db.add(strategy)
     await db.flush()
 
-    # Create completed simulation
+    # Create completed simulation with the problem inputs the runner persists
     simulation = Simulation(
         strategy_id=strategy.id,
         status=SimulationStatus.COMPLETED,
         algorithm_used="RULE_BASED",
+        horizon_hours=24,
         solve_time_s=1.23,
         kpis={"total_cost": 125.50},
+        forecast_data={"demand": [2.0] * 24, "pv": [1.0] * 24},
     )
     db.add(simulation)
     await db.commit()

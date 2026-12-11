@@ -206,15 +206,18 @@ def _make_fake_simulation(**overrides: Any) -> Any:
         "pv_factor": 1.0,
         "power_contract_kw": 50.0,
         "solve_time_s": 0.25,
-        "dispatch": {
-            "demand": [2.0, 2.0, 2.0, 2.0],
-            "pv": [1.0, 1.0, 1.0, 1.0],
-            "grid_import": [1.0, 1.0, 1.0, 1.0],
-            "grid_export": [0.0, 0.0, 0.0, 0.0],
-            "battery_charge": [0.0, 0.0, 0.0, 0.0],
-            "battery_discharge": [0.0, 0.0, 0.0, 0.0],
-            "soc": [5.0, 5.0, 5.0, 5.0],
-        },
+        "dispatch": [
+            {
+                "hour": h,
+                "pv_kw": 1.0,
+                "battery_charge_kw": 0.0,
+                "battery_discharge_kw": 0.0,
+                "grid_import_kw": 1.0,
+                "grid_export_kw": 0.0,
+                "battery_soc": 5.0,
+            }
+            for h in range(4)
+        ],
         "kpis": {
             "total_cost_eur": 1.0,
             "grid_import_kwh": 4.0,
@@ -725,20 +728,19 @@ class TestCounterfactualServiceHardening:
 
         service = CounterfactualService(AsyncMock(spec=AsyncSession))
 
-        # Nullable forecast_data (default ORM column value) pads cleanly when horizon_hours is set
-        padded_inputs = service._reconstruct_problem_inputs(
-            _make_fake_simulation(forecast_data=None, horizon_hours=4)
-        )
-        assert padded_inputs.demand_forecast == [0.0, 0.0, 0.0, 0.0]
-        assert padded_inputs.pv_forecast_p50 == [0.0, 0.0, 0.0, 0.0]
-        assert len(padded_inputs.assets) == 1
+        # Runs without a stored demand series (forecast_data NULL, or saved
+        # before the runner persisted its inputs) cannot be re-solved honestly.
+        with pytest.raises(ValueError, match="no demand series; re-run"):
+            service._reconstruct_problem_inputs(
+                _make_fake_simulation(forecast_data=None, horizon_hours=4)
+            )
 
         with pytest.raises(ValueError, match="must be a mapping"):
             service._reconstruct_problem_inputs(
                 _make_fake_simulation(forecast_data=["not", "a", "mapping"])
             )
 
-        with pytest.raises(ValueError, match="non-empty demand"):
+        with pytest.raises(ValueError, match="no demand series"):
             service._reconstruct_problem_inputs(
                 _make_fake_simulation(
                     forecast_data={"demand": [], "pv": []}, horizon_hours=None
@@ -771,8 +773,14 @@ class TestCounterfactualServiceHardening:
 
         with pytest.raises(ValueError, match="power_contract_kw"):
             service._reconstruct_problem_inputs(
-                _make_fake_simulation(power_contract_kw=0.0)
+                _make_fake_simulation(power_contract_kw=-1.0)
             )
+
+        # 0 kW means "no contract": the default limit, as simulation_runner uses.
+        no_contract = service._reconstruct_problem_inputs(
+            _make_fake_simulation(power_contract_kw=0.0)
+        )
+        assert no_contract.grid_limit_kw == 100.0
 
     def test_reconstruct_solution_handles_none_cost_and_clamps_pct(self) -> None:
         _ensure_standalone_env()
@@ -797,6 +805,20 @@ class TestCounterfactualServiceHardening:
         bad_sim = _make_fake_simulation(kpis={"total_cost_eur": float("inf")})
         with pytest.raises(ValueError, match="finite"):
             service._reconstruct_solution(bad_sim)
+
+        # Dispatch is the runner's list of HourlyDispatch rows; anything else,
+        # or a row missing a field, must not be zero-filled into a baseline.
+        with pytest.raises(ValueError, match="non-empty list of rows"):
+            service._reconstruct_solution(_make_fake_simulation(dispatch=[]))
+        with pytest.raises(ValueError, match="non-empty list of rows"):
+            service._reconstruct_solution(
+                _make_fake_simulation(dispatch={"grid_import": [1.0] * 4})
+            )
+        short_row = {k: v for k, v in sim.dispatch[0].items() if k != "battery_soc"}
+        with pytest.raises(ValueError, match=r"dispatch\[1\] missing battery_soc"):
+            service._reconstruct_solution(
+                _make_fake_simulation(dispatch=[sim.dispatch[0], short_row])
+            )
 
     def test_reconstruct_solution_reads_kpis_written_by_kpi_suite(self) -> None:
         """Baseline KPIs come from the keys a real simulation run persists.
@@ -837,7 +859,18 @@ class TestCounterfactualServiceHardening:
         # satisfy the assertions; only the persisted KPI values can.
         sim = _make_fake_simulation(
             kpis=kpis,
-            dispatch={"grid_import": [9.0] * 4, "grid_export": [9.0] * 4},
+            dispatch=[
+                {
+                    "hour": h,
+                    "pv_kw": 0.0,
+                    "battery_charge_kw": 0.0,
+                    "battery_discharge_kw": 0.0,
+                    "grid_import_kw": 9.0,
+                    "grid_export_kw": 9.0,
+                    "battery_soc": 0.0,
+                }
+                for h in range(4)
+            ],
         )
         sol = CounterfactualService(AsyncMock(spec=AsyncSession))._reconstruct_solution(
             sim

@@ -231,6 +231,7 @@ def _build_problem_inputs(
     strategy_id: int | None,
     horizon_hours: object,
     forecast_data_raw: object,
+    pv_factor: object,
 ) -> ProblemInputs:
     if horizon_hours is None:
         horizon = 24
@@ -252,15 +253,24 @@ def _build_problem_inputs(
     else:
         raise ValueError("Invalid simulation forecast_data: expected a mapping")
 
+    # Keys as persisted by simulation_runner: tariffs.{import,export}_prices,
+    # demand, and pv before pv_factor is applied.
+    tariffs_raw = forecast_data.get("tariffs")
+    if tariffs_raw is None:
+        tariffs: dict[str, Any] = {}
+    elif isinstance(tariffs_raw, dict):
+        tariffs = tariffs_raw
+    else:
+        raise ValueError("Invalid forecast_data.tariffs: expected a mapping")
     import_prices = _extract_finite_series(
-        forecast_data,
+        tariffs,
         ("import_prices",),
         default_value=0.25,
         horizon=horizon,
         non_negative=False,
     )
     export_prices = _extract_finite_series(
-        forecast_data,
+        tariffs,
         ("export_prices",),
         default_value=0.10,
         horizon=horizon,
@@ -268,18 +278,24 @@ def _build_problem_inputs(
     )
     demand_forecast = _extract_finite_series(
         forecast_data,
-        ("demand_forecast",),
+        ("demand",),
         default_value=3.0,
         horizon=horizon,
         non_negative=True,
     )
-    pv_forecast_p50 = _extract_finite_series(
-        forecast_data,
-        ("pv_forecast_p50", "pv_forecast"),
-        default_value=0.0,
-        horizon=horizon,
-        non_negative=True,
+    pv_scale = _coerce_finite_float(
+        pv_factor, field_name="pv_factor", non_negative=True
     )
+    pv_forecast_p50 = [
+        value * pv_scale
+        for value in _extract_finite_series(
+            forecast_data,
+            ("pv",),
+            default_value=0.0,
+            horizon=horizon,
+            non_negative=True,
+        )
+    ]
 
     asset_specs_raw = forecast_data.get("assets", [])
     if asset_specs_raw is None:
@@ -615,6 +631,7 @@ def compute_shap_task(
                     strategy_id=sim.strategy_id,
                     horizon_hours=sim.horizon_hours,
                     forecast_data_raw=sim.forecast_data,
+                    pv_factor=sim.pv_factor,
                 )
                 solution = _build_solution(
                     algorithm=algorithm_norm,

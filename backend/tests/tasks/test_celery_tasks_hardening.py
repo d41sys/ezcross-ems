@@ -1065,12 +1065,16 @@ def _make_valid_simulation(**overrides: Any) -> SimpleNamespace:
         "strategy_id": 7,
         "status": SimulationStatus.COMPLETED,
         "horizon_hours": horizon,
+        "pv_factor": 1.0,
+        # Keys as simulation_runner persists them.
         "forecast_data": {
             # Include negative EU SDAC import/export prices to verify acceptance.
-            "import_prices": [-0.05, 0.15, 0.25, 0.30],
-            "export_prices": [-0.02, 0.05, 0.10, 0.12],
-            "demand_forecast": [2.0, 3.0, 2.5, 4.0],
-            "pv_forecast_p50": [0.0, 1.5, 3.0, 0.5],
+            "tariffs": {
+                "import_prices": [-0.05, 0.15, 0.25, 0.30],
+                "export_prices": [-0.02, 0.05, 0.10, 0.12],
+            },
+            "demand": [2.0, 3.0, 2.5, 4.0],
+            "pv": [0.0, 1.5, 3.0, 0.5],
             "assets": [
                 {
                     "asset_id": 1,
@@ -1268,15 +1272,15 @@ def test_shap_task_full_computation_success_for_sac_and_ppo(
         ({"horizon_hours": True}, "horizon_hours"),
         ({"forecast_data": ["not-a-dict"]}, "forecast_data"),
         (
-            {"forecast_data": {"import_prices": [0.25, 0.25]}},
+            {"forecast_data": {"tariffs": {"import_prices": [0.25, 0.25]}}},
             "shorter than horizon",
         ),
         (
-            {"forecast_data": {"demand_forecast": [1.0, float("nan"), 1.0, 1.0]}},
+            {"forecast_data": {"demand": [1.0, float("nan"), 1.0, 1.0]}},
             "non-finite",
         ),
         (
-            {"forecast_data": {"pv_forecast_p50": [1.0, -1.0, 1.0, 1.0]}},
+            {"forecast_data": {"pv": [1.0, -1.0, 1.0, 1.0]}},
             "non-negative",
         ),
         ({"forecast_data": {"assets": ["not-a-dict"]}}, "assets[0]"),

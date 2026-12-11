@@ -82,6 +82,27 @@ FORBIDDEN_DB_METHODS = frozenset(
 # ---------------------------------------------------------------------------
 
 
+def _dispatch_rows(
+    power_kw: list[float],
+    *,
+    soc_kwh: list[float] | None = None,
+    pv_kw: list[float] | None = None,
+) -> list[dict[str, Any]]:
+    """HourlyDispatch rows as simulation_runner persists them (+ = charging)."""
+    return [
+        {
+            "hour": h,
+            "pv_kw": pv_kw[h] if pv_kw else 0.0,
+            "battery_charge_kw": max(p, 0.0),
+            "battery_discharge_kw": max(-p, 0.0),
+            "grid_import_kw": 0.0,
+            "grid_export_kw": 0.0,
+            "battery_soc": soc_kwh[h] if soc_kwh else 0.0,
+        }
+        for h, p in enumerate(power_kw)
+    ]
+
+
 def _make_simulation(
     *,
     sim_id: int = 10,
@@ -89,7 +110,7 @@ def _make_simulation(
     status: SimulationStatus = SimulationStatus.COMPLETED,
     algorithm_used: str | None = "sac",
     horizon_hours: int = 24,
-    dispatch: dict[str, Any] | None = None,
+    dispatch: list[dict[str, Any]] | None = None,
     forecast_data: dict[str, Any] | None = None,
     kpis: dict[str, Any] | None = None,
     pv_factor: float = 1.0,
@@ -597,20 +618,25 @@ class TestRuleExtractionService:
     """Unit tests for rule_extraction_service."""
 
     def test_extract_rules_from_dispatch_empty_or_idle(self) -> None:
-        assert rule_extraction_service.extract_rules_from_dispatch({}) == []
+        assert rule_extraction_service.extract_rules_from_dispatch([]) == []
         assert (
             rule_extraction_service.extract_rules_from_dispatch(
-                {"power_flow": [0.0, 0.005, -0.005]}
+                _dispatch_rows([0.0, 0.005, -0.005])
             )
             == []
         )
 
     def test_extract_rules_from_dispatch_derives_and_sorts_rules(self) -> None:
-        dispatch = {"battery_power": [3.0, 2.5, -3.0, -2.0, 0.0]}
+        # battery_soc is stored in kWh: with a 10 kWh battery these are
+        # 0.20, 0.25, 0.85, 0.50 and 0.60 of capacity.
+        dispatch = _dispatch_rows(
+            [3.0, 2.5, -3.0, -2.0, 0.0],
+            soc_kwh=[2.0, 2.5, 8.5, 5.0, 6.0],
+            pv_kw=[2.0, 0.5, 0.0, 0.0, 0.0],
+        )
         forecast_data = {
-            "price_forecast": [0.10, 0.12, 0.40, 0.30, 0.20],
-            "soc_history": [0.20, 0.25, 0.85, 0.50, 0.60],
-            "pv_forecast_p50": [2.0, 0.5, 0.0, 0.0, 0.0],
+            "tariffs": {"import_prices": [0.10, 0.12, 0.40, 0.30, 0.20]},
+            "assets": [{"asset_type": "BATTERY", "capacity_kwh": 10.0}],
         }
 
         rules = rule_extraction_service.extract_rules_from_dispatch(
@@ -693,8 +719,8 @@ class TestRuleExtractionService:
             sim_id=10,
             status=SimulationStatus.COMPLETED,
             algorithm_used="sac",
-            dispatch={"power_flow": [3.0, 3.0, -3.0, -3.0]},
-            forecast_data={"prices": [0.05, 0.10, 0.35, 0.40]},
+            dispatch=_dispatch_rows([3.0, 3.0, -3.0, -3.0]),
+            forecast_data={"tariffs": {"import_prices": [0.05, 0.10, 0.35, 0.40]}},
             kpis=original_kpis,
         )
         _patch_ownership_chain(
@@ -928,8 +954,8 @@ class TestEndpointRouteContracts:
             sim_id=10,
             status=SimulationStatus.COMPLETED,
             algorithm_used="sac",
-            dispatch={"power_flow": [3.0, 3.0, -3.0, -3.0]},
-            forecast_data={"prices": [0.08, 0.09, 0.35, 0.40]},
+            dispatch=_dispatch_rows([3.0, 3.0, -3.0, -3.0]),
+            forecast_data={"tariffs": {"import_prices": [0.08, 0.09, 0.35, 0.40]}},
             kpis={"total_cost": 125.5},
         )
         _patch_ownership_chain(

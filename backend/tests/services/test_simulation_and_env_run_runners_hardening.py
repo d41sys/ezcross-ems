@@ -445,21 +445,24 @@ async def test_run_simulation_happy_path_and_audit_failure_isolation() -> None:
     assert scenario_params == {"capex_eur": 1000.0, "discount_rate": 0.05}
 
 
-@pytest.mark.asyncio
-async def test_counterfactual_runs_on_what_simulation_runner_persists() -> None:
-    """Counterfactuals must work on a real run's stored dispatch and forecast."""
+async def _persisted_rule_based_run(pv_factor: float) -> SimpleNamespace:
+    """Run the real simulation_runner and return the simulation as stored.
+
+    Rule-based, one building with 40 kW PV (midday surplus charges the
+    battery) and a 10 kWh battery, 24 h. Only
+    the repositories are stubbed; dispatch, kpis and forecast_data are what
+    the runner hands to ``update_simulation_results``.
+    """
     sim_mod, _, enums_mod = _load_runners()
-    cf_mod = importlib.import_module("app.services.counterfactual_service")
     AlgorithmType = enums_mod.AlgorithmType
     AssetType = enums_mod.AssetType
     SimulationScope = enums_mod.SimulationScope
     SimulationStatus = enums_mod.SimulationStatus
-
     sim = SimpleNamespace(
         id=42,
         strategy_id=7,
         horizon_hours=24,
-        pv_factor=1.0,
+        pv_factor=pv_factor,
         bess_factor=1.0,
         power_contract_kw=50.0,
     )
@@ -481,7 +484,7 @@ async def test_counterfactual_runs_on_what_simulation_runner_persists() -> None:
     )
     assets = [
         SimpleNamespace(
-            id=201, building_id=101, asset_type=AssetType.SOLAR_PV, capacity_kw=5.0
+            id=201, building_id=101, asset_type=AssetType.SOLAR_PV, capacity_kw=40.0
         ),
         SimpleNamespace(
             id=202,
@@ -537,19 +540,29 @@ async def test_counterfactual_runs_on_what_simulation_runner_persists() -> None:
         await sim_mod.run_simulation(42, MagicMock(add=MagicMock(), flush=AsyncMock()))
 
     stored = persist.await_args.kwargs
-    assert isinstance(stored["dispatch"], list)  # the runner's real shape
-    completed = SimpleNamespace(
+    return SimpleNamespace(
         id=42,
+        strategy_id=7,
         status=SimulationStatus.COMPLETED,
         algorithm_used=stored["algorithm_used"],
         horizon_hours=24,
-        pv_factor=1.0,
+        pv_factor=pv_factor,
         power_contract_kw=50.0,
         dispatch=stored["dispatch"],
         kpis=stored["kpis"],
         forecast_data=stored["forecast_data"],
         solve_time_s=stored["solve_time_s"],
     )
+
+
+@pytest.mark.asyncio
+async def test_counterfactual_runs_on_what_simulation_runner_persists() -> None:
+    """Counterfactuals must work on a real run's stored dispatch and forecast."""
+    cf_mod = importlib.import_module("app.services.counterfactual_service")
+    # pv_factor != 1 so persisting scaled PV (scaled again on read) would show.
+    completed = await _persisted_rule_based_run(pv_factor=0.5)
+    assert isinstance(completed.dispatch, list)  # the runner's real shape
+
     created = AsyncMock()
     with (
         patch.object(cf_mod, "get_simulation", AsyncMock(return_value=completed)),
@@ -562,7 +575,7 @@ async def test_counterfactual_runs_on_what_simulation_runner_persists() -> None:
             MagicMock()
         ).generate_counterfactual(42, "battery_capacity", 10.0)
 
-    stored_cost = stored["kpis"]["total_cost_eur"]  # KPI suite rounds to cents
+    stored_cost = completed.kpis["total_cost_eur"]  # KPI suite rounds to cents
     assert stored_cost > 0.0
     assert result["base_value"] == pytest.approx(10.0)
     assert created.await_args.kwargs["original_cost"] == pytest.approx(stored_cost)
@@ -587,8 +600,64 @@ async def test_counterfactual_runs_on_what_simulation_runner_persists() -> None:
         for k, v in legacy.forecast_data.items()
         if k not in {"demand", "pv", "tariffs", "assets"}
     }
-    with pytest.raises(ValueError, match="predates stored problem inputs"):
+    with pytest.raises(ValueError, match="no demand series; re-run"):
         service._reconstruct_problem_inputs(legacy)
+
+
+def test_result_readers_agree_on_what_simulation_runner_persists() -> None:
+    """Rule extraction, explanations and SHAP read a real run's stored result.
+
+    Each reader used to look for keys or shapes the runner never writes and
+    fell back to defaults: no rules, a flat 0.20 EUR/kWh price, and a 3 kW
+    demand / zero-PV SHAP problem.
+    """
+    import asyncio
+
+    cf_mod = importlib.import_module("app.services.counterfactual_service")
+    rules_mod = importlib.import_module("app.services.rule_extraction_service")
+    expl_mod = importlib.import_module("app.services.explanation.explanation_service")
+    shap_mod = importlib.import_module("app.tasks.shap_task")
+    completed = asyncio.run(_persisted_rule_based_run(pv_factor=0.5))
+    forecast = completed.forecast_data
+    import_prices = forecast["tariffs"]["import_prices"]
+
+    # Counterfactuals re-solve the run (identity test above), so their
+    # reconstruction is the reference problem.
+    reference = cf_mod.CounterfactualService(MagicMock())._reconstruct_problem_inputs(
+        completed
+    )
+    assert sum(reference.demand_forecast) > 0.0
+    assert sum(reference.pv_forecast_p50) > 0.0
+
+    shap_inputs = shap_mod._build_problem_inputs(
+        strategy_id=completed.strategy_id,
+        horizon_hours=completed.horizon_hours,
+        forecast_data_raw=forecast,
+        pv_factor=completed.pv_factor,
+    )
+    assert shap_inputs.demand_forecast == pytest.approx(reference.demand_forecast)
+    assert shap_inputs.pv_forecast_p50 == pytest.approx(reference.pv_forecast_p50)
+    assert shap_inputs.tariffs.import_prices == pytest.approx(
+        reference.tariffs.import_prices
+    )
+    assert shap_inputs.tariffs.export_prices == pytest.approx(
+        reference.tariffs.export_prices
+    )
+
+    explainer = expl_mod.ExplanationService(MagicMock())
+    for hour in range(completed.horizon_hours):
+        context = explainer._build_context(completed, hour)
+        assert context.price == pytest.approx(import_prices[hour])
+        assert context.demand_kw == pytest.approx(reference.demand_forecast[hour])
+
+    # The run charges from PV surplus and discharges later, so rule
+    # extraction must find rules in its rows.
+    rows = completed.dispatch
+    assert any(r["battery_charge_kw"] > 0.01 for r in rows)
+    assert any(r["battery_discharge_kw"] > 0.01 for r in rows)
+    rules = rules_mod.extract_rules_from_dispatch(rows, forecast)
+    assert rules
+    assert {r.action for r in rules} <= {"charge", "discharge"}
 
 
 @pytest.mark.asyncio

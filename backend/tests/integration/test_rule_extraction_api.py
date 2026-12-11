@@ -76,82 +76,39 @@ async def completed_simulation_with_dispatch(
     db.add(strategy)
     await db.flush()
 
-    # Create completed simulation with realistic dispatch data
-    # Simulate 24 hourly timesteps with charge/discharge patterns
-    power_flow = []
-    for h in range(24):
-        # Charge during low price hours (0-6), discharge during high price (16-20)
-        if h < 6:
-            power_flow.append(3.0)  # Charging
-        elif 16 <= h <= 20:
-            power_flow.append(-3.0)  # Discharging
-        else:
-            power_flow.append(0.0)  # Idle
+    # Create completed simulation with dispatch data in the shape
+    # simulation_runner persists: 24 HourlyDispatch rows.
+    # Charge during low price hours (0-5), discharge during high price (16-20).
+    power_flow = [3.0 if h < 6 else -3.0 if 16 <= h <= 20 else 0.0 for h in range(24)]
+    # Low (0-5), rising (6-11), high (12-17), declining (18-23)
+    import_prices = [
+        0.10, 0.08, 0.07, 0.06, 0.05, 0.04,
+        0.12, 0.15, 0.18, 0.22, 0.28, 0.32,
+        0.35, 0.30, 0.28, 0.30, 0.38, 0.42,
+        0.45, 0.40, 0.35, 0.25, 0.18, 0.12,
+    ]  # fmt: skip
+    pv_kw = [0.0] * 6 + [
+        0.5, 1.5, 3.0, 4.0, 5.0, 4.5, 3.5, 4.0, 5.5, 6.0, 5.0, 3.0, 1.5, 0.5
+    ] + [0.0] * 4  # fmt: skip
 
     simulation = Simulation(
         strategy_id=strategy.id,
         status=SimulationStatus.COMPLETED,
         algorithm_used="sac",
         horizon_hours=24,
-        dispatch={
-            "timestamps": [f"2024-01-01T{h:02d}:00:00" for h in range(24)],
-            "power_flow": power_flow,
-        },
-        forecast_data={
-            "prices": [
-                0.10,
-                0.08,
-                0.07,
-                0.06,
-                0.05,
-                0.04,  # Low price (0-5)
-                0.12,
-                0.15,
-                0.18,
-                0.22,
-                0.28,
-                0.32,  # Rising (6-11)
-                0.35,
-                0.30,
-                0.28,
-                0.30,
-                0.38,
-                0.42,  # High price (12-17)
-                0.45,
-                0.40,
-                0.35,
-                0.25,
-                0.18,
-                0.12,  # Declining (18-23)
-            ],
-            "pv_forecast": [0.0] * 6
-            + [
-                0.5,
-                1.5,
-                3.0,
-                4.0,
-                5.0,
-                4.5,
-                3.5,
-                4.0,
-                5.5,
-                6.0,
-                5.0,
-                3.0,
-                1.5,
-                0.5,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-                0.0,
-            ],
-        },
+        dispatch=[
+            {
+                "hour": h,
+                "pv_kw": pv_kw[h],
+                "battery_charge_kw": max(p, 0.0),
+                "battery_discharge_kw": max(-p, 0.0),
+                "grid_import_kw": 0.0,
+                "grid_export_kw": 0.0,
+                "battery_soc": 0.0,
+            }
+            for h, p in enumerate(power_flow)
+        ],
+        forecast_data={"tariffs": {"import_prices": import_prices}},
         kpis={"total_cost": 125.50},
         solve_time_s=0.5,
     )

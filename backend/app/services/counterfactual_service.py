@@ -67,7 +67,7 @@ class _SimulationLike(Protocol):
     horizon_hours: int
     pv_factor: float
     power_contract_kw: float | None
-    dispatch: dict[str, Any] | None
+    dispatch: list[dict[str, Any]] | None
     kpis: dict[str, Any] | None
     forecast_data: dict[str, Any] | None
     solve_time_s: float | None
@@ -149,13 +149,16 @@ _DISPATCH_ROW_FIELDS: dict[str, str] = {
 }
 
 
-def _dispatch_rows_to_series(rows: Sequence[Any]) -> dict[str, list[Any]]:
+def _dispatch_rows_to_series(rows: list[Any]) -> dict[str, list[Any]]:
+    """Turn stored HourlyDispatch rows into per-series lists."""
     for idx, row in enumerate(rows):
         if not isinstance(row, Mapping):
             raise ValueError(f"dispatch[{idx}] must be a mapping")
+        missing = [f for f in _DISPATCH_ROW_FIELDS.values() if f not in row]
+        if missing:
+            raise ValueError(f"dispatch[{idx}] missing {', '.join(missing)}")
     return {
-        key: [row.get(field, 0.0) for row in rows]
-        for key, field in _DISPATCH_ROW_FIELDS.items()
+        key: [row[field] for row in rows] for key, field in _DISPATCH_ROW_FIELDS.items()
     }
 
 
@@ -335,15 +338,12 @@ class CounterfactualService:
                 raw_demand, "forecast_data.demand", allow_negative=False
             )
         )
-        if not demand_forecast and simulation.horizon_hours is None:
-            raise ValueError("Simulation forecast_data missing non-empty demand series")
-        stored_dispatch: object = simulation.dispatch
-        if not demand_forecast and isinstance(stored_dispatch, list):
-            # Runner output saved before problem inputs were persisted: re-solving
+        if not demand_forecast:
+            # Runs saved before the runner persisted its problem inputs: re-solving
             # with zero demand and default assets would invent the savings.
             raise ValueError(
-                "Simulation predates stored problem inputs; re-run it to generate "
-                "counterfactuals"
+                "Simulation forecast_data has no demand series; re-run the "
+                "simulation to generate counterfactuals"
             )
 
         raw_pv = forecast_data.get("pv", [])
@@ -514,6 +514,7 @@ class CounterfactualService:
                 )
             ]
 
+        # Same rule as simulation_runner: no contract or 0 kW means the default.
         grid_limit_kw = (
             _DEFAULT_GRID_LIMIT_KW
             if simulation.power_contract_kw is None
@@ -521,8 +522,10 @@ class CounterfactualService:
                 simulation.power_contract_kw, "power_contract_kw"
             )
         )
-        if grid_limit_kw <= 0.0:
-            raise ValueError("power_contract_kw must be positive")
+        if grid_limit_kw < 0.0:
+            raise ValueError("power_contract_kw must be non-negative")
+        if grid_limit_kw == 0.0:
+            grid_limit_kw = _DEFAULT_GRID_LIMIT_KW
 
         return ProblemInputs(
             environment_id=0,
@@ -543,66 +546,28 @@ class CounterfactualService:
         Rebuilds the HourlyDispatch and KPIs from
         simulation.dispatch and simulation.kpis.
         """
-        # Typed as a mapping on the model, but simulation_runner stores a list
-        # of HourlyDispatch rows; legacy rows use per-series keys.
         raw_dispatch: object = simulation.dispatch
-        dispatch_data: Mapping[str, Any]
-        if raw_dispatch is None:
-            dispatch_data = {}
-        elif isinstance(raw_dispatch, Mapping):
-            dispatch_data = raw_dispatch
-        elif isinstance(raw_dispatch, Sequence) and not isinstance(
-            raw_dispatch, (str, bytes)
-        ):
-            dispatch_data = _dispatch_rows_to_series(raw_dispatch)
-        else:
-            raise ValueError("Simulation dispatch must be a mapping or a list of rows")
-
-        def _extract_series(key: str) -> list[float]:
-            raw = dispatch_data.get(key, [])
-            if raw is None:
-                return []
-            return _require_finite_series(raw, f"dispatch.{key}", allow_negative=False)
-
-        demand_values = _extract_series("demand")
-        pv_values = _extract_series("pv")
-        grid_import = _extract_series("grid_import")
-        grid_export = _extract_series("grid_export")
-        battery_charge = _extract_series("battery_charge")
-        battery_discharge = _extract_series("battery_discharge")
-        soc_values = _extract_series("soc")
-
-        hour_count = max(
-            len(demand_values),
-            len(pv_values),
-            len(grid_import),
-            len(grid_export),
-            len(battery_charge),
-            len(battery_discharge),
-            len(soc_values),
-            1,
-        )
-
-        pv_values = _pad_or_truncate(pv_values, hour_count, default_fill=0.0)
-        grid_import = _pad_or_truncate(grid_import, hour_count, default_fill=0.0)
-        grid_export = _pad_or_truncate(grid_export, hour_count, default_fill=0.0)
-        battery_charge = _pad_or_truncate(battery_charge, hour_count, default_fill=0.0)
-        battery_discharge = _pad_or_truncate(
-            battery_discharge, hour_count, default_fill=0.0
-        )
-        soc_values = _pad_or_truncate(soc_values, hour_count, default_fill=0.0)
+        if not isinstance(raw_dispatch, list) or not raw_dispatch:
+            raise ValueError("Simulation dispatch must be a non-empty list of rows")
+        series = _dispatch_rows_to_series(raw_dispatch)
+        values = {
+            key: _require_finite_series(raw, f"dispatch.{key}", allow_negative=False)
+            for key, raw in series.items()
+        }
+        grid_import = values["grid_import"]
+        grid_export = values["grid_export"]
 
         dispatch = [
             HourlyDispatch(
                 hour=h,
-                pv_kw=pv_values[h],
-                battery_charge_kw=battery_charge[h],
-                battery_discharge_kw=battery_discharge[h],
+                pv_kw=values["pv"][h],
+                battery_charge_kw=values["battery_charge"][h],
+                battery_discharge_kw=values["battery_discharge"][h],
                 grid_import_kw=grid_import[h],
                 grid_export_kw=grid_export[h],
-                battery_soc=soc_values[h],
+                battery_soc=values["soc"][h],
             )
-            for h in range(hour_count)
+            for h in range(len(raw_dispatch))
         ]
 
         raw_kpis = simulation.kpis

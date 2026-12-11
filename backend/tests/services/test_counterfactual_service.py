@@ -101,16 +101,19 @@ async def sample_simulation(db: AsyncSession) -> Simulation:
         bess_factor=1.0,
         power_contract_kw=50.0,
         solve_time_s=0.5,
-        # Dispatch data (hourly time series)
-        dispatch={
-            "demand": [2.0] * 24,
-            "pv": [1.0] * 24,
-            "grid_import": [1.5] * 24,
-            "grid_export": [0.0] * 24,
-            "battery_charge": [0.3] * 24,
-            "battery_discharge": [0.0] * 24,
-            "soc": [5.0] * 24,
-        },
+        # Dispatch data: HourlyDispatch rows, as simulation_runner persists them
+        dispatch=[
+            {
+                "hour": h,
+                "pv_kw": 1.0,
+                "battery_charge_kw": 0.3,
+                "battery_discharge_kw": 0.0,
+                "grid_import_kw": 1.5,
+                "grid_export_kw": 0.0,
+                "battery_soc": 5.0,
+            }
+            for h in range(24)
+        ],
         # KPIs
         kpis={
             "total_cost_eur": 7.20,  # 24h * 1.5kW * 0.20euro/kWh
