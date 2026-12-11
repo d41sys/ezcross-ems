@@ -570,6 +570,26 @@ async def test_counterfactual_runs_on_what_simulation_runner_persists() -> None:
         stored_cost, abs=0.005
     )
 
+    service = cf_mod.CounterfactualService(MagicMock())
+    # A battery with storage_kwh=0 is a valid asset and must still reconstruct.
+    zero_battery = copy.deepcopy(completed)
+    for spec in zero_battery.forecast_data["assets"]:
+        if spec["asset_type"] == "BATTERY":
+            spec["capacity_kwh"] = 0.0
+    rebuilt = service._reconstruct_problem_inputs(zero_battery)
+    assert any(a.capacity_kwh == 0.0 for a in rebuilt.assets)
+
+    # Runs stored before the inputs were persisted must fail loudly rather than
+    # re-solve with zero demand and default assets.
+    legacy = copy.deepcopy(completed)
+    legacy.forecast_data = {
+        k: v
+        for k, v in legacy.forecast_data.items()
+        if k not in {"demand", "pv", "tariffs", "assets"}
+    }
+    with pytest.raises(ValueError, match="predates stored problem inputs"):
+        service._reconstruct_problem_inputs(legacy)
+
 
 @pytest.mark.asyncio
 async def test_run_simulation_failure_bounds_error_message_and_rolls_back_db_error() -> (

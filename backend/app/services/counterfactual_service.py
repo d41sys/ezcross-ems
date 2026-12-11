@@ -337,6 +337,14 @@ class CounterfactualService:
         )
         if not demand_forecast and simulation.horizon_hours is None:
             raise ValueError("Simulation forecast_data missing non-empty demand series")
+        stored_dispatch: object = simulation.dispatch
+        if not demand_forecast and isinstance(stored_dispatch, list):
+            # Runner output saved before problem inputs were persisted: re-solving
+            # with zero demand and default assets would invent the savings.
+            raise ValueError(
+                "Simulation predates stored problem inputs; re-run it to generate "
+                "counterfactuals"
+            )
 
         raw_pv = forecast_data.get("pv", [])
         pv_forecast_raw = (
@@ -457,8 +465,8 @@ class CounterfactualService:
                 capacity_kwh = _require_finite_float(
                     raw_cap_kwh, f"assets[{idx}].capacity_kwh"
                 )
-                if capacity_kwh <= 0.0:
-                    raise ValueError(f"assets[{idx}].capacity_kwh must be positive")
+                if capacity_kwh < 0.0:
+                    raise ValueError(f"assets[{idx}].capacity_kwh must be non-negative")
             soc_min = _require_finite_float(
                 asset_data.get("soc_min", 0.1), f"assets[{idx}].soc_min"
             )
