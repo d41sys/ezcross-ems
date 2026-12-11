@@ -1,0 +1,368 @@
+"""Application service backing the ``/environments`` API endpoints.
+
+Encapsulates tenant ownership checks, repository orchestration, cache
+invalidation, synchronous run execution, and Excel workbook export so that
+``app.api.v1.endpoints.environments`` remains a thin HTTP adapter with zero
+direct SQLAlchemy usage.
+"""
+
+from __future__ import annotations
+
+import importlib
+import io
+import logging
+from collections.abc import Sequence
+from typing import Any, Protocol, cast
+
+from fastapi import Depends, HTTPException, UploadFile, status
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.cache import invalidate
+from app.core.database import get_db
+from app.models.environment import Environment
+from app.models.environment_run import EnvironmentRun
+from app.repositories import environment as environment_repo
+from app.repositories import environment_run as environment_run_repo
+from app.schemas.environment import (
+    EnvironmentCreate,
+    EnvironmentFileUploadResponse,
+    EnvironmentUpdate,
+)
+from app.schemas.environment_run import EnvironmentRunCreate
+from app.services import environment_run_runner
+from app.services.calculations.outdoor_temperature import generate_temperature_profile
+from app.services.environment_file_storage import (
+    StoredUploadKind,
+    store_environment_input_file,
+)
+
+logger = logging.getLogger(__name__)
+
+_RUNNER_EXECUTION_ERRORS = (
+    RuntimeError,
+    ValueError,
+    LookupError,
+    ArithmeticError,
+    OSError,
+    SQLAlchemyError,
+)
+
+_EXPORT_MONTHS: tuple[str, ...] = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+_EXPORT_MONTHLY_HEADERS: list[str] = [
+    "Month",
+    "Demand",
+    "PV",
+    "Grid Import",
+    "Grid Export",
+    "Battery",
+    "SOC",
+    "Cost",
+]
+
+
+class _WorksheetProtocol(Protocol):
+    title: str
+
+    def append(self, iterable: Sequence[object]) -> None: ...
+
+
+class _WorkbookProtocol(Protocol):
+    @property
+    def active(self) -> _WorksheetProtocol | None: ...
+
+    def create_sheet(self, title: str) -> _WorksheetProtocol: ...
+
+    def save(self, filename: io.BytesIO) -> None: ...
+
+
+def _new_workbook() -> _WorkbookProtocol:
+    openpyxl_module = importlib.import_module("openpyxl")
+    workbook_cls = openpyxl_module.Workbook
+    return cast(_WorkbookProtocol, workbook_cls())
+
+
+def build_environment_run_workbook_bytes(result_summary: dict[str, Any]) -> io.BytesIO:
+    """Render an environment run's ``result_summary`` into an XLSX byte buffer."""
+    wb = _new_workbook()
+
+    ws_kpis = wb.active
+    if ws_kpis is None:
+        ws_kpis = wb.create_sheet("KPIs")
+    else:
+        ws_kpis.title = "KPIs"
+    ws_kpis.append(["KPI", "Value"])
+
+    by_sim = result_summary.get("by_simulation_id", {})
+    kpi_rows: list[tuple[str, float | int | str]] = []
+    if isinstance(by_sim, dict) and by_sim:
+        for sim_id, sim_data in by_sim.items():
+            kpis = sim_data.get("kpis", {}) if isinstance(sim_data, dict) else {}
+            if isinstance(kpis, dict):
+                for key, val in kpis.items():
+                    kpi_rows.append((f"{sim_id}/{key}", val))
+    if not kpi_rows:
+        for key, val in result_summary.items():
+            if isinstance(val, (int, float, str)):
+                kpi_rows.append((key, val))
+
+    for label, value in kpi_rows:
+        ws_kpis.append([label, value])
+
+    ws_monthly = wb.create_sheet("Monthly Series")
+    ws_monthly.append(_EXPORT_MONTHLY_HEADERS)
+
+    monthly: list[dict[str, Any]] = []
+    if isinstance(by_sim, dict) and by_sim:
+        first_sim: object = next(iter(by_sim.values()), {})
+        if isinstance(first_sim, dict):
+            raw_monthly = first_sim.get("monthly_series", [])
+            if isinstance(raw_monthly, list):
+                monthly = raw_monthly
+
+    for index, month in enumerate(_EXPORT_MONTHS):
+        row_data = (
+            monthly[index]
+            if index < len(monthly) and isinstance(monthly[index], dict)
+            else {}
+        )
+        ws_monthly.append(
+            [
+                month,
+                row_data.get("demand", 0),
+                row_data.get("pv", 0),
+                row_data.get("grid_import", 0),
+                row_data.get("grid_export", 0),
+                row_data.get("battery", 0),
+                row_data.get("soc", 0),
+                row_data.get("cost", 0),
+            ]
+        )
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+class EnvironmentEndpointService:
+    """Service orchestrating environment CRUD, uploads, runs, and exports."""
+
+    def __init__(self, db: AsyncSession) -> None:
+        self._db = db
+
+    async def _get_owned_environment_or_404(
+        self,
+        environment_id: int,
+        user_id: int,
+    ) -> Environment:
+        environment = await environment_repo.get_environment(self._db, environment_id)
+        if environment is None or environment.user_id != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Environment not found",
+            )
+        return environment
+
+    async def _get_owned_run_or_404(
+        self,
+        environment_id: int,
+        run_id: int,
+        user_id: int,
+    ) -> EnvironmentRun:
+        await self._get_owned_environment_or_404(environment_id, user_id)
+        environment_run = await environment_run_repo.get_environment_run(
+            self._db, run_id
+        )
+        if environment_run is None or environment_run.environment_id != environment_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Environment run not found",
+            )
+        return environment_run
+
+    async def list_environments(
+        self,
+        user_id: int,
+        *,
+        skip: int = 0,
+        limit: int = 50,
+    ) -> tuple[list[Environment], int]:
+        environments = await environment_repo.get_environments(
+            self._db, user_id, skip=skip, limit=limit
+        )
+        total = await environment_repo.count_environments(self._db, user_id)
+        return environments, total
+
+    async def create_environment(
+        self,
+        user_id: int,
+        payload: EnvironmentCreate,
+    ) -> Environment:
+        weather = generate_temperature_profile(payload.country)
+        return await environment_repo.create_environment(
+            self._db,
+            user_id=user_id,
+            name=payload.name,
+            description=payload.description,
+            environment_type=payload.environment_type,
+            country=payload.country,
+            latitude=payload.latitude,
+            longitude=payload.longitude,
+            weather_data={"hourly_temperatures": weather},
+        )
+
+    async def get_environment(
+        self,
+        environment_id: int,
+        user_id: int,
+    ) -> Environment:
+        return await self._get_owned_environment_or_404(environment_id, user_id)
+
+    async def update_environment(
+        self,
+        environment_id: int,
+        user_id: int,
+        payload: EnvironmentUpdate,
+    ) -> Environment:
+        environment = await self._get_owned_environment_or_404(environment_id, user_id)
+        updated = await environment_repo.update_environment(
+            self._db,
+            environment,
+            **payload.model_dump(exclude_none=True),
+        )
+        await invalidate("environment_summary")
+        return updated
+
+    async def delete_environment(
+        self,
+        environment_id: int,
+        user_id: int,
+    ) -> None:
+        environment = await self._get_owned_environment_or_404(environment_id, user_id)
+        await environment_repo.delete_environment(self._db, environment)
+        await invalidate("environment_summary")
+
+    async def get_environment_weather(
+        self,
+        environment_id: int,
+        user_id: int,
+    ) -> dict[str, object]:
+        environment = await self._get_owned_environment_or_404(environment_id, user_id)
+        return dict(environment.weather_data) if environment.weather_data else {}
+
+    async def list_environment_files(
+        self,
+        environment_id: int,
+        user_id: int,
+    ) -> list[EnvironmentFileUploadResponse]:
+        environment = await self._get_owned_environment_or_404(environment_id, user_id)
+        metadata = environment.metadata_ or {}
+        uploaded_files = metadata.get("uploaded_files", [])
+        if not isinstance(uploaded_files, list):
+            return []
+        return [
+            EnvironmentFileUploadResponse.model_validate(item)
+            for item in uploaded_files
+        ]
+
+    async def upload_environment_file(
+        self,
+        environment_id: int,
+        user_id: int,
+        *,
+        category: StoredUploadKind,
+        upload: UploadFile,
+    ) -> EnvironmentFileUploadResponse:
+        await self._get_owned_environment_or_404(environment_id, user_id)
+        stored = await store_environment_input_file(
+            environment_id=environment_id,
+            category=category,
+            upload=upload,
+            db=self._db,
+        )
+        return EnvironmentFileUploadResponse(**stored)
+
+    async def create_environment_run(
+        self,
+        environment_id: int,
+        user_id: int,
+        payload: EnvironmentRunCreate,
+    ) -> EnvironmentRun:
+        await self._get_owned_environment_or_404(environment_id, user_id)
+        environment_run = await environment_run_repo.create_environment_run(
+            self._db,
+            environment_id=environment_id,
+            algorithm=payload.algorithm,
+            selected_simulation_ids=payload.selected_simulation_ids,
+            input_metadata_snapshot=payload.input_metadata_snapshot,
+            status=payload.status,
+        )
+
+        # Run synchronously so the response always contains result_summary.
+        try:
+            await environment_run_runner.run_environment_run(
+                environment_run.id, self._db
+            )
+        except _RUNNER_EXECUTION_ERRORS:
+            logger.exception("Environment run %d failed", environment_run.id)
+
+        # Always refresh from DB to return the actual persisted state
+        # (RUNNING/COMPLETED/FAILED with error_message if the runner handled it).
+        refreshed = await environment_run_repo.get_environment_run(
+            self._db, environment_run.id
+        )
+        if refreshed is not None:
+            environment_run = refreshed
+        return environment_run
+
+    async def list_environment_runs(
+        self,
+        environment_id: int,
+        user_id: int,
+    ) -> list[EnvironmentRun]:
+        await self._get_owned_environment_or_404(environment_id, user_id)
+        return await environment_run_repo.list_environment_runs(
+            self._db, environment_id
+        )
+
+    async def get_environment_run(
+        self,
+        environment_id: int,
+        run_id: int,
+        user_id: int,
+    ) -> EnvironmentRun:
+        return await self._get_owned_run_or_404(environment_id, run_id, user_id)
+
+    async def export_environment_run_xlsx(
+        self,
+        environment_id: int,
+        run_id: int,
+        user_id: int,
+    ) -> tuple[io.BytesIO, str]:
+        environment_run = await self._get_owned_run_or_404(
+            environment_id, run_id, user_id
+        )
+        buf = build_environment_run_workbook_bytes(environment_run.result_summary or {})
+        return buf, f"run_{run_id}_export.xlsx"
+
+
+def get_environment_endpoint_service(
+    db: AsyncSession = Depends(get_db),
+) -> EnvironmentEndpointService:
+    """FastAPI dependency returning a request-scoped environment endpoint service."""
+    return EnvironmentEndpointService(db)
