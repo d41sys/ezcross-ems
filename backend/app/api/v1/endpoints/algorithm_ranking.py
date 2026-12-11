@@ -8,9 +8,11 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.core.deps import get_current_user
+from app.models.user import User
 from app.services.optimization.algorithm_ranking import (
     RankingCriteria,
     get_ranking_presets,
@@ -70,6 +72,7 @@ class RankingResponse(BaseModel):
 )
 async def rank_algorithms_endpoint(
     request: RankingRequest,
+    _current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Rank algorithms based on weighted multi-criteria scoring.
 
@@ -148,7 +151,9 @@ async def rank_algorithms_endpoint(
     response_model=dict[str, dict[str, float]],
     status_code=status.HTTP_200_OK,
 )
-async def get_ranking_presets_endpoint() -> dict[str, dict[str, float]]:
+async def get_ranking_presets_endpoint(
+    _current_user: User = Depends(get_current_user),
+) -> dict[str, dict[str, float]]:
     """Get predefined ranking presets for common use cases.
 
     Presets include:

@@ -168,10 +168,10 @@ async def test_rank_algorithms_invalid_weights(
 
 
 @pytest.mark.asyncio
-async def test_rank_algorithms_works_without_auth(
+async def test_rank_algorithms_requires_auth(
     client: AsyncClient,
 ):
-    """Test POST /algorithm-ranking works without authentication (public endpoint)."""
+    """Test POST /algorithm-ranking rejects unauthenticated requests."""
     response = await client.post(
         "/api/v1/algorithm-ranking",
         json={
@@ -186,10 +186,7 @@ async def test_rank_algorithms_works_without_auth(
         },
     )
 
-    assert response.status_code == 200
-    data = response.json()
-    assert data["algorithms_ranked"] == 1
-    assert data["best_algorithm"] == "SAC"
+    assert response.status_code in (401, 403)
 
 
 @pytest.mark.asyncio
@@ -259,10 +256,12 @@ async def test_rank_algorithms_custom_explainability(
 @pytest.mark.asyncio
 async def test_rank_algorithms_single_algorithm(
     client: AsyncClient,
+    auth_headers: dict[str, str],
 ):
     """Test POST /algorithm-ranking with single algorithm."""
     response = await client.post(
         "/api/v1/algorithm-ranking",
+        headers=auth_headers,
         json={
             "algorithm_results": [
                 {

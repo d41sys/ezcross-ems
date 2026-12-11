@@ -10,11 +10,17 @@ from __future__ import annotations
 
 from typing import Any, TypedDict
 
+from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.config_parameter import ConfigParameter
+from app.models.enums import Role, WorkspaceRole
+from app.models.user import User
+from app.repositories import workspace_repository
+from app.repositories.environment import get_environment
+from app.services.workspace_service import check_permission
 
 
 class CalculationConfig(TypedDict, total=False):
@@ -59,6 +65,72 @@ _PRIORITY: dict[str, int] = {
 }
 
 VALID_SCOPES: frozenset[str] = frozenset(_PRIORITY)
+API_CONFIG_SCOPES: frozenset[str] = frozenset({"global", "workspace", "environment"})
+
+
+def _validate_api_scope(scope: str, scope_id: int | None) -> None:
+    """Validate API-exposed config scope and scope_id invariants."""
+    if scope not in API_CONFIG_SCOPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"Invalid config scope {scope!r}; "
+                f"expected one of {sorted(API_CONFIG_SCOPES)}"
+            ),
+        )
+    if scope == "global":
+        if scope_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="scope_id must be null for global scope",
+            )
+    elif scope_id is None or scope_id <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"scope_id must be a positive integer for {scope!r} scope",
+        )
+
+
+async def _authorize_workspace_access(
+    db: AsyncSession,
+    user: User,
+    workspace_id: int,
+    *,
+    require_admin: bool,
+) -> None:
+    """Verify workspace exists and user is platform ADMIN or a member (optionally ADMIN+)."""
+    workspace = await workspace_repository.get_by_id(db, workspace_id)
+    if workspace is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Workspace not found",
+        )
+    if user.role == Role.ADMIN:
+        return
+    member = await workspace_repository.get_member(db, workspace_id, user.id)
+    if member is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not a member of this workspace",
+        )
+    if require_admin:
+        check_permission(member, WorkspaceRole.ADMIN)
+
+
+async def _authorize_environment_access(
+    db: AsyncSession,
+    user: User,
+    environment_id: int,
+) -> None:
+    """Verify environment exists and is owned by *user* or platform ADMIN (404 otherwise)."""
+    environment = await get_environment(db, environment_id)
+    if environment is None or (
+        environment.user_id != user.id and user.role != Role.ADMIN
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Environment not found",
+        )
 
 
 def _build_scope_conditions(
@@ -287,30 +359,44 @@ class ConfigService:
         return list(result.scalars().all())
 
     @staticmethod
-    async def authorize_scope(
+    async def authorize_read(
         db: AsyncSession,
-        *,
-        user: Any,
+        user: User,
         scope: str,
         scope_id: int | None,
-        write: bool,
     ) -> None:
-        """Enforce tenant/role authorization for reading or mutating config scopes."""
-        from fastapi import HTTPException, status
-
-        from app.models.enums import Role, WorkspaceRole
-        from app.repositories import environment as environment_repo
-        from app.repositories import workspace_repository
-        from app.services import workspace_service
-
-        if scope not in VALID_SCOPES:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid config scope: {scope}",
-            )
+        """Authorize reading config parameters for the requested API scope."""
+        _validate_api_scope(scope, scope_id)
 
         if scope == "global":
-            if write and user.role != Role.ADMIN:
+            return
+
+        if scope_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"scope_id must be a positive integer for {scope!r} scope",
+            )
+
+        if scope == "workspace":
+            await _authorize_workspace_access(db, user, scope_id, require_admin=False)
+            return
+
+        if scope == "environment":
+            await _authorize_environment_access(db, user, scope_id)
+            return
+
+    @staticmethod
+    async def authorize_write(
+        db: AsyncSession,
+        user: User,
+        scope: str,
+        scope_id: int | None,
+    ) -> None:
+        """Authorize writing config parameters for the requested API scope."""
+        _validate_api_scope(scope, scope_id)
+
+        if scope == "global":
+            if user.role != Role.ADMIN:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Only ADMIN users can modify global config parameters",
@@ -319,34 +405,49 @@ class ConfigService:
 
         if scope_id is None:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"scope_id is required for {scope} config parameters",
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"scope_id must be a positive integer for {scope!r} scope",
             )
 
-        if user.role == Role.ADMIN:
-            return
-
         if scope == "workspace":
-            member = await workspace_repository.get_member(db, scope_id, user.id)
-            if member is None:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Not a member of this workspace",
-                )
-            if write:
-                workspace_service.check_permission(member, WorkspaceRole.ADMIN)
+            await _authorize_workspace_access(db, user, scope_id, require_admin=True)
             return
 
         if scope == "environment":
-            env = await environment_repo.get_environment(db, scope_id)
-            if env is None or env.user_id != user.id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Not authorized to access this environment's config",
-                )
+            await _authorize_environment_access(db, user, scope_id)
             return
 
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Direct access to {scope} config scope requires ADMIN privileges",
+    @staticmethod
+    async def list_params_for_user(
+        db: AsyncSession,
+        user: User,
+        *,
+        scope: str,
+        scope_id: int | None = None,
+    ) -> list[ConfigParameter]:
+        """Authorize and list config parameters for a user-accessible scope."""
+        await ConfigService.authorize_read(db, user, scope, scope_id)
+        return await ConfigService.list_params(db, scope=scope, scope_id=scope_id)
+
+    @staticmethod
+    async def set_param_for_user(
+        db: AsyncSession,
+        user: User,
+        *,
+        key: str,
+        value: Any,
+        scope: str,
+        scope_id: int | None = None,
+        description: str | None = None,
+    ) -> ConfigParameter:
+        """Authorize and upsert a config parameter for a user-accessible scope."""
+        await ConfigService.authorize_write(db, user, scope, scope_id)
+        return await ConfigService.set_param(
+            db,
+            key=key,
+            value=value,
+            scope=scope,
+            scope_id=scope_id,
+            updated_by=user.id,
+            description=description,
         )
