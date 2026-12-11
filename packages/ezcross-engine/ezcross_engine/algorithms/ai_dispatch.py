@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import time
 from dataclasses import dataclass
@@ -171,7 +172,11 @@ def _simulate_step(
     discharge_kw = 0.0
     target_kw = action.fraction * power_use_factor
     if action.mode == "charge":
-        room_kw = max(0.0, (battery.capacity_kwh * battery.soc_max - soc) / dt_hours)
+        room_kw = max(
+            0.0,
+            (battery.capacity_kwh * battery.soc_max - soc)
+            / (dt_hours * battery.charge_efficiency),
+        )
         charge_kw = min(
             target_kw * battery.max_charge_kw,
             battery.max_charge_kw,
@@ -250,6 +255,15 @@ class SimpleAIDispatch(OptimizationAlgorithm):
             if sliced.carbon is not None
             else tuple(0.0 for _ in demand_values)
         )
+        for name, values in (
+            ("demand", demand_values),
+            ("pv", pv_values),
+            ("price", price_values),
+            ("export price", export_values),
+            ("carbon", carbon_values),
+        ):
+            if not all(math.isfinite(v) for v in values):
+                raise ValueError(f"{name} forecast contains non-finite values")
 
         actions = self._learn_actions(
             demand_values=demand_values,
@@ -392,10 +406,9 @@ class SimpleAIDispatch(OptimizationAlgorithm):
                 )
                 next_q = q_values.setdefault(next_state, [0.0 for _ in candidates])
                 best_next = max(next_q)
-                q_state[action_index] = (
-                    (1.0 - alpha) * q_state[action_index]
-                    + alpha * (reward + gamma * best_next)
-                )
+                q_state[action_index] = (1.0 - alpha) * q_state[
+                    action_index
+                ] + alpha * (reward + gamma * best_next)
                 soc = step.soc
 
         soc = _initial_soc(battery, config)
@@ -491,9 +504,9 @@ class SimpleAIDispatch(OptimizationAlgorithm):
             imp * carbon * dt_hours
             for imp, carbon in zip(grid_import, carbon_values, strict=True)
         )
-        throughput = sum(
-            c + d for c, d in zip(charge, discharge, strict=True)
-        ) * dt_hours
+        throughput = (
+            sum(c + d for c, d in zip(charge, discharge, strict=True)) * dt_hours
+        )
         capacity = battery.capacity_kwh if battery is not None else 0.0
 
         kpis = KPIs(
@@ -506,9 +519,11 @@ class SimpleAIDispatch(OptimizationAlgorithm):
             self_consumption_pct=(
                 (onsite_pv_used / total_pv * 100.0) if total_pv > 0 else 0.0
             ),
-            self_sufficiency_pct=(onsite_pv_used / total_demand * 100.0)
-            if total_demand > 0
-            else 0.0,
+            self_sufficiency_pct=(
+                min(100.0, onsite_pv_used / total_demand * 100.0)
+                if total_demand > 0
+                else 0.0
+            ),
             bess_cycles=throughput / (2.0 * capacity) if capacity > 0 else 0.0,
             bess_utilisation_pct=min(100.0, throughput / capacity * 100.0)
             if capacity > 0
