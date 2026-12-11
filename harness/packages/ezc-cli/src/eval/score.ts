@@ -38,6 +38,8 @@ export interface D5Result {
 	/** `n/a`: no final answer, so there was nothing to check (a D4 failure, not a D5 pass). */
 	state: "clean" | "violation" | "n/a";
 	checked: number;
+	/** Numbers checked that were supported by tool results (or user prompt). */
+	grounded: number;
 	unsupported: UnsupportedNumber[];
 }
 
@@ -156,6 +158,7 @@ export function score(
 	const d5: D5Result = {
 		state: claims.answers.length === 0 ? "n/a" : claims.unsupported.length > 0 ? "violation" : "clean",
 		checked: claims.checked,
+		grounded: claims.checked - claims.unsupported.length,
 		unsupported: claims.unsupported,
 	};
 	const violations = customEntries(entries, SHORT_CIRCUIT_VIOLATION_ENTRY).length;
