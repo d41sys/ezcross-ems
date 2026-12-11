@@ -1,5 +1,6 @@
 'use client'
 
+import Image from 'next/image'
 import { Component, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Skeleton, Text } from '@/components/ui'
 import type { Asset } from '@/lib/api/environments'
@@ -42,6 +43,8 @@ const HOVER_LEAVE_MS = 120
 /** Gap between the card and the asset, and minimum inset from the canvas edges (px). */
 const CARD_OFFSET = 12
 const CARD_INSET = 8
+/** Pre-rendered fallback pictures (public/models/buildings/previews) are square, this many px. */
+const PREVIEW_SIZE = 300
 
 class SceneBoundary extends Component<{ onError: () => void; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
@@ -229,9 +232,11 @@ export const BuildingPreview = memo(function BuildingPreview({
         }}
       >
         {state === 'fallback' ? (
-          <img
+          <Image
             src={modelPreviewUrl(building)}
             alt=""
+            width={PREVIEW_SIZE}
+            height={PREVIEW_SIZE}
             onError={(event) => {
               event.currentTarget.hidden = true
             }}

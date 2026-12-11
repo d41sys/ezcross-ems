@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ActivityClient } from '@/components/dashboard/activity-client'
@@ -93,6 +93,22 @@ describe('ActivityClient', () => {
     expect(within(screen.getByRole('region', { name: '10 May 2026' })).getByText('Load baseline')).toBeInTheDocument()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Remove filter Forecasts' }))
+    expect(replace).toHaveBeenLastCalledWith('/dashboard/activity?environment=9&q=load', { scroll: false })
+  })
+
+  it('keeps a filter removed while a typed search is still debouncing', async () => {
+    search = 'category=forecast&environment=9'
+    vi.mocked(getActivity).mockResolvedValue({ items: [], total: 0, hasMore: false })
+    const { rerender } = render(<ActivityClient />)
+
+    fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'load' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove filter Forecasts' }))
+    expect(replace).toHaveBeenLastCalledWith('/dashboard/activity?environment=9', { scroll: false })
+    search = 'environment=9'
+    rerender(<ActivityClient />)
+
+    // The search lands on the URL as it is when the debounce fires, not as it was when typing began.
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(2))
     expect(replace).toHaveBeenLastCalledWith('/dashboard/activity?environment=9&q=load', { scroll: false })
   })
 
