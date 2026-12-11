@@ -705,7 +705,13 @@ class TestShapExplainerHardening:
         with pytest.raises(ValueError, match="hour must be an integer"):
             service._compute_state_hash(inputs, True)
 
-        bad_inputs = _make_problem_inputs(pv_forecast_p50=[float("nan"), 1.0, 1.0, 1.0])
+        # ProblemInputs rejects non-finite forecasts at construction (#273); the
+        # explainer re-checks inputs built without validation.
+        with pytest.raises(ValueError, match="finite"):
+            _make_problem_inputs(pv_forecast_p50=[float("nan"), 1.0, 1.0, 1.0])
+        bad_inputs = inputs.model_copy(
+            update={"pv_forecast_p50": [float("nan"), 1.0, 1.0, 1.0]}
+        )
         with pytest.raises(ValueError, match="finite"):
             service._compute_state_hash(bad_inputs, 0)
         with pytest.raises(ValueError, match="finite"):
@@ -713,14 +719,23 @@ class TestShapExplainerHardening:
         with pytest.raises(ValueError, match="finite"):
             service._extract_observation(inputs, soc_kwh=float("inf"), hour=0)
 
+        # AssetSpec rejects negative capacity at construction (#273); the
+        # explainer re-checks assets built without validation.
+        with pytest.raises(ValueError, match="greater than or equal to 0"):
+            AssetSpec(
+                asset_id=1,
+                asset_type="BATTERY",
+                capacity_kw=5.0,
+                capacity_kwh=-10.0,
+            )
         neg_cap_inputs = _make_problem_inputs(
             assets=[
                 AssetSpec(
                     asset_id=1,
                     asset_type="BATTERY",
                     capacity_kw=5.0,
-                    capacity_kwh=-10.0,
-                )
+                    capacity_kwh=10.0,
+                ).model_copy(update={"capacity_kwh": -10.0})
             ]
         )
         with pytest.raises(ValueError, match="non-negative"):
