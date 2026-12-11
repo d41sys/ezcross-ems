@@ -2,7 +2,7 @@
 // Adapted from oh-my-pi collab-web packages/collab-web/src/components/shell/Composer.tsx (MIT, © Mario Zechner / Stencil Labs)
 
 import { useLayoutEffect, useRef } from 'react'
-import { ArrowBigUp, ArrowUp, CornerDownLeft, Lightbulb, Square } from '@/components/ui/solar-icons'
+import { ArrowBigUp, ArrowUp, CornerDownLeft, Lightbulb, Square } from 'lucide-react'
 import { shouldSubmitOnEnter } from '@/lib/agent/composer'
 import {
   Badge,
@@ -46,6 +46,7 @@ export function AgentComposer() {
     sendNextQueued,
     abort,
     capabilities,
+    hasPendingApproval,
   } = useAgent()
   const formRef = useRef<HTMLFormElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -63,7 +64,7 @@ export function AgentComposer() {
   const submit = async () => {
     const text = draft
     if (!text.trim()) return
-    if (pending) {
+    if (pending || hasPendingApproval) {
       enqueue(text)
       setDraft('')
       return
@@ -83,7 +84,7 @@ export function AgentComposer() {
             {queuePaused ? 'Queue paused' : `${queue.length} queued`}
           </Text>
           {queuePaused && (
-            <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={sendNextQueued}>
+            <Button type="button" size="sm" variant="secondary" disabled={pending || hasPendingApproval} onClick={sendNextQueued}>
               Send next
             </Button>
           )}
@@ -107,7 +108,7 @@ export function AgentComposer() {
           e.preventDefault()
           void submit()
         }}
-        className="flex flex-col rounded-lg border border-(--border-default) bg-(--surface-bg)"
+        className="flex flex-col rounded-(--radius-sm) border border-(--border-default) bg-(--surface-bg)"
       >
         <Textarea
           ref={inputRef}
@@ -185,14 +186,14 @@ export function AgentComposer() {
             >
               <Square aria-hidden="true" className="size-2.5! fill-current" strokeWidth={0} />
             </Button>
-          ) : working ? (
+          ) : working || hasPendingApproval ? (
             <Button
               type="submit"
               size="icon-sm"
               disabled
               aria-label="Send message"
-              aria-description="Waiting for the agent"
-              title="Waiting for the agent"
+              aria-description={hasPendingApproval ? 'Answer the pending approval request first' : 'Waiting for the agent'}
+              title={hasPendingApproval ? 'Answer the pending approval request first' : 'Waiting for the agent'}
               className="ml-auto shrink-0"
             >
               <ArrowUp aria-hidden="true" />

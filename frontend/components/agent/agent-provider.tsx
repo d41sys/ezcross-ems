@@ -12,6 +12,12 @@ import {
 } from 'react'
 import { useSession } from 'next-auth/react'
 import { dequeueMessage, enqueueMessage, removeQueuedMessage, type QueuedMessage } from '@/lib/agent/composer'
+import {
+  hasPendingApprovals,
+  latestRedoableEdit,
+  latestUndoableEdit,
+  type AgentEditRecord,
+} from '@/lib/agent/edit-history'
 import { ezcWireSource, isEzcWireSourceEnabled } from '@/lib/agent/ezc-wire-source'
 import { restSource } from '@/lib/agent/rest-source'
 import type { QuestionAnswer } from '@/lib/agent/questions'
@@ -67,6 +73,22 @@ interface AgentContextValue {
   loadConversation: (id: number) => Promise<void>
   /** Source capabilities (Stop / streaming UI). */
   capabilities: AgentSource['capabilities']
+  /** True while at least one blocking approval request awaits Allow/Deny. */
+  hasPendingApproval: boolean
+  /** Edit id currently running an undo/redo handler, if any. */
+  pendingEditId: string | null
+  /** Last error surfaced while undoing or redoing an agent edit. */
+  editError: string | null
+  /** Dismisses the current edit error alert. */
+  clearEditError: () => void
+  /** True when a workbench undo callback is wired into AgentProvider. */
+  canUndoEdits: boolean
+  /** True when a workbench redo callback is wired into AgentProvider. */
+  canRedoEdits: boolean
+  /** Undoes the latest applied agent edit in strict LIFO order. */
+  undoEdit: (id?: string) => Promise<boolean>
+  /** Re-applies the next undone agent edit in strict LIFO order. */
+  redoEdit: (id?: string) => Promise<boolean>
 }
 
 const AgentContext = createContext<AgentContextValue | null>(null)
@@ -99,6 +121,10 @@ export interface AgentProviderProps {
    * source so prompt/approve hit the seeded thread without reloading history.
    */
   initialConversationId?: number | null
+  /** Pluggable workbench callback invoked when the user undoes an agent edit. */
+  onUndoAgentEdit?: (record: AgentEditRecord) => Promise<void> | void
+  /** Pluggable workbench callback invoked when the user redoes an undone agent edit. */
+  onRedoAgentEdit?: (record: AgentEditRecord) => Promise<void> | void
 }
 
 export function AgentProvider({
@@ -109,6 +135,8 @@ export function AgentProvider({
   initialDraft = '',
   initialExpanded = false,
   initialConversationId = null,
+  onUndoAgentEdit,
+  onRedoAgentEdit,
 }: AgentProviderProps) {
   const { data: session } = useSession()
   const token = session?.user?.accessToken ?? null
@@ -153,12 +181,25 @@ export function AgentProvider({
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [lockPending, setLockPending] = useState(false)
   const [working, setWorking] = useState(() => store.getSnapshot().working)
+  const [hasPendingApproval, setHasPendingApproval] = useState(() =>
+    hasPendingApprovals(store.getSnapshot().questions),
+  )
+  const [pendingEditId, setPendingEditId] = useState<string | null>(null)
+  const [editError, setEditError] = useState<string | null>(null)
   const [queue, setQueue] = useState<QueuedMessage[]>([])
   const [queuePaused, setQueuePaused] = useState<QueuePauseReason | null>(null)
   /** Failed turn the user already resumed past via Send next; it no longer pauses the queue. */
   const ackedFailureRef = useRef<string | null>(null)
   const sendLock = useRef(false)
+  const editBusyRef = useRef(false)
+  const onUndoRef = useRef(onUndoAgentEdit)
+  const onRedoRef = useRef(onRedoAgentEdit)
   const disconnectRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    onUndoRef.current = onUndoAgentEdit
+    onRedoRef.current = onRedoAgentEdit
+  }, [onUndoAgentEdit, onRedoAgentEdit])
 
   const open = useCallback(() => setIsOpen(true), [])
   const close = useCallback(() => {
@@ -187,7 +228,10 @@ export function AgentProvider({
 
   useEffect(() => {
     return store.subscribe(() => {
-      setWorking(store.getSnapshot().working)
+      const snap = store.getSnapshot()
+      setWorking(snap.working)
+      setHasPendingApproval(hasPendingApprovals(snap.questions))
+      if (snap.editHistory.length === 0) setEditError(null)
     })
   }, [store])
 
@@ -245,8 +289,8 @@ export function AgentProvider({
   )
 
   const approvePlan = useCallback(async () => {
-    const { plan } = store.getSnapshot()
-    if (!token || !plan) return
+    const { plan, questions } = store.getSnapshot()
+    if (!token || !plan || hasPendingApprovals(questions)) return
     await withLock(async () => {
       await source.approvePlan({ id: plan.id, version: plan.version, content_hash: plan.content_hash })
     })
@@ -260,12 +304,79 @@ export function AgentProvider({
 
   const updateInput = useCallback(
     async (field: string, value: unknown) => {
-      if (!token) return
+      if (!token || hasPendingApprovals(store.getSnapshot().questions)) return
       await withLock(async () => {
         await source.updateInput(field, value)
       })
     },
-    [source, token, withLock],
+    [source, store, token, withLock],
+  )
+
+  const canUndoEdits = Boolean(onUndoAgentEdit)
+  const canRedoEdits = Boolean(onRedoAgentEdit)
+
+  const clearEditError = useCallback(() => setEditError(null), [])
+
+  const undoEdit = useCallback(
+    async (id?: string) => {
+      if (editBusyRef.current) return false
+      const { editHistory, questions } = store.getSnapshot()
+      if (hasPendingApprovals(questions)) return false
+      const latest = latestUndoableEdit(editHistory)
+      if (!latest || (id !== undefined && latest.id !== id)) return false
+      const handler = onUndoRef.current
+      if (!handler) {
+        setEditError(`Cannot undo ${latest.target}: no undo handler is connected.`)
+        return false
+      }
+      editBusyRef.current = true
+      setPendingEditId(latest.id)
+      setEditError(null)
+      try {
+        await handler(latest)
+        store.undoEdit(latest.id)
+        return true
+      } catch (err) {
+        const message = err instanceof Error && err.message.trim() ? err.message : `Could not undo ${latest.target}.`
+        setEditError(message)
+        return false
+      } finally {
+        editBusyRef.current = false
+        setPendingEditId(null)
+      }
+    },
+    [store],
+  )
+
+  const redoEdit = useCallback(
+    async (id?: string) => {
+      if (editBusyRef.current) return false
+      const { editHistory, questions } = store.getSnapshot()
+      if (hasPendingApprovals(questions)) return false
+      const latest = latestRedoableEdit(editHistory)
+      if (!latest || (id !== undefined && latest.id !== id)) return false
+      const handler = onRedoRef.current
+      if (!handler) {
+        setEditError(`Cannot redo ${latest.target}: no redo handler is connected.`)
+        return false
+      }
+      editBusyRef.current = true
+      setPendingEditId(latest.id)
+      setEditError(null)
+      try {
+        await handler(latest)
+        store.redoEdit(latest.id)
+        return true
+      } catch (err) {
+        const message = err instanceof Error && err.message.trim() ? err.message : `Could not redo ${latest.target}.`
+        setEditError(message)
+        return false
+      } finally {
+        editBusyRef.current = false
+        setPendingEditId(null)
+      }
+    },
+    [store],
   )
 
   const newConversation = useCallback(async () => {
@@ -282,6 +393,7 @@ export function AgentProvider({
     setDraft('')
     setQueue([])
     setQueuePaused(null)
+    setEditError(null)
     if (!source.newConversation) {
       disconnectRef.current?.()
       disconnectRef.current = source.connect(null, frame => store.apply(frame))
@@ -296,6 +408,7 @@ export function AgentProvider({
         setDraft('')
         setQueue([])
         setQueuePaused(null)
+        setEditError(null)
         disconnectRef.current?.()
         disconnectRef.current = source.connect(id, frame => store.apply(frame))
         // connect kicks off async history load; release the lock after a tick so
@@ -334,9 +447,9 @@ export function AgentProvider({
   )
 
   // Drain one queued follow-up whenever the agent goes idle (after `agent_end`),
-  // unless paused by a failed send or a failed/aborted last turn.
+  // unless paused by a failed send, a failed/aborted last turn, or a pending approval gate.
   useEffect(() => {
-    if (pending || !token || queuePaused) return
+    if (pending || hasPendingApproval || !token || queuePaused) return
     const { next, rest } = dequeueMessage(queue)
     if (!next) return
     const failed = lastFailedTurn(store)
@@ -346,17 +459,17 @@ export function AgentProvider({
     }
     setQueue(rest)
     drainOne(next)
-  }, [pending, queue, queuePaused, drainOne, store, token])
+  }, [pending, hasPendingApproval, queue, queuePaused, drainOne, store, token])
 
   const sendNextQueued = useCallback(() => {
-    if (pending || !token) return
+    if (pending || hasPendingApproval || !token) return
     const { next, rest } = dequeueMessage(queue)
     ackedFailureRef.current = lastFailedTurn(store)?.id ?? null
     setQueuePaused(null)
     if (!next) return
     setQueue(rest)
     drainOne(next)
-  }, [pending, queue, drainOne, store, token])
+  }, [pending, hasPendingApproval, queue, drainOne, store, token])
 
   const value = useMemo<AgentContextValue>(
     () => ({
@@ -390,6 +503,14 @@ export function AgentProvider({
       newConversation,
       loadConversation,
       capabilities: source.capabilities,
+      hasPendingApproval,
+      pendingEditId,
+      editError,
+      clearEditError,
+      canUndoEdits,
+      canRedoEdits,
+      undoEdit,
+      redoEdit,
     }),
     [
       isOpen,
@@ -421,6 +542,14 @@ export function AgentProvider({
       newConversation,
       loadConversation,
       source.capabilities,
+      hasPendingApproval,
+      pendingEditId,
+      editError,
+      clearEditError,
+      canUndoEdits,
+      canRedoEdits,
+      undoEdit,
+      redoEdit,
     ],
   )
 

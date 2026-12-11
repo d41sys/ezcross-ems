@@ -1,8 +1,9 @@
 'use client'
 
 import { useState, type KeyboardEvent } from 'react'
-import { Check } from '@/components/ui/solar-icons'
-import { Button, Input, Tabs, TabsContent, TabsList, TabsTrigger, Text } from '@/components/ui'
+import { Check, ShieldAlert } from 'lucide-react'
+import { Alert, Badge, Button, Input, Tabs, TabsContent, TabsList, TabsTrigger, Text } from '@/components/ui'
+import { approvalTargetFromQuestion, isApprovalQuestion } from '@/lib/agent/edit-history'
 import type { QuestionAnswer, QuestionChoices } from '@/lib/agent/questions'
 import { cn } from '@/lib/utils'
 import { AgentBlock } from './agent-primitives'
@@ -47,11 +48,20 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
 
   const isAnswered = (i: number) => !skipped.has(i) && (answers[i] ?? '').trim().length > 0
   const answeredCount = questions.filter((_, i) => isAnswered(i)).length
+  const hasApprovals = questions.some(isApprovalQuestion)
+  const allApprovalsAnswered = questions.every((q, i) => !isApprovalQuestion(q) || isAnswered(i))
   const sending = status === 'sending'
   const meta = (
-    <Text as="span" size="xs" mono tone="muted" className="text-numeric">
-      {answeredCount}/{questions.length} answered
-    </Text>
+    <div className="flex items-center gap-2">
+      {hasApprovals && status !== 'answered' && (
+        <Badge size="sm" variant="warning">
+          Approval required
+        </Badge>
+      )}
+      <Text as="span" size="xs" mono tone="muted" className="text-numeric">
+        {answeredCount}/{questions.length} answered
+      </Text>
+    </div>
   )
 
   if (status === 'answered') {
@@ -80,7 +90,7 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
     }
   }
   const submit = () => {
-    if (answeredCount === 0) return
+    if (answeredCount === 0 || !allApprovalsAnswered) return
     void send(questions.flatMap((question, i) => (isAnswered(i) ? [{ question, answer: answers[i]! }] : [])))
   }
 
@@ -109,6 +119,8 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
     </Button>
   )
 
+  const currentIsApproval = current >= 0 && isApprovalQuestion(questions[current] ?? '')
+
   const footer =
     tab === REVIEW ? (
       <div className="flex w-full flex-col gap-2">
@@ -117,33 +129,55 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
             {SEND_ERROR}
           </Text>
         )}
+        {!allApprovalsAnswered && (
+          <Text as="p" size="xs" tone="muted">
+            Answer all approval requests before sending.
+          </Text>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {back}
-          <Button type="button" variant="ghost" size="sm" onClick={() => setDismissed(true)} disabled={sending}>
-            Dismiss
-          </Button>
-          <Button type="button" size="sm" onClick={() => void submit()} disabled={answeredCount === 0} loading={sending}>
+          {!hasApprovals && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setDismissed(true)} disabled={sending}>
+              Dismiss
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void submit()}
+            disabled={answeredCount === 0 || !allApprovalsAnswered}
+            loading={sending}
+          >
             Send answers
           </Button>
         </div>
       </div>
     ) : (
-      <div className="ml-auto flex items-center gap-2">
-        {current > 0 && back}
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setSkipped(prev => new Set(prev).add(current))
-            go(after(current))
-          }}
-        >
-          Skip
-        </Button>
-        <Button type="button" size="sm" onClick={() => go(after(current))}>
-          Next
-        </Button>
+      <div className="flex w-full flex-col gap-2">
+        {status === 'error' && (
+          <Text as="p" size="xs" tone="danger" role="alert">
+            {SEND_ERROR}
+          </Text>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {current > 0 && back}
+          {!currentIsApproval && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSkipped(prev => new Set(prev).add(current))
+                go(after(current))
+              }}
+            >
+              Skip
+            </Button>
+          )}
+          <Button type="button" size="sm" onClick={() => go(after(current))}>
+            Next
+          </Button>
+        </div>
       </div>
     )
 
@@ -160,38 +194,76 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
             Review
           </TabsTrigger>
         </TabsList>
-        {questions.map((question, i) => (
-          <TabsContent key={tabId(i)} value={tabId(i)} className="flex flex-col gap-2">
-            <Text as="p" variant="body" className="leading-5">
-              {question}
-            </Text>
-            <QuestionChoiceList
-              choices={choices?.[question]}
-              selected={(answers[i] ?? '').trim()}
-              disabled={sending}
-              onChoose={label => choose(i, label)}
-            />
-            <Input
-              inputSize="sm"
-              placeholder="Your answer"
-              aria-label={question}
-              autoFocus={navigated}
-              value={answers[i] ?? ''}
-              onChange={e => {
-                const value = e.target.value
-                setAnswers(prev => prev.map((a, j) => (j === i ? value : a)))
-                setSkipped(prev => {
-                  if (!prev.has(i)) return prev
-                  const next = new Set(prev)
-                  next.delete(i)
-                  return next
-                })
-                if (status === 'error') setStatus('idle')
-              }}
-              onKeyDown={onKeyDown(i)}
-            />
-          </TabsContent>
-        ))}
+        {questions.map((question, i) => {
+          const isApproval = isApprovalQuestion(question)
+          const approvalTarget = isApproval ? approvalTargetFromQuestion(question) : null
+          return (
+            <TabsContent key={tabId(i)} value={tabId(i)} className="flex flex-col gap-2">
+              {isApproval && (
+                <Alert
+                  variant="warning"
+                  size="compact"
+                  icon={<ShieldAlert className="size-3.5" aria-hidden="true" />}
+                >
+                  Change blocked until answered. Allow or deny to continue.
+                </Alert>
+              )}
+              <Text as="p" variant="body" className="leading-5">
+                {question}
+              </Text>
+              {isApproval && (
+                <div role="group" aria-label="Approval actions" className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={sending}
+                    loading={sending && answers[i] === 'approve'}
+                    aria-label={approvalTarget ? `Allow ${approvalTarget}` : 'Allow'}
+                    onClick={() => choose(i, 'approve')}
+                  >
+                    Allow
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={sending}
+                    loading={sending && answers[i] === 'deny'}
+                    aria-label={approvalTarget ? `Deny ${approvalTarget}` : 'Deny'}
+                    onClick={() => choose(i, 'deny')}
+                  >
+                    Deny
+                  </Button>
+                </div>
+              )}
+              <QuestionChoiceList
+                choices={choices?.[question]}
+                selected={(answers[i] ?? '').trim()}
+                disabled={sending}
+                onChoose={label => choose(i, label)}
+              />
+              <Input
+                inputSize="sm"
+                placeholder={isApproval ? 'Or type a reason to deny…' : 'Your answer'}
+                aria-label={question}
+                autoFocus={navigated}
+                value={answers[i] ?? ''}
+                onChange={e => {
+                  const value = e.target.value
+                  setAnswers(prev => prev.map((a, j) => (j === i ? value : a)))
+                  setSkipped(prev => {
+                    if (!prev.has(i)) return prev
+                    const next = new Set(prev)
+                    next.delete(i)
+                    return next
+                  })
+                  if (status === 'error') setStatus('idle')
+                }}
+                onKeyDown={onKeyDown(i)}
+              />
+            </TabsContent>
+          )
+        })}
         <TabsContent value={REVIEW} className="-mx-3 -mb-3">
           <ReviewList questions={questions} answers={answers} isAnswered={isAnswered} onEdit={i => go(tabId(i))} disabled={sending} />
         </TabsContent>
@@ -274,7 +346,7 @@ function QuestionChoiceList({
   return (
     <div className="flex flex-col gap-2">
       {issues.length > 0 && (
-        <ul aria-label="Issues to accept" className="flex flex-col gap-1.5 rounded-md bg-(--surface-hover) px-3 py-2">
+        <ul aria-label="Issues to accept" className="flex flex-col gap-1.5 rounded-(--radius-sm) bg-(--surface-hover) px-3 py-2">
           {issues.map(issue => (
             <li key={issue.id} className="flex flex-col">
               <Text as="span" size="xs" mono tone="muted">
