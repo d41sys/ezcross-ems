@@ -383,7 +383,7 @@ def metric_higher_is_better(metric: str) -> bool:
 def _clamp_number(spec: ParamSpec, raw: Any) -> float | int:  # noqa: ANN401
     try:
         number = float(raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         number = float(spec.default)
     if not math.isfinite(number):
         number = float(spec.default)
@@ -413,7 +413,9 @@ def resolve_model_params(
         value = source.get(param.key, param.default)
         if param.type == "select":
             allowed = {option for option, _ in param.options or ()}
-            resolved[param.key] = value if value in allowed else param.default
+            resolved[param.key] = (
+                value if isinstance(value, str) and value in allowed else param.default
+            )
         else:
             resolved[param.key] = _clamp_number(param, value)
     return resolved
@@ -431,10 +433,12 @@ def resolve_lookback_days(model_id: str, raw: Any) -> int | None:  # noqa: ANN40
     if raw is None or raw == "":
         return None
     try:
-        days = int(round(float(raw)))
-    except (TypeError, ValueError):
+        days = float(raw)
+    except (TypeError, ValueError, OverflowError):
         return spec.lookback.default_days
-    return max(spec.lookback.min_days, min(spec.lookback.max_days, days))
+    if not math.isfinite(days):
+        return spec.lookback.default_days
+    return max(spec.lookback.min_days, min(spec.lookback.max_days, int(round(days))))
 
 
 def default_lookback_days(model_id: str) -> int | None:

@@ -14,6 +14,7 @@ Two origin schedules are supported:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -57,6 +58,7 @@ def historical_forecasts(
     params: Mapping[str, Any] | None = None,
     lookback_rows: int | None = None,
     covariates: dict[str, tuple[float, ...]] | None = None,
+    issued_covariates: dict[str, tuple[float, ...]] | None = None,
 ) -> dict[str, Any]:
     """Score a forecaster over an expanding-window backtest.
 
@@ -76,6 +78,8 @@ def historical_forecasts(
         params: Model parameters forwarded to every fold context.
         lookback_rows: Training-window rows forwarded to every fold context.
         covariates: Full-length covariate arrays forwarded to every fold.
+        issued_covariates: Per covariate, the forecast available at each issue
+            time; folds it does not fully cover are skipped (``truncated``).
 
     Returns:
         Dict with ``mode``, ``stride``, ``horizon``, ``folds`` count,
@@ -83,6 +87,10 @@ def historical_forecasts(
     """
     if horizon <= 0 or stride <= 0:
         raise ValueError("horizon and stride must be positive")
+    if start is not None and start <= 0:
+        raise ValueError(
+            "start must be positive: a fold needs history before its origin"
+        )
 
     first_origin = start if start is not None else max(rows_per_day, 1)
     last_origin = len(values) - 1  # need at least one actual after the origin
@@ -111,6 +119,18 @@ def historical_forecasts(
         steps = min(horizon, len(values) - origin)
         if steps <= 0:
             break
+        # Issued columns may cover only the forecast period; a fold without a
+        # published forecast for every row it scores is skipped rather than
+        # scored on observed weather.
+        if any(
+            math.isnan(issued[row])
+            for issued in (issued_covariates or {}).values()
+            for row in range(origin, origin + steps)
+        ):
+            truncated = True
+            continue
+        # One issue per fold: rolling model_horizon blocks inside it would
+        # re-anchor on actuals observed after the fold's origin.
         ctx = ForecastContext(
             values=tuple(values),
             train_rows=origin,
@@ -122,6 +142,8 @@ def historical_forecasts(
             quantile_levels=quantile_levels,
             params=dict(params or {}),
             lookback_rows=lookback_rows,
+            windows=((origin, steps),),
+            issued_covariates=dict(issued_covariates or {}),
         )
         result = forecaster.predict(ctx)
         actual = values[origin : origin + steps]
