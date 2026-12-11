@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: d935db71c58c49a1f377c5a7e6877873c3daa78a0f5d334e0dfd32f0bd365ff8
+// Contract SHA-256: 86aa0595084d58201857f2b958467321c0a6ab054e79016543038e18ed3cd869
 
-export const OPENAPI_CONTRACT_SHA256 = 'd935db71c58c49a1f377c5a7e6877873c3daa78a0f5d334e0dfd32f0bd365ff8' as const
+export const OPENAPI_CONTRACT_SHA256 = '86aa0595084d58201857f2b958467321c0a6ab054e79016543038e18ed3cd869' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -276,6 +276,31 @@ export interface CounterfactualResponse {
 
 export type DatasetCategory = 'DEMAND' | 'PV' | 'WEATHER' | 'TARIFF' | 'OTHER'
 
+export interface DatasetInspectRead {
+  category: DatasetCategory
+  columns: string[]
+  content_hash: string | null
+  created_at: string
+  deduplicated: boolean
+  description: string | null
+  file_path: string
+  file_size_bytes: number
+  file_type: FileType
+  id: number
+  in_use_by?: DatasetReferenceRead[]
+  name: string
+  previous_version_id: number | null
+  row_count: number | null
+  sample_rows: Record<string, string>[]
+  tags?: string[]
+  updated_at: string
+  uploaded_by: number
+  validation?: Record<string, unknown> | null
+  version: number
+  version_count: number
+  workspace_id: number | null
+}
+
 export interface DatasetPreviewResponse {
   columns: string[]
   id: number
@@ -284,19 +309,45 @@ export interface DatasetPreviewResponse {
   total_rows: number | null
 }
 
+export interface DatasetReferenceRead {
+  entity_id: number
+  entity_type: string
+  name?: string | null
+  status?: string | null
+}
+
 export interface DatasetResponse {
   category: DatasetCategory
+  content_hash?: string | null
   created_at: string
+  deduplicated?: boolean
   description: string | null
+  file_path: string
   file_size_bytes: number
   file_type: FileType
   id: number
   metadata_: Record<string, unknown> | null
   name: string
+  previous_version_id?: number | null
   row_count: number | null
   tags: string[]
   updated_at: string
   uploaded_by: number
+  version?: number
+}
+
+export interface DatasetVersionRead {
+  content_hash?: string | null
+  created_at: string
+  deduplicated?: boolean
+  file_path: string
+  file_size_bytes: number
+  id: number
+  name: string
+  previous_version_id?: number | null
+  row_count: number | null
+  uploaded_by: number
+  version?: number
 }
 
 export interface EnvironmentCreate {
@@ -421,6 +472,7 @@ export interface ExperimentOut {
   covariate_columns: string[]
   created_at: string
   dataset_id: number | null
+  dataset_provenance?: Record<string, unknown> | null
   duration_sec: number | null
   engine_id: string
   environment_id: number | null
@@ -467,6 +519,7 @@ export interface ExperimentSummaryOut {
   covariate_columns: string[]
   created_at: string
   dataset_id: number | null
+  dataset_provenance?: Record<string, unknown> | null
   duration_sec: number | null
   engine_id: string
   environment_id: number | null
@@ -855,7 +908,7 @@ export interface RuleExtractionResponse {
   algorithm: string
   extraction_method: string
   fidelity_score?: number | null
-  rules: app__api__v1__endpoints__rule_extraction__ExtractedRule[]
+  rules: app__services__rule_extraction_service__ExtractedRule[]
   simulation_id: number
   total_rules: number
 }
@@ -1096,17 +1149,17 @@ export interface WorkspaceUpdate {
   name?: string | null
 }
 
-export interface app__api__v1__endpoints__rule_extraction__ExtractedRule {
-  action: string
-  condition: string
-  confidence: number
-  samples?: number
-}
-
 export interface app__schemas__compliance__ExtractedRule {
   confidence?: number
   if: string
   then: string
+}
+
+export interface app__services__rule_extraction_service__ExtractedRule {
+  action: string
+  condition: string
+  confidence: number
+  samples?: number
 }
 
 // ─── Operations ─────────────────────────────────────────────────────────────
@@ -1369,7 +1422,9 @@ export interface ApiOperations {
       path: {
         dataset_id: number
       }
-      query: never
+      query: {
+        force?: boolean
+      }
       header: never
     }
     requestBody: never
@@ -2020,6 +2075,24 @@ export interface ApiOperations {
       422: HTTPValidationError
     }
   }
+  inspect_dataset_api_v1_datasets__dataset_id__inspect_get: {
+    path: '/api/v1/datasets/{dataset_id}/inspect'
+    method: 'get'
+    parameters: {
+      path: {
+        dataset_id: number
+      }
+      query: {
+        rows?: number
+      }
+      header: never
+    }
+    requestBody: never
+    responses: {
+      200: DatasetInspectRead
+      422: HTTPValidationError
+    }
+  }
   list_assets_api_v1_environments__eid__assets_get: {
     path: '/api/v1/environments/{eid}/assets'
     method: 'get'
@@ -2071,6 +2144,22 @@ export interface ApiOperations {
     requestBody: never
     responses: {
       200: CounterfactualResponse[]
+      422: HTTPValidationError
+    }
+  }
+  list_dataset_versions_api_v1_datasets__dataset_id__versions_get: {
+    path: '/api/v1/datasets/{dataset_id}/versions'
+    method: 'get'
+    parameters: {
+      path: {
+        dataset_id: number
+      }
+      query: never
+      header: never
+    }
+    requestBody: never
+    responses: {
+      200: DatasetVersionRead[]
       422: HTTPValidationError
     }
   }
@@ -2176,7 +2265,10 @@ export interface ApiOperations {
       path: {
         task_id: number
       }
-      query: never
+      query: {
+        limit?: number
+        skip?: number
+      }
       header: never
     }
     requestBody: never
@@ -2191,6 +2283,8 @@ export interface ApiOperations {
     parameters: {
       path: never
       query: {
+        limit?: number
+        skip?: number
         workspace_id?: number | null
       }
       header: never
@@ -2692,8 +2786,14 @@ export interface ApiPaths {
   '/api/v1/datasets/{dataset_id}/download': {
     get: ApiOperations['download_dataset_api_v1_datasets__dataset_id__download_get']
   }
+  '/api/v1/datasets/{dataset_id}/inspect': {
+    get: ApiOperations['inspect_dataset_api_v1_datasets__dataset_id__inspect_get']
+  }
   '/api/v1/datasets/{dataset_id}/preview': {
     get: ApiOperations['preview_dataset_api_v1_datasets__dataset_id__preview_get']
+  }
+  '/api/v1/datasets/{dataset_id}/versions': {
+    get: ApiOperations['list_dataset_versions_api_v1_datasets__dataset_id__versions_get']
   }
   '/api/v1/environments': {
     get: ApiOperations['list_environments_api_v1_environments_get']
