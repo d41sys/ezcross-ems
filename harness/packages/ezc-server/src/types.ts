@@ -58,6 +58,10 @@ export interface ServerConfig {
 	extensions?: ExtensionFactory[];
 	hostname?: string;
 	fetchImpl?: typeof fetch;
+	/** Maximum incoming WebSocket message size in bytes (default 4 MiB). */
+	maxPayloadLength?: number;
+	/** Timeout for backend ticket redemption requests in milliseconds (default 10 s). */
+	redeemTimeoutMs?: number;
 }
 
 export interface RunningServer {

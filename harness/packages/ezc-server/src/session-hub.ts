@@ -8,7 +8,7 @@
  */
 
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Model, StreamFn } from "@ezcross/ezc-ai";
 import type {
 	AgentSession,
@@ -39,10 +39,16 @@ export interface SessionPlan {
 
 const LOG_SUFFIX = ".jsonl";
 
+interface InflightCreation {
+	promise: Promise<UserSession>;
+	identity: RedeemedIdentity;
+}
+
 export class SessionHub {
 	readonly #options: SessionHubOptions;
 	readonly #byUser = new Map<string, UserSession>();
-	readonly #creating = new Map<string, Promise<UserSession>>();
+	readonly #creating = new Map<string, InflightCreation>();
+	#closed = false;
 
 	constructor(options: SessionHubOptions) {
 		this.#options = options;
@@ -60,7 +66,22 @@ export class SessionHub {
 		return this.#byUser.get(userId);
 	}
 
+	closeAll(): void {
+		this.#closed = true;
+		for (const session of this.#byUser.values()) {
+			session.dispose();
+		}
+		this.#byUser.clear();
+	}
+
 	async getOrCreate(identity: RedeemedIdentity): Promise<UserSession> {
+		if (this.#closed) {
+			throw new Error("SessionHub is closed");
+		}
+		if (!identity.userId.trim()) {
+			throw new Error("Invalid userId: must be non-empty");
+		}
+
 		const existing = this.#byUser.get(identity.userId);
 		if (existing) {
 			existing.identity.token = identity.token;
@@ -69,17 +90,32 @@ export class SessionHub {
 		}
 
 		const inflight = this.#creating.get(identity.userId);
-		if (inflight) return inflight;
-
-		const task = this.#create(identity);
-		this.#creating.set(identity.userId, task);
-		try {
-			const created = await task;
-			this.#byUser.set(identity.userId, created);
+		if (inflight) {
+			inflight.identity.token = identity.token;
+			inflight.identity.email = identity.email;
+			const created = await inflight.promise;
+			if (this.#closed) {
+				throw new Error("SessionHub is closed");
+			}
 			return created;
-		} finally {
-			this.#creating.delete(identity.userId);
 		}
+
+		const liveIdentity: RedeemedIdentity = { ...identity };
+		const task = (async (): Promise<UserSession> => {
+			try {
+				const created = await this.#create(liveIdentity);
+				if (this.#closed) {
+					created.dispose();
+					throw new Error("SessionHub is closed");
+				}
+				this.#byUser.set(identity.userId, created);
+				return created;
+			} finally {
+				this.#creating.delete(identity.userId);
+			}
+		})();
+		this.#creating.set(identity.userId, { promise: task, identity: liveIdentity });
+		return task;
 	}
 
 	async #create(identity: RedeemedIdentity): Promise<UserSession> {
@@ -110,16 +146,33 @@ export class SessionHub {
 	 * timestamp later than every existing one so "newest" is always the last created.
 	 */
 	static planSession(sessionDir: string, userId: string, fresh: boolean): SessionPlan {
-		const dir = join(sessionDir, userId.replace(/[^a-zA-Z0-9._-]/g, "_"));
+		if (!sessionDir.trim()) {
+			throw new Error("Invalid sessionDir: must be non-empty");
+		}
+		const trimmed = userId.trim();
+		if (!trimmed) {
+			throw new Error("Invalid userId: must be non-empty");
+		}
+		const rootDir = resolve(sessionDir);
+		let segment = trimmed.replace(/[^a-zA-Z0-9._-]/g, "_");
+		if (segment.startsWith(".")) {
+			segment = `u_${segment}`;
+		}
+		const dir = resolve(rootDir, segment);
+		const rel = relative(rootDir, dir);
+		if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel.includes(sep)) {
+			throw new Error(`Unsafe session directory for userId: ${userId}`);
+		}
+
 		const newest = existsSync(dir) ? newestLog(dir) : undefined;
 		if (newest && !fresh) {
 			const uuid = newest.slice(newest.indexOf("-") + 1, -LOG_SUFFIX.length);
-			return { sessionFile: join(dir, newest), sessionId: `${userId}-${uuid}`, resume: true };
+			return { sessionFile: join(dir, newest), sessionId: `${trimmed}-${uuid}`, resume: true };
 		}
 		const after = newest ? Number.parseInt(newest, 10) : 0;
 		const uuid = crypto.randomUUID();
 		const ts = Math.max(Date.now(), Number.isFinite(after) ? after + 1 : 0);
-		return { sessionFile: join(dir, `${ts}-${uuid}${LOG_SUFFIX}`), sessionId: `${userId}-${uuid}`, resume: false };
+		return { sessionFile: join(dir, `${ts}-${uuid}${LOG_SUFFIX}`), sessionId: `${trimmed}-${uuid}`, resume: false };
 	}
 }
 

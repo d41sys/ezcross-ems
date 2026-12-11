@@ -175,17 +175,19 @@ describe("ezc-server host", () => {
 		client.close();
 	});
 
-	it("proto mismatch errors and keeps the socket", async () => {
+	it("proto mismatch errors, sends bye, and closes the socket", async () => {
 		const server = await boot();
 		const client = await TestClient.connect(server.url);
+		const closed = new Promise<CloseEvent>(resolve => {
+			client.ws.addEventListener("close", ev => resolve(ev), { once: true });
+		});
 		client.hello("tkt-proto", 999);
 		const err = await client.expect("error");
 		expect(err.t === "error" && err.code).toBe("proto_mismatch");
-		// Connection stays open (decode error path); a correct hello can follow.
-		client.hello("tkt-proto-ok");
-		const welcome = await client.expect("welcome");
-		expect(welcome.t).toBe("welcome");
-		client.close();
+		const bye = await client.expect("bye");
+		expect(bye.t === "bye" && bye.reason).toBe("proto_mismatch");
+		const ev = await closed;
+		expect(ev.code).toBe(1002);
 	});
 
 	it("second connection attaches to the same session", async () => {

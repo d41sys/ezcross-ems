@@ -79,6 +79,9 @@ export class UserSession {
 			if (event.type === "tool_approval_resolved") {
 				this.#pending.delete(event.toolCallId);
 			}
+			if (event.type === "question_resolved") {
+				this.#questions.delete(event.toolCallId);
+			}
 		});
 	}
 
@@ -219,9 +222,11 @@ export class UserSession {
 	 * waiting (same ids as the original requests).
 	 */
 	replay(socketId: string): void {
-		this.send(socketId, this.snapshotFrame());
-		for (const request of this.#approvalFrames.values()) this.send(socketId, request);
-		for (const request of this.#questionFrames.values()) this.send(socketId, request);
+		const socket = this.#sockets.get(socketId);
+		if (!socket) return;
+		this.#sendTo(socket, this.snapshotFrame());
+		for (const request of this.#approvalFrames.values()) this.#sendTo(socket, request);
+		for (const request of this.#questionFrames.values()) this.#sendTo(socket, request);
 	}
 
 	/** Dispatch a post-hello client frame onto the session. */
@@ -337,12 +342,17 @@ export class UserSession {
 	#replaceSession(next: AgentSession): void {
 		this.#unsubscribe?.();
 		void this.#session.close();
+		for (const pending of this.#pending.values()) {
+			pending.resolve({ approved: false, approver: "server", reason: "session replaced" });
+		}
+		this.#pending.clear();
 		this.#approvalFrames.clear();
+		for (const pending of this.#questions.values()) pending.resolve({ cancelled: true });
+		this.#questions.clear();
 		this.#questionFrames.clear();
 		this.#session = next;
 		this.#unsubscribe = this.#subscribe(next);
-		const frame = this.snapshotFrame();
-		for (const socket of this.#sockets.values()) this.#sendTo(socket, frame);
+		this.broadcast(this.snapshotFrame());
 	}
 
 	dispose(): void {
