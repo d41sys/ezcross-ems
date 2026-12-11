@@ -169,6 +169,9 @@ def test_harmonized_agreement_with_live_solve_milp_and_three_tools(
                 "ezcross_backend_solve_milp": {
                     "schedule": _schedule_from_solution(milp_sol),
                     "harmonized_reference": True,
+                    # solve_milp forbids simultaneous charge/discharge (#273), so
+                    # it matches the reference with the same binaries, not the LP.
+                    "exclusive_flows": True,
                 },
                 "ezcross_backend_solve_mpc": {
                     "schedule": _schedule_from_solution(mpc_sol),
@@ -196,6 +199,14 @@ def test_harmonized_agreement_with_live_solve_milp_and_three_tools(
     assert agree["all_external_harmonized_agree"] is True
     assert agree["max_external_harmonized_diff_eur"] < 1e-6
     assert agree["pypsa_vs_oemof_native_diff_eur"] < 1e-9
+    # The exclusive-flow optimum can only cost more than its LP relaxation.
+    assert (
+        agree["exclusive_flows_reference_cost_eur"]
+        >= agree["reference_cost_eur"] - 1e-9
+    )
+    milp_res = report["external_schedules"]["ezcross_backend_solve_milp"]["residuals"]
+    assert milp_res["max_simultaneous_battery_kw"] < 1e-6
+    assert milp_res["max_simultaneous_grid_kw"] < 1e-6
 
     # Dominance checks: optimal harmonized LP beats MPC, rule-based, and export-min
     ref_cost = agree["reference_cost_eur"]
