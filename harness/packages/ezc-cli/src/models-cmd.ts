@@ -163,10 +163,9 @@ export async function runModelsCommand(options: ModelsCommandOptions): Promise<n
  * hint (no network call); `ezc models local` queries the server and fails clearly when it is down.
  */
 async function renderLocalModels(options: ModelsCommandOptions, explicit: boolean): Promise<number> {
-	const rawBaseUrl = resolveLocalBaseUrl(options.env ?? process.env);
 	let baseUrl: string;
 	try {
-		baseUrl = validateHttpBaseUrl(rawBaseUrl, LOCAL_BASE_URL_ENV);
+		baseUrl = validateHttpBaseUrl(resolveLocalBaseUrl(options.env ?? process.env), LOCAL_BASE_URL_ENV);
 	} catch (error) {
 		if (!explicit) {
 			options.io.stdout(`\n${LOCAL_PROVIDER} (invalid ${LOCAL_BASE_URL_ENV})\n  Set ${LOCAL_BASE_URL_ENV} to an http(s) URL without embedded credentials.\n`);
@@ -200,10 +199,9 @@ async function resolveLocalModel(
 	io: Io,
 	deps: LocalDiscoveryDeps,
 ): Promise<{ model: Model; apiKey: string } | { exitCode: number }> {
-	const rawBaseUrl = resolveLocalBaseUrl(deps.env ?? process.env);
 	let baseUrl: string;
 	try {
-		baseUrl = validateHttpBaseUrl(rawBaseUrl, LOCAL_BASE_URL_ENV);
+		baseUrl = validateHttpBaseUrl(resolveLocalBaseUrl(deps.env ?? process.env), LOCAL_BASE_URL_ENV);
 	} catch (error) {
 		io.stderr(`${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`);
 		return { exitCode: 1 };
