@@ -1,7 +1,11 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import type { EChartsOption } from 'echarts'
+import type {
+  DefaultLabelFormatterCallbackParams,
+  EChartsOption,
+  TooltipComponentFormatterCallbackParams,
+} from 'echarts'
 import { Info } from '@/components/ui/solar-icons'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { useChartTheme } from '@/hooks/use-chart-theme'
@@ -26,6 +30,53 @@ interface FeatureData {
   absValue: number
 }
 
+function hasValueProperty(input: unknown): input is { value: unknown } {
+  return typeof input === 'object' && input !== null && 'value' in input
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0 ? toFiniteNumber(value[0]) : null
+  }
+  if (hasValueProperty(value)) {
+    return toFiniteNumber(value.value)
+  }
+  return null
+}
+
+function formatShapTooltip(params: TooltipComponentFormatterCallbackParams): string {
+  const item = Array.isArray(params) ? params[0] : params
+  if (!item) return ''
+  const featureName = item.name ?? ''
+  const importance = toFiniteNumber(item.value) ?? toFiniteNumber(item.data) ?? 0
+  const direction = importance > 0 ? 'increases' : 'decreases'
+  const absImportance = Math.abs(importance).toFixed(4)
+
+  return `
+    <div style="padding: 8px;">
+      <div style="font-weight: 600; margin-bottom: 4px;">${featureName}</div>
+      <div style="color: var(--text-muted);">
+        Importance: <span style="font-weight: 500;">${absImportance}</span>
+      </div>
+      <div style="color: var(--text-muted); font-size: 11px; margin-top: 4px;">
+        ${direction === 'increases' ? 'Positive' : 'Negative'} impact on cost
+      </div>
+    </div>
+  `
+}
+
+function formatShapBarLabel(params: DefaultLabelFormatterCallbackParams): string {
+  const numeric = toFiniteNumber(params.value) ?? toFiniteNumber(params.data)
+  return numeric !== null ? Math.abs(numeric).toFixed(3) : '0.000'
+}
+
 export function ShapChart({
   featureImportance,
   topFeatures,
@@ -45,13 +96,17 @@ export function ShapChart({
       ? Object.keys(featureImportance)
       : topFeatures.slice(0, 5)
 
-    // Sort by absolute value descending
+    // Sort by absolute value descending; coerce non-finite numbers to 0
     const data: FeatureData[] = featuresToShow
-      .map((name) => ({
-        name,
-        value: featureImportance[name] || 0,
-        absValue: Math.abs(featureImportance[name] || 0),
-      }))
+      .map((name) => {
+        const raw = featureImportance[name]
+        const value = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0
+        return {
+          name,
+          value,
+          absValue: Math.abs(value),
+        }
+      })
       .sort((a, b) => b.absValue - a.absValue)
 
     return data
@@ -100,26 +155,7 @@ export function ShapChart({
         axisPointer: {
           type: 'shadow',
         },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        formatter: (params: any) => {
-          const data = params[0]
-          const featureName = data.name
-          const importance = data.value
-          const direction = importance > 0 ? 'increases' : 'decreases'
-          const absImportance = Math.abs(importance).toFixed(4)
-
-          return `
-            <div style="padding: 8px;">
-              <div style="font-weight: 600; margin-bottom: 4px;">${featureName}</div>
-              <div style="color: var(--text-muted);">
-                Importance: <span style="font-weight: 500;">${absImportance}</span>
-              </div>
-              <div style="color: var(--text-muted); font-size: 11px; margin-top: 4px;">
-                ${direction === 'increases' ? 'Positive' : 'Negative'} impact on cost
-              </div>
-            </div>
-          `
-        },
+        formatter: formatShapTooltip,
       },
       series: [
         {
@@ -132,10 +168,7 @@ export function ShapChart({
           label: {
             show: true,
             position: 'right',
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            formatter: (params: any) => {
-              return Math.abs(params.value).toFixed(3)
-            },
+            formatter: formatShapBarLabel,
             fontSize: 10,
             color: ct.axisColor,
           },
@@ -147,6 +180,10 @@ export function ShapChart({
 
   const totalFeatures = Object.keys(featureImportance).length
   const displayedFeatures = chartData.length
+  const finiteComputationTime =
+    typeof computationTime === 'number' && Number.isFinite(computationTime) && computationTime > 0
+      ? computationTime
+      : null
 
   const toolbar = (
     <div className="flex items-center gap-2">
@@ -172,10 +209,10 @@ export function ShapChart({
               <Text size="sm">
                 <Text as="span" weight="semibold">Method:</Text> {shapMethod}
               </Text>
-              {computationTime && (
+              {finiteComputationTime !== null && (
                 <Text size="sm">
                   <Text as="span" weight="semibold">Computed in:</Text>{' '}
-                  <Text as="span" mono className="text-numeric">{computationTime.toFixed(2)}s</Text>
+                  <Text as="span" mono className="text-numeric">{finiteComputationTime.toFixed(2)}s</Text>
                 </Text>
               )}
               <Text size="sm" tone="soft">

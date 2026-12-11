@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import type { EChartsOption } from 'echarts'
+import type { EChartsOption, TooltipComponentFormatterCallbackParams } from 'echarts'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { colorRamp, useChartTheme } from '@/hooks/use-chart-theme'
 import { ChartCard, ToggleGroup, ToggleGroupItem } from '@/components/ui'
@@ -20,6 +20,22 @@ interface DispatchHeatmapProps {
   hours?: number[]
 }
 
+function parseHeatmapTuple(raw: unknown): [number, number, number] | null {
+  if (!Array.isArray(raw) || raw.length < 3) return null
+  const [hourIdx, assetIdx, value] = raw
+  if (
+    typeof hourIdx !== 'number' ||
+    typeof assetIdx !== 'number' ||
+    typeof value !== 'number' ||
+    !Number.isFinite(hourIdx) ||
+    !Number.isFinite(assetIdx) ||
+    !Number.isFinite(value)
+  ) {
+    return null
+  }
+  return [hourIdx, assetIdx, value]
+}
+
 export function DispatchHeatmap({
   data,
   assets,
@@ -29,40 +45,52 @@ export function DispatchHeatmap({
 }: DispatchHeatmapProps) {
   const [selectedAsset, setSelectedAsset] = useState<string | null>(null)
 
+  const finiteData = useMemo(
+    () => data.filter((point) => Number.isFinite(point.hour) && Number.isFinite(point.value)),
+    [data],
+  )
+
   const uniqueAssets = useMemo(() => {
     if (assets) return assets
-    return [...new Set(data.map((d) => d.asset))]
-  }, [data, assets])
+    return [...new Set(finiteData.map((d) => d.asset))]
+  }, [finiteData, assets])
 
   const uniqueHours = useMemo(() => {
-    if (hours) return hours
-    return [...new Set(data.map((d) => d.hour))].sort((a, b) => a - b)
-  }, [data, hours])
+    if (hours) return hours.filter((h) => Number.isFinite(h))
+    return [...new Set(finiteData.map((d) => d.hour))].sort((a, b) => a - b)
+  }, [finiteData, hours])
 
   const maxValue = useMemo(() => {
-    const vals = data.map((d) => Math.abs(d.value))
-    return Math.max(...vals, 1)
-  }, [data])
+    let maxAbs = 1
+    for (const point of finiteData) {
+      const abs = Math.abs(point.value)
+      if (abs > maxAbs) maxAbs = abs
+    }
+    return maxAbs
+  }, [finiteData])
 
   const chartTheme = useChartTheme()
   const option: EChartsOption = useMemo(() => {
     const assetsToShow = selectedAsset ? [selectedAsset] : uniqueAssets
 
-    const seriesData: [number, number, number][] = data
-      .filter((d) => assetsToShow.includes(d.asset))
-      .map((d) => {
-        const xIdx = uniqueHours.indexOf(d.hour)
-        const yIdx = assetsToShow.indexOf(d.asset)
-        return [xIdx, yIdx, d.value]
-      })
+    const seriesData: [number, number, number][] = []
+    for (const point of finiteData) {
+      const yIdx = assetsToShow.indexOf(point.asset)
+      if (yIdx < 0) continue
+      const xIdx = uniqueHours.indexOf(point.hour)
+      if (xIdx < 0) continue
+      seriesData.push([xIdx, yIdx, point.value])
+    }
 
     return {
       tooltip: {
         position: 'top',
         textStyle: { fontSize: 12 },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        formatter: (params: any) => {
-          const [hourIdx, assetIdx, value] = params.data
+        formatter: (params: TooltipComponentFormatterCallbackParams) => {
+          const item = Array.isArray(params) ? params[0] : params
+          const tuple = parseHeatmapTuple(item?.data) ?? parseHeatmapTuple(item?.value)
+          if (!tuple) return ''
+          const [hourIdx, assetIdx, value] = tuple
           const hour = uniqueHours[hourIdx] ?? hourIdx
           const asset = assetsToShow[assetIdx] ?? 'Unknown'
           const direction = value >= 0 ? 'Export' : 'Import'
@@ -128,7 +156,7 @@ export function DispatchHeatmap({
         },
       ],
     }
-  }, [data, uniqueAssets, uniqueHours, maxValue, selectedAsset, chartTheme])
+  }, [finiteData, uniqueAssets, uniqueHours, maxValue, selectedAsset, chartTheme])
 
   return (
     <ChartCard
@@ -155,7 +183,7 @@ export function DispatchHeatmap({
         { label: 'Idle', color: '--border-strong', shape: 'square' },
         { label: 'Export', color: '--status-red', shape: 'square' },
       ]}
-      empty={data.length === 0 ? 'No dispatch data' : false}
+      empty={finiteData.length === 0 ? 'No dispatch data' : false}
       height={height}
     >
       <div role="img" aria-label={`Dispatch schedule heatmap showing power flow over ${uniqueHours.length} hours for ${uniqueAssets.length} assets`}>
