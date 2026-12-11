@@ -3,12 +3,15 @@ from datetime import datetime
 from pydantic import BaseModel, EmailStr, Field
 
 from app.models.enums import InviteStatus, WorkspaceRole
+from app.schemas._validators import STRICT_REQUEST_CONFIG, NonBlankStr
 
 
 class WorkspaceCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=255)
-    description: str | None = None
-    slug: str | None = Field(default=None, min_length=1, max_length=255)
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    slug: NonBlankStr | None = Field(default=None, min_length=1, max_length=255)
 
 
 class WorkspaceRead(BaseModel):
@@ -25,8 +28,10 @@ class WorkspaceRead(BaseModel):
 
 
 class WorkspaceUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=255)
-    description: str | None = None
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
 
 
 class WorkspaceMemberRead(BaseModel):

@@ -1,9 +1,10 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.enums import ComparisonStatus, ProfileKind
+from app.schemas._validators import STRICT_REQUEST_CONFIG
 
 
 class BuildingProfileResponse(BaseModel):
@@ -22,6 +23,8 @@ class BuildingProfileSummary(BaseModel):
 
 
 class AlgorithmComparisonCreate(BaseModel):
+    model_config = STRICT_REQUEST_CONFIG
+
     year: int = Field(ge=2000, le=2100)
     pv_factor: float = Field(ge=0.0, le=100.0)
     bat_capacity_kwh: float = Field(gt=0.0)
@@ -34,6 +37,18 @@ class AlgorithmComparisonCreate(BaseModel):
     power_contract_kw: float = Field(gt=0.0)
     mpc_horizon_hours: int = Field(default=24, ge=1, le=168)
     mpc_step_hours: int = Field(default=4, ge=1, le=24)
+
+    @model_validator(mode="after")
+    def _validate_physical_ranges(self) -> "AlgorithmComparisonCreate":
+        if self.soc_min > self.soc_max:
+            raise ValueError("soc_min must be less than or equal to soc_max")
+        if not (self.soc_min <= self.soc_initial <= self.soc_max):
+            raise ValueError("soc_initial must be between soc_min and soc_max")
+        if self.mpc_step_hours > self.mpc_horizon_hours:
+            raise ValueError(
+                "mpc_step_hours must be less than or equal to mpc_horizon_hours"
+            )
+        return self
 
 
 class AlgorithmComparisonResponse(BaseModel):

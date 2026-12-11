@@ -4,15 +4,22 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.models.enums import AlgorithmType, SimulationScope
+from app.schemas._validators import (
+    STRICT_REQUEST_CONFIG,
+    FiniteJsonDict,
+    NonBlankStr,
+)
 
 
 class StrategyCreate(BaseModel):
-    name: str = Field(max_length=255)
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr = Field(min_length=1, max_length=255)
     scope: SimulationScope
-    building_id: int | None = None
-    lec_id: int | None = None
+    building_id: int | None = Field(default=None, gt=0)
+    lec_id: int | None = Field(default=None, gt=0)
     algorithm: AlgorithmType
-    parameters: dict[str, Any] | None = None
+    parameters: FiniteJsonDict | None = None
 
 
 class StrategyResponse(BaseModel):

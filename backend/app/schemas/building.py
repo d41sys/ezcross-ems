@@ -2,6 +2,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas._validators import STRICT_REQUEST_CONFIG, NonBlankStr
+
 BUILDING_TYPES = Literal[
     "RESIDENTIAL",
     "OFFICE",
@@ -14,12 +16,14 @@ BUILDING_TYPES = Literal[
 ]
 
 # Reusable annotated types for geographic coordinates
-Latitude = Annotated[float, Field(ge=-90.0, le=90.0)]
-Longitude = Annotated[float, Field(ge=-180.0, le=180.0)]
+Latitude = Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+Longitude = Annotated[float, Field(ge=-180.0, le=180.0, allow_inf_nan=False)]
 
 
 class BuildingCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr = Field(min_length=1, max_length=200)
     building_type: BUILDING_TYPES
     floor_area_m2: float = Field(gt=0, le=1_000_000)
     num_floors: int = Field(default=1, ge=1, le=200)
@@ -35,7 +39,9 @@ class BuildingCreate(BaseModel):
 
 
 class BuildingUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    model_config = STRICT_REQUEST_CONFIG
+
+    name: NonBlankStr | None = Field(default=None, min_length=1, max_length=200)
     building_type: BUILDING_TYPES | None = None
     floor_area_m2: float | None = Field(default=None, gt=0, le=1_000_000)
     num_floors: int | None = Field(default=None, ge=1, le=200)

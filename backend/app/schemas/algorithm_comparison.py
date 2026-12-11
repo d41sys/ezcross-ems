@@ -9,11 +9,20 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.schemas._validators import (
+    STRICT_REQUEST_CONFIG,
+    FiniteFloat,
+    NonBlankStr,
+    NonNegativeFiniteFloat,
+)
+
 
 class AlgorithmComparisonRequest(BaseModel):
     """Request schema for generic algorithm comparison endpoint."""
 
-    algorithm_names: list[str] = Field(
+    model_config = STRICT_REQUEST_CONFIG
+
+    algorithm_names: list[NonBlankStr] = Field(
         ...,
         min_length=2,
         max_length=10,
@@ -23,12 +32,12 @@ class AlgorithmComparisonRequest(BaseModel):
     horizon_hours: int = Field(
         default=24, ge=1, le=8760, description="Optimization horizon in hours"
     )
-    pv_forecast_p50: list[float] = Field(
+    pv_forecast_p50: list[NonNegativeFiniteFloat] = Field(
         ...,
         min_length=1,
         description="PV generation forecast (kW) for each hour",
     )
-    demand_forecast: list[float] = Field(
+    demand_forecast: list[FiniteFloat] = Field(
         ...,
         min_length=1,
         description="Demand forecast (kW) for each hour",
@@ -48,7 +57,9 @@ class SimulationComparisonRequest(BaseModel):
     and run additional algorithms for comparison.
     """
 
-    algorithms: list[str] = Field(
+    model_config = STRICT_REQUEST_CONFIG
+
+    algorithms: list[NonBlankStr] = Field(
         ...,
         min_length=2,
         max_length=10,
