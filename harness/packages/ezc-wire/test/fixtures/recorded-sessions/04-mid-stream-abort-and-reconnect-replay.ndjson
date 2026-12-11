@@ -1,0 +1,31 @@
+{"t":"hello","proto":2,"name":"workbench","ticket":"tkt-rec-04-a"}
+{"t":"welcome","proto":2,"state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"rec-04"},"sessionId":"rec-04"}
+{"t":"snapshot","sessionId":"rec-04","isStreaming":false,"messages":[],"activeTools":[]}
+{"t":"prompt","text":"Run exhaustive hyperparameter sweep on all buildings."}
+{"t":"event","event":{"type":"agent_start"}}
+{"t":"event","event":{"type":"turn_start"}}
+{"t":"event","event":{"type":"message_end","message":{"role":"user","content":"Run exhaustive hyperparameter sweep on all buildings.","timestamp":1700000400000,"id":"rec-04:0"}}}
+{"t":"event","event":{"type":"message_start","message":{"role":"assistant","content":[],"model":"gpt-4.1-mini","stopReason":"stop","timestamp":1700000400100,"id":"rec-04:1"}}}
+{"t":"event","event":{"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"Starting sweep across all buildings..."}],"model":"gpt-4.1-mini","stopReason":"stop","timestamp":1700000400100,"id":"rec-04:1"}}}
+{"t":"new_session"}
+{"t":"error","message":"A run is active; stop it first","code":"session_busy"}
+{"t":"abort"}
+{"t":"state","state":{"isStreaming":true,"queuedMessageCount":0,"sessionId":"rec-04","isAborting":true}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Starting sweep across all buildings..."}],"model":"gpt-4.1-mini","stopReason":"aborted","timestamp":1700000400200,"errorMessage":"Request was aborted","id":"rec-04:1"}}}
+{"t":"event","event":{"type":"turn_end"}}
+{"t":"event","event":{"type":"agent_end"}}
+{"t":"outcome","outcome":"aborted","id":"rec-04"}
+{"t":"bye","reason":"host_restart"}
+{"t":"hello","proto":2,"name":"workbench","ticket":"tkt-rec-04-b"}
+{"t":"welcome","proto":2,"state":{"isStreaming":true,"queuedMessageCount":0,"sessionId":"rec-04"},"sessionId":"rec-04"}
+{"t":"snapshot","sessionId":"rec-04","isStreaming":true,"messages":[{"role":"user","content":"Run exhaustive hyperparameter sweep on all buildings.","timestamp":1700000400000,"id":"rec-04:0"},{"role":"assistant","content":[{"type":"text","text":"Starting sweep across all buildings..."}],"model":"gpt-4.1-mini","stopReason":"aborted","timestamp":1700000400200,"errorMessage":"Request was aborted","id":"rec-04:1"}],"activeTools":[{"toolCallId":"call-rec-1","toolName":"dataset_inspect","args":{"dataset_id":9},"intent":"Inspect reconnected dataset"}],"stream":{"role":"assistant","content":[{"type":"text","text":"Resuming after reconnect"}],"model":"gpt-4.1-mini","stopReason":"stop","timestamp":1700000400500,"id":"rec-04:2"}}
+{"t":"approval-request","id":"call-rec-1","toolCallId":"call-rec-1","toolName":"dataset_inspect","args":{"dataset_id":9},"level":"read","intent":"Inspect reconnected dataset"}
+{"t":"approve","id":"call-rec-1"}
+{"t":"approval-end","id":"call-rec-1","approved":true}
+{"t":"event","event":{"type":"tool_execution_end","toolCallId":"call-rec-1","toolName":"dataset_inspect","result":{"outcome":"ok","data":{"rows":8760}},"isError":false}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Resuming after reconnect: inspection complete."}],"model":"gpt-4.1-mini","stopReason":"stop","timestamp":1700000400600,"id":"rec-04:2"}}}
+{"t":"event","event":{"type":"agent_end"}}
+{"t":"state","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"rec-04"}}
+{"t":"outcome","outcome":"completed","id":"rec-04"}
+{"t":"new_session"}
+{"t":"snapshot","sessionId":"rec-04-next","isStreaming":false,"messages":[],"activeTools":[]}

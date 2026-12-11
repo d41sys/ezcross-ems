@@ -1,0 +1,26 @@
+{"t":"hello","proto":2,"name":"workbench","ticket":"tkt-rec-02"}
+{"t":"welcome","proto":2,"state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"rec-02"},"sessionId":"rec-02"}
+{"t":"snapshot","sessionId":"rec-02","isStreaming":false,"messages":[],"activeTools":[]}
+{"t":"prompt","text":"Simulate BESS peak-shaving and dispatch the updated setpoint."}
+{"t":"event","event":{"type":"agent_start"}}
+{"t":"event","event":{"type":"turn_start"}}
+{"t":"event","event":{"type":"message_end","message":{"role":"user","content":"Simulate BESS peak-shaving and dispatch the updated setpoint.","timestamp":1700000200000,"id":"rec-02:0"}}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Requesting approval for BESS simulation and dispatch."},{"type":"toolCall","id":"call-allow-1","name":"bess_simulate","arguments":{"horizon_h":24,"peak_cap_kw":180},"intent":"Simulate BESS peak-shaving"},{"type":"toolCall","id":"call-deny-2","name":"bess_dispatch","arguments":{"setpoint_kw":-50},"intent":"Write dispatch setpoint"}],"model":"gpt-4.1-mini","stopReason":"toolUse","timestamp":1700000200100,"id":"rec-02:1"}}}
+{"t":"approval-request","id":"call-allow-1","toolCallId":"call-allow-1","toolName":"bess_simulate","args":{"horizon_h":24,"peak_cap_kw":180},"level":"simulate","intent":"Simulate BESS peak-shaving"}
+{"t":"approve","id":"call-allow-1"}
+{"t":"approval-end","id":"call-allow-1","approved":true}
+{"t":"event","event":{"type":"notice","level":"info","message":"Approved bess_simulate","source":"approval"}}
+{"t":"event","event":{"type":"tool_execution_start","toolCallId":"call-allow-1","toolName":"bess_simulate","args":{"horizon_h":24,"peak_cap_kw":180},"intent":"Simulate BESS peak-shaving"}}
+{"t":"event","event":{"type":"tool_execution_end","toolCallId":"call-allow-1","toolName":"bess_simulate","result":{"outcome":"ok","data":{"peak_reduction_kw":42.5}},"isError":false}}
+{"t":"event","event":{"type":"message_end","message":{"role":"toolResult","toolCallId":"call-allow-1","toolName":"bess_simulate","content":[{"type":"text","text":"Simulated peak reduction: 42.5 kW"}],"isError":false,"timestamp":1700000200200,"details":{"outcome":"ok","data":{"peak_reduction_kw":42.5}},"id":"rec-02:2"}}}
+{"t":"approval-request","id":"call-deny-2","toolCallId":"call-deny-2","toolName":"bess_dispatch","args":{"setpoint_kw":-50},"level":"dispatch","intent":"Write dispatch setpoint"}
+{"t":"deny","id":"call-deny-2","reason":"Simulation only; do not dispatch to lab inverter"}
+{"t":"approval-end","id":"call-deny-2","approved":false,"reason":"Simulation only; do not dispatch to lab inverter"}
+{"t":"event","event":{"type":"notice","level":"warning","message":"Denied bess_dispatch: Simulation only; do not dispatch to lab inverter","source":"approval"}}
+{"t":"event","event":{"type":"tool_execution_end","toolCallId":"call-deny-2","toolName":"bess_dispatch","result":{"outcome":"aborted","hint":"Denied by operator"},"isError":true}}
+{"t":"event","event":{"type":"message_end","message":{"role":"toolResult","toolCallId":"call-deny-2","toolName":"bess_dispatch","content":[{"type":"text","text":"Dispatch denied by operator."}],"isError":true,"timestamp":1700000200300,"details":{"outcome":"aborted","hint":"Denied by operator"},"id":"rec-02:3"}}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Simulation completed (42.5 kW peak reduction); live dispatch was skipped per operator denial."}],"model":"gpt-4.1-mini","stopReason":"stop","timestamp":1700000200400,"id":"rec-02:4"}}}
+{"t":"event","event":{"type":"turn_end"}}
+{"t":"event","event":{"type":"agent_end"}}
+{"t":"state","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"rec-02"}}
+{"t":"outcome","outcome":"completed","id":"rec-02"}

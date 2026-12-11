@@ -1,0 +1,23 @@
+{"t":"hello","proto":2,"name":"workbench","ticket":"tkt-rec-03"}
+{"t":"welcome","proto":2,"state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"rec-03"},"sessionId":"rec-03"}
+{"t":"snapshot","sessionId":"rec-03","isStreaming":false,"messages":[],"activeTools":[]}
+{"t":"prompt","text":"Run a 48h TFT forecast on the TU/e microgrid."}
+{"t":"event","event":{"type":"agent_start"}}
+{"t":"event","event":{"type":"turn_start"}}
+{"t":"event","event":{"type":"message_end","message":{"role":"user","content":"Run a 48h TFT forecast on the TU/e microgrid.","timestamp":1700000300000,"id":"rec-03:0"}}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Pre-flight found a horizon mismatch; confirming before running TFT."},{"type":"toolCall","id":"call-q1","name":"ask_user","arguments":{"question":"Accept these pre-flight issues?"}}],"model":"gpt-4.1-mini","stopReason":"toolUse","timestamp":1700000300100,"id":"rec-03:1"}}}
+{"t":"question-request","id":"call-q1","question":"Accept these pre-flight issues?","options":[{"label":"Accept","description":"Proceed with 48h autoregressive rollout"},{"label":"Don't accept","description":"Switch to 24h native horizon"}],"recommended":0,"confirmIssues":[{"id":"tft.rollout","message":"The 48 h horizon is longer than TFT's native 24 h."}]}
+{"t":"answer","id":"call-q1","selected":"Accept"}
+{"t":"question-end","id":"call-q1"}
+{"t":"event","event":{"type":"message_end","message":{"role":"toolResult","toolCallId":"call-q1","toolName":"ask_user","content":[{"type":"text","text":"Accept"}],"isError":false,"timestamp":1700000300200,"id":"rec-03:2"}}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"toolCall","id":"call-q2","name":"ask_user","arguments":{"question":"Which target tariff window should we evaluate?"}}],"model":"gpt-4.1-mini","stopReason":"toolUse","timestamp":1700000300250,"id":"rec-03:3"}}}
+{"t":"question-request","id":"call-q2","question":"Which target tariff window should we evaluate?","options":[{"label":"Day-ahead EPEX"},{"label":"Imbalance 15m"}]}
+{"t":"answer","id":"call-q2","custom":"EPEX hourly plus peak capacity tariff"}
+{"t":"question-end","id":"call-q2"}
+{"t":"event","event":{"type":"message_end","message":{"role":"toolResult","toolCallId":"call-q2","toolName":"ask_user","content":[{"type":"text","text":"EPEX hourly plus peak capacity tariff"}],"isError":false,"timestamp":1700000300300,"id":"rec-03:4"}}}
+{"t":"event","event":{"type":"message_end","message":{"role":"user","content":"Continuing with accepted pre-flight checks and custom tariff window.","timestamp":1700000300350,"synthetic":true,"id":"rec-03:5"}}}
+{"t":"event","event":{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Queued 48h TFT forecast evaluated under EPEX hourly plus peak capacity tariff."}],"model":"gpt-4.1-mini","stopReason":"stop","timestamp":1700000300400,"id":"rec-03:6"}}}
+{"t":"event","event":{"type":"turn_end"}}
+{"t":"event","event":{"type":"agent_end"}}
+{"t":"state","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"rec-03"}}
+{"t":"outcome","outcome":"completed","id":"rec-03"}
