@@ -10,9 +10,10 @@ Task name:    experiment.run
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
-from app.tasks.async_bridge import run_async_task
+from app.tasks.async_bridge import run_async_task, truncate_error_message
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -28,15 +29,25 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
         {"status": "COMPLETED", "experiment_id": 42}
         {"status": "FAILED",    "experiment_id": 42, "error": "..."}
 
-    Database-level status is set by :func:`run_experiment` itself, so
-    failures recorded here are redundant but harmless (belt-and-suspenders).
+    If an unhandled exception (including ``SoftTimeLimitExceeded``) escapes
+    before :func:`run_experiment` records a terminal status, a best-effort
+    idempotent fallback marks the database row ``FAILED`` without overwriting
+    already-terminal records (``COMPLETED``, ``FAILED``, or ``CANCELLED``).
     """
     from app.core.database import AsyncSessionLocal
+    from app.models.enums import ExperimentStatus
+    from app.repositories.experiment_repository import (
+        get_experiment,
+        update_experiment_status,
+    )
     from app.services.experiment_runner import run_experiment
 
-    self.update_state(
-        state="PROGRESS",
-        meta={"percent": 0, "step": "starting", "experiment_id": experiment_id},
+    terminal_statuses = frozenset(
+        {
+            ExperimentStatus.COMPLETED,
+            ExperimentStatus.FAILED,
+            ExperimentStatus.CANCELLED,
+        }
     )
 
     async def _run(eid: int) -> None:
@@ -46,6 +57,10 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
     try:
         self.update_state(
             state="PROGRESS",
+            meta={"percent": 0, "step": "starting", "experiment_id": experiment_id},
+        )
+        self.update_state(
+            state="PROGRESS",
             meta={"percent": 5, "step": "running", "experiment_id": experiment_id},
         )
         run_async_task(lambda: _run(experiment_id))
@@ -53,11 +68,48 @@ def run_experiment_task(self: Any, experiment_id: int) -> dict[str, Any]:
         return {"status": "COMPLETED", "experiment_id": experiment_id}
 
     except Exception as exc:
+        error_message = str(exc) or type(exc).__name__
+        db_error_message = truncate_error_message(error_message)
         logger.exception(
-            "Experiment task failed: experiment_id=%d error=%s", experiment_id, exc
+            "Experiment task failed: experiment_id=%d error=%s",
+            experiment_id,
+            error_message,
         )
+
+        async def _mark_failed() -> None:
+            async with AsyncSessionLocal() as db:
+                experiment = await get_experiment(db, experiment_id)
+                if experiment is None or experiment.status in terminal_statuses:
+                    return
+                completed_at = datetime.now(UTC)
+                duration_sec: float | None = None
+                if experiment.started_at is not None:
+                    started_at = (
+                        experiment.started_at
+                        if experiment.started_at.tzinfo is not None
+                        else experiment.started_at.replace(tzinfo=UTC)
+                    )
+                    duration_sec = (completed_at - started_at).total_seconds()
+                await update_experiment_status(
+                    db,
+                    experiment,
+                    ExperimentStatus.FAILED,
+                    completed_at=completed_at,
+                    duration_sec=duration_sec,
+                    error_message=db_error_message,
+                )
+
+        try:
+            run_async_task(_mark_failed)
+        except Exception:
+            logger.exception(
+                "Experiment task failed to persist FAILED fallback status: "
+                "experiment_id=%d",
+                experiment_id,
+            )
+
         return {
             "status": "FAILED",
             "experiment_id": experiment_id,
-            "error": str(exc),
+            "error": error_message,
         }
