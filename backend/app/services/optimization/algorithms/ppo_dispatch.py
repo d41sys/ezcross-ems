@@ -18,12 +18,19 @@ PPO advantages over SAC:
 from __future__ import annotations
 
 import logging
+import math
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.services.optimization.algorithms.sac_dispatch import (
     EnergyDispatchEnv,
+    _clamp_non_negative,
+    _require_positive_int,
+    _unwrap_scalar,
+    validate_model_path,
+    validate_problem_inputs,
+    vecnormalize_path_for,
 )
 from app.services.optimization.kpi import compute_kpis
 from app.services.optimization.registry import OptimizationAlgorithm, registry
@@ -33,27 +40,43 @@ from app.services.optimization.schemas import (
     Solution,
 )
 
-try:
+if TYPE_CHECKING:
     from stable_baselines3 import PPO as SB3_PPO
     from stable_baselines3.common.callbacks import BaseCallback
     from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
-    _SB3_AVAILABLE = True
-except ImportError:
-    _SB3_AVAILABLE = False
-    BaseCallback = object  # type: ignore[assignment,misc]  # keeps module importable without SB3
+    _SB3_AVAILABLE: bool = True
+else:
+    try:
+        from stable_baselines3 import PPO as SB3_PPO
+        from stable_baselines3.common.callbacks import BaseCallback
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
+
+        _SB3_AVAILABLE = True
+    except ImportError:
+        SB3_PPO = None
+        DummyVecEnv = None
+        VecNormalize = None
+        _SB3_AVAILABLE = False
+
+        class BaseCallback:
+            """Fallback callback base when stable-baselines3 is not installed."""
+
+            def __init__(self, verbose: int = 0) -> None:
+                self.verbose = verbose
+                self.model: Any = None
+                self.num_timesteps: int = 0
+
 
 logger = logging.getLogger(__name__)
 
-_BATTERY_TYPES = {"BATTERY"}
 _MODEL_DIR = Path("models/ppo")
-_MODEL_DIR.mkdir(parents=True, exist_ok=True)
 
 
-class MLflowPPOCallback(BaseCallback):  # type: ignore[misc]  # BaseCallback is Any when the optional "rl" extra is absent
+class MLflowPPOCallback(BaseCallback):
     """Callback to log PPO training metrics to MLflow."""
 
-    def __init__(self, verbose: int = 0):
+    def __init__(self, verbose: int = 0) -> None:
         super().__init__(verbose)
         self.episode_rewards: list[float] = []
         self.episode_lengths: list[int] = []
@@ -65,7 +88,11 @@ class MLflowPPOCallback(BaseCallback):  # type: ignore[misc]  # BaseCallback is 
         """Log metrics after each rollout."""
         try:
             import mlflow
+            from mlflow.exceptions import MlflowException
+        except ImportError:
+            return
 
+        try:
             # Only log if there's an active MLflow run
             if mlflow.active_run() is None:
                 return
@@ -76,23 +103,41 @@ class MLflowPPOCallback(BaseCallback):  # type: ignore[misc]  # BaseCallback is 
                 ep_info = ep_buffer[-1]
                 ep_reward = float(ep_info.get("r", 0.0))
                 ep_length = float(ep_info.get("l", 0))
-                mlflow.log_metric("train/ep_reward", ep_reward, step=self.num_timesteps)
-                mlflow.log_metric("train/ep_length", ep_length, step=self.num_timesteps)
+                if math.isfinite(ep_reward):
+                    mlflow.log_metric(
+                        "train/ep_reward", ep_reward, step=self.num_timesteps
+                    )
+                if math.isfinite(ep_length):
+                    mlflow.log_metric(
+                        "train/ep_length", ep_length, step=self.num_timesteps
+                    )
 
             # Log PPO-specific metrics
             if hasattr(self.model, "logger") and self.model.logger is not None:
                 logger_dict = self.model.logger.name_to_value
-                ppo_metrics = {
-                    f"train/{k}": float(v)
-                    for k, v in logger_dict.items()
-                    if k
-                    in {"policy_loss", "value_loss", "entropy_loss", "clip_fraction"}
-                }
-                for key, value in ppo_metrics.items():
-                    mlflow.log_metric(key, value, step=self.num_timesteps)
+                for k, v in logger_dict.items():
+                    if k not in {
+                        "policy_loss",
+                        "value_loss",
+                        "entropy_loss",
+                        "clip_fraction",
+                    }:
+                        continue
+                    metric_val = float(v)
+                    if math.isfinite(metric_val):
+                        mlflow.log_metric(
+                            f"train/{k}", metric_val, step=self.num_timesteps
+                        )
 
-        except Exception as e:
-            logger.warning(f"Failed to log metrics to MLflow: {e}")
+        except (
+            MlflowException,
+            OSError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ) as exc:
+            logger.warning("Failed to log metrics to MLflow: %s", exc)
 
 
 def train_ppo(
@@ -116,11 +161,14 @@ def train_ppo(
     SB3_PPO
         Trained PPO model
     """
+    validate_problem_inputs(inputs)
+    _require_positive_int(total_timesteps, "total_timesteps")
+    resolved_save_path = validate_model_path(
+        save_path if save_path is not None else _MODEL_DIR / "latest.zip"
+    )
+
     if not _SB3_AVAILABLE:
         raise RuntimeError("stable-baselines3 is required for PPO training")
-
-    if save_path is None:
-        save_path = _MODEL_DIR / "latest.zip"
 
     # Create training environment
     def make_env() -> EnergyDispatchEnv:
@@ -129,6 +177,9 @@ def train_ppo(
 
     vec_env: DummyVecEnv = DummyVecEnv([make_env])
     env = VecNormalize(vec_env, norm_obs=True, norm_reward=True, clip_obs=10.0)
+
+    tensorboard_dir = _MODEL_DIR / "tensorboard"
+    tensorboard_dir.mkdir(parents=True, exist_ok=True)
 
     # PPO hyperparameters (stable defaults for energy optimization)
     # Key differences from SAC:
@@ -149,24 +200,24 @@ def train_ppo(
         ent_coef=0.01,
         vf_coef=0.5,
         max_grad_norm=0.5,
-        policy_kwargs=dict(
-            net_arch=dict(pi=[256, 128], vf=[256, 128]),
-        ),
-        tensorboard_log=str(_MODEL_DIR / "tensorboard"),
+        policy_kwargs={
+            "net_arch": {"pi": [256, 128], "vf": [256, 128]},
+        },
+        tensorboard_log=str(tensorboard_dir),
     )
 
     # Add MLflow callback
     callback = MLflowPPOCallback()
 
-    logger.info(f"Training PPO for {total_timesteps} timesteps...")
+    logger.info("Training PPO for %d timesteps...", total_timesteps)
     model.learn(total_timesteps=total_timesteps, callback=callback)
 
     # Save model and normalization stats
-    save_path.parent.mkdir(parents=True, exist_ok=True)
-    model.save(str(save_path))
-    env.save(str(save_path).replace(".zip", "_vecnormalize.pkl"))
+    resolved_save_path.parent.mkdir(parents=True, exist_ok=True)
+    model.save(str(resolved_save_path))
+    env.save(str(vecnormalize_path_for(resolved_save_path)))
 
-    logger.info(f"Trained PPO model saved to {save_path}")
+    logger.info("Trained PPO model saved to %s", resolved_save_path)
 
     return model
 
@@ -192,6 +243,11 @@ def solve_ppo(
     Solution
         Dispatch solution with hourly actions
     """
+    validate_problem_inputs(inputs, initial_soc=initial_soc)
+    resolved_model_path = validate_model_path(
+        model_path if model_path is not None else _MODEL_DIR / "latest.zip"
+    )
+
     if not _SB3_AVAILABLE:
         logger.warning("stable-baselines3 not available, falling back to rule-based")
         from app.services.optimization.algorithms.rule_based import solve_rule_based
@@ -209,15 +265,12 @@ def solve_ppo(
     t0 = time.perf_counter()
 
     # Load or train model
-    if model_path is None:
-        model_path = _MODEL_DIR / "latest.zip"
-
-    if not model_path.exists():
+    if not resolved_model_path.exists():
         logger.info("No trained model found, training new PPO policy")
-        model = train_ppo(inputs, total_timesteps=50_000, save_path=model_path)
+        model = train_ppo(inputs, total_timesteps=50_000, save_path=resolved_model_path)
     else:
-        logger.info(f"Loading PPO model from {model_path}")
-        model = SB3_PPO.load(str(model_path))
+        logger.info("Loading PPO model from %s", resolved_model_path)
+        model = SB3_PPO.load(str(resolved_model_path))
 
     # Create environment for rollout
     env = EnergyDispatchEnv(inputs, initial_soc=initial_soc)
@@ -229,21 +282,36 @@ def solve_ppo(
     for h in range(inputs.horizon_hours):
         # Predict action (deterministic inference)
         action, _ = model.predict(obs, deterministic=True)
-        obs, reward, terminated, truncated, info = env.step(action)
+        obs, _reward, terminated, truncated, info = env.step(action)
 
         # Extract dispatch values
-        pv_kw = inputs.pv_forecast_p50[h] if h < len(inputs.pv_forecast_p50) else 0.0
-        inputs.demand_forecast[h] if h < len(inputs.demand_forecast) else 0.0
+        pv_kw = _clamp_non_negative(
+            inputs.pv_forecast_p50[h] if h < len(inputs.pv_forecast_p50) else 0.0,
+            "pv_kw",
+        )
+        bat_power_kw = _unwrap_scalar(info["battery_power_kw"], "battery_power_kw")
+        grid_import_kw = _clamp_non_negative(
+            _unwrap_scalar(info["grid_import_kw"], "grid_import_kw"),
+            "grid_import_kw",
+        )
+        grid_export_kw = _clamp_non_negative(
+            _unwrap_scalar(info["grid_export_kw"], "grid_export_kw"),
+            "grid_export_kw",
+        )
+        soc_kwh = _clamp_non_negative(
+            _unwrap_scalar(info["soc_kwh"], "soc_kwh"),
+            "soc_kwh",
+        )
 
         hourly_dispatch.append(
             HourlyDispatch(
                 hour=h,
                 pv_kw=pv_kw,
-                battery_charge_kw=max(0.0, info["battery_power_kw"]),
-                battery_discharge_kw=max(0.0, -info["battery_power_kw"]),
-                grid_import_kw=info["grid_import_kw"],
-                grid_export_kw=info["grid_export_kw"],
-                battery_soc=info["soc_kwh"],
+                battery_charge_kw=max(0.0, bat_power_kw),
+                battery_discharge_kw=max(0.0, -bat_power_kw),
+                grid_import_kw=grid_import_kw,
+                grid_export_kw=grid_export_kw,
+                battery_soc=soc_kwh,
             )
         )
 
@@ -262,7 +330,7 @@ def solve_ppo(
         kpis=kpis,
         solve_time_s=solve_time_s,
         metadata={
-            "model_path": str(model_path),
+            "model_path": str(resolved_model_path),
             "horizon_hours": inputs.horizon_hours,
             "initial_soc": initial_soc,
         },
