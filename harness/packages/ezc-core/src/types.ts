@@ -24,7 +24,30 @@ import type {
 	TSchema,
 } from "@ezcross/ezc-ai";
 
-export type { StreamFn };
+import type {
+	ApprovalDecision,
+	ApprovalHandler,
+	CoreApprovalMode,
+	CoreApprovalPolicy,
+	CoreApprovalRule,
+	ToolApprovalAuditRecord,
+	ToolApprovalOutcome,
+	ToolApprovalRequest,
+	ToolApprovalResolution,
+} from "./approval-policy.ts";
+
+export type {
+	StreamFn,
+	ApprovalDecision,
+	ApprovalHandler,
+	CoreApprovalMode,
+	CoreApprovalPolicy,
+	CoreApprovalRule,
+	ToolApprovalAuditRecord,
+	ToolApprovalOutcome,
+	ToolApprovalRequest,
+	ToolApprovalResolution,
+};
 
 export type AgentToolCall = Extract<AssistantMessage["content"][number], { type: "toolCall" }>;
 
@@ -113,6 +136,9 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 		signal?: AbortSignal,
 		context?: AgentTurnEndContext,
 	) => Promise<void> | void;
+	approvalPolicy?: CoreApprovalPolicy;
+	requestApproval?: ApprovalHandler;
+	onApprovalDecision?: (record: ToolApprovalAuditRecord) => void;
 }
 
 export interface CustomAgentMessages {}
@@ -202,6 +228,9 @@ export interface AgentOptions {
 	sessionId?: string;
 	steeringMode?: QueueMode;
 	followUpMode?: QueueMode;
+	approvalPolicy?: CoreApprovalPolicy;
+	requestApproval?: ApprovalHandler;
+	onApprovalDecision?: AgentLoopConfig["onApprovalDecision"];
 }
 
 export type { ToolCall, AssistantMessage, ToolResultMessage, Message, Model, Context };

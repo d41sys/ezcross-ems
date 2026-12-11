@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./agent-loop": "./src/agent-loop.ts",
+    "./approval-policy": "./src/approval-policy.ts",
     "./types": "./src/types.ts"
   },
   "dependencies": {
