@@ -346,10 +346,10 @@ def test_missing_covariate_handling(tmp_path, monkeypatch) -> None:
 
 
 @_requires_torch
-def test_empty_historical_forecasts_raises_descriptive_value_error(
+def test_empty_darts_prediction_raises_descriptive_value_error(
     tmp_path, monkeypatch
 ) -> None:
-    """When historical_forecasts returns 0 points, it must raise ValueError."""
+    """When the artifact predicts 0 forecasts, it must raise ValueError."""
     from ezcross_engine.forecasting.forecasters.base import ForecastContext
     from ezcross_engine.forecasting.forecasters.darts_adapter import ArtifactForecaster
 
@@ -367,7 +367,7 @@ def test_empty_historical_forecasts_raises_descriptive_value_error(
         trainer_params = {}
         model_params = {"output_chunk_length": 24, "input_chunk_length": 24}
 
-        def historical_forecasts(self, **kwargs):
+        def predict(self, **kwargs):
             return []
 
     forecaster = ArtifactForecaster(
@@ -389,4 +389,4 @@ def test_empty_historical_forecasts_raises_descriptive_value_error(
     )
     res = forecaster.predict(ctx)
     assert res.fallback_triggered is True
-    assert "historical_forecasts returned empty list" in res.fallback_reason
+    assert "predict returned empty list" in res.fallback_reason

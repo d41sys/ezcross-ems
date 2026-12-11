@@ -88,7 +88,7 @@ class QuantileGBMForecaster:
         y_arr = np.asarray(train_y, dtype=float)
         levels = ctx.quantile_levels or (0.5,)
 
-        models: dict[float, object] = {}
+        models: dict[float, lgb.Booster] = {}
         for level in levels:
             # Native API: the sklearn wrapper would add a scikit-learn
             # dependency for no benefit.
