@@ -24,16 +24,85 @@ export interface RepeatedToolCallDetection {
 	resultSummary: string;
 }
 
-function stableJson(value: unknown): string {
-	if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-	const keys = Object.keys(value as object).sort();
-	return `{${keys.map(k => `${JSON.stringify(k)}:${stableJson((value as Record<string, unknown>)[k])}`).join(",")}}`;
+function sliceSafe(text: string, max: number): string {
+	if (text.length <= max) return text;
+	if (max <= 0) return "";
+	const last = text.charCodeAt(max - 1);
+	const end = last >= 0xd800 && last <= 0xdbff ? max - 1 : max;
+	return text.slice(0, end);
+}
+
+function stableJson(value: unknown, ancestors: Set<object> = new Set()): string {
+	if (value === null) return "null";
+	switch (typeof value) {
+		case "undefined":
+			return "undefined";
+		case "boolean":
+			return value ? "true" : "false";
+		case "number":
+			if (Number.isNaN(value)) return "NaN";
+			if (value === Number.POSITIVE_INFINITY) return "Infinity";
+			if (value === Number.NEGATIVE_INFINITY) return "-Infinity";
+			return JSON.stringify(value);
+		case "string":
+			return JSON.stringify(value);
+		case "bigint":
+			return `${value}n`;
+		case "symbol":
+			return `Symbol(${String(value.description ?? "")})`;
+		case "function":
+			return `[Function:${value.name || "anonymous"}]`;
+		case "object":
+			break;
+	}
+	const obj = value as object;
+	if (ancestors.has(obj)) return "<circular>";
+	ancestors.add(obj);
+	try {
+		if (Array.isArray(obj)) {
+			return `[${obj.map(item => stableJson(item, ancestors)).join(",")}]`;
+		}
+		if (obj instanceof Date) {
+			return `Date(${Number.isNaN(obj.getTime()) ? "Invalid" : obj.toISOString()})`;
+		}
+		if (obj instanceof RegExp) {
+			return `RegExp(${obj.toString()})`;
+		}
+		if (obj instanceof Set) {
+			return `Set([${[...obj].map(item => stableJson(item, ancestors)).sort().join(",")}])`;
+		}
+		if (obj instanceof Map) {
+			const entries = [...obj.entries()]
+				.map(([k, v]) => `[${stableJson(k, ancestors)},${stableJson(v, ancestors)}]`)
+				.sort();
+			return `Map([${entries.join(",")}])`;
+		}
+		const keys = Object.keys(obj).sort();
+		const pairs = keys.map(key => {
+			let prop: unknown;
+			try {
+				const descriptor = Object.getOwnPropertyDescriptor(obj, key);
+				prop = descriptor && "value" in descriptor ? descriptor.value : (obj as Record<string, unknown>)[key];
+			} catch {
+				return `${JSON.stringify(key)}:<unreadable>`;
+			}
+			return `${JSON.stringify(key)}:${stableJson(prop, ancestors)}`;
+		});
+		return `{${pairs.join(",")}}`;
+	} finally {
+		ancestors.delete(obj);
+	}
 }
 
 function clip(text: string, max: number): string {
 	const oneLine = text.split(/\s+/).filter(Boolean).join(" ");
-	return oneLine.length <= max ? oneLine : `${oneLine.slice(0, max)}…`;
+	return oneLine.length <= max ? oneLine : `${sliceSafe(oneLine, max)}…`;
+}
+
+function normalizeThreshold(value: unknown, fallback = 3): number {
+	if (typeof value !== "number" || Number.isNaN(value) || value === Number.POSITIVE_INFINITY) return fallback;
+	if (value === Number.NEGATIVE_INFINITY || value <= 0) return 1;
+	return Math.max(1, Math.floor(value));
 }
 
 /** Tracks the fingerprint of each turn's tool calls and counts consecutive repeats. */
@@ -44,16 +113,21 @@ export class ToolCallLoopGuard {
 	#streak = 0;
 
 	constructor(options: ToolCallLoopGuardOptions) {
-		this.#threshold = Math.max(1, Math.floor(options.threshold));
-		this.#exempt = new Set(options.exemptTools);
+		this.#threshold = normalizeThreshold(options?.threshold, 3);
+		this.#exempt = new Set(Array.isArray(options?.exemptTools) ? options.exemptTools.filter((t): t is string => typeof t === "string") : []);
+	}
+
+	reset(): void {
+		this.#previous = undefined;
+		this.#streak = 0;
 	}
 
 	recordTurn(message: AssistantMessage, toolResults: readonly ToolResultMessage[]): RepeatedToolCallDetection | null {
-		const calls = message.content.filter((block): block is ToolCall => block.type === "toolCall");
+		const content = Array.isArray(message?.content) ? message.content : [];
+		const calls = content.filter((block): block is ToolCall => Boolean(block) && block.type === "toolCall");
 		const counted = calls.filter(call => !this.#exempt.has(call.name));
 		if (counted.length === 0) {
-			this.#previous = undefined;
-			this.#streak = 0;
+			this.reset();
 			return null;
 		}
 		const fingerprint = stableJson(counted.map(call => [call.name, call.arguments]));
@@ -61,8 +135,12 @@ export class ToolCallLoopGuard {
 		this.#previous = fingerprint;
 		if (this.#streak < this.#threshold) return null;
 		const first = counted[0]!;
-		const result = toolResults.find(r => r.toolCallId === first.id);
-		const resultText = result ? result.content.map(c => (c.type === "text" ? c.text : "")).join(" ") : "";
+		const results: readonly ToolResultMessage[] = Array.isArray(toolResults) ? toolResults : [];
+		const result = results.find(r => r && r.toolCallId === first.id);
+		const resultText =
+			result && Array.isArray(result.content)
+				? result.content.map(c => (c && c.type === "text" && typeof c.text === "string" ? c.text : "")).join(" ")
+				: "";
 		return {
 			kind: "repeated_tool_call",
 			toolName: first.name,
@@ -102,6 +180,10 @@ export function loopGuardExtension(options: Partial<ToolCallLoopGuardOptions> = 
 			redirected = true;
 			pi.appendEntry("tool_call_loop_redirect", hit);
 			pi.sendMessage(loopRedirectText(hit), { deliverAs: "steer" });
+		});
+		pi.on("agent_end", () => {
+			guard.reset();
+			redirected = false;
 		});
 	};
 }

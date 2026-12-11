@@ -17,20 +17,41 @@ export interface BudgetUsage {
 	outputTokens: number;
 }
 
-export function budgetExtension(limits: BudgetLimits, usage: BudgetUsage = { turns: 0, inputTokens: 0, outputTokens: 0 }): ExtensionFactory {
+function normalizeLimit(value: unknown): number {
+	if (typeof value !== "number" || Number.isNaN(value) || value <= 0) return 0;
+	return Number.isFinite(value) ? Math.floor(value) : Number.POSITIVE_INFINITY;
+}
+
+function sanitizeCounter(value: unknown): number {
+	if (typeof value !== "number" || Number.isNaN(value) || value < 0) return 0;
+	return value;
+}
+
+export function budgetExtension(limits: BudgetLimits, usage?: BudgetUsage): ExtensionFactory {
+	const normalizedLimits: BudgetLimits = {
+		maxTurns: normalizeLimit(limits?.maxTurns),
+		maxTokens: normalizeLimit(limits?.maxTokens),
+	};
 	return pi => {
+		// Each session gets its own counters unless the caller explicitly shares a `usage` object.
+		const state: BudgetUsage = usage ?? { turns: 0, inputTokens: 0, outputTokens: 0 };
+		state.turns = sanitizeCounter(state.turns);
+		state.inputTokens = sanitizeCounter(state.inputTokens);
+		state.outputTokens = sanitizeCounter(state.outputTokens);
+
 		pi.on("turn_end", (event, ctx) => {
-			usage.turns += 1;
-			usage.inputTokens += event.message.usage.input;
-			usage.outputTokens += event.message.usage.output;
+			state.turns = sanitizeCounter(state.turns) + 1;
+			state.inputTokens = sanitizeCounter(state.inputTokens) + sanitizeCounter(event?.message?.usage?.input);
+			state.outputTokens = sanitizeCounter(state.outputTokens) + sanitizeCounter(event?.message?.usage?.output);
+			const totalTokens = state.inputTokens + state.outputTokens;
 			const reason =
-				usage.turns >= limits.maxTurns
+				state.turns >= normalizedLimits.maxTurns
 					? "budget_turns"
-					: usage.inputTokens + usage.outputTokens >= limits.maxTokens
+					: totalTokens >= normalizedLimits.maxTokens
 						? "budget_tokens"
 						: undefined;
 			if (!reason) return;
-			pi.appendEntry("budget_exceeded", { reason, limits, usage: { ...usage } });
+			pi.appendEntry("budget_exceeded", { reason, limits: { ...normalizedLimits }, usage: { ...state } });
 			ctx.stop(reason);
 		});
 	};
