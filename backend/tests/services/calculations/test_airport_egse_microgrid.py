@@ -2499,8 +2499,8 @@ def test_caller_input_immutability_across_all_public_apis() -> None:
     assert sim_in == sim_snap
 
 
-def test_module_ast_purity_stdlib_only_and_no_bare_sum() -> None:
-    """Enforce stdlib-only imports, zero bare sum(), and zero IO/side-effect calls."""
+def test_module_ast_purity_allowed_imports_and_no_bare_sum() -> None:
+    """Enforce stdlib + SciPy LP imports only, zero bare sum(), and zero IO calls."""
     module_path = (
         Path(__file__).resolve().parents[3]
         / "app"
@@ -2518,6 +2518,8 @@ def test_module_ast_purity_stdlib_only_and_no_bare_sum() -> None:
         "heapq",
         "math",
         "typing",
+        "scipy.optimize",
+        "scipy.sparse",
     }
     forbidden_calls = {"sum", "open", "print", "eval", "exec", "__import__", "input"}
 
@@ -2895,3 +2897,388 @@ def test_regression_v2g_charge_only_fallback_never_breaks_export_cap() -> None:
     except ValueError:
         return
     assert min(res["flexible_total_net_load_kw"]) >= -1e-9
+
+
+# Saved verifier cases (issue #443): feasible, but every heuristic candidate failed.
+_ISSUE_443_PV_EXPORT_RELIEF: dict[str, Any] = {
+    "import_prices_eur_per_kwh": [0.084, 0.075, 0.257],
+    "terminal_base_load_kw": [70.0, 30.0, 30.0],
+    "feeder_import_limit_kw": 100.0,
+    "aircraft_charging_sessions": [
+        {
+            "session_id": "A0",
+            "t_arr": 1,
+            "t_dep": 2,
+            "energy_kwh": 19.0,
+            "p_max_kw": 20.0,
+            "charge_efficiency": 1.0,
+        },
+        {
+            "session_id": "A1",
+            "t_arr": 1,
+            "t_dep": 2,
+            "energy_kwh": 42.0,
+            "p_max_kw": 50.0,
+            "charge_efficiency": 1.0,
+        },
+    ],
+    "egse_sessions": [
+        {
+            "session_id": "E0",
+            "equipment_type": "pushback_tug",
+            "t_arr": 2,
+            "t_dep": 3,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.4,
+            "soc_target": 0.649,
+            "soc_min": 0.1,
+            "soc_max": 0.95,
+            "p_charge_max_kw": 40.0,
+            "p_discharge_max_kw": 40.0,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": True,
+        },
+        {
+            "session_id": "E1",
+            "equipment_type": "pushback_tug",
+            "t_arr": 2,
+            "t_dep": 3,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.4,
+            "soc_target": 0.553,
+            "soc_min": 0.1,
+            "soc_max": 0.95,
+            "p_charge_max_kw": 20.0,
+            "p_discharge_max_kw": 20.0,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": True,
+        },
+    ],
+    "pv_generation_kw": [40.0, 120.0, 120.0],
+    "feeder_export_limit_kw": 20.0,
+    "bess": {
+        "capacity_kwh": 100.0,
+        "p_charge_max_kw": 10.0,
+        "p_discharge_max_kw": 20.0,
+        "soc_init": 0.3,
+        "soc_min": 0.1,
+        "soc_max": 0.9,
+        "soc_terminal_min": 0.5,
+        "eta_charge": 1.0,
+        "eta_discharge": 1.0,
+        "self_discharge_per_hour": 0.0,
+    },
+}
+_ISSUE_443_V2G_DISCHARGE: dict[str, Any] = {
+    "import_prices_eur_per_kwh": [0.265, 0.175],
+    "terminal_base_load_kw": [70.0, 50.0],
+    "feeder_import_limit_kw": 100.0,
+    "aircraft_charging_sessions": [
+        {
+            "session_id": "A0",
+            "t_arr": 0,
+            "t_dep": 1,
+            "energy_kwh": 43.0,
+            "p_max_kw": 50.0,
+            "charge_efficiency": 1.0,
+        },
+        {
+            "session_id": "A1",
+            "t_arr": 1,
+            "t_dep": 2,
+            "energy_kwh": 13.0,
+            "p_max_kw": 20.0,
+            "charge_efficiency": 1.0,
+        },
+    ],
+    "egse_sessions": [
+        {
+            "session_id": "E0",
+            "equipment_type": "pushback_tug",
+            "t_arr": 0,
+            "t_dep": 2,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.2,
+            "soc_target": 0.41,
+            "soc_min": 0.1,
+            "soc_max": 0.95,
+            "p_charge_max_kw": 40.0,
+            "p_discharge_max_kw": 40.0,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": True,
+        }
+    ],
+    "bess": {
+        "capacity_kwh": 100.0,
+        "p_charge_max_kw": 20.0,
+        "p_discharge_max_kw": 10.0,
+        "soc_init": 0.3,
+        "soc_min": 0.1,
+        "soc_max": 0.9,
+        "soc_terminal_min": 0.1,
+        "eta_charge": 1.0,
+        "eta_discharge": 1.0,
+        "self_discharge_per_hour": 0.0,
+    },
+}
+_ISSUE_443_LOSSY_BESS_RESERVE: dict[str, Any] = {
+    "import_prices_eur_per_kwh": [0.353, 0.241, 0.384],
+    "terminal_base_load_kw": [50.0, 70.0, 30.0],
+    "feeder_import_limit_kw": 100.0,
+    "aircraft_charging_sessions": [
+        {
+            "session_id": "A0",
+            "t_arr": 1,
+            "t_dep": 3,
+            "energy_kwh": 46.0,
+            "p_max_kw": 30.0,
+            "charge_efficiency": 1.0,
+        }
+    ],
+    "egse_sessions": [],
+    "bess": {
+        "capacity_kwh": 100.0,
+        "p_charge_max_kw": 20.0,
+        "p_discharge_max_kw": 10.0,
+        "soc_init": 0.3,
+        "soc_min": 0.1,
+        "soc_max": 0.9,
+        "soc_terminal_min": 0.5,
+        "eta_charge": 0.95,
+        "eta_discharge": 0.95,
+        "self_discharge_per_hour": 0.2,
+    },
+}
+_ISSUE_443_SCHED_EXPORT_CAP: dict[str, Any] = {
+    "import_prices_eur_per_kwh": [0.232, 0.101],
+    "base_net_load_kw": [-60.0, -60.0],
+    "feeder_import_limit_kw": 100.0,
+    "aircraft_charging_sessions": [],
+    "egse_sessions": [
+        {
+            "session_id": "E0",
+            "equipment_type": "pushback_tug",
+            "t_arr": 1,
+            "t_dep": 2,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.2,
+            "soc_target": 0.432,
+            "soc_min": 0.1,
+            "soc_max": 0.95,
+            "p_charge_max_kw": 40.0,
+            "p_discharge_max_kw": 40.0,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": True,
+            "degradation_eur_per_kwh": 0.02,
+        },
+        {
+            "session_id": "E1",
+            "equipment_type": "pushback_tug",
+            "t_arr": 1,
+            "t_dep": 2,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.4,
+            "soc_target": 0.561,
+            "soc_min": 0.1,
+            "soc_max": 0.95,
+            "p_charge_max_kw": 20.0,
+            "p_discharge_max_kw": 20.0,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": True,
+            "degradation_eur_per_kwh": 0.02,
+        },
+        {
+            "session_id": "E2",
+            "equipment_type": "pushback_tug",
+            "t_arr": 0,
+            "t_dep": 2,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.2,
+            "soc_target": 0.802,
+            "soc_min": 0.1,
+            "soc_max": 0.95,
+            "p_charge_max_kw": 40.0,
+            "p_discharge_max_kw": 40.0,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": False,
+            "degradation_eur_per_kwh": 0.0,
+        },
+    ],
+    "feeder_export_limit_kw": 20.0,
+}
+_ISSUE_443_SCHED_EXPORT_RELIEF: dict[str, Any] = {
+    "import_prices_eur_per_kwh": [0.151, 0.136, 0.289, 0.382, 0.369, 0.209],
+    "base_net_load_kw": [0.0, 50.0, 70.0, 30.0, -60.0, 50.0],
+    "feeder_import_limit_kw": 100.0,
+    "aircraft_charging_sessions": [
+        {
+            "session_id": "A0",
+            "t_arr": 1,
+            "t_dep": 6,
+            "energy_kwh": 48.0,
+            "p_max_kw": 50.0,
+            "charge_efficiency": 1.0,
+        }
+    ],
+    "egse_sessions": [
+        {
+            "session_id": "E0",
+            "equipment_type": "pushback_tug",
+            "t_arr": 1,
+            "t_dep": 2,
+            "battery_capacity_kwh": 100.0,
+            "soc_init": 0.4,
+            "soc_target": 0.651,
+            "soc_min": 0.1,
+            "soc_max": 0.95,
+            "p_charge_max_kw": 40.0,
+            "p_discharge_max_kw": 40.0,
+            "charge_efficiency": 1.0,
+            "discharge_efficiency": 1.0,
+            "v2g_enabled": True,
+            "degradation_eur_per_kwh": 0.0,
+        }
+    ],
+    "feeder_export_limit_kw": 50.0,
+}
+
+
+def _assert_microgrid_schedule_feasible(
+    params: dict[str, Any], res: dict[str, Any]
+) -> None:
+    """Every session served, feeder caps and BESS SoC/terminal bounds respected."""
+    assert res["kpis"]["unserved_turnaround_energy_kwh"] <= 1e-9
+    assert max(res["profiles"]["flexible_grid_import_kw"]) <= (
+        params["feeder_import_limit_kw"] + 1e-6
+    )
+    if "feeder_export_limit_kw" in params:
+        assert max(res["profiles"]["flexible_grid_export_kw"]) <= (
+            params["feeder_export_limit_kw"] + 1e-6
+        )
+    dispatch = res["flexible"]["bess_dispatch"]
+    soc = dispatch["soc_trajectory"]
+    assert min(soc[1:]) >= dispatch["effective_soc_min"] - 1e-9
+    assert max(soc) <= params["bess"]["soc_max"] + 1e-9
+    assert soc[-1] >= params["bess"]["soc_terminal_min"] - 1e-9
+
+
+def test_regression_bess_absorbs_pv_export_the_heuristics_cannot_place() -> None:
+    """Issue #443 (export relief): PV exceeds the 20 kW export cap at t=1 and t=2.
+
+    The sessions and the BESS must absorb the surplus. A cap-compliant schedule
+    exists (without the export cap the heuristics already find one), yet every
+    heuristic candidate fails under the cap; the exact joint LP must not.
+    """
+    params = copy.deepcopy(_ISSUE_443_PV_EXPORT_RELIEF)
+    res = simulate_airport_egse_microgrid(params)
+    _assert_microgrid_schedule_feasible(params, res)
+
+
+def test_regression_v2g_session_discharges_to_serve_other_sessions() -> None:
+    """Issue #443 (V2G discharge): A0 needs 43 kW at t=0 on top of 70 kW base load.
+
+    The feeder (100 kW) plus BESS (10 kW) cannot cover it, so E0 must discharge at
+    t=0 and recharge at t=1. Charge-only V2G is infeasible; the joint LP is not.
+    """
+    params = copy.deepcopy(_ISSUE_443_V2G_DISCHARGE)
+    res = simulate_airport_egse_microgrid(params)
+    _assert_microgrid_schedule_feasible(params, res)
+    (v2g,) = [s for s in res["flexible"]["charging_sessions"] if s["v2g_enabled"]]
+    assert v2g["discharge_kw"][0] > 1e-6
+    assert v2g["unserved_energy_kwh"] <= 1e-9
+
+    no_discharge = copy.deepcopy(params)
+    no_discharge["egse_sessions"][0]["p_discharge_max_kw"] = 0.0
+    with pytest.raises(ValueError):
+        simulate_airport_egse_microgrid(no_discharge)
+
+
+def test_regression_lossy_bess_terminal_soc_with_session_found_by_joint_lp() -> None:
+    """Issue #443 (lossy coupling): 20 %/h self-discharge and eta = 0.95 BESS.
+
+    The BESS must climb from 30 % to 50 % SoC while A0 shares the 100 kW feeder;
+    every heuristic candidate fails, the exact joint LP does not.
+    """
+    params = copy.deepcopy(_ISSUE_443_LOSSY_BESS_RESERVE)
+    res = simulate_airport_egse_microgrid(params)
+    _assert_microgrid_schedule_feasible(params, res)
+
+
+def test_regression_scheduler_returns_export_compliant_schedule_when_one_exists() -> (
+    None
+):
+    """Issue #443: base load exports 60 kW against a 20 kW cap at both steps.
+
+    Sessions can absorb 40 kW at each step, so a compliant schedule exists. The
+    heuristic returned one exporting beyond the cap; the scheduler must return the
+    compliant one with every target met.
+    """
+    res = schedule_egse_and_aircraft_charging(
+        copy.deepcopy(_ISSUE_443_SCHED_EXPORT_CAP)
+    )
+    assert min(res["flexible_total_net_load_kw"]) >= -20.0 - 1e-6
+    assert max(res["flexible_total_net_load_kw"]) <= 100.0 + 1e-6
+    assert res["unserved_turnaround_energy_kwh"] <= 1e-9
+
+
+def test_regression_scheduler_places_session_charging_under_pv_export() -> None:
+    """Issue #443: 60 kW of PV export at t=4 against a 50 kW export cap.
+
+    A0 must draw at least 10 kW at t=4 while E0 reaches its target at t=1; the
+    heuristic raised, the exact joint LP schedules both within the caps.
+    """
+    res = schedule_egse_and_aircraft_charging(
+        copy.deepcopy(_ISSUE_443_SCHED_EXPORT_RELIEF)
+    )
+    net = res["flexible_total_net_load_kw"]
+    assert min(net) >= -50.0 - 1e-6
+    assert max(net) <= 100.0 + 1e-6
+    assert res["unserved_turnaround_energy_kwh"] <= 1e-9
+
+
+def test_regression_reserve_search_survives_self_discharge_retention_underflow() -> (
+    None
+):
+    """0.2**k underflows to 0.0 after ~460 steps at 80 %/h self-discharge.
+
+    The lossy reserve model divided by that product (ZeroDivisionError). The
+    instance is infeasible (A0 takes all feeder headroom in the last two steps, so
+    the BESS cannot hold 50 % SoC at the end): it must raise ``ValueError``.
+    """
+    horizon = 470
+    with pytest.raises(ValueError, match="infeasible"):
+        simulate_airport_egse_microgrid(
+            {
+                "import_prices_eur_per_kwh": [0.2] * horizon,
+                "terminal_base_load_kw": [50.0] * horizon,
+                "feeder_import_limit_kw": 100.0,
+                "aircraft_charging_sessions": [
+                    {
+                        "session_id": "A0",
+                        "t_arr": horizon - 2,
+                        "t_dep": horizon,
+                        "energy_kwh": 100.0,
+                        "p_max_kw": 50.0,
+                        "charge_efficiency": 1.0,
+                    }
+                ],
+                "bess": {
+                    "capacity_kwh": 200.0,
+                    "p_charge_max_kw": 90.0,
+                    "p_discharge_max_kw": 90.0,
+                    "soc_init": 0.5,
+                    "soc_min": 0.1,
+                    "soc_max": 0.9,
+                    "soc_terminal_min": 0.5,
+                    "eta_charge": 1.0,
+                    "eta_discharge": 1.0,
+                    "self_discharge_per_hour": 0.8,
+                },
+            }
+        )

@@ -1,7 +1,8 @@
 """Airport eGSE & Electric Aircraft Turnaround Microgrid Flexibility Engine.
 
-Pure stdlib-only calculation module (dict in / dict out, zero DB/IO/network/time
-side effects, ``math.fsum`` exclusively for floating-point summation).
+Pure calculation module (dict in / dict out, zero DB/IO/network/time side
+effects, ``math.fsum`` for floating-point summation). The stdlib heuristics run
+first; SciPy's HiGHS LP is the exact fallback when they find no schedule.
 
 Models:
 1. Flight-bank turnaround apron loads: non-shiftable 400 Hz Ground Power Unit
@@ -23,9 +24,12 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from scipy.optimize import linprog as _linprog  # type: ignore[import-untyped]
+from scipy.sparse import csc_matrix as _csc_matrix  # type: ignore[import-untyped]
 
 # ---------------------------------------------------------------------------
 # Physical & engineering defaults (ICAO Doc 9889 / EU airport benchmarks)
@@ -203,6 +207,18 @@ class _SinglePassSolution:
     grid_import_kw: list[float]
     grid_export_kw: list[float]
     renormalization_count: int
+
+
+@dataclass(frozen=True)
+class _FlexProfiles:
+    """Coordinated session schedule (kW per step over each session window)."""
+
+    unidir_kw: list[list[float]]
+    unidir_delivered_ac_kwh: list[float]
+    v2g_charge_kw: list[list[float]]
+    v2g_discharge_kw: list[list[float]]
+    v2g_delivered_batt_kwh: list[float]
+    v2g_degradation_eur: float
 
 
 # ---------------------------------------------------------------------------
@@ -2944,6 +2960,19 @@ def _export_excess_kwh(
     )
 
 
+def _exceeds_feeder_caps(
+    net_load: Sequence[float],
+    feeder_imp_limits: Sequence[float] | None,
+    feeder_exp_limits: Sequence[float] | None,
+) -> bool:
+    """True when any step's net load breaks the feeder import or export limit."""
+    return any(
+        (feeder_imp_limits is not None and v > feeder_imp_limits[t] + _FEAS_TOL)
+        or (feeder_exp_limits is not None and -v > feeder_exp_limits[t] + _FEAS_TOL)
+        for t, v in enumerate(net_load)
+    )
+
+
 def _evaluate_load_cost(
     net_load: Sequence[float],
     import_prices: Sequence[float],
@@ -3098,7 +3127,7 @@ def _build_session_metrics(
     }
 
 
-def _schedule_sessions_core(
+def _joint_lp_flex_profiles(
     base_net_load: Sequence[float],
     import_prices: Sequence[float],
     export_prices: Sequence[float],
@@ -3108,47 +3137,240 @@ def _schedule_sessions_core(
     feeder_imp_limits: Sequence[float] | None,
     feeder_exp_limits: Sequence[float] | None,
     peak_charge: float,
+    bess: tuple[_BessConfig, Sequence[float]] | None = None,
+) -> _FlexProfiles | None:
+    """Exact joint LP schedule of sessions, V2G and BESS under feeder caps.
+
+    The fallback once every heuristic candidate fails (issue #443): it finds a
+    schedule whenever one exists, including ones where sessions or the BESS must
+    absorb PV export and where a V2G session must discharge to serve others.
+
+    Per step, ``grid_import - grid_export`` = base load + session charging - V2G
+    discharge + BESS charge - BESS discharge, with grid import/export capped by the
+    feeder limits. Unidirectional sessions draw exactly ``required_ac_kwh``. V2G and
+    BESS (``bess`` = config and per-step retention factors) energies follow
+    ``E[t+1] = gamma_t * E[t] + (eta_c * charge - discharge / eta_d) * dt`` inside
+    their SoC bounds and end at or above the V2G target / inside the BESS terminal
+    bounds. Minimises energy cost (export valued at ``min(export, import)`` price,
+    so grid arbitrage stays bounded), degradation and peak demand charge.
+
+    Returns ``None`` when no schedule exists.
+    """
+    horizon = len(base_net_load)
+    lower: list[float] = []
+    upper: list[float | None] = []
+    cost: list[float] = []
+    eq_rows: list[int] = []
+    eq_cols: list[int] = []
+    eq_vals: list[float] = []
+    b_eq: list[float] = []
+
+    def _var(lo: float, hi: float | None, c: float) -> int:
+        lower.append(lo)
+        upper.append(hi)
+        cost.append(c)
+        return len(cost) - 1
+
+    def _row(terms: Iterable[tuple[int, float]], rhs: float) -> None:
+        r = len(b_eq)
+        for col, val in terms:
+            eq_rows.append(r)
+            eq_cols.append(col)
+            eq_vals.append(val)
+        b_eq.append(rhs)
+
+    grid_imp: list[int] = []
+    balance: list[list[tuple[int, float]]] = []
+    for t in range(horizon):
+        dt = dt_hours[t]
+        gi = _var(
+            0.0,
+            feeder_imp_limits[t] if feeder_imp_limits is not None else None,
+            import_prices[t] * dt,
+        )
+        ge = _var(
+            0.0,
+            feeder_exp_limits[t] if feeder_exp_limits is not None else None,
+            -min(export_prices[t], import_prices[t]) * dt,
+        )
+        grid_imp.append(gi)
+        balance.append([(gi, 1.0), (ge, -1.0)])
+
+    unidir_cols: list[list[int]] = []
+    for s in unidir_sessions:
+        cols = [_var(0.0, s.p_charge_max_kw, 0.0) for _ in range(s.t_arr, s.t_dep)]
+        for col, t in zip(cols, range(s.t_arr, s.t_dep), strict=True):
+            balance[t].append((col, -1.0))
+        _row(
+            ((col, dt_hours[t]) for col, t in zip(cols, range(s.t_arr, s.t_dep))),
+            s.required_ac_kwh,
+        )
+        unidir_cols.append(cols)
+
+    def _storage(
+        t_steps: range,
+        e_init: float,
+        retention: Sequence[float],
+        p_c_max: float,
+        p_d_max: float,
+        eta_c: float,
+        eta_d: float,
+        deg_c: float,
+        deg_d: float,
+        e_bounds: tuple[float, float],
+        e_last_bounds: tuple[float, float],
+    ) -> tuple[list[int], list[int]]:
+        charge: list[int] = []
+        discharge: list[int] = []
+        e_prev = -1
+        for t in t_steps:
+            dt = dt_hours[t]
+            c = _var(0.0, p_c_max, deg_c * dt)
+            d = _var(0.0, p_d_max, deg_d * dt)
+            lo, hi = e_last_bounds if t == t_steps[-1] else e_bounds
+            e = _var(lo, hi, 0.0)
+            terms = [(e, 1.0), (c, -eta_c * dt), (d, dt / eta_d)]
+            if e_prev < 0:
+                _row(terms, retention[t] * e_init)
+            else:
+                _row([*terms, (e_prev, -retention[t])], 0.0)
+            balance[t].extend(((c, -1.0), (d, 1.0)))
+            charge.append(c)
+            discharge.append(d)
+            e_prev = e
+        return charge, discharge
+
+    v2g_cols: list[tuple[list[int], list[int]]] = []
+    for v in v2g_sessions:
+        cap = v.battery_capacity_kwh
+        v2g_cols.append(
+            _storage(
+                range(v.t_arr, v.t_dep),
+                v.soc_init * cap,
+                [1.0] * horizon,
+                v.p_charge_max_kw,
+                v.p_discharge_max_kw,
+                v.charge_efficiency,
+                v.discharge_efficiency,
+                v.degradation_eur_per_kwh,
+                v.degradation_eur_per_kwh,
+                (v.soc_min * cap, v.soc_max * cap),
+                (v.soc_target * cap, v.soc_max * cap),
+            )
+        )
+
+    existing_peak = 0.0
+    if bess is not None and bess[0].capacity_kwh > 0.0:
+        cfg, gammas = bess
+        cap = cfg.capacity_kwh
+        existing_peak = cfg.existing_peak_kw
+        _storage(
+            range(horizon),
+            cfg.soc_init * cap,
+            gammas,
+            cfg.p_charge_max_kw,
+            cfg.p_discharge_max_kw,
+            cfg.eta_charge,
+            cfg.eta_discharge,
+            cfg.charge_degradation_eur_per_kwh,
+            cfg.discharge_degradation_eur_per_kwh,
+            (cfg.effective_soc_min * cap, cfg.soc_max * cap),
+            (cfg.soc_terminal_min * cap, cfg.soc_terminal_max * cap),
+        )
+    elif bess is not None:
+        existing_peak = bess[0].existing_peak_kw
+
+    for t in range(horizon):
+        _row(balance[t], base_net_load[t])
+
+    a_ub = None
+    b_ub = None
+    if peak_charge > 0.0:
+        peak = _var(existing_peak, None, peak_charge)
+        a_ub = _csc_matrix(
+            (
+                [1.0, -1.0] * horizon,
+                (
+                    [t for t in range(horizon) for _ in range(2)],
+                    [col for gi in grid_imp for col in (gi, peak)],
+                ),
+            ),
+            shape=(horizon, len(cost)),
+        )
+        b_ub = [0.0] * horizon
+
+    res = _linprog(
+        cost,
+        A_ub=a_ub,
+        b_ub=b_ub,
+        A_eq=_csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(len(b_eq), len(cost))),
+        b_eq=b_eq,
+        bounds=list(zip(lower, upper, strict=True)),
+        method="highs",
+        options={"primal_feasibility_tolerance": 1e-9},
+    )
+    if res.status != 0:
+        return None
+    x = res.x
+
+    def _clip(cols: Sequence[int], hi: float) -> list[float]:
+        return [min(hi, max(0.0, float(x[col]))) for col in cols]
+
+    unidir_kw = [
+        _clip(cols, s.p_charge_max_kw)
+        for s, cols in zip(unidir_sessions, unidir_cols, strict=True)
+    ]
+    v2g_charge_kw = [
+        _clip(c_cols, v.p_charge_max_kw)
+        for v, (c_cols, _) in zip(v2g_sessions, v2g_cols, strict=True)
+    ]
+    v2g_discharge_kw = [
+        _clip(d_cols, v.p_discharge_max_kw)
+        for v, (_, d_cols) in zip(v2g_sessions, v2g_cols, strict=True)
+    ]
+    return _FlexProfiles(
+        unidir_kw=unidir_kw,
+        unidir_delivered_ac_kwh=[
+            math.fsum(kw * dt_hours[s.t_arr + k] for k, kw in enumerate(prof))
+            for s, prof in zip(unidir_sessions, unidir_kw, strict=True)
+        ],
+        v2g_charge_kw=v2g_charge_kw,
+        v2g_discharge_kw=v2g_discharge_kw,
+        v2g_delivered_batt_kwh=[
+            max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
+            for v in v2g_sessions
+        ],
+        v2g_degradation_eur=math.fsum(
+            v.degradation_eur_per_kwh * (c + d) * dt_hours[v.t_arr + k]
+            for v, cp, dp in zip(
+                v2g_sessions, v2g_charge_kw, v2g_discharge_kw, strict=True
+            )
+            for k, (c, d) in enumerate(zip(cp, dp, strict=True))
+        ),
+    )
+
+
+def _heuristic_flex_profiles(
+    base_net_load: Sequence[float],
+    import_prices: Sequence[float],
+    export_prices: Sequence[float],
+    dt_hours: Sequence[float],
+    unidir_sessions: Sequence[_ShiftableSession],
+    v2g_sessions: Sequence[_V2GSession],
+    feeder_imp_limits: Sequence[float] | None,
+    feeder_exp_limits: Sequence[float] | None,
+    peak_charge: float,
+    base_unidir_profiles: Sequence[Sequence[float]],
+    base_unidir_delivered_ac: Sequence[float],
     *,
     allow_unserved_energy: bool,
-) -> dict[str, Any]:
+) -> _FlexProfiles:
+    """Coordinated schedule: EDF/max-flow, block coordinate descent, per-session V2G DP.
+
+    Raises ``ValueError`` when a session misses its target and unserved energy is
+    not allowed.
+    """
     horizon = len(base_net_load)
-
-    # 1) Uncoordinated ASAP baseline for all sessions (including V2G treated as unidirectional ASAP)
-    base_aircraft_kw = [0.0] * horizon
-    base_egse_kw = [0.0] * horizon
-    base_unidir_profiles: list[list[float]] = []
-    base_unidir_delivered_ac: list[float] = []
-    for s in unidir_sessions:
-        prof, deliv_ac = _asap_session_profile(
-            s.t_arr, s.t_dep, s.required_ac_kwh, s.p_charge_max_kw, dt_hours
-        )
-        base_unidir_profiles.append(prof)
-        base_unidir_delivered_ac.append(deliv_ac)
-        target_arr = base_aircraft_kw if s.category == "aircraft" else base_egse_kw
-        for offset, kw in enumerate(prof):
-            target_arr[s.t_arr + offset] = math.fsum((target_arr[s.t_arr + offset], kw))
-
-    base_v2g_profiles: list[list[float]] = []
-    base_v2g_delivered_ac: list[float] = []
-    base_v2g_delivered_batt: list[float] = []
-    for v in v2g_sessions:
-        req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
-        req_ac = req_batt / v.charge_efficiency
-        prof, deliv_ac = _asap_session_profile(
-            v.t_arr, v.t_dep, req_ac, v.p_charge_max_kw, dt_hours
-        )
-        base_v2g_profiles.append(prof)
-        base_v2g_delivered_ac.append(deliv_ac)
-        base_v2g_delivered_batt.append(min(req_batt, deliv_ac * v.charge_efficiency))
-        for offset, kw in enumerate(prof):
-            base_egse_kw[v.t_arr + offset] = math.fsum(
-                (base_egse_kw[v.t_arr + offset], kw)
-            )
-
-    base_total_net_load = [
-        math.fsum((b, a, e))
-        for b, a, e in zip(base_net_load, base_aircraft_kw, base_egse_kw, strict=True)
-    ]
 
     # 2) Coordinated smart charging for unidirectional sessions
     n_unidir = len(unidir_sessions)
@@ -3264,7 +3486,6 @@ def _schedule_sessions_core(
             )
 
     # 3) Coordinated V2G sessions via exact Slope Trick DP on each session window
-    flex_v2g_net_profiles: list[list[float]] = []
     flex_v2g_charge_profiles: list[list[float]] = []
     flex_v2g_discharge_profiles: list[list[float]] = []
     flex_v2g_delivered_batt: list[float] = []
@@ -3356,7 +3577,6 @@ def _schedule_sessions_core(
                         f"V2G eGSE session {v.session_id} infeasible under feeder/target constraints"
                     )
                 flex_unidir_profiles, flex_unidir_deliv_ac, v2g_charge = joint
-                flex_v2g_net_profiles = v2g_charge
                 flex_v2g_charge_profiles = [list(p) for p in v2g_charge]
                 flex_v2g_discharge_profiles = [
                     [0.0] * (s.t_dep - s.t_arr) for s in v2g_sessions
@@ -3380,7 +3600,6 @@ def _schedule_sessions_core(
             )
             deliv_batt = min(req_batt, fb_deliv_ac * v.charge_efficiency)
             flex_v2g_delivered_batt.append(deliv_batt)
-            flex_v2g_net_profiles.append(fb_p)
             flex_v2g_charge_profiles.append(list(fb_p))
             flex_v2g_discharge_profiles.append([0.0] * w)
             for offset, kw in enumerate(fb_p):
@@ -3393,12 +3612,107 @@ def _schedule_sessions_core(
                 )
             ]
             flex_v2g_delivered_batt.append(req_batt)
-            flex_v2g_net_profiles.append(net_p)
             flex_v2g_charge_profiles.append(v_sol.bess_charge_kw)
             flex_v2g_discharge_profiles.append(v_sol.bess_discharge_kw)
             v2g_deg_cost_terms.append(v_sol.degradation_cost_eur)
             for offset, kw in enumerate(net_p):
                 agg_load[a + offset] = math.fsum((agg_load[a + offset], kw))
+
+    return _FlexProfiles(
+        unidir_kw=flex_unidir_profiles,
+        unidir_delivered_ac_kwh=flex_unidir_deliv_ac,
+        v2g_charge_kw=flex_v2g_charge_profiles,
+        v2g_discharge_kw=flex_v2g_discharge_profiles,
+        v2g_delivered_batt_kwh=flex_v2g_delivered_batt,
+        v2g_degradation_eur=math.fsum(v2g_deg_cost_terms),
+    )
+
+
+def _schedule_sessions_core(
+    base_net_load: Sequence[float],
+    import_prices: Sequence[float],
+    export_prices: Sequence[float],
+    dt_hours: Sequence[float],
+    unidir_sessions: Sequence[_ShiftableSession],
+    v2g_sessions: Sequence[_V2GSession],
+    feeder_imp_limits: Sequence[float] | None,
+    feeder_exp_limits: Sequence[float] | None,
+    peak_charge: float,
+    *,
+    allow_unserved_energy: bool,
+    flex: _FlexProfiles | None = None,
+) -> dict[str, Any]:
+    """Baseline (ASAP) vs coordinated session schedule with per-session metrics.
+
+    ``flex`` supplies a precomputed coordinated schedule (the exact joint LP);
+    by default the heuristic in ``_heuristic_flex_profiles`` computes it.
+    """
+    horizon = len(base_net_load)
+
+    # 1) Uncoordinated ASAP baseline for all sessions (including V2G treated as unidirectional ASAP)
+    base_aircraft_kw = [0.0] * horizon
+    base_egse_kw = [0.0] * horizon
+    base_unidir_profiles: list[list[float]] = []
+    base_unidir_delivered_ac: list[float] = []
+    for s in unidir_sessions:
+        prof, deliv_ac = _asap_session_profile(
+            s.t_arr, s.t_dep, s.required_ac_kwh, s.p_charge_max_kw, dt_hours
+        )
+        base_unidir_profiles.append(prof)
+        base_unidir_delivered_ac.append(deliv_ac)
+        target_arr = base_aircraft_kw if s.category == "aircraft" else base_egse_kw
+        for offset, kw in enumerate(prof):
+            target_arr[s.t_arr + offset] = math.fsum((target_arr[s.t_arr + offset], kw))
+
+    base_v2g_profiles: list[list[float]] = []
+    base_v2g_delivered_ac: list[float] = []
+    base_v2g_delivered_batt: list[float] = []
+    for v in v2g_sessions:
+        req_batt = max(0.0, (v.soc_target - v.soc_init) * v.battery_capacity_kwh)
+        req_ac = req_batt / v.charge_efficiency
+        prof, deliv_ac = _asap_session_profile(
+            v.t_arr, v.t_dep, req_ac, v.p_charge_max_kw, dt_hours
+        )
+        base_v2g_profiles.append(prof)
+        base_v2g_delivered_ac.append(deliv_ac)
+        base_v2g_delivered_batt.append(min(req_batt, deliv_ac * v.charge_efficiency))
+        for offset, kw in enumerate(prof):
+            base_egse_kw[v.t_arr + offset] = math.fsum(
+                (base_egse_kw[v.t_arr + offset], kw)
+            )
+
+    base_total_net_load = [
+        math.fsum((b, a, e))
+        for b, a, e in zip(base_net_load, base_aircraft_kw, base_egse_kw, strict=True)
+    ]
+
+    exact_schedule = flex is not None
+    if flex is None:
+        flex = _heuristic_flex_profiles(
+            base_net_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            unidir_sessions,
+            v2g_sessions,
+            feeder_imp_limits,
+            feeder_exp_limits,
+            peak_charge,
+            base_unidir_profiles,
+            base_unidir_delivered_ac,
+            allow_unserved_energy=allow_unserved_energy,
+        )
+    flex_unidir_profiles = flex.unidir_kw
+    flex_unidir_deliv_ac = flex.unidir_delivered_ac_kwh
+    flex_v2g_charge_profiles = flex.v2g_charge_kw
+    flex_v2g_discharge_profiles = flex.v2g_discharge_kw
+    flex_v2g_net_profiles = [
+        [c - dis for c, dis in zip(cp, dp, strict=True)]
+        for cp, dp in zip(
+            flex_v2g_charge_profiles, flex_v2g_discharge_profiles, strict=True
+        )
+    ]
+    flex_v2g_delivered_batt = flex.v2g_delivered_batt_kwh
 
     # Assemble flexible aircraft & eGSE aggregate profiles
     flex_aircraft_kw = [0.0] * horizon
@@ -3419,7 +3733,7 @@ def _schedule_sessions_core(
     ]
 
     # Ensure charging coordination alone is never worse than ASAP when feeder-feasible
-    v2g_deg_cost = math.fsum(v2g_deg_cost_terms)
+    v2g_deg_cost = flex.v2g_degradation_eur
     base_cost = _evaluate_load_cost(
         base_total_net_load, import_prices, export_prices, dt_hours, peak_charge
     )
@@ -3442,7 +3756,8 @@ def _schedule_sessions_core(
             -v <= lim + _FEAS_TOL
             for v, lim in zip(base_total_net_load, feeder_exp_limits, strict=True)
         )
-    if base_feeder_ok and flex_cost > base_cost + 1e-9:
+    # (Skipped for the exact LP schedule: it already minimises this cost under caps.)
+    if not exact_schedule and base_feeder_ok and flex_cost > base_cost + 1e-9:
         flex_aircraft_kw = list(base_aircraft_kw)
         flex_egse_kw = list(base_egse_kw)
         flex_total_net_load = list(base_total_net_load)
@@ -3587,7 +3902,30 @@ def schedule_egse_and_aircraft_charging(params: Mapping[str, Any]) -> dict[str, 
         dt_hours,
         allow_unserved_energy=allow_unserved,
     )
-    return _schedule_sessions_core(
+    try:
+        sched: dict[str, Any] | None = _schedule_sessions_core(
+            base_net_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            unidir,
+            v2g,
+            feeder_imp,
+            feeder_exp,
+            peak_charge,
+            allow_unserved_energy=allow_unserved,
+        )
+        heuristic_error: ValueError | None = None
+    except ValueError as exc:
+        sched = None
+        heuristic_error = exc
+    if sched is not None and not _exceeds_feeder_caps(
+        sched["flexible_total_net_load_kw"], feeder_imp, feeder_exp
+    ):
+        return sched
+    # The heuristic missed a target or a feeder cap: the exact joint LP finds a
+    # compliant schedule whenever one exists.
+    lp_flex = _joint_lp_flex_profiles(
         base_net_load,
         import_prices,
         export_prices,
@@ -3597,8 +3935,24 @@ def schedule_egse_and_aircraft_charging(params: Mapping[str, Any]) -> dict[str, 
         feeder_imp,
         feeder_exp,
         peak_charge,
-        allow_unserved_energy=allow_unserved,
     )
+    if lp_flex is not None:
+        return _schedule_sessions_core(
+            base_net_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            unidir,
+            v2g,
+            feeder_imp,
+            feeder_exp,
+            peak_charge,
+            allow_unserved_energy=allow_unserved,
+            flex=lp_flex,
+        )
+    if sched is None:
+        raise ValueError(str(heuristic_error)) from heuristic_error
+    return sched
 
 
 # ---------------------------------------------------------------------------
@@ -4028,6 +4382,10 @@ def _joint_bess_reserve_candidates_kw(
             retention_from_0 *= gammas[k]
             if k > 0:
                 retention_from_1 *= gammas[k]
+            if retention_from_1 < _MIN_RETENTION_FACTOR:
+                # Charge drawn at t=0 has all but decayed by step k (product
+                # underflow): the model cannot certify this horizon, so skip it.
+                break
             need = max(
                 need_prev,
                 (lower[k] - e_init * retention_from_0)
@@ -4035,18 +4393,19 @@ def _joint_bess_reserve_candidates_kw(
             )
             deadline_kwh[k] = need - need_prev
             need_prev = need
-        reserve = _joint_bess_reserve_flow_kw(
-            demands,
-            slot_cap_kwh,
-            dt_hours,
-            deadline_kwh,
-            0.0,
-            [math.inf] * horizon,
-            bess_cfg.p_charge_max_kw,
-            0.0,
-        )
-        if reserve is not None:
-            candidates.append(reserve)
+        else:
+            reserve = _joint_bess_reserve_flow_kw(
+                demands,
+                slot_cap_kwh,
+                dt_hours,
+                deadline_kwh,
+                0.0,
+                [math.inf] * horizon,
+                bess_cfg.p_charge_max_kw,
+                0.0,
+            )
+            if reserve is not None:
+                candidates.append(reserve)
 
     # 3) As-late-as-possible charging of exactly what ``lower`` forces.
     alap = [0.0] * horizon
@@ -4253,34 +4612,42 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
 
     charging_feeder_imp, charging_feeder_exp = _scaled_charging_limits(1.0, 1.0)
 
-    sched = _schedule_sessions_core(
-        base_fixed_net_load,
-        import_prices,
-        export_prices,
-        dt_hours,
-        unidir_sessions,
-        v2g_sessions,
-        charging_feeder_imp,
-        charging_feeder_exp,
-        bess_cfg.peak_demand_charge_eur_per_kw,
-        allow_unserved_energy=allow_unserved,
-    )
+    try:
+        sched: dict[str, Any] | None = _schedule_sessions_core(
+            base_fixed_net_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            unidir_sessions,
+            v2g_sessions,
+            charging_feeder_imp,
+            charging_feeder_exp,
+            bess_cfg.peak_demand_charge_eur_per_kw,
+            allow_unserved_energy=allow_unserved,
+        )
+        heuristic_error: ValueError | None = None
+    except ValueError as exc:
+        # The retries and the exact joint LP below may still find a schedule.
+        sched = None
+        heuristic_error = exc
 
-    baseline_net_load: list[float] = sched["baseline_total_net_load_kw"]
-    flexible_net_load: list[float] = sched["flexible_total_net_load_kw"]
-    v2g_deg_cost: float = sched["v2g_degradation_cost_eur"]
-
-    # 3) Solve exact BESS dispatch on flexible load AND evaluate baseline strictly
-    flex_bess_sol, flex_peak_iters = _solve_bess_with_peak_charge(
-        flexible_net_load,
-        import_prices,
-        export_prices,
-        dt_hours,
-        gammas,
-        bess_cfg,
-        feeder_imp,
-        feeder_exp,
-    )
+    flexible_net_load: list[float] = []
+    v2g_deg_cost = 0.0
+    flex_bess_sol, flex_peak_iters = _infeasible_solution(), 0
+    if sched is not None:
+        flexible_net_load = sched["flexible_total_net_load_kw"]
+        v2g_deg_cost = sched["v2g_degradation_cost_eur"]
+        # 3) Solve exact BESS dispatch on flexible load AND evaluate baseline strictly
+        flex_bess_sol, flex_peak_iters = _solve_bess_with_peak_charge(
+            flexible_net_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            gammas,
+            bess_cfg,
+            feeder_imp,
+            feeder_exp,
+        )
 
     # If multi-step BESS energy coupling makes the pre-BESS assisted schedule infeasible
     # under strict feeder caps, re-run charging with tightened / zero BESS assist, and
@@ -4371,6 +4738,56 @@ def simulate_airport_egse_microgrid(params: Mapping[str, Any]) -> dict[str, Any]
                 v2g_deg_cost = cand_sched["v2g_degradation_cost_eur"]
                 flex_bess_sol = cand_bess_sol
                 flex_peak_iters = cand_peak_iters
+
+    # Every heuristic candidate failed: schedule sessions, V2G and BESS in one exact
+    # LP under the real feeder caps (export relief, V2G discharge; issue #443).
+    if not flex_bess_sol.feasible:
+        lp_flex = _joint_lp_flex_profiles(
+            base_fixed_net_load,
+            import_prices,
+            export_prices,
+            dt_hours,
+            unidir_sessions,
+            v2g_sessions,
+            feeder_imp,
+            feeder_exp,
+            bess_cfg.peak_demand_charge_eur_per_kw,
+            (bess_cfg, gammas),
+        )
+        if lp_flex is not None:
+            lp_sched = _schedule_sessions_core(
+                base_fixed_net_load,
+                import_prices,
+                export_prices,
+                dt_hours,
+                unidir_sessions,
+                v2g_sessions,
+                feeder_imp,
+                feeder_exp,
+                bess_cfg.peak_demand_charge_eur_per_kw,
+                allow_unserved_energy=allow_unserved,
+                flex=lp_flex,
+            )
+            lp_bess_sol, lp_peak_iters = _solve_bess_with_peak_charge(
+                lp_sched["flexible_total_net_load_kw"],
+                import_prices,
+                export_prices,
+                dt_hours,
+                gammas,
+                bess_cfg,
+                feeder_imp,
+                feeder_exp,
+            )
+            if lp_bess_sol.feasible:
+                sched = lp_sched
+                flexible_net_load = lp_sched["flexible_total_net_load_kw"]
+                v2g_deg_cost = lp_sched["v2g_degradation_cost_eur"]
+                flex_bess_sol = lp_bess_sol
+                flex_peak_iters = lp_peak_iters
+
+    if sched is None:
+        raise ValueError(str(heuristic_error)) from heuristic_error
+    baseline_net_load: list[float] = sched["baseline_total_net_load_kw"]
 
     base_bess_sol, base_peak_iters = _solve_bess_with_peak_charge(
         baseline_net_load,
