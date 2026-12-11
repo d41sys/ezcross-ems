@@ -7,6 +7,7 @@ builds the log so filtering, ordering and pagination stay in SQL.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
@@ -47,8 +48,100 @@ _EDIT_THRESHOLD = timedelta(seconds=2)
 # Launching a forecast run stamps the task (latest_experiment_id); not a config edit.
 _RUN_STAMP_WINDOW = timedelta(seconds=10)
 
+MAX_ACTIVITY_LIMIT = 100
+MAX_SEARCH_LENGTH = 200
+
+_VALID_CATEGORIES: frozenset[str] = frozenset(
+    {
+        "environment",
+        "simulation",
+        "forecast",
+        "optimisation",
+        "schedule",
+        "dataset",
+    }
+)
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+
 # A column-valued expression: a Core expression or an ORM-mapped attribute.
 _Expr = ColumnElement[Any] | QueryableAttribute[Any]
+
+
+def _require_positive_int(value: Any, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{field_name} must be a positive integer")
+    return value
+
+
+def _require_non_negative_int(value: Any, field_name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{field_name} must be a non-negative integer")
+    return value
+
+
+def _validate_categories(categories: Sequence[ActivityCategory] | None) -> list[str]:
+    if categories is None:
+        return []
+    if isinstance(categories, (str, bytes)) or not isinstance(categories, Sequence):
+        raise ValueError("categories must be a sequence of activity categories")
+    validated: list[str] = []
+    seen: set[str] = set()
+    for category in categories:
+        if not isinstance(category, str) or category not in _VALID_CATEGORIES:
+            raise ValueError(f"Invalid activity category: {category!r}")
+        if category not in seen:
+            seen.add(category)
+            validated.append(category)
+    return validated
+
+
+def _validate_environment_ids(environment_ids: Sequence[int] | None) -> list[int]:
+    if environment_ids is None:
+        return []
+    if isinstance(environment_ids, (str, bytes)) or not isinstance(
+        environment_ids, Sequence
+    ):
+        raise ValueError("environment_ids must be a sequence of positive integers")
+    validated: list[int] = []
+    seen: set[int] = set()
+    for env_id in environment_ids:
+        clean_id = _require_positive_int(env_id, "environment_id")
+        if clean_id not in seen:
+            seen.add(clean_id)
+            validated.append(clean_id)
+    return validated
+
+
+def _sanitize_search(search: str | None) -> str:
+    if search is None:
+        return ""
+    if not isinstance(search, str):
+        raise ValueError("search must be a string")
+    cleaned = _CONTROL_CHARS_RE.sub(" ", search).strip()
+    if len(cleaned) > MAX_SEARCH_LENGTH:
+        raise ValueError(f"search exceeds maximum length of {MAX_SEARCH_LENGTH}")
+    return cleaned
+
+
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE/ILIKE metacharacters so user queries match literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _sanitize_output_text(value: Any, *, default: str = "") -> str:
+    if value is None:
+        return default
+    raw = value if isinstance(value, str) else str(value)
+    cleaned = _CONTROL_CHARS_RE.sub(" ", raw).strip()
+    return cleaned if cleaned else default
+
+
+def _sanitize_optional_output_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    raw = value if isinstance(value, str) else str(value)
+    cleaned = _CONTROL_CHARS_RE.sub(" ", raw).strip()
+    return cleaned if cleaned else None
 
 
 def _text(value: str | None) -> ColumnElement[str]:
@@ -102,6 +195,7 @@ def _lower(column: _Expr) -> ColumnElement[str]:
 
 
 def _activity_union(user_id: int) -> Subquery:
+    validated_user_id = _require_positive_int(user_id, "user_id")
     env = Environment
 
     def environment_entry(action: str, occurred_at: _Expr) -> Select[*tuple[Any, ...]]:
@@ -122,10 +216,11 @@ def _activity_union(user_id: int) -> Subquery:
         )
 
     env_created = environment_entry("created", env.created_at).where(
-        env.user_id == user_id
+        env.user_id == validated_user_id
     )
     env_updated = environment_entry("updated", env.updated_at).where(
-        env.user_id == user_id, env.updated_at > env.created_at + _EDIT_THRESHOLD
+        env.user_id == validated_user_id,
+        env.updated_at > env.created_at + _EDIT_THRESHOLD,
     )
 
     run = EnvironmentRun
@@ -146,7 +241,7 @@ def _activity_union(user_id: int) -> Subquery:
             occurred_at=run.created_at,
         )
         .join(env, env.id == run.environment_id)
-        .where(env.user_id == user_id)
+        .where(env.user_id == validated_user_id)
     )
 
     simulations = (
@@ -169,7 +264,7 @@ def _activity_union(user_id: int) -> Subquery:
         .join(Strategy, Strategy.id == Simulation.strategy_id)
         .join(Scenario, Scenario.id == Strategy.scenario_id)
         .join(env, env.id == Scenario.environment_id)
-        .where(env.user_id == user_id)
+        .where(env.user_id == validated_user_id)
     )
 
     exp = Experiment
@@ -191,8 +286,10 @@ def _activity_union(user_id: int) -> Subquery:
             actor_id=exp.created_by,
             occurred_at=exp.created_at,
         )
-        .outerjoin(env, (env.id == exp.environment_id) & (env.user_id == user_id))
-        .where(exp.created_by == user_id)
+        .outerjoin(
+            env, (env.id == exp.environment_id) & (env.user_id == validated_user_id)
+        )
+        .where(exp.created_by == validated_user_id)
     )
 
     task = ForecastTask
@@ -215,14 +312,18 @@ def _activity_union(user_id: int) -> Subquery:
         )
 
     tasks_created = task_entry("created", task.created_at).where(
-        task.owner_id == user_id
+        task.owner_id == validated_user_id
     )
     latest_run = aliased(Experiment)
     tasks_updated = (
         task_entry("updated", task.updated_at)
-        .outerjoin(latest_run, latest_run.id == task.latest_experiment_id)
+        .outerjoin(
+            latest_run,
+            (latest_run.id == task.latest_experiment_id)
+            & (latest_run.created_by == validated_user_id),
+        )
         .where(
-            task.owner_id == user_id,
+            task.owner_id == validated_user_id,
             task.updated_at > task.created_at + _EDIT_THRESHOLD,
             or_(
                 latest_run.id.is_(None),
@@ -248,7 +349,7 @@ def _activity_union(user_id: int) -> Subquery:
         schedule_id=sched.id,
         actor_id=sched.owner_id,
         occurred_at=sched.created_at,
-    ).where(sched.owner_id == user_id)
+    ).where(sched.owner_id == validated_user_id)
 
     ds = Dataset
     datasets = _entry(
@@ -265,7 +366,7 @@ def _activity_union(user_id: int) -> Subquery:
         schedule_id=None,
         actor_id=ds.uploaded_by,
         occurred_at=ds.created_at,
-    ).where(ds.uploaded_by == user_id)
+    ).where(ds.uploaded_by == validated_user_id)
 
     return union_all(
         env_created,
@@ -292,7 +393,18 @@ async def list_activity(
     limit: int = 30,
 ) -> tuple[list[ActivityItem], int]:
     """Return one page of changes, or one row per current inventory item."""
-    log = _activity_union(user_id)
+    if db is None:
+        raise ValueError("db session is required")
+    validated_user_id = _require_positive_int(user_id, "user_id")
+    if not isinstance(inventory, bool):
+        raise ValueError("inventory must be a boolean")
+    validated_skip = _require_non_negative_int(skip, "skip")
+    effective_limit = min(_require_positive_int(limit, "limit"), MAX_ACTIVITY_LIMIT)
+    valid_categories = _validate_categories(categories)
+    valid_env_ids = _validate_environment_ids(environment_ids)
+    needle = _sanitize_search(search)
+
+    log = _activity_union(validated_user_id)
 
     filters: list[ColumnElement[bool]] = []
     if inventory:
@@ -302,35 +414,40 @@ async def list_activity(
                 log.c.object_type.not_in(("forecast_task", "schedule")),
             )
         )
-    if categories:
-        filters.append(log.c.category.in_(list(categories)))
-    if environment_ids:
-        filters.append(log.c.environment_id.in_(list(environment_ids)))
-    needle = (search or "").strip()
+    if valid_categories:
+        filters.append(log.c.category.in_(valid_categories))
+    if valid_env_ids:
+        filters.append(log.c.environment_id.in_(valid_env_ids))
     if needle:
-        pattern = f"%{needle}%"
+        pattern = f"%{_escape_like(needle)}%"
         filters.append(
             or_(
-                log.c.object_name.ilike(pattern),
-                log.c.environment_name.ilike(pattern),
-                log.c.detail.ilike(pattern),
+                log.c.object_name.ilike(pattern, escape="\\"),
+                log.c.environment_name.ilike(pattern, escape="\\"),
+                log.c.detail.ilike(pattern, escape="\\"),
             )
         )
     where = and_(*filters) if filters else None
 
     count_stmt = select(func.count()).select_from(log)
+    if where is not None:
+        count_stmt = count_stmt.where(where)
+
+    raw_total = (await db.execute(count_stmt)).scalar_one()
+    total = max(0, int(raw_total or 0))
+    if total == 0 or validated_skip >= total:
+        return [], total
+
     page_stmt = (
         select(log, User.name.label("actor_name"))
         .outerjoin(User, User.id == log.c.actor_id)
         .order_by(log.c.occurred_at.desc(), log.c.object_type, log.c.object_id.desc())
-        .offset(skip)
-        .limit(limit)
+        .offset(validated_skip)
+        .limit(effective_limit)
     )
     if where is not None:
-        count_stmt = count_stmt.where(where)
         page_stmt = page_stmt.where(where)
 
-    total = (await db.execute(count_stmt)).scalar_one()
     rows = (await db.execute(page_stmt)).mappings().all()
     items = [
         ActivityItem(
@@ -339,14 +456,14 @@ async def list_activity(
             action=row["action"],
             object_type=row["object_type"],
             object_id=row["object_id"],
-            object_name=row["object_name"],
-            status=row["status"],
-            detail=row["detail"],
+            object_name=_sanitize_output_text(row["object_name"], default="Unknown"),
+            status=_sanitize_optional_output_text(row["status"]),
+            detail=_sanitize_optional_output_text(row["detail"]),
             environment_id=row["environment_id"],
-            environment_name=row["environment_name"],
+            environment_name=_sanitize_optional_output_text(row["environment_name"]),
             forecast_task_id=row["forecast_task_id"],
             schedule_id=row["schedule_id"],
-            actor_name=row["actor_name"],
+            actor_name=_sanitize_optional_output_text(row["actor_name"]),
             occurred_at=row["occurred_at"],
         )
         for row in rows
