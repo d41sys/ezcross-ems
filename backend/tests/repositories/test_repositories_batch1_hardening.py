@@ -623,7 +623,9 @@ async def test_strategy_scope_invariants_pagination_and_tenant_scoping() -> None
             lec_id=None,
             algorithm=AlgorithmType.MILP,
         ),
-        StrategyCreate(
+        # Bypass schema validation: StrategyCreate itself rejects blank names
+        # (asserted below); the repository guard is defense in depth.
+        StrategyCreate.model_construct(
             name="   ",
             scope=SimulationScope.NETWORK,
             building_id=None,
@@ -634,6 +636,14 @@ async def test_strategy_scope_invariants_pagination_and_tenant_scoping() -> None
     for case in invalid_cases:
         with pytest.raises(ValueError):
             await strategy_repo.create_strategy(db, 1, case)
+    with pytest.raises(ValueError, match="whitespace-only"):
+        StrategyCreate(
+            name="   ",
+            scope=SimulationScope.NETWORK,
+            building_id=None,
+            lec_id=None,
+            algorithm=AlgorithmType.MILP,
+        )
 
     valid = StrategyCreate(
         name="  MILP Building  ",

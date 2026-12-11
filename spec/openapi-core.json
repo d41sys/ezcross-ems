@@ -30,6 +30,7 @@
         "description": "AI decision audit log response.",
         "properties": {
           "algorithm": {
+            "minLength": 1,
             "title": "Algorithm",
             "type": "string"
           },
@@ -39,6 +40,7 @@
             "type": "string"
           },
           "decision_type": {
+            "minLength": 1,
             "title": "Decision Type",
             "type": "string"
           },
@@ -336,6 +338,7 @@
         "description": "Single algorithm recommendation with rationale.",
         "properties": {
           "algorithm": {
+            "minLength": 1,
             "title": "Algorithm",
             "type": "string"
           },
@@ -349,6 +352,8 @@
           "estimated_optimality_pct": {
             "anyOf": [
               {
+                "maximum": 100.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -361,6 +366,7 @@
           "estimated_runtime_s": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -376,16 +382,19 @@
             "type": "boolean"
           },
           "label": {
+            "minLength": 1,
             "title": "Label",
             "type": "string"
           },
           "rationale": {
             "description": "Human-readable rationale",
+            "minLength": 1,
             "title": "Rationale",
             "type": "string"
           },
           "scope_compatibility": {
             "description": "BUILDING, DISTRICT, or ANY",
+            "minLength": 1,
             "title": "Scope Compatibility",
             "type": "string"
           }
@@ -555,11 +564,13 @@
         "properties": {
           "algorithm_type": {
             "description": "Category: Deep Reinforcement Learning, Mathematical Optimization, or Heuristic",
+            "minLength": 1,
             "title": "Algorithm Type",
             "type": "string"
           },
           "algorithm_used": {
             "description": "Algorithm name",
+            "minLength": 1,
             "title": "Algorithm Used",
             "type": "string"
           },
@@ -570,6 +581,7 @@
           },
           "objective": {
             "description": "Optimization objective",
+            "minLength": 1,
             "title": "Objective",
             "type": "string"
           },
@@ -588,6 +600,7 @@
           "solve_time_s": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -612,6 +625,7 @@
           "violations": {
             "default": 0,
             "description": "Number of constraint violations",
+            "minimum": 0.0,
             "title": "Violations",
             "type": "integer"
           }
@@ -652,10 +666,12 @@
             "type": "integer"
           },
           "method_version": {
+            "minLength": 1,
             "title": "Method Version",
             "type": "string"
           },
           "provider": {
+            "minLength": 1,
             "title": "Provider",
             "type": "string"
           },
@@ -672,22 +688,27 @@
             "title": "Quality Summary"
           },
           "scope": {
+            "minLength": 1,
             "title": "Scope",
             "type": "string"
           },
           "status": {
+            "minLength": 1,
             "title": "Status",
             "type": "string"
           },
           "target": {
+            "minLength": 1,
             "title": "Target",
             "type": "string"
           },
           "version": {
+            "minimum": 1.0,
             "title": "Version",
             "type": "integer"
           },
           "workload": {
+            "minLength": 1,
             "title": "Workload",
             "type": "string"
           },
@@ -730,6 +751,7 @@
           "building_id": {
             "anyOf": [
               {
+                "exclusiveMinimum": 0.0,
                 "type": "integer"
               },
               {
@@ -747,8 +769,8 @@
           "efficiency": {
             "anyOf": [
               {
+                "exclusiveMinimum": 0.0,
                 "maximum": 1.0,
-                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -1275,11 +1297,13 @@
           },
           "requirement": {
             "description": "EU AI Act requirement description",
+            "minLength": 1,
             "title": "Requirement",
             "type": "string"
           },
           "status": {
             "description": "Status: completed, pending, or not-applicable",
+            "minLength": 1,
             "title": "Status",
             "type": "string"
           }
@@ -1297,6 +1321,7 @@
           "certification_status": {
             "default": "Self-assessed",
             "description": "Certification status",
+            "minLength": 1,
             "title": "Certification Status",
             "type": "string"
           },
@@ -1324,12 +1349,14 @@
           "regulation": {
             "default": "EU AI Act (Regulation 2024/1689)",
             "description": "Regulation reference",
+            "minLength": 1,
             "title": "Regulation",
             "type": "string"
           },
           "risk_category": {
             "default": "High-risk AI system",
             "description": "Risk classification",
+            "minLength": 1,
             "title": "Risk Category",
             "type": "string"
           }
@@ -1342,6 +1369,7 @@
         "properties": {
           "certification_status": {
             "default": "Self-assessed",
+            "minLength": 1,
             "title": "Certification Status",
             "type": "string"
           },
@@ -1366,11 +1394,13 @@
           },
           "regulation": {
             "default": "EU AI Act (Regulation 2024/1689)",
+            "minLength": 1,
             "title": "Regulation",
             "type": "string"
           },
           "risk_category": {
             "default": "High-risk AI system",
+            "minLength": 1,
             "title": "Risk Category",
             "type": "string"
           }
@@ -1383,6 +1413,7 @@
         "properties": {
           "algorithm": {
             "description": "Algorithm used",
+            "minLength": 1,
             "title": "Algorithm",
             "type": "string"
           },
@@ -1419,6 +1450,7 @@
           },
           "status": {
             "description": "Simulation status",
+            "minLength": 1,
             "title": "Status",
             "type": "string"
           },
@@ -1460,6 +1492,7 @@
           },
           "generated_at": {
             "description": "Report generation timestamp (ISO)",
+            "minLength": 1,
             "title": "Generated At",
             "type": "string"
           },
@@ -1479,6 +1512,7 @@
           },
           "report_id": {
             "description": "Unique report identifier",
+            "minLength": 1,
             "title": "Report Id",
             "type": "string"
           },
@@ -1512,6 +1546,7 @@
       "CounterfactualProposalCreate": {
         "properties": {
           "baseline_experiment_id": {
+            "minimum": 1.0,
             "title": "Baseline Experiment Id",
             "type": "integer"
           },
@@ -1550,6 +1585,7 @@
             "type": "object"
           },
           "content_hash": {
+            "minLength": 1,
             "title": "Content Hash",
             "type": "string"
           },
@@ -1573,10 +1609,12 @@
             "type": "object"
           },
           "state": {
+            "minLength": 1,
             "title": "State",
             "type": "string"
           },
           "version": {
+            "minimum": 1.0,
             "title": "Version",
             "type": "integer"
           }
@@ -1615,6 +1653,7 @@
           },
           "parameter": {
             "description": "Parameter to change: battery_capacity, pv_capacity, ev_charging_shift, price_threshold",
+            "minLength": 1,
             "title": "Parameter",
             "type": "string"
           },
@@ -1718,6 +1757,180 @@
         "title": "DatasetCategory",
         "type": "string"
       },
+      "DatasetInspectRead": {
+        "description": "Detailed dataset inspection: version, hash, schema, sample rows, usage.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/DatasetCategory"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deduplicated": {
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "file_size_bytes": {
+            "title": "File Size Bytes",
+            "type": "integer"
+          },
+          "file_type": {
+            "$ref": "#/components/schemas/FileType"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "in_use_by": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetReferenceRead"
+            },
+            "title": "In Use By",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "previous_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version Id"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "sample_rows": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Sample Rows",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "uploaded_by": {
+            "title": "Uploaded By",
+            "type": "integer"
+          },
+          "validation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "version_count": {
+            "title": "Version Count",
+            "type": "integer"
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Id"
+          }
+        },
+        "required": [
+          "category",
+          "columns",
+          "content_hash",
+          "created_at",
+          "deduplicated",
+          "description",
+          "file_path",
+          "file_size_bytes",
+          "file_type",
+          "id",
+          "name",
+          "previous_version_id",
+          "row_count",
+          "sample_rows",
+          "updated_at",
+          "uploaded_by",
+          "version",
+          "version_count",
+          "workspace_id"
+        ],
+        "title": "DatasetInspectRead",
+        "type": "object"
+      },
       "DatasetPreviewResponse": {
         "properties": {
           "columns": {
@@ -1767,15 +1980,72 @@
         "title": "DatasetPreviewResponse",
         "type": "object"
       },
+      "DatasetReferenceRead": {
+        "description": "An active entity referencing a dataset (e.g., forecast task or experiment).",
+        "properties": {
+          "entity_id": {
+            "title": "Entity Id",
+            "type": "integer"
+          },
+          "entity_type": {
+            "title": "Entity Type",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "entity_id",
+          "entity_type"
+        ],
+        "title": "DatasetReferenceRead",
+        "type": "object"
+      },
       "DatasetResponse": {
         "properties": {
           "category": {
             "$ref": "#/components/schemas/DatasetCategory"
           },
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "deduplicated": {
+            "default": false,
+            "title": "Deduplicated",
+            "type": "boolean"
           },
           "description": {
             "anyOf": [
@@ -1787,6 +2057,10 @@
               }
             ],
             "title": "Description"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
           },
           "file_size_bytes": {
             "title": "File Size Bytes",
@@ -1815,6 +2089,17 @@
             "title": "Name",
             "type": "string"
           },
+          "previous_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version Id"
+          },
           "row_count": {
             "anyOf": [
               {
@@ -1841,12 +2126,18 @@
           "uploaded_by": {
             "title": "Uploaded By",
             "type": "integer"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
           "category",
           "created_at",
           "description",
+          "file_path",
           "file_size_bytes",
           "file_type",
           "id",
@@ -1858,6 +2149,90 @@
           "uploaded_by"
         ],
         "title": "DatasetResponse",
+        "type": "object"
+      },
+      "DatasetVersionRead": {
+        "description": "One version entry in a dataset's lineage.",
+        "properties": {
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Hash"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deduplicated": {
+            "default": false,
+            "title": "Deduplicated",
+            "type": "boolean"
+          },
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "file_size_bytes": {
+            "title": "File Size Bytes",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "previous_version_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Version Id"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "uploaded_by": {
+            "title": "Uploaded By",
+            "type": "integer"
+          },
+          "version": {
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "created_at",
+          "file_path",
+          "file_size_bytes",
+          "id",
+          "name",
+          "row_count",
+          "uploaded_by"
+        ],
+        "title": "DatasetVersionRead",
         "type": "object"
       },
       "EnvironmentCreate": {
@@ -2777,6 +3152,18 @@
             ],
             "title": "Dataset Id"
           },
+          "dataset_provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Provenance"
+          },
           "duration_sec": {
             "anyOf": [
               {
@@ -3194,6 +3581,18 @@
             ],
             "title": "Dataset Id"
           },
+          "dataset_provenance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Provenance"
+          },
           "duration_sec": {
             "anyOf": [
               {
@@ -3581,6 +3980,8 @@
           "fidelity_score": {
             "anyOf": [
               {
+                "maximum": 1.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -3613,6 +4014,7 @@
           "total_rules": {
             "default": 0,
             "description": "Total number of rules",
+            "minimum": 0.0,
             "title": "Total Rules",
             "type": "integer"
           }
@@ -3627,6 +4029,7 @@
         "description": "Feature importance summary for a single feature.",
         "properties": {
           "feature_name": {
+            "minLength": 1,
             "title": "Feature Name",
             "type": "string"
           },
@@ -3635,10 +4038,12 @@
             "type": "number"
           },
           "rank": {
+            "minimum": 1.0,
             "title": "Rank",
             "type": "integer"
           },
           "std_importance": {
+            "minimum": 0.0,
             "title": "Std Importance",
             "type": "number"
           }
@@ -3840,6 +4245,8 @@
           "latitude": {
             "anyOf": [
               {
+                "maximum": 90.0,
+                "minimum": -90.0,
                 "type": "number"
               },
               {
@@ -3852,6 +4259,8 @@
           "longitude": {
             "anyOf": [
               {
+                "maximum": 180.0,
+                "minimum": -180.0,
                 "type": "number"
               },
               {
@@ -4696,6 +5105,7 @@
           "dataset_id": {
             "anyOf": [
               {
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -4756,6 +5166,8 @@
           },
           "model_id": {
             "default": "auto",
+            "maxLength": 128,
+            "minLength": 1,
             "title": "Model Id",
             "type": "string"
           },
@@ -4853,6 +5265,7 @@
           "workspace_id": {
             "anyOf": [
               {
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -5210,6 +5623,7 @@
           "dataset_id": {
             "anyOf": [
               {
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -5304,6 +5718,8 @@
           "model_id": {
             "anyOf": [
               {
+                "maxLength": 128,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -5426,6 +5842,7 @@
           "workspace_id": {
             "anyOf": [
               {
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -5491,10 +5908,12 @@
       "HistoricalCrawlRequest": {
         "properties": {
           "end_date": {
+            "minLength": 1,
             "title": "End Date",
             "type": "string"
           },
           "endpoint": {
+            "maxLength": 512,
             "minLength": 1,
             "title": "Endpoint",
             "type": "string"
@@ -5506,6 +5925,7 @@
             "type": "string"
           },
           "start_date": {
+            "minLength": 1,
             "title": "Start Date",
             "type": "string"
           }
@@ -5536,15 +5956,18 @@
           },
           "explanation": {
             "description": "Human-readable explanation text",
+            "minLength": 1,
             "title": "Explanation",
             "type": "string"
           },
           "hour": {
+            "minimum": 0.0,
             "title": "Hour",
             "type": "integer"
           },
           "level": {
             "description": "simple or detailed",
+            "minLength": 1,
             "title": "Level",
             "type": "string"
           },
@@ -5621,6 +6044,7 @@
           },
           "name": {
             "maxLength": 255,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
@@ -5849,6 +6273,7 @@
           "total_overrides": {
             "default": 0,
             "description": "Total number of overrides",
+            "minimum": 0.0,
             "title": "Total Overrides",
             "type": "integer"
           }
@@ -5891,6 +6316,7 @@
           "dataset_id": {
             "anyOf": [
               {
+                "minimum": 1.0,
                 "type": "integer"
               },
               {
@@ -5984,7 +6410,7 @@
           },
           "rules": {
             "items": {
-              "$ref": "#/components/schemas/app__api__v1__endpoints__rule_extraction__ExtractedRule"
+              "$ref": "#/components/schemas/app__services__rule_extraction_service__ExtractedRule"
             },
             "title": "Rules",
             "type": "array"
@@ -6131,6 +6557,7 @@
           "building_id": {
             "anyOf": [
               {
+                "exclusiveMinimum": 0.0,
                 "type": "integer"
               },
               {
@@ -6149,6 +6576,7 @@
           "lec_id": {
             "anyOf": [
               {
+                "exclusiveMinimum": 0.0,
                 "type": "integer"
               },
               {
@@ -6159,6 +6587,8 @@
           },
           "market_weight": {
             "default": 0.5,
+            "maximum": 1.0,
+            "minimum": 0.0,
             "title": "Market Weight",
             "type": "number"
           },
@@ -6202,6 +6632,8 @@
           },
           "self_consumption_weight": {
             "default": 0.5,
+            "maximum": 1.0,
+            "minimum": 0.0,
             "title": "Self Consumption Weight",
             "type": "number"
           },
@@ -6306,6 +6738,7 @@
       "ScheduleRequest": {
         "properties": {
           "first_run_at": {
+            "minLength": 1,
             "title": "First Run At",
             "type": "string"
           },
@@ -6324,6 +6757,8 @@
           },
           "timezone": {
             "default": "UTC",
+            "maxLength": 64,
+            "minLength": 1,
             "title": "Timezone",
             "type": "string"
           }
@@ -6366,12 +6801,14 @@
         "description": "SHAP explanation response.",
         "properties": {
           "algorithm": {
+            "minLength": 1,
             "title": "Algorithm",
             "type": "string"
           },
           "computation_time_s": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -6409,6 +6846,7 @@
             "type": "integer"
           },
           "shap_method": {
+            "minLength": 1,
             "title": "Shap Method",
             "type": "string"
           },
@@ -6417,6 +6855,7 @@
             "type": "integer"
           },
           "state_hash": {
+            "minLength": 1,
             "title": "State Hash",
             "type": "string"
           },
@@ -6448,6 +6887,7 @@
         "properties": {
           "feature": {
             "description": "Feature name",
+            "minLength": 1,
             "title": "Feature",
             "type": "string"
           },
@@ -6528,6 +6968,7 @@
         "description": "Aggregated SHAP summary across all hours.",
         "properties": {
           "algorithm": {
+            "minLength": 1,
             "title": "Algorithm",
             "type": "string"
           },
@@ -6544,6 +6985,7 @@
             "type": "array"
           },
           "num_hours_explained": {
+            "minimum": 0.0,
             "title": "Num Hours Explained",
             "type": "integer"
           },
@@ -6554,6 +6996,7 @@
           "total_computation_time_s": {
             "anyOf": [
               {
+                "minimum": 0.0,
                 "type": "number"
               },
               {
@@ -7001,14 +7444,17 @@
             "$ref": "#/components/schemas/AssetType"
           },
           "rationale": {
+            "minLength": 1,
             "title": "Rationale",
             "type": "string"
           },
           "recommended_capacity_kw": {
+            "minimum": 0.0,
             "title": "Recommended Capacity Kw",
             "type": "number"
           },
           "unit": {
+            "minLength": 1,
             "title": "Unit",
             "type": "string"
           }
@@ -7099,6 +7545,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -7339,6 +7786,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -7364,7 +7812,36 @@
         "title": "WorkspaceUpdate",
         "type": "object"
       },
-      "app__api__v1__endpoints__rule_extraction__ExtractedRule": {
+      "app__schemas__compliance__ExtractedRule": {
+        "description": "Single extracted IF-THEN decision rule.",
+        "properties": {
+          "confidence": {
+            "default": 0.0,
+            "description": "Rule confidence (0-1)",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "if": {
+            "description": "Condition part of the rule",
+            "title": "If",
+            "type": "string"
+          },
+          "then": {
+            "description": "Action part of the rule",
+            "title": "Then",
+            "type": "string"
+          }
+        },
+        "required": [
+          "if",
+          "then"
+        ],
+        "title": "ExtractedRule",
+        "type": "object"
+      },
+      "app__services__rule_extraction_service__ExtractedRule": {
         "description": "Single extracted decision rule.",
         "properties": {
           "action": {
@@ -7398,33 +7875,6 @@
         ],
         "title": "ExtractedRule",
         "type": "object"
-      },
-      "app__schemas__compliance__ExtractedRule": {
-        "description": "Single extracted IF-THEN decision rule.",
-        "properties": {
-          "confidence": {
-            "default": 0.0,
-            "description": "Rule confidence (0-1)",
-            "title": "Confidence",
-            "type": "number"
-          },
-          "if": {
-            "description": "Condition part of the rule",
-            "title": "If",
-            "type": "string"
-          },
-          "then": {
-            "description": "Action part of the rule",
-            "title": "Then",
-            "type": "string"
-          }
-        },
-        "required": [
-          "if",
-          "then"
-        ],
-        "title": "ExtractedRule",
-        "type": "object"
       }
     },
     "securitySchemes": {
@@ -7443,6 +7893,7 @@
   "paths": {
     "/api/v1/comparisons/{comparison_id}": {
       "delete": {
+        "description": "Delete an owned algorithm comparison.",
         "operationId": "delete_comparison_endpoint_api_v1_comparisons__comparison_id__delete",
         "parameters": [
           {
@@ -7450,6 +7901,7 @@
             "name": "comparison_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Comparison Id",
               "type": "integer"
             }
@@ -7481,6 +7933,7 @@
         ]
       },
       "get": {
+        "description": "Return a single owned algorithm comparison.",
         "operationId": "get_comparison_endpoint_api_v1_comparisons__comparison_id__get",
         "parameters": [
           {
@@ -7488,6 +7941,7 @@
             "name": "comparison_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Comparison Id",
               "type": "integer"
             }
@@ -7528,6 +7982,7 @@
     },
     "/api/v1/comparisons/{comparison_id}/dispatch": {
       "get": {
+        "description": "Return validated dispatch time-series for a completed comparison.",
         "operationId": "get_comparison_dispatch_endpoint_api_v1_comparisons__comparison_id__dispatch_get",
         "parameters": [
           {
@@ -7535,6 +7990,7 @@
             "name": "comparison_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Comparison Id",
               "type": "integer"
             }
@@ -7659,6 +8115,16 @@
               "title": "Dataset Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Force",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -7777,6 +8243,65 @@
         ]
       }
     },
+    "/api/v1/datasets/{dataset_id}/inspect": {
+      "get": {
+        "operationId": "inspect_dataset_api_v1_datasets__dataset_id__inspect_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Rows",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetInspectRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Inspect Dataset",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/datasets/{dataset_id}/preview": {
       "get": {
         "operationId": "preview_dataset_api_v1_datasets__dataset_id__preview_get",
@@ -7829,6 +8354,57 @@
           }
         ],
         "summary": "Preview Dataset",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions": {
+      "get": {
+        "operationId": "list_dataset_versions_api_v1_datasets__dataset_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DatasetVersionRead"
+                  },
+                  "title": "Response List Dataset Versions Api V1 Datasets  Dataset Id  Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Dataset Versions",
         "tags": [
           "datasets"
         ]
@@ -8723,7 +9299,7 @@
     },
     "/api/v1/environments/{environment_id}/files": {
       "get": {
-        "description": "List all uploaded files tracked in environment.metadata_.uploaded_files",
+        "description": "List all uploaded files tracked in environment.metadata_.uploaded_files.",
         "operationId": "list_environment_files_api_v1_environments__environment_id__files_get",
         "parameters": [
           {
@@ -8942,7 +9518,7 @@
     },
     "/api/v1/environments/{environment_id}/recommendation": {
       "get": {
-        "description": "Get smart algorithm recommendation based on scenario characteristics.\n\nPhase 4: Heuristic-based recommendation using building count, battery\ncapacity, problem scope, and user speed preference.\n\nArgs:\n    environment_id: ID of the environment to analyze\n    horizon_hours: Optimization horizon in hours (default 24)\n    speed_preference: 0.0=cost-first, 0.5=balanced, 1.0=speed-first",
+        "description": "Get smart algorithm recommendation based on scenario characteristics.",
         "operationId": "get_algorithm_recommendation_api_v1_environments__environment_id__recommendation_get",
         "parameters": [
           {
@@ -9239,6 +9815,7 @@
     },
     "/api/v1/environments/{environment_id}/sizing/recommend": {
       "post": {
+        "description": "Compute recommended PV, battery, heat pump, and EV capacities for an environment.",
         "operationId": "recommend_sizing_api_v1_environments__environment_id__sizing_recommend_post",
         "parameters": [
           {
@@ -9246,6 +9823,7 @@
             "name": "environment_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Environment Id",
               "type": "integer"
             }
@@ -10122,9 +10700,33 @@
     },
     "/api/v1/forecast-tasks": {
       "get": {
-        "description": "List forecast tasks for current user.",
+        "description": "List forecast tasks for current user with bounded pagination.",
         "operationId": "list_forecast_tasks_api_v1_forecast_tasks_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "skip",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Skip",
+              "type": "integer"
+            }
+          },
           {
             "in": "query",
             "name": "workspace_id",
@@ -10132,6 +10734,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "minimum": 1,
                   "type": "integer"
                 },
                 {
@@ -10179,7 +10782,7 @@
         ]
       },
       "post": {
-        "description": "Create a new forecast task.",
+        "description": "Create a new forecast task after verifying workspace and dataset access.",
         "operationId": "create_forecast_task_api_v1_forecast_tasks_post",
         "requestBody": {
           "content": {
@@ -10289,6 +10892,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10328,6 +10932,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10366,7 +10971,7 @@
         ]
       },
       "patch": {
-        "description": "Update a forecast task.",
+        "description": "Update a forecast task after verifying workspace and dataset access.",
         "operationId": "update_forecast_task_api_v1_forecast_tasks__task_id__patch",
         "parameters": [
           {
@@ -10374,6 +10979,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10432,6 +11038,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10492,6 +11099,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10552,6 +11160,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10612,6 +11221,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10654,7 +11264,7 @@
     },
     "/api/v1/forecast-tasks/{task_id}/runs": {
       "get": {
-        "description": "Every run (experiment) of a forecast task, newest first.",
+        "description": "Every run (experiment) of a forecast task, newest first, with bounded pagination.",
         "operationId": "list_forecast_task_runs_api_v1_forecast_tasks__task_id__runs_get",
         "parameters": [
           {
@@ -10662,7 +11272,32 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "skip",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 10000,
+              "minimum": 0,
+              "title": "Skip",
               "type": "integer"
             }
           }
@@ -10714,6 +11349,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10753,6 +11389,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -10813,6 +11450,7 @@
             "name": "task_id",
             "required": true,
             "schema": {
+              "minimum": 1,
               "title": "Task Id",
               "type": "integer"
             }
@@ -11239,7 +11877,7 @@
         ]
       },
       "post": {
-        "description": "Generate counterfactual 'what-if' analysis.\n\nPhase 2: Simple parameter-based counterfactuals.\nSupports: battery_capacity, pv_capacity, ev_charging_shift, price_threshold",
+        "description": "Generate counterfactual 'what-if' analysis.",
         "operationId": "generate_counterfactual_api_v1_simulations__simulation_id__counterfactuals_post",
         "parameters": [
           {
@@ -11297,7 +11935,7 @@
     },
     "/api/v1/simulations/{simulation_id}/decisions/override": {
       "post": {
-        "description": "Record human override of AI decision (EU AI Act Article 14).\n\nThis endpoint logs when a user manually overrides an AI-generated\noptimization decision, as required for high-risk AI systems.",
+        "description": "Record human override of AI decision (EU AI Act Article 14).",
         "operationId": "override_ai_decision_api_v1_simulations__simulation_id__decisions_override_post",
         "parameters": [
           {
@@ -11403,7 +12041,7 @@
     },
     "/api/v1/simulations/{simulation_id}/explain/{hour}": {
       "get": {
-        "description": "Generate natural language explanation for a specific hour.\n\nPhase 4: Template-based explanations cover ~80% of common scenarios\nwith instant generation. Falls back to SHAP feature importance for\ncomplex cases.\n\nArgs:\n    simulation_id: ID of the completed simulation\n    hour: Hour index (0-based, 0-23 for 24h or 0-8759 for annual)\n    level: \"simple\" (one sentence) or \"detailed\" (multi-sentence)",
+        "description": "Generate natural language explanation for a specific hour.",
         "operationId": "explain_hour_api_v1_simulations__simulation_id__explain__hour__get",
         "parameters": [
           {
@@ -11470,7 +12108,7 @@
     },
     "/api/v1/simulations/{simulation_id}/explanations": {
       "get": {
-        "description": "Get latest SHAP explanation for a simulation.\n\nReturns cached explanation if available, otherwise 404.\nUse POST /explanations to trigger computation.",
+        "description": "Get latest SHAP explanation for a simulation.",
         "operationId": "get_shap_explanation_api_v1_simulations__simulation_id__explanations_get",
         "parameters": [
           {
@@ -11516,7 +12154,7 @@
         ]
       },
       "post": {
-        "description": "Trigger background SHAP computation for a completed simulation.\n\nReturns Celery task ID for polling. SHAP computation runs asynchronously\nto avoid blocking API response (can take 5-10s for large scenarios).",
+        "description": "Trigger background SHAP computation for a completed simulation.",
         "operationId": "trigger_shap_computation_api_v1_simulations__simulation_id__explanations_post",
         "parameters": [
           {
@@ -11576,7 +12214,7 @@
     },
     "/api/v1/simulations/{simulation_id}/explanations/summary": {
       "get": {
-        "description": "Get aggregated SHAP feature importance summary.\n\nReturns mean and std of feature importance across all explained hours.",
+        "description": "Get aggregated SHAP feature importance summary.",
         "operationId": "get_shap_summary_api_v1_simulations__simulation_id__explanations_summary_get",
         "parameters": [
           {
@@ -11624,7 +12262,7 @@
     },
     "/api/v1/simulations/{simulation_id}/extract-rules": {
       "post": {
-        "description": "Extract interpretable IF-THEN rules from a completed simulation.\n\nAnalyzes the dispatch schedule to derive conditional rules based on\nprice, state-of-charge, and PV generation thresholds. Rules are\nstored in the simulation KPIs for use by the compliance report.\n\nArgs:\n    simulation_id: ID of a completed simulation\n\nReturns:\n    Extracted rules with confidence scores and extraction method",
+        "description": "Extract interpretable IF-THEN rules from a completed simulation.\n\nAnalyzes the dispatch schedule to derive conditional rules based on\nprice, state-of-charge, and PV generation thresholds. Rules are\nstored in the simulation KPIs for use by the compliance report.",
         "operationId": "extract_rules_api_v1_simulations__simulation_id__extract_rules_post",
         "parameters": [
           {
@@ -11672,7 +12310,7 @@
     },
     "/api/v1/simulations/{simulation_id}/extracted-rules": {
       "get": {
-        "description": "Retrieve previously extracted rules for a simulation.\n\nReturns rules stored by a prior POST /extract-rules call,\nor indicates that no rules have been extracted yet.\n\nArgs:\n    simulation_id: ID of the simulation\n\nReturns:\n    Previously extracted rules, or empty list if none exist",
+        "description": "Retrieve previously extracted rules for a simulation.\n\nReturns rules stored by a prior POST /extract-rules call,\nor indicates that no rules have been extracted yet.",
         "operationId": "get_extracted_rules_api_v1_simulations__simulation_id__extracted_rules_get",
         "parameters": [
           {

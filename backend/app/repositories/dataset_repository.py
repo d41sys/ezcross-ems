@@ -151,21 +151,3 @@ async def delete_record(db: AsyncSession, dataset: Dataset) -> None:
     """Delete only the DB record; caller owns reference-counted blob cleanup."""
     await db.delete(dataset)
     await db.commit()
-
-
-async def delete(db: AsyncSession, dataset: Dataset) -> None:
-    """Delete DB record and unlink backing file only when no siblings remain."""
-    remaining_refs = await count_by_file_path(
-        db, dataset.file_path, exclude_id=dataset.id
-    )
-    file_path = dataset.file_path
-    await delete_record(db, dataset)
-
-    if remaining_refs == 0:
-        from app.services import library_service
-
-        try:
-            full_path = library_service.UPLOAD_DIR / file_path
-            full_path.unlink(missing_ok=True)
-        except Exception:
-            pass

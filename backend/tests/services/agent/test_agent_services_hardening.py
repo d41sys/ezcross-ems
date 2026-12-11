@@ -298,12 +298,21 @@ class TestPlanServiceHardening:
             hash_plan(raw_dict)
 
     def test_hash_plan_rejects_nan_and_inf_values(self) -> None:
+        # PlanPayload (schema) owns the rejection; hash_plan still guards
+        # payloads built without validation (model_construct).
         for bad_val in (float("nan"), float("inf"), float("-inf")):
-            payload = PlanPayload(estimated_runtime_s=bad_val)
+            with pytest.raises(ValueError, match="finite"):
+                PlanPayload(estimated_runtime_s=bad_val)
+            with pytest.raises(ValueError, match="Non-finite"):
+                PlanPayload(constraints={"max_power": [1.0, bad_val]})
+
+            payload = PlanPayload.model_construct(estimated_runtime_s=bad_val)
             with pytest.raises(ValueError, match="Non-finite"):
                 hash_plan(payload)
 
-            nested_payload = PlanPayload(constraints={"max_power": [1.0, bad_val]})
+            nested_payload = PlanPayload.model_construct(
+                constraints={"max_power": [1.0, bad_val]}
+            )
             with pytest.raises(ValueError, match="Non-finite"):
                 hash_plan(nested_payload)
 
@@ -480,21 +489,25 @@ class TestGatewayHardening:
     @pytest.mark.asyncio
     async def test_stream_validates_request_and_narrows_exceptions(self) -> None:
         gateway = AgentModelGateway(adapter=_MutatingAdapter([Completed()]))
-        with pytest.raises(ValueError, match="profile"):
-            await gateway.stream(GatewayRequest(profile="", messages=[]))
-        with pytest.raises(ValueError, match="max_tokens"):
-            await gateway.stream(
-                GatewayRequest(profile="lead", messages=[], max_tokens=0)
-            )
-        with pytest.raises(ValueError, match="temperature"):
-            await gateway.stream(
-                GatewayRequest(profile="lead", messages=[], temperature=float("nan"))
-            )
+        msgs = [{"role": "user", "content": "hi"}]
+        # The GatewayRequest contract rejects these at construction; stream()
+        # still rejects requests that bypassed it.
+        for field, bad in (
+            ("profile", ""),
+            ("max_tokens", 0),
+            ("temperature", float("nan")),
+        ):
+            with pytest.raises(ValueError, match=field):
+                GatewayRequest(**{"profile": "lead", "messages": msgs, field: bad})
+            unvalidated = GatewayRequest(profile="lead", messages=msgs)
+            object.__setattr__(unvalidated, field, bad)
+            with pytest.raises(ValueError, match=f"request.{field}"):
+                await gateway.stream(unvalidated)
 
         # Expected transport error is retried and returned as GatewayError
         http_adapter = _ErrorAdapter(httpx.ConnectError("network down"))
         gw_http = AgentModelGateway(adapter=http_adapter, max_retries=1)
-        events = await gw_http.stream(GatewayRequest(profile="lead", messages=[]))
+        events = await gw_http.stream(GatewayRequest(profile="lead", messages=msgs))
         assert http_adapter.calls == 2
         assert len(events) == 1
         assert isinstance(events[0], GatewayError)
@@ -504,7 +517,7 @@ class TestGatewayHardening:
         bug_adapter = _ErrorAdapter(ZeroDivisionError("internal bug"))
         gw_bug = AgentModelGateway(adapter=bug_adapter, max_retries=1)
         with pytest.raises(ZeroDivisionError, match="internal bug"):
-            await gw_bug.stream(GatewayRequest(profile="lead", messages=[]))
+            await gw_bug.stream(GatewayRequest(profile="lead", messages=msgs))
 
 
 # ── input_service.py ──────────────────────────────────────────────────────────
@@ -520,16 +533,22 @@ class TestInputServiceHardening:
         confirmed = (
             InputCard(field="algorithm_ids", value=existing_algs, status="confirmed"),
         )
-        events: list[GatewayEvent] = [
-            StructuredOutput(
-                value={
-                    "": "blank-key",
-                    "x" * 200: "too-long-key",
-                    "bad_float": float("nan"),
-                    "kpi_ids": ["rmse"],
-                }
-            )
-        ]
+        # The StructuredOutput contract owns non-finite rejection; the collector
+        # still drops non-finite values from outputs built without validation.
+        with pytest.raises(ValueError, match="non-finite"):
+            StructuredOutput(value={"bad_float": float("nan")})
+        unvalidated = StructuredOutput(value={})
+        object.__setattr__(
+            unvalidated,
+            "value",
+            {
+                "": "blank-key",
+                "x" * 200: "too-long-key",
+                "bad_float": float("nan"),
+                "kpi_ids": ["rmse"],
+            },
+        )
+        events: list[GatewayEvent] = [unvalidated]
         result = await collector.collect(
             message="Please run optimization",
             confirmed_cards=confirmed,
@@ -542,8 +561,8 @@ class TestInputServiceHardening:
         assert by_field["environment_id"].value == 5
         assert by_field["environment_id"].label == ""
         assert by_field["kpi_ids"].status == "proposed"
-        assert "bad_float" not in by_field
         assert "" not in by_field
+        assert "bad_float" not in by_field
 
         # Proposed kpi_ids does NOT mark plan_ready
         assert result.plan_ready is False
@@ -905,8 +924,14 @@ class TestConversationServiceHardening:
             new_callable=AsyncMock,
             return_value=fake_conv,
         ) as mock_create:
+            # ConversationCreate owns blank-title rejection; the service still
+            # falls back to the default for unvalidated payloads.
+            with pytest.raises(ValueError, match="blank"):
+                ConversationCreate(title="   ")
             resp = await svc.create_conversation(
-                user_id=3, workspace_id=2, payload=ConversationCreate(title="   ")
+                user_id=3,
+                workspace_id=2,
+                payload=ConversationCreate.model_construct(title="   "),
             )
             assert resp.title == "New conversation"
             assert mock_create.call_args.args[3] == "New conversation"
@@ -986,15 +1011,19 @@ class TestConversationServiceHardening:
                 return_value=None,
             ),
         ):
+            # ReasoningSummary owns non-finite duration rejection; send_message
+            # still drops a non-finite duration from unvalidated events.
+            with pytest.raises(ValueError, match="finite"):
+                ReasoningSummary(summary="Valid step", duration_s=float("nan"))
+            unvalidated = ReasoningSummary(summary="Valid step", duration_s=1.5)
+            object.__setattr__(unvalidated, "duration_s", float("nan"))
             turn = await svc.send_message(
                 1,
                 "Run forecasting",
                 user_id=1,
                 workspace_id=10,
                 context=ResolvedContext(workspace_id=10),
-                gateway_events=[
-                    ReasoningSummary(summary="Valid step", duration_s=float("nan"))
-                ],
+                gateway_events=[unvalidated],
             )
             assert isinstance(turn, ConversationTurn)
             assistant_call = mock_append.call_args_list[-1]

@@ -570,7 +570,7 @@ async def test_celery_state_sync_maps_progress_and_soft_failure() -> None:
 @pytest.mark.asyncio
 async def test_redis_job_store_falls_back_cleanly_when_redis_unreachable() -> None:
     """RedisJobStore degrades to in-memory storage if Redis cannot be reached."""
-    from app.repositories.job_store import RedisJobStore
+    from app.services.job_store import RedisJobStore
 
     store = RedisJobStore(
         "redis://127.0.0.1:1/0",
@@ -822,8 +822,8 @@ async def test_redis_pubsub_survives_idle_timeouts_and_propagates_caller_errors(
     None
 ):
     """RedisJobStore.subscribe survives idle TimeoutError/None and propagates caller exceptions."""
-    from app.repositories.job_store import RedisJobStore
     from app.schemas.job import JobProgressEvent
+    from app.services.job_store import RedisJobStore
 
     event_payload = JobProgressEvent(
         job_id="job-pubsub-1",
@@ -913,8 +913,8 @@ async def test_redis_store_does_not_leak_to_fallback_and_memory_store_is_bounded
     None
 ):
     """Healthy Redis writes never populate _fallback; InMemoryJobStore evicts past max_jobs."""
-    from app.repositories.job_store import InMemoryJobStore, RedisJobStore
     from app.schemas.job import JobProgressEvent
+    from app.services.job_store import InMemoryJobStore, RedisJobStore
 
     class _FakePipe:
         def __init__(self) -> None:
