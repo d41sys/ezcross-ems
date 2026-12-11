@@ -24,8 +24,10 @@ from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 from app.repositories import dataset_repository, reference_repository
 from app.schemas.library import (
+    DatasetInspectRead,
     DatasetRead,
     DatasetReadWithPreview,
+    DatasetVersionRead,
     ReferenceCreate,
     ReferenceRead,
     ReferenceSearchRequest,
@@ -66,54 +68,19 @@ async def upload_dataset(
     workspace, member = workspace_and_member
     workspace_service.check_permission(member, WorkspaceRole.MEMBER)
 
-    # Parse tags (accept both JSON array and empty string)
-    try:
-        parsed_tags: list[str] = json.loads(tags) if tags.strip() else []
-        if not isinstance(parsed_tags, list):
-            parsed_tags = []
-    except (json.JSONDecodeError, ValueError):
-        parsed_tags = []
-
-    # Read & validate file size
     content = await file.read()
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File exceeds the 50 MB upload limit",
-        )
-
-    dest_dir = LibraryService.get_dataset_upload_path(workspace.id)
-    relative_path, size_bytes = await LibraryService.save_uploaded_file(
-        file, dest_dir, content=content
-    )
-
-    # Derive extra metadata for CSV files
-    full_path = dest_dir / relative_path.split("/")[-1]
-    row_count: int | None = None
-    metadata_ = None
-    if file_type == FileType.CSV:
-        row_count = LibraryService.count_csv_rows(full_path)
-        metadata_ = LibraryService.extract_csv_metadata(full_path)
-
-    from app.schemas.library import DatasetCreate
-
-    data = DatasetCreate(
+    dataset = await LibraryService.upload_dataset(
+        db,
+        content=content,
+        filename=file.filename,
         name=name,
         description=description,
         file_type=file_type,
         category=category,
-        tags=parsed_tags,
-    )
-
-    dataset = await dataset_repository.create(
-        db,
-        workspace_id=workspace.id,
-        data=data,
+        tags=LibraryService.parse_tags(tags),
         uploaded_by=current_user.id,
-        file_path=relative_path,
-        file_size_bytes=size_bytes,
-        row_count=row_count,
-        metadata_=metadata_,
+        workspace_id=workspace.id,
+        validate_csv=False,
     )
     return DatasetRead.model_validate(dataset)
 
@@ -157,19 +124,58 @@ async def get_dataset(
             status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
         )
 
-    # Build the base response
     base = DatasetReadWithPreview.model_validate(dataset)
 
-    # Optionally attach CSV preview
     if dataset.file_type == FileType.CSV:
-        from app.services.library_service import UPLOAD_DIR
-
-        full_path = UPLOAD_DIR / dataset.file_path
+        full_path = LibraryService.resolve_upload_path(dataset.file_path)
         columns, rows = LibraryService.read_csv_preview(full_path, max_rows=50)
         base.preview_columns = columns or None
         base.preview_rows = rows or None
 
     return base
+
+
+@router.get(
+    "/library/datasets/{dataset_id}/versions",
+    response_model=list[DatasetVersionRead],
+)
+async def list_dataset_versions(
+    workspace_and_member: CurrentWorkspace,
+    dataset_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> list[DatasetVersionRead]:
+    workspace, member = workspace_and_member
+    workspace_service.check_permission(member, WorkspaceRole.VIEWER)
+
+    dataset = await dataset_repository.get_by_id(db, dataset_id)
+    if dataset is None or dataset.workspace_id != workspace.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
+        )
+
+    return await LibraryService.list_dataset_versions(db, dataset)
+
+
+@router.get(
+    "/library/datasets/{dataset_id}/inspect",
+    response_model=DatasetInspectRead,
+)
+async def inspect_dataset(
+    workspace_and_member: CurrentWorkspace,
+    dataset_id: int,
+    rows: int = Query(default=20, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+) -> DatasetInspectRead:
+    workspace, member = workspace_and_member
+    workspace_service.check_permission(member, WorkspaceRole.VIEWER)
+
+    dataset = await dataset_repository.get_by_id(db, dataset_id)
+    if dataset is None or dataset.workspace_id != workspace.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
+        )
+
+    return await LibraryService.inspect_dataset(db, dataset, sample_rows=rows)
 
 
 @router.delete(
@@ -179,6 +185,7 @@ async def get_dataset(
 async def delete_dataset(
     workspace_and_member: CurrentWorkspace,
     dataset_id: int,
+    force: bool = Query(default=False),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     workspace, member = workspace_and_member
@@ -190,7 +197,7 @@ async def delete_dataset(
             status_code=status.HTTP_404_NOT_FOUND, detail="Dataset not found"
         )
 
-    await dataset_repository.delete(db, dataset)
+    await LibraryService.delete_dataset(db, dataset, force=force)
 
 
 # ── References ────────────────────────────────────────────────────────────────

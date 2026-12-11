@@ -18,6 +18,7 @@ from app.repositories.experiment_repository import (
     update_experiment_status,
 )
 from app.services.engine_registry import list_engines
+from app.services.library_service import LibraryService
 from app.tasks.experiment_task import run_experiment_task
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,23 @@ async def create_and_enqueue(
         env = await get_environment(db, environment_id)
         if env is None or env.user_id != created_by:
             raise ValueError("Environment not found or not owned by user")
+
+    if dataset_id is not None or extra.get("time_series_inputs"):
+        provenance_cfg = await LibraryService.resolve_dataset_provenance_for_run(
+            db,
+            dataset_id=dataset_id,
+            time_series_inputs=extra.get("time_series_inputs"),
+            user_id=created_by,
+            strict_missing=False,
+        )
+        if provenance_cfg:
+            existing_run_cfg = extra.get("forecast_run_config")
+            merged_run_cfg = (
+                {**existing_run_cfg, **provenance_cfg}
+                if isinstance(existing_run_cfg, dict)
+                else provenance_cfg
+            )
+            extra["forecast_run_config"] = merged_run_cfg
 
     exp = await create_experiment(
         db,

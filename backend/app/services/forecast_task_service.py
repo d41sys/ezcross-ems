@@ -67,7 +67,7 @@ from app.services.calculations.forecast_eda import (
     resolve_forecast_columns,
 )
 from app.services.innova_m1_service import m1_paths
-from app.services.library_service import UPLOAD_DIR
+from app.services.library_service import UPLOAD_DIR, LibraryService
 from app.tasks.experiment_task import run_experiment_task
 
 logger = logging.getLogger(__name__)
@@ -164,12 +164,25 @@ async def create_forecast_task(
         DEFAULT_FEATURE_PACKS.get(ft, []) if data.use_multivariate else []
     )
 
+    historical_source = dict(data.historical_source or {})
+    if data.dataset_id is not None:
+        provenance_block = await LibraryService.resolve_dataset_provenance_for_run(
+            db,
+            dataset_id=data.dataset_id,
+            user_id=user_id,
+            strict_missing=False,
+        )
+        if provenance_block and "dataset_provenance" in provenance_block:
+            historical_source["dataset_provenance"] = provenance_block[
+                "dataset_provenance"
+            ]
+
     task = ForecastTask(
         workspace_id=data.workspace_id,
         owner_id=user_id,
         name=data.name.strip(),
         forecast_type=data.forecast_type,
-        historical_source=data.historical_source or {},
+        historical_source=historical_source,
         start_date=data.start_date,
         end_date=data.end_date,
         dataset_id=data.dataset_id,
@@ -253,6 +266,17 @@ async def update_forecast_task(
         task.end_date = data.end_date
     if data.dataset_id is not None:
         task.dataset_id = data.dataset_id
+        provenance_block = await LibraryService.resolve_dataset_provenance_for_run(
+            db,
+            dataset_id=data.dataset_id,
+            user_id=user_id,
+            strict_missing=False,
+        )
+        if provenance_block and "dataset_provenance" in provenance_block:
+            task.historical_source = {
+                **(task.historical_source or {}),
+                "dataset_provenance": provenance_block["dataset_provenance"],
+            }
     if data.target_column is not None and not type_changed:
         task.target_column = data.target_column
     if data.timestamp_column is not None:
@@ -914,8 +938,12 @@ async def run_forecast_task(
     }
     site_timezone = _timezone(advanced_config.get("timezone"), "timezone")
     data_timezone = _timezone(advanced_config.get("data_timezone"), "data_timezone")
+    dataset_provenance = LibraryService.build_dataset_provenance(dataset)
     forecast_run_config: dict[str, Any] = {
         "engine_id": engine_id,
+        "dataset_provenance": dataset_provenance,
+        "dataset_version": dataset_provenance["version"],
+        "dataset_content_hash": dataset_provenance["content_hash"],
         "requested_model_id": model_id,
         "model_params": params_by_model,
         "lookback_days": lookback_by_model,
