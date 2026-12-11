@@ -8,6 +8,7 @@ prompt of turn *n* is an exact prefix of turn *n+1*.
 from __future__ import annotations
 
 import json
+import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -45,6 +46,14 @@ class Budget:
     max_turns: int = 16
     max_tokens: int = 150_000
     max_seconds: float = 300.0
+
+    def __post_init__(self) -> None:
+        if self.max_turns < 1:
+            raise ValueError("Budget.max_turns must be >= 1")
+        if self.max_tokens < 1:
+            raise ValueError("Budget.max_tokens must be >= 1")
+        if not math.isfinite(self.max_seconds) or self.max_seconds <= 0:
+            raise ValueError("Budget.max_seconds must be positive and finite")
 
 
 @dataclass
@@ -121,9 +130,9 @@ async def run_agent(
         except ModelError as exc:
             emit("model_error", message=str(exc))
             return finish("model_error", turn - 1)
-        totals[0] += reply.usage.input_tokens
-        totals[1] += reply.usage.output_tokens
-        totals[2] += reply.usage.cached_input_tokens
+        totals[0] += max(0, int(reply.usage.input_tokens))
+        totals[1] += max(0, int(reply.usage.output_tokens))
+        totals[2] += max(0, int(reply.usage.cached_input_tokens))
         emit("model", turn=turn, text=reply.text[:500], calls=len(reply.tool_calls), usage=reply.usage.__dict__)
         messages.append(_assistant_message(reply.text, reply.tool_calls))
         if not reply.tool_calls:
@@ -135,11 +144,15 @@ async def run_agent(
             if session.decision is not None:
                 content, ok = json.dumps({"error": "already_decided", "message": "the task is closed"}), False
             else:
-                result = dispatch_tool(session, gate, call.name, call.arguments)
-                content, ok = result.content, result.ok
-                advisories.extend(result.advisories)
+                try:
+                    result = dispatch_tool(session, gate, call.name, call.arguments)
+                    content, ok = result.content, result.ok
+                    advisories.extend(result.advisories)
+                except Exception as exc:  # noqa: BLE001  # pragma: no cover - defensive backstop
+                    content = json.dumps({"error": "tool_error", "message": f"{type(exc).__name__}: {exc}"})
+                    ok = False
             messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
-            emit("tool", name=call.name, arguments=call.arguments[:500], ok=ok, result=content[:800])
+            emit("tool", name=call.name, arguments=(call.arguments or "")[:500], ok=ok, result=content[:800])
         if advisories:
             messages.append(
                 {"role": "user", "content": "<advisory>\n" + "\n".join(f"- {a}" for a in advisories) + "\n</advisory>"}

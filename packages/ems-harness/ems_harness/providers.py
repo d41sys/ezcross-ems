@@ -100,16 +100,26 @@ class OpenAICompatClient:
             raise ModelError(f"HTTP {exc.response.status_code}: {exc.response.text[:300]}") from exc
         except httpx.HTTPError as exc:
             raise ModelError(f"transport error: {exc}") from exc
+        except ValueError as exc:
+            raise ModelError(f"invalid JSON response: {exc}") from exc
 
-        message = data["choices"][0]["message"]
-        calls = tuple(
-            ToolCall(c["id"], c["function"]["name"], c["function"].get("arguments") or "{}")
-            for c in message.get("tool_calls") or []
-        )
-        usage = data.get("usage") or {}
-        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0
+        try:
+            message = data["choices"][0]["message"]
+            text = message.get("content") or ""
+            if not isinstance(text, str):
+                raise TypeError("message content must be a string")
+            calls = tuple(
+                ToolCall(c["id"], c["function"]["name"], c["function"].get("arguments") or "{}")
+                for c in message.get("tool_calls") or []
+            )
+            usage = data.get("usage") or {}
+            cached = int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+            prompt_tokens = int(usage.get("prompt_tokens") or 0)
+            completion_tokens = int(usage.get("completion_tokens") or 0)
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ModelError(f"malformed completion payload: {exc}") from exc
         return ModelTurn(
-            text=message.get("content") or "",
+            text=text,
             tool_calls=calls,
-            usage=Usage(usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0), cached),
+            usage=Usage(prompt_tokens, completion_tokens, cached),
         )

@@ -15,6 +15,26 @@ from datetime import datetime
 from pathlib import Path
 
 _SLUG = re.compile(r"[^a-z0-9]+")
+_SAFE_NAME = re.compile(r"\A[a-z0-9][a-z0-9\-]{0,47}\Z")
+
+
+def _validate_playbook_name(name: str) -> str:
+    if not name or "\x00" in name or not _SAFE_NAME.match(name):
+        raise ValueError(f"unsafe playbook name: {name!r}")
+    return name
+
+
+def _safe_playbook_path(directory: Path, name: str) -> Path:
+    safe_name = _validate_playbook_name(name)
+    root = directory.resolve()
+    target = (root / f"{safe_name}.md").resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"playbook path escapes directory: {name!r}")
+    return target
+
+
+def _single_line(text: str) -> str:
+    return " ".join(text.replace("\r", " ").replace("\n", " ").split())
 
 
 @dataclass(frozen=True)
@@ -26,8 +46,11 @@ class Playbook:
     learned_at: datetime
 
     def render(self) -> str:
+        name = _validate_playbook_name(self.name)
+        when = _single_line(self.when)
+        learned_from = _single_line(self.learned_from)
         return (
-            f"---\nname: {self.name}\nwhen: {self.when}\nlearned_from: {self.learned_from}\n"
+            f"---\nname: {name}\nwhen: {when}\nlearned_from: {learned_from}\n"
             f"learned_at: {self.learned_at.isoformat()}\n---\n{self.procedure.strip()}\n"
         )
 
@@ -37,8 +60,12 @@ class Playbook:
         if not match:
             raise ValueError("playbook needs a --- front matter block")
         meta = dict(line.split(": ", 1) for line in match.group(1).splitlines() if ": " in line)
+        for required in ("name", "when", "learned_at"):
+            if required not in meta:
+                raise ValueError(f"playbook front matter missing {required!r}")
+        name = _validate_playbook_name(meta["name"])
         return cls(
-            name=meta["name"],
+            name=name,
             when=meta["when"],
             procedure=match.group(2).strip(),
             learned_from=meta.get("learned_from", ""),
@@ -73,14 +100,16 @@ class PlaybookLibrary:
 
     def propose(self, title: str, when: str, procedure: str, learned_from: str, learned_at: datetime) -> Playbook:
         name = _SLUG.sub("-", title.lower()).strip("-")[:48] or "playbook"
-        book = Playbook(name, when.strip(), procedure, learned_from, learned_at)
+        book = Playbook(name, _single_line(when), procedure, _single_line(learned_from), learned_at)
         self.candidate_dir.mkdir(parents=True, exist_ok=True)
-        (self.candidate_dir / f"{name}.md").write_text(book.render())
+        _safe_playbook_path(self.candidate_dir, name).write_text(book.render())
         return book
 
     def promote(self, name: str) -> None:
+        src = _safe_playbook_path(self.candidate_dir, name)
         self.active_dir.mkdir(parents=True, exist_ok=True)
-        (self.candidate_dir / f"{name}.md").replace(self.active_dir / f"{name}.md")
+        dst = _safe_playbook_path(self.active_dir, name)
+        src.replace(dst)
 
     def reject(self, name: str) -> None:
-        (self.candidate_dir / f"{name}.md").unlink(missing_ok=True)
+        _safe_playbook_path(self.candidate_dir, name).unlink(missing_ok=True)

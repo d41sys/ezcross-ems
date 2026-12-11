@@ -10,18 +10,20 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from ems_harness.demo import scripted_dso_cap_turns, write_demo_tasks
-from ems_harness.evaluation import Task, admit_candidates, evaluate, load_tasks, score, scores_to_json
+from ems_harness.evaluation import Task, admit_candidates, evaluate, load_tasks, safe_trace_path, score, scores_to_json
 from ems_harness.loop import Budget, run_agent
 from ems_harness.playbooks import PlaybookLibrary
-from ems_harness.providers import ModelClient, OpenAICompatClient, ScriptedClient
+from ems_harness.providers import ModelClient, ModelError, OpenAICompatClient, ScriptedClient
 from ems_harness.tools import Gate, HarnessConfig, Session
 
 
 def _client(args: argparse.Namespace, task: Task) -> ModelClient:
     if args.provider == "scripted-demo":
         if task.id != "d1-dso-import-cap":
-            raise SystemExit("scripted-demo only has a script for task d1-dso-import-cap")
+            raise ValueError("scripted-demo only has a script for task d1-dso-import-cap")
         return ScriptedClient(scripted_dso_cap_turns())
     client = OpenAICompatClient.from_env(args.model)
     if args.base_url:
@@ -94,55 +96,65 @@ async def _main(argv: list[str]) -> int:
     _add_common(ad)
     args = parser.parse_args(argv)
 
-    if args.command == "demo-tasks":
-        for path in write_demo_tasks(args.out):
-            print(path)
-        return 0
+    try:
+        if args.command == "demo-tasks":
+            for path in write_demo_tasks(args.out):
+                print(path)
+            return 0
 
-    library = PlaybookLibrary(args.library) if args.library else None
-    budget = Budget(max_turns=args.max_turns)
-    if args.command == "run":
-        task = load_tasks(args.task)[0]
-        print(f"task {task.id} ({task.split}): {task.instruction}")
-        session = Session.start(task.id, task.scenario, _config(args), library)
-        trace = args.trace_dir / f"{task.id}.jsonl" if args.trace_dir else None
-        result = await run_agent(
-            session,
-            _client(args, task),
-            task.instruction,
-            gate=_gate(args),
-            budget=budget,
-            trace_path=trace,
-            on_event=_print_event,
-        )
-        final = result.decision.scenario if result.decision and result.decision.scenario else session.store.current
-        print(json.dumps(asdict(score(task, result, final)), indent=1, default=str))
-        return 0
+        library = PlaybookLibrary(args.library) if args.library else None
+        budget = Budget(max_turns=args.max_turns)
+        if args.command == "run":
+            loaded = load_tasks(args.task)
+            if not loaded:
+                print(f"error: no tasks found in {args.task}", file=sys.stderr)
+                return 1
+            task = loaded[0]
+            print(f"task {task.id} ({task.split}): {task.instruction}")
+            session = Session.start(task.id, task.scenario, _config(args), library)
+            trace = safe_trace_path(args.trace_dir, task.id) if args.trace_dir else None
+            result = await run_agent(
+                session,
+                _client(args, task),
+                task.instruction,
+                gate=_gate(args),
+                budget=budget,
+                trace_path=trace,
+                on_event=_print_event,
+            )
+            final = result.decision.scenario if result.decision and result.decision.scenario else session.store.current
+            print(json.dumps(asdict(score(task, result, final)), indent=1, default=str))
+            return 0
 
-    tasks = load_tasks(args.tasks)
-    if args.command == "eval":
-        chosen = [t for t in tasks if t.split == args.split]
-        scores = await evaluate(
-            chosen,
-            lambda t: _client(args, t),
-            config=_config(args),
-            library=library,
-            gate=_gate(args),
-            budget=budget,
-            trace_dir=args.trace_dir,
-        )
-        text = scores_to_json(scores)
-        if args.out:
-            args.out.write_text(text)
-        print(text)
-        return 0
+        tasks = load_tasks(args.tasks)
+        if args.command == "eval":
+            chosen = [t for t in tasks if t.split == args.split]
+            scores = await evaluate(
+                chosen,
+                lambda t: _client(args, t),
+                config=_config(args),
+                library=library,
+                gate=_gate(args),
+                budget=budget,
+                trace_dir=args.trace_dir,
+            )
+            text = scores_to_json(scores)
+            if args.out:
+                args.out.parent.mkdir(parents=True, exist_ok=True)
+                args.out.write_text(text)
+            print(text)
+            return 0
 
-    if library is None:
-        raise SystemExit("admit needs --library")
-    validation = [t for t in tasks if t.split == "validation"]
-    for d in await admit_candidates(library, validation, lambda t: _client(args, t), config=_config(args), budget=budget):
-        print(json.dumps(asdict(d), default=str))
-    return 0
+        if library is None:
+            print("error: admit needs --library", file=sys.stderr)
+            return 1
+        validation = [t for t in tasks if t.split == "validation"]
+        for d in await admit_candidates(library, validation, lambda t: _client(args, t), config=_config(args), budget=budget):
+            print(json.dumps(asdict(d), default=str))
+        return 0
+    except (FileNotFoundError, ModelError, ValueError, ValidationError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 def main(argv: list[str] | None = None) -> None:

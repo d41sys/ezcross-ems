@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -37,6 +38,18 @@ CONSTRAINT_KINDS: tuple[ConstraintKind, ...] = (
 )
 
 
+_SOC_KINDS: frozenset[str] = frozenset({"soc_min_frac", "soc_max_frac", "terminal_soc_min_frac"})
+_CAP_KINDS: frozenset[str] = frozenset({"import_cap_kw", "export_cap_kw"})
+
+
+def _check_safe_identifier(value: str, field_name: str) -> str:
+    if not value or not value.strip() or value != value.strip():
+        raise ValueError(f"{field_name} must be non-empty without surrounding whitespace")
+    if "\x00" in value or "/" in value or "\\" in value or ".." in value:
+        raise ValueError(f"{field_name} contains unsafe path characters")
+    return value
+
+
 def content_tag(payload: object) -> str:
     """4-hex content fingerprint of a JSON-serialisable payload."""
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
@@ -56,6 +69,20 @@ class Constraint(BaseModel):
     hard: bool = False
     note: str = ""
 
+    @model_validator(mode="after")
+    def _validate_constraint(self) -> Constraint:
+        if ".." in self.id:
+            raise ValueError("constraint id must not contain '..'")
+        if not math.isfinite(self.value):
+            raise ValueError(f"constraint {self.id}: value must be finite")
+        if self.kind in _CAP_KINDS and self.value < 0:
+            raise ValueError(f"constraint {self.id}: {self.kind} must be >= 0")
+        if self.kind in _SOC_KINDS and not 0.0 <= self.value <= 1.0:
+            raise ValueError(f"constraint {self.id}: {self.kind} must be in [0, 1]")
+        if self.end is not None and self.end <= self.start:
+            raise ValueError(f"constraint {self.id}: end must be greater than start")
+        return self
+
     @property
     def tag(self) -> str:
         return content_tag(self.model_dump(exclude={"note"}))
@@ -74,6 +101,20 @@ class Battery(BaseModel):
     discharge_efficiency: float = Field(default=0.95, gt=0, le=1)
     initial_soc_frac: float = Field(default=0.5, ge=0, le=1)
 
+    @model_validator(mode="after")
+    def _check_finite(self) -> Battery:
+        for name in (
+            "capacity_kwh",
+            "max_charge_kw",
+            "max_discharge_kw",
+            "charge_efficiency",
+            "discharge_efficiency",
+            "initial_soc_frac",
+        ):
+            if not math.isfinite(getattr(self, name)):
+                raise ValueError(f"battery.{name} must be finite")
+        return self
+
 
 class Series(BaseModel):
     """Per-step site series. Power in kW (step average), prices in EUR/kWh."""
@@ -90,6 +131,14 @@ class Series(BaseModel):
         lengths = {len(self.demand_kw), len(self.pv_kw), len(self.import_price), len(self.export_price)}
         if len(lengths) != 1 or 0 in lengths:
             raise ValueError("all series must be non-empty and equally long")
+        for field_name in SERIES_FIELDS:
+            values = getattr(self, field_name)
+            if not all(math.isfinite(v) for v in values):
+                raise ValueError(f"{field_name} must contain only finite values")
+        if any(v < 0 for v in self.demand_kw):
+            raise ValueError("demand_kw must be non-negative")
+        if any(v < 0 for v in self.pv_kw):
+            raise ValueError("pv_kw must be non-negative")
         return self
 
     @property
@@ -120,6 +169,7 @@ class Scenario(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> Scenario:
+        _check_safe_identifier(self.site_id, "site_id")
         ids = [c.id for c in self.constraints]
         if len(ids) != len(set(ids)):
             raise ValueError("constraint ids must be unique")
