@@ -27,6 +27,7 @@ import numpy as np
 from app.services.optimization.kpi import compute_kpis
 from app.services.optimization.registry import OptimizationAlgorithm
 from app.services.optimization.schemas import (
+    AssetSpec,
     HourlyDispatch,
     ProblemInputs,
     Solution,
@@ -45,6 +46,19 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 _BATTERY_TYPES = {"BATTERY"}
+_FEASIBILITY_TOL_KW = 1e-9
+
+
+def _find_battery(assets: list[AssetSpec]) -> AssetSpec | None:
+    """Return the first BATTERY asset with positive energy capacity, if any."""
+    for asset in assets:
+        if (
+            asset.asset_type in _BATTERY_TYPES
+            and asset.capacity_kwh is not None
+            and asset.capacity_kwh > 0.0
+        ):
+            return asset
+    return None
 
 
 class QNetwork(nn.Module):
@@ -126,6 +140,87 @@ class QMixingNetwork(nn.Module):
         return q_tot.squeeze(-1)  # type: ignore[no-any-return]
 
 
+def _dispatch_step(
+    desired_power_kw: float,
+    soc_kwh: float,
+    pv_kw: float,
+    demand_kw: float,
+    grid_limit_kw: float,
+    battery: AssetSpec | None,
+    dt_hours: float,
+) -> tuple[float, float, float, float, float, float]:
+    """Apply physical battery, SoC, grid-limit, and Kirchhoff balance constraints.
+
+    Returns ``(charge_kw, discharge_kw, grid_import_kw, grid_export_kw,
+    new_soc_kwh, imbalance_kw)`` where ``imbalance_kw`` is the absolute
+    Kirchhoff power-balance residual (unserved demand or excess PV export
+    above ``grid_limit_kw``).
+    """
+    net_load = demand_kw - pv_kw
+
+    if battery is not None and battery.capacity_kwh is not None:
+        cap_kwh = battery.capacity_kwh
+        soc_min_kwh = battery.soc_min * cap_kwh
+        soc_max_kwh = battery.soc_max * cap_kwh
+        eta_c = battery.charge_efficiency
+        eta_d = battery.discharge_efficiency
+
+        max_charge_kw = min(
+            battery.capacity_kw,
+            max(0.0, (soc_max_kwh - soc_kwh) / (eta_c * dt_hours)),
+        )
+        max_discharge_kw = min(
+            battery.capacity_kw,
+            max(0.0, (soc_kwh - soc_min_kwh) * eta_d / dt_hours),
+        )
+
+        # Intersect battery power/SoC bounds with grid import/export capacity.
+        p_low = max(-max_discharge_kw, -grid_limit_kw - net_load)
+        p_high = min(max_charge_kw, grid_limit_kw - net_load)
+
+        if p_low <= p_high:
+            p_bat = min(p_high, max(p_low, desired_power_kw))
+        elif net_load > 0.0:
+            p_bat = -max_discharge_kw
+        else:
+            p_bat = max_charge_kw
+
+        charge_kw = max(0.0, p_bat)
+        discharge_kw = max(0.0, -p_bat)
+
+        new_soc = (
+            soc_kwh + charge_kw * dt_hours * eta_c - discharge_kw * dt_hours / eta_d
+        )
+        if new_soc > soc_max_kwh:
+            new_soc = soc_max_kwh
+            charge_kw = max(0.0, (new_soc - soc_kwh) / (eta_c * dt_hours))
+        elif new_soc < soc_min_kwh:
+            new_soc = soc_min_kwh
+            discharge_kw = max(0.0, (soc_kwh - new_soc) * eta_d / dt_hours)
+    else:
+        charge_kw = 0.0
+        discharge_kw = 0.0
+        new_soc = 0.0
+
+    net_grid = net_load + charge_kw - discharge_kw
+    if net_grid >= 0.0:
+        grid_import_kw = min(net_grid, grid_limit_kw)
+        grid_export_kw = 0.0
+    else:
+        grid_import_kw = 0.0
+        grid_export_kw = min(-net_grid, grid_limit_kw)
+    imbalance_kw = abs(net_grid - (grid_import_kw - grid_export_kw))
+
+    return (
+        charge_kw,
+        discharge_kw,
+        grid_import_kw,
+        grid_export_kw,
+        new_soc,
+        imbalance_kw,
+    )
+
+
 class DistrictEnergyEnv(gym.Env):  # type: ignore[type-arg]
     """Multi-agent environment for district energy optimization.
 
@@ -148,9 +243,22 @@ class DistrictEnergyEnv(gym.Env):  # type: ignore[type-arg]
         self.lec_indices = lec_indices
         self.n_agents = len(lec_indices)
         self.current_hour = 0
-        self.soc_values = [0.5] * self.n_agents  # Start at 50% SoC
+        self.battery = _find_battery(inputs.assets)
+        self.dt_hours = inputs.step_minutes / 60.0
+        if self.battery is not None and self.battery.capacity_kwh is not None:
+            self._init_soc_kwh = (
+                self.battery.capacity_kwh
+                * (self.battery.soc_min + self.battery.soc_max)
+                / 2.0
+            )
+            self._init_soc_frac = (self.battery.soc_min + self.battery.soc_max) / 2.0
+        else:
+            self._init_soc_kwh = 0.0
+            self._init_soc_frac = 0.0
+        self.soc_kwh_values = [self._init_soc_kwh] * self.n_agents
+        self.soc_values = [self._init_soc_frac] * self.n_agents
 
-        # Action space: discrete grid power for each agent
+        # Action space: discrete battery power for each agent
         # 0 = max discharge, 9 = max charge (10 discrete levels)
         self.n_actions = 10
         self.action_space = gym.spaces.MultiDiscrete([self.n_actions] * self.n_agents)
@@ -170,7 +278,8 @@ class DistrictEnergyEnv(gym.Env):  # type: ignore[type-arg]
         """Reset environment to initial state."""
         super().reset(seed=seed)
         self.current_hour = 0
-        self.soc_values = [0.5] * self.n_agents
+        self.soc_kwh_values = [self._init_soc_kwh] * self.n_agents
+        self.soc_values = [self._init_soc_frac] * self.n_agents
         obs = self._get_obs()
         info = {"state": self._get_state()}
         return obs, info
@@ -179,22 +288,38 @@ class DistrictEnergyEnv(gym.Env):  # type: ignore[type-arg]
         """Get local observations for each agent."""
         obs = np.zeros((self.n_agents, self.obs_dim), dtype=np.float32)
 
-        # Clamp current_hour to valid range
-        hour_idx = min(self.current_hour, len(self.inputs.tariffs.import_prices) - 1)
+        hour_idx = min(
+            self.current_hour, max(0, len(self.inputs.tariffs.import_prices) - 1)
+        )
+        pv_val = (
+            self.inputs.pv_forecast_p50[self.current_hour]
+            if self.current_hour < len(self.inputs.pv_forecast_p50)
+            else 0.0
+        )
+        demand_val = (
+            self.inputs.demand_forecast[self.current_hour]
+            if self.current_hour < len(self.inputs.demand_forecast)
+            else 0.0
+        )
+        grid_scale = max(self.inputs.grid_limit_kw, 1.0)
 
         for i in range(self.n_agents):
             hour_norm = self.current_hour / 8760.0
             soc_norm = self.soc_values[i]
 
-            # Prices (normalized to 0-1 range, assuming max 0.50 €/kWh)
-            price_import = min(self.inputs.tariffs.import_prices[hour_idx] / 0.5, 1.0)
-            price_export = min(self.inputs.tariffs.export_prices[hour_idx] / 0.5, 1.0)
+            price_import = (
+                min(self.inputs.tariffs.import_prices[hour_idx] / 0.5, 1.0)
+                if self.inputs.tariffs.import_prices
+                else 0.0
+            )
+            price_export = (
+                min(self.inputs.tariffs.export_prices[hour_idx] / 0.5, 1.0)
+                if self.inputs.tariffs.export_prices
+                else 0.0
+            )
 
-            # PV and demand (normalized by typical max values)
-            pv_norm = 0.0
-            demand_norm = 0.5  # Default
-
-            # Simplified P2P price (average of import/export)
+            pv_norm = min(max(pv_val / grid_scale, 0.0), 1.0)
+            demand_norm = min(max(demand_val / grid_scale, 0.0), 1.0)
             p2p_price = (price_import + price_export) / 2.0
 
             obs[i] = [
@@ -222,50 +347,68 @@ class DistrictEnergyEnv(gym.Env):  # type: ignore[type-arg]
     def step(
         self, actions: np.ndarray
     ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
-        """Execute actions for all agents and return next state."""
-        # Convert discrete actions to continuous power values
-        # Action 0 = -1.0 (max discharge), Action 9 = +1.0 (max charge)
+        """Execute physically constrained actions for all agents and return next state."""
         battery_powers = (actions / (self.n_actions - 1)) * 2.0 - 1.0
+        max_bat_kw = self.battery.capacity_kw if self.battery is not None else 0.0
 
-        # Update SoC for each agent (simplified battery dynamics)
-        for i in range(self.n_agents):
-            power_kw = battery_powers[i] * 10.0  # Scale to ±10 kW
-            delta_soc = (
-                power_kw * 0.001
-            )  # Simplified: 1 kWh changes SoC by 0.1 (10 kWh battery)
-            self.soc_values[i] = np.clip(self.soc_values[i] + delta_soc, 0.0, 1.0)
+        hour_idx = min(
+            self.current_hour, max(0, len(self.inputs.tariffs.import_prices) - 1)
+        )
+        pv_kw = (
+            self.inputs.pv_forecast_p50[self.current_hour]
+            if self.current_hour < len(self.inputs.pv_forecast_p50)
+            else 0.0
+        )
+        demand_kw = (
+            self.inputs.demand_forecast[self.current_hour]
+            if self.current_hour < len(self.inputs.demand_forecast)
+            else 0.0
+        )
+        imp_price = (
+            self.inputs.tariffs.import_prices[hour_idx]
+            if self.inputs.tariffs.import_prices
+            else 0.0
+        )
+        exp_price = (
+            self.inputs.tariffs.export_prices[hour_idx]
+            if self.inputs.tariffs.export_prices
+            else 0.0
+        )
 
-        # Compute reward (negative cost = positive reward)
-        # Clamp to valid hour index before incrementing
-        hour_idx = min(self.current_hour, len(self.inputs.tariffs.import_prices) - 1)
         total_cost = 0.0
+        step_dispatches: list[tuple[float, float, float, float, float, float]] = []
         for i in range(self.n_agents):
-            grid_power = battery_powers[i] * 10.0
-            price = self.inputs.tariffs.import_prices[hour_idx]
-            cost = (
-                grid_power * price
-                if grid_power > 0
-                else -grid_power * self.inputs.tariffs.export_prices[hour_idx]
+            desired_kw = float(battery_powers[i]) * max_bat_kw
+            result = _dispatch_step(
+                desired_power_kw=desired_kw,
+                soc_kwh=self.soc_kwh_values[i],
+                pv_kw=pv_kw,
+                demand_kw=demand_kw,
+                grid_limit_kw=self.inputs.grid_limit_kw,
+                battery=self.battery,
+                dt_hours=self.dt_hours,
             )
-            total_cost += cost
+            _, _, grid_imp, grid_exp, new_soc_kwh, _ = result
+            step_dispatches.append(result)
+            self.soc_kwh_values[i] = new_soc_kwh
+            if self.battery is not None and self.battery.capacity_kwh:
+                self.soc_values[i] = new_soc_kwh / self.battery.capacity_kwh
+            else:
+                self.soc_values[i] = 0.0
+            total_cost += (grid_imp * imp_price - grid_exp * exp_price) * self.dt_hours
 
-        # Add coordination bonus (agents cooperating to avoid simultaneous grid import)
-        coordination_bonus = -0.01 * np.std(
-            battery_powers
-        )  # Reward synchronized actions
-
+        coordination_bonus = -0.01 * float(np.std(battery_powers))
         reward = -total_cost + coordination_bonus
 
         self.current_hour += 1
-        terminated = self.current_hour >= len(self.inputs.tariffs.import_prices)
+        terminated = self.current_hour >= self.inputs.horizon_steps
         truncated = False
 
         if terminated:
-            # Return terminal observation (last valid obs)
             obs = np.zeros((self.n_agents, self.obs_dim), dtype=np.float32)
         else:
             obs = self._get_obs()
-        info = {"state": self._get_state()}
+        info = {"state": self._get_state(), "step_dispatches": step_dispatches}
 
         return obs, float(reward), terminated, truncated, info
 
@@ -276,13 +419,16 @@ def solve_qmix(inputs: ProblemInputs) -> Solution:
     This is a simplified implementation that:
     1. Uses pretrained Q-networks if available
     2. Falls back to rule-based coordination if training is required
-    3. Coordinates battery dispatch across multiple LECs
+    3. Coordinates battery dispatch across multiple LECs while enforcing
+       battery power ratings, SoC bounds, grid limits, and Kirchhoff balance
 
     Args:
         inputs: Problem specification with multiple LECs
 
     Returns:
-        Solution with coordinated dispatch schedule
+        Solution with physically feasible dispatch schedule (or status
+        ``"infeasible"`` if demand or PV surplus cannot be balanced within
+        grid + battery limits)
     """
     start_time = time.time()
 
@@ -290,60 +436,84 @@ def solve_qmix(inputs: ProblemInputs) -> Solution:
         logger.warning("PyTorch not available, falling back to rule-based coordination")
         return _fallback_rule_based(inputs)
 
-    # Identify LECs (for now, assume single building represents one LEC)
-    n_lecs = 1  # Simplified: treat as single agent for MVP
-    lec_indices = [0]
+    n_lecs = 1
+    battery = _find_battery(inputs.assets)
+    dt_hours = inputs.step_minutes / 60.0
+    horizon = inputs.horizon_steps
 
-    # Create environment
-    env = DistrictEnergyEnv(inputs, lec_indices)
+    if battery is not None and battery.capacity_kwh is not None:
+        soc_kwh = battery.capacity_kwh * (battery.soc_min + battery.soc_max) / 2.0
+        max_power_kw = battery.capacity_kw
+    else:
+        soc_kwh = 0.0
+        max_power_kw = 0.0
 
-    # Use pretrained policy or rule-based heuristic
-    # For MVP: use greedy heuristic (charge when price low, discharge when high)
-    dispatch_schedule = []
+    prices = inputs.tariffs.import_prices[:horizon]
+    median_price = float(np.median(prices)) if prices else 0.0
 
-    obs, info = env.reset()
-    for hour in range(len(inputs.tariffs.import_prices)):
-        # Greedy heuristic: discharge when price > median, charge when < median
-        median_price = np.median(inputs.tariffs.import_prices)
-        current_price = inputs.tariffs.import_prices[hour]
+    dispatch_schedule: list[HourlyDispatch] = []
+    any_imbalance = False
+
+    for hour in range(horizon):
+        pv_kw = (
+            inputs.pv_forecast_p50[hour] if hour < len(inputs.pv_forecast_p50) else 0.0
+        )
+        demand_kw = (
+            inputs.demand_forecast[hour] if hour < len(inputs.demand_forecast) else 0.0
+        )
+        current_price = (
+            inputs.tariffs.import_prices[hour]
+            if hour < len(inputs.tariffs.import_prices)
+            else median_price
+        )
+        net_load = demand_kw - pv_kw
 
         if current_price > median_price:
-            action = 0  # Discharge (action 0 = max discharge)
+            desired_power_kw = -max_power_kw
+        elif current_price < median_price:
+            desired_power_kw = max_power_kw
+        elif net_load < 0.0:
+            desired_power_kw = min(max_power_kw, -net_load)
         else:
-            action = 9  # Charge (action 9 = max charge)
+            desired_power_kw = -min(max_power_kw, net_load)
 
-        actions = np.array([action])
-        obs, reward, terminated, truncated, info = env.step(actions)
-
-        # Record dispatch
-        battery_power = (action / 9.0) * 2.0 - 1.0  # Convert to [-1, 1]
-        battery_power_kw = battery_power * 10.0
+        (
+            charge_kw,
+            discharge_kw,
+            grid_import_kw,
+            grid_export_kw,
+            soc_kwh,
+            imbalance_kw,
+        ) = _dispatch_step(
+            desired_power_kw=desired_power_kw,
+            soc_kwh=soc_kwh,
+            pv_kw=pv_kw,
+            demand_kw=demand_kw,
+            grid_limit_kw=inputs.grid_limit_kw,
+            battery=battery,
+            dt_hours=dt_hours,
+        )
+        if imbalance_kw > _FEASIBILITY_TOL_KW:
+            any_imbalance = True
 
         dispatch_schedule.append(
             HourlyDispatch(
                 hour=hour,
-                pv_kw=inputs.pv_forecast_p50[hour]
-                if hour < len(inputs.pv_forecast_p50)
-                else 0.0,
-                battery_charge_kw=max(0, battery_power_kw),
-                battery_discharge_kw=max(0, -battery_power_kw),
-                grid_import_kw=max(0, battery_power_kw),
-                grid_export_kw=max(0, -battery_power_kw),
-                battery_soc=env.soc_values[0],
+                pv_kw=max(0.0, pv_kw),
+                battery_charge_kw=charge_kw,
+                battery_discharge_kw=discharge_kw,
+                grid_import_kw=grid_import_kw,
+                grid_export_kw=grid_export_kw,
+                battery_soc=soc_kwh,
             )
         )
 
-        if terminated:
-            break
-
-    # Compute KPIs
     kpis = compute_kpis(dispatch_schedule, inputs.tariffs, inputs.pv_forecast_p50)
-
     solve_time_s = time.time() - start_time
 
     return Solution(
         algorithm="qmix",
-        status="feasible",
+        status="infeasible" if any_imbalance else "feasible",
         dispatch=dispatch_schedule,
         kpis=kpis,
         solve_time_s=solve_time_s,
@@ -351,7 +521,10 @@ def solve_qmix(inputs: ProblemInputs) -> Solution:
             "n_agents": n_lecs,
             "coordination_enabled": True,
             "status_detail": "MVP_fallback_heuristic",
-            "note": "Using greedy heuristic; full QMIX training requires more data",
+            "note": (
+                "Physically constrained median-price heuristic; "
+                "full QMIX training runs in ezcross-engine"
+            ),
         },
     )
 
