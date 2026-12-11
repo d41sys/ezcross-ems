@@ -122,7 +122,7 @@ export function resendWorkspaceInvite(
 }
 
 export function acceptInvite(token: string, inviteToken: string): Promise<{ message: string }> {
-  return apiFetch<{ message: string }>(`/invites/${inviteToken}/accept`, {
+  return apiFetch<{ message: string }>(`/invites/${encodeURIComponent(inviteToken)}/accept`, {
     method: 'POST',
     token,
   })

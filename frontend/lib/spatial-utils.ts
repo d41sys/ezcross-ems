@@ -12,9 +12,19 @@ export function calculateDistance(
   pos2: GridCanvasPosition,
   gridScaleMeters: number = 10
 ): number {
+  if (
+    !Number.isFinite(pos1.x) ||
+    !Number.isFinite(pos1.y) ||
+    !Number.isFinite(pos2.x) ||
+    !Number.isFinite(pos2.y) ||
+    !Number.isFinite(gridScaleMeters) ||
+    gridScaleMeters < 0
+  ) {
+    return Number.NaN
+  }
   const dx = pos2.x - pos1.x
   const dy = pos2.y - pos1.y
-  const gridDistance = Math.sqrt(dx * dx + dy * dy)
+  const gridDistance = Math.hypot(dx, dy)
   return gridDistance * gridScaleMeters
 }
 
@@ -24,8 +34,12 @@ export function calculateDistance(
  * @returns Formatted string (e.g., "150m" or "1.50km")
  */
 export function formatDistance(meters: number): string {
-  if (meters < 1000) {
-    return `${Math.round(meters)}m`
+  if (!Number.isFinite(meters) || meters < 0) {
+    return '0m'
+  }
+  const roundedMeters = Math.round(meters)
+  if (roundedMeters < 1000) {
+    return `${roundedMeters}m`
   }
   return `${(meters / 1000).toFixed(2)}km`
 }
@@ -50,6 +64,9 @@ export function calculateEdgeDistance(
   }
 
   const distance = calculateDistance(sourcePos, targetPos, gridScaleMeters)
+  if (!Number.isFinite(distance)) {
+    return edge
+  }
 
   return {
     ...edge,
