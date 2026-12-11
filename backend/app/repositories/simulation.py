@@ -1,3 +1,9 @@
+"""Repository for simulation persistence and status tracking."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -5,13 +11,31 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import SimulationStatus
+from app.models.environment import Environment
+from app.models.scenario import Scenario
 from app.models.simulation import Simulation
+from app.models.strategy import Strategy
 from app.schemas.simulation import SimulationCreate
+
+DEFAULT_LIMIT = 100
+MAX_LIMIT = 1000
+MAX_ERROR_MESSAGE_LENGTH = 2000
+MAX_ALGORITHM_USED_LENGTH = 50
+
+
+def _clamp_pagination(skip: int, limit: int) -> tuple[int, int]:
+    """Clamp pagination inputs to safe non-negative bounded values."""
+    safe_skip = max(0, skip)
+    safe_limit = min(max(limit, 0), MAX_LIMIT)
+    return safe_skip, safe_limit
 
 
 async def create_simulation(
     db: AsyncSession, strategy_id: int, data: SimulationCreate
 ) -> Simulation:
+    """Create a new simulation attached to ``strategy_id``."""
+    if strategy_id <= 0:
+        raise ValueError("strategy_id must be positive")
     sim = Simulation(strategy_id=strategy_id, **data.model_dump())
     db.add(sim)
     await db.commit()
@@ -19,17 +43,97 @@ async def create_simulation(
     return sim
 
 
-async def get_simulation(db: AsyncSession, simulation_id: int) -> Simulation | None:
-    result = await db.execute(select(Simulation).where(Simulation.id == simulation_id))
+async def get_simulation(
+    db: AsyncSession,
+    simulation_id: int,
+    *,
+    strategy_id: int | None = None,
+    user_id: int | None = None,
+) -> Simulation | None:
+    """Fetch a simulation by ID, optionally scoped to a strategy and/or owning user."""
+    if simulation_id <= 0:
+        return None
+    if strategy_id is not None and strategy_id <= 0:
+        return None
+    if user_id is not None and user_id <= 0:
+        return None
+
+    stmt = select(Simulation).where(Simulation.id == simulation_id)
+    if strategy_id is not None:
+        stmt = stmt.where(Simulation.strategy_id == strategy_id)
+    if user_id is not None:
+        stmt = (
+            stmt.join(Strategy, Simulation.strategy_id == Strategy.id)
+            .join(Scenario, Strategy.scenario_id == Scenario.id)
+            .join(Environment, Scenario.environment_id == Environment.id)
+            .where(Environment.user_id == user_id)
+        )
+    result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
 
-async def get_simulations_by_strategy(
-    db: AsyncSession, strategy_id: int
+async def get_simulations_by_ids(
+    db: AsyncSession,
+    simulation_ids: Sequence[int],
+    *,
+    strategy_id: int | None = None,
+    user_id: int | None = None,
 ) -> list[Simulation]:
-    result = await db.execute(
-        select(Simulation).where(Simulation.strategy_id == strategy_id)
+    """Fetch multiple simulations by ID with empty-list short-circuit and optional scoping."""
+    valid_ids = list(dict.fromkeys(sid for sid in simulation_ids if sid > 0))
+    if not valid_ids:
+        return []
+    if strategy_id is not None and strategy_id <= 0:
+        return []
+    if user_id is not None and user_id <= 0:
+        return []
+
+    stmt = select(Simulation).where(Simulation.id.in_(valid_ids))
+    if strategy_id is not None:
+        stmt = stmt.where(Simulation.strategy_id == strategy_id)
+    if user_id is not None:
+        stmt = (
+            stmt.join(Strategy, Simulation.strategy_id == Strategy.id)
+            .join(Scenario, Strategy.scenario_id == Scenario.id)
+            .join(Environment, Scenario.environment_id == Environment.id)
+            .where(Environment.user_id == user_id)
+        )
+    stmt = stmt.order_by(Simulation.id.asc())
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
+
+
+async def get_simulations_by_strategy(
+    db: AsyncSession,
+    strategy_id: int,
+    skip: int = 0,
+    limit: int = DEFAULT_LIMIT,
+    *,
+    user_id: int | None = None,
+) -> list[Simulation]:
+    """List simulations for a strategy with bounded pagination and optional tenant scope."""
+    if strategy_id <= 0:
+        return []
+    if user_id is not None and user_id <= 0:
+        return []
+    safe_skip, safe_limit = _clamp_pagination(skip, limit)
+    if safe_limit == 0:
+        return []
+
+    stmt = select(Simulation).where(Simulation.strategy_id == strategy_id)
+    if user_id is not None:
+        stmt = (
+            stmt.join(Strategy, Simulation.strategy_id == Strategy.id)
+            .join(Scenario, Strategy.scenario_id == Scenario.id)
+            .join(Environment, Scenario.environment_id == Environment.id)
+            .where(Environment.user_id == user_id)
+        )
+    stmt = (
+        stmt.order_by(Simulation.created_at.desc(), Simulation.id.desc())
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
+    result = await db.execute(stmt)
     return list(result.scalars().all())
 
 
@@ -39,6 +143,7 @@ async def update_simulation_status(
     status: SimulationStatus,
     error_message: str | None = None,
 ) -> Simulation:
+    """Transition simulation status, recording lifecycle timestamps and bounded error text."""
     sim.status = status
     if status == SimulationStatus.RUNNING:
         sim.started_at = datetime.now(UTC)
@@ -48,7 +153,7 @@ async def update_simulation_status(
     ):
         sim.completed_at = datetime.now(UTC)
     if error_message is not None:
-        sim.error_message = error_message
+        sim.error_message = error_message[:MAX_ERROR_MESSAGE_LENGTH]
     await db.commit()
     await db.refresh(sim)
     return sim
@@ -59,12 +164,12 @@ async def update_simulation_progress(
     sim: Simulation,
     progress_pct: int,
 ) -> Simulation:
-    """Update the progress percentage for a running simulation.
+    """Update the progress percentage for a running simulation (clamped to [0, 100]).
 
     This is a lightweight update that only touches the progress field,
     designed for frequent calls during simulation execution.
     """
-    sim.progress_pct = progress_pct
+    sim.progress_pct = max(0, min(100, progress_pct))
     await db.commit()
     await db.refresh(sim)
     return sim
@@ -79,16 +184,29 @@ async def update_simulation_results(
     solve_time_s: float,
     algorithm_used: str,
 ) -> Simulation:
-    sim.dispatch = dispatch  # type: ignore[assignment]
+    """Persist validated solver outputs onto a simulation row."""
+    if (
+        isinstance(solve_time_s, bool)
+        or not math.isfinite(solve_time_s)
+        or solve_time_s < 0.0
+    ):
+        raise ValueError("solve_time_s must be a non-negative finite number")
+    normalized_algorithm = algorithm_used.strip()
+    if not normalized_algorithm:
+        raise ValueError("algorithm_used must not be empty")
+
+    # Simulation.dispatch is a PostgreSQL JSON column storing a list of dispatch rows.
+    setattr(sim, "dispatch", dispatch)
     sim.kpis = kpis
     sim.forecast_data = forecast_data
-    sim.solve_time_s = solve_time_s
-    sim.algorithm_used = algorithm_used
+    sim.solve_time_s = float(solve_time_s)
+    sim.algorithm_used = normalized_algorithm[:MAX_ALGORITHM_USED_LENGTH]
     await db.commit()
     await db.refresh(sim)
     return sim
 
 
 async def delete_simulation(db: AsyncSession, sim: Simulation) -> None:
+    """Delete a simulation row."""
     await db.delete(sim)
     await db.commit()
