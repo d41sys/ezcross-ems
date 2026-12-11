@@ -114,11 +114,11 @@ async def sample_simulation(db: AsyncSession) -> Simulation:
         # KPIs
         kpis={
             "total_cost_eur": 7.20,  # 24h * 1.5kW * 0.20euro/kWh
-            "import_kwh": 36.0,
-            "export_kwh": 0.0,
-            "self_cons_pct": 100.0,
-            "self_suff_pct": 50.0,
-            "peak_kw": 1.5,
+            "grid_import_kwh": 36.0,
+            "grid_export_kwh": 0.0,
+            "self_consumption_pct": 100.0,
+            "self_sufficiency_pct": 50.0,
+            "peak_import_kw": 1.5,
         },
         # Forecast data (problem definition)
         forecast_data={

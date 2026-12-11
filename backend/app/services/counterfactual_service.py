@@ -584,15 +584,21 @@ class CounterfactualService:
                 raise ValueError(f"kpis.{key} must be non-negative")
             return numeric
 
-        fallback_cost = _kpi_float("import_kwh", 0.0, allow_negative=True)
+        fallback_cost = _kpi_float("grid_import_kwh", 0.0, allow_negative=True)
         total_cost_eur = _kpi_float(
             "total_cost_eur", fallback_cost, allow_negative=True
         )
-        grid_import_kwh = _kpi_float("import_kwh", float(sum(grid_import)))
-        grid_export_kwh = _kpi_float("export_kwh", float(sum(grid_export)))
-        self_consumption_pct = _clamp(_kpi_float("self_cons_pct", 0.0), 0.0, 100.0)
-        self_sufficiency_pct = _clamp(_kpi_float("self_suff_pct", 0.0), 0.0, 100.0)
-        peak_import_kw = _kpi_float("peak_kw", float(max(grid_import, default=0.0)))
+        grid_import_kwh = _kpi_float("grid_import_kwh", float(sum(grid_import)))
+        grid_export_kwh = _kpi_float("grid_export_kwh", float(sum(grid_export)))
+        self_consumption_pct = _clamp(
+            _kpi_float("self_consumption_pct", 0.0), 0.0, 100.0
+        )
+        self_sufficiency_pct = _clamp(
+            _kpi_float("self_sufficiency_pct", 0.0), 0.0, 100.0
+        )
+        peak_import_kw = _kpi_float(
+            "peak_import_kw", float(max(grid_import, default=0.0))
+        )
 
         kpis = KPIs(
             total_cost_eur=total_cost_eur,

@@ -217,11 +217,11 @@ def _make_fake_simulation(**overrides: Any) -> Any:
         },
         "kpis": {
             "total_cost_eur": 1.0,
-            "import_kwh": 4.0,
-            "export_kwh": 0.0,
-            "self_cons_pct": 100.0,
-            "self_suff_pct": 50.0,
-            "peak_kw": 1.0,
+            "grid_import_kwh": 4.0,
+            "grid_export_kwh": 0.0,
+            "self_consumption_pct": 100.0,
+            "self_sufficiency_pct": 50.0,
+            "peak_import_kw": 1.0,
         },
         "forecast_data": {
             "demand": [2.0, 2.0, 2.0, 2.0],
@@ -781,11 +781,11 @@ class TestCounterfactualServiceHardening:
         sim = _make_fake_simulation(
             kpis={
                 "total_cost_eur": None,
-                "import_kwh": 12.0,
-                "export_kwh": 0.0,
-                "self_cons_pct": 105.0,
-                "self_suff_pct": 102.0,
-                "peak_kw": 3.0,
+                "grid_import_kwh": 12.0,
+                "grid_export_kwh": 0.0,
+                "self_consumption_pct": 105.0,
+                "self_sufficiency_pct": 102.0,
+                "peak_import_kw": 3.0,
             }
         )
         service = CounterfactualService(AsyncMock(spec=AsyncSession))
@@ -797,6 +797,58 @@ class TestCounterfactualServiceHardening:
         bad_sim = _make_fake_simulation(kpis={"total_cost_eur": float("inf")})
         with pytest.raises(ValueError, match="finite"):
             service._reconstruct_solution(bad_sim)
+
+    def test_reconstruct_solution_reads_kpis_written_by_kpi_suite(self) -> None:
+        """Baseline KPIs come from the keys a real simulation run persists.
+
+        ``simulation_runner`` stores ``compute_full_kpi_suite`` output as
+        ``Simulation.kpis``. 4 h of 2 kW demand, 1 kW PV fully self-consumed
+        and 1 kW import give 100 % self-consumption, 50 % self-sufficiency,
+        4 kWh import and a 1 kW import peak.
+        """
+        _ensure_standalone_env()
+        from app.services.calculations.kpi_suite import compute_full_kpi_suite
+        from app.services.counterfactual_service import CounterfactualService
+
+        kpis = compute_full_kpi_suite(
+            dispatch=[
+                {
+                    "grid_import_kw": 1.0,
+                    "grid_export_kw": 0.0,
+                    "battery_charge_kw": 0.0,
+                    "battery_discharge_kw": 0.0,
+                    "battery_soc": 5.0,
+                }
+            ]
+            * 4,
+            pv_forecast_p50=[1.0] * 4,
+            demand_forecast=[2.0] * 4,
+            tariffs_import=[0.25] * 4,
+            tariffs_export=[0.10] * 4,
+            capex_eur=0.0,
+            discount_rate=0.05,
+            project_lifetime_years=20,
+            country="NL",
+            algorithm="rule_based",
+            solve_time_s=0.25,
+            forecast_mape_pct=None,
+        )
+        # Dispatch series disagree with the KPIs so a series fallback cannot
+        # satisfy the assertions; only the persisted KPI values can.
+        sim = _make_fake_simulation(
+            kpis=kpis,
+            dispatch={"grid_import": [9.0] * 4, "grid_export": [9.0] * 4},
+        )
+        sol = CounterfactualService(AsyncMock(spec=AsyncSession))._reconstruct_solution(
+            sim
+        )
+
+        assert sol.kpis.self_consumption_pct == pytest.approx(100.0)
+        assert sol.kpis.self_sufficiency_pct == pytest.approx(50.0)
+        assert sol.kpis.grid_import_kwh == pytest.approx(4.0)
+        assert sol.kpis.grid_export_kwh == pytest.approx(0.0)
+        assert sol.kpis.peak_import_kw == pytest.approx(1.0)
+        assert sol.kpis.total_cost_eur == pytest.approx(kpis["total_cost_eur"])
 
     @pytest.mark.asyncio
     async def test_generate_counterfactual_validation_and_defensive_copies(
