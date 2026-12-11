@@ -801,9 +801,10 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             lambda p: bad_demand if "demand" in p else np.ones(8760),
         )
 
-    # Zero battery efficiency on active battery raises ValueError (no ZeroDivisionError)
+    # Zero battery efficiency raises ValueError (no ZeroDivisionError); the
+    # TROEF building-input mapper owns the efficiency range check.
     bad_eff_row = {**row, "dischargeEff": "0.0"}
-    with pytest.raises(ValueError, match="efficiencies must be > 0"):
+    with pytest.raises(ValueError, match=r"dischargeEff' must be in \(0, 100\]"):
         env_mod._solve_single_row(
             1,
             "row-1",
@@ -843,7 +844,8 @@ def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
         "chargeEff": "95.0",
         "dischargeEff": "95.0",
     }
-    with pytest.raises(ValueError, match="sim_power_contract"):
+    # The TROEF building-input mapper owns the finite check on powerContract.
+    with pytest.raises(ValueError, match="powerContract' must be finite"):
         env_mod._solve_single_row_ai(
             1, "row-ai", row, {"simulation_rows": [row]}, lambda _p: np.ones(24)
         )

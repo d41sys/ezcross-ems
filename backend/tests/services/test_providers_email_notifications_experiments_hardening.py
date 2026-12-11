@@ -202,26 +202,30 @@ class TestOpenAIResponsesAdapterHardening:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "overrides",
+        ("overrides", "error"),
         [
-            {"max_tokens": 0},
-            {"max_tokens": -10},
-            {"max_tokens": True},
-            {"max_tokens": 200_000},
-            {"temperature": float("nan")},
-            {"temperature": float("inf")},
-            {"temperature": -0.1},
-            {"temperature": 2.5},
-            {"temperature": True},
-            {"messages": []},
+            ({"max_tokens": 0}, ValueError),
+            ({"max_tokens": -10}, ValueError),
+            # Bools are rejected as the wrong type by the GatewayRequest contract.
+            ({"max_tokens": True}, TypeError),
+            ({"max_tokens": 200_000}, ValueError),
+            ({"temperature": float("nan")}, ValueError),
+            ({"temperature": float("inf")}, ValueError),
+            ({"temperature": -0.1}, ValueError),
+            ({"temperature": 2.5}, ValueError),
+            ({"temperature": True}, TypeError),
+            ({"messages": []}, ValueError),
         ],
     )
     async def test_rejects_invalid_request_bounds(
-        self, monkeypatch: pytest.MonkeyPatch, overrides: dict[str, Any]
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        overrides: dict[str, Any],
+        error: type[Exception],
     ) -> None:
         self._configure_openai(monkeypatch)
         adapter = OpenAIResponsesAdapter()
-        with pytest.raises(ValueError):
+        with pytest.raises(error):
             await adapter.stream(_make_gateway_request(**overrides))
 
     @pytest.mark.asyncio
