@@ -31,8 +31,10 @@ export interface AlgorithmResult {
   violations: number | null
   rank: number | null
   error: string | null
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  metadata: Record<string, any>
+  metadata: {
+    hourly_cost_eur?: number[]
+    [key: string]: unknown
+  }
 }
 
 /**

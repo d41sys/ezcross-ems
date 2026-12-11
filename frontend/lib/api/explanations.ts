@@ -76,7 +76,7 @@ export async function getShapExplanation(
   if (options?.force_recompute) {
     params.set('force_recompute', 'true')
   }
-  if (options?.hours) {
+  if (options?.hours && options.hours.length > 0) {
     params.set('hours', options.hours.join(','))
   }
 

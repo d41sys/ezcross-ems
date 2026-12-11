@@ -32,5 +32,8 @@ export async function getExplanationBlock(
   blockId: string,
   token: string,
 ): Promise<ExplanationBlock> {
-  return apiFetch(`/api/v1/explanation-artifacts/${artifactId}/blocks/${blockId}`, { token })
+  return apiFetch(
+    `/api/v1/explanation-artifacts/${artifactId}/blocks/${encodeURIComponent(blockId)}`,
+    { token },
+  )
 }

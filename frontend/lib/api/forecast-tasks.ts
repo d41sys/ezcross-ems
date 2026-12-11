@@ -402,7 +402,8 @@ export async function listForecastTasks(
   workspaceId?: number,
   token?: string,
 ): Promise<ForecastTask[]> {
-  const query = workspaceId ? `?workspace_id=${workspaceId}` : ''
+  const query =
+    workspaceId !== undefined ? `?workspace_id=${encodeURIComponent(String(workspaceId))}` : ''
   const rows = await apiFetch<ForecastTask[]>(`/forecast-tasks${query}`, { token })
   return rows.map(normalizeForecastTask)
 }
@@ -626,7 +627,10 @@ export async function getForecastSeries(taskId: number, date: string | null, tok
 }
 
 export async function getForecastModelCatalog(forecastType: ForecastType, token?: string): Promise<ForecastModelCatalog> {
-  return apiFetch<ForecastModelCatalog>(`/forecast-tasks/model-catalog?forecast_type=${forecastType}`, { token })
+  return apiFetch<ForecastModelCatalog>(
+    `/forecast-tasks/model-catalog?forecast_type=${encodeURIComponent(forecastType)}`,
+    { token },
+  )
 }
 
 export async function listForecastTaskRuns(taskId: number, token?: string): Promise<ForecastTaskRun[]> {
