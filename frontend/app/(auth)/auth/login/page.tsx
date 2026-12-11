@@ -1,7 +1,12 @@
 import { Suspense } from 'react'
+import type { Metadata } from 'next'
 
 import { Spinner, Stack } from '@/components/ui'
 import { LoginForm } from '@/components/auth/login-form'
+
+export const metadata: Metadata = {
+  title: 'Sign in | DigiRES',
+}
 
 export default function LoginPage() {
   return (
