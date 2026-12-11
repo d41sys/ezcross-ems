@@ -33,6 +33,7 @@ os.environ.setdefault("SECRET_KEY", secrets.token_hex(32))
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.api.v1.endpoints import (
     activity,
@@ -265,8 +266,14 @@ def test_comparisons_reject_invalid_physical_invariants(
 
 
 def test_comparisons_validate_rejects_non_finite_float() -> None:
-    payload = AlgorithmComparisonCreate(
-        **_valid_comparison_body(bat_capacity_kwh=float("inf"))
+    # The request schema owns this rejection (#166); the endpoint guard stays as
+    # defense in depth for payloads built without validation.
+    with pytest.raises(ValidationError, match="bat_capacity_kwh"):
+        AlgorithmComparisonCreate(
+            **_valid_comparison_body(bat_capacity_kwh=float("inf"))
+        )
+    payload = AlgorithmComparisonCreate(**_valid_comparison_body()).model_copy(
+        update={"bat_capacity_kwh": float("inf")}
     )
     with pytest.raises(HTTPException) as exc_info:
         comparisons._validate_comparison_payload(payload)
@@ -912,7 +919,15 @@ def test_sizing_enforces_owner_and_workspace_scope_and_maps_errors(
     bad_val = client.post("/api/v1/environments/7/sizing/recommend")
     assert bad_val.status_code == 422
 
-    # Non-finite sizing output -> explicit 500
+    # Non-finite sizing output: the schema rejects it at construction (#366);
+    # an unvalidated response that slips past it still maps to an explicit 500.
+    with pytest.raises(ValidationError, match="recommended_capacity_kw"):
+        SizingRecommendation(
+            asset_type=AssetType.SOLAR_PV,
+            recommended_capacity_kw=float("nan"),
+            unit="kWp",
+            rationale="corrupt",
+        )
     monkeypatch.setattr(
         sizing,
         "recommend_environment_sizing",
@@ -920,7 +935,7 @@ def test_sizing_enforces_owner_and_workspace_scope_and_maps_errors(
             return_value=SizingResponse(
                 environment_id=7,
                 recommendations=[
-                    SizingRecommendation(
+                    SizingRecommendation.model_construct(
                         asset_type=AssetType.SOLAR_PV,
                         recommended_capacity_kw=float("nan"),
                         unit="kWp",

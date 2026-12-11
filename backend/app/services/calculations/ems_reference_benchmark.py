@@ -900,8 +900,9 @@ def _solve_sparse_lp(
     bounds: list[tuple[float, float]],
     a_ub_triplets: tuple[list[int], list[int], list[float], int] | None = None,
     b_ub: np.ndarray | None = None,
+    integrality: np.ndarray | None = None,
 ) -> tuple[str, np.ndarray | None, float | None, str]:
-    """Solve a sparse LP with SciPy HiGHS."""
+    """Solve a sparse LP (or MILP when ``integrality`` is given) with SciPy HiGHS."""
     n_vars = len(c)
     eq_rows, eq_cols, eq_vals, n_eq = a_eq_triplets
     a_eq = csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(n_eq, n_vars))
@@ -919,6 +920,7 @@ def _solve_sparse_lp(
         b_eq=b_eq,
         bounds=bounds,
         method="highs",
+        integrality=integrality,
     )
     if res.status == 0 and res.x is not None:
         return (
@@ -1007,6 +1009,11 @@ def solve_ezcross_reference_lp(payload: dict[str, Any]) -> dict[str, Any]:
     - ``objective_mode="cost_min"`` matches ``backend/app/.../milp.py`` (``solve_milp``).
     - ``objective_mode="export_min"`` matches ``ezcross_engine/algorithms/milp.py``
       (``MILPDispatch`` TROEF objective ``min sum(1.0*ge + 1e-6*gi)``).
+    - ``exclusive_flows=True`` adds ``2*H`` binaries forbidding simultaneous
+      import/export and charge/discharge, the complementarity ``solve_milp``
+      enforces. The plain LP may charge and discharge in the same step to burn
+      surplus through round-trip losses when export prices are negative, which a
+      single battery inverter cannot do.
     """
     if not isinstance(payload, dict):
         raise ValueError("payload must be a dictionary")
@@ -1017,6 +1024,9 @@ def solve_ezcross_reference_lp(payload: dict[str, Any]) -> dict[str, Any]:
             f"objective_mode must be 'cost_min' or 'export_min', got {objective_mode!r}"
         )
     cyclic_soc = _require_bool(payload.get("cyclic_soc", False), "cyclic_soc")
+    exclusive_flows = _require_bool(
+        payload.get("exclusive_flows", False), "exclusive_flows"
+    )
     include_schedule = _require_bool(
         payload.get("include_schedule", False), "include_schedule"
     )
@@ -1093,8 +1103,47 @@ def solve_ezcross_reference_lp(payload: dict[str, Any]) -> dict[str, Any]:
         eq_vals.append(1.0)
         b_eq[row_term] = soc_init_kwh
 
+    integrality: np.ndarray | None = None
+    ub_triplets: tuple[list[int], list[int], list[float], int] | None = None
+    b_ub: np.ndarray | None = None
+    n_ub = 0
+    if exclusive_flows:
+        # Binaries y_grid[t] at 5H + 2t and y_bat[t] at 5H + 2t + 1; big-M = bound.
+        n_ub = 4 * H
+        c = np.concatenate((c, np.zeros(2 * H, dtype=float)))
+        bounds = bounds + [(0.0, 1.0)] * (2 * H)
+        integrality = np.concatenate(
+            (np.zeros(n_vars, dtype=np.int8), np.ones(2 * H, dtype=np.int8))
+        )
+        ub_rows: list[int] = []
+        ub_cols: list[int] = []
+        ub_vals: list[float] = []
+        b_ub = np.zeros(n_ub, dtype=float)
+        for t in range(H):
+            for k, (on_i, off_i) in enumerate(((0, 1), (2, 3))):
+                y_i = n_vars + 2 * t + k
+                row = 4 * t + 2 * k
+                on_cap = bounds[5 * t + on_i][1]
+                off_cap = bounds[5 * t + off_i][1]
+                # on - on_cap * y <= 0
+                ub_rows.extend((row, row))
+                ub_cols.extend((5 * t + on_i, y_i))
+                ub_vals.extend((1.0, -on_cap))
+                # off + off_cap * y <= off_cap
+                ub_rows.extend((row + 1, row + 1))
+                ub_cols.extend((5 * t + off_i, y_i))
+                ub_vals.extend((1.0, off_cap))
+                b_ub[row + 1] = off_cap
+        ub_triplets = (ub_rows, ub_cols, ub_vals, n_ub)
+
     status, x, obj_val, msg = _solve_sparse_lp(
-        c, (eq_rows, eq_cols, eq_vals, n_eq), b_eq, bounds
+        c,
+        (eq_rows, eq_cols, eq_vals, n_eq),
+        b_eq,
+        bounds,
+        ub_triplets,
+        b_ub,
+        integrality,
     )
     schedule: dict[str, list[float]] | None = None
     if x is not None:
@@ -1122,12 +1171,17 @@ def solve_ezcross_reference_lp(payload: dict[str, Any]) -> dict[str, Any]:
             "degradation_cost_eur_per_kwh": 0.0,
             "demand_charge_eur_per_kw": 0.0,
             "allow_pv_curtailment": False,
+            "exclusive_flows": exclusive_flows,
         },
         model_stats={
-            "formulation": "ezcross-ems sparse LP (5*H vars)",
-            "n_variables": n_vars,
+            "formulation": (
+                "ezcross-ems sparse MILP (5*H vars + 2*H binaries)"
+                if exclusive_flows
+                else "ezcross-ems sparse LP (5*H vars)"
+            ),
+            "n_variables": len(c),
             "n_eq_constraints": n_eq,
-            "n_ub_constraints": 0,
+            "n_ub_constraints": n_ub,
         },
         include_schedule=include_schedule,
     )
@@ -2174,7 +2228,10 @@ def compare_ems_tool_results(payload: dict[str, Any]) -> dict[str, Any]:
     label -> ``{"schedule": {...}, "harmonized_reference": bool, ...}``) to
     cross-check live ``ezcross-ems`` solvers (``solve_milp``, ``MILPDispatch``,
     ``solve_mpc``, ``solve_rule_based``) against the three open-source tool
-    reference LP formulations.
+    reference LP formulations. An external spec with ``"exclusive_flows": True``
+    (a solver that forbids simultaneous charge/discharge and import/export, like
+    ``solve_milp``) is checked against the ``ezcross-ems`` reference solved with
+    the same complementarity binaries instead of the plain LP.
     """
     if not isinstance(payload, dict):
         raise ValueError("payload must be a dictionary")
@@ -2327,6 +2384,8 @@ def compare_ems_tool_results(payload: dict[str, Any]) -> dict[str, Any]:
     external_results: dict[str, dict[str, Any]] = {}
     external_harmonized_diffs: list[float] = []
     all_ext_harmonized_ok = True
+    exclusive_ref_cost_eur: float | None = None
+    exclusive_ref_solved = False
 
     for ext_name, ext_spec in raw_external.items():
         if not isinstance(ext_spec, dict) or "schedule" not in ext_spec:
@@ -2337,6 +2396,26 @@ def compare_ems_tool_results(payload: dict[str, Any]) -> dict[str, Any]:
             ext_spec.get("harmonized_reference", False),
             f"external_schedules[{ext_name!r}].harmonized_reference",
         )
+        exclusive_flows = _require_bool(
+            ext_spec.get("exclusive_flows", False),
+            f"external_schedules[{ext_name!r}].exclusive_flows",
+        )
+        spec_ref_cost_eur = ref_cost_eur
+        if exclusive_flows:
+            if not exclusive_ref_solved and ref_cost_eur is not None:
+                exclusive_res = solve_ezcross_reference_lp(
+                    {
+                        "scenario": scenario,
+                        "objective_mode": "cost_min",
+                        "cyclic_soc": False,
+                        "exclusive_flows": True,
+                        "mode": "harmonized_exclusive_flows",
+                    }
+                )
+                if exclusive_res["feasible"]:
+                    exclusive_ref_cost_eur = _extract_total_cost(exclusive_res)
+                exclusive_ref_solved = True
+            spec_ref_cost_eur = exclusive_ref_cost_eur
         eval_res = evaluate_dispatch_schedule(
             {
                 "scenario": scenario,
@@ -2358,7 +2437,9 @@ def compare_ems_tool_results(payload: dict[str, Any]) -> dict[str, Any]:
             }
         )
         ext_cost = float(eval_res["kpis"]["total_cost_eur"])
-        diff_vs_ref = abs(ext_cost - ref_cost_eur) if ref_cost_eur is not None else None
+        diff_vs_ref = (
+            abs(ext_cost - spec_ref_cost_eur) if spec_ref_cost_eur is not None else None
+        )
         if is_harm_ref:
             if diff_vs_ref is None or not eval_res["feasible"] or diff_vs_ref > tol_eur:
                 all_ext_harmonized_ok = False
@@ -2366,11 +2447,12 @@ def compare_ems_tool_results(payload: dict[str, Any]) -> dict[str, Any]:
                 external_harmonized_diffs.append(diff_vs_ref)
         external_results[str(ext_name)] = {
             "harmonized_reference": is_harm_ref,
+            "exclusive_flows": exclusive_flows,
             "feasible": eval_res["feasible"],
             "kpis": eval_res["kpis"],
             "residuals": eval_res["residuals"],
             "delta_vs_harmonized_ref_eur": (
-                ext_cost - ref_cost_eur if ref_cost_eur is not None else None
+                ext_cost - spec_ref_cost_eur if spec_ref_cost_eur is not None else None
             ),
             "abs_diff_vs_harmonized_ref_eur": diff_vs_ref,
         }
@@ -2406,6 +2488,7 @@ def compare_ems_tool_results(payload: dict[str, Any]) -> dict[str, Any]:
             "all_lp_feasible": lp_feasible,
             "all_lp_agree": lp_feasible and max_lp_spread <= tol_eur,
             "reference_cost_eur": ref_cost_eur,
+            "exclusive_flows_reference_cost_eur": exclusive_ref_cost_eur,
             "tool_costs_eur": lp_costs,
             "max_lp_cost_spread_eur": max_lp_spread if lp_feasible else None,
             "pypsa_vs_oemof_native_diff_eur": pypsa_oemof_native_diff,

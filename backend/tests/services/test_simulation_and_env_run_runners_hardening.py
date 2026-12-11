@@ -801,9 +801,10 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             lambda p: bad_demand if "demand" in p else np.ones(8760),
         )
 
-    # Zero battery efficiency on active battery raises ValueError (no ZeroDivisionError)
+    # Zero battery efficiency raises ValueError (no ZeroDivisionError); the
+    # TROEF building-input mapper owns the efficiency range check.
     bad_eff_row = {**row, "dischargeEff": "0.0"}
-    with pytest.raises(ValueError, match="efficiencies must be > 0"):
+    with pytest.raises(ValueError, match=r"dischargeEff' must be in \(0, 100\]"):
         env_mod._solve_single_row(
             1,
             "row-1",
@@ -811,6 +812,22 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             metadata,
             lambda _p: np.ones(8760),
         )
+
+    # The runner still refuses zero efficiency from a mapper that let it through.
+    real_map = env_mod.map_metadata_to_runtime_input
+    with patch.object(
+        env_mod,
+        "map_metadata_to_runtime_input",
+        lambda **kw: real_map(**kw).model_copy(update={"bat_disch_eff": 0.0}),
+    ):
+        with pytest.raises(ValueError, match="efficiencies must be > 0"):
+            env_mod._solve_single_row(
+                1,
+                "row-1",
+                row,
+                metadata,
+                lambda _p: np.ones(8760),
+            )
 
     # Non-KpiResult raises TypeError (not AssertionError)
     with patch.object(env_mod, "compute_kpis", return_value={"not": "KpiResult"}):
@@ -843,10 +860,30 @@ def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
         "chargeEff": "95.0",
         "dischargeEff": "95.0",
     }
-    with pytest.raises(ValueError, match="sim_power_contract"):
+    # The TROEF building-input mapper owns the finite check on powerContract.
+    with pytest.raises(ValueError, match="powerContract' must be finite"):
         env_mod._solve_single_row_ai(
             1, "row-ai", row, {"simulation_rows": [row]}, lambda _p: np.ones(24)
         )
+
+    # The runner still refuses a non-finite contract the mapper let through.
+    real_map = env_mod.map_metadata_to_runtime_input
+    finite_row = {**row, "powerContract": "10.0"}
+    with patch.object(
+        env_mod,
+        "map_metadata_to_runtime_input",
+        lambda **kw: real_map(**kw).model_copy(
+            update={"sim_power_contract": float("nan")}
+        ),
+    ):
+        with pytest.raises(ValueError, match="sim_power_contract"):
+            env_mod._solve_single_row_ai(
+                1,
+                "row-ai",
+                finite_row,
+                {"simulation_rows": [finite_row]},
+                lambda _p: np.ones(24),
+            )
 
     valid_row = {**row, "powerContract": "10.0"}
     with pytest.raises(ValueError, match="must not be empty"):
