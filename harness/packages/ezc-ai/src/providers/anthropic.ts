@@ -122,7 +122,8 @@ export function convertAnthropicMessages(messages: Context["messages"]): Message
 				} else if (part.type === "redactedThinking") {
 					content.push({ type: "redacted_thinking", data: part.data });
 				} else if (part.type === "toolCall") {
-					content.push({ type: "tool_use", id: part.id, name: part.name, input: part.arguments });
+					const replayable = Object.hasOwn(part.arguments, "__parseError") ? {} : part.arguments;
+					content.push({ type: "tool_use", id: part.id, name: part.name, input: replayable });
 				}
 			}
 			if (content.length > 0) out.push({ role: "assistant", content });
@@ -210,11 +211,44 @@ function buildHeaders(apiKey: string, params: MessageCreateParamsStreaming, extr
 	return { ...base, ...extra };
 }
 
-async function httpErrorMessage(response: Response): Promise<string> {
-	const raw = await response.text().catch(() => "");
+const MAX_ERROR_BODY_BYTES = 65_536;
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+	if (!response.body) return response.text().catch(() => "");
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let bytesRead = 0;
+	let out = "";
 	try {
-		const body = JSON.parse(raw) as { error?: { type?: string; message?: string } };
-		if (body.error?.message) return `${response.status} ${body.error.type ?? "error"}: ${body.error.message}`;
+		while (bytesRead < maxBytes) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			const remaining = maxBytes - bytesRead;
+			const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+			out += decoder.decode(slice, { stream: true });
+			bytesRead += slice.byteLength;
+			if (bytesRead >= maxBytes) {
+				await reader.cancel().catch(() => undefined);
+				break;
+			}
+		}
+		out += decoder.decode();
+	} catch {
+		return out;
+	} finally {
+		reader.releaseLock();
+	}
+	return out;
+}
+
+async function httpErrorMessage(response: Response): Promise<string> {
+	const raw = await readBoundedText(response, MAX_ERROR_BODY_BYTES);
+	try {
+		const body = JSON.parse(raw) as unknown;
+		if (body !== null && typeof body === "object" && !Array.isArray(body)) {
+			const error = (body as { error?: { type?: string; message?: string } }).error;
+			if (error?.message) return `${response.status} ${error.type ?? "error"}: ${error.message}`;
+		}
 	} catch {}
 	return `${response.status} ${response.statusText || "HTTP error"}${raw ? `: ${raw.slice(0, 500)}` : ""}`;
 }
@@ -232,6 +266,30 @@ function applyUsage(model: Model, draft: AssistantMessage, usage: WireUsage | un
 
 interface StreamingToolCall extends ToolCall {
 	partialJson: string;
+	initialInput?: Record<string, unknown>;
+}
+
+function stripStreamingFields(call: StreamingToolCall): ToolCall {
+	const { partialJson: _dropJson, initialInput: _dropInput, ...rest } = call;
+	return rest;
+}
+
+/** Strict final parse for accumulated Anthropic tool JSON; malformed/non-object becomes the validation sentinel. */
+function finalArguments(partialJson: string, fallbackInput?: Record<string, unknown>): Record<string, unknown> {
+	const text = partialJson.trim();
+	if (text === "") {
+		if (fallbackInput && typeof fallbackInput === "object" && !Array.isArray(fallbackInput)) {
+			return fallbackInput;
+		}
+		return {};
+	}
+	try {
+		const value = JSON.parse(text) as unknown;
+		if (value !== null && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+		return { __parseError: "Tool call arguments must be a JSON object", __rawJson: partialJson };
+	} catch (error) {
+		return { __parseError: (error as Error).message, __rawJson: partialJson };
+	}
 }
 
 /** Translate one response's SSE events into ezc events on `stream`. */
@@ -241,22 +299,33 @@ async function consumeStream(
 	draft: AssistantMessage,
 	stream: AssistantMessageEventStreamImpl,
 	startedAt: number,
+	signal: AbortSignal | undefined,
 ): Promise<void> {
 	// Wire block index → position in draft.content.
 	const contentIndexByBlock = new Map<number, number>();
 	let sawStop = false;
 	let rawStopReason: string | undefined;
-	for await (const sse of readServerSentEvents(body)) {
-		const event = JSON.parse(sse.data) as MessageStreamEvent;
+	for await (const sse of readServerSentEvents(body, signal)) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(sse.data);
+		} catch {
+			// A container-shaped frame cut off by EOF is a truncated tail; the stop check below decides success.
+			if (sse.trailing && /^[{[]/.test(sse.data.trimStart())) break;
+			throw new Error(`Malformed SSE chunk from provider: ${sse.data.slice(0, 200)}`);
+		}
+		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+		const event = parsed as MessageStreamEvent;
 		switch (event.type) {
 			case "message_start":
-				applyUsage(model, draft, event.message.usage);
+				applyUsage(model, draft, event.message?.usage);
 				break;
 			case "content_block_start": {
+				const block = event.content_block;
+				if (!block || typeof block !== "object") break;
 				draft.ttft ??= Date.now() - startedAt;
 				const contentIndex = draft.content.length;
 				contentIndexByBlock.set(event.index, contentIndex);
-				const block = event.content_block;
 				if (block.type === "text") {
 					draft.content.push({ type: "text", text: "" });
 					stream.push({ type: "text_start", contentIndex, partial: draft });
@@ -266,12 +335,15 @@ async function consumeStream(
 				} else if (block.type === "redacted_thinking") {
 					draft.content.push({ type: "redactedThinking", data: block.data });
 				} else if (block.type === "tool_use") {
+					const initialInput =
+						block.input && typeof block.input === "object" && !Array.isArray(block.input) ? block.input : undefined;
 					const call: StreamingToolCall = {
 						type: "toolCall",
 						id: block.id,
 						name: block.name,
-						arguments: {},
+						arguments: initialInput ?? {},
 						partialJson: "",
+						initialInput,
 					};
 					draft.content.push(call);
 					stream.push({ type: "toolcall_start", contentIndex, partial: draft });
@@ -281,8 +353,8 @@ async function consumeStream(
 			case "content_block_delta": {
 				const contentIndex = contentIndexByBlock.get(event.index);
 				const part = contentIndex === undefined ? undefined : draft.content[contentIndex];
-				if (contentIndex === undefined || !part) break;
 				const delta = event.delta;
+				if (contentIndex === undefined || !part || !delta || typeof delta !== "object") break;
 				if (delta.type === "text_delta" && part.type === "text") {
 					part.text += delta.text;
 					stream.push({ type: "text_delta", contentIndex, delta: delta.text, partial: draft });
@@ -294,7 +366,11 @@ async function consumeStream(
 				} else if (delta.type === "input_json_delta" && part.type === "toolCall") {
 					const call = part as StreamingToolCall;
 					call.partialJson += delta.partial_json;
-					call.arguments = parseStreamingJson(call.partialJson);
+					const repaired = parseStreamingJson(call.partialJson);
+					call.arguments =
+						repaired && typeof repaired === "object" && !Array.isArray(repaired)
+							? (repaired as Record<string, unknown>)
+							: {};
 					stream.push({ type: "toolcall_delta", contentIndex, delta: delta.partial_json, partial: draft });
 				}
 				break;
@@ -309,15 +385,15 @@ async function consumeStream(
 					stream.push({ type: "thinking_end", contentIndex, content: part.thinking, partial: draft });
 				} else if (part.type === "toolCall") {
 					const call = part as StreamingToolCall;
-					call.arguments = parseStreamingJson(call.partialJson);
-					const { partialJson: _drop, ...finished } = call;
+					call.arguments = finalArguments(call.partialJson, call.initialInput);
+					const finished = stripStreamingFields(call);
 					draft.content[contentIndex] = finished;
 					stream.push({ type: "toolcall_end", contentIndex, toolCall: finished, partial: draft });
 				}
 				break;
 			}
 			case "message_delta":
-				if (event.delta.stop_reason) {
+				if (event.delta?.stop_reason) {
 					rawStopReason = event.delta.stop_reason;
 					draft.stopReason = mapStopReason(rawStopReason);
 				}
@@ -327,8 +403,10 @@ async function consumeStream(
 				sawStop = true;
 				break;
 			case "error": {
-				const message = `${event.error.type}: ${event.error.message}`;
-				if (RETRYABLE_STREAM_ERRORS[event.error.type]) throw new RetryableStreamError(message);
+				const errType = event.error?.type ?? "error";
+				const errMessage = event.error?.message ?? "stream error";
+				const message = `${errType}: ${errMessage}`;
+				if (Object.hasOwn(RETRYABLE_STREAM_ERRORS, errType)) throw new RetryableStreamError(message);
 				throw new Error(message);
 			}
 			case "ping":
@@ -365,20 +443,24 @@ export function streamAnthropic(
 	const run = async () => {
 		stream.push({ type: "start", partial: draft });
 		try {
-			if (!options.apiKey) throw new Error(`No API key for provider "${model.provider}"`);
+			if (signal?.aborted) throw signal.reason ?? new Error("Request was aborted");
+			const apiKey = typeof options.apiKey === "string" ? options.apiKey.trim() : "";
+			if (!apiKey) throw new Error(`No API key for provider "${model.provider}"`);
 			const params = buildAnthropicParams(model, context, options);
 			const fetchFn = options.fetch ?? fetch;
 			const maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
 			const delayCap = options.maxRetryDelayMs ?? 60_000;
+			const endpoint = `${model.baseUrl.replace(/\/+$/, "")}/v1/messages`;
 			const init: RequestInit = {
 				method: "POST",
-				headers: buildHeaders(options.apiKey, params, options.headers),
+				headers: buildHeaders(apiKey, params, options.headers),
 				body: JSON.stringify(params),
 				signal,
 			};
 			for (let attempt = 0; ; attempt++) {
-				const response = await fetchFn(`${model.baseUrl}/v1/messages`, init);
-				if (!response.ok || !response.body) {
+				if (signal?.aborted) throw signal.reason ?? new Error("Request was aborted");
+				const response = await fetchFn(endpoint, init);
+				if (!response.ok) {
 					if (attempt < maxRetries && isRetryableStatus(response)) {
 						await response.body?.cancel().catch(() => undefined);
 						await sleep(retryDelayMs(attempt, response.headers, delayCap), signal);
@@ -386,14 +468,18 @@ export function streamAnthropic(
 					}
 					throw new Error(await httpErrorMessage(response));
 				}
+				if (!response.body) {
+					throw new Error(`${response.status} ${response.statusText || "HTTP error"}: empty response body`);
+				}
 				try {
-					await consumeStream(model, response.body, draft, stream, startedAt);
+					await consumeStream(model, response.body, draft, stream, startedAt, signal);
 					break;
 				} catch (error) {
 					// Retry transient stream errors only while nothing has been shown yet.
 					if (!(error instanceof RetryableStreamError) || draft.content.length > 0 || attempt >= maxRetries) {
 						throw error;
 					}
+					await response.body.cancel().catch(() => undefined);
 					draft.usage = emptyUsage();
 					draft.stopReason = "stop";
 					await sleep(retryDelayMs(attempt, undefined, delayCap), signal);
@@ -410,8 +496,7 @@ export function streamAnthropic(
 			// Drop the private accumulator from tool calls cut off mid-stream.
 			draft.content = draft.content.map((part) => {
 				if (part.type !== "toolCall" || !("partialJson" in part)) return part;
-				const { partialJson: _drop, ...rest } = part as StreamingToolCall;
-				return rest;
+				return stripStreamingFields(part as StreamingToolCall);
 			});
 			draft.duration = Date.now() - startedAt;
 			stream.push({ type: "error", reason: draft.stopReason, error: draft });
@@ -428,6 +513,9 @@ export function streamSimpleAnthropic(
 	options: SimpleStreamOptions = {},
 ): AssistantMessageEventStream {
 	const { reasoning, ...rest } = options;
-	const budget = reasoning && reasoning in ANTHROPIC_THINKING ? ANTHROPIC_THINKING[reasoning as ThinkingLevel] : undefined;
+	const budget =
+		typeof reasoning === "string" && Object.hasOwn(ANTHROPIC_THINKING, reasoning)
+			? ANTHROPIC_THINKING[reasoning as ThinkingLevel]
+			: undefined;
 	return streamAnthropic(model, context, { ...(rest as AnthropicOptions), thinkingBudgetTokens: budget });
 }

@@ -18,21 +18,22 @@ const ENV_VAR_BY_PROVIDER: Record<Provider, string> = {
 const KEYLESS_PROVIDERS: Record<Provider, true> = { local: true };
 
 export function isKeylessProvider(provider: Provider): boolean {
-	return KEYLESS_PROVIDERS[provider] === true;
+	return Object.hasOwn(KEYLESS_PROVIDERS, provider) && KEYLESS_PROVIDERS[provider] === true;
 }
 
 export function getEnvApiKeyName(provider: Provider): string | undefined {
-	return ENV_VAR_BY_PROVIDER[provider];
+	return Object.hasOwn(ENV_VAR_BY_PROVIDER, provider) ? ENV_VAR_BY_PROVIDER[provider] : undefined;
 }
 
-/** Key from the provider's env var; empty strings count as unset. */
+/** Key from the provider's env var; empty or whitespace-only strings count as unset. */
 export function getEnvApiKey(
 	provider: Provider,
 	vars: Record<string, string | undefined> = process.env,
 ): string | undefined {
-	const name = ENV_VAR_BY_PROVIDER[provider];
+	const name = getEnvApiKeyName(provider);
 	const value = name === undefined ? undefined : vars[name];
-	return value ? value : undefined;
+	const trimmed = typeof value === "string" ? value.trim() : "";
+	return trimmed ? trimmed : undefined;
 }
 
 export function listProvidersWithEnvKey(): Provider[] {

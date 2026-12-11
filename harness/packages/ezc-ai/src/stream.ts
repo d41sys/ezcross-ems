@@ -36,9 +36,48 @@ export function setAuthStorage(storage: AuthStorage | undefined): void {
 }
 
 function adapterFor(model: Model): RegisteredCustomApi {
-	const adapter = getCustomApi(model.api) ?? BUILTIN_ADAPTERS[model.api];
+	const builtin = Object.hasOwn(BUILTIN_ADAPTERS, model.api) ? BUILTIN_ADAPTERS[model.api] : undefined;
+	const adapter = getCustomApi(model.api) ?? builtin;
 	if (!adapter) throw new Error(`No API provider registered for api "${model.api}"`);
 	return adapter;
+}
+
+function makeFailureMessage(
+	model: Model,
+	aborted: boolean,
+	errorMessage: string,
+): AssistantMessage {
+	return {
+		role: "assistant",
+		content: [],
+		api: model.api,
+		provider: model.provider,
+		model: model.id,
+		usage: emptyUsage(),
+		stopReason: aborted ? "aborted" : "error",
+		errorMessage: aborted ? "Request was aborted" : errorMessage,
+		timestamp: Date.now(),
+	};
+}
+
+/** Await `promise`, settling early with rejection if `signal` aborts first. */
+function raceWithAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+	if (!signal) return promise;
+	if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Request was aborted"));
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(signal.reason ?? new Error("Request was aborted"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		promise.then(
+			(value) => {
+				signal.removeEventListener("abort", onAbort);
+				resolve(value);
+			},
+			(err) => {
+				signal.removeEventListener("abort", onAbort);
+				reject(err);
+			},
+		);
+	});
 }
 
 /**
@@ -50,27 +89,44 @@ function withResolvedKey<TOptions extends StreamOptions>(
 	options: TOptions | undefined,
 	start: (options: TOptions) => AssistantMessageEventStream,
 ): AssistantMessageEventStream {
+	const explicitKey = typeof options?.apiKey === "string" ? options.apiKey.trim() : "";
+	if (explicitKey) {
+		return start({ ...(options ?? {}), apiKey: explicitKey } as TOptions);
+	}
 	// Self-hosted providers have no credential to look up (and no Keychain prompt to risk).
-	if (options?.apiKey || isKeylessProvider(model.provider)) return start((options ?? {}) as TOptions);
+	if (isKeylessProvider(model.provider)) {
+		return start({ ...(options ?? {}), apiKey: undefined } as TOptions);
+	}
 	const outer = new AssistantMessageEventStreamImpl();
+	const signal = options?.signal;
 	void (async () => {
 		try {
+			if (signal?.aborted) {
+				const abortedMsg = makeFailureMessage(model, true, "Request was aborted");
+				outer.push({ type: "error", reason: "aborted", error: abortedMsg });
+				return;
+			}
 			authStorage ??= new AuthStorage();
-			const apiKey = await authStorage.getApiKey(model.provider);
+			const apiKey = await raceWithAbort(authStorage.getApiKey(model.provider), signal);
+			if (signal?.aborted) {
+				const abortedMsg = makeFailureMessage(model, true, "Request was aborted");
+				outer.push({ type: "error", reason: "aborted", error: abortedMsg });
+				return;
+			}
 			for await (const event of start({ ...(options ?? {}), apiKey } as TOptions)) outer.push(event);
+			if (!outer.done) {
+				const aborted = signal?.aborted === true;
+				const failed = makeFailureMessage(model, aborted, "Stream ended without a final result");
+				outer.push({ type: "error", reason: aborted ? "aborted" : "error", error: failed });
+			}
 		} catch (error) {
-			const failed: AssistantMessage = {
-				role: "assistant",
-				content: [],
-				api: model.api,
-				provider: model.provider,
-				model: model.id,
-				usage: emptyUsage(),
-				stopReason: "error",
-				errorMessage: error instanceof Error ? error.message : String(error),
-				timestamp: Date.now(),
-			};
-			outer.push({ type: "error", reason: "error", error: failed });
+			const aborted = signal?.aborted === true;
+			const failed = makeFailureMessage(
+				model,
+				aborted,
+				error instanceof Error ? error.message : String(error),
+			);
+			outer.push({ type: "error", reason: aborted ? "aborted" : "error", error: failed });
 		}
 	})();
 	return outer;

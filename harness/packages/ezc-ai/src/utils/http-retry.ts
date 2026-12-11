@@ -12,7 +12,12 @@
 export function retryDelayMs(attempt: number, headers: Headers | undefined, cap: number): number {
 	const fromMs = Number.parseFloat(headers?.get("retry-after-ms") ?? "");
 	const fromSeconds = Number.parseFloat(headers?.get("retry-after") ?? "") * 1000;
-	const hinted = Number.isFinite(fromMs) ? fromMs : Number.isFinite(fromSeconds) ? fromSeconds : undefined;
+	const hinted =
+		Number.isFinite(fromMs) && fromMs >= 0
+			? fromMs
+			: Number.isFinite(fromSeconds) && fromSeconds >= 0
+				? fromSeconds
+				: undefined;
 	const backoff = Math.min(500 * 2 ** attempt, 8000) * (1 - Math.random() * 0.25);
 	return Math.max(0, Math.min(hinted ?? backoff, cap));
 }

@@ -37,7 +37,9 @@ export function parseStreamingJson<T = Record<string, unknown>>(partial: string 
 	const text = partial?.trim() ?? "";
 	if (text === "") return {} as T;
 	try {
-		return JSON.parse(text) as T;
+		const value = JSON.parse(text) as unknown;
+		if (value !== null && typeof value === "object") return value as T;
+		return {} as T;
 	} catch {}
 	for (let end = text.length; end > 0; end--) {
 		// Drop dangling separators/keys so the closed prefix is well-formed.

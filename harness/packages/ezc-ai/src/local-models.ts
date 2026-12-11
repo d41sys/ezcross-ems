@@ -32,6 +32,40 @@ export class LocalServerError extends Error {
 	}
 }
 
+/** Validate and normalize an HTTP(S) base URL for a local OpenAI-compatible server. */
+function parseHttpBaseUrl(raw: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		throw new LocalServerError(
+			raw,
+			`Invalid local model server URL "${raw}": expected an http:// or https:// URL (${LOCAL_BASE_URL_ENV}).`,
+		);
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		throw new LocalServerError(
+			raw,
+			`Unsupported protocol "${parsed.protocol}" for local model server URL "${raw}": only http: and https: are allowed.`,
+		);
+	}
+	const cleaned = raw.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "").replace(/[\t\r\n]/g, "");
+	const authority = cleaned.slice(parsed.protocol.length).replace(/^[/\\]+/, "").split(/[/\\?#]/, 1)[0] ?? "";
+	if (parsed.username || parsed.password || authority.includes("@")) {
+		throw new LocalServerError(
+			raw,
+			`Local model server URL "${raw}" must not contain embedded credentials.`,
+		);
+	}
+	if (parsed.search || parsed.hash || raw.includes("?") || raw.includes("#")) {
+		throw new LocalServerError(
+			raw,
+			`Local model server URL "${raw}" must not contain a query string or fragment.`,
+		);
+	}
+	return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+}
+
 /**
  * Base URL from `EZC_LOCAL_BASE_URL`, trailing slashes dropped and `/v1` appended when missing
  * (`http://host:11434` and `http://host:11434/v1` both work, as in omp's Ollama setup).
@@ -39,7 +73,7 @@ export class LocalServerError extends Error {
 export function resolveLocalBaseUrl(env: Record<string, string | undefined> = process.env): string {
 	const raw = env[LOCAL_BASE_URL_ENV]?.trim();
 	if (!raw) return DEFAULT_LOCAL_BASE_URL;
-	const trimmed = raw.replace(/\/+$/, "");
+	const trimmed = parseHttpBaseUrl(raw);
 	return trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`;
 }
 
@@ -49,7 +83,8 @@ export function createLocalModel(
 	baseUrl: string = DEFAULT_LOCAL_BASE_URL,
 	limits: { contextWindow?: number; maxTokens?: number } = {},
 ): Model<"openai-chat"> {
-	const contextWindow = limits.contextWindow ?? FALLBACK_CONTEXT_WINDOW;
+	const contextWindow = positiveNumber(limits.contextWindow) ?? FALLBACK_CONTEXT_WINDOW;
+	const requestedMaxTokens = positiveNumber(limits.maxTokens) ?? FALLBACK_MAX_TOKENS;
 	return {
 		id,
 		name: id,
@@ -60,7 +95,7 @@ export function createLocalModel(
 		input: ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow,
-		maxTokens: Math.min(limits.maxTokens ?? FALLBACK_MAX_TOKENS, contextWindow),
+		maxTokens: Math.min(requestedMaxTokens, contextWindow),
 	};
 }
 
@@ -89,8 +124,15 @@ function unreachableMessage(baseUrl: string, cause: unknown): string {
  * @throws LocalServerError when the server is unreachable, slow, or not OpenAI-compatible.
  */
 export async function discoverLocalModels(options: DiscoverLocalModelsOptions = {}): Promise<Model<"openai-chat">[]> {
-	const baseUrl = options.baseUrl ?? resolveLocalBaseUrl();
-	const timeout = AbortSignal.timeout(options.timeoutMs ?? DISCOVERY_TIMEOUT_MS);
+	const baseUrl = options.baseUrl !== undefined ? parseHttpBaseUrl(options.baseUrl.trim()) : resolveLocalBaseUrl();
+	const timeoutMs = options.timeoutMs ?? DISCOVERY_TIMEOUT_MS;
+	if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+		throw new LocalServerError(baseUrl, `Invalid discovery timeout ${String(timeoutMs)} ms: expected a non-negative finite number.`);
+	}
+	if (options.signal?.aborted) {
+		throw options.signal.reason ?? new Error("Local model discovery was aborted");
+	}
+	const timeout = AbortSignal.timeout(timeoutMs);
 	const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
 	const send = options.fetch ?? ((input, init) => fetch(input, init));
 	let response: Response;
@@ -98,7 +140,7 @@ export async function discoverLocalModels(options: DiscoverLocalModelsOptions = 
 		response = await send(`${baseUrl}/models`, { method: "GET", headers: { accept: "application/json" }, signal });
 	} catch (error) {
 		if (options.signal?.aborted) throw error;
-		const cause = timeout.aborted ? new Error(`no answer within ${options.timeoutMs ?? DISCOVERY_TIMEOUT_MS} ms`) : error;
+		const cause = timeout.aborted ? new Error(`no answer within ${timeoutMs} ms`) : error;
 		throw new LocalServerError(baseUrl, unreachableMessage(baseUrl, cause));
 	}
 	if (!response.ok) {
@@ -109,25 +151,35 @@ export async function discoverLocalModels(options: DiscoverLocalModelsOptions = 
 				`is ${LOCAL_BASE_URL_ENV} pointing at an OpenAI-compatible endpoint?`,
 		);
 	}
-	let payload: { data?: Array<Record<string, unknown>> };
+	let rawPayload: unknown;
 	try {
-		payload = (await response.json()) as typeof payload;
-	} catch {
-		payload = {};
+		rawPayload = await response.json();
+	} catch (error) {
+		if (options.signal?.aborted) throw error;
+		if (timeout.aborted) {
+			throw new LocalServerError(baseUrl, unreachableMessage(baseUrl, new Error(`no answer within ${timeoutMs} ms`)));
+		}
+		rawPayload = undefined;
 	}
-	if (!Array.isArray(payload.data)) {
+	const data =
+		rawPayload !== null && typeof rawPayload === "object" && !Array.isArray(rawPayload)
+			? (rawPayload as { data?: unknown }).data
+			: undefined;
+	if (!Array.isArray(data)) {
 		throw new LocalServerError(
 			baseUrl,
 			`Local model server at ${baseUrl} did not return an OpenAI-style model list (expected {"data": [...]}).`,
 		);
 	}
 	const models: Model<"openai-chat">[] = [];
-	for (const entry of payload.data) {
-		if (typeof entry?.id !== "string" || entry.id === "") continue;
+	for (const entry of data) {
+		if (entry === null || typeof entry !== "object" || Array.isArray(entry)) continue;
+		const record = entry as Record<string, unknown>;
+		if (typeof record.id !== "string" || record.id.trim() === "") continue;
 		models.push(
-			createLocalModel(entry.id, baseUrl, {
+			createLocalModel(record.id, baseUrl, {
 				// vLLM reports `max_model_len`; LM Studio and some proxies `context_length`.
-				contextWindow: positiveNumber(entry.max_model_len) ?? positiveNumber(entry.context_length),
+				contextWindow: positiveNumber(record.max_model_len) ?? positiveNumber(record.context_length),
 			}),
 		);
 	}

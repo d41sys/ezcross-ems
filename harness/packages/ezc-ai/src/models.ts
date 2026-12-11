@@ -80,16 +80,27 @@ const CATALOG: Record<Provider, readonly Model[]> = {
 	local: [],
 };
 
+function cloneModel<TApi extends Api = Api>(entry: Model<TApi>): Model<TApi> {
+	return {
+		...entry,
+		input: [...entry.input],
+		cost: { ...entry.cost },
+	};
+}
+
 export function getProviders(): Provider[] {
 	return Object.keys(CATALOG);
 }
 
 export function getModels(provider: Provider): Model[] {
-	return [...(CATALOG[provider] ?? [])];
+	if (!Object.hasOwn(CATALOG, provider)) return [];
+	return CATALOG[provider]!.map((entry) => cloneModel(entry));
 }
 
 export function getModel<TApi extends Api = Api>(provider: Provider, modelId: string): Model<TApi> | undefined {
-	return CATALOG[provider]?.find((entry) => entry.id === modelId) as Model<TApi> | undefined;
+	if (!Object.hasOwn(CATALOG, provider)) return undefined;
+	const found = CATALOG[provider]!.find((entry) => entry.id === modelId);
+	return found ? (cloneModel(found) as Model<TApi>) : undefined;
 }
 
 /** Fill `usage.cost` from the model's USD-per-million-token prices; returns it. */

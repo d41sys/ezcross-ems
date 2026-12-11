@@ -118,7 +118,7 @@ function userContent(model: Model, content: string | Array<TextContent | ImageCo
 
 function toolCallParam(call: ToolCall): ChatToolCallParam {
 	// A sentinel from unparseable arguments must not be replayed; the server would see invalid JSON.
-	const replayable = "__parseError" in call.arguments ? {} : call.arguments;
+	const replayable = Object.hasOwn(call.arguments, "__parseError") ? {} : call.arguments;
 	return {
 		id: wireToolCallId(call.id),
 		type: "function",
@@ -232,12 +232,45 @@ function buildHeaders(apiKey: string | undefined, extra?: Record<string, string>
 	return { ...base, ...extra };
 }
 
-async function httpErrorMessage(response: Response): Promise<string> {
-	const raw = await response.text().catch(() => "");
+const MAX_ERROR_BODY_BYTES = 65_536;
+
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+	if (!response.body) return response.text().catch(() => "");
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let bytesRead = 0;
+	let out = "";
 	try {
-		const body = JSON.parse(raw) as { error?: { type?: string; message?: string } | string };
-		if (typeof body.error === "string") return `${response.status} error: ${body.error}`;
-		if (body.error?.message) return `${response.status} ${body.error.type ?? "error"}: ${body.error.message}`;
+		while (bytesRead < maxBytes) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			const remaining = maxBytes - bytesRead;
+			const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+			out += decoder.decode(slice, { stream: true });
+			bytesRead += slice.byteLength;
+			if (bytesRead >= maxBytes) {
+				await reader.cancel().catch(() => undefined);
+				break;
+			}
+		}
+		out += decoder.decode();
+	} catch {
+		return out;
+	} finally {
+		reader.releaseLock();
+	}
+	return out;
+}
+
+async function httpErrorMessage(response: Response): Promise<string> {
+	const raw = await readBoundedText(response, MAX_ERROR_BODY_BYTES);
+	try {
+		const body = JSON.parse(raw) as unknown;
+		if (body !== null && typeof body === "object" && !Array.isArray(body)) {
+			const error = (body as { error?: { type?: string; message?: string } | string }).error;
+			if (typeof error === "string") return `${response.status} error: ${error}`;
+			if (error?.message) return `${response.status} ${error.type ?? "error"}: ${error.message}`;
+		}
 	} catch {}
 	return `${response.status} ${response.statusText || "HTTP error"}${raw ? `: ${raw.slice(0, 500)}` : ""}`;
 }
@@ -287,6 +320,7 @@ async function consumeStream(
 	draft: AssistantMessage,
 	stream: AssistantMessageEventStreamImpl,
 	startedAt: number,
+	signal: AbortSignal | undefined,
 ): Promise<void> {
 	let open: { kind: "text" | "thinking"; contentIndex: number } | undefined;
 	const slots: ToolSlot[] = [];
@@ -369,7 +403,7 @@ async function consumeStream(
 		}
 	};
 
-	for await (const sse of readServerSentEvents(body)) {
+	for await (const sse of readServerSentEvents(body, signal)) {
 		if (sse.data.trim() === "[DONE]") {
 			sawDone = true;
 			break;
@@ -385,16 +419,16 @@ async function consumeStream(
 			if (IN_BAND_RETRYABLE_TEXT.test(sse.data)) throw new RetryableStreamError(sse.data.trim().slice(0, 200));
 			throw new Error(`Malformed SSE chunk from provider: ${sse.data.slice(0, 200)}`);
 		}
-		// A JSON scalar (double-encoded proxy page, `null`) is not an event; omp's loop skips it too.
-		if (!chunk || typeof chunk !== "object") continue;
+		// A JSON scalar or array (double-encoded proxy page, `null`) is not an event; omp's loop skips it too.
+		if (!chunk || typeof chunk !== "object" || Array.isArray(chunk)) continue;
 		if (chunk.error) {
 			const kind = String(chunk.error.type ?? chunk.error.code ?? "error");
 			const message = `${kind}: ${chunk.error.message ?? "stream error"}`;
-			if (RETRYABLE_STREAM_ERRORS[kind]) throw new RetryableStreamError(message);
+			if (Object.hasOwn(RETRYABLE_STREAM_ERRORS, kind)) throw new RetryableStreamError(message);
 			throw new Error(message);
 		}
 		if (chunk.usage) applyUsage(model, draft, chunk.usage);
-		const choice = chunk.choices?.[0];
+		const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : undefined;
 		if (!choice) continue;
 		const delta = choice.delta;
 		if (delta) {
@@ -446,7 +480,9 @@ export function streamOpenAIChat(
 	const run = async () => {
 		stream.push({ type: "start", partial: draft });
 		try {
-			if (!options.apiKey && !isKeylessProvider(model.provider)) {
+			if (signal?.aborted) throw signal.reason ?? new Error("Request was aborted");
+			const apiKey = typeof options.apiKey === "string" ? options.apiKey.trim() : "";
+			if (!apiKey && !isKeylessProvider(model.provider)) {
 				const envName = getEnvApiKeyName(model.provider);
 				throw new Error(
 					`No API key for provider "${model.provider}"; ` +
@@ -457,23 +493,25 @@ export function streamOpenAIChat(
 			const fetchFn = options.fetch ?? fetch;
 			const maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
 			const delayCap = options.maxRetryDelayMs ?? 60_000;
+			const endpoint = `${model.baseUrl.replace(/\/+$/, "")}/chat/completions`;
 			const init: RequestInit = {
 				method: "POST",
-				headers: buildHeaders(options.apiKey, options.headers),
+				headers: buildHeaders(apiKey || undefined, options.headers),
 				body: JSON.stringify(params),
 				signal,
 			};
 			for (let attempt = 0; ; attempt++) {
+				if (signal?.aborted) throw signal.reason ?? new Error("Request was aborted");
 				let response: Response;
 				try {
-					response = await fetchFn(`${model.baseUrl}/chat/completions`, init);
+					response = await fetchFn(endpoint, init);
 				} catch (error) {
 					if (signal?.aborted) throw error;
 					throw new Error(
 						`Request to ${model.baseUrl} failed: ${error instanceof Error ? error.message : String(error)}`,
 					);
 				}
-				if (!response.ok || !response.body) {
+				if (!response.ok) {
 					if (attempt < maxRetries && isRetryableStatus(response)) {
 						await response.body?.cancel().catch(() => undefined);
 						await sleep(retryDelayMs(attempt, response.headers, delayCap), signal);
@@ -481,14 +519,18 @@ export function streamOpenAIChat(
 					}
 					throw new Error(await httpErrorMessage(response));
 				}
+				if (!response.body) {
+					throw new Error(`${response.status} ${response.statusText || "HTTP error"}: empty response body`);
+				}
 				try {
-					await consumeStream(model, response.body, draft, stream, startedAt);
+					await consumeStream(model, response.body, draft, stream, startedAt, signal);
 					break;
 				} catch (error) {
 					// Retry transient in-band errors only while nothing has been shown yet.
 					if (!(error instanceof RetryableStreamError) || draft.content.length > 0 || attempt >= maxRetries) {
 						throw error;
 					}
+					await response.body.cancel().catch(() => undefined);
 					draft.usage = emptyUsage();
 					draft.stopReason = "stop";
 					await sleep(retryDelayMs(attempt, undefined, delayCap), signal);
