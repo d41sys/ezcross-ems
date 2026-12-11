@@ -46,7 +46,7 @@ export function EdgePropertiesPanel({
   onClose,
 }: EdgePropertiesPanelProps) {
   return (
-    <div className={cn('flex flex-col gap-0', getEditorSidePanelClass({ expanded: false }))}>
+    <div className={cn('flex flex-col gap-0 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-4 motion-safe:duration-200', getEditorSidePanelClass({ expanded: false }))}>
       <Stack direction="row" gap={3} align="center" justify="between" className="px-3 py-2">
         <Text size="sm" className="font-semibold">
           Connection

@@ -225,7 +225,8 @@ async def health_deep() -> dict[str, str]:
         async with AsyncSessionLocal() as session:
             await session.execute(text("SELECT 1"))
     except Exception as exc:
-        result["db"] = f"error: {exc}"
+        logger.warning("Deep health DB check failed: %s", exc)
+        result["db"] = "unavailable"
         failures.append("db")
 
     # Redis check
@@ -235,7 +236,8 @@ async def health_deep() -> dict[str, str]:
             await client.ping()
             await client.aclose()
         except Exception as exc:
-            result["redis"] = f"error: {exc}"
+            logger.warning("Deep health Redis check failed: %s", exc)
+            result["redis"] = "unavailable"
             failures.append("redis")
     else:
         result["redis"] = "skipped (redis package not installed)"

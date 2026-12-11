@@ -99,7 +99,7 @@ export function SlidingHighlight({ active, items, inset, className }: SlidingHig
         mutations.observe(container!, { subtree: true, childList: true, attributes: true, attributeFilter: WATCHED })
       }
       if (!resize && shown && typeof ResizeObserver !== 'undefined') {
-        resize = new ResizeObserver(() => place(performance.now() - lastMutation < 150))
+        resize = new ResizeObserver(() => place(Boolean(active) && performance.now() - lastMutation < 150))
         resize.observe(container!)
       }
     }

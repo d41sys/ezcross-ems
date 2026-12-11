@@ -34,7 +34,7 @@ export interface CommandDialogProps extends DialogProps {
 const CommandDialog = ({ children, showCloseButton = true, ...props }: CommandDialogProps) => {
   return (
     <Dialog {...props}>
-      <DialogContent overlayClassName="bg-black/25" showCloseButton={false} className="overflow-hidden rounded-md p-0">
+      <DialogContent overlayClassName="bg-black/25" showCloseButton={false} className="overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none">
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         <Command className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-(--text-muted) [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]]:h-11 [&_[cmdk-input-wrapper]]:pr-11 [&_[cmdk-input-wrapper]_svg]:h-4 [&_[cmdk-input-wrapper]_svg]:w-4 [&_[cmdk-input]]:h-11 [&_[cmdk-item]]:px-2.5 [&_[cmdk-item]]:py-2.5 [&_[cmdk-item]_svg]:h-4 [&_[cmdk-item]_svg]:w-4">
           {children}
@@ -85,7 +85,7 @@ const CommandList = React.forwardRef<
       )}
       {...props}
     >
-      <SlidingHighlight active="[cmdk-item][data-selected=true]:not([data-disabled=true])" className="rounded-sm bg-(--surface-subtle)" />
+      <SlidingHighlight active="[cmdk-item][data-selected=true]:not([data-disabled=true])" className="rounded-[7px] bg-(--surface-subtle)" />
       {children}
     </CommandPrimitive.List>
 ))
@@ -180,7 +180,7 @@ const CommandItem = React.forwardRef<
     <CommandPrimitive.Item
       ref={ref}
       className={cn(
-        "relative flex min-h-10 cursor-default gap-2.5 select-none items-center rounded-sm px-2.5 py-2 text-sm outline-none data-[selected=true]:text-(--text-default) data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
+        "relative flex min-h-9 cursor-default gap-2.5 select-none items-center rounded-[7px] px-2.5 py-2 text-sm outline-none data-[selected=true]:text-(--text-default) data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
         className
       )}
       {...props}

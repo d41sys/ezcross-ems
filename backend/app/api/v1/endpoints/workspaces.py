@@ -151,6 +151,14 @@ async def update_member_role(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Member not found"
         )
+    if (
+        payload.role == WorkspaceRole.OWNER
+        and acting_member.role != WorkspaceRole.OWNER
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only workspace owners can grant the OWNER role",
+        )
     is_owner_demotion = (
         target_member.role == WorkspaceRole.OWNER
         and payload.role != WorkspaceRole.OWNER

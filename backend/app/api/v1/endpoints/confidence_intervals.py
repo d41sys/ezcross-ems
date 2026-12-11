@@ -6,6 +6,7 @@ with multi-seed execution.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -82,7 +83,8 @@ async def compute_confidence_intervals_endpoint(
         422 if problem inputs are invalid
     """
     try:
-        solution_with_ci = compute_confidence_intervals(
+        solution_with_ci = await asyncio.to_thread(
+            compute_confidence_intervals,
             inputs=request.inputs,
             algorithm_name=request.algorithm_name,
             n_runs=request.n_runs,

@@ -112,6 +112,7 @@ interface TabsTriggerProps extends React.ComponentPropsWithoutRef<typeof TabsPri
 const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
   ({ className, size = 'default', icon: Icon, value, children, ...props }, ref) => {
     const tabs = React.useContext(TabsContext)
+    const reduceMotion = useReducedMotion()
     const vertical = tabs.orientation === 'vertical'
     return (
       <TabsPrimitive.Trigger
@@ -144,7 +145,7 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
                   'pointer-events-none absolute inset-0 -z-10 rounded-md border border-(--interactive-selected-border) bg-(--interactive-selected-bg)'
                 : 'pointer-events-none absolute inset-x-2.5 bottom-0 h-0.5 rounded-full bg-(--interactive-primary-bg)'
             }
-            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           />
         )}
       </TabsPrimitive.Trigger>

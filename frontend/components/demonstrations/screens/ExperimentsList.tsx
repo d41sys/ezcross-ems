@@ -10,7 +10,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { AlertCircle, CheckCircle2, Edit2, Eye, Loader, MapPin, Plus, RefreshCw, Search, Trash2, X, Zap } from '@/components/ui/solar-icons'
 
 import {
@@ -48,6 +48,7 @@ type StatusFilter = 'all' | 'completed' | 'running' | 'failed'
 
 export function ExperimentsList({ token }: { token: string }) {
   const router = useRouter()
+  const reduceMotion = useReducedMotion()
   const compareSel = useExperimentsV2((s) => s.compareSel)
   const toggleCompare = useExperimentsV2((s) => s.toggleCompare)
   const setCompareSel = useExperimentsV2((s) => s.setCompareSel)
@@ -285,10 +286,10 @@ export function ExperimentsList({ token }: { token: string }) {
               {compareSel.length > 0 && (
                 <motion.div
                   key="compare-selection-bar"
-                  initial={{ opacity: 0, y: 6 }}
+                  initial={reduceMotion ? false : { opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 6 }}
-                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                  transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                   className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[9px] border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-3.5 py-2.5"
                 >
                   <div className="flex items-center gap-2.5">

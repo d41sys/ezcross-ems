@@ -14,7 +14,7 @@ export function getEditorSidePanelClass({
   return [
     SIDE_PANEL_SHELL_CLASS,
     EDITOR_PANEL_LAYOUT_VARS_CLASS,
-    'w-full shrink-0 animate-in fade-in-0 slide-in-from-right-4 duration-200',
+    'w-full shrink-0',
     '[inline-size:min(100%,var(--editor-panel-inline-size))]',
     '[max-inline-size:var(--editor-panel-inline-size)]',
     expanded

@@ -15,14 +15,14 @@ export default async function WorkspacesPage({
 }: {
   searchParams: Promise<{ create?: string }>
 }) {
-  const session = await auth()
+  const [session, resolvedSearchParams] = await Promise.all([auth(), searchParams])
   if (!session) redirect('/auth/login')
 
   return (
     <DashboardPageShell>
       <WorkspacesClient
         token={session.user.accessToken}
-        openCreate={(await searchParams).create === '1'}
+        openCreate={resolvedSearchParams.create === '1'}
       />
     </DashboardPageShell>
   )

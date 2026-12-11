@@ -36,6 +36,7 @@ interface RouteItem {
 
 const NAVIGATION_ROUTES: RouteItem[] = [
   { id: 'dashboard', label: 'Dashboard', description: 'Overview and quick start', href: '/dashboard', icon: LayoutDashboard, category: 'navigation' },
+  { id: 'environments', label: 'Environments', description: 'Browse and open planning sites', href: '/environments', icon: Building2, category: 'navigation' },
   // Experiments is hidden from navigation for now (route stays reachable) — see frontend/TODO.md.
   { id: 'forecasting', label: 'Forecasting', description: 'Forecast tasks and runs', href: '/forecasting', icon: TrendingUp, category: 'navigation' },
   { id: 'optimization', label: 'Optimization', description: 'Optimization runs and comparisons', href: '/optimization', icon: Gauge, category: 'navigation' },
@@ -51,7 +52,6 @@ const NAVIGATION_ROUTES: RouteItem[] = [
 
 const ENVIRONMENT_ROUTES: Omit<RouteItem, 'href'>[] = [
   { id: 'env-energy', label: 'Energy system', description: 'Canvas editor for energy nodes', icon: Zap, category: 'environment' },
-  { id: 'env-buildings', label: 'Building info', description: 'Building details and parameters', icon: Building2, category: 'environment' },
   { id: 'env-simulations', label: 'Experiments', description: 'Run and compare experiments', icon: Play, category: 'environment' },
   { id: 'env-visualization', label: 'Visualization', description: 'Charts and performance graphs', icon: BarChart2, category: 'environment' },
   { id: 'env-comparison', label: 'Comparison', description: 'Compare algorithms and runs', icon: GitCompare, category: 'environment' },

@@ -114,7 +114,7 @@ export function ShapExplanationPanel({
           <div className="mb-4">
             <Text size="sm" tone="soft">
               {algorithm} · <Text as="span" mono className="text-numeric">{data.num_hours_explained}</Text> hours explained
-              {data.total_computation_time_s && (
+              {data.total_computation_time_s != null && (
                 <>
                   {' · '}
                   <Text as="span" mono className="text-numeric">{data.total_computation_time_s.toFixed(2)}s</Text>
@@ -129,7 +129,7 @@ export function ShapExplanationPanel({
             featureImportance={Object.fromEntries(
               data.feature_summary.map(f => [f.feature_name, f.mean_importance])
             )}
-            topFeatures={data.feature_summary
+            topFeatures={[...data.feature_summary]
               .sort((a, b) => Math.abs(b.mean_importance) - Math.abs(a.mean_importance))
               .slice(0, 5)
               .map(f => f.feature_name)

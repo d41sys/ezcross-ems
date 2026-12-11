@@ -1,7 +1,7 @@
 'use client'
 
 import { startTransition, useCallback, useEffect, useMemo, useState, use } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useSession } from 'next-auth/react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -21,10 +21,9 @@ import { BuildingDetailDialog } from '@/components/building-panel/building-detai
 import { useEnvironmentRun } from '@/hooks/use-environment-run'
 import { EnvLoadingBar } from '@/components/layout/env-loading-bar'
 import { buildSimulationDraftDefaults, buildSystemConfig, createDefaultNodeState } from '@/lib/environment-editor-config'
-import {
-  EnergySystemFlow,
-  type PlannerLiveSnapshot,
-  type SystemConfig,
+import type {
+  PlannerLiveSnapshot,
+  SystemConfig,
 } from '@/components/energy-system/energy-system-flow'
 import { EnvironmentEditorToolbar } from '@/components/energy-system/environment-editor-toolbar'
 import { CanvasViewToggle, type CanvasView } from '@/components/energy-system/canvas-view-toggle'
@@ -56,8 +55,9 @@ import { useEnvironmentMutations } from './hooks/use-environment-mutations'
 import { useSpatialTemplates } from './hooks/use-spatial-templates'
 import { useSimulationRun } from './hooks/use-simulation-run'
 
-// The map needs WebGL and is large: it loads in the browser, when its view first opens.
+// Both canvases pull heavy client-only libraries (MapLibre WebGL, React Flow): load on demand in the browser.
 const SiteMapView = dynamic(() => import('@/components/energy-system/site-map-view').then((m) => m.SiteMapView), { ssr: false })
+const EnergySystemFlow = dynamic(() => import('@/components/energy-system/energy-system-flow').then((m) => m.EnergySystemFlow), { ssr: false })
 
 interface NodeMenuState {
   nodeId: string
@@ -113,7 +113,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [chosenView, setView] = useState<CanvasView | null>(null)
   const [showCreateLecDialog, setShowCreateLecDialog] = useState(false)
   const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null)
-  const [simulationPanelHeight, setSimulationPanelHeight] = useState(0)
+  const reduceMotion = useReducedMotion()
+  const [simulationPanelHeight, setSimulationPanelHeight] = useState(216)
   const [panelCloseSignal, setPanelCloseSignal] = useState(0)
   const [mapSearchOpen, setMapSearchOpen] = useState(false)
 
@@ -650,9 +651,9 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
 
               {view === 'diagram' && (
                 <FloatingCanvasToolbar
-                  // Beside the zoom controls, sliding clear of any open right-hand inspector panel.
+                  // Beside the zoom controls, sliding clear of any open right-hand inspector panel or bottom experiments drawer.
                   className={cn(
-                    'absolute z-40 transition-[right] duration-150 max-sm:hidden',
+                    'absolute z-40 transition-[right,bottom] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none max-sm:hidden',
                     !showSimulationPanel && 'bottom-2.5',
                     inspectedBuilding && !showSimulationPanel
                       ? 'right-[460px]'
@@ -717,56 +718,75 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 />
               )}
 
-              {selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu && (
-                <div className="absolute top-14 right-2.5 z-20">
-                  <PropertiesPanel
-                    nodeId={selectedNodeId}
-                    nodeKind={KIND_MAP[selectedNodeId] ?? 'electricityDemandNode'}
-                    nodeLabel={getNodeLabel(selectedNodeId)}
-                    state={selectedState}
-                    onClose={() => setSelectedNodeId(null)}
-                    onChange={handleChange}
-                    onToggle={handleToggle}
-                    onUploadFile={(nodeId, category, file) => void mutations.handleNodeFileUpload(nodeId, category, file)}
-                  />
-                </div>
-              )}
+              <AnimatePresence mode="wait" initial={false}>
+                {selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu && (
+                  <motion.div
+                    key={`properties-${selectedNodeId}`}
+                    className="absolute top-14 right-2.5 z-20"
+                    initial={reduceMotion ? false : { opacity: 0, x: 14, scale: 0.99 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 10, scale: 0.99 }}
+                    transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <PropertiesPanel
+                      nodeId={selectedNodeId}
+                      nodeKind={KIND_MAP[selectedNodeId] ?? 'electricityDemandNode'}
+                      nodeLabel={getNodeLabel(selectedNodeId)}
+                      state={selectedState}
+                      onClose={() => setSelectedNodeId(null)}
+                      onChange={handleChange}
+                      onToggle={handleToggle}
+                      onUploadFile={(nodeId, category, file) => void mutations.handleNodeFileUpload(nodeId, category, file)}
+                    />
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
-              {inspectedBuilding && !showSimulationPanel && (
-                <aside aria-label="Selection" className="absolute top-14 right-2.5 bottom-2.5 z-30 flex flex-col overflow-clip w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)]">
-                  <BuildingDetailDialog
-                    key={inspectedBuilding.id}
-                    embedded
-                    building={inspectedBuilding}
-                    mapLocation={env}
-                    token={token}
-                    onDirtyChange={setBuildingEditorDirty}
-                    onClose={() => handleNodeSelect('')}
-                    onAssetsUpdated={handleDialogAssetsUpdated}
-                    onBuildingUpdated={(building) => setBuildings((current) => current.map((item) => item.id === building.id ? building : item))}
-                    buildingInfo={buildingInfo}
-                    onBuildingInfoChange={setBuildingInfo}
-                    runs={latestRuns.filter((run) => {
-                      const snapshot = run.input_metadata_snapshot
-                      const scope = snapshot?.scope as SimulationScope | undefined
-                      if (scope) return scope.buildingIds?.includes(inspectedBuilding.id) ?? (scope.kind === 'building' && scope.id === inspectedBuilding.id)
-                      const info = snapshot?.building_info as { groupBuildingId?: string } | undefined
-                      return info?.groupBuildingId === String(inspectedBuilding.id) || buildings.length === 1
-                    })}
-                    onOpenRun={(run) => router.push(`/environments/${env.id}/visualization?run_id=${run.id}`)}
-                  />
-                </aside>
-              )}
+              <AnimatePresence mode="wait" initial={false}>
+                {inspectedBuilding && !showSimulationPanel && (
+                  <motion.aside
+                    key={`building-inspector-${inspectedBuilding.id}`}
+                    aria-label="Selection"
+                    className="absolute top-14 right-2.5 bottom-2.5 z-30 flex w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)] flex-col overflow-clip"
+                    initial={reduceMotion ? false : { opacity: 0, x: 18, scale: 0.992 }}
+                    animate={{ opacity: 1, x: 0, scale: 1 }}
+                    exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 14, scale: 0.992 }}
+                    transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  >
+                    <BuildingDetailDialog
+                      key={inspectedBuilding.id}
+                      embedded
+                      building={inspectedBuilding}
+                      mapLocation={env}
+                      token={token}
+                      onDirtyChange={setBuildingEditorDirty}
+                      onClose={() => handleNodeSelect('')}
+                      onAssetsUpdated={handleDialogAssetsUpdated}
+                      onBuildingUpdated={(building) => setBuildings((current) => current.map((item) => item.id === building.id ? building : item))}
+                      buildingInfo={buildingInfo}
+                      onBuildingInfoChange={setBuildingInfo}
+                      runs={latestRuns.filter((run) => {
+                        const snapshot = run.input_metadata_snapshot
+                        const scope = snapshot?.scope as SimulationScope | undefined
+                        if (scope) return scope.buildingIds?.includes(inspectedBuilding.id) ?? (scope.kind === 'building' && scope.id === inspectedBuilding.id)
+                        const info = snapshot?.building_info as { groupBuildingId?: string } | undefined
+                        return info?.groupBuildingId === String(inspectedBuilding.id) || buildings.length === 1
+                      })}
+                      onOpenRun={(run) => router.push(`/environments/${env.id}/visualization?run_id=${run.id}`)}
+                    />
+                  </motion.aside>
+                )}
+              </AnimatePresence>
 
               <AnimatePresence initial={false}>
                 {showSimulationPanel && (
                   <motion.div
                     key="simulation-panel"
                     className="pointer-events-none absolute right-2.5 bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-50"
-                    initial={{ opacity: 0, y: 24 }}
+                    initial={reduceMotion ? false : { opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: 24 }}
-                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
+                    transition={reduceMotion ? { duration: 0 } : { duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                   >
                     <div className="pointer-events-auto">
                       <BuildingSimulationPanel
@@ -794,40 +814,64 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             </>
           )}
 
-          <div className="pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-end gap-3" style={floatingToolbarStyle}>
+          <div
+            className="pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-end gap-3 transition-[bottom,left] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            style={floatingToolbarStyle}
+          >
             <CanvasViewToggle view={view} onViewChange={handleViewChange} className="pointer-events-auto" />
-            {!showNetworkView && !showSimulationPanel && (
-              <SuggestionPanel
-                suggestions={suggestions}
-                onApply={handleSuggestionApply}
-                onDismiss={handleSuggestionDismiss}
-                closeSignal={panelCloseSignal}
-              />
-            )}
+            <AnimatePresence initial={false}>
+              {!showNetworkView && !showSimulationPanel && (
+                <motion.div
+                  key="suggestion-panel-layer"
+                  initial={reduceMotion ? false : { opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95 }}
+                  transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <SuggestionPanel
+                    suggestions={suggestions}
+                    onApply={handleSuggestionApply}
+                    onDismiss={handleSuggestionDismiss}
+                    closeSignal={panelCloseSignal}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         {/* With the run panel open or in the network view there is no tools strip; the header then shows the AI agent button. */}
-        {!showSimulationPanel && !showNetworkView && (
-          <EditorDock
-            lecs={lecsWithColors}
-            activeLecId={activeLecId}
-            hoveredLecId={hoveredLecId}
-            onHoverLec={setHoveredLecId}
-            onSelectLec={setActiveLecId}
-            templates={templates.savedTemplates}
-            onApplyTemplate={templates.applyTemplate}
-            onDeleteTemplate={templates.deleteTemplate}
-            onEditTemplate={templates.requestEditTemplate}
-            selectedCount={selectedNodeIds.length}
-            onSaveTemplate={() => templates.requestSaveTemplate(selectedNodeIds)}
-            onCreateLec={() => setShowCreateLecDialog(true)}
-            closeSignal={panelCloseSignal}
-            onOpen={() => { setMapSearchOpen(false); handleNodeSelect('') }}
-            searchOpen={view === 'map' && mapSearchOpen}
-            onSearch={view === 'map' ? () => setMapSearchOpen((open) => !open) : undefined}
-            components={view === 'diagram'}
-            installed={<SiteSummary buildings={buildings} assets={assets} lecs={lecs} />}
-          />
-        )}
+        <AnimatePresence initial={false}>
+          {!showSimulationPanel && !showNetworkView && (
+            <motion.div
+              key="editor-dock-layer"
+              className="pointer-events-none absolute inset-0 z-30"
+              initial={reduceMotion ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <EditorDock
+                lecs={lecsWithColors}
+                activeLecId={activeLecId}
+                hoveredLecId={hoveredLecId}
+                onHoverLec={setHoveredLecId}
+                onSelectLec={setActiveLecId}
+                templates={templates.savedTemplates}
+                onApplyTemplate={templates.applyTemplate}
+                onDeleteTemplate={templates.deleteTemplate}
+                onEditTemplate={templates.requestEditTemplate}
+                selectedCount={selectedNodeIds.length}
+                onSaveTemplate={() => templates.requestSaveTemplate(selectedNodeIds)}
+                onCreateLec={() => setShowCreateLecDialog(true)}
+                closeSignal={panelCloseSignal}
+                onOpen={() => { setMapSearchOpen(false); handleNodeSelect('') }}
+                searchOpen={view === 'map' && mapSearchOpen}
+                onSearch={view === 'map' ? () => setMapSearchOpen((open) => !open) : undefined}
+                components={view === 'diagram'}
+                installed={<SiteSummary buildings={buildings} assets={assets} lecs={lecs} />}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       {selectedLec && (

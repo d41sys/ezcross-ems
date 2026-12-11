@@ -1,7 +1,7 @@
 'use client'
 
 // digires-ds-escape: Experiment panel grid uses custom flex layout; table/form component extraction deferred.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Building2, ChevronRight, Network, Pencil, Play, Plus, Sparkles, Square, Trash2, X } from '@/components/ui/solar-icons'
 
@@ -41,9 +41,9 @@ const emptySimulationRows: SimulationRow[] = []
 const noScopes: SimulationScope[] = []
 const ALL_TARGETS = 'all'
 
-/** Columns of the experiment table: select, experiment, target, three KPIs, status, algorithm, run, compare/details. */
+/** Columns of the experiment table: select, experiment, target, three KPIs, status, algorithm, run, actions (compare/edit/details). */
 const ROW_GRID =
-  'grid-cols-[20px_minmax(116px,1.35fr)_minmax(92px,0.85fr)_72px_68px_58px_82px_74px_92px_54px]'
+  'grid-cols-[20px_minmax(116px,1.35fr)_minmax(92px,0.85fr)_72px_68px_58px_82px_74px_92px_82px]'
 
 /** What an experiment targets: one building, or a community (LEC) of buildings. */
 export interface SimulationScope {
@@ -304,22 +304,20 @@ export function BuildingSimulationPanel({
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = panelRef.current
     if (!element || !onHeightChange) return
 
-    const emitHeight = () => onHeightChange(element.getBoundingClientRect().height)
+    const emitHeight = () => {
+      const next = Math.round(element.offsetHeight || element.getBoundingClientRect().height)
+      if (next > 0) onHeightChange(next)
+    }
     emitHeight()
 
-    const observer = new ResizeObserver(() => {
-      emitHeight()
-    })
+    const observer = new ResizeObserver(emitHeight)
     observer.observe(element)
-
-    return () => {
-      observer.disconnect()
-    }
-  }, [onHeightChange, visibleEntries.length, selectedRowIds.length, showCreateModal, showRunModal, isRunning])
+    return () => observer.disconnect()
+  }, [onHeightChange])
 
   function draftToRowFields(simulation: SimulationDraft, id: string, target: SimulationScope | undefined, base?: SimulationRow): SimulationRow {
     const row: SimulationRow = {
@@ -539,20 +537,20 @@ export function BuildingSimulationPanel({
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-3">
+        <div className="flex items-center justify-between gap-3 border-b border-(--border-subtle) px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Text as="h2" size="sm" weight="semibold" className="text-(--text-default)">Experiments</Text>
+            <Text as="h2" size="sm" weight="semibold" className="shrink-0 text-(--text-default)">Experiments</Text>
             {rows.length > 0 || runCount > 0 ? (
-              <span className="rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+              <span className="shrink-0 rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
                 {rows.length} experiment{rows.length === 1 ? '' : 's'} · {runCount} run{runCount === 1 ? '' : 's'}
               </span>
             ) : (
-              <Text size="xs" tone="muted" className="hidden sm:inline">
+              <Text size="xs" tone="muted" truncate className="hidden sm:inline">
                 Each experiment targets a building or community
               </Text>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <div className="flex min-h-7 shrink-0 items-center justify-end gap-1.5">
             {targets.length > 1 && rows.length > 0 ? (
               <Select value={activeFilterKey} onValueChange={setFilterKey}>
                 <SelectTrigger aria-label="Filter experiments by target" className="h-7 w-fit min-w-44 rounded-[7px] text-xs">
@@ -707,7 +705,7 @@ export function BuildingSimulationPanel({
                   <span>Status</span>
                   <span>Algorithm</span>
                   <span>Run</span>
-                  <span className="text-right">Compare</span>
+                  <span className="text-right">Actions</span>
                 </div>
                 <div className="max-h-[260px] overflow-y-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <div className="relative isolate flex flex-col gap-0.5">
@@ -743,7 +741,7 @@ export function BuildingSimulationPanel({
                               }
                             } : undefined}
                             className={cn(
-                              'grid w-full items-center gap-1.5 rounded-[7px] px-2 py-2 text-left transition-[background-color] duration-150',
+                              'group/sim-row grid w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-2 py-2 text-left transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                               ROW_GRID,
                               'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--focus-ring)',
                               isRowRunning
@@ -753,42 +751,32 @@ export function BuildingSimulationPanel({
                           >
                             <span
                               className={cn(
-                                'mx-auto flex size-3.5 items-center justify-center rounded-full border transition-colors duration-150',
+                                'mx-auto flex size-3.5 items-center justify-center rounded-full border transition-[background-color,border-color] duration-150',
                                 !row && 'invisible',
                                 isSelected
                                   ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg)'
                                   : 'border-(--border-strong) bg-(--surface-bg)',
                               )}
                             >
-                              <span className={cn('size-1.5 rounded-full', isSelected ? 'bg-(--interactive-primary-text)' : 'bg-transparent')} />
+                              <span
+                                className={cn(
+                                  'size-1.5 rounded-full bg-(--interactive-primary-text) transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                                  isSelected ? 'scale-100 opacity-100' : 'scale-50 opacity-0',
+                                )}
+                              />
                             </span>
                             <div className="min-w-0">
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <Text as="span" size="xs" weight="semibold" truncate className="text-(--text-default)">
-                                  {description}
-                                </Text>
-                                {row && isSelected ? (
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    onClick={(event) => {
-                                      event.stopPropagation()
-                                      openEditModal(row)
-                                    }}
-                                    size="icon-sm"
-                                    className="size-5 shrink-0 rounded-[5px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3"
-                                    aria-label={`Edit experiment ${label}`}
-                                  >
-                                    <Pencil aria-hidden="true" />
-                                  </Button>
-                                ) : null}
-                              </div>
+                              <Text as="div" size="xs" weight="semibold" truncate className="text-(--text-default)">
+                                {description}
+                              </Text>
                               {row ? (
                                 <Text as="div" size="xs" mono tone="muted" className="mt-0.5 text-[11px]" truncate>
                                   PV {row.pvFactor} · BESS {row.batteryCapacity} kWh · {row.powerContract} kW
                                 </Text>
                               ) : (
-                                <Text size="xs" tone="muted" className="text-[11px]">Deleted; saved run kept</Text>
+                                <Text as="div" size="xs" tone="muted" className="mt-0.5 text-[11px]">
+                                  Deleted; saved run kept
+                                </Text>
                               )}
                             </div>
                             <div className="flex min-w-0 items-center gap-1.5">
@@ -851,21 +839,47 @@ export function BuildingSimulationPanel({
                                   onClick={(event) => event.stopPropagation()}
                                   aria-label={`Compare run ${run.runId}`}
                                 />
-                              ) : null}
+                              ) : (
+                                <span aria-hidden="true" className="size-4 shrink-0" />
+                              )}
+                              {row ? (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className={cn(
+                                    'size-6 shrink-0 rounded-[6px] text-(--text-muted) transition-[opacity,color,background-color] duration-150 hover:text-(--text-default) motion-reduce:transition-none [&_svg]:size-3.5',
+                                    isSelected
+                                      ? 'pointer-events-auto opacity-100'
+                                      : 'pointer-events-none opacity-0 group-hover/sim-row:pointer-events-auto group-hover/sim-row:opacity-100 group-focus-within/sim-row:pointer-events-auto group-focus-within/sim-row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',
+                                  )}
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    openEditModal(row)
+                                  }}
+                                  aria-label={`Edit experiment ${label}`}
+                                  title="Edit experiment"
+                                >
+                                  <Pencil aria-hidden="true" />
+                                </Button>
+                              ) : (
+                                <span aria-hidden="true" className="size-6 shrink-0" />
+                              )}
                               <Button
                                 type="button"
                                 variant="ghost"
                                 size="icon-sm"
-                                className="size-6 rounded-[6px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
+                                className="size-6 shrink-0 rounded-[6px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
                                 onClick={(event) => {
                                   event.stopPropagation()
                                   toggleExpansion(entry.key)
                                 }}
+                                aria-expanded={isExpanded}
                                 aria-label={`Toggle details for ${label}`}
                               >
                                 <ChevronRight
                                   className={cn(
-                                    'transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                                    'transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                                     isExpanded && 'rotate-90 text-(--accent-text)',
                                   )}
                                   aria-hidden="true"

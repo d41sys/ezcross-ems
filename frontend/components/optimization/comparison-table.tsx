@@ -28,6 +28,7 @@ import {
   ListOrdered,
 } from '@/components/ui/solar-icons'
 import type { AlgorithmResult } from '@/lib/api/algorithm-comparison'
+import { cn } from '@/lib/utils'
 
 interface ComparisonTableProps {
   results: AlgorithmResult[]
@@ -191,16 +192,23 @@ export function ComparisonTable({
                   key={result.name}
                   className={isSelected ? 'bg-(--interactive-selected-bg)' : undefined}
                 >
-                  <TableCell>
+                  <TableCell className="w-11">
                     {onSelectAlgorithm && (
                       <Button
-                        variant={isSelected ? 'default' : 'ghost'}
-                        size="sm"
+                        variant={isSelected ? 'default' : 'outline'}
+                        size="icon-sm"
+                        className="size-7 rounded-[6px]"
                         onClick={() => onSelectAlgorithm(result.name)}
                         aria-label={isSelected ? `Deselect ${result.name}` : `Select ${result.name}`}
                         aria-pressed={isSelected}
                       >
-                        {isSelected ? <Check className="h-4 w-4" /> : null}
+                        <Check
+                          aria-hidden="true"
+                          className={cn(
+                            'size-3.5 transition-[opacity,transform] duration-150 motion-reduce:transition-none',
+                            isSelected ? 'scale-100 opacity-100' : 'scale-75 opacity-0',
+                          )}
+                        />
                       </Button>
                     )}
                   </TableCell>

@@ -12,7 +12,7 @@
 
 import * as React from 'react'
 import * as ToggleGroupPrimitive from '@radix-ui/react-toggle-group'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotion } from 'framer-motion'
 import { cn } from '@/lib/utils'
 import { SlidingHighlight } from './internal/sliding-highlight'
 
@@ -110,6 +110,7 @@ const ToggleGroupItem = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof ToggleGroupPrimitive.Item>
 >(({ className, children, value, ...props }, ref) => {
   const { size, layoutId, selected, sliding } = React.useContext(ToggleGroupContext)
+  const reduceMotion = useReducedMotion()
   const isOn = selected.includes(value)
 
   return (
@@ -134,7 +135,7 @@ const ToggleGroupItem = React.forwardRef<
           layoutId={layoutId}
           aria-hidden="true"
           className="absolute inset-0 rounded-[6px] border border-(--border-default) bg-(--surface-bg) dark:bg-(--graphite-700)"
-          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
         />
       )}
       <span className="relative inline-flex items-center justify-center gap-1.5 leading-none">{children}</span>

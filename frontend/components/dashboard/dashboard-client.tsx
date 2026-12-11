@@ -667,7 +667,7 @@ export function DashboardClient() {
         aria-hidden="true"
         data-testid="composer-blur-backdrop"
         onClick={() => setComposerActive(false)}
-        className={`absolute inset-0 z-20 bg-(--surface-canvas)/60 backdrop-blur-[6px] transition-opacity duration-[200ms] ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity] motion-reduce:transition-none ${
+        className={`absolute inset-0 z-20 bg-(--surface-canvas)/60 backdrop-blur-[6px] transition-opacity duration-[200ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
           composerActive ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}
       />
@@ -774,7 +774,7 @@ export function DashboardClient() {
               initial={reduceMotion ? false : { opacity: 0, y: 10, scale: 0.994 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.994 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              transition={reduceMotion ? { duration: 0 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               className="look-grid absolute inset-0 z-10 flex min-h-0 flex-col p-2.5 will-change-[opacity,transform]"
             >
               <WorkspaceInventory token={token} onClose={() => setInventoryOpen(false)} />

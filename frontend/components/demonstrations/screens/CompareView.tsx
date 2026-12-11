@@ -181,9 +181,14 @@ export function CompareView({ token }: { token: string }) {
                         : undefined
                     }
                   >
-                    {on && (
-                      <span aria-hidden="true" className="size-2 rounded-full" style={{ background: color }} />
-                    )}
+                    <span
+                      aria-hidden="true"
+                      className="size-2 shrink-0 rounded-full transition-[background-color,opacity] duration-150"
+                      style={{
+                        background: on ? color : 'var(--border-strong)',
+                        opacity: on ? 1 : 0.55,
+                      }}
+                    />
                     {run.name} · EXP-{run.id}
                   </Button>
                 )

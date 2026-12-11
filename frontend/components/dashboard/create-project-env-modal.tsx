@@ -3,12 +3,13 @@
 import { useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { Plus } from '@/components/ui/solar-icons'
+import { Layers, Plus } from '@/components/ui/solar-icons'
 import { apiFetch, ApiError, type Environment } from '@/lib/api'
 import {
   Alert,
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -80,44 +81,60 @@ export function CreateProjectEnvModal({ onClose, token: tokenProp }: CreateProje
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !loading) onClose() }}>
-      <DialogContent size="md">
-        <DialogHeader>
-          <DialogTitle>New environment</DialogTitle>
-          <DialogDescription className="text-pretty">
-            A low-voltage grid for energy communities, buildings and assets.
-          </DialogDescription>
-        </DialogHeader>
-        <Form id="create-env-form" onSubmit={handleSubmit} className="gap-4">
-          <Input
-            label="Name"
-            aria-label="Environment name"
-            aria-required="true"
-            value={name}
-            onChange={(e) => { setName(e.target.value); if (nameError) setNameError('') }}
-            error={nameError || undefined}
-            placeholder="e.g. Eindhoven North"
-            autoComplete="off"
-            autoFocus
-            maxLength={200}
-          />
-          <Textarea
-            label="Description"
-            aria-label="Environment description"
-            hint="Optional. Scope, location or goals of the study."
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="e.g. 320 households with rooftop PV and a community battery"
-            rows={3}
-            maxLength={2000}
-            className="resize-none"
-          />
-          {submitError ? <Alert variant="danger" size="compact" description={submitError} /> : null}
-        </Form>
-        <DialogFooter>
-          <Button type="button" variant="secondary" onClick={onClose} disabled={loading}>
+      <DialogContent
+        size="md"
+        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
+      >
+        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+          >
+            <Layers className="size-4" />
+          </span>
+          <DialogHeader className="gap-0.5 pr-0">
+            <DialogTitle className="text-base leading-tight">New environment</DialogTitle>
+            <DialogDescription className="text-xs leading-normal text-(--text-muted) text-pretty">
+              A low-voltage grid for energy communities, buildings and assets.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
+
+        <DialogBody className="m-0 px-5 py-4">
+          <Form id="create-env-form" onSubmit={handleSubmit} className="gap-4">
+            <Input
+              label="Name"
+              aria-label="Environment name"
+              aria-required="true"
+              value={name}
+              onChange={(e) => { setName(e.target.value); if (nameError) setNameError('') }}
+              error={nameError || undefined}
+              placeholder="e.g. Eindhoven North"
+              autoComplete="off"
+              autoFocus
+              maxLength={200}
+              className="h-8 rounded-[7px] text-xs"
+            />
+            <Textarea
+              label="Description"
+              aria-label="Environment description"
+              hint="Optional. Scope, location or goals of the study."
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="e.g. 320 households with rooftop PV and a community battery"
+              rows={3}
+              maxLength={2000}
+              className="resize-none rounded-[7px] text-xs"
+            />
+            {submitError ? <Alert variant="danger" size="compact" description={submitError} /> : null}
+          </Form>
+        </DialogBody>
+
+        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={loading} className="h-8 rounded-[7px] px-3 text-xs">
             Cancel
           </Button>
-          <Button type="submit" form="create-env-form" loading={loading}>
+          <Button type="submit" form="create-env-form" size="sm" loading={loading} className="h-8 gap-1.5 rounded-[7px] px-3.5 text-xs [&_svg]:size-3.5">
             {loading ? null : <Plus aria-hidden="true" />}
             Create environment
           </Button>

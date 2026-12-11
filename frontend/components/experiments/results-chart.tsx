@@ -606,9 +606,11 @@ export interface BuildingDispatchChartProps {
   buildingNames?: string[]
 }
 
+const EMPTY_BUILDING_NAMES: string[] = []
+
 export const BuildingDispatchChart = memo(function BuildingDispatchChart({
   buildingData,
-  buildingNames = [],
+  buildingNames = EMPTY_BUILDING_NAMES,
 }: BuildingDispatchChartProps) {
   const names = useMemo(() => {
     if (buildingNames.length > 0) return buildingNames

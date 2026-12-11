@@ -195,7 +195,7 @@ export function PropertiesPanel({
     }
 
     updateScrollHint()
-    element.addEventListener('scroll', updateScrollHint)
+    element.addEventListener('scroll', updateScrollHint, { passive: true })
     window.addEventListener('resize', updateScrollHint)
 
     return () => {
@@ -297,7 +297,7 @@ export function PropertiesPanel({
                   }
                 }}
                 autoFocus
-                className="h-7 min-h-7 w-full rounded-token-sm border-transparent bg-transparent px-1 text-lg font-semibold text-(--text-default) shadow-none"
+                className="h-7 min-h-7 w-full rounded-[6px] border-transparent bg-transparent px-1 text-sm font-semibold text-(--text-default) shadow-none"
                 aria-label="Rename component"
               />
             ) : (
@@ -309,11 +309,10 @@ export function PropertiesPanel({
                   setDraftLabel(nodeLabel)
                   setIsRenaming(true)
                 }}
-                className="h-7 w-full justify-start truncate rounded-token-sm px-1 text-left text-lg font-semibold text-(--text-default) hover:bg-(--surface-subtle)"
+                className="h-7 w-full min-w-0 justify-start rounded-[6px] px-1 text-left text-sm font-semibold text-(--text-default) hover:bg-(--surface-subtle)"
                 aria-label={`Rename ${nodeLabel}`}
-               
               >
-                {nodeLabel}
+                <span className="truncate">{nodeLabel}</span>
               </Button>
             )}
           </div>
@@ -417,7 +416,7 @@ export function PropertiesPanel({
             <ChevronDownIcon
               aria-hidden="true"
               className={cn(
-                'size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)]',
+                'size-3.5 transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
                 isExpanded && 'rotate-180',
               )}
             />

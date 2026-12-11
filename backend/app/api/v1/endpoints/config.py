@@ -11,12 +11,11 @@ Authorization:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.models.enums import Role
 from app.models.user import User
 from app.schemas.config import ConfigParameterRead, ConfigParameterUpdate
 from app.services.config_service import ConfigService
@@ -36,11 +35,10 @@ async def list_config_params(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[ConfigParameterRead]:
-    """List config parameters for the given scope.
-
-    - ``scope=global`` is readable by any authenticated user.
-    - ``scope=workspace`` and ``scope=environment`` restrict to the owner.
-    """
+    """List config parameters for the given scope."""
+    await ConfigService.authorize_scope(
+        db, user=current_user, scope=scope, scope_id=scope_id, write=False
+    )
     rows = await ConfigService.list_params(db, scope=scope, scope_id=scope_id)
     return [ConfigParameterRead.model_validate(r) for r in rows]
 
@@ -52,21 +50,11 @@ async def update_config_param(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ConfigParameterRead:
-    """Upsert a config parameter.
-
-    Authorization rules:
-    - ``scope=global``      → Role.ADMIN required
-    - ``scope=workspace``   → ADMIN workspace role required (future: check membership)
-    - ``scope=environment`` → environment ownership required (future: check ownership)
-    """
+    """Upsert a config parameter."""
     scope = payload.scope
-
-    if scope == "global":
-        if current_user.role != Role.ADMIN:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only ADMIN users can modify global config parameters",
-            )
+    await ConfigService.authorize_scope(
+        db, user=current_user, scope=scope, scope_id=payload.scope_id, write=True
+    )
 
     row = await ConfigService.set_param(
         db,

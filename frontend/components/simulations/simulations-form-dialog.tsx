@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { PlayCircle } from '@/components/ui/solar-icons'
+import { FlaskConical, PlayCircle } from '@/components/ui/solar-icons'
 import {
   Alert,
   AlertDescription,
@@ -13,14 +13,18 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Field,
   FieldLabel,
   Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  InputGroupText,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Text,
 } from '@/components/ui'
 import { apiFetch, type Scenario } from '@/lib/api'
 import { useFocusTrap } from '@/hooks/use-focus-trap'
@@ -134,25 +138,34 @@ export function SimulationsFormDialog({
     <Dialog
       open
       onOpenChange={(isOpen) => {
-        if (!isOpen) onClose()
+        if (!isOpen && !loading) onClose()
       }}
     >
-      <DialogContent ref={focusTrapRef} size="sm">
-        <DialogHeader>
-          <Text variant="eyebrow" tone="muted">
-            Create
-          </Text>
-          <DialogTitle>New experiment</DialogTitle>
-          <DialogDescription>
-            Configure experiment parameters for energy system evaluation.
-          </DialogDescription>
-        </DialogHeader>
+      <DialogContent
+        ref={focusTrapRef}
+        size="md"
+        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
+      >
+        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+          >
+            <FlaskConical className="size-4" />
+          </span>
+          <DialogHeader className="gap-0.5 pr-0">
+            <DialogTitle className="text-base leading-tight">New experiment</DialogTitle>
+            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
+              Configure experiment parameters for energy system evaluation.
+            </DialogDescription>
+          </DialogHeader>
+        </div>
 
         <form id="simulation-form" onSubmit={handleSubmit}>
-          <DialogBody className="flex flex-col gap-4">
+          <DialogBody className="m-0 flex flex-col gap-3.5 px-5 py-4">
             {scenarios.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <FieldLabel htmlFor="simulation-scenario">
+              <Field className="gap-1.5">
+                <FieldLabel htmlFor="simulation-scenario" className="text-xs font-medium text-(--text-soft)">
                   Scenario (optional)
                 </FieldLabel>
                 <Select
@@ -161,82 +174,120 @@ export function SimulationsFormDialog({
                     setScenarioId(value === '__auto__' ? '' : value)
                   }
                 >
-                  <SelectTrigger id="simulation-scenario" aria-label="Scenario">
+                  <SelectTrigger id="simulation-scenario" aria-label="Scenario" className="h-8 rounded-[7px] text-xs">
                     <SelectValue placeholder="Auto-create scenario" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="__auto__">Auto-create scenario</SelectItem>
+                    <SelectItem value="__auto__" className="text-xs">Auto-create scenario</SelectItem>
                     {scenarios.map((s) => (
-                      <SelectItem key={s.id} value={String(s.id)}>
+                      <SelectItem key={s.id} value={String(s.id)} className="text-xs">
                         {s.name}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-              </div>
+              </Field>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="PV factor"
-                type="number"
-                min={0.1}
-                max={10}
-                step={0.1}
-                unit="x"
-                value={pvFactor}
-                onChange={(e) => setPvFactor(e.target.value)}
-                aria-label="PV factor"
-              />
-              <Input
-                label="Battery factor"
-                type="number"
-                min={0.1}
-                max={10}
-                step={0.1}
-                unit="x"
-                value={bessFactor}
-                onChange={(e) => setBessFactor(e.target.value)}
-                aria-label="Battery factor"
-              />
-            </div>
+            <div className="grid grid-cols-2 gap-3 rounded-[10px] border border-(--border-subtle) bg-(--surface-bg) p-3.5">
+              <Field className="gap-1.5">
+                <FieldLabel htmlFor="sim-pv-factor" className="text-xs font-medium text-(--text-soft)">
+                  PV factor
+                </FieldLabel>
+                <InputGroup className="h-8 rounded-[7px]">
+                  <InputGroupInput
+                    id="sim-pv-factor"
+                    type="number"
+                    min={0.1}
+                    max={10}
+                    step={0.1}
+                    value={pvFactor}
+                    onChange={(e) => setPvFactor(e.target.value)}
+                    aria-label="PV factor"
+                    className="min-w-0 px-2.5 text-right font-mono text-xs tabular-nums"
+                  />
+                  <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
+                    <InputGroupText className="font-mono text-[11px] text-(--text-muted)">×</InputGroupText>
+                  </InputGroupAddon>
+                </InputGroup>
+              </Field>
 
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="Horizon"
-                type="number"
-                min={1}
-                max={8760}
-                unit="h"
-                value={horizonHours}
-                onChange={(e) => setHorizonHours(e.target.value)}
-                aria-label="Horizon hours"
-              />
-              <Input
-                label="Year (optional)"
-                type="number"
-                min={2000}
-                max={2100}
-                placeholder="e.g. 2023"
-                value={simYear}
-                onChange={(e) => setSimYear(e.target.value)}
-                aria-label="Year"
-              />
+              <Field className="gap-1.5">
+                <FieldLabel htmlFor="sim-bess-factor" className="text-xs font-medium text-(--text-soft)">
+                  Battery factor
+                </FieldLabel>
+                <InputGroup className="h-8 rounded-[7px]">
+                  <InputGroupInput
+                    id="sim-bess-factor"
+                    type="number"
+                    min={0.1}
+                    max={10}
+                    step={0.1}
+                    value={bessFactor}
+                    onChange={(e) => setBessFactor(e.target.value)}
+                    aria-label="Battery factor"
+                    className="min-w-0 px-2.5 text-right font-mono text-xs tabular-nums"
+                  />
+                  <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
+                    <InputGroupText className="font-mono text-[11px] text-(--text-muted)">×</InputGroupText>
+                  </InputGroupAddon>
+                </InputGroup>
+              </Field>
+
+              <Field className="gap-1.5">
+                <FieldLabel htmlFor="sim-horizon" className="text-xs font-medium text-(--text-soft)">
+                  Horizon
+                </FieldLabel>
+                <InputGroup className="h-8 rounded-[7px]">
+                  <InputGroupInput
+                    id="sim-horizon"
+                    type="number"
+                    min={1}
+                    max={8760}
+                    value={horizonHours}
+                    onChange={(e) => setHorizonHours(e.target.value)}
+                    aria-label="Horizon hours"
+                    className="min-w-0 px-2.5 text-right font-mono text-xs tabular-nums"
+                  />
+                  <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
+                    <InputGroupText className="font-mono text-[11px] text-(--text-muted)">h</InputGroupText>
+                  </InputGroupAddon>
+                </InputGroup>
+              </Field>
+
+              <Field className="gap-1.5">
+                <FieldLabel htmlFor="sim-year" className="text-xs font-medium text-(--text-soft)">
+                  Year (optional)
+                </FieldLabel>
+                <Input
+                  id="sim-year"
+                  type="number"
+                  min={2000}
+                  max={2100}
+                  placeholder="e.g. 2023"
+                  value={simYear}
+                  onChange={(e) => setSimYear(e.target.value)}
+                  aria-label="Year"
+                  className="h-8 rounded-[7px] font-mono text-xs tabular-nums"
+                />
+              </Field>
             </div>
 
             {error && (
-              <Alert variant="danger" role="alert">
+              <Alert variant="danger" size="compact" role="alert">
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
           </DialogBody>
 
-          <DialogFooter className="mt-4">
+          <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
             <Button
               type="button"
               onClick={onClose}
               variant="outline"
+              size="sm"
               disabled={loading}
+              className="h-8 rounded-[7px] px-3 text-xs"
             >
               Cancel
             </Button>
@@ -244,7 +295,9 @@ export function SimulationsFormDialog({
               type="submit"
               loading={loading}
               variant="default"
+              size="sm"
               aria-label="Run experiment"
+              className="h-8 gap-1.5 rounded-[7px] px-3.5 text-xs [&_svg]:size-3.5"
             >
               {loading ? (
                 'Queuing…'

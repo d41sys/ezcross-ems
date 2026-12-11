@@ -1,6 +1,5 @@
 import { type Metadata } from 'next'
 import { redirect } from 'next/navigation'
-import {  } from '@/components/ui/solar-icons'
 import { DashboardPageShell } from '@/components/layout'
 import { auth } from '@/lib/auth'
 import { CompareExperimentsClient } from './compare-experiments-client'

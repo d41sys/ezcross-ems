@@ -100,7 +100,7 @@ export function RegisterForm() {
           hint="Must be at least 8 characters with letters and numbers."
         />
 
-        <Button type="submit" size="lg" className="w-full mt-2" disabled={isSubmitting}>
+        <Button type="submit" size="lg" className="mt-2 w-full" loading={isSubmitting} disabled={isSubmitting}>
           {isSubmitting ? 'Creating account…' : 'Create account'}
         </Button>
       </Form>

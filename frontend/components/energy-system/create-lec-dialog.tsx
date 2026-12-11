@@ -8,6 +8,7 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -67,9 +68,9 @@ export function CreateLecDialog({
         transformer_capacity_kw: parseFloat(capacity) || 500,
       })
 
-      for (const buildingId of selectedBuildingIds) {
-        await addBuildingToLec(token, newLec.id, buildingId)
-      }
+      await Promise.all(
+        selectedBuildingIds.map((buildingId) => addBuildingToLec(token, newLec.id, buildingId)),
+      )
 
       setName('')
       setCapacity('500')
@@ -92,21 +93,27 @@ export function CreateLecDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <Form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <div className="flex items-center gap-2">
-              <div className="rounded-token-lg bg-(--interactive-selected-bg) p-2">
-                <Users className="h-4 w-4 text-(--accent-text)" />
-              </div>
-              <DialogTitle className="text-lg">New energy community</DialogTitle>
-            </div>
+    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !isPending && onClose()}>
+      <DialogContent className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none sm:max-w-md">
+        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+          >
+            <Users className="size-4" />
+          </span>
+          <DialogHeader className="gap-0.5 pr-0">
+            <DialogTitle className="text-base leading-tight">New energy community</DialogTitle>
+            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
+              Group buildings under a shared transformer and local energy tariff.
+            </DialogDescription>
           </DialogHeader>
+        </div>
 
-          <DialogBody className="flex flex-col gap-4">
+        <DialogBody className="m-0 px-5 py-4">
+          <Form id="create-lec-form" onSubmit={handleSubmit} className="gap-3.5">
             {error && (
-              <Alert variant="danger">
+              <Alert variant="danger" size="compact">
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
@@ -118,6 +125,8 @@ export function CreateLecDialog({
               onChange={(e) => setName(e.target.value)}
               placeholder="Campus LEC"
               required
+              autoFocus
+              className="h-8 rounded-[7px] text-xs"
             />
 
             <Input
@@ -133,16 +142,16 @@ export function CreateLecDialog({
             />
 
             <FieldSet className="gap-1.5">
-              <FieldLegend variant="label" className="mb-0 flex items-center gap-1.5">
-                Member buildings
-                {selectedBuildingIds.length > 0 && (
-                  <Text as="span" mono size="sm" tone="soft">
-                    ({selectedBuildingIds.length} selected)
-                  </Text>
-                )}
-              </FieldLegend>
-              <div className="relative isolate flex max-h-[180px] flex-col gap-0.5 overflow-y-auto rounded-lg border border-(--border-default) p-1">
-                <SlidingHighlight items="[data-lec-building]" className="rounded-md bg-(--surface-hover)" />
+              <div className="flex items-center justify-between gap-2">
+                <FieldLegend variant="label" className="mb-0 text-xs font-medium text-(--text-soft)">
+                  Member buildings
+                </FieldLegend>
+                <span className="rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 font-mono text-[11px] tabular-nums text-(--text-muted)">
+                  {selectedBuildingIds.length} / {buildings.length} selected
+                </span>
+              </div>
+              <div className="relative isolate flex max-h-[180px] flex-col gap-0.5 overflow-y-auto rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) p-1">
+                <SlidingHighlight items="[data-lec-building]" className="rounded-[6px] bg-(--surface-hover)" />
                 {buildings.length === 0 ? (
                   <EmptyState size="compact" icon={null} title="No buildings available" />
                 ) : (
@@ -153,7 +162,7 @@ export function CreateLecDialog({
                         key={building.id}
                         data-lec-building=""
                         className={cn(
-                          'flex cursor-pointer items-center gap-2.5 rounded-md px-3 py-2 transition-colors',
+                          'flex cursor-pointer items-center gap-2.5 rounded-[6px] px-2.5 py-2 transition-colors duration-150',
                           isSelected && 'bg-(--interactive-selected-bg)',
                         )}
                       >
@@ -162,24 +171,24 @@ export function CreateLecDialog({
                           onCheckedChange={() => toggleBuilding(building.id)}
                           aria-label={building.name}
                         />
-                        <Text as="span" size="sm" weight="medium" truncate>{building.name}</Text>
+                        <Text as="span" size="xs" weight="medium" truncate>{building.name}</Text>
                       </FieldLabel>
                     )
                   })
                 )}
               </div>
             </FieldSet>
-          </DialogBody>
+          </Form>
+        </DialogBody>
 
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={isPending} className="min-w-24" aria-live="polite">
-              {isPending ? 'Creating...' : 'Create'}
-            </Button>
-          </DialogFooter>
-        </Form>
+        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isPending} className="h-8 rounded-[7px] px-3 text-xs">
+            Cancel
+          </Button>
+          <Button type="submit" form="create-lec-form" size="sm" loading={isPending} className="h-8 min-w-20 rounded-[7px] px-3.5 text-xs" aria-live="polite">
+            {isPending ? 'Creating…' : 'Create'}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

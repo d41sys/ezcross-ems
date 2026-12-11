@@ -77,7 +77,7 @@ function EnvironmentCard({ env }: { env: Environment }) {
               </Text>
               <ArrowUpRightWorkbenchIcon
                 aria-hidden="true"
-                className="size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-opacity duration-150 group-hover/env:opacity-100"
+                className="size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-opacity duration-150 group-hover/env:opacity-100 group-focus-visible/env:opacity-100 motion-reduce:transition-none"
               />
             </div>
             <Badge variant={type.tone} icon={type.icon} size="xs">

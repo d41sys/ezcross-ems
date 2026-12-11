@@ -79,6 +79,7 @@ async def create_counterfactual_proposal_for_experiment(
     # Transition from draft to proposed (validates constraints passed)
     proposal.state = CounterfactualProposalState.PROPOSED
     await db.flush()
+    await db.commit()
 
     return proposal
 
@@ -104,10 +105,12 @@ async def approve_and_run_counterfactual(
     proposal_version: int,
     proposal_hash: str,
     idempotency_key: str,
+    user_id: int | None = None,
 ) -> CounterfactualRun:
     """Approve a proposal and create a counterfactual run atomically.
 
-    Validates version and hash match before recording approval.
+    Validates ownership (when ``user_id`` is provided), version, and hash match
+    before recording approval.
     """
     from sqlalchemy import select
 
@@ -118,6 +121,9 @@ async def approve_and_run_counterfactual(
 
     if proposal is None:
         raise ValueError(f"Proposal {proposal_id} not found")
+
+    if user_id is not None and proposal.owner_id != user_id:
+        raise PermissionError("Not authorized to approve this counterfactual proposal")
 
     if proposal.version != proposal_version:
         raise ValueError(

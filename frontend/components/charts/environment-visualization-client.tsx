@@ -657,15 +657,19 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
 
   // When polling reports COMPLETED, do a final fetch to grab the series data.
   useEffect(() => {
-    if (runState.status === 'COMPLETED' && token && pollingRunId != null) {
-      void getEnvironmentRun(token, envId, pollingRunId).then((run) => {
-        setPollingRunId(null);
-        setEnvironmentRuns((current) => {
-          const remaining = current.filter((entry) => entry.id !== run.id)
-          return [run, ...remaining]
-        });
+    if (runState.status !== 'COMPLETED' || !token || pollingRunId == null) return;
+    let cancelled = false;
+    void getEnvironmentRun(token, envId, pollingRunId).then((run) => {
+      if (cancelled) return;
+      setPollingRunId(null);
+      setEnvironmentRuns((current) => {
+        const remaining = current.filter((entry) => entry.id !== run.id);
+        return [run, ...remaining];
       });
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runState.status]);
 
@@ -677,6 +681,8 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
     }
     if (status !== "authenticated" || !token) return;
 
+    let cancelled = false;
+
     async function loadData() {
       const [nextEnv, scenarios, nextRuns] = await Promise.all([
         getEnvironment(token, envId),
@@ -684,34 +690,40 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
         listEnvironmentRuns(token, envId),
       ]);
 
-      const flat: FlatSim[] = [];
-      for (const scenario of scenarios) {
-        try {
-          const strategies = await apiFetch<{ id: number }[]>(
-            `/scenarios/${scenario.id}/strategies`,
-            { token },
-          );
-          for (const strategy of strategies) {
-            const stratSims = await apiFetch<
-              Array<{
-                id: number;
-                status: string;
-                kpis: SimKpis | null;
-                pv_factor: number;
-                bess_factor: number;
-              }>
-            >(`/strategies/${strategy.id}/simulations`, { token });
+      const perScenario = await Promise.all(
+        scenarios.map(async (scenario): Promise<FlatSim[]> => {
+          try {
+            const strategies = await apiFetch<{ id: number }[]>(
+              `/scenarios/${scenario.id}/strategies`,
+              { token },
+            );
+            const perStrategy = await Promise.all(
+              strategies.map(async (strategy): Promise<FlatSim[]> => {
+                const stratSims = await apiFetch<
+                  Array<{
+                    id: number;
+                    status: string;
+                    kpis: SimKpis | null;
+                    pv_factor: number;
+                    bess_factor: number;
+                  }>
+                >(`/strategies/${strategy.id}/simulations`, { token });
 
-            for (const sim of stratSims) {
-              if (sim.status === "COMPLETED") {
-                flat.push({ ...sim, scenario_name: scenario.name });
-              }
-            }
+                return stratSims
+                  .filter((sim) => sim.status === "COMPLETED")
+                  .map((sim) => ({ ...sim, scenario_name: scenario.name }));
+              }),
+            );
+            return perStrategy.flat();
+          } catch {
+            // leave empty when no strategies/simulations exist yet
+            return [];
           }
-        } catch {
-          // leave empty when no strategies/simulations exist yet
-        }
-      }
+        }),
+      );
+      const flat = perScenario.flat();
+
+      if (cancelled) return;
 
       setEnvironmentRuns(nextRuns);
 
@@ -739,8 +751,16 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
     }
 
     loadData()
-      .catch(() => router.push("/dashboard"))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (!cancelled) router.push("/dashboard");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [envId, router, searchParams, status, token]);
 
   const simulationOptions = useMemo(

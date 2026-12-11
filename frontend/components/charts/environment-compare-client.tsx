@@ -223,11 +223,13 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
                       onClick={() => !blocked && toggleRun(run.id)}
                       className={cn('flex flex-col gap-1 rounded-[9px] p-3.5 shadow-none', blocked && 'cursor-not-allowed opacity-50')}
                     >
-                      {isSelected ? (
-                        <Legend items={[{ label: `Run #${run.id}`, color: RUN_TOKENS[colorIndex] }]} />
-                      ) : (
-                        <Text variant="eyebrow" tone="muted">Run #{run.id}</Text>
-                      )}
+                      <div className="flex h-5 items-center">
+                        {isSelected ? (
+                          <Legend items={[{ label: `Run #${run.id}`, color: RUN_TOKENS[colorIndex] }]} />
+                        ) : (
+                          <Text variant="eyebrow" tone="muted">Run #{run.id}</Text>
+                        )}
+                      </div>
                       <Text size="xs" weight="semibold" truncate className="pr-6">{run.algorithm}</Text>
                       <Text mono size="xs" tone="muted">{formatDate(run.created_at)}</Text>
                     </Card>

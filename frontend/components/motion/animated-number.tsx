@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { useInView, useMotionValue, useSpring, type SpringOptions } from 'framer-motion'
+import { useInView, useMotionValue, useReducedMotion, useSpring, type SpringOptions } from 'framer-motion'
 
 interface AnimatedNumberProps {
   value: number
@@ -25,27 +25,30 @@ export function AnimatedNumber({
   style,
 }: AnimatedNumberProps) {
   const ref = useRef<HTMLSpanElement>(null)
+  const reduceMotion = useReducedMotion()
   const isInView = useInView(ref, { once: true })
   const motionValue = useMotionValue(0)
   const spring = useSpring(motionValue, springOptions)
   const [displayed, setDisplayed] = useState(format(0))
 
   useEffect(() => {
+    if (reduceMotion) return
     if (isInView) {
       motionValue.set(value)
     }
-  }, [isInView, value, motionValue])
+  }, [isInView, value, motionValue, reduceMotion])
 
   useEffect(() => {
+    if (reduceMotion) return
     const unsubscribe = spring.on('change', (latest) => {
       setDisplayed(format(latest))
     })
     return unsubscribe
-  }, [spring, format])
+  }, [spring, format, reduceMotion])
 
   return (
     <span ref={ref} className={className} style={style}>
-      {displayed}
+      {reduceMotion ? format(value) : displayed}
     </span>
   )
 }
