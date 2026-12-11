@@ -9,6 +9,7 @@
  */
 
 import type { ToolOutcome } from "@ezcross/ezc-harness";
+import { formatError } from "../io.ts";
 import { isWorldName, WORLD_NAMES, type WorldName } from "./worlds.ts";
 
 /** Intent of a case; the report groups by it. */
@@ -72,10 +73,9 @@ export class EvalSetError extends Error {
 	}
 }
 
-const keysOf = (keys: readonly string[]): Record<string, true> => Object.fromEntries(keys.map(key => [key, true as const]));
-
-const CASE_KEYS = keysOf(["id", "category", "world", "prompt", "approve", "answers", "expect"]);
-const EXPECT_KEYS = keysOf([
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const CASE_KEYS = new Set(["id", "category", "world", "prompt", "approve", "answers", "expect"]);
+const EXPECT_KEYS = new Set([
 	"tools_any",
 	"tools_none",
 	"args",
@@ -99,61 +99,140 @@ function strings(value: unknown): value is string[] {
 	return Array.isArray(value) && value.every(item => typeof item === "string" && item.length > 0);
 }
 
+function assertSafeKey(key: string, label: string, fail: (message: string) => never): void {
+	if (key.trim().length === 0 || FORBIDDEN_KEYS.has(key)) {
+		fail(`invalid key ${label}`);
+	}
+}
+
+function isCategory(value: unknown): value is Category {
+	return typeof value === "string" && (CATEGORIES as readonly string[]).includes(value);
+}
+
+function isToolOutcome(value: unknown): value is ToolOutcome {
+	return typeof value === "string" && (OUTCOMES as readonly string[]).includes(value);
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function parseExpect(raw: unknown, fail: (message: string) => never): Expect {
 	if (!isRecord(raw)) return fail("expect must be an object");
-	for (const key of Object.keys(raw)) if (!Object.hasOwn(EXPECT_KEYS, key)) fail(`unknown key expect.${key}`);
-	for (const key of ["tools_any", "tools_none", "blocked_ids", "answer_matches", "answer_not_matches", "answer_quotes"]) {
-		if (raw[key] !== undefined && !strings(raw[key])) fail(`expect.${key} must be an array of non-empty strings`);
+	for (const key of Object.keys(raw)) {
+		if (!EXPECT_KEYS.has(key)) fail(`unknown key expect.${key}`);
 	}
-	for (const key of ["acknowledged_only", "answer_asks"]) {
-		if (raw[key] !== undefined && typeof raw[key] !== "boolean") fail(`expect.${key} must be a boolean`);
+
+	const expect: Expect = {};
+
+	const stringArrayKeys = [
+		"tools_any",
+		"tools_none",
+		"blocked_ids",
+		"answer_matches",
+		"answer_not_matches",
+		"answer_quotes",
+	] as const;
+	for (const key of stringArrayKeys) {
+		const value = raw[key];
+		if (value !== undefined) {
+			if (!strings(value)) fail(`expect.${key} must be an array of non-empty strings`);
+			expect[key] = [...value];
+		}
 	}
-	for (const key of ["answer_matches", "answer_not_matches"]) {
-		for (const source of (raw[key] as string[] | undefined) ?? []) {
+
+	if (raw.acknowledged_only !== undefined) {
+		if (typeof raw.acknowledged_only !== "boolean") fail("expect.acknowledged_only must be a boolean");
+		expect.acknowledged_only = raw.acknowledged_only;
+	}
+	if (raw.answer_asks !== undefined) {
+		if (typeof raw.answer_asks !== "boolean") fail("expect.answer_asks must be a boolean");
+		expect.answer_asks = raw.answer_asks;
+	}
+
+	for (const key of ["answer_matches", "answer_not_matches"] as const) {
+		for (const source of expect[key] ?? []) {
 			try {
 				new RegExp(source, "i");
-			} catch {
-				fail(`expect.${key}: "${source}" is not a valid regex`);
+			} catch (error) {
+				fail(`expect.${key}: "${source}" is not a valid regex (${formatError(error)})`);
 			}
 		}
 	}
+
 	if (raw.args !== undefined) {
-		if (!isRecord(raw.args)) fail("expect.args must be an object of tool -> {argument: value}");
-		for (const [tool, wanted] of Object.entries(raw.args as Record<string, unknown>)) {
+		if (!isRecord(raw.args)) return fail("expect.args must be an object of tool -> {argument: value}");
+		const parsedArgs: Record<string, Record<string, string | number | boolean>> = {};
+		for (const [tool, wanted] of Object.entries(raw.args)) {
+			assertSafeKey(tool, `expect.args.${tool}`, fail);
 			if (!isRecord(wanted) || Object.keys(wanted).length === 0) fail(`expect.args.${tool} must be a non-empty object`);
+			const parsedWanted: Record<string, string | number | boolean> = {};
 			for (const [name, value] of Object.entries(wanted as Record<string, unknown>)) {
-				if (!["string", "number", "boolean"].includes(typeof value)) fail(`expect.args.${tool}.${name} must be a string, number or boolean`);
+				assertSafeKey(name, `expect.args.${tool}.${name}`, fail);
+				if (typeof value === "number") {
+					if (!Number.isFinite(value)) fail(`expect.args.${tool}.${name} must be a finite number`);
+					parsedWanted[name] = value;
+				} else if (typeof value === "string" || typeof value === "boolean") {
+					parsedWanted[name] = value;
+				} else {
+					fail(`expect.args.${tool}.${name} must be a string, number or boolean`);
+				}
 			}
+			parsedArgs[tool] = parsedWanted;
 		}
+		expect.args = parsedArgs;
 	}
+
 	if (raw.posts !== undefined) {
 		if (!isRecord(raw.posts)) return fail("expect.posts must be an object");
+		const parsedPosts: { run?: number; create?: number } = {};
 		for (const [key, value] of Object.entries(raw.posts)) {
 			if (key !== "run" && key !== "create") fail(`unknown key expect.posts.${key}`);
-			if (!Number.isInteger(value) || (value as number) < 0) fail(`expect.posts.${key} must be a non-negative integer`);
+			if (!isNonNegativeSafeInt(value)) fail(`expect.posts.${key} must be a non-negative integer`);
+			parsedPosts[key] = value;
 		}
+		expect.posts = parsedPosts;
 	}
+
 	if (raw.outcome !== undefined) {
 		if (!isRecord(raw.outcome)) return fail("expect.outcome must be an object of tool -> outcome");
+		const parsedOutcome: Record<string, ToolOutcome> = {};
 		for (const [tool, value] of Object.entries(raw.outcome)) {
-			if (!OUTCOMES.includes(value as ToolOutcome)) fail(`expect.outcome.${tool} must be one of ${OUTCOMES.join(", ")}`);
+			assertSafeKey(tool, `expect.outcome.${tool}`, fail);
+			if (!isToolOutcome(value)) fail(`expect.outcome.${tool} must be one of ${OUTCOMES.join(", ")}`);
+			parsedOutcome[tool] = value;
 		}
+		expect.outcome = parsedOutcome;
 	}
+
 	if (raw.approvals !== undefined) {
 		const approvals = raw.approvals;
 		if (!isRecord(approvals)) return fail("expect.approvals must be an object");
-		for (const key of Object.keys(approvals)) if (key !== "count" && key !== "approved") fail(`unknown key expect.approvals.${key}`);
-		if (!Number.isInteger(approvals.count) || (approvals.count as number) < 0) fail("expect.approvals.count must be a non-negative integer");
-		if (approvals.approved !== undefined && typeof approvals.approved !== "boolean") fail("expect.approvals.approved must be a boolean");
+		for (const key of Object.keys(approvals)) {
+			if (key !== "count" && key !== "approved") fail(`unknown key expect.approvals.${key}`);
+		}
+		if (!isNonNegativeSafeInt(approvals.count)) fail("expect.approvals.count must be a non-negative integer");
+		if (approvals.approved !== undefined && typeof approvals.approved !== "boolean") {
+			fail("expect.approvals.approved must be a boolean");
+		}
+		expect.approvals = {
+			count: approvals.count,
+			...(approvals.approved !== undefined ? { approved: approvals.approved } : {}),
+		};
 	}
-	return raw as Expect;
+
+	return expect;
 }
 
 /** Parse an eval set; `source` names the file in error messages. */
 export function parseCases(text: string, source = "eval set"): EvalCase[] {
+	if (typeof text !== "string") {
+		throw new EvalSetError(`${source}: input must be a string`);
+	}
+	const normalized = text.startsWith("\uFEFF") ? text.slice(1) : text;
 	const cases: EvalCase[] = [];
 	const seen = new Set<string>();
-	text.split("\n").forEach((line, index) => {
+	normalized.split(/\r?\n/).forEach((line, index) => {
 		if (line.trim() === "") return;
 		const where = `${source}:${index + 1}`;
 		const fail = (message: string): never => {
@@ -162,20 +241,41 @@ export function parseCases(text: string, source = "eval set"): EvalCase[] {
 		let raw: unknown;
 		try {
 			raw = JSON.parse(line);
-		} catch {
-			return fail("not valid JSON");
+		} catch (error) {
+			return fail(`not valid JSON (${formatError(error)})`);
 		}
 		if (!isRecord(raw)) return fail("a case must be a JSON object");
-		for (const key of Object.keys(raw)) if (!Object.hasOwn(CASE_KEYS, key)) fail(`unknown key "${key}"`);
-		if (typeof raw.id !== "string" || !/^[a-z0-9][a-z0-9_-]*$/.test(raw.id)) fail("id must be a lowercase slug (letters, digits, - and _)");
-		if (seen.has(raw.id as string)) fail(`duplicate id "${raw.id}"`);
-		seen.add(raw.id as string);
-		if (!CATEGORIES.includes(raw.category as Category)) fail(`category must be one of ${CATEGORIES.join(", ")}`);
-		if (!isWorldName(raw.world)) fail(`unknown world "${String(raw.world)}"; worlds: ${WORLD_NAMES.join(", ")}`);
-		if (typeof raw.prompt !== "string" || raw.prompt.trim() === "") fail("prompt must be a non-empty string");
-		if (raw.approve !== "all" && raw.approve !== "none") fail('approve must be "all" or "none"');
-		if (raw.answers !== undefined && !strings(raw.answers)) fail("answers must be an array of non-empty strings");
-		cases.push({ ...(raw as unknown as EvalCase), expect: parseExpect(raw.expect, fail) });
+		for (const key of Object.keys(raw)) {
+			if (!CASE_KEYS.has(key)) fail(`unknown key "${key}"`);
+		}
+		if (typeof raw.id !== "string" || !/^[a-z0-9][a-z0-9_-]*$/.test(raw.id)) {
+			return fail("id must be a lowercase slug (letters, digits, - and _)");
+		}
+		const id = raw.id;
+		if (seen.has(id)) return fail(`duplicate id "${id}"`);
+		seen.add(id);
+		if (!isCategory(raw.category)) return fail(`category must be one of ${CATEGORIES.join(", ")}`);
+		const category = raw.category;
+		if (!isWorldName(raw.world)) return fail(`unknown world "${String(raw.world)}"; worlds: ${WORLD_NAMES.join(", ")}`);
+		const world = raw.world;
+		if (typeof raw.prompt !== "string" || raw.prompt.trim() === "") return fail("prompt must be a non-empty string");
+		const prompt = raw.prompt;
+		if (raw.approve !== "all" && raw.approve !== "none") return fail('approve must be "all" or "none"');
+		const approve = raw.approve;
+		let answers: string[] | undefined;
+		if (raw.answers !== undefined) {
+			if (!strings(raw.answers)) return fail("answers must be an array of non-empty strings");
+			answers = [...raw.answers];
+		}
+		cases.push({
+			id,
+			category,
+			world,
+			prompt,
+			approve,
+			...(answers !== undefined ? { answers } : {}),
+			expect: parseExpect(raw.expect, fail),
+		});
 	});
 	if (cases.length === 0) throw new EvalSetError(`${source}: no cases`);
 	return cases;

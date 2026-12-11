@@ -2,14 +2,17 @@
 // shortcut: builds and starts the frontend, `uvicorn` and the Celery worker from this checkout and
 // expects PostgreSQL and Redis to be running; replace with the packaged supervisor once #229 is decided.
 // EZCROSS_DESKTOP_DEV=1 runs `next dev` instead of a production build.
-const { app, BrowserWindow, dialog, nativeTheme, shell } = require('electron')
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 
+const isElectronRuntime = Boolean(process.versions && process.versions.electron)
+const electron = isElectronRuntime ? require('electron') : null
+
 const ROOT = path.resolve(__dirname, '../..')
 // Own ports, so the app never attaches to another program that happens to use 3000 or 8000.
 const WEB = 'http://localhost:3210'
+const WEB_URL = new URL(WEB)
 const API = 'http://localhost:8010'
 const START_TIMEOUT_MS = 180_000
 const DEV = process.env.EZCROSS_DESKTOP_DEV === '1'
@@ -18,9 +21,155 @@ const MAC = process.platform === 'darwin'
 // The outer frame background of the web interface, so the window never flashes on startup.
 const BACKGROUND_LIGHT = '#f2f2f4'
 const BACKGROUND_DARK = '#0c0c0c'
-const getWindowBackground = () => (nativeTheme.shouldUseDarkColors ? BACKGROUND_DARK : BACKGROUND_LIGHT)
 // Selector of the app's own header (frontend/components/layout/topbar.tsx).
 const HEADER = 'header[role="banner"][data-testid]'
+
+const FORBIDDEN_ENV_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+const SECURE_WEB_PREFERENCES = Object.freeze({
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  webSecurity: true,
+  allowRunningInsecureContent: false,
+  webviewTag: false,
+})
+
+function formatError(error) {
+  if (error instanceof Error) {
+    return error.message || error.name || 'Error'
+  }
+  if (typeof error === 'string') return error
+  if (error === null || error === undefined) return `Unknown error (${String(error)})`
+  if (typeof error === 'number' || typeof error === 'boolean' || typeof error === 'bigint' || typeof error === 'symbol') {
+    return String(error)
+  }
+  if (typeof error === 'object') {
+    try {
+      const msg = error.message
+      if (typeof msg === 'string' && msg.length > 0) return msg
+    } catch (getterError) {
+      return `Unreadable error object (${getterError instanceof Error ? getterError.message : 'getter failed'})`
+    }
+    try {
+      const seen = new WeakSet()
+      return JSON.stringify(error, (_key, value) => {
+        if (typeof value === 'bigint') return value.toString()
+        if (value && typeof value === 'object') {
+          if (seen.has(value)) return '[Circular]'
+          seen.add(value)
+        }
+        return value
+      })
+    } catch (stringifyError) {
+      return `${Object.prototype.toString.call(error)} (${stringifyError instanceof Error ? stringifyError.message : 'unserializable'})`
+    }
+  }
+  return Object.prototype.toString.call(error)
+}
+
+function logDiag(level, event, details = {}) {
+  try {
+    const payload = { level, event, ...details }
+    process.stderr.write(`[electron] ${JSON.stringify(payload)}\n`)
+  } catch (writeError) {
+    if (writeError && typeof writeError === 'object' && writeError.code === 'EPIPE') return
+  }
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function parseUrlOrNull(rawUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return null
+  try {
+    return new URL(rawUrl)
+  } catch (parseError) {
+    return parseError ? null : null
+  }
+}
+
+function isAllowedAppUrl(rawUrl, allowedStatusUrl) {
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false
+  if (typeof allowedStatusUrl === 'string' && allowedStatusUrl.length > 0 && rawUrl === allowedStatusUrl) {
+    return true
+  }
+  const parsed = parseUrlOrNull(rawUrl)
+  if (!parsed) return false
+  return (
+    parsed.protocol === WEB_URL.protocol &&
+    parsed.origin === WEB_URL.origin &&
+    parsed.username === '' &&
+    parsed.password === ''
+  )
+}
+
+function isSafeExternalUrl(rawUrl) {
+  const parsed = parseUrlOrNull(rawUrl)
+  if (!parsed) return false
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  if (!parsed.hostname) return false
+  if (parsed.username !== '' || parsed.password !== '') return false
+  return !isAllowedAppUrl(rawUrl)
+}
+
+function openExternalSafe(rawUrl, openExternalFn, log = logDiag) {
+  if (!isSafeExternalUrl(rawUrl)) {
+    log('warn', 'blocked_external_url', { url: String(rawUrl) })
+    return false
+  }
+  try {
+    Promise.resolve(openExternalFn(rawUrl)).catch((error) => {
+      log('error', 'open_external_failed', { url: rawUrl, error: formatError(error) })
+    })
+    return true
+  } catch (error) {
+    log('error', 'open_external_failed', { url: rawUrl, error: formatError(error) })
+    return false
+  }
+}
+
+function createNavigationPolicy({ openExternal, getStatusUrl, log = logDiag }) {
+  function handleWillNavigate(event, url) {
+    const statusUrl = typeof getStatusUrl === 'function' ? getStatusUrl() : undefined
+    if (isAllowedAppUrl(url, statusUrl)) return 'allow'
+    event.preventDefault()
+    if (isSafeExternalUrl(url)) {
+      openExternalSafe(url, openExternal, log)
+      return 'external'
+    }
+    log('warn', 'blocked_navigation', { url: String(url) })
+    return 'blocked'
+  }
+
+  function handleWindowOpen({ url }) {
+    if (isAllowedAppUrl(url)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          webPreferences: { ...SECURE_WEB_PREFERENCES },
+        },
+      }
+    }
+    if (isSafeExternalUrl(url)) {
+      openExternalSafe(url, openExternal, log)
+    } else {
+      log('warn', 'blocked_window_open', { url: String(url) })
+    }
+    return { action: 'deny' }
+  }
+
+  return { handleWillNavigate, handleWindowOpen }
+}
+
+const getWindowBackground = () =>
+  electron && electron.nativeTheme.shouldUseDarkColors ? BACKGROUND_DARK : BACKGROUND_LIGHT
 
 // On macOS the window has no title bar of its own: the app header is the title bar.
 // Its empty space drags the window, and it makes room for the window buttons while they show.
@@ -34,7 +183,9 @@ const WINDOW_CSS = `
   }
 `
 
-const STATUS_PAGE = (text) => `<!doctype html><meta charset="utf-8"><style>
+const STATUS_PAGE = (text) => {
+  const safeText = escapeHtml(text)
+  return `<!doctype html><meta charset="utf-8"><style>
   :root {
     color-scheme: light dark;
     --bg: #f7f7f8; --dot: #e4e4e7; --surface: #ffffff; --border: #e4e4e7;
@@ -85,7 +236,7 @@ const STATUS_PAGE = (text) => `<!doctype html><meta charset="utf-8"><style>
     .trace-curve { animation: none; stroke-dashoffset: 0; }
   }
 </style>
-<main class="stack" role="status" aria-label="${text}">
+<main class="stack" role="status" aria-label="${safeText}">
   <div class="brand">
     <span class="mark" aria-hidden="true">
       <svg width="40" height="40" viewBox="0 0 224.96 225.96">
@@ -105,28 +256,52 @@ const STATUS_PAGE = (text) => `<!doctype html><meta charset="utf-8"><style>
     <line x1="0" y1="22" x2="228" y2="22" stroke="var(--border)" stroke-width="1"/>
     <path class="trace-curve" d="M 2 22 C 14 22, 22 6, 36 6 C 48 6, 54 15, 68 15 C 82 15, 92 21, 108 21 C 122 21, 130 9, 144 9 C 156 9, 162 29, 176 29 C 188 29, 194 14, 206 14 C 214 14, 218 22, 226 22" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>
-  <p class="status">${text}</p>
+  <p class="status">${safeText}</p>
 </main>`
+}
 
-const children = []
+const children = new Set()
 let quitting = false
+let stopped = false
 let win
+let currentStatusUrl
 
 function showStatus(text) {
-  win?.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STATUS_PAGE(text))}`)
+  if (!win || win.isDestroyed()) return
+  currentStatusUrl = `data:text/html;charset=utf-8,${encodeURIComponent(STATUS_PAGE(text))}`
+  win.loadURL(currentStatusUrl).catch((error) => {
+    if (error && typeof error === 'object' && error.code === 'ERR_ABORTED') return
+    logDiag('warn', 'status_load_failed', { text, error: formatError(error) })
+  })
 }
 
 // Full screen hides the window buttons, so the header takes its space back.
 let buttonsCss
 async function roomForWindowButtons() {
-  if (buttonsCss) await win.webContents.removeInsertedCSS(buttonsCss).catch(() => {})
-  buttonsCss = win.isFullScreen() ? undefined : await win.webContents.insertCSS(BUTTONS_CSS)
+  if (!win || win.isDestroyed()) return
+  if (buttonsCss) {
+    try {
+      await win.webContents.removeInsertedCSS(buttonsCss)
+    } catch (error) {
+      logDiag('warn', 'remove_buttons_css_failed', { error: formatError(error) })
+    }
+    buttonsCss = undefined
+  }
+  if (!win || win.isDestroyed() || win.isFullScreen()) return
+  try {
+    buttonsCss = await win.webContents.insertCSS(BUTTONS_CSS)
+  } catch (error) {
+    logDiag('warn', 'insert_buttons_css_failed', { error: formatError(error) })
+  }
 }
 
 function fail(message) {
   if (quitting) return
-  dialog.showErrorBox('ezcross-ems could not start', message)
-  app.quit()
+  logDiag('error', 'startup_failed', { message })
+  if (electron) {
+    electron.dialog.showErrorBox('ezcross-ems could not start', message)
+    electron.app.quit()
+  }
 }
 
 function start(name, command, args, cwd, env) {
@@ -138,40 +313,95 @@ function start(name, command, args, cwd, env) {
     detached: process.platform !== 'win32',
     shell: process.platform === 'win32',
   })
-  child.on('error', (error) => fail(`${name}: ${error.message}`))
-  child.on('exit', (code) => fail(`${name} stopped (exit code ${code}). See the terminal output.`))
-  children.push(child)
+  children.add(child)
+  child.on('error', (error) => {
+    children.delete(child)
+    fail(`${name}: ${error.message}`)
+  })
+  child.on('exit', (code, signal) => {
+    children.delete(child)
+    const detail = code !== null ? `exit code ${code}` : `signal ${signal}`
+    fail(`${name} stopped (${detail}). See the terminal output.`)
+  })
+  return child
 }
 
-function stopAll() {
-  quitting = true
-  for (const child of children) {
-    if (child.pid === undefined || child.exitCode !== null) continue
-    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'])
-    else {
-      try {
-        process.kill(-child.pid, 'SIGTERM')
-      } catch {
-        // already gone
-      }
+function stopChildProcess(
+  child,
+  { platform = process.platform, killFn = process.kill, spawnFn = spawn, log = logDiag } = {},
+) {
+  if (!child || child.pid === undefined || child.exitCode !== null) return false
+  if (platform === 'win32') {
+    const killer = spawnFn('taskkill', ['/pid', String(child.pid), '/T', '/F'])
+    if (killer && typeof killer.on === 'function') {
+      killer.on('error', (error) => {
+        log('error', 'taskkill_failed', { pid: child.pid, error: formatError(error) })
+      })
     }
-  }
-}
-
-async function isUp(url) {
-  try {
-    await fetch(url, { signal: AbortSignal.timeout(2000) })
     return true
-  } catch {
+  }
+  try {
+    killFn(-child.pid, 'SIGTERM')
+    return true
+  } catch (error) {
+    const code = error && typeof error === 'object' ? error.code : undefined
+    if (code === 'ESRCH') {
+      // Process group already exited (or child was not a group leader); attempt direct PID only if still live.
+      if (child.exitCode === null) {
+        try {
+          killFn(child.pid, 'SIGTERM')
+          return true
+        } catch (directError) {
+          const directCode = directError && typeof directError === 'object' ? directError.code : undefined
+          if (directCode !== 'ESRCH') {
+            log('warn', 'child_stop_failed', { pid: child.pid, code: directCode, error: formatError(directError) })
+          }
+        }
+      }
+      return false
+    }
+    log('warn', 'child_group_stop_failed', { pid: child.pid, code, error: formatError(error) })
     return false
   }
 }
 
+function stopAll() {
+  quitting = true
+  if (stopped) return
+  stopped = true
+  for (const child of children) {
+    stopChildProcess(child)
+  }
+  children.clear()
+}
+
+async function probeUp(url, fetchFn = fetch) {
+  try {
+    await fetchFn(url, { signal: AbortSignal.timeout(2000) })
+    return { up: true, error: undefined }
+  } catch (error) {
+    return { up: false, error: formatError(error) }
+  }
+}
+
+async function isUp(url) {
+  const result = await probeUp(url)
+  return result.up
+}
+
 async function waitFor(name, url) {
   const deadline = Date.now() + START_TIMEOUT_MS
-  while (!(await isUp(url))) {
-    if (quitting) return
-    if (Date.now() > deadline) return fail(`${name} did not answer at ${url} within 3 minutes.`)
+  let lastError = 'no response'
+  while (true) {
+    if (quitting) return false
+    const probe = await probeUp(url)
+    if (probe.up) return true
+    if (probe.error) lastError = probe.error
+    if (quitting) return false
+    if (Date.now() > deadline) {
+      fail(`${name} did not answer at ${url} within 3 minutes (last error: ${lastError}).`)
+      return false
+    }
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
 }
@@ -185,32 +415,54 @@ function build(cwd, env) {
       detached: process.platform !== 'win32',
       shell: process.platform === 'win32',
     })
+    let settled = false
     let tail = ''
     const keep = (chunk) => {
       process.stdout.write(chunk)
       tail = (tail + chunk).slice(-1500)
     }
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
+      children.delete(child)
+      resolve(ok)
+    }
     child.stdout.on('data', keep)
     child.stderr.on('data', keep)
-    child.on('error', (error) => { fail(`Build: ${error.message}`); resolve(false) })
+    child.on('error', (error) => {
+      fail(`Build: ${error.message}`)
+      finish(false)
+    })
     child.on('exit', (code) => {
       if (code !== 0) fail(`The frontend build failed (exit code ${code}).\n\n${tail}`)
-      resolve(code === 0)
+      finish(code === 0)
     })
-    children.push(child)
+    children.add(child)
   })
+}
+
+function parseEnvContent(content) {
+  const env = {}
+  for (const line of String(content).split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/)
+    if (!match) continue
+    const key = match[1]
+    if (FORBIDDEN_ENV_KEYS.has(key)) continue
+    env[key] = match[2].replace(/^(["'])(.*)\1$/, '$2')
+  }
+  return env
 }
 
 // The standalone server does not read .env.local, so the auth secret is passed in from it.
 // shortcut: plain KEY=value lines only (no multi-line values or escapes), enough for this file.
 function envFile(file) {
   if (!fs.existsSync(file)) return {}
-  const env = {}
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    const match = line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*?)\s*$/)
-    if (match) env[match[1]] = match[2].replace(/^(["'])(.*)\1$/, '$2')
+  try {
+    return parseEnvContent(fs.readFileSync(file, 'utf8'))
+  } catch (error) {
+    logDiag('warn', 'env_file_read_failed', { file, error: formatError(error) })
+    return {}
   }
-  return env
 }
 
 function hasStandaloneBuild(frontend) {
@@ -259,58 +511,100 @@ async function startServices() {
   await Promise.all([waitFor('Backend', `${API}/health`), waitFor('Frontend', `${WEB}/auth/login`)])
 }
 
-if (!app.requestSingleInstanceLock()) app.quit()
-else {
-  app.on('window-all-closed', () => app.quit())
-  app.on('will-quit', stopAll)
-
-  app.whenReady().then(async () => {
-    win = new BrowserWindow({
-      width: 1440,
-      height: 900,
-      minWidth: 1024,
-      minHeight: 640,
-      title: 'ezcross-ems',
-      backgroundColor: getWindowBackground(),
-      show: false,
-      webPreferences: {
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        webSecurity: true,
-      },
-      // Window buttons sit inside the 40px app header, pixel-centred on the 28px tab row.
-      ...(MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 15 } } : {}),
-    })
-    win.once('ready-to-show', () => win.show())
-    // Block unexpected top-level navigations away from the local app origin.
-    win.webContents.on('will-navigate', (event, url) => {
-      if (url.startsWith(WEB) || url.startsWith('data:text/html')) return
-      event.preventDefault()
-      if (/^https?:\/\//.test(url)) shell.openExternal(url)
-    })
-    if (MAC) {
-      win.webContents.on('before-input-event', (_event, input) => {
-        // Let the renderer handle Command+W as a workbench tab action, not the native Close menu item.
-        win.webContents.setIgnoreMenuShortcuts(
-          input.meta && !input.control && !input.alt && !input.shift && input.key.toLowerCase() === 'w',
-        )
-      })
-      win.webContents.on('dom-ready', () => {
-        win.webContents.insertCSS(WINDOW_CSS)
-        buttonsCss = undefined
-        roomForWindowButtons()
-      })
-      win.on('enter-full-screen', roomForWindowButtons)
-      win.on('leave-full-screen', roomForWindowButtons)
-    }
-    // Links that leave the app open in the system browser, not in a second app window.
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//.test(url) && !url.startsWith(WEB)) shell.openExternal(url)
-      return { action: url.startsWith(WEB) ? 'allow' : 'deny' }
-    })
-    showStatus('Starting ezcross-ems…')
-    await startServices()
-    if (!quitting) win.loadURL(`${WEB}/dashboard`)
+if (isElectronRuntime) {
+  const { app, BrowserWindow, shell } = electron
+  const navigationPolicy = createNavigationPolicy({
+    openExternal: (url) => shell.openExternal(url),
+    getStatusUrl: () => currentStatusUrl,
   })
+
+  if (!app.requestSingleInstanceLock()) app.quit()
+  else {
+    app.on('second-instance', () => {
+      if (!win || win.isDestroyed()) return
+      if (win.isMinimized()) win.restore()
+      win.focus()
+    })
+    app.on('window-all-closed', () => app.quit())
+    app.on('will-quit', stopAll)
+
+    app.whenReady()
+      .then(async () => {
+        win = new BrowserWindow({
+          width: 1440,
+          height: 900,
+          minWidth: 1024,
+          minHeight: 640,
+          title: 'ezcross-ems',
+          backgroundColor: getWindowBackground(),
+          show: false,
+          webPreferences: { ...SECURE_WEB_PREFERENCES },
+          // Window buttons sit inside the 40px app header, pixel-centred on the 28px tab row.
+          ...(MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 15 } } : {}),
+        })
+        win.on('closed', () => {
+          win = undefined
+          buttonsCss = undefined
+        })
+        win.once('ready-to-show', () => {
+          if (win && !win.isDestroyed()) win.show()
+        })
+        // Block unexpected top-level navigations away from the local app origin.
+        win.webContents.on('will-navigate', navigationPolicy.handleWillNavigate)
+        win.webContents.on('will-attach-webview', (event) => {
+          event.preventDefault()
+          logDiag('warn', 'blocked_webview_attach', {})
+        })
+        if (MAC) {
+          win.webContents.on('before-input-event', (_event, input) => {
+            if (!win || win.isDestroyed()) return
+            // Let the renderer handle Command+W as a workbench tab action, not the native Close menu item.
+            win.webContents.setIgnoreMenuShortcuts(
+              input.meta && !input.control && !input.alt && !input.shift && input.key.toLowerCase() === 'w',
+            )
+          })
+          win.webContents.on('dom-ready', () => {
+            if (!win || win.isDestroyed()) return
+            win.webContents.insertCSS(WINDOW_CSS).catch((error) => {
+              logDiag('warn', 'insert_window_css_failed', { error: formatError(error) })
+            })
+            buttonsCss = undefined
+            void roomForWindowButtons()
+          })
+          win.on('enter-full-screen', () => {
+            void roomForWindowButtons()
+          })
+          win.on('leave-full-screen', () => {
+            void roomForWindowButtons()
+          })
+        }
+        // Links that leave the app open in the system browser, not in a second app window.
+        win.webContents.setWindowOpenHandler(navigationPolicy.handleWindowOpen)
+        showStatus('Starting ezcross-ems…')
+        await startServices()
+        if (!quitting && win && !win.isDestroyed()) {
+          await win.loadURL(`${WEB}/dashboard`)
+        }
+      })
+      .catch((error) => {
+        fail(`Unexpected startup error: ${formatError(error)}`)
+      })
+  }
+}
+
+module.exports = {
+  WEB,
+  API,
+  SECURE_WEB_PREFERENCES,
+  STATUS_PAGE,
+  escapeHtml,
+  formatError,
+  isAllowedAppUrl,
+  isSafeExternalUrl,
+  openExternalSafe,
+  createNavigationPolicy,
+  stopChildProcess,
+  probeUp,
+  parseEnvContent,
+  envFile,
 }
