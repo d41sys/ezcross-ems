@@ -345,6 +345,26 @@ class TestExplanationServiceHardening:
         assert ctx.pv_kw == 0.0
         assert ctx.soc is None
 
+        # District/network rows carry demand_kw; with PV curtailed it differs
+        # from the energy balance (here 3 kW PV + 1 kW import = 4 kW), and
+        # the stored demand wins.
+        district = SimpleNamespace(
+            id=2,
+            dispatch=[
+                {
+                    "pv_kw": 3.0,
+                    "battery_charge_kw": 0.0,
+                    "battery_discharge_kw": 0.0,
+                    "grid_import_kw": 1.0,
+                    "grid_export_kw": 0.0,
+                    "battery_soc": 0.0,
+                    "demand_kw": 2.5,
+                }
+            ],
+            forecast_data=None,
+        )
+        assert service._build_context(district, 0).demand_kw == 2.5
+
     def test_recommend_algorithm_validation(self) -> None:
         assert (
             ExplanationService.recommend_algorithm(0, False)["algorithm"]

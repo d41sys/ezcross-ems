@@ -297,9 +297,14 @@ class ExplanationService:
             demand_kw = _coerce_finite_float(
                 demand[hour], field_name="demand", default=0.0
             )
+        elif dispatch_hour.get("demand_kw") is not None:
+            # District/network rows (engine HourlyDispatch) carry demand.
+            demand_kw = _coerce_finite_float(
+                dispatch_hour.get("demand_kw"), field_name="demand_kw", default=0.0
+            )
         else:
-            # Runs saved without the demand series: recover it from the
-            # hour's energy balance.
+            # Runs saved without a demand series or per-row demand: recover it
+            # from the hour's energy balance.
             demand_kw = max(
                 0.0,
                 pv_kw
