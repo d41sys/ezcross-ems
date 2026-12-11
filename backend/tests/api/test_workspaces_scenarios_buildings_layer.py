@@ -422,9 +422,21 @@ async def test_workspace_service_member_role_and_remove_owner_checks(
     assert esc_exc.value.status_code == 403
 
 
+@pytest.mark.parametrize(
+    ("smtp_host", "smtp_error"),
+    [
+        # Delivery failure: send_invite_email wraps it in RuntimeError (#446).
+        ("smtp.example.com", True),
+        # Bad SMTP config: send_invite_email raises ValueError (#446).
+        ("bad host", False),
+    ],
+    ids=["smtp-delivery-failure", "invalid-smtp-config"],
+)
 async def test_workspace_service_resend_invite_handles_smtp_and_idor(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    smtp_host: str,
+    smtp_error: bool,
 ) -> None:
     from app.models.enums import WorkspaceRole
     from app.repositories import workspace_repository
@@ -449,15 +461,22 @@ async def test_workspace_service_resend_invite_handles_smtp_and_idor(
     ) -> SimpleNamespace | None:
         return {50: own_invite, 51: other_invite}.get(invite_id)
 
-    def fake_send_smtp_error(**kwargs: Any) -> None:
-        raise smtplib.SMTPException("SMTP down")
+    def fake_smtp(*args: Any, **kwargs: Any) -> None:
+        raise smtplib.SMTPConnectError(421, b"SMTP down")
 
+    from app.services import email_service
+
+    # Exercise the real send_invite_email so the test tracks what it raises.
+    monkeypatch.setenv("SMTP_HOST", smtp_host)
+    monkeypatch.setenv("SMTP_USER", "mailer@example.com")
+    monkeypatch.setenv("SMTP_PASSWORD", "secret")
+    monkeypatch.setenv("FROM_EMAIL", "mailer@example.com")
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:3000")
+    if smtp_error:
+        monkeypatch.setattr(email_service.smtplib, "SMTP", fake_smtp)
     monkeypatch.setattr(workspace_service, "get_workspace_or_404", fake_get_or_404)
     monkeypatch.setattr(workspace_repository, "get_member", fake_get_member)
     monkeypatch.setattr(workspace_repository, "get_invite_by_id", fake_get_invite)
-    monkeypatch.setattr(
-        workspace_endpoint_service, "send_invite_email", fake_send_smtp_error
-    )
 
     with caplog.at_level("WARNING"):
         result = await workspace_endpoint_service.resend_invite(
@@ -481,6 +500,63 @@ async def test_workspace_service_resend_invite_handles_smtp_and_idor(
             inviter_name="Owner User",
         )
     assert idor_exc.value.status_code == 404
+
+
+async def test_workspace_service_only_owner_can_invite_as_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.models.enums import WorkspaceRole
+    from app.repositories import workspace_repository
+    from app.schemas.workspace import WorkspaceInviteCreate
+    from app.services import workspace_endpoint_service, workspace_service
+
+    acting = _make_fake_member(user_id=1, role=WorkspaceRole.ADMIN)
+    created: list[WorkspaceRole] = []
+
+    async def fake_get_or_404(
+        db: AsyncSession, workspace_id: int, user_id: int
+    ) -> SimpleNamespace:
+        return _make_fake_workspace(workspace_id=workspace_id)
+
+    async def fake_get_member(
+        db: AsyncSession, workspace_id: int, user_id: int
+    ) -> SimpleNamespace:
+        return acting
+
+    async def fake_invite_member(
+        db: AsyncSession,
+        workspace: SimpleNamespace,
+        invited_by_user_id: int,
+        data: WorkspaceInviteCreate,
+        inviter_name: str,
+    ) -> SimpleNamespace:
+        created.append(data.role)
+        return _make_fake_invite(role=data.role)
+
+    monkeypatch.setattr(workspace_service, "get_workspace_or_404", fake_get_or_404)
+    monkeypatch.setattr(workspace_repository, "get_member", fake_get_member)
+    monkeypatch.setattr(workspace_service, "invite_member", fake_invite_member)
+
+    async def invite(role: WorkspaceRole) -> object:
+        return await workspace_endpoint_service.send_invite(
+            _fake_db(),
+            workspace_id=10,
+            user_id=1,
+            inviter_name="Admin User",
+            payload=WorkspaceInviteCreate(email="new@example.com", role=role),
+        )
+
+    # An ADMIN inviting as OWNER would escalate on accept; same rule as
+    # update_member_role (#447).
+    with pytest.raises(workspace_endpoint_service.WorkspaceMembershipError) as exc:
+        await invite(WorkspaceRole.OWNER)
+    assert exc.value.status_code == 403
+    assert created == []
+
+    await invite(WorkspaceRole.ADMIN)
+    acting.role = WorkspaceRole.OWNER
+    await invite(WorkspaceRole.OWNER)
+    assert created == [WorkspaceRole.ADMIN, WorkspaceRole.OWNER]
 
 
 # ── Scenario endpoint service unit tests ────────────────────────────────────────

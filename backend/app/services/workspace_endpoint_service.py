@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import smtplib
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -244,12 +243,17 @@ async def send_invite(
     inviter_name: str,
     payload: WorkspaceInviteCreate,
 ) -> WorkspaceInviteRead:
-    workspace, _ = await _require_workspace_role(
+    workspace, acting_member = await _require_workspace_role(
         db,
         workspace_id=workspace_id,
         user_id=user_id,
         required_role=WorkspaceRole.ADMIN,
     )
+    if (
+        payload.role == WorkspaceRole.OWNER
+        and acting_member.role != WorkspaceRole.OWNER
+    ):
+        raise WorkspaceMembershipError("Only workspace owners can grant the OWNER role")
     invite = await workspace_service.invite_member(
         db,
         workspace,
@@ -320,7 +324,10 @@ async def resend_invite(
             workspace_name=workspace.name,
             invite_token=invite.token,
         )
-    except (smtplib.SMTPException, OSError) as exc:
+    except (RuntimeError, ValueError) as exc:
+        # send_invite_email wraps SMTP/socket failures in RuntimeError and
+        # rejects bad SMTP config or invite data with ValueError; the invite
+        # itself stays valid, so log and return it like invite creation does.
         logger.warning(
             "Failed to resend invite email to %s for workspace %s: %s",
             invite.email,
