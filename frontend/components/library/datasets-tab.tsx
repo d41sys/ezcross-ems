@@ -17,6 +17,7 @@ import {
   getLibraryDataset,
   getLibraryDatasets,
   uploadLibraryDataset,
+  type DatasetFileType,
   type DatasetRead,
 } from '@/lib/api'
 import type { Dataset, DatasetPreview } from '@/lib/api/datasets'
@@ -42,6 +43,14 @@ function toDataset(d: DatasetRead): Dataset {
     created_at: d.created_at,
     updated_at: d.created_at,
   }
+}
+
+/** `POST /library/datasets` requires `file_type`; derive it from the extensions the upload dialog accepts. */
+function fileTypeOf(fileName: string): DatasetFileType {
+  const lower = fileName.toLowerCase()
+  if (lower.endsWith('.json')) return 'JSON'
+  if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) return 'EXCEL'
+  return 'CSV'
 }
 
 export function DatasetsTab({ token, workspaceId }: DatasetsTabProps) {
@@ -88,11 +97,13 @@ export function DatasetsTab({ token, workspaceId }: DatasetsTabProps) {
   const deletingDataset = datasets.find((d) => d.id === deletingId) ?? null
 
   const uploadToLibrary = useCallback(
-    async (file: File, meta: { name: string; category: Dataset['category'] }) => {
+    async (file: File, meta: { name: string; category: Dataset['category']; description?: string }) => {
       const fd = new FormData()
       fd.append('file', file)
       fd.append('name', meta.name)
+      fd.append('file_type', fileTypeOf(file.name))
       fd.append('category', meta.category)
+      if (meta.description) fd.append('description', meta.description)
       return toDataset(await uploadLibraryDataset(token, workspaceId, fd))
     },
     [token, workspaceId],
@@ -138,7 +149,7 @@ export function DatasetsTab({ token, workspaceId }: DatasetsTabProps) {
 
       {loading ? (
         <SkeletonTable rows={5} columns={5} />
-      ) : (
+      ) : error && datasets.length === 0 ? null : (
         <DatasetTable
           datasets={datasets}
           onEdit={setPreviewId}
