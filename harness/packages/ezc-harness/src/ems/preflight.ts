@@ -15,7 +15,9 @@
  * unknown `advanced_config` keys).
  */
 
+import type { EzcTool } from "../tool.ts";
 import type { CatalogModel, EdaProfile, ForecastTask, GateSafeWeather, ModelCatalog } from "./backend.ts";
+import { computeToolManifest, diffToolManifests, type ToolManifest } from "./tool-manifest.ts";
 
 export type Severity = "block" | "confirm" | "info";
 
@@ -440,4 +442,48 @@ export function preflight({ task, profile, catalog, milestone, config }: Preflig
 /** Issues still open: every block, plus confirms the user has not acknowledged. */
 export function unresolved(issues: readonly PreflightIssue[], acknowledged: readonly string[]): PreflightIssue[] {
 	return issues.filter(issue => issue.severity === "block" || (issue.severity === "confirm" && !acknowledged.includes(issue.id)));
+}
+
+/**
+ * Pure preflight check verifying a tool list against a pinned `ToolManifest`.
+ * Returns blocking issues for any added, removed, or schema-changed tool.
+ */
+export function preflightToolManifest(tools: readonly EzcTool[], expected: ToolManifest): PreflightIssue[] {
+	const actual = computeToolManifest(tools);
+	const diff = diffToolManifests(actual, expected);
+	const issues: PreflightIssue[] = [];
+	for (const name of diff.added) {
+		issues.push({
+			id: `tool_manifest.added.${name}`,
+			severity: "block",
+			source: "tool_manifest",
+			message: `Unexpected tool '${name}' is not in the pinned tool manifest.`,
+		});
+	}
+	for (const name of diff.removed) {
+		issues.push({
+			id: `tool_manifest.removed.${name}`,
+			severity: "block",
+			source: "tool_manifest",
+			message: `Curated tool '${name}' is missing from the registered tool list.`,
+		});
+	}
+	for (const item of diff.changed) {
+		const sides = [item.inputSchemaChanged ? "input" : "", item.outputSchemaChanged ? "output" : ""].filter(Boolean);
+		issues.push({
+			id: `tool_manifest.changed.${item.name}`,
+			severity: "block",
+			source: "tool_manifest",
+			message: `Tool '${item.name}' ${sides.join("+") || "schema"} changed unexpectedly.`,
+		});
+	}
+	if (issues.length === 0 && actual.fingerprint !== expected.fingerprint) {
+		issues.push({
+			id: "tool_manifest.fingerprint_mismatch",
+			severity: "block",
+			source: "tool_manifest",
+			message: `Tool manifest fingerprint mismatch (${actual.fingerprint} !== ${expected.fingerprint}).`,
+		});
+	}
+	return issues;
 }

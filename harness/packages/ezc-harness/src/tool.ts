@@ -10,6 +10,7 @@
 
 import type { AgentTool, AgentToolResult } from "@ezcross/ezc-core";
 import type { Static, TSchema } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 
 /** Authority a tool needs. Drives the approval policy (§7.1). */
 export type ToolLevel = "read" | "simulate" | "write_task" | "dispatch";
@@ -34,6 +35,20 @@ export interface ToolEnvelope<TData = unknown> {
 export interface EzcTool extends AgentTool {
 	level: ToolLevel;
 	replay: ToolReplay;
+	/** Typed output schema for the tool's structured `data` payload (or `details` for non-envelope tools). */
+	outputSchema?: TSchema;
+}
+
+export interface ToolOutputValidationResult {
+	valid: boolean;
+	errors: string[];
+}
+
+/** Validate a tool's structured output payload against its declared TypeBox `outputSchema`. */
+export function validateToolOutput(schema: TSchema, data: unknown): ToolOutputValidationResult {
+	if (Value.Check(schema, data)) return { valid: true, errors: [] };
+	const errors = [...Value.Errors(schema, data)].map(err => `${err.path || "/"}: ${err.message}`);
+	return { valid: false, errors: errors.length > 0 ? errors : ["output does not match outputSchema"] };
 }
 
 export function isToolLevel(value: unknown): value is ToolLevel {
@@ -56,31 +71,51 @@ export function toToolResult(envelope: ToolEnvelope): AgentToolResult<ToolEnvelo
 	};
 }
 
-export interface EzcToolSpec<TParameters extends TSchema> {
+export interface EzcToolRunContext {
+	toolCallId: string;
+}
+
+export interface EzcToolSpec<TParameters extends TSchema, TOutput extends TSchema = TSchema> {
 	name: string;
 	label?: string;
 	description: string;
 	parameters: TParameters;
+	outputSchema?: TOutput;
 	level: ToolLevel;
 	replay: ToolReplay;
-	run: (params: Static<TParameters>, signal?: AbortSignal) => Promise<ToolEnvelope>;
+	run: (params: Static<TParameters>, signal?: AbortSignal, context?: EzcToolRunContext) => Promise<ToolEnvelope>;
 }
 
 /**
  * Build an EzcTool. Exceptions thrown by `run` become a `failed` envelope, so the
- * model always sees the same shape.
+ * model always sees the same shape. When `outputSchema` is declared, successful
+ * payloads are validated before returning to the model.
  */
-export function defineTool<TParameters extends TSchema>(spec: EzcToolSpec<TParameters>): EzcTool {
+export function defineTool<TParameters extends TSchema, TOutput extends TSchema = TSchema>(
+	spec: EzcToolSpec<TParameters, TOutput>,
+): EzcTool {
 	const tool: EzcTool = {
 		name: spec.name,
 		label: spec.label ?? spec.name,
 		description: spec.description,
 		parameters: spec.parameters,
+		...(spec.outputSchema !== undefined ? { outputSchema: spec.outputSchema } : {}),
 		level: spec.level,
 		replay: spec.replay,
-		async execute(_toolCallId, params, signal) {
+		async execute(toolCallId, params, signal) {
 			try {
-				return toToolResult(await spec.run(params as Static<TParameters>, signal));
+				const envelope = await spec.run(params as Static<TParameters>, signal, { toolCallId });
+				if (spec.outputSchema !== undefined && (envelope.outcome === "ok" || envelope.outcome === "not_better_than_baseline")) {
+					const check = validateToolOutput(spec.outputSchema, envelope.data);
+					if (!check.valid) {
+						return toToolResult({
+							outcome: "failed",
+							data: { error: `Output validation failed for ${spec.name}: ${check.errors.join("; ")}` },
+							hint: "The tool returned an unexpected output shape; do not guess missing values.",
+						});
+					}
+				}
+				return toToolResult(envelope);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				return toToolResult({ outcome: "failed", data: { error: message }, hint: "Check the arguments or ask the user." });

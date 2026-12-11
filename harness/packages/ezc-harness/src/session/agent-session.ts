@@ -31,6 +31,7 @@ import type {
 	ToolApprovalResolvedEvent,
 } from "../extensions/types.ts";
 import type { EzcTool } from "../tool.ts";
+import { assertToolManifestMatches, CURATED_SESSION_TOOL_MANIFEST, type ToolManifest } from "../ems/tool-manifest.ts";
 import type { AuditSink, AuditStatus } from "./audit-sink.ts";
 import { APPROVAL_ENTRY, OUTCOME_ENTRY, restoreSession, SessionLog } from "./session-log.ts";
 
@@ -72,6 +73,16 @@ export interface AgentSessionOptions {
 	getApiKey?: AgentOptions["getApiKey"];
 	/** Mirrors the log to the backend (§7.4). Without one nothing leaves the machine. */
 	auditSink?: AuditSink;
+	/**
+	 * Pinned tool manifest enforced at startup (`create` and `resume`) after extensions register tools.
+	 * Refuses to start (`ToolManifestDriftError`) if any tool was added, removed, or schema-changed.
+	 */
+	expectedToolManifest?: ToolManifest;
+	/**
+	 * When true, enforces `expectedToolManifest` (defaulting to `CURATED_SESSION_TOOL_MANIFEST`) at startup.
+	 * Providing `expectedToolManifest` enables enforcement unless `enforceToolManifest` is explicitly `false`.
+	 */
+	enforceToolManifest?: boolean;
 }
 
 export type ResumeOptions = Omit<AgentSessionOptions, "sessionFile" | "sessionId">;
@@ -99,6 +110,7 @@ export class AgentSession {
 	readonly #asker: Asker;
 	readonly #ctx: ExtensionContext;
 	readonly #audit: AuditSink | undefined;
+	readonly #expectedToolManifest: ToolManifest | undefined;
 	#requestedStop: SessionStopReason | undefined;
 	#gateStopped = false;
 	#aborted = false;
@@ -168,6 +180,10 @@ export class AgentSession {
 		};
 		for (const tool of options.tools ?? []) this.#addTool(tool);
 		this.agent.subscribe(event => this.#onAgentEvent(event));
+		this.#expectedToolManifest =
+			options.enforceToolManifest === false
+				? undefined
+				: (options.expectedToolManifest ?? (options.enforceToolManifest ? CURATED_SESSION_TOOL_MANIFEST : undefined));
 		this.#audit = options.auditSink;
 		this.#audit?.subscribe(status => {
 			void this.#emit({ type: "audit_status", sessionId: log.header.id, ...status }).catch(() => {});
@@ -277,7 +293,13 @@ export class AgentSession {
 			getEntries: () => this.#log.entries,
 		} as ExtensionAPI;
 		for (const factory of factories) await factory(api);
+		if (this.#expectedToolManifest) {
+			assertToolManifestMatches(this.tools, this.#expectedToolManifest);
+		}
 		await this.#runner.notify("session_start", { type: "session_start", sessionId: this.sessionId }, this.#ctx);
+		if (this.#expectedToolManifest) {
+			assertToolManifestMatches(this.tools, this.#expectedToolManifest);
+		}
 	}
 
 	#addTool(tool: EzcTool): void {

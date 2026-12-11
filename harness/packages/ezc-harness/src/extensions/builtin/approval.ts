@@ -20,12 +20,27 @@ export const LEVEL_POLICY: Readonly<Record<ToolLevel, ApprovalPolicy>> = {
 	dispatch: "deny",
 };
 
-export function approvalExtension(policy: Readonly<Record<ToolLevel, ApprovalPolicy>> = LEVEL_POLICY): ExtensionFactory {
+export function approvalExtension(
+	policy: Readonly<Record<ToolLevel, ApprovalPolicy>> = LEVEL_POLICY,
+	toolLevels?: Readonly<Record<string, ToolLevel>>,
+): ExtensionFactory {
+	/** Resolve authority from the core's authoritative policy table when provided; never trust tool-declared read-only flags. */
+	const resolveLevel = (toolName: string, declaredLevel: unknown): ToolLevel | undefined => {
+		const candidate = toolLevels ? (Object.hasOwn(toolLevels, toolName) ? toolLevels[toolName] : undefined) : declaredLevel;
+		return isToolLevel(candidate) ? candidate : undefined;
+	};
+
 	return pi => {
 		pi.on("session_start", () => {
-			const bad = pi.getAllTools().filter(tool => !isToolLevel(tool.level));
+			const bad = pi.getAllTools().filter(tool => resolveLevel(tool.name, tool.level) === undefined);
 			if (bad.length > 0) {
-				const names = bad.map(tool => `${tool.name} (level ${JSON.stringify(tool.level)})`).join(", ");
+				const names = bad
+					.map(tool =>
+						toolLevels
+							? `${tool.name} (not in core tool authority policy)`
+							: `${tool.name} (level ${JSON.stringify(tool.level)})`,
+					)
+					.join(", ");
 				throw new Error(`Tools with unknown authority level: ${names}`);
 			}
 		});
@@ -34,18 +49,19 @@ export function approvalExtension(policy: Readonly<Record<ToolLevel, ApprovalPol
 			const tool = pi.getAllTools().find(candidate => candidate.name === event.toolName);
 			// Unknown tool names are rejected by the core loop itself.
 			if (!tool) return undefined;
-			if (!isToolLevel(tool.level)) {
+			const level = resolveLevel(tool.name, tool.level);
+			if (!level) {
 				return { block: true, reason: `${event.toolName} has no valid authority level` };
 			}
-			const decision = policy[tool.level];
+			const decision = policy[level];
 			if (decision === "allow") return undefined;
 			if (decision === "deny") {
-				return { block: true, reason: `${event.toolName} (${tool.level}) is not permitted in this session` };
+				return { block: true, reason: `${event.toolName} (${level}) is not permitted in this session` };
 			}
 			const verdict = await ctx.requestApproval({
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
-				level: tool.level,
+				level,
 				input: event.input,
 			}, event.signal);
 			if (verdict.approved) return undefined;

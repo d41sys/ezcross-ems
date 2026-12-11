@@ -14,6 +14,25 @@ export interface RegulationToolDeps {
 	backend: BackendClient;
 }
 
+const RegulationArticleSchema = Type.Object({
+	id: Type.String(),
+	act: Type.String(),
+	article: Type.String(),
+	heading: Type.String(),
+	url: Type.String(),
+	version: Type.String(),
+	text: Type.String(),
+});
+
+const SearchEuLawOutputSchema = Type.Object({
+	query: Type.String(),
+	retriever: Type.String(),
+	answerable_score: Type.Union([Type.Number(), Type.Null()]),
+	answerable_threshold: Type.Union([Type.Number(), Type.Null()]),
+	answerable: Type.Union([Type.Boolean(), Type.Null()]),
+	articles: Type.Array(RegulationArticleSchema),
+});
+
 export function regulationTools(deps: RegulationToolDeps): EzcTool[] {
 	const searchEuLaw = defineTool({
 		name: "search_eu_law",
@@ -25,6 +44,7 @@ export function regulationTools(deps: RegulationToolDeps): EzcTool[] {
 				Type.Integer({ minimum: 1000, maximum: 32000, description: "Token budget for the returned article text (default: backend's)" }),
 			),
 		}),
+		outputSchema: SearchEuLawOutputSchema,
 		level: "read",
 		replay: "safe",
 		run: async (params, signal) => {

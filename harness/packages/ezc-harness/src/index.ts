@@ -74,7 +74,44 @@ export * from "./ems/backend.ts";
 export * from "./ems/preflight.ts";
 export * from "./ems/fixture-backend.ts";
 export { forecastTools, type ForecastToolDeps } from "./ems/forecast-tools.ts";
+export {
+	CancelJobInputSchema,
+	GetJobStatusInputSchema,
+	JobCancelToolOutputSchema,
+	JobKindSchema,
+	JobStatusSchema,
+	JobToolOutputSchema,
+	jobTools,
+	StartJobInputSchema,
+	type CancelJobToolInput,
+	type GetJobStatusToolInput,
+	type JobCancelToolOutput,
+	type JobToolDeps,
+	type JobToolOutput,
+	type StartJobToolInput,
+} from "./ems/job-tools.ts";
 export { regulationTools, type RegulationToolDeps } from "./ems/regulation-tools.ts";
 export { paperTools, type PaperToolDeps } from "./ems/paper-tools.ts";
+export {
+	assertToolManifestMatches,
+	canonicalJson,
+	computeToolManifest,
+	CURATED_API_TOOL_LEVELS,
+	CURATED_API_TOOL_NAMES,
+	CURATED_SESSION_TOOL_LEVELS,
+	CURATED_SESSION_TOOL_MANIFEST,
+	CURATED_SESSION_TOOL_NAMES,
+	CURATED_TOOL_MANIFEST,
+	curatedEmsTools,
+	diffToolManifests,
+	ToolManifestDriftError,
+	toolManifestExtension,
+	validateToolContracts,
+	type CuratedEmsToolDeps,
+	type ToolManifest,
+	type ToolManifestDiff,
+	type ToolManifestEntry,
+	type ToolManifestSchemaChange,
+} from "./ems/tool-manifest.ts";
 export { ANSWER_GUIDANCE } from "./ems/guidance.ts";
 export { ACCEPT_OPTION, ASK_USER_GUIDANCE, askUserTool, DECLINE_OPTION, type AskUserDeps, type AskUserDetails } from "./ems/ask-user.ts";
