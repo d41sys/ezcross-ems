@@ -12,14 +12,91 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import hmac
 import io
 import json
 import logging
+import math
+import numbers
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_ALLOWED_URL_SCHEMES = frozenset({"http", "https"})
+
+
+def _sanitize_finite_float(value: Any) -> float | None:
+    """Return value as a finite float, or None for None/bool/non-numeric/NaN/Inf."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, numbers.Real):
+        fval = float(value)
+        return fval if math.isfinite(fval) else None
+    return None
+
+
+def _sanitize_int(value: Any, default: int | None = 0) -> int | None:
+    """Return value as a non-bool int, or default if invalid."""
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    return default
+
+
+def _sanitize_csv_cell(value: Any) -> Any:
+    """Neutralize CSV formula injection (OWASP CWE-1236) on string cells."""
+    if not isinstance(value, str) or not value:
+        return value
+    stripped = value.lstrip(" \t\r\n\x00\x0b\x0c")
+    if value[0] in _CSV_FORMULA_PREFIXES or (
+        stripped and stripped[0] in _CSV_FORMULA_PREFIXES
+    ):
+        return f"'{value}"
+    return value
+
+
+def _validate_base_url(base_url: str) -> str:
+    """Validate that base_url is an http(s) URL or a relative '/' path without control chars."""
+    if not isinstance(base_url, str) or not base_url:
+        raise ValueError("base_url must be a non-empty string")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in base_url):
+        raise ValueError("base_url must not contain control characters")
+    if base_url != base_url.strip():
+        raise ValueError("base_url must not contain leading or trailing whitespace")
+
+    parsed = urllib.parse.urlsplit(base_url)
+    if parsed.scheme:
+        if parsed.scheme not in _ALLOWED_URL_SCHEMES or not parsed.netloc:
+            raise ValueError(
+                f"base_url must use http:// or https:// with a host, got {base_url!r}"
+            )
+        return base_url
+
+    if not base_url.startswith("/") or base_url.startswith("//") or parsed.netloc:
+        raise ValueError(
+            f"base_url must be an http/https URL or relative '/' path, got {base_url!r}"
+        )
+    return base_url
+
+
+def _safe_mean(values: list[float]) -> float | None:
+    """Compute arithmetic mean via math.fsum, returning None on empty or overflow."""
+    if not values:
+        return None
+    try:
+        mean = math.fsum(values) / len(values)
+    except OverflowError:
+        return None
+    return mean if math.isfinite(mean) else None
+
+
+def _reject_non_finite_json(token: str) -> Any:
+    """Reject NaN/Infinity tokens when parsing JSON payloads."""
+    raise ValueError(f"Non-finite JSON constant not allowed: {token}")
 
 
 # ---------------------------------------------------------------------------
@@ -45,19 +122,20 @@ class BenchmarkResult:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert to JSON-serializable dict."""
+        """Convert to strictly JSON-serializable dict (non-finite floats -> None)."""
+        violations = _sanitize_int(self.violations, default=0)
         return {
             "algorithm": self.algorithm,
             "status": self.status,
-            "cost_eur": self.cost_eur,
-            "solve_time_s": self.solve_time_s,
-            "violations": self.violations,
-            "grid_import_kwh": self.grid_import_kwh,
-            "grid_export_kwh": self.grid_export_kwh,
-            "self_consumption_pct": self.self_consumption_pct,
-            "self_sufficiency_pct": self.self_sufficiency_pct,
-            "peak_import_kw": self.peak_import_kw,
-            "rank": self.rank,
+            "cost_eur": _sanitize_finite_float(self.cost_eur),
+            "solve_time_s": _sanitize_finite_float(self.solve_time_s),
+            "violations": violations if violations is not None else 0,
+            "grid_import_kwh": _sanitize_finite_float(self.grid_import_kwh),
+            "grid_export_kwh": _sanitize_finite_float(self.grid_export_kwh),
+            "self_consumption_pct": _sanitize_finite_float(self.self_consumption_pct),
+            "self_sufficiency_pct": _sanitize_finite_float(self.self_sufficiency_pct),
+            "peak_import_kw": _sanitize_finite_float(self.peak_import_kw),
+            "rank": _sanitize_int(self.rank, default=None),
         }
 
 
@@ -117,7 +195,7 @@ def generate_csv(results: list[BenchmarkResult]) -> str:
     writer.writeheader()
 
     for result in results:
-        row = result.to_dict()
+        row = {key: _sanitize_csv_cell(val) for key, val in result.to_dict().items()}
         writer.writerow(row)
 
     return output.getvalue()
@@ -152,106 +230,114 @@ def generate_chart_png(results: list[BenchmarkResult]) -> bytes | None:
         logger.warning("matplotlib not available; skipping chart generation")
         return None
 
-    # Filter to results with numeric data
-    valid_results = [
-        r for r in results if r.cost_eur is not None and r.status != "error"
-    ]
+    # Filter to results with finite numeric cost data
+    valid_entries: list[tuple[BenchmarkResult, float, float]] = []
+    for r in results:
+        if r.status == "error":
+            continue
+        cost = _sanitize_finite_float(r.cost_eur)
+        if cost is None:
+            continue
+        solve_time = _sanitize_finite_float(r.solve_time_s)
+        valid_entries.append((r, cost, solve_time if solve_time is not None else 0.0))
 
-    if not valid_results:
+    if not valid_entries:
         return None
 
-    algorithms = [r.algorithm for r in valid_results]
-    costs = [r.cost_eur for r in valid_results if r.cost_eur is not None]
-    times = [
-        r.solve_time_s if r.solve_time_s is not None else 0.0 for r in valid_results
+    algorithms = [r.algorithm for r, _, _ in valid_entries]
+    costs = [cost for _, cost, _ in valid_entries]
+    times = [t for _, _, t in valid_entries]
+    violations = [
+        v if (v := _sanitize_int(r.violations, default=0)) is not None else 0
+        for r, _, _ in valid_entries
     ]
-    violations = [r.violations for r in valid_results]
 
-    # Color scheme: green for best, blue for others, red for errors
-    best_cost_idx = costs.index(min(costs)) if costs else 0
+    # Color scheme: green for best, blue for others
+    best_cost_idx = costs.index(min(costs))
     bar_colors = [
         "#22c55e" if i == best_cost_idx else "#3b82f6" for i in range(len(algorithms))
     ]
 
     fig, axes = plt.subplots(1, 3, figsize=(15, 5))
-    fig.suptitle("Algorithm Benchmark Comparison", fontsize=14, fontweight="bold")
+    try:
+        fig.suptitle("Algorithm Benchmark Comparison", fontsize=14, fontweight="bold")
 
-    # Panel 1: Cost
-    ax1 = axes[0]
-    bars1 = ax1.bar(
-        algorithms,
-        costs,
-        color=bar_colors,
-        edgecolor="white",
-        linewidth=0.5,
-    )
-    ax1.set_title("Total Cost (EUR)", fontsize=11)
-    ax1.set_ylabel("Cost (EUR)")
-    ax1.tick_params(axis="x", rotation=30)
-    for bar, cost in zip(bars1, costs):
-        ax1.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height(),
-            f"{cost:.1f}",
-            ha="center",
-            va="bottom",
-            fontsize=8,
+        # Panel 1: Cost
+        ax1 = axes[0]
+        bars1 = ax1.bar(
+            algorithms,
+            costs,
+            color=bar_colors,
+            edgecolor="white",
+            linewidth=0.5,
         )
+        ax1.set_title("Total Cost (EUR)", fontsize=11)
+        ax1.set_ylabel("Cost (EUR)")
+        ax1.tick_params(axis="x", rotation=30)
+        for bar, cost in zip(bars1, costs):
+            ax1.text(
+                bar.get_x() + bar.get_width() / 2,
+                bar.get_height(),
+                f"{cost:.1f}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
 
-    # Panel 2: Runtime
-    ax2 = axes[1]
-    bars2 = ax2.bar(
-        algorithms,
-        times,
-        color=bar_colors,
-        edgecolor="white",
-        linewidth=0.5,
-    )
-    ax2.set_title("Runtime (seconds)", fontsize=11)
-    ax2.set_ylabel("Time (s)")
-    ax2.tick_params(axis="x", rotation=30)
-    for bar, t in zip(bars2, times):
-        ax2.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height(),
-            f"{t:.2f}",
-            ha="center",
-            va="bottom",
-            fontsize=8,
+        # Panel 2: Runtime
+        ax2 = axes[1]
+        bars2 = ax2.bar(
+            algorithms,
+            times,
+            color=bar_colors,
+            edgecolor="white",
+            linewidth=0.5,
         )
+        ax2.set_title("Runtime (seconds)", fontsize=11)
+        ax2.set_ylabel("Time (s)")
+        ax2.tick_params(axis="x", rotation=30)
+        for bar, t in zip(bars2, times):
+            ax2.text(
+                bar.get_x() + bar.get_width() / 2,
+                bar.get_height(),
+                f"{t:.2f}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
 
-    # Panel 3: Violations
-    ax3 = axes[2]
-    violation_colors = ["#ef4444" if v > 0 else "#22c55e" for v in violations]
-    bars3 = ax3.bar(
-        algorithms,
-        violations,
-        color=violation_colors,
-        edgecolor="white",
-        linewidth=0.5,
-    )
-    ax3.set_title("Constraint Violations", fontsize=11)
-    ax3.set_ylabel("Violations")
-    ax3.tick_params(axis="x", rotation=30)
-    ax3.yaxis.set_major_locator(MaxNLocator(integer=True))
-    for bar, v in zip(bars3, violations):
-        ax3.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height(),
-            str(v),
-            ha="center",
-            va="bottom",
-            fontsize=8,
+        # Panel 3: Violations
+        ax3 = axes[2]
+        violation_colors = ["#ef4444" if v > 0 else "#22c55e" for v in violations]
+        bars3 = ax3.bar(
+            algorithms,
+            violations,
+            color=violation_colors,
+            edgecolor="white",
+            linewidth=0.5,
         )
+        ax3.set_title("Constraint Violations", fontsize=11)
+        ax3.set_ylabel("Violations")
+        ax3.tick_params(axis="x", rotation=30)
+        ax3.yaxis.set_major_locator(MaxNLocator(integer=True))
+        for bar, v in zip(bars3, violations):
+            ax3.text(
+                bar.get_x() + bar.get_width() / 2,
+                bar.get_height(),
+                str(v),
+                ha="center",
+                va="bottom",
+                fontsize=8,
+            )
 
-    plt.tight_layout()
+        plt.tight_layout()
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
-    plt.close(fig)
-    buf.seek(0)
-
-    return buf.getvalue()
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+        buf.seek(0)
+        return buf.getvalue()
+    finally:
+        plt.close(fig)
 
 
 # ---------------------------------------------------------------------------
@@ -275,24 +361,29 @@ def generate_shareable_link(
     Returns:
         Complete shareable URL string
     """
+    _validate_base_url(base_url)
+
     params: dict[str, str] = {}
 
     # Encode algorithm names
     algorithms = [r.algorithm for r in results]
     params["algorithms"] = ",".join(algorithms)
 
-    # Encode key metrics as compact JSON
-    metrics = []
+    # Encode key metrics as compact strict JSON (no NaN/Inf)
+    metrics: list[dict[str, Any]] = []
     for r in results:
         m: dict[str, Any] = {"a": r.algorithm}
-        if r.cost_eur is not None:
-            m["c"] = round(r.cost_eur, 2)
-        if r.solve_time_s is not None:
-            m["t"] = round(r.solve_time_s, 4)
-        m["v"] = r.violations
+        cost = _sanitize_finite_float(r.cost_eur)
+        if cost is not None:
+            m["c"] = round(cost, 2)
+        solve_time = _sanitize_finite_float(r.solve_time_s)
+        if solve_time is not None:
+            m["t"] = round(solve_time, 4)
+        violations = _sanitize_int(r.violations, default=0)
+        m["v"] = violations if violations is not None else 0
         metrics.append(m)
 
-    params["metrics"] = json.dumps(metrics, separators=(",", ":"))
+    params["metrics"] = json.dumps(metrics, separators=(",", ":"), allow_nan=False)
 
     # Add a hash for integrity verification
     payload = params["algorithms"] + "|" + params["metrics"]
@@ -311,6 +402,8 @@ def decode_shareable_link(url: str) -> dict[str, Any] | None:
     Returns:
         Decoded comparison state, or None if invalid
     """
+    if not isinstance(url, str):
+        return None
     try:
         parsed = urllib.parse.urlparse(url)
         params = urllib.parse.parse_qs(parsed.query)
@@ -325,12 +418,12 @@ def decode_shareable_link(url: str) -> dict[str, Any] | None:
         # Verify integrity
         payload = algorithms_str + "|" + metrics_str
         expected_sig = hashlib.sha256(payload.encode()).hexdigest()[:8]
-        if signature and signature != expected_sig:
+        if signature and not hmac.compare_digest(signature, expected_sig):
             logger.warning("Shareable link signature mismatch — possible tampering")
             return None
 
         algorithms = algorithms_str.split(",")
-        metrics = json.loads(metrics_str)
+        metrics = json.loads(metrics_str, parse_constant=_reject_non_finite_json)
 
         return {
             "algorithms": algorithms,
@@ -367,22 +460,29 @@ def generate_benchmark_report(
     if not comparison_results:
         raise ValueError("No comparison results provided")
 
-    # Convert dicts to BenchmarkResult objects
+    _validate_base_url(base_url)
+
+    # Convert dicts to BenchmarkResult objects (sanitizing non-finite floats)
     results: list[BenchmarkResult] = []
     for r in comparison_results:
+        violations = _sanitize_int(r.get("violations", 0), default=0)
         results.append(
             BenchmarkResult(
-                algorithm=r.get("name", r.get("algorithm", "unknown")),
-                status=r.get("status", "unknown"),
-                cost_eur=r.get("cost_eur"),
-                solve_time_s=r.get("solve_time_s"),
-                violations=r.get("violations", 0),
-                grid_import_kwh=r.get("grid_import_kwh"),
-                grid_export_kwh=r.get("grid_export_kwh"),
-                self_consumption_pct=r.get("self_consumption_pct"),
-                self_sufficiency_pct=r.get("self_sufficiency_pct"),
-                peak_import_kw=r.get("peak_import_kw"),
-                rank=r.get("rank"),
+                algorithm=str(r.get("name", r.get("algorithm", "unknown"))),
+                status=str(r.get("status", "unknown")),
+                cost_eur=_sanitize_finite_float(r.get("cost_eur")),
+                solve_time_s=_sanitize_finite_float(r.get("solve_time_s")),
+                violations=violations if violations is not None else 0,
+                grid_import_kwh=_sanitize_finite_float(r.get("grid_import_kwh")),
+                grid_export_kwh=_sanitize_finite_float(r.get("grid_export_kwh")),
+                self_consumption_pct=_sanitize_finite_float(
+                    r.get("self_consumption_pct")
+                ),
+                self_sufficiency_pct=_sanitize_finite_float(
+                    r.get("self_sufficiency_pct")
+                ),
+                peak_import_kw=_sanitize_finite_float(r.get("peak_import_kw")),
+                rank=_sanitize_int(r.get("rank"), default=None),
                 metadata=r.get("metadata", {}),
             )
         )
@@ -396,33 +496,42 @@ def generate_benchmark_report(
     # Generate shareable link
     shareable_url = generate_shareable_link(results, base_url)
 
-    # Build summary
-    valid = [r for r in results if r.cost_eur is not None and r.status != "error"]
-    if valid:
-        best = min(valid, key=lambda r: r.cost_eur or float("inf"))
-        best_algorithm = best.algorithm
-        avg_cost = (
-            sum(r.cost_eur for r in valid if r.cost_eur is not None) / len(valid)
-            if valid
-            else 0.0
-        )
-        avg_time = (
-            sum(r.solve_time_s or 0.0 for r in valid) / len(valid) if valid else 0.0
-        )
-        total_violations = sum(r.violations for r in valid)
+    # Build summary using finite values only and math.fsum accumulation
+    valid_with_cost: list[tuple[BenchmarkResult, float]] = []
+    for res in results:
+        if res.status == "error":
+            continue
+        cost = _sanitize_finite_float(res.cost_eur)
+        if cost is not None:
+            valid_with_cost.append((res, cost))
+
+    if valid_with_cost:
+        best_result, _ = min(valid_with_cost, key=lambda pair: pair[1])
+        best_algorithm: str | None = best_result.algorithm
+        valid_costs = [cost for _, cost in valid_with_cost]
+        valid_times = [
+            t
+            for res, _ in valid_with_cost
+            if (t := _sanitize_finite_float(res.solve_time_s)) is not None
+        ]
+        avg_cost = _safe_mean(valid_costs)
+        avg_time = _safe_mean(valid_times)
+        total_violations = 0
+        for res, _ in valid_with_cost:
+            total_violations += res.violations
     else:
         best_algorithm = None
-        avg_cost = 0.0
-        avg_time = 0.0
+        avg_cost = None
+        avg_time = None
         total_violations = 0
 
-    summary = {
+    summary: dict[str, Any] = {
         "total_algorithms": len(results),
-        "successful_algorithms": len(valid),
-        "failed_algorithms": len(results) - len(valid),
+        "successful_algorithms": len(valid_with_cost),
+        "failed_algorithms": len(results) - len(valid_with_cost),
         "best_algorithm": best_algorithm,
-        "average_cost_eur": round(avg_cost, 2) if avg_cost else None,
-        "average_runtime_s": round(avg_time, 4) if avg_time else None,
+        "average_cost_eur": round(avg_cost, 2) if avg_cost is not None else None,
+        "average_runtime_s": round(avg_time, 4) if avg_time is not None else None,
         "total_violations": total_violations,
     }
 
