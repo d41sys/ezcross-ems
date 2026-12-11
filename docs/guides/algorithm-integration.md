@@ -4,7 +4,7 @@
 > **Scope:** algorithms written in Python that run inside the existing Celery workers. Pre-trained
 > artifacts (`.pkl`/`.pt` files) are covered by [MODEL-REGISTRY.md](../MODEL-REGISTRY.md).
 > Every statement below cites the file it comes from; the worked examples are tested by
-> `backend/tests/services/algorithm_integration/` (see [Examples](#worked-examples-and-their-tests)).
+> `backend/tests/services/algorithm_integration/` (see [Examples](#8-worked-examples-and-their-tests)).
 
 ## 1. Pick the path
 
