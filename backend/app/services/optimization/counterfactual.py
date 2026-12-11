@@ -22,16 +22,103 @@ Efficient Recomputation:
 from __future__ import annotations
 
 import logging
+import math
+from numbers import Integral, Real
 from typing import Any
 
 from app.services.optimization.schemas import (
     AssetSpec,
+    KPIs,
     ProblemInputs,
     Solution,
     TariffSchedule,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_zero(value: float) -> float:
+    """Normalize negative zero (-0.0) to positive zero (0.0)."""
+    return 0.0 if value == 0.0 else value
+
+
+def _validate_finite_float(value: Any, name: str) -> float:
+    """Validate that a value is a finite non-boolean real number."""
+    if isinstance(value, bool) or type(value).__name__ == "bool_":
+        raise ValueError(f"{name} must be a finite number, not bool")
+    if not isinstance(value, (int, float, Real)):
+        raise ValueError(f"{name} must be a finite number, got {type(value).__name__}")
+    numeric = float(value)
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return _normalize_zero(numeric)
+
+
+def _validate_positive_float(value: Any, name: str, message: str) -> float:
+    """Validate that a value is a strictly positive finite non-bool float."""
+    numeric = _validate_finite_float(value, name)
+    if numeric <= 0.0:
+        raise ValueError(message)
+    return numeric
+
+
+def _validate_non_negative_float(value: Any, name: str, message: str) -> float:
+    """Validate that a value is a non-negative finite non-bool float."""
+    numeric = _validate_finite_float(value, name)
+    if numeric < 0.0:
+        raise ValueError(message)
+    return numeric
+
+
+def _validate_non_bool_int(value: Any, name: str) -> int:
+    """Validate that a value is a non-boolean integer."""
+    if (
+        isinstance(value, bool)
+        or type(value).__name__ == "bool_"
+        or not isinstance(value, (int, Integral))
+    ):
+        raise ValueError(f"{name} must be an integer, got {value!r}")
+    return int(value)
+
+
+def _safe_fsum(values: list[float], name: str) -> float:
+    """Sum floats accurately with math.fsum, rejecting overflow."""
+    try:
+        total = math.fsum(values)
+    except OverflowError as exc:
+        raise ValueError(f"{name} overflowed finite float bounds") from exc
+    return _normalize_zero(total)
+
+
+def _compute_finite_delta(cf_val: Any, base_val: Any, name: str) -> float:
+    """Compute a finite KPI delta (counterfactual - base), normalizing -0.0."""
+    cf_num = _validate_finite_float(cf_val, f"counterfactual.{name}")
+    base_num = _validate_finite_float(base_val, f"base.{name}")
+    delta = cf_num - base_num
+    if not math.isfinite(delta):
+        raise ValueError(f"{name} delta overflowed finite float bounds")
+    return _normalize_zero(delta)
+
+
+def _compute_cost_deltas(base_kpis: KPIs, cf_kpis: KPIs) -> tuple[float, float]:
+    """Compute finite cost delta (EUR and percentage) with zero-denominator guard."""
+    base_cost = _validate_finite_float(base_kpis.total_cost_eur, "base.total_cost_eur")
+    cf_cost = _validate_finite_float(
+        cf_kpis.total_cost_eur, "counterfactual.total_cost_eur"
+    )
+    cost_delta_eur = cf_cost - base_cost
+    if not math.isfinite(cost_delta_eur):
+        raise ValueError("cost_eur delta overflowed finite float bounds")
+
+    abs_base = abs(base_cost)
+    if abs_base > 0.01:
+        cost_delta_pct = (cost_delta_eur / abs_base) * 100.0
+        if not math.isfinite(cost_delta_pct):
+            raise ValueError("cost_pct delta overflowed finite float bounds")
+    else:
+        cost_delta_pct = 0.0
+
+    return _normalize_zero(cost_delta_eur), _normalize_zero(cost_delta_pct)
 
 
 class CounterfactualGenerator:
@@ -61,8 +148,11 @@ class CounterfactualGenerator:
         Returns:
             Counterfactual analysis with delta metrics
         """
-        if new_capacity_kwh <= 0.0:
-            raise ValueError("Battery capacity must be positive")
+        validated_capacity = _validate_positive_float(
+            new_capacity_kwh,
+            "new_capacity_kwh",
+            "Battery capacity must be positive",
+        )
 
         # Find battery asset
         battery_idx = None
@@ -77,22 +167,40 @@ class CounterfactualGenerator:
         # Create modified asset list
         modified_assets = list(self.base_inputs.assets)
         old_battery = modified_assets[battery_idx]
+        old_power_kw = _validate_positive_float(
+            old_battery.capacity_kw,
+            "old_battery.capacity_kw",
+            "Base battery power capacity must be positive",
+        )
+        old_capacity_kwh = (
+            _validate_finite_float(old_battery.capacity_kwh, "old_battery.capacity_kwh")
+            if old_battery.capacity_kwh is not None
+            else None
+        )
 
         # Scale power capacity proportionally (common industry practice)
         # Typical ratio: 1 kWh battery => 0.5-1.0 kW power
-        if old_battery.capacity_kwh and old_battery.capacity_kwh > 0:
-            capacity_ratio = new_capacity_kwh / old_battery.capacity_kwh
-            new_power_kw = old_battery.capacity_kw * capacity_ratio
+        if old_capacity_kwh is not None and old_capacity_kwh > 0.0:
+            capacity_ratio = validated_capacity / old_capacity_kwh
+            new_power_kw = old_power_kw * capacity_ratio
         else:
             # Default to 0.5 C-rate (can charge/discharge in 2 hours)
-            new_power_kw = new_capacity_kwh * 0.5
+            capacity_ratio = 1.0
+            new_power_kw = validated_capacity * 0.5
+
+        if not (
+            math.isfinite(capacity_ratio)
+            and math.isfinite(new_power_kw)
+            and new_power_kw > 0.0
+        ):
+            raise ValueError("Scaled battery power capacity overflowed finite bounds")
 
         # Create new battery spec with same efficiencies and limits
         new_battery = AssetSpec(
             asset_id=old_battery.asset_id,
             asset_type=old_battery.asset_type,
             capacity_kw=new_power_kw,
-            capacity_kwh=new_capacity_kwh,
+            capacity_kwh=validated_capacity,
             soc_min=old_battery.soc_min,
             soc_max=old_battery.soc_max,
             charge_efficiency=old_battery.charge_efficiency,
@@ -104,6 +212,7 @@ class CounterfactualGenerator:
         counterfactual_inputs = ProblemInputs(
             environment_id=self.base_inputs.environment_id,
             horizon_hours=self.base_inputs.horizon_hours,
+            step_minutes=self.base_inputs.step_minutes,
             pv_forecast_p50=self.base_inputs.pv_forecast_p50,
             demand_forecast=self.base_inputs.demand_forecast,
             assets=modified_assets,
@@ -114,45 +223,40 @@ class CounterfactualGenerator:
         # Solve counterfactual scenario
         counterfactual_solution = solver_fn(counterfactual_inputs)
 
-        # Compute deltas
-        cost_delta_eur = (
-            counterfactual_solution.kpis.total_cost_eur
-            - self.base_solution.kpis.total_cost_eur
-        )
-        cost_delta_pct = (
-            (cost_delta_eur / abs(self.base_solution.kpis.total_cost_eur) * 100.0)
-            if abs(self.base_solution.kpis.total_cost_eur) > 0.01
-            else 0.0
+        # Compute validated deltas
+        cost_delta_eur, cost_delta_pct = _compute_cost_deltas(
+            self.base_solution.kpis, counterfactual_solution.kpis
         )
 
         return {
             "parameter": "battery_capacity",
-            "base_value": old_battery.capacity_kwh,
-            "counterfactual_value": new_capacity_kwh,
+            "base_value": old_capacity_kwh,
+            "counterfactual_value": validated_capacity,
             "base_solution": self.base_solution,
             "counterfactual_solution": counterfactual_solution,
             "deltas": {
                 "cost_eur": cost_delta_eur,
                 "cost_pct": cost_delta_pct,
-                "grid_import_kwh": (
-                    counterfactual_solution.kpis.grid_import_kwh
-                    - self.base_solution.kpis.grid_import_kwh
+                "grid_import_kwh": _compute_finite_delta(
+                    counterfactual_solution.kpis.grid_import_kwh,
+                    self.base_solution.kpis.grid_import_kwh,
+                    "grid_import_kwh",
                 ),
-                "grid_export_kwh": (
-                    counterfactual_solution.kpis.grid_export_kwh
-                    - self.base_solution.kpis.grid_export_kwh
+                "grid_export_kwh": _compute_finite_delta(
+                    counterfactual_solution.kpis.grid_export_kwh,
+                    self.base_solution.kpis.grid_export_kwh,
+                    "grid_export_kwh",
                 ),
-                "self_sufficiency_pct": (
-                    counterfactual_solution.kpis.self_sufficiency_pct
-                    - self.base_solution.kpis.self_sufficiency_pct
+                "self_sufficiency_pct": _compute_finite_delta(
+                    counterfactual_solution.kpis.self_sufficiency_pct,
+                    self.base_solution.kpis.self_sufficiency_pct,
+                    "self_sufficiency_pct",
                 ),
             },
             "metadata": {
                 "power_scaled": True,
-                "new_power_kw": new_power_kw,
-                "capacity_ratio": new_capacity_kwh / old_battery.capacity_kwh
-                if old_battery.capacity_kwh
-                else 1.0,
+                "new_power_kw": _normalize_zero(new_power_kw),
+                "capacity_ratio": _normalize_zero(capacity_ratio),
             },
         }
 
@@ -170,16 +274,33 @@ class CounterfactualGenerator:
         Returns:
             Counterfactual analysis with delta metrics
         """
-        if pv_scale_factor < 0.0:
-            raise ValueError("PV scale factor must be non-negative")
+        validated_scale = _validate_non_negative_float(
+            pv_scale_factor,
+            "pv_scale_factor",
+            "PV scale factor must be non-negative",
+        )
+
+        base_pv = [
+            _validate_finite_float(gen, f"pv_forecast_p50[{idx}]")
+            for idx, gen in enumerate(self.base_inputs.pv_forecast_p50)
+        ]
 
         # Scale PV forecast
-        scaled_pv = [gen * pv_scale_factor for gen in self.base_inputs.pv_forecast_p50]
+        scaled_pv: list[float] = []
+        for idx, gen in enumerate(base_pv):
+            scaled_val = gen * validated_scale
+            if not math.isfinite(scaled_val):
+                raise ValueError(f"Scaled pv_forecast_p50[{idx}] overflowed")
+            scaled_pv.append(_normalize_zero(scaled_val))
+
+        base_pv_total = _safe_fsum(base_pv, "base_pv_total_kwh")
+        counterfactual_pv_total = _safe_fsum(scaled_pv, "counterfactual_pv_total_kwh")
 
         # Create modified problem inputs
         counterfactual_inputs = ProblemInputs(
             environment_id=self.base_inputs.environment_id,
             horizon_hours=self.base_inputs.horizon_hours,
+            step_minutes=self.base_inputs.step_minutes,
             pv_forecast_p50=scaled_pv,
             demand_forecast=self.base_inputs.demand_forecast,
             assets=self.base_inputs.assets,
@@ -190,19 +311,10 @@ class CounterfactualGenerator:
         # Solve counterfactual scenario
         counterfactual_solution = solver_fn(counterfactual_inputs)
 
-        # Compute deltas
-        cost_delta_eur = (
-            counterfactual_solution.kpis.total_cost_eur
-            - self.base_solution.kpis.total_cost_eur
+        # Compute validated deltas
+        cost_delta_eur, cost_delta_pct = _compute_cost_deltas(
+            self.base_solution.kpis, counterfactual_solution.kpis
         )
-        cost_delta_pct = (
-            (cost_delta_eur / abs(self.base_solution.kpis.total_cost_eur) * 100.0)
-            if abs(self.base_solution.kpis.total_cost_eur) > 0.01
-            else 0.0
-        )
-
-        base_pv_total = sum(self.base_inputs.pv_forecast_p50)
-        counterfactual_pv_total = sum(scaled_pv)
 
         return {
             "parameter": "pv_capacity",
@@ -213,21 +325,24 @@ class CounterfactualGenerator:
             "deltas": {
                 "cost_eur": cost_delta_eur,
                 "cost_pct": cost_delta_pct,
-                "grid_import_kwh": (
-                    counterfactual_solution.kpis.grid_import_kwh
-                    - self.base_solution.kpis.grid_import_kwh
+                "grid_import_kwh": _compute_finite_delta(
+                    counterfactual_solution.kpis.grid_import_kwh,
+                    self.base_solution.kpis.grid_import_kwh,
+                    "grid_import_kwh",
                 ),
-                "grid_export_kwh": (
-                    counterfactual_solution.kpis.grid_export_kwh
-                    - self.base_solution.kpis.grid_export_kwh
+                "grid_export_kwh": _compute_finite_delta(
+                    counterfactual_solution.kpis.grid_export_kwh,
+                    self.base_solution.kpis.grid_export_kwh,
+                    "grid_export_kwh",
                 ),
-                "self_consumption_pct": (
-                    counterfactual_solution.kpis.self_consumption_pct
-                    - self.base_solution.kpis.self_consumption_pct
+                "self_consumption_pct": _compute_finite_delta(
+                    counterfactual_solution.kpis.self_consumption_pct,
+                    self.base_solution.kpis.self_consumption_pct,
+                    "self_consumption_pct",
                 ),
             },
             "metadata": {
-                "scale_factor": pv_scale_factor,
+                "scale_factor": validated_scale,
                 "base_pv_total_kwh": base_pv_total,
                 "counterfactual_pv_total_kwh": counterfactual_pv_total,
             },
@@ -250,29 +365,44 @@ class CounterfactualGenerator:
         Returns:
             Counterfactual analysis with delta metrics
         """
+        validated_shift = _validate_non_bool_int(shift_hours, "shift_hours")
+
         if len(ev_load_profile) != len(self.base_inputs.demand_forecast):
             raise ValueError("EV load profile length must match horizon")
+        if len(ev_load_profile) == 0:
+            raise ValueError("EV load profile must not be empty")
+
+        validated_ev = [
+            _validate_finite_float(load, f"ev_load_profile[{idx}]")
+            for idx, load in enumerate(ev_load_profile)
+        ]
+        validated_demand = [
+            _validate_finite_float(load, f"demand_forecast[{idx}]")
+            for idx, load in enumerate(self.base_inputs.demand_forecast)
+        ]
 
         # Shift EV load profile
-        shifted_ev = [0.0] * len(ev_load_profile)
-        for h in range(len(ev_load_profile)):
-            new_h = (h + shift_hours) % len(ev_load_profile)
-            shifted_ev[new_h] = ev_load_profile[h]
+        horizon = len(validated_ev)
+        shifted_ev = [0.0] * horizon
+        for h in range(horizon):
+            new_h = (h + validated_shift) % horizon
+            shifted_ev[new_h] = validated_ev[h]
 
         # Compute new total demand (base_demand - original_ev + shifted_ev)
-        base_non_ev_demand = [
-            self.base_inputs.demand_forecast[h] - ev_load_profile[h]
-            for h in range(len(self.base_inputs.demand_forecast))
-        ]
-        counterfactual_demand = [
-            base_non_ev_demand[h] + shifted_ev[h]
-            for h in range(len(base_non_ev_demand))
-        ]
+        counterfactual_demand: list[float] = []
+        for h in range(horizon):
+            updated = (validated_demand[h] - validated_ev[h]) + shifted_ev[h]
+            if not math.isfinite(updated):
+                raise ValueError(f"counterfactual_demand[{h}] overflowed")
+            counterfactual_demand.append(_normalize_zero(updated))
+
+        ev_total_kwh = _safe_fsum(validated_ev, "ev_total_kwh")
 
         # Create modified problem inputs
         counterfactual_inputs = ProblemInputs(
             environment_id=self.base_inputs.environment_id,
             horizon_hours=self.base_inputs.horizon_hours,
+            step_minutes=self.base_inputs.step_minutes,
             pv_forecast_p50=self.base_inputs.pv_forecast_p50,
             demand_forecast=counterfactual_demand,
             assets=self.base_inputs.assets,
@@ -283,38 +413,34 @@ class CounterfactualGenerator:
         # Solve counterfactual scenario
         counterfactual_solution = solver_fn(counterfactual_inputs)
 
-        # Compute deltas
-        cost_delta_eur = (
-            counterfactual_solution.kpis.total_cost_eur
-            - self.base_solution.kpis.total_cost_eur
-        )
-        cost_delta_pct = (
-            (cost_delta_eur / abs(self.base_solution.kpis.total_cost_eur) * 100.0)
-            if abs(self.base_solution.kpis.total_cost_eur) > 0.01
-            else 0.0
+        # Compute validated deltas
+        cost_delta_eur, cost_delta_pct = _compute_cost_deltas(
+            self.base_solution.kpis, counterfactual_solution.kpis
         )
 
         return {
             "parameter": "ev_charging_shift",
             "base_value": 0,  # baseline = no shift
-            "counterfactual_value": shift_hours,
+            "counterfactual_value": validated_shift,
             "base_solution": self.base_solution,
             "counterfactual_solution": counterfactual_solution,
             "deltas": {
                 "cost_eur": cost_delta_eur,
                 "cost_pct": cost_delta_pct,
-                "grid_import_kwh": (
-                    counterfactual_solution.kpis.grid_import_kwh
-                    - self.base_solution.kpis.grid_import_kwh
+                "grid_import_kwh": _compute_finite_delta(
+                    counterfactual_solution.kpis.grid_import_kwh,
+                    self.base_solution.kpis.grid_import_kwh,
+                    "grid_import_kwh",
                 ),
-                "peak_import_kw": (
-                    counterfactual_solution.kpis.peak_import_kw
-                    - self.base_solution.kpis.peak_import_kw
+                "peak_import_kw": _compute_finite_delta(
+                    counterfactual_solution.kpis.peak_import_kw,
+                    self.base_solution.kpis.peak_import_kw,
+                    "peak_import_kw",
                 ),
             },
             "metadata": {
-                "shift_hours": shift_hours,
-                "ev_total_kwh": sum(ev_load_profile),
+                "shift_hours": validated_shift,
+                "ev_total_kwh": ev_total_kwh,
             },
         }
 
@@ -334,25 +460,64 @@ class CounterfactualGenerator:
         Returns:
             Counterfactual analysis with delta metrics
         """
-        if threshold_multiplier <= 0.0:
-            raise ValueError("Price threshold multiplier must be positive")
+        validated_multiplier = _validate_positive_float(
+            threshold_multiplier,
+            "threshold_multiplier",
+            "Price threshold multiplier must be positive",
+        )
+
+        base_import_prices = [
+            _validate_finite_float(price, f"tariffs.import_prices[{idx}]")
+            for idx, price in enumerate(self.base_inputs.tariffs.import_prices)
+        ]
+        base_export_prices = [
+            _validate_finite_float(price, f"tariffs.export_prices[{idx}]")
+            for idx, price in enumerate(self.base_inputs.tariffs.export_prices)
+        ]
+
+        scaled_import_prices: list[float] = []
+        for idx, price in enumerate(base_import_prices):
+            scaled_val = price * validated_multiplier
+            if not math.isfinite(scaled_val):
+                raise ValueError(f"Scaled tariffs.import_prices[{idx}] overflowed")
+            scaled_import_prices.append(_normalize_zero(scaled_val))
+
+        scaled_export_prices: list[float] = []
+        for idx, price in enumerate(base_export_prices):
+            scaled_val = price * validated_multiplier
+            if not math.isfinite(scaled_val):
+                raise ValueError(f"Scaled tariffs.export_prices[{idx}] overflowed")
+            scaled_export_prices.append(_normalize_zero(scaled_val))
+
+        base_avg_import_price = (
+            _normalize_zero(
+                _safe_fsum(base_import_prices, "base_avg_import_price")
+                / len(base_import_prices)
+            )
+            if base_import_prices
+            else 0.0
+        )
+        counterfactual_avg_import_price = (
+            _normalize_zero(
+                _safe_fsum(scaled_import_prices, "counterfactual_avg_import_price")
+                / len(scaled_import_prices)
+            )
+            if scaled_import_prices
+            else 0.0
+        )
 
         # Scale tariffs
         scaled_tariffs = TariffSchedule(
-            import_prices=[
-                price * threshold_multiplier
-                for price in self.base_inputs.tariffs.import_prices
-            ],
-            export_prices=[
-                price * threshold_multiplier
-                for price in self.base_inputs.tariffs.export_prices
-            ],
+            import_prices=scaled_import_prices,
+            export_prices=scaled_export_prices,
+            step_minutes=self.base_inputs.tariffs.step_minutes,
         )
 
         # Create modified problem inputs
         counterfactual_inputs = ProblemInputs(
             environment_id=self.base_inputs.environment_id,
             horizon_hours=self.base_inputs.horizon_hours,
+            step_minutes=self.base_inputs.step_minutes,
             pv_forecast_p50=self.base_inputs.pv_forecast_p50,
             demand_forecast=self.base_inputs.demand_forecast,
             assets=self.base_inputs.assets,
@@ -363,49 +528,35 @@ class CounterfactualGenerator:
         # Solve counterfactual scenario
         counterfactual_solution = solver_fn(counterfactual_inputs)
 
-        # Compute deltas
-        cost_delta_eur = (
-            counterfactual_solution.kpis.total_cost_eur
-            - self.base_solution.kpis.total_cost_eur
-        )
-        cost_delta_pct = (
-            (cost_delta_eur / abs(self.base_solution.kpis.total_cost_eur) * 100.0)
-            if abs(self.base_solution.kpis.total_cost_eur) > 0.01
-            else 0.0
+        # Compute validated deltas
+        cost_delta_eur, cost_delta_pct = _compute_cost_deltas(
+            self.base_solution.kpis, counterfactual_solution.kpis
         )
 
         return {
             "parameter": "price_threshold",
             "base_value": 1.0,
-            "counterfactual_value": threshold_multiplier,
+            "counterfactual_value": validated_multiplier,
             "base_solution": self.base_solution,
             "counterfactual_solution": counterfactual_solution,
             "deltas": {
                 "cost_eur": cost_delta_eur,
                 "cost_pct": cost_delta_pct,
-                "grid_import_kwh": (
-                    counterfactual_solution.kpis.grid_import_kwh
-                    - self.base_solution.kpis.grid_import_kwh
+                "grid_import_kwh": _compute_finite_delta(
+                    counterfactual_solution.kpis.grid_import_kwh,
+                    self.base_solution.kpis.grid_import_kwh,
+                    "grid_import_kwh",
                 ),
-                "grid_export_kwh": (
-                    counterfactual_solution.kpis.grid_export_kwh
-                    - self.base_solution.kpis.grid_export_kwh
+                "grid_export_kwh": _compute_finite_delta(
+                    counterfactual_solution.kpis.grid_export_kwh,
+                    self.base_solution.kpis.grid_export_kwh,
+                    "grid_export_kwh",
                 ),
             },
             "metadata": {
-                "multiplier": threshold_multiplier,
-                "base_avg_import_price": (
-                    sum(self.base_inputs.tariffs.import_prices)
-                    / len(self.base_inputs.tariffs.import_prices)
-                    if self.base_inputs.tariffs.import_prices
-                    else 0.0
-                ),
-                "counterfactual_avg_import_price": (
-                    sum(scaled_tariffs.import_prices)
-                    / len(scaled_tariffs.import_prices)
-                    if scaled_tariffs.import_prices
-                    else 0.0
-                ),
+                "multiplier": validated_multiplier,
+                "base_avg_import_price": base_avg_import_price,
+                "counterfactual_avg_import_price": counterfactual_avg_import_price,
             },
         }
 
@@ -455,8 +606,18 @@ def generate_counterfactuals(
                 if not ev_profile:
                     logger.warning("EV load profile required for ev_charging_shift")
                     continue
+                if isinstance(value, bool) or type(value).__name__ == "bool_":
+                    raise ValueError("shift_hours must be an integer, not bool")
+                if isinstance(value, float):
+                    if not math.isfinite(value) or not value.is_integer():
+                        raise ValueError(
+                            f"shift_hours must be a finite integer, got {value!r}"
+                        )
+                    shift_hours: Any = int(value)
+                else:
+                    shift_hours = value
                 result = generator.generate_ev_charging_shift_variant(
-                    int(value), ev_profile, solver_fn
+                    shift_hours, ev_profile, solver_fn
                 )
             elif param == "price_threshold":
                 result = generator.generate_price_threshold_variant(value, solver_fn)

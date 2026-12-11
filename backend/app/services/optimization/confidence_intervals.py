@@ -18,7 +18,10 @@ This module provides:
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass
+from numbers import Integral, Real
 from typing import Any
 
 import numpy as np
@@ -29,6 +32,32 @@ from app.services.optimization.schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+_MAX_SEED = 2**32 - 1
+
+
+def _normalize_zero(value: float) -> float:
+    """Normalize negative zero (-0.0) to positive zero (0.0)."""
+    return 0.0 if value == 0.0 else value
+
+
+def _validate_finite_float(value: Any, name: str) -> float:
+    """Validate that a value is a finite non-boolean real number."""
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a finite number, not bool")
+    if not isinstance(value, (int, float, Real)):
+        raise ValueError(f"{name} must be a finite number, got {type(value).__name__}")
+    numeric = float(value)
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return _normalize_zero(numeric)
+
+
+def _validate_non_bool_int(value: Any, name: str) -> int:
+    """Validate that a value is a non-boolean integer."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, Integral)):
+        raise ValueError(f"{name} must be an integer, got {value!r}")
+    return int(value)
 
 
 @dataclass
@@ -125,40 +154,105 @@ class SolutionWithConfidence:
         }
 
 
-def _compute_ci(values: list[float], confidence: float = 0.95) -> ConfidenceInterval:
-    """Compute mean, std, and confidence interval for a list of values.
+def _compute_ci(
+    values: Sequence[float], confidence: float = 0.95
+) -> ConfidenceInterval:
+    """Compute mean, std, and confidence interval for a sequence of values.
 
     Parameters
     ----------
-    values : list[float]
+    values : Sequence[float]
         Sample values from multiple runs
     confidence : float
-        Confidence level (default: 0.95 for 95% CI)
+        Confidence level in (0, 1) (default: 0.95 for 95% CI)
 
     Returns
     -------
     ConfidenceInterval
-        Statistical summary with mean, std, and CI bounds
+        Statistical summary with finite mean, std, and CI bounds
+
+    Raises
+    ------
+    ValueError
+        If values is empty, contains non-finite/bool elements, confidence is
+        invalid, or computed bounds overflow finite float range.
     """
-    values_arr = np.array(values)
-    n = len(values_arr)
-    mean = float(np.mean(values_arr))
-    std = float(np.std(values_arr, ddof=1)) if n > 1 else 0.0
+    conf = _validate_finite_float(confidence, "confidence")
+    if not (0.0 < conf < 1.0):
+        raise ValueError(
+            f"confidence must be strictly between 0 and 1, got {confidence!r}"
+        )
 
-    # Use t-distribution for small samples (n < 30)
-    if n > 1:
-        from scipy import stats  # type: ignore[import-untyped]
+    cleaned = [
+        _validate_finite_float(v, f"values[{idx}]") for idx, v in enumerate(values)
+    ]
+    n = len(cleaned)
+    if n == 0:
+        raise ValueError("values must not be empty")
 
-        t_critical = stats.t.ppf((1 + confidence) / 2, df=n - 1)
-        margin = t_critical * std / np.sqrt(n)
+    # Constant (or single-element) sequences have exact zero variance and zero drift
+    first = cleaned[0]
+    if n == 1 or all(v == first for v in cleaned):
+        exact = _normalize_zero(first)
+        return ConfidenceInterval(
+            mean=exact,
+            std=0.0,
+            ci_lower=exact,
+            ci_upper=exact,
+            n_runs=n,
+        )
+
+    try:
+        mean = math.fsum(cleaned) / n
+    except OverflowError:
+        mean = math.fsum(v / n for v in cleaned)
+    if not math.isfinite(mean):
+        raise ValueError("Mean computation overflowed finite float bounds")
+
+    # Scale deviations by max magnitude to avoid squaring overflow on extreme values
+    diffs = [v - mean for v in cleaned]
+    if all(math.isfinite(d) for d in diffs):
+        scale = max(abs(d) for d in diffs)
+        norm_sq = math.fsum((d / scale) ** 2 for d in diffs) if scale > 0.0 else 0.0
     else:
-        margin = 0.0
+        max_abs = max(abs(v) for v in cleaned)
+        scaled = [v / max_abs for v in cleaned]
+        scaled_mean = math.fsum(scaled) / n
+        scaled_diffs = [x - scaled_mean for x in scaled]
+        scale = max_abs
+        norm_sq = math.fsum(d**2 for d in scaled_diffs)
+
+    std = scale * math.sqrt(norm_sq / (n - 1)) if scale > 0.0 else 0.0
+    if not math.isfinite(std):
+        raise ValueError("Standard deviation overflowed finite float bounds")
+
+    # Use t-distribution for sample confidence intervals
+    from scipy import stats  # type: ignore[import-untyped]
+
+    t_critical = float(stats.t.ppf((1.0 + conf) / 2.0, df=n - 1))
+    if not math.isfinite(t_critical) or t_critical < 0.0:
+        raise ValueError(
+            f"confidence level {confidence!r} produced non-finite t-critical value"
+        )
+
+    margin = t_critical * std / math.sqrt(n)
+    ci_lower = mean - margin
+    ci_upper = mean + margin
+    if not (
+        math.isfinite(margin) and math.isfinite(ci_lower) and math.isfinite(ci_upper)
+    ):
+        raise ValueError("Confidence interval bounds overflowed finite float bounds")
+
+    mean_norm = _normalize_zero(mean)
+    std_norm = _normalize_zero(std)
+    ci_lower_norm = _normalize_zero(min(ci_lower, mean_norm))
+    ci_upper_norm = _normalize_zero(max(ci_upper, mean_norm))
 
     return ConfidenceInterval(
-        mean=mean,
-        std=std,
-        ci_lower=mean - margin,
-        ci_upper=mean + margin,
+        mean=mean_norm,
+        std=std_norm,
+        ci_lower=ci_lower_norm,
+        ci_upper=ci_upper_norm,
         n_runs=n,
     )
 
@@ -178,9 +272,9 @@ def compute_confidence_intervals(
     algorithm_name : str
         Algorithm to run (must be 'sac' or 'ppo')
     n_runs : int
-        Number of independent runs (default: 3)
+        Number of independent runs (default: 3, must be >= 1)
     seeds : list[int] | None
-        Random seeds for each run. If None, uses [0, 1, 2, ...]
+        Random seeds for each run in [0, 2**32 - 1]. If None, uses [0, 1, 2, ...]
 
     Returns
     -------
@@ -190,7 +284,8 @@ def compute_confidence_intervals(
     Raises
     ------
     ValueError
-        If algorithm is not stochastic (must be SAC or PPO)
+        If algorithm is not stochastic, n_runs/seeds are invalid, or rollout
+        horizons/metrics are invalid or mismatched.
     """
     if algorithm_name not in {"sac", "ppo"}:
         raise ValueError(
@@ -198,16 +293,28 @@ def compute_confidence_intervals(
             f"algorithms (sac, ppo), got: {algorithm_name}"
         )
 
-    if seeds is None:
-        seeds = list(range(n_runs))
+    validated_n_runs = _validate_non_bool_int(n_runs, "n_runs")
+    if validated_n_runs < 1:
+        raise ValueError(f"n_runs must be >= 1, got: {n_runs}")
 
-    if len(seeds) != n_runs:
-        raise ValueError(
-            f"seeds list length ({len(seeds)}) must match n_runs ({n_runs})"
-        )
+    if seeds is None:
+        resolved_seeds = list(range(validated_n_runs))
+    else:
+        if len(seeds) != validated_n_runs:
+            raise ValueError(
+                f"seeds list length ({len(seeds)}) must match n_runs ({validated_n_runs})"
+            )
+        resolved_seeds = []
+        for idx, seed in enumerate(seeds):
+            seed_int = _validate_non_bool_int(seed, f"seeds[{idx}]")
+            if not (0 <= seed_int <= _MAX_SEED):
+                raise ValueError(
+                    f"seeds[{idx}] must be in [0, {_MAX_SEED}], got {seed_int}"
+                )
+            resolved_seeds.append(seed_int)
 
     logger.info(
-        f"Computing confidence intervals for {algorithm_name} with {n_runs} runs"
+        f"Computing confidence intervals for {algorithm_name} with {validated_n_runs} runs"
     )
 
     # Import algorithm modules
@@ -222,7 +329,7 @@ def compute_confidence_intervals(
 
     # Run algorithm multiple times with different seeds
     solutions: list[Solution] = []
-    for seed in seeds:
+    for seed in resolved_seeds:
         # Set numpy random seed for reproducibility
         np.random.seed(seed)
 
@@ -235,11 +342,16 @@ def compute_confidence_intervals(
             f"time={solution.solve_time_s:.3f}s"
         )
 
-    if not solutions:
-        raise RuntimeError(
-            f"No solutions produced for {algorithm_name} with {n_runs} runs. "
-            f"All runs may have failed."
-        )
+    # Validate uniform, non-empty dispatch horizons across all rollouts
+    horizon = len(solutions[0].dispatch)
+    if horizon == 0:
+        raise ValueError("Rollout dispatch schedule must not be empty")
+    for idx, sol in enumerate(solutions[1:], start=1):
+        if len(sol.dispatch) != horizon:
+            raise ValueError(
+                f"Rollout {idx} dispatch length ({len(sol.dispatch)}) "
+                f"does not match rollout 0 length ({horizon})"
+            )
 
     # Aggregate KPIs
     kpis_with_confidence = KPIsWithConfidence(
@@ -256,7 +368,6 @@ def compute_confidence_intervals(
     )
 
     # Aggregate hourly dispatch with confidence bands
-    horizon = len(solutions[0].dispatch)
     hourly_bands: list[HourlyConfidenceBands] = []
 
     for h in range(horizon):
@@ -280,26 +391,30 @@ def compute_confidence_intervals(
         )
 
     # Compute aggregate metadata
-    solve_times = [s.solve_time_s for s in solutions]
+    solve_time_ci = _compute_ci([s.solve_time_s for s in solutions])
+    cost_mean = kpis_with_confidence.total_cost_eur.mean
+    cost_std = kpis_with_confidence.total_cost_eur.std
+    cost_variance = _normalize_zero(cost_std * cost_std)
+    if not math.isfinite(cost_variance):
+        raise ValueError("cost_variance_eur2 overflowed finite float bounds")
+
+    raw_cv = cost_std / cost_mean if cost_mean > 0.0 else 0.0
+    cost_cv = _normalize_zero(raw_cv) if math.isfinite(raw_cv) else 0.0
+
     metadata = {
         "algorithm": algorithm_name,
-        "n_runs": n_runs,
-        "seeds": seeds,
-        "mean_solve_time_s": float(np.mean(solve_times)),
-        "std_solve_time_s": float(np.std(solve_times, ddof=1)) if n_runs > 1 else 0.0,
-        "cost_variance_eur2": kpis_with_confidence.total_cost_eur.std**2,
-        "cost_coefficient_of_variation": (
-            kpis_with_confidence.total_cost_eur.std
-            / kpis_with_confidence.total_cost_eur.mean
-            if kpis_with_confidence.total_cost_eur.mean > 0
-            else 0.0
-        ),
+        "n_runs": validated_n_runs,
+        "seeds": list(resolved_seeds),
+        "mean_solve_time_s": solve_time_ci.mean,
+        "std_solve_time_s": solve_time_ci.std,
+        "cost_variance_eur2": cost_variance,
+        "cost_coefficient_of_variation": cost_cv,
     }
 
     return SolutionWithConfidence(
         base_solution=solutions[0],  # First run as reference
         hourly_bands=hourly_bands,
         kpis_with_confidence=kpis_with_confidence,
-        seeds=seeds,
+        seeds=resolved_seeds,
         metadata=metadata,
     )
