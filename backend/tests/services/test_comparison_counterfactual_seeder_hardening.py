@@ -971,7 +971,13 @@ class TestAlgorithmComparisonServiceHardening:
                 inputs, ["rule_based"], timeout_seconds=float("nan")
             )
 
-        bad_inputs = _make_problem_inputs(demand=[1.0, float("nan"), 1.0, 1.0])
+        # ProblemInputs rejects non-finite forecasts at construction (#273); the
+        # service re-checks inputs built without validation.
+        with pytest.raises(ValueError, match="finite"):
+            _make_problem_inputs(demand=[1.0, float("nan"), 1.0, 1.0])
+        bad_inputs = inputs.model_copy(
+            update={"demand_forecast": [1.0, float("nan"), 1.0, 1.0]}
+        )
         with pytest.raises(ValueError, match="finite"):
             await service.compare_algorithms(bad_inputs, ["rule_based"])
 
