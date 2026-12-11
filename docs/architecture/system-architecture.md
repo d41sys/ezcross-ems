@@ -1,6 +1,6 @@
 # System architecture for the ezcross-ems platform
 
-> **Status: the structure was agreed by the owner on 2026-11-18** ([ADR 0014](../adr/0014-system-architecture-agreed.md)). What was agreed is the SysML model and the diagrams in [README.md](README.md). The sketch in section 1 is older background; where it differs from the model, the model wins. Sections 2 and 3 are the reasoning behind it. Sections 4 and 5 are still proposals. Decided earlier (2026-11-12, [ADR 0009](../adr/0009-run-locally-and-on-a-lab-server.md)): the platform runs **both** on a researcher's computer and on a lab server. No technology is named on purpose: boxes are responsibilities, and tools are chosen per box afterwards.
+> **Status: the structure was agreed by the owner on 2026-11-18** ([ADR 0014](../adr/0014-system-architecture-agreed.md)). What was agreed is the SysML model and the diagrams in [README.md](README.md). The sketch in section 1 is older background; where it differs from the model, the model wins. Sections 2 and 3 are the reasoning behind it. Section 5.3 (technology per box) is decided ([ADR 0018](../adr/0018-technology-stack-per-block.md)); other items in sections 4 and 5 stay proposals unless marked decided. Decided earlier (2026-11-12, [ADR 0009](../adr/0009-run-locally-and-on-a-lab-server.md)): the platform runs **both** on a researcher's computer and on a lab server. No technology is named on purpose: boxes are responsibilities, and tools are chosen per box afterwards.
 
 ## 1. Diagram (version 2)
 
@@ -96,12 +96,12 @@ Sources: the surveys in this folder, plus the service lists in the Docker Compos
 
 1. ~~**Local and server data**~~: decided 2026-11-12, separate ([ADR 0010](../adr/0010-keep-local-and-server-data-separate.md)).
 2. ~~**IoE direction**~~: decided, provide algorithms to IoE only ([ADR 0016](../adr/0016-ioe-algorithm-direction.md)).
-3. **Agreement on this diagram.**
-4. **Technology per box**, using the research in this folder as input.
+3. ~~**Agreement on this diagram.**~~: decided 2026-11-18 ([ADR 0014](../adr/0014-system-architecture-agreed.md)).
+4. ~~**Technology per box**~~: decided 2026-12-06 ([ADR 0018](../adr/0018-technology-stack-per-block.md)).
 
-## 5. Proposed design choices (not agreed)
+## 5. Design choices (proposals unless marked decided)
 
-One recommendation per choice. Evidence is in the linked reports; "unproven" marks what no test has confirmed yet.
+One recommendation or recorded decision per choice. Section 5.3 is decided in [ADR 0018](../adr/0018-technology-stack-per-block.md); other rows stay proposals unless marked decided. Evidence is in the linked reports; "unproven" marks what no test has confirmed yet.
 
 ### 5.1 Product shape
 
@@ -125,13 +125,15 @@ One recommendation per choice. Evidence is in the linked reports; "unproven" mar
 
 ### 5.3 Technology per box
 
-| Box | Recommendation | Status |
+> **Status: Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md), 2026-12-06). Every box below is decided on the current working stack, with measured spike evidence preserved verbatim and future Rust/Vite options retained as explicit revisit triggers.
+
+| Box | Decision | Status |
 |---|---|---|
-| UI | React + TypeScript built with Vite; xyflow, ECharts, MapLibre + deck.gl, three.js | Mostly installed already; Vite move is 4-6 weeks |
-| Desktop shell and local supervisor | **Window decided** ([ADR 0012](../adr/0012-desktop-window-electron.md)): Electron, replacing the `emswin` window of ADR 0008. **Supervisor open** (#229): port `emsd` (built on macOS-only launchd, Unix socket and Keychain) to Windows and Linux, or let Electron's main process start the services | Window: macOS measured, Windows and Linux not. Supervisor: not estimated |
-| API, jobs, scheduler, engines | Keep Python: FastAPI, Celery + Redis, PyTorch and the solvers | Exists, 1,195 tests |
-| Site model | One Rust library, also built for the browser and for Python | **Browser path tested** ([spike 205](../research/platform/spikes/205-site-model-wasm.md)): a 3-rule library loads under Next.js and Vite with no config, 47 KB gzipped, about 1.1 ms per 1,000-asset validation in Chromium. A full rule set, Firefox, Safari and the Python build are not measured |
-| Agent | Rust, own loop, tools over MCP | 10-12 weeks to match the current TypeScript agent. **Tool link tested** ([spike 206](../research/platform/spikes/206-agent-tool-link.md)): one API tool over MCP with the normal token; bad tokens refused with 401; 5-9 ms per call |
+| UI | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)): React + TypeScript on the existing Next.js App Router workbench; xyflow, ECharts, MapLibre + deck.gl (planned geo view), three.js, `@/components/ui` shadcn primitives ([ADR 0015](../adr/0015-desktop-design-system-on-existing-primitives.md)); Vite migration deferred | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)). Mostly installed already; Vite move is 4-6 weeks and deferred until a static-bundle need justifies it |
+| Desktop shell and local supervisor | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md); window per [ADR 0012](../adr/0012-desktop-window-electron.md)): Electron window paired with a cross-platform Python/Node local service supervisor (`desktop/electron` path), replacing macOS-only `emsd` (launchd, Unix socket, Keychain) and the `emswin` window of ADR 0008 | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)). Window: macOS measured ([spike 204](../research/platform/spikes/204-shell-test-macos.md)), Windows and Linux packaging and clean-account start/stop (#13, #229) tracked as validation/revisit gates |
+| API, jobs, scheduler, engines | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)): Keep Python: FastAPI, SQLAlchemy 2.0 + asyncpg, PostgreSQL 16, Celery + Redis, SciPy/HiGHS, PyTorch and `packages/ezcross-engine` ([ADR 0016](../adr/0016-ioe-algorithm-direction.md), [ADR 0017](../adr/0017-keep-dispatch-by-objective.md)) | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)). Exists, 1,195 tests (1,210 backend test functions counted in [reuse-inventory.md](../research/platform/reuse-inventory.md)) |
+| Site model | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)): Versioned canonical JSON Schema + RFC 8785 JCS contract with a shared validation corpus (`spec/site-validation-cases/` across backend, frontend, and harness); Rust/WASM retained as an optional drop-in accelerator, not a critical-path rewrite | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)). **Browser path tested** ([spike 205](../research/platform/spikes/205-site-model-wasm.md)): a 3-rule library loads under Next.js and Vite with no config, 47 KB gzipped, about 1.1 ms per 1,000-asset validation in Chromium. A full rule set, Firefox, Safari and the Python build are not measured |
+| Agent | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)): TypeScript `ezc-core` / `ezc-server` / `ezc-wire` in its own Bun process ([ADR 0007](../adr/0007-ezc-server-agent-host.md)) acting strictly through typed API tools with core-owned fail-closed approval gates; Python loop stays until 20/20 eval parity ([ADR 0011](../adr/0011-grow-the-platform-out-of-the-current-app.md)); Rust rewrite deferred | **Decided** ([ADR 0018](../adr/0018-technology-stack-per-block.md)). Rust rewrite would take 10-12 weeks to match the current TypeScript agent. **Tool link tested** ([spike 206](../research/platform/spikes/206-agent-tool-link.md)): one API tool over MCP with the normal token; bad tokens refused with 401; 5-9 ms per call |
 
 Shell evidence, both ways ([desktop-app-survey.md](../research/platform/desktop-app-survey.md) §3.4, [desktop-stack-comparison.md](../research/platform/desktop-stack-comparison.md) §4):
 
