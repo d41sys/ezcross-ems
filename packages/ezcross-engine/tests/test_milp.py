@@ -137,7 +137,8 @@ def test_troef_csv_export_matches_live_column_schema(tmp_path: Path) -> None:
         "Thermal_Demand",
     ]
     assert len(frame) == 24
-    assert frame["SOC"].between(0.1, 0.9).all()
+    # HiGHS may land a bound-active SoC a hair outside [soc_min, soc_max].
+    assert frame["SOC"].between(0.1 - 1e-6, 0.9 + 1e-6).all()
     assert frame["Thermal_Demand"].eq(0.0).all()
 
     output_path = tmp_path / "troef_result.csv"

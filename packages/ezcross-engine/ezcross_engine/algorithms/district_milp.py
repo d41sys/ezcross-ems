@@ -697,7 +697,9 @@ class DistrictMILP(OptimizationAlgorithm):
             solver_info = _find_solver()
             assert solver_info is not None
             solver_name, solver = solver_info
-            results = solver.solve(model, tee=False)
+            # Load only after checking termination: some solvers (appsi_highs)
+            # raise when asked to load an infeasible result.
+            results = solver.solve(model, tee=False, load_solutions=False)
             solve_time = round(time.perf_counter() - t0, 4)
 
             term = str(results.solver.termination_condition).lower()
@@ -709,6 +711,7 @@ class DistrictMILP(OptimizationAlgorithm):
                 return self._fallback(
                     scenario, reason=f"solver termination: {term}"
                 )
+            model.solutions.load_from(results)
 
             arrays = _extract_solution(
                 model, houses, price, export_price, dt_hours, horizon

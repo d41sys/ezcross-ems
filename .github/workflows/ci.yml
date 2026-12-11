@@ -60,6 +60,12 @@ jobs:
           uv run --no-sync pytest -q -m "not validation"
           --cov=app --cov-report=term-missing --cov-fail-under=55
           --deselect tests/test_forecast_tasks_api.py::test_forecast_covariates_crawl
+      - name: ezcross-engine tests
+        # The engine is installed editable in the backend env; pyomo + highspy let the
+        # district/network MILP tests run instead of skipping.
+        run: >-
+          uv run --no-sync --with pyomo --with highspy
+          pytest -q --noconftest ../packages/ezcross-engine/tests
 
   frontend:
     runs-on: ubuntu-latest
