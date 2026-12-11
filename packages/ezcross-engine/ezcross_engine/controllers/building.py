@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
+from typing import Literal
 
 from ezcross_engine.controllers.kpi import compute_kpis
 from ezcross_engine.controllers.state import (
@@ -13,8 +15,12 @@ from ezcross_engine.controllers.state import (
 )
 from ezcross_engine.timeseries import TimeSeries
 
+HvacMode = Literal["heating", "cooling", "off"]
 
-def _schedule_value(inputs: BuildingControllerInputs, prefix: str, at: datetime) -> float | None:
+
+def _schedule_value(
+    inputs: BuildingControllerInputs, prefix: str, at: datetime
+) -> float | None:
     suffix = "weekday" if at.weekday() < 5 else "weekend"
     return inputs.config.active_schedule(f"{prefix}_{suffix}", at)
 
@@ -37,7 +43,79 @@ def _aligned_or_zeros(
     return series.aligned_to(reference)
 
 
-def run_building_controller(inputs: BuildingControllerInputs) -> BuildingControllerRunResult:
+def _has_parameter(inputs: BuildingControllerInputs, name: str) -> bool:
+    if name in inputs.config.parameters:
+        return True
+    if inputs.archetype:
+        entry = inputs.config.calibrated_parameters.get(inputs.archetype)
+        if entry is not None and name in entry.overrides:
+            return True
+    return False
+
+
+def _validated_parameter(
+    inputs: BuildingControllerInputs,
+    name: str,
+    *,
+    min_value: float | None = None,
+    strictly_positive: bool = False,
+) -> float:
+    value = inputs.config.effective_parameter(name, inputs.archetype)
+    if isinstance(value, bool) or not math.isfinite(value):
+        raise ValueError(f"Controller parameter '{name}' must be finite, got {value!r}")
+    if strictly_positive and value <= 0.0:
+        raise ValueError(
+            f"Controller parameter '{name}' must be strictly positive, got {value}"
+        )
+    if min_value is not None and value < min_value:
+        raise ValueError(
+            f"Controller parameter '{name}' must be >= {min_value}, got {value}"
+        )
+    return value
+
+
+def _assert_finite_series(series: TimeSeries, name: str) -> None:
+    for idx, value in enumerate(series.values):
+        if isinstance(value, bool) or not math.isfinite(value):
+            raise ValueError(
+                f"Aligned series '{name}' has non-finite value "
+                f"at index {idx}: {value!r}"
+            )
+
+
+def _validate_configured_parameters(inputs: BuildingControllerInputs) -> None:
+    err_on = _validated_parameter(inputs, "ERRORON")
+    err_off = _validated_parameter(inputs, "ERROROFF")
+    if err_off > err_on:
+        raise ValueError(
+            f"Controller parameter 'ERROROFF' ({err_off}) must not exceed "
+            f"'ERRORON' ({err_on})"
+        )
+    _validated_parameter(inputs, "TRESHOLDTHEATER")
+    _validated_parameter(inputs, "TRESHOLDTCOOLER")
+    _validated_parameter(inputs, "U_A_TOTAL", min_value=0.0)
+    _validated_parameter(inputs, "C_TOTAL", strictly_positive=True)
+
+    for name, min_val, strict_pos in (
+        ("KHEAT", 0.0, False),
+        ("TIHEAT", None, True),
+        ("YMAXHEAT", 0.0, False),
+        ("KCOOL", 0.0, False),
+        ("TICOOL", None, True),
+        ("YMAXCOOL", 0.0, False),
+    ):
+        if _has_parameter(inputs, name):
+            _validated_parameter(
+                inputs,
+                name,
+                min_value=min_val,
+                strictly_positive=strict_pos,
+            )
+
+
+def run_building_controller(
+    inputs: BuildingControllerInputs,
+) -> BuildingControllerRunResult:
     """Pure controller loop with PI-like heating/cooling control."""
 
     demand = inputs.demand.aligned_to(inputs.demand)
@@ -62,6 +140,15 @@ def run_building_controller(inputs: BuildingControllerInputs) -> BuildingControl
         kind="outdoor_temperature",
     )
 
+    _assert_finite_series(demand, "demand")
+    _assert_finite_series(pv, "pv_generation")
+    _assert_finite_series(price, "price")
+    _assert_finite_series(carbon, "carbon_intensity")
+    _assert_finite_series(outdoor, "outdoor_temperature")
+
+    if demand.timestamps:
+        _validate_configured_parameters(inputs)
+
     state = BuildingControllerState(
         indoor_temperature_c=inputs.initial_indoor_temperature_c,
         heating_integral=0.0,
@@ -75,20 +162,21 @@ def run_building_controller(inputs: BuildingControllerInputs) -> BuildingControl
     for index, timestamp in enumerate(demand.timestamps):
         heating_setpoint = _schedule_value(inputs, "heating_setpoint", timestamp)
         cooling_setpoint = _schedule_value(inputs, "cooling_setpoint", timestamp)
-        indoor = state.indoor_temperature_c or inputs.initial_indoor_temperature_c
-
-        heat_error = (
-            heating_setpoint - indoor if heating_setpoint is not None else 0.0
-        )
-        cool_error = (
-            indoor - cooling_setpoint if cooling_setpoint is not None else 0.0
+        indoor = (
+            state.indoor_temperature_c
+            if state.indoor_temperature_c is not None
+            else inputs.initial_indoor_temperature_c
         )
 
-        err_on = inputs.config.effective_parameter("ERRORON", inputs.archetype)
-        err_off = inputs.config.effective_parameter("ERROROFF", inputs.archetype)
-        t_thr_h = inputs.config.effective_parameter("TRESHOLDTHEATER", inputs.archetype)
-        t_thr_c = inputs.config.effective_parameter("TRESHOLDTCOOLER", inputs.archetype)
+        heat_error = heating_setpoint - indoor if heating_setpoint is not None else 0.0
+        cool_error = indoor - cooling_setpoint if cooling_setpoint is not None else 0.0
 
+        err_on = _validated_parameter(inputs, "ERRORON")
+        err_off = _validated_parameter(inputs, "ERROROFF")
+        t_thr_h = _validated_parameter(inputs, "TRESHOLDTHEATER")
+        t_thr_c = _validated_parameter(inputs, "TRESHOLDTCOOLER")
+
+        mode: HvacMode
         if state.hvac_mode == "off":
             if heat_error > err_on and indoor < t_thr_h:
                 mode = "heating"
@@ -106,24 +194,30 @@ def run_building_controller(inputs: BuildingControllerInputs) -> BuildingControl
         heating_integral = state.heating_integral
         cooling_integral = state.cooling_integral
         if mode == "heating":
-            k_heat = inputs.config.effective_parameter("KHEAT", inputs.archetype)
-            ti_heat = inputs.config.effective_parameter("TIHEAT", inputs.archetype)
-            y_max_h = inputs.config.effective_parameter("YMAXHEAT", inputs.archetype) / 1000.0
+            k_heat = _validated_parameter(inputs, "KHEAT", min_value=0.0)
+            ti_heat = _validated_parameter(inputs, "TIHEAT", strictly_positive=True)
+            y_max_h = _validated_parameter(inputs, "YMAXHEAT", min_value=0.0) / 1000.0
             heating_integral += heat_error * dt_seconds
-            heating_output_kw = min(
-                y_max_h,
-                max(0.0, k_heat * heat_error / 1000.0 + (k_heat / ti_heat) * heating_integral / 1000.0),
+            raw_heat_kw = (
+                k_heat * heat_error / 1000.0
+                + (k_heat / ti_heat) * heating_integral / 1000.0
             )
+            if not math.isfinite(raw_heat_kw):
+                raise ValueError("Heating PI controller produced a non-finite output")
+            heating_output_kw = min(y_max_h, max(0.0, raw_heat_kw))
             cooling_integral = 0.0
         elif mode == "cooling":
-            k_cool = inputs.config.effective_parameter("KCOOL", inputs.archetype)
-            ti_cool = inputs.config.effective_parameter("TICOOL", inputs.archetype)
-            y_max_c = inputs.config.effective_parameter("YMAXCOOL", inputs.archetype) / 1000.0
+            k_cool = _validated_parameter(inputs, "KCOOL", min_value=0.0)
+            ti_cool = _validated_parameter(inputs, "TICOOL", strictly_positive=True)
+            y_max_c = _validated_parameter(inputs, "YMAXCOOL", min_value=0.0) / 1000.0
             cooling_integral += cool_error * dt_seconds
-            cooling_output_kw = min(
-                y_max_c,
-                max(0.0, k_cool * cool_error / 1000.0 + (k_cool / ti_cool) * cooling_integral / 1000.0),
+            raw_cool_kw = (
+                k_cool * cool_error / 1000.0
+                + (k_cool / ti_cool) * cooling_integral / 1000.0
             )
+            if not math.isfinite(raw_cool_kw):
+                raise ValueError("Cooling PI controller produced a non-finite output")
+            cooling_output_kw = min(y_max_c, max(0.0, raw_cool_kw))
             heating_integral = 0.0
 
         total_electric_kw = demand.values[index] + heating_output_kw + cooling_output_kw
@@ -131,16 +225,19 @@ def run_building_controller(inputs: BuildingControllerInputs) -> BuildingControl
         grid_import_kw = max(0.0, net_after_pv_kw)
         grid_export_kw = max(0.0, -net_after_pv_kw)
 
-        u_a = inputs.config.effective_parameter("U_A_TOTAL", inputs.archetype)
-        thermal_capacity = inputs.config.effective_parameter("C_TOTAL", inputs.archetype)
+        u_a = _validated_parameter(inputs, "U_A_TOTAL", min_value=0.0)
+        thermal_capacity = _validated_parameter(
+            inputs, "C_TOTAL", strictly_positive=True
+        )
         ambient = outdoor.values[index]
-        net_thermal_w = (
-            (heating_output_kw - cooling_output_kw) * 1000.0
-            - u_a * (indoor - ambient)
+        net_thermal_w = (heating_output_kw - cooling_output_kw) * 1000.0 - u_a * (
+            indoor - ambient
         )
         new_indoor = indoor + (net_thermal_w * dt_seconds) / thermal_capacity
+        if not math.isfinite(new_indoor):
+            raise ValueError("Thermal balance produced a non-finite indoor temperature")
 
-        flags = {
+        flags: dict[str, float | int | bool | str] = {
             "mode": mode,
             "heat_error": heat_error,
             "cool_error": cool_error,
@@ -158,8 +255,12 @@ def run_building_controller(inputs: BuildingControllerInputs) -> BuildingControl
                 cooling_output_kw=cooling_output_kw,
                 grid_import_kw=grid_import_kw,
                 grid_export_kw=grid_export_kw,
-                price_value=price.values[index] if inputs.price is not None else None,
-                carbon_value=carbon.values[index] if inputs.carbon_intensity is not None else None,
+                price_value=(price.values[index] if inputs.price is not None else None),
+                carbon_value=(
+                    carbon.values[index]
+                    if inputs.carbon_intensity is not None
+                    else None
+                ),
                 controller_flags=flags,
             )
         )
