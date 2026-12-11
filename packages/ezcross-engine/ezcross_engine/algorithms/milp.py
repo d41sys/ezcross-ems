@@ -449,10 +449,12 @@ def _build_scalars(
         pv_generation_kwh=total_pv,
         pv_curtailed_kwh=0.0,
         self_consumption_pct=(
-            onsite_pv_used / total_pv * 100.0 if total_pv > 0 else 0.0
+            min(100.0, onsite_pv_used / total_pv * 100.0) if total_pv > 0 else 0.0
         ),
         self_sufficiency_pct=(
-            onsite_pv_used / total_demand * 100.0 if total_demand > 0 else 0.0
+            min(100.0, onsite_pv_used / total_demand * 100.0)
+            if total_demand > 0
+            else 0.0
         ),
         bess_cycles=bess_cycles,
         bess_utilisation_pct=bess_utilisation,

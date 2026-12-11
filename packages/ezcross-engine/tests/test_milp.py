@@ -145,3 +145,40 @@ def test_troef_csv_export_matches_live_column_schema(tmp_path: Path) -> None:
 
     reloaded = pd.read_csv(output_path)
     assert_frame_equal(reloaded, frame, check_dtype=False)
+
+
+def test_milp_scalars_cap_self_sufficiency_when_battery_losses_absorb_pv() -> None:
+    # Issue #432: PV kept on site also covers battery conversion losses, so
+    # (PV - export) can exceed demand. Here 10 kWh PV meets 5 kWh demand and
+    # 5 kWh disappears into a lossy battery charge with no export: the raw
+    # ratio is 200 %, which KPIs (PercentFloat, <=100) used to reject.
+    import numpy as np
+
+    from ezcross_engine.algorithms.milp import _BatteryInputs, _build_scalars
+
+    vectors = {
+        "grid_import_kw": np.array([0.0]),
+        "grid_export_kw": np.array([0.0]),
+        "battery_charge_kw": np.array([5.0]),
+        "battery_discharge_kw": np.array([0.0]),
+        "demand_kw": np.array([5.0]),
+        "pv_kw": np.array([10.0]),
+    }
+    battery = _BatteryInputs(
+        capacity_kwh=10.0,
+        max_charge_kw=5.0,
+        max_discharge_kw=5.0,
+        soc_min_kwh=0.0,
+        soc_max_kwh=10.0,
+        initial_soc_kwh=0.0,
+        terminal_soc_kwh=0.0,
+        charge_efficiency=0.5,
+        discharge_efficiency=0.5,
+        cycle_budget=None,
+        ramp_kw_per_hour=None,
+    )
+
+    scalars = _build_scalars(vectors, battery, None, None, 1.0)
+
+    assert scalars["self_sufficiency_pct"] == 100.0
+    assert scalars["self_consumption_pct"] == 100.0
