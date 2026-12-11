@@ -10,7 +10,7 @@ import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,7 +71,7 @@ def _coerce_optional_finite_float(
     return _coerce_finite_float(value, field_name=field_name)
 
 
-def _is_non_string_sequence(value: object) -> bool:
+def _is_non_string_sequence(value: object) -> TypeGuard[Sequence[Any]]:
     """Return True if value is a Sequence other than str/bytes/bytearray."""
     return isinstance(value, Sequence) and not isinstance(
         value, str | bytes | bytearray
@@ -280,22 +280,33 @@ class ExplanationService:
         forecast_data: Mapping[str, Any] = (
             raw_forecast if isinstance(raw_forecast, Mapping) else {}
         )
-        import_prices = forecast_data.get("import_prices")
+        raw_tariffs = forecast_data.get("tariffs")
+        tariffs: Mapping[str, Any] = (
+            raw_tariffs if isinstance(raw_tariffs, Mapping) else {}
+        )
+        import_prices = tariffs.get("import_prices")
         if _is_non_string_sequence(import_prices) and hour < len(import_prices):
             price = _coerce_finite_float(
-                import_prices[hour], field_name="import_prices", default=0.20
+                import_prices[hour], field_name="tariffs.import_prices", default=0.20
             )
         else:
             price = 0.20
 
-        demand_forecast = forecast_data.get("demand_forecast")
-        if _is_non_string_sequence(demand_forecast) and hour < len(demand_forecast):
+        demand = forecast_data.get("demand")
+        if _is_non_string_sequence(demand) and hour < len(demand):
             demand_kw = _coerce_finite_float(
-                demand_forecast[hour], field_name="demand_forecast", default=0.0
+                demand[hour], field_name="demand", default=0.0
             )
         else:
-            demand_kw = _coerce_finite_float(
-                dispatch_hour.get("demand_kw"), field_name="demand_kw", default=0.0
+            # Runs saved without the demand series: recover it from the
+            # hour's energy balance.
+            demand_kw = max(
+                0.0,
+                pv_kw
+                + grid_import_kw
+                + battery_discharge_kw
+                - grid_export_kw
+                - battery_charge_kw,
             )
 
         if battery_discharge_kw > 0.1:

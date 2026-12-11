@@ -188,6 +188,17 @@ async def accept_invite(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This invite was issued for a different email address",
         )
+    if invite.role == WorkspaceRole.OWNER:
+        # Invites outlive the send-time check: the inviter must still be an
+        # OWNER when an OWNER invite is accepted.
+        inviter = await workspace_repository.get_member(
+            db, invite.workspace_id, invite.invited_by
+        )
+        if inviter is None or inviter.role != WorkspaceRole.OWNER:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only workspace owners can grant the OWNER role",
+            )
     # Check not already a member
     existing = await workspace_repository.get_member(db, invite.workspace_id, user_id)
     if existing is not None:

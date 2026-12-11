@@ -219,7 +219,7 @@ class TestExplanationServiceHardening:
                 }
             ],
             kpis={"total_cost": 5.0},
-            forecast_data={"import_prices": [0.38], "demand_forecast": [5.0]},
+            forecast_data={"tariffs": {"import_prices": [0.38]}, "demand": [5.0]},
         )
         service = ExplanationService(Mock())
         with patch(
@@ -251,7 +251,7 @@ class TestExplanationServiceHardening:
             status="COMPLETED",
             dispatch=[{"pv_kw": 1.0, "grid_import_kw": 1.0, "battery_soc": 0.5}],
             kpis={"total_cost": 1.0},
-            forecast_data={"import_prices": [0.25], "demand_forecast": [2.0]},
+            forecast_data={"tariffs": {"import_prices": [0.25]}, "demand": [2.0]},
         )
         shap_rec = SimpleNamespace(
             top_features=["price", "soc"],
@@ -335,12 +335,12 @@ class TestExplanationServiceHardening:
                     "grid_import_kw": 2.0,
                     "grid_export_kw": None,
                     "battery_soc": None,
-                    "demand_kw": 2.0,
                 }
             ],
             forecast_data=None,
         )
         ctx = service._build_context(sim, 0)
+        # No stored demand series: recovered from the hour's energy balance.
         assert ctx.demand_kw == 2.0
         assert ctx.pv_kw == 0.0
         assert ctx.soc is None

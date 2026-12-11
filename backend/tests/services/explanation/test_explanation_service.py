@@ -135,8 +135,10 @@ async def sample_simulation(db: AsyncSession, sample_user: User) -> Simulation:
         horizon_hours=24,
         dispatch=dispatch_data,
         forecast_data={
-            "import_prices": [0.35 if 18 <= h <= 20 else 0.12 for h in range(24)],
-            "demand_forecast": [5.0 if 18 <= h <= 20 else 2.0 for h in range(24)],
+            "tariffs": {
+                "import_prices": [0.35 if 18 <= h <= 20 else 0.12 for h in range(24)]
+            },
+            "demand": [5.0 if 18 <= h <= 20 else 2.0 for h in range(24)],
         },
         kpis={
             "total_cost": 15.50,

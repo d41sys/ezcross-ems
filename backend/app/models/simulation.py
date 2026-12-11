@@ -29,7 +29,7 @@ class Simulation(Base):
     bess_factor: Mapped[float] = mapped_column(default=1.0)
     power_contract_kw: Mapped[float | None] = mapped_column()
 
-    dispatch: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    dispatch: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     kpis: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     forecast_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     solve_time_s: Mapped[float | None] = mapped_column()

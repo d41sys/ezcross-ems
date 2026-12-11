@@ -123,37 +123,46 @@ def _make_rule(
     return None
 
 
+def _battery_capacity_kwh(forecast_data: dict[str, Any] | None) -> float:
+    """Total stored battery capacity from the runner's persisted asset specs."""
+    assets = (forecast_data or {}).get("assets") or []
+    return float(
+        sum(
+            asset.get("capacity_kwh") or 0.0
+            for asset in assets
+            if asset.get("asset_type") == "BATTERY"
+        )
+    )
+
+
 def extract_rules_from_dispatch(
-    dispatch: dict[str, Any],
+    dispatch: list[dict[str, Any]],
     forecast_data: dict[str, Any] | None = None,
 ) -> list[ExtractedRule]:
     """Extract rules by analyzing dispatch patterns.
 
-    Examines the dispatch schedule to derive conditional rules based on price,
-    SOC, and PV thresholds.
+    Reads the HourlyDispatch rows and forecast_data that simulation_runner
+    persists, and derives conditional rules based on price, SOC, and PV
+    thresholds.
     """
-    if not dispatch or not isinstance(dispatch, dict):
+    if not dispatch:
         return []
 
-    power_flow = dispatch.get("power_flow", dispatch.get("battery_power", []))
-    if not power_flow:
-        return []
-
-    prices: list[float] = []
-    soc_values: list[float] = []
-    pv_values: list[float] = []
-
-    if forecast_data:
-        prices = forecast_data.get("price_forecast", forecast_data.get("prices", []))
-        pv_values = forecast_data.get(
-            "pv_forecast_p50",
-            forecast_data.get("pv_forecast", []),
-        )
-        soc_values = forecast_data.get("soc_history", [])
-
-    if not prices:
-        prices = [0.20] * len(power_flow)
-
+    # Positive = charging, negative = discharging.
+    power_flow = [
+        row.get("battery_charge_kw", 0.0) - row.get("battery_discharge_kw", 0.0)
+        for row in dispatch
+    ]
+    pv_values: list[float] = [row.get("pv_kw", 0.0) for row in dispatch]
+    # battery_soc is stored in kWh; the SOC rules use fractions of capacity.
+    capacity_kwh = _battery_capacity_kwh(forecast_data)
+    soc_values: list[float] = (
+        [row.get("battery_soc", 0.0) / capacity_kwh for row in dispatch]
+        if capacity_kwh > 0.0
+        else []
+    )
+    tariffs = (forecast_data or {}).get("tariffs") or {}
+    prices: list[float] = tariffs.get("import_prices") or [0.20] * len(power_flow)
     charge, discharge, _idle = _classify_timesteps(power_flow)
     if not charge and not discharge:
         return []
@@ -231,7 +240,7 @@ async def extract_and_store_simulation_rules(
             "Simulation must be COMPLETED before extracting rules"
         )
 
-    dispatch = simulation.dispatch if simulation.dispatch else {}
+    dispatch = simulation.dispatch or []
     forecast_data = simulation.forecast_data if simulation.forecast_data else None
     rules = extract_rules_from_dispatch(dispatch, forecast_data)
 
