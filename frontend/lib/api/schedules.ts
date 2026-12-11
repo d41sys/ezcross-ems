@@ -57,6 +57,34 @@ function mapToRun(row: ScheduleApiRun): ScheduleRun {
   }
 }
 
+function encodePositiveIntId(value: number, name: string): string {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive integer`)
+  }
+  return encodeURIComponent(String(value))
+}
+
+function assertPositiveFiniteNumber(value: number, name: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new RangeError(`${name} must be a finite positive number`)
+  }
+  return value
+}
+
+function assertNonNegativeFiniteNumber(value: number, name: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${name} must be a finite non-negative number`)
+  }
+  return value
+}
+
+function assertNonEmptyName(value: string): string {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new RangeError('Schedule name must be a non-empty string')
+  }
+  return value.trim()
+}
+
 function mapToSchedule(row: ScheduleApiResponse): Schedule {
   return {
     id: row.id,
@@ -69,13 +97,13 @@ function mapToSchedule(row: ScheduleApiResponse): Schedule {
     nextRunAt: row.next_run_at,
     lastRunExperimentId: row.last_run_experiment_id,
     createdAt: row.created_at,
-    recentRuns: (row.recent_runs ?? []).map(mapToRun),
+    recentRuns: Array.isArray(row.recent_runs) ? row.recent_runs.map(mapToRun) : [],
   }
 }
 
 export async function getSchedules(token: string): Promise<Schedule[]> {
   const rows = await apiFetch<ScheduleApiResponse[]>('/api/v1/schedules', { token })
-  return rows.map(mapToSchedule)
+  return Array.isArray(rows) ? rows.map(mapToSchedule) : []
 }
 
 export async function createSchedule(
@@ -88,15 +116,29 @@ export async function createSchedule(
   },
   token: string,
 ): Promise<Schedule> {
+  const name = assertNonEmptyName(payload.name)
+  const intervalSeconds =
+    payload.intervalSeconds != null
+      ? assertPositiveFiniteNumber(payload.intervalSeconds, 'intervalSeconds')
+      : null
+  const startInSeconds =
+    payload.startInSeconds !== undefined
+      ? assertNonNegativeFiniteNumber(payload.startInSeconds, 'startInSeconds')
+      : 0
+  const cronExpression =
+    typeof payload.cronExpression === 'string'
+      ? payload.cronExpression.trim() || null
+      : null
+
   const row = await apiFetch<ScheduleApiResponse>('/api/v1/schedules', {
     method: 'POST',
     token,
     body: JSON.stringify({
-      name: payload.name,
+      name,
       template_config: payload.templateConfig,
-      interval_seconds: payload.intervalSeconds ?? null,
-      cron_expression: payload.cronExpression ?? null,
-      start_in_seconds: payload.startInSeconds ?? 0,
+      interval_seconds: intervalSeconds,
+      cron_expression: cronExpression,
+      start_in_seconds: startInSeconds,
     }),
   })
   return mapToSchedule(row)
@@ -107,18 +149,26 @@ export async function updateSchedule(
   patch: { enabled?: boolean; name?: string; intervalSeconds?: number },
   token: string,
 ): Promise<Schedule> {
-  const row = await apiFetch<ScheduleApiResponse>(`/api/v1/schedules/${id}`, {
+  const encodedId = encodePositiveIntId(id, 'scheduleId')
+  const name = patch.name !== undefined ? assertNonEmptyName(patch.name) : undefined
+  const intervalSeconds =
+    patch.intervalSeconds !== undefined
+      ? assertPositiveFiniteNumber(patch.intervalSeconds, 'intervalSeconds')
+      : undefined
+
+  const row = await apiFetch<ScheduleApiResponse>(`/api/v1/schedules/${encodedId}`, {
     method: 'PATCH',
     token,
     body: JSON.stringify({
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
-      ...(patch.name !== undefined ? { name: patch.name } : {}),
-      ...(patch.intervalSeconds !== undefined ? { interval_seconds: patch.intervalSeconds } : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...(intervalSeconds !== undefined ? { interval_seconds: intervalSeconds } : {}),
     }),
   })
   return mapToSchedule(row)
 }
 
 export async function deleteSchedule(id: number, token: string): Promise<void> {
-  await apiFetch<void>(`/api/v1/schedules/${id}`, { method: 'DELETE', token })
+  const encodedId = encodePositiveIntId(id, 'scheduleId')
+  await apiFetch<void>(`/api/v1/schedules/${encodedId}`, { method: 'DELETE', token })
 }

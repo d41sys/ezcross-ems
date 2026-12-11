@@ -52,133 +52,176 @@ export interface SimulationRunLibraryRead {
   completed_at: string | null
 }
 
+// ─── Library API — Validation Helpers ────────────────────────────────────────
+
+function assertPositiveIntId(value: number, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive integer`)
+  }
+  return value
+}
+
+function encodeIdSegment(value: number, name: string): string {
+  return encodeURIComponent(String(assertPositiveIntId(value, name)))
+}
+
+function normalizeQueryString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
 // ─── Library API — Datasets ──────────────────────────────────────────────────
 
-export function getLibraryDatasets(
+export async function getLibraryDatasets(
   token: string,
   workspaceId: number,
   params?: { search?: string; category?: string; tags?: string[] },
 ): Promise<DatasetRead[]> {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
   const qs = new URLSearchParams()
-  if (params?.search) qs.set('search', params.search)
-  if (params?.category) qs.set('category', params.category)
-  if (params?.tags?.length) qs.set('tags', params.tags.join(','))
+  const search = normalizeQueryString(params?.search)
+  const category = normalizeQueryString(params?.category)
+  const tags = Array.isArray(params?.tags)
+    ? params.tags
+        .map((tag) => normalizeQueryString(tag))
+        .filter((tag): tag is string => tag !== undefined)
+    : []
+  if (search) qs.set('search', search)
+  if (category) qs.set('category', category)
+  if (tags.length > 0) qs.set('tags', tags.join(','))
   const query = qs.toString() ? `?${qs.toString()}` : ''
   return apiFetch<DatasetRead[]>(`/library/datasets${query}`, {
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
     cache: 'no-store',
   })
 }
 
-export function uploadLibraryDataset(
+export async function uploadLibraryDataset(
   token: string,
   workspaceId: number,
   formData: FormData,
 ): Promise<DatasetRead> {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
   return apiFetch<DatasetRead>('/library/datasets', {
     method: 'POST',
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
     body: formData,
   })
 }
 
-export function getLibraryDataset(
+export async function getLibraryDataset(
   token: string,
   workspaceId: number,
   id: number,
 ): Promise<DatasetReadWithPreview> {
-  return apiFetch<DatasetReadWithPreview>(`/library/datasets/${id}`, {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
+  const encodedId = encodeIdSegment(id, 'datasetId')
+  return apiFetch<DatasetReadWithPreview>(`/library/datasets/${encodedId}`, {
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
     cache: 'no-store',
   })
 }
 
-export function deleteLibraryDataset(
+export async function deleteLibraryDataset(
   token: string,
   workspaceId: number,
   id: number,
 ): Promise<null> {
-  return apiFetch<null>(`/library/datasets/${id}`, {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
+  const encodedId = encodeIdSegment(id, 'datasetId')
+  return apiFetch<null>(`/library/datasets/${encodedId}`, {
     method: 'DELETE',
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
   })
 }
 
 // ─── Library API — References ────────────────────────────────────────────────
 
-export function getLibraryReferences(
+export async function getLibraryReferences(
   token: string,
   workspaceId: number,
   params?: { search?: string; ref_type?: string },
 ): Promise<ReferenceRead[]> {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
   const qs = new URLSearchParams()
-  if (params?.search) qs.set('search', params.search)
-  if (params?.ref_type) qs.set('ref_type', params.ref_type)
+  const search = normalizeQueryString(params?.search)
+  const refType = normalizeQueryString(params?.ref_type)
+  if (search) qs.set('search', search)
+  if (refType) qs.set('ref_type', refType)
   const query = qs.toString() ? `?${qs.toString()}` : ''
   return apiFetch<ReferenceRead[]>(`/library/references${query}`, {
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
     cache: 'no-store',
   })
 }
 
-export function createLibraryReference(
+export async function createLibraryReference(
   token: string,
   workspaceId: number,
   formData: FormData,
 ): Promise<ReferenceRead> {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
   return apiFetch<ReferenceRead>('/library/references', {
     method: 'POST',
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
     body: formData,
   })
 }
 
-export function updateLibraryReference(
+export async function updateLibraryReference(
   token: string,
   workspaceId: number,
   id: number,
   data: Partial<ReferenceRead>,
 ): Promise<ReferenceRead> {
-  return apiFetch<ReferenceRead>(`/library/references/${id}`, {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
+  const encodedId = encodeIdSegment(id, 'referenceId')
+  return apiFetch<ReferenceRead>(`/library/references/${encodedId}`, {
     method: 'PATCH',
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
     body: JSON.stringify(data),
   })
 }
 
-export function deleteLibraryReference(
+export async function deleteLibraryReference(
   token: string,
   workspaceId: number,
   id: number,
 ): Promise<null> {
-  return apiFetch<null>(`/library/references/${id}`, {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
+  const encodedId = encodeIdSegment(id, 'referenceId')
+  return apiFetch<null>(`/library/references/${encodedId}`, {
     method: 'DELETE',
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
   })
 }
 
 // ─── Library API — Simulations ───────────────────────────────────────────────
 
-export function getLibrarySimulations(
+export async function getLibrarySimulations(
   token: string,
   workspaceId: number,
   params?: { search?: string; algorithm?: string },
 ): Promise<SimulationRunLibraryRead[]> {
+  const validWorkspaceId = assertPositiveIntId(workspaceId, 'workspaceId')
   const qs = new URLSearchParams()
-  if (params?.search) qs.set('search', params.search)
-  if (params?.algorithm) qs.set('algorithm', params.algorithm)
+  const search = normalizeQueryString(params?.search)
+  const algorithm = normalizeQueryString(params?.algorithm)
+  if (search) qs.set('search', search)
+  if (algorithm) qs.set('algorithm', algorithm)
   const query = qs.toString() ? `?${qs.toString()}` : ''
   return apiFetch<SimulationRunLibraryRead[]>(`/library/simulations${query}`, {
     token,
-    workspaceId,
+    workspaceId: validWorkspaceId,
     cache: 'no-store',
   })
 }

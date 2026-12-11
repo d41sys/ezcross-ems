@@ -41,42 +41,58 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+function formatFixedOne(value: number): string {
+  const rounded = Number(value.toFixed(1))
+  return (rounded === 0 ? 0 : rounded).toFixed(1)
+}
+
 /**
  * Format a number as a power value with unit.
  * Values >= 1000 kW are converted to MW.
+ * Non-finite, null, or undefined inputs return an em-dash placeholder.
  */
-export function formatPower(kw: number): string {
+export function formatPower(kw: number | null | undefined): string {
+  if (typeof kw !== 'number' || !Number.isFinite(kw)) return '—'
   if (Math.abs(kw) >= 1000) {
-    return `${(kw / 1000).toFixed(1)} MW`
+    return `${formatFixedOne(kw / 1000)} MW`
   }
-  return `${kw.toFixed(1)} kW`
+  return `${formatFixedOne(kw)} kW`
 }
 
 /**
  * Format a number as an energy value with unit.
  * Values >= 1000 kWh are converted to MWh.
+ * Non-finite, null, or undefined inputs return an em-dash placeholder.
  */
-export function formatEnergy(kwh: number): string {
+export function formatEnergy(kwh: number | null | undefined): string {
+  if (typeof kwh !== 'number' || !Number.isFinite(kwh)) return '—'
   if (Math.abs(kwh) >= 1000) {
-    return `${(kwh / 1000).toFixed(1)} MWh`
+    return `${formatFixedOne(kwh / 1000)} MWh`
   }
-  return `${kwh.toFixed(1)} kWh`
+  return `${formatFixedOne(kwh)} kWh`
 }
 
 /**
  * Format floor area in m².
+ * Non-finite, negative, null, or undefined inputs return an em-dash placeholder.
  */
-export function formatArea(m2: number): string {
-  return `${Math.round(m2).toLocaleString()} m²`
+export function formatArea(m2: number | null | undefined): string {
+  if (typeof m2 !== 'number' || !Number.isFinite(m2) || m2 < 0) return '—'
+  const rounded = Math.round(m2)
+  const safe = rounded === 0 ? 0 : rounded
+  return `${safe.toLocaleString('en-GB')} m²`
 }
 
 /**
  * Format a byte count into a human-readable file size string.
- * Handles null by returning an em-dash placeholder.
+ * Handles null, undefined, negative, and non-finite inputs by returning an em-dash placeholder.
  */
-export function formatBytes(bytes: number | null): string {
-  if (bytes === null) return '—'
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+export function formatBytes(bytes: number | null | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—'
+  const safe = bytes === 0 ? 0 : bytes
+  const roundedBytes = Math.round(safe)
+  if (roundedBytes < 1024) return `${roundedBytes} B`
+  if (safe < 1024 * 1024) return `${formatFixedOne(safe / 1024)} KB`
+  if (safe < 1024 * 1024 * 1024) return `${formatFixedOne(safe / (1024 * 1024))} MB`
+  return `${formatFixedOne(safe / (1024 * 1024 * 1024))} GB`
 }

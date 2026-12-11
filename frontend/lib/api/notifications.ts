@@ -21,16 +21,27 @@ export interface UnreadNotificationCount {
   count: number
 }
 
-function clampNotificationLimit(limit: number): number {
+function clampNotificationLimit(limit: unknown): number | null {
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) return null
   return Math.min(100, Math.max(1, Math.trunc(limit)))
+}
+
+function encodePositiveIntId(value: number, name: string): string {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new RangeError(`${name} must be a positive integer`)
+  }
+  return encodeURIComponent(String(value))
 }
 
 function buildNotificationListPath(options: NotificationListOptions): string {
   const params = new URLSearchParams()
-  if (options.limit !== undefined) {
-    params.set('limit', String(clampNotificationLimit(options.limit)))
+  if (options?.limit !== undefined) {
+    const clamped = clampNotificationLimit(options.limit)
+    if (clamped !== null) {
+      params.set('limit', String(clamped))
+    }
   }
-  if (options.unreadOnly !== undefined) {
+  if (typeof options?.unreadOnly === 'boolean') {
     params.set('unread_only', String(options.unreadOnly))
   }
   const query = params.toString()
@@ -41,7 +52,7 @@ export function getNotifications(
   token: string,
   options: NotificationListOptions = {},
 ): Promise<Notification[]> {
-  return apiFetch<Notification[]>(buildNotificationListPath(options), {
+  return apiFetch<Notification[]>(buildNotificationListPath(options ?? {}), {
     token,
     cache: 'no-store',
   })
@@ -56,11 +67,12 @@ export function getUnreadNotificationCount(
   })
 }
 
-export function markNotificationRead(
+export async function markNotificationRead(
   token: string,
   notificationId: number,
 ): Promise<Notification> {
-  return apiFetch<Notification>(`/notifications/${notificationId}`, {
+  const encodedId = encodePositiveIntId(notificationId, 'notificationId')
+  return apiFetch<Notification>(`/notifications/${encodedId}`, {
     method: 'PATCH',
     token,
     body: JSON.stringify({ read: true }),
