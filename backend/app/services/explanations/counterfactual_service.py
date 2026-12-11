@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -105,11 +106,11 @@ async def approve_and_run_counterfactual(
     proposal_version: int,
     proposal_hash: str,
     idempotency_key: str,
-    user_id: int | None = None,
+    owner_id: int | None = None,
 ) -> CounterfactualRun:
     """Approve a proposal and create a counterfactual run atomically.
 
-    Validates ownership (when ``user_id`` is provided), version, and hash match
+    Validates ownership (when ``owner_id`` is provided), version, and hash
     before recording approval.
     """
     from sqlalchemy import select
@@ -119,11 +120,8 @@ async def approve_and_run_counterfactual(
     )
     proposal = result.scalar_one_or_none()
 
-    if proposal is None:
-        raise ValueError(f"Proposal {proposal_id} not found")
-
-    if user_id is not None and proposal.owner_id != user_id:
-        raise PermissionError("Not authorized to approve this counterfactual proposal")
+    if proposal is None or (owner_id is not None and proposal.owner_id != owner_id):
+        raise LookupError(f"Proposal {proposal_id} not found")
 
     if proposal.version != proposal_version:
         raise ValueError(
@@ -141,6 +139,9 @@ async def approve_and_run_counterfactual(
 
     # Record approval
     proposal.state = CounterfactualProposalState.APPROVED
+    if owner_id is not None:
+        proposal.approved_by = owner_id
+    proposal.approved_at = datetime.now(UTC)
 
     # Create the run
     run = CounterfactualRun(

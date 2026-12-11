@@ -121,6 +121,31 @@ async def get_artifact(
 
 
 @router.get(
+    "/explanation-artifacts/{artifact_id}/blocks",
+    response_model=list[BlockResponse],
+)
+async def list_artifact_blocks(
+    artifact_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[BlockResponse]:
+    """List all evidence blocks stored for an explanation artifact."""
+    from app.repositories.explanation_artifact_repository import (
+        get_artifact as get_artifact_repo,
+    )
+    from app.repositories.explanation_artifact_repository import (
+        list_blocks as list_blocks_repo,
+    )
+
+    artifact = await get_artifact_repo(db, artifact_id, current_user.id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+
+    blocks = await list_blocks_repo(db, artifact_id)
+    return [BlockResponse.model_validate(b) for b in blocks]
+
+
+@router.get(
     "/explanation-artifacts/{artifact_id}/blocks/{block_id}",
     response_model=BlockResponse,
 )
@@ -175,15 +200,21 @@ async def create_counterfactual(
             detail="Join or create a workspace before proposing counterfactuals",
         )
 
-    proposal = await create_counterfactual_proposal_for_experiment(
-        db,
-        workspace_id=workspace_id,
-        owner_id=current_user.id,
-        baseline_experiment_id=experiment_id,
-        parameter_changes=payload.parameter_changes,
-        held_fixed=payload.held_fixed,
-        constraints=payload.constraints,
-    )
+    try:
+        proposal = await create_counterfactual_proposal_for_experiment(
+            db,
+            workspace_id=workspace_id,
+            owner_id=current_user.id,
+            baseline_experiment_id=experiment_id,
+            parameter_changes=payload.parameter_changes,
+            held_fixed=payload.held_fixed,
+            constraints=payload.constraints,
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(e),
+        )
     return CounterfactualProposalResponse.model_validate(proposal)
 
 
@@ -206,13 +237,13 @@ async def run_counterfactual(
             proposal_version=payload.proposal_version,
             proposal_hash=payload.proposal_hash,
             idempotency_key=payload.idempotency_key,
-            user_id=current_user.id,
+            owner_id=current_user.id,
         )
         return CounterfactualRunResponse.model_validate(run)
-    except PermissionError as e:
+    except LookupError:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=str(e),
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Proposal not found",
         )
     except ValueError as e:
         raise HTTPException(
