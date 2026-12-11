@@ -2,11 +2,38 @@
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from ezcross_engine.timeseries import TimeSeries
+from ezcross_engine.timeseries import FiniteFloat, PositiveInt, TimeSeries
+
+
+def _reject_bool(value: object) -> object:
+    if isinstance(value, bool) or type(value).__name__ in ("bool", "bool_"):
+        raise ValueError("Boolean value is not allowed for a numeric field")
+    return value
+
+
+NonNegativeFloat = Annotated[
+    float, BeforeValidator(_reject_bool), Field(ge=0.0, allow_inf_nan=False)
+]
+
+
+def _coerce_legacy_float_tuple(values: object, *, field_name: str) -> tuple[float, ...]:
+    if not isinstance(values, (tuple, list)):
+        raise ValueError(f"{field_name} must be a sequence of finite floats")
+    result: list[float] = []
+    for item in values:
+        if isinstance(item, bool) or type(item).__name__ in ("bool", "bool_"):
+            raise ValueError(f"{field_name} must not contain boolean values")
+        num = float(item)
+        if not math.isfinite(num):
+            raise ValueError(f"{field_name} must contain only finite floats")
+        result.append(num)
+    return tuple(result)
 
 
 def _legacy_timestamps(length: int, cadence_minutes: int) -> tuple[datetime, ...]:
@@ -19,10 +46,10 @@ class EnergyProfile(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    values: tuple[float, ...] = Field(default_factory=tuple)
+    values: tuple[FiniteFloat, ...] = Field(default_factory=tuple)
     carrier: str = Field(default="electricity")
     unit: str = Field(default="kWh")
-    cadence_minutes: int = Field(default=60, gt=0)
+    cadence_minutes: PositiveInt = Field(default=60)
 
     @property
     def horizon_hours(self) -> int:
@@ -30,7 +57,7 @@ class EnergyProfile(BaseModel):
 
     @property
     def total(self) -> float:
-        return sum(self.values)
+        return math.fsum(self.values)
 
     @property
     def peak(self) -> float:
@@ -49,9 +76,9 @@ class EnergyProfile(BaseModel):
 class WeatherData(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    temperature_c: tuple[float, ...]
-    irradiance_wm2: tuple[float, ...] | None = None
-    wind_speed_ms: tuple[float, ...] | None = None
+    temperature_c: tuple[FiniteFloat, ...]
+    irradiance_wm2: tuple[NonNegativeFloat, ...] | None = None
+    wind_speed_ms: tuple[NonNegativeFloat, ...] | None = None
     country: str = "NL"
 
     @model_validator(mode="after")
@@ -75,8 +102,8 @@ class WeatherData(BaseModel):
 class PricingSchedule(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    import_prices: tuple[float, ...]
-    export_prices: tuple[float, ...]
+    import_prices: tuple[FiniteFloat, ...]
+    export_prices: tuple[FiniteFloat, ...]
 
     @model_validator(mode="after")
     def _validate_lengths(self) -> PricingSchedule:
@@ -95,7 +122,7 @@ class PricingSchedule(BaseModel):
 class CarbonIntensity(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    values: tuple[float, ...]
+    values: tuple[NonNegativeFloat, ...]
     country: str = "NL"
 
     @property
@@ -127,16 +154,20 @@ class ForecastBundle(BaseModel):
             return payload
 
         if "demand" in payload and isinstance(payload["demand"], tuple):
-            length = len(payload["demand"])
+            demand_values = _coerce_legacy_float_tuple(
+                payload["demand"], field_name="demand"
+            )
             payload["demand"] = TimeSeries(
-                timestamps=_legacy_timestamps(length, 60),
-                values=tuple(float(v) for v in payload["demand"]),
+                timestamps=_legacy_timestamps(len(demand_values), 60),
+                values=demand_values,
                 unit="kW",
                 cadence_minutes=60,
                 kind="electric_demand",
             )
         if "pv_p50" in payload and "pv" not in payload:
-            pv_values = tuple(float(v) for v in payload["pv_p50"])
+            pv_values = _coerce_legacy_float_tuple(
+                payload["pv_p50"], field_name="pv_p50"
+            )
             payload["pv"] = TimeSeries(
                 timestamps=_legacy_timestamps(len(pv_values), 60),
                 values=pv_values,
@@ -144,8 +175,18 @@ class ForecastBundle(BaseModel):
                 cadence_minutes=60,
                 kind="pv_generation",
             )
-        if "pricing" in payload and payload["pricing"] is not None and "price" not in payload:
-            pricing: PricingSchedule = payload["pricing"]
+        if (
+            "pricing" in payload
+            and payload["pricing"] is not None
+            and "price" not in payload
+        ):
+            raw_pricing = payload["pricing"]
+            pricing = (
+                raw_pricing
+                if isinstance(raw_pricing, PricingSchedule)
+                else PricingSchedule.model_validate(raw_pricing)
+            )
+            payload["pricing"] = pricing
             payload["price"] = TimeSeries(
                 timestamps=_legacy_timestamps(len(pricing.import_prices), 60),
                 values=pricing.import_prices,
@@ -169,8 +210,18 @@ class ForecastBundle(BaseModel):
                 cadence_minutes=60,
                 kind="co2_intensity",
             )
-        if "weather" in payload and payload["weather"] is not None and "outdoor_temperature" not in payload:
-            weather: WeatherData = payload["weather"]
+        if (
+            "weather" in payload
+            and payload["weather"] is not None
+            and "outdoor_temperature" not in payload
+        ):
+            raw_weather = payload["weather"]
+            weather = (
+                raw_weather
+                if isinstance(raw_weather, WeatherData)
+                else WeatherData.model_validate(raw_weather)
+            )
+            payload["weather"] = weather
             payload["outdoor_temperature"] = TimeSeries(
                 timestamps=_legacy_timestamps(len(weather.temperature_c), 60),
                 values=weather.temperature_c,
@@ -183,15 +234,36 @@ class ForecastBundle(BaseModel):
     @model_validator(mode="after")
     def _check_alignment(self) -> ForecastBundle:
         ref = self.demand.timestamps
-        for name, ts in [
+        ref_cadence = self.demand.cadence_minutes
+        for name, ts in (
             ("pv", self.pv),
             ("price", self.price),
             ("carbon", self.carbon),
             ("outdoor_temperature", self.outdoor_temperature),
             ("pricing_export", self.pricing_export),
-        ]:
-            if ts is not None and ts.aligned_to(self.demand).timestamps != ref:
-                raise ValueError(f"{name} timestamps do not align to demand")
+        ):
+            if ts is None:
+                continue
+            if ts.timestamps != ref:
+                raise ValueError(
+                    f"{name} timestamps (len={len(ts.timestamps)}) do not align to "
+                    f"demand timestamps (len={len(ref)})"
+                )
+            if ts.cadence_minutes != ref_cadence:
+                raise ValueError(
+                    f"{name} cadence_minutes ({ts.cadence_minutes}) != "
+                    f"demand cadence_minutes ({ref_cadence})"
+                )
+        if self.weather is not None and self.weather.horizon_hours != len(ref):
+            raise ValueError(
+                f"weather length ({self.weather.horizon_hours}) != "
+                f"demand length ({len(ref)})"
+            )
+        if self.pricing is not None and self.pricing.horizon_hours != len(ref):
+            raise ValueError(
+                f"pricing length ({self.pricing.horizon_hours}) != "
+                f"demand length ({len(ref)})"
+            )
         return self
 
     @property
@@ -211,9 +283,20 @@ class ForecastBundle(BaseModel):
         return self.pv.values
 
     def slice(self, start: int, stop: int) -> ForecastBundle:
-        def _slice(ts: TimeSeries | None) -> TimeSeries | None:
-            if ts is None:
-                return None
+        if (
+            isinstance(start, bool)
+            or isinstance(stop, bool)
+            or not isinstance(start, int)
+            or not isinstance(stop, int)
+        ):
+            raise ValueError("slice indices start and stop must be integers")
+        n = self.horizon_hours
+        if start < 0 or stop < start or stop > n:
+            raise ValueError(
+                f"Invalid slice bounds [{start}:{stop}] for forecast length {n}"
+            )
+
+        def _slice_required(ts: TimeSeries) -> TimeSeries:
             return TimeSeries(
                 timestamps=ts.timestamps[start:stop],
                 values=ts.values[start:stop],
@@ -222,13 +305,45 @@ class ForecastBundle(BaseModel):
                 kind=ts.kind,
             )
 
+        def _slice_optional(ts: TimeSeries | None) -> TimeSeries | None:
+            if ts is None:
+                return None
+            return _slice_required(ts)
+
+        sliced_weather = (
+            WeatherData(
+                temperature_c=self.weather.temperature_c[start:stop],
+                irradiance_wm2=(
+                    self.weather.irradiance_wm2[start:stop]
+                    if self.weather.irradiance_wm2 is not None
+                    else None
+                ),
+                wind_speed_ms=(
+                    self.weather.wind_speed_ms[start:stop]
+                    if self.weather.wind_speed_ms is not None
+                    else None
+                ),
+                country=self.weather.country,
+            )
+            if self.weather is not None
+            else None
+        )
+        sliced_pricing = (
+            PricingSchedule(
+                import_prices=self.pricing.import_prices[start:stop],
+                export_prices=self.pricing.export_prices[start:stop],
+            )
+            if self.pricing is not None
+            else None
+        )
+
         return ForecastBundle(
-            demand=_slice(self.demand),
-            pv=_slice(self.pv),
-            price=_slice(self.price),
-            carbon=_slice(self.carbon),
-            outdoor_temperature=_slice(self.outdoor_temperature),
-            weather=self.weather,
-            pricing=self.pricing,
-            pricing_export=_slice(self.pricing_export),
+            demand=_slice_required(self.demand),
+            pv=_slice_required(self.pv),
+            price=_slice_optional(self.price),
+            carbon=_slice_optional(self.carbon),
+            outdoor_temperature=_slice_optional(self.outdoor_temperature),
+            weather=sliced_weather,
+            pricing=sliced_pricing,
+            pricing_export=_slice_optional(self.pricing_export),
         )

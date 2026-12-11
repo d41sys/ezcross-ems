@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from ezcross_engine.data import ForecastBundle
 from ezcross_engine.district import District
+from ezcross_engine.timeseries import FiniteFloat, PositiveInt
+
+
+def _reject_bool(value: object) -> object:
+    if isinstance(value, bool) or type(value).__name__ in ("bool", "bool_"):
+        raise ValueError("Boolean value is not allowed for a numeric field")
+    return value
+
+
+HorizonHoursInt = Annotated[int, BeforeValidator(_reject_bool), Field(ge=1, le=8760)]
+NonNegativeInt = Annotated[int, BeforeValidator(_reject_bool), Field(ge=0)]
 
 
 class Scenario(BaseModel):
@@ -18,14 +29,16 @@ class Scenario(BaseModel):
     name: str
     district: District
     forecasts: ForecastBundle
-    horizon_hours: int = Field(ge=1, le=8760, default=168)
-    start_offset_hours: int = Field(ge=0, default=0)
-    runtime_cadence_minutes: int = Field(default=60, gt=0)
-    overrides: dict[str, float] = Field(default_factory=dict)
+    horizon_hours: HorizonHoursInt = 168
+    start_offset_hours: NonNegativeInt = 0
+    runtime_cadence_minutes: PositiveInt = 60
+    overrides: dict[str, FiniteFloat] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _check_horizon_fits(self) -> Scenario:
+        if not self.name.strip():
+            raise ValueError("Scenario name must be a non-empty string")
         end = self.start_offset_hours + self.horizon_hours
         if end > self.forecasts.horizon_hours:
             raise ValueError(

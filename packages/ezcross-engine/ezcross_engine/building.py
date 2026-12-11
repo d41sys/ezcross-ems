@@ -11,11 +11,21 @@ results via HourlyDispatch records, never mutating the building.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+import math
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ezcross_engine.controllers.config import BuildingControllerConfig
 from ezcross_engine.data import EnergyProfile
-from ezcross_engine.devices import Battery, Device, DeviceType, HeatPump, SolarPV
+from ezcross_engine.devices import (
+    Battery,
+    Device,
+    DeviceType,
+    HeatPump,
+    NonNegativeFloat,
+    PositiveFloat,
+    SolarPV,
+)
 
 
 class FlexibilityBand(BaseModel):
@@ -23,14 +33,23 @@ class FlexibilityBand(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    flex_up: tuple[float, ...] = Field(
+    flex_up: tuple[NonNegativeFloat, ...] = Field(
         description="Upward flexibility per hour (kW): how much load can be shed or "
         "BESS can discharge above baseline."
     )
-    flex_down: tuple[float, ...] = Field(
+    flex_down: tuple[NonNegativeFloat, ...] = Field(
         description="Downward flexibility per hour (kW): how much load can be added or "
         "BESS can charge below baseline."
     )
+
+    @model_validator(mode="after")
+    def _validate_lengths(self) -> FlexibilityBand:
+        if len(self.flex_up) != len(self.flex_down):
+            raise ValueError(
+                f"flex_up length ({len(self.flex_up)}) != "
+                f"flex_down length ({len(self.flex_down)})"
+            )
+        return self
 
     @property
     def horizon_hours(self) -> int:
@@ -74,7 +93,7 @@ class Building(BaseModel):
         description="RESIDENTIAL | OFFICE | SCHOOL | RETAIL | HOTEL | "
         "WAREHOUSE | PRODUCTION | MIXED",
     )
-    floor_area_m2: float = Field(default=100.0, gt=0.0)
+    floor_area_m2: PositiveFloat = Field(default=100.0)
 
     # Time-series data
     energy_profile: EnergyProfile = Field(
@@ -93,6 +112,37 @@ class Building(BaseModel):
     extra_devices: tuple[Device, ...] = Field(default_factory=tuple)
     controller_config: BuildingControllerConfig | None = Field(default=None)
 
+    @model_validator(mode="after")
+    def _validate_building(self) -> Building:
+        if not self.name.strip():
+            raise ValueError("Building name must be a non-empty string")
+        if self.pv_generation is not None:
+            if len(self.pv_generation.values) != len(self.energy_profile.values):
+                raise ValueError(
+                    f"pv_generation length ({len(self.pv_generation.values)}) != "
+                    f"energy_profile length ({len(self.energy_profile.values)})"
+                )
+            if (
+                self.pv_generation.cadence_minutes
+                != self.energy_profile.cadence_minutes
+            ):
+                raise ValueError(
+                    "pv_generation cadence_minutes "
+                    f"({self.pv_generation.cadence_minutes}) != "
+                    "energy_profile cadence_minutes "
+                    f"({self.energy_profile.cadence_minutes})"
+                )
+        seen_names: set[str] = set()
+        for device in self.all_devices:
+            if not device.name:
+                continue
+            if device.name in seen_names:
+                raise ValueError(
+                    f"Duplicate device name {device.name!r} in building {self.name!r}"
+                )
+            seen_names.add(device.name)
+        return self
+
     # ── Derived properties ────────────────────────────────────────────────────
 
     @property
@@ -101,7 +151,7 @@ class Building(BaseModel):
 
     @property
     def net_load(self) -> tuple[float, ...]:
-        """Demand minus PV generation, floored at 0 (kWh/h).
+        """Demand minus PV generation (kWh/h).
 
         If no PV generation profile is attached, returns raw demand.
         Negative values (surplus PV) are preserved — algorithms decide
@@ -110,7 +160,9 @@ class Building(BaseModel):
         demand = self.energy_profile.values
         if self.pv_generation is None:
             return demand
-        return tuple(d - pv for d, pv in zip(demand, self.pv_generation.values))
+        return tuple(
+            d - pv for d, pv in zip(demand, self.pv_generation.values, strict=True)
+        )
 
     @property
     def all_devices(self) -> tuple[Device, ...]:
@@ -127,29 +179,37 @@ class Building(BaseModel):
 
     @property
     def has_storage(self) -> bool:
-        return self.battery is not None
+        return any(isinstance(d, Battery) for d in self.all_devices)
 
     @property
     def total_pv_kw(self) -> float:
-        return self.pv.nominal_kw if self.pv is not None else 0.0
+        return math.fsum(
+            d.nominal_kw for d in self.all_devices if isinstance(d, SolarPV)
+        )
 
     @property
     def total_storage_kwh(self) -> float:
-        return self.battery.capacity_kwh if self.battery is not None else 0.0
+        return math.fsum(
+            d.capacity_kwh for d in self.all_devices if isinstance(d, Battery)
+        )
 
     def flexibility_band(self) -> FlexibilityBand:
         """Hour-by-hour flexibility headroom from the attached BESS.
 
-        Returns zero-filled bands if no battery is present.
+        Returns zero-filled bands if no usable battery is present.
         """
         n = self.horizon_hours
-        if self.battery is None:
+        usable_batteries = [
+            d for d in self.all_devices if isinstance(d, Battery) and d.usable_kwh > 0.0
+        ]
+        if not usable_batteries:
             zeros: tuple[float, ...] = tuple(0.0 for _ in range(n))
             return FlexibilityBand(flex_up=zeros, flex_down=zeros)
 
-        bess = self.battery
-        up = tuple(bess.max_discharge_kw for _ in range(n))
-        down = tuple(bess.max_charge_kw for _ in range(n))
+        up_kw = math.fsum(b.max_discharge_kw for b in usable_batteries)
+        down_kw = math.fsum(b.max_charge_kw for b in usable_batteries)
+        up = tuple(up_kw for _ in range(n))
+        down = tuple(down_kw for _ in range(n))
         return FlexibilityBand(flex_up=up, flex_down=down)
 
     def summary(self) -> dict[str, object]:
