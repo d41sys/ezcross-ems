@@ -75,6 +75,33 @@ describe('ScheduleResultCard', () => {
     expect(screen.getByText('Feed timed out')).toBeInTheDocument()
   })
 
+  it('lists the five most recent runs newest first, as the API orders recent_runs', () => {
+    // `GET /api/v1/schedules` returns recent_runs ordered by created_at desc (newest first).
+    const recentRuns = [6, 5, 4, 3, 2, 1].map((n) => ({
+      id: n,
+      status: 'failed',
+      createdAt: `2026-08-0${n}T06:00:00Z`,
+      durationSec: null,
+      metrics: null,
+      errorMessage: `Run ${n} failed`,
+    }))
+    render(
+      <ScheduleResultCard
+        schedule={{ ...BASE_SCHEDULE, recentRuns }}
+        onToggle={() => {}}
+        onDelete={() => {}}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /6 runs/ }))
+    // The newest run is shown and the oldest of the six is the one cut off.
+    expect(screen.getByText('Run 6 failed')).toBeInTheDocument()
+    expect(screen.queryByText('Run 1 failed')).not.toBeInTheDocument()
+    const newest = screen.getByText('Run 6 failed')
+    const older = screen.getByText('Run 2 failed')
+    expect(newest.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('invokes onToggle and onDelete callbacks on click', () => {
     const onToggle = vi.fn()
     const onDelete = vi.fn()

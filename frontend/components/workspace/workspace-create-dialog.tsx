@@ -3,6 +3,7 @@
 import { useState, type ChangeEvent } from 'react'
 import { FolderOpen, Plus } from '@/components/ui/solar-icons'
 import {
+  Alert,
   Button,
   Dialog,
   DialogBody,
@@ -37,10 +38,12 @@ export function WorkspaceCreateDialog({
     description: '',
   })
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   async function handleCreate() {
     if (!draft.name.trim() || submitting) return
     setSubmitting(true)
+    setError(null)
     try {
       await onCreateWorkspace({
         name: draft.name.trim(),
@@ -48,6 +51,9 @@ export function WorkspaceCreateDialog({
       })
       setDraft({ name: '', description: '' })
       onOpenChange(false)
+    } catch (err) {
+      // Keep the dialog open with the draft so the user can retry.
+      setError(err instanceof Error ? err.message : 'Failed to create workspace')
     } finally {
       setSubmitting(false)
     }
@@ -75,6 +81,7 @@ export function WorkspaceCreateDialog({
         </div>
         <DialogBody className="m-0 px-5 py-4">
           <Form id="create-workspace-form" onSubmit={() => void handleCreate()} className="gap-3.5">
+            {error && <Alert variant="danger" description={error} />}
             <Input
               label="Workspace name"
               aria-label="New workspace name"

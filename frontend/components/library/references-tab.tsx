@@ -173,6 +173,7 @@ function CreateReferenceDialog({
       onCreated(result)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create reference')
+    } finally {
       setLoading(false)
     }
   }
@@ -533,11 +534,8 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
             </TableHeader>
             <TableBody>
               {paginated.map((ref) => {
-                const linkHref =
-                  ref.url ??
-                  (ref.file_path
-                    ? `/api/v1/library/references/${ref.id}/file`
-                    : undefined)
+                // Only external URLs open: the API serves no download route for attached files.
+                const linkHref = ref.url
 
                 return (
                   <TableRow key={ref.id}>
@@ -629,11 +627,7 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
             aria-label="References list"
           >
             {paginated.map((ref) => {
-              const linkHref =
-                ref.url ??
-                (ref.file_path
-                  ? `/api/v1/library/references/${ref.id}/file`
-                  : undefined)
+              const linkHref = ref.url
 
               return (
                 <Card key={ref.id} as="div" role="listitem">

@@ -87,10 +87,10 @@ export const ScheduleResultCard = memo(function ScheduleResultCard({
     }
   }
 
-  // Most recent first. Compact rows show only time + label, so the label carries status, duration and detail.
+  // The API sends `recentRuns` newest first: the five most recent runs, newest on top.
+  // Compact rows show only time + label, so the label carries status, duration and detail.
   const timelineItems: TimelineItem[] = recentRuns
-    .slice(-5)
-    .reverse()
+    .slice(0, 5)
     .map((run) => {
       const detail = run.errorMessage
         ?? (run.metrics?.rmse != null

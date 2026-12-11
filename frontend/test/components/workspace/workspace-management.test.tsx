@@ -1,9 +1,15 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WorkspaceManagementPanel } from '@/components/workspace/workspace-management-panel'
 import { WorkspacesClient } from '@/components/workspace/workspaces-client'
-import { createWorkspace, getWorkspaces } from '@/lib/api/workspaces'
+import {
+  createWorkspace,
+  createWorkspaceInvite,
+  getWorkspaceMembers,
+  getWorkspaces,
+} from '@/lib/api/workspaces'
+import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Workspace, WorkspaceInvite, WorkspaceMember } from '@/types/workspace'
 
 vi.mock('@/lib/api/workspaces', () => ({
@@ -129,7 +135,7 @@ describe('WorkspaceManagementPanel', () => {
     })
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: /invites/i }))
-    fireEvent.change(screen.getByLabelText('Invite email'), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Email address' }), {
       target: { value: 'new-user@digires.eu' },
     })
     fireEvent.click(screen.getByRole('button', { name: /send invite/i }))
@@ -172,5 +178,70 @@ describe('WorkspacesClient', () => {
       name: 'Antwerpen Nieuw Zuid',
       description: '',
     })
+  })
+})
+
+describe('WorkspacesClient failures and workspace switches', () => {
+  const other: Workspace = { ...workspace, id: 8, name: 'Uppsala Lab', slug: 'uppsala-lab' }
+
+  beforeEach(() => {
+    useWorkspaceStore.setState({ activeWorkspaceId: null, workspaces: [] })
+    vi.mocked(getWorkspaces).mockResolvedValue([workspace, other])
+  })
+
+  afterEach(() => {
+    vi.mocked(getWorkspaceMembers).mockImplementation(async () => [])
+  })
+
+  it('keeps the create dialog open with the draft and the error when creation fails', async () => {
+    vi.mocked(createWorkspace).mockRejectedValue(new Error('Slug already taken'))
+    render(<WorkspacesClient token="t" />)
+    await screen.findByRole('radio', { name: 'District Lab' })
+
+    fireEvent.click(screen.getByRole('button', { name: /new workspace/i }))
+    fireEvent.change(await screen.findByLabelText('New workspace name'), {
+      target: { value: 'Duplicate Lab' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /create workspace/i }))
+
+    // The failure must not read as success: the dialog stays open, the typed name stays, the reason shows.
+    expect(await screen.findByText('Slug already taken')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByLabelText('New workspace name')).toHaveValue('Duplicate Lab')
+  })
+
+  it('keeps the typed email when sending an invite fails', async () => {
+    vi.mocked(createWorkspaceInvite).mockRejectedValue(new Error('Invite quota reached'))
+    render(<WorkspacesClient token="t" />)
+    await screen.findByRole('radio', { name: 'District Lab' })
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /invites/i }))
+    const email = screen.getByRole('textbox', { name: 'Email address' })
+    fireEvent.change(email, { target: { value: 'new-user@digires.eu' } })
+    fireEvent.click(screen.getByRole('button', { name: /send invite/i }))
+
+    expect(await screen.findByText('Invite quota reached')).toBeInTheDocument()
+    expect(email).toHaveValue('new-user@digires.eu')
+  })
+
+  it('ignores the members of a workspace the user already switched away from', async () => {
+    const first = Promise.withResolvers<WorkspaceMember[]>()
+    vi.mocked(getWorkspaceMembers).mockImplementation((_token, workspaceId) =>
+      workspaceId === workspace.id
+        ? first.promise
+        : Promise.resolve([{ ...members[1], workspace_id: 8, user_email: 'uppsala@digires.eu' }]),
+    )
+    render(<WorkspacesClient token="t" />)
+    await screen.findByRole('radio', { name: 'District Lab' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Uppsala Lab' }))
+    expect(await screen.findByText('uppsala@digires.eu')).toBeInTheDocument()
+
+    // District Lab's request answers late, after the switch: its members must not replace Uppsala's.
+    await act(async () => {
+      first.resolve(members)
+    })
+    expect(screen.getByText('uppsala@digires.eu')).toBeInTheDocument()
+    expect(screen.queryByText('owner@digires.eu')).not.toBeInTheDocument()
   })
 })

@@ -75,10 +75,10 @@ export function ExperimentsClient({ token }: ExperimentsClientProps) {
   }
 
   function handleDelete(id: number) {
-    setExperiments(prev => prev.filter(e => e.id !== id))
-    void deleteExperiment(id, token).catch(() =>
-      setError('Failed to delete experiment.')
-    )
+    // Drop the row only once the API confirmed: a failed delete leaves the experiment in place.
+    void deleteExperiment(id, token)
+      .then(() => setExperiments(prev => prev.filter(e => e.id !== id)))
+      .catch(() => setError('Failed to delete experiment.'))
   }
 
   function handleDuplicate(id: number) {
