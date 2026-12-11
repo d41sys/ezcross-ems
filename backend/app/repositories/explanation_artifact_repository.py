@@ -13,40 +13,83 @@ from app.models.explanation_artifact import (
     ExplanationBlock,
 )
 
+MAX_ARTIFACTS_LIMIT = 200
+MAX_BLOCKS_LIMIT = 500
+_ARTIFACT_OPTIONAL_FIELDS = frozenset(
+    {"scope", "time_resolution", "provenance", "quality_summary", "status", "error"}
+)
+
+
+def _clamp_pagination(skip: int, limit: int, *, maximum: int) -> tuple[int, int]:
+    """Clamp pagination offset and limit to safe non-negative bounds."""
+    return max(0, skip), max(0, min(limit, maximum))
+
 
 async def get_artifact(
-    db: AsyncSession, artifact_id: int, user_id: int
+    db: AsyncSession,
+    artifact_id: int,
+    user_id: int,
+    *,
+    workspace_id: int | None = None,
 ) -> ExplanationArtifact | None:
-    result = await db.execute(
-        select(ExplanationArtifact).where(
-            ExplanationArtifact.id == artifact_id,
-            ExplanationArtifact.owner_id == user_id,
-        )
+    stmt = select(ExplanationArtifact).where(
+        ExplanationArtifact.id == artifact_id,
+        ExplanationArtifact.owner_id == user_id,
     )
+    if workspace_id is not None:
+        stmt = stmt.where(ExplanationArtifact.workspace_id == workspace_id)
+    result = await db.execute(stmt.limit(1))
     return result.scalar_one_or_none()
 
 
 async def get_artifact_for_experiment(
-    db: AsyncSession, experiment_id: int, version: int | None = None
+    db: AsyncSession,
+    experiment_id: int,
+    version: int | None = None,
+    *,
+    owner_id: int | None = None,
+    workspace_id: int | None = None,
 ) -> ExplanationArtifact | None:
     stmt = select(ExplanationArtifact).where(
         ExplanationArtifact.experiment_id == experiment_id,
     )
+    if owner_id is not None:
+        stmt = stmt.where(ExplanationArtifact.owner_id == owner_id)
+    if workspace_id is not None:
+        stmt = stmt.where(ExplanationArtifact.workspace_id == workspace_id)
     if version is not None:
-        stmt = stmt.where(ExplanationArtifact.version == version)
+        stmt = stmt.where(ExplanationArtifact.version == version).limit(1)
     else:
-        stmt = stmt.order_by(ExplanationArtifact.version.desc()).limit(1)
+        stmt = stmt.order_by(
+            ExplanationArtifact.version.desc(), ExplanationArtifact.id.desc()
+        ).limit(1)
     result = await db.execute(stmt)
     return result.scalar_one_or_none()
 
 
 async def list_artifacts_for_experiment(
-    db: AsyncSession, experiment_id: int
+    db: AsyncSession,
+    experiment_id: int,
+    *,
+    owner_id: int | None = None,
+    workspace_id: int | None = None,
+    skip: int = 0,
+    limit: int = MAX_ARTIFACTS_LIMIT,
 ) -> list[ExplanationArtifact]:
+    safe_skip, safe_limit = _clamp_pagination(skip, limit, maximum=MAX_ARTIFACTS_LIMIT)
+    if safe_limit == 0:
+        return []
+    stmt = select(ExplanationArtifact).where(
+        ExplanationArtifact.experiment_id == experiment_id
+    )
+    if owner_id is not None:
+        stmt = stmt.where(ExplanationArtifact.owner_id == owner_id)
+    if workspace_id is not None:
+        stmt = stmt.where(ExplanationArtifact.workspace_id == workspace_id)
     result = await db.execute(
-        select(ExplanationArtifact)
-        .where(ExplanationArtifact.experiment_id == experiment_id)
-        .order_by(ExplanationArtifact.version.desc())
+        stmt.order_by(ExplanationArtifact.version.desc(), ExplanationArtifact.id.desc())
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
@@ -63,6 +106,11 @@ async def create_artifact(
     version: int = 1,
     **kwargs: Any,
 ) -> ExplanationArtifact:
+    unknown_fields = sorted(set(kwargs) - _ARTIFACT_OPTIONAL_FIELDS)
+    if unknown_fields:
+        raise ValueError(
+            f"Unsupported ExplanationArtifact field(s): {', '.join(unknown_fields)}"
+        )
     artifact = ExplanationArtifact(
         experiment_id=experiment_id,
         workspace_id=workspace_id,
@@ -103,34 +151,55 @@ async def create_block(
         target=target,
         units=units,
         scope=scope,
-        inline_payload=inline_payload,
-        payload_ref=payload_ref,
-        quality=quality,
-        provenance=provenance or {},
+        inline_payload=dict(inline_payload) if inline_payload is not None else None,
+        payload_ref=dict(payload_ref) if payload_ref is not None else None,
+        quality=dict(quality) if quality is not None else None,
+        provenance=dict(provenance) if provenance else {},
     )
     db.add(block)
     await db.flush()
     return block
 
 
-async def list_blocks(db: AsyncSession, artifact_id: int) -> list[ExplanationBlock]:
+async def list_blocks(
+    db: AsyncSession,
+    artifact_id: int,
+    *,
+    skip: int = 0,
+    limit: int = MAX_BLOCKS_LIMIT,
+) -> list[ExplanationBlock]:
+    safe_skip, safe_limit = _clamp_pagination(skip, limit, maximum=MAX_BLOCKS_LIMIT)
+    if safe_limit == 0:
+        return []
     result = await db.execute(
         select(ExplanationBlock)
         .where(ExplanationBlock.artifact_id == artifact_id)
         .order_by(ExplanationBlock.id)
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
 
 async def get_block(
-    db: AsyncSession, artifact_id: int, block_id: str
+    db: AsyncSession,
+    artifact_id: int,
+    block_id: str,
+    *,
+    owner_id: int | None = None,
 ) -> ExplanationBlock | None:
-    result = await db.execute(
-        select(ExplanationBlock).where(
-            ExplanationBlock.artifact_id == artifact_id,
-            ExplanationBlock.block_id == block_id,
-        )
+    if not block_id:
+        return None
+    stmt = select(ExplanationBlock).where(
+        ExplanationBlock.artifact_id == artifact_id,
+        ExplanationBlock.block_id == block_id,
     )
+    if owner_id is not None:
+        stmt = stmt.join(
+            ExplanationArtifact,
+            ExplanationArtifact.id == ExplanationBlock.artifact_id,
+        ).where(ExplanationArtifact.owner_id == owner_id)
+    result = await db.execute(stmt.limit(1))
     return result.scalar_one_or_none()
 
 
@@ -154,9 +223,9 @@ async def create_counterfactual_proposal(
         baseline_artifact_id=baseline_artifact_id,
         version=version,
         content_hash=content_hash,
-        parameter_changes=parameter_changes,
-        held_fixed=held_fixed or {},
-        constraints=constraints or {},
+        parameter_changes=dict(parameter_changes),
+        held_fixed=dict(held_fixed) if held_fixed else {},
+        constraints=dict(constraints) if constraints else {},
     )
     db.add(proposal)
     await db.flush()

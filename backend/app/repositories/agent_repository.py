@@ -27,17 +27,34 @@ from app.models.enums import (
 )
 from app.models.workspace import WorkspaceMember
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+# ── Bounds & Helpers ──────────────────────────────────────────────────────────
+
+MAX_CONVERSATIONS_LIMIT = 200
+MAX_MESSAGES_LIMIT = 500
+MAX_INPUTS_LIMIT = 500
+MAX_EVENTS_LIMIT = 1000
+
+
+def _clamp_limit(limit: int, *, maximum: int) -> int:
+    """Clamp a query limit to ``[0, maximum]``."""
+    return max(0, min(limit, maximum))
+
+
+def _clamp_pagination(skip: int, limit: int, *, maximum: int) -> tuple[int, int]:
+    """Clamp pagination offset and limit to safe non-negative bounds."""
+    return max(0, skip), _clamp_limit(limit, maximum=maximum)
 
 
 async def _is_workspace_member(
     db: AsyncSession, user_id: int, workspace_id: int
 ) -> bool:
     result = await db.execute(
-        select(WorkspaceMember.id).where(
+        select(WorkspaceMember.id)
+        .where(
             WorkspaceMember.user_id == user_id,
             WorkspaceMember.workspace_id == workspace_id,
         )
+        .limit(1)
     )
     return result.scalar_one_or_none() is not None
 
@@ -55,10 +72,12 @@ async def get_conversation(
     if not await _is_workspace_member(db, user_id, workspace_id):
         return None
     result = await db.execute(
-        select(AgentConversation).where(
+        select(AgentConversation)
+        .where(
             AgentConversation.id == conversation_id,
             AgentConversation.workspace_id == workspace_id,
         )
+        .limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -86,8 +105,15 @@ async def list_conversations(
     workspace_id: int,
     limit: int = 50,
     include_archived: bool = False,
+    *,
+    skip: int = 0,
 ) -> list[AgentConversation]:
     """Return past conversations for the user in the workspace, newest first."""
+    safe_skip, safe_limit = _clamp_pagination(
+        skip, limit, maximum=MAX_CONVERSATIONS_LIMIT
+    )
+    if safe_limit == 0:
+        return []
     if not await _is_workspace_member(db, user_id, workspace_id):
         return []
     conditions = [
@@ -99,8 +125,9 @@ async def list_conversations(
     result = await db.execute(
         select(AgentConversation)
         .where(*conditions)
-        .order_by(AgentConversation.created_at.desc())
-        .limit(limit)
+        .order_by(AgentConversation.created_at.desc(), AgentConversation.id.desc())
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
@@ -110,7 +137,7 @@ async def update_conversation(
     conv: AgentConversation,
     *,
     title: str | None = None,
-    state: str | None = None,
+    state: AgentConversationState | str | None = None,
 ) -> AgentConversation:
     """Update mutable metadata/state fields on an agent conversation."""
     if title is not None:
@@ -150,8 +177,8 @@ async def append_message(
         role=role,
         message_type=message_type,
         content=content,
-        entity_refs=entity_refs or [],
-        citations=citations or [],
+        entity_refs=list(entity_refs) if entity_refs else [],
+        citations=list(citations) if citations else [],
         reasoning_summary=reasoning_summary,
         reasoning_duration_s=reasoning_duration_s,
     )
@@ -164,12 +191,18 @@ async def list_messages(
     db: AsyncSession,
     conversation_id: int,
     limit: int = 100,
+    *,
+    skip: int = 0,
 ) -> list[AgentMessage]:
+    safe_skip, safe_limit = _clamp_pagination(skip, limit, maximum=MAX_MESSAGES_LIMIT)
+    if safe_limit == 0:
+        return []
     result = await db.execute(
         select(AgentMessage)
         .where(AgentMessage.conversation_id == conversation_id)
-        .order_by(AgentMessage.created_at)
-        .limit(limit)
+        .order_by(AgentMessage.created_at, AgentMessage.id)
+        .offset(safe_skip)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
@@ -185,10 +218,13 @@ async def upsert_input(
     status: str = "confirmed",
 ) -> AgentInput:
     result = await db.execute(
-        select(AgentInput).where(
+        select(AgentInput)
+        .where(
             AgentInput.conversation_id == conversation_id,
             AgentInput.field == field,
         )
+        .order_by(AgentInput.id.desc())
+        .limit(1)
     )
     existing = result.scalar_one_or_none()
     if existing is not None:
@@ -211,11 +247,17 @@ async def upsert_input(
 async def list_inputs(
     db: AsyncSession,
     conversation_id: int,
+    *,
+    limit: int = MAX_INPUTS_LIMIT,
 ) -> list[AgentInput]:
+    safe_limit = _clamp_limit(limit, maximum=MAX_INPUTS_LIMIT)
+    if safe_limit == 0:
+        return []
     result = await db.execute(
         select(AgentInput)
         .where(AgentInput.conversation_id == conversation_id)
-        .order_by(AgentInput.created_at)
+        .order_by(AgentInput.created_at, AgentInput.id)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
 
@@ -234,7 +276,7 @@ async def get_current_plan(
             AgentPlan.conversation_id == conversation_id,
             AgentPlan.state != AgentPlanState.SUPERSEDED,
         )
-        .order_by(AgentPlan.version.desc())
+        .order_by(AgentPlan.version.desc(), AgentPlan.id.desc())
         .limit(1)
     )
     return result.scalar_one_or_none()
@@ -252,7 +294,7 @@ async def create_plan(
         conversation_id=conversation_id,
         version=version,
         content_hash=content_hash,
-        payload=payload,
+        payload=dict(payload),
         state=state,
     )
     db.add(plan)
@@ -288,6 +330,7 @@ async def get_plan_by_id(
             AgentPlan.id == plan_id,
             AgentConversation.workspace_id == workspace_id,
         )
+        .limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -312,6 +355,7 @@ async def get_run(
             AgentRun.id == run_id,
             AgentConversation.workspace_id == workspace_id,
         )
+        .limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -320,8 +364,10 @@ async def get_run_by_idempotency(
     db: AsyncSession,
     idempotency_key: str,
 ) -> AgentRun | None:
+    if not idempotency_key:
+        return None
     result = await db.execute(
-        select(AgentRun).where(AgentRun.idempotency_key == idempotency_key)
+        select(AgentRun).where(AgentRun.idempotency_key == idempotency_key).limit(1)
     )
     return result.scalar_one_or_none()
 
@@ -369,13 +415,13 @@ async def append_event(
             AgentEvent.run_id == run_id
         )
     )
-    max_seq = result.scalar_one()
+    max_seq = int(result.scalar_one() or 0)
     ev = AgentEvent(
         run_id=run_id,
         conversation_id=conversation_id,
         sequence=max_seq + 1,
         event_type=event_type,
-        payload=payload or {},
+        payload=dict(payload) if payload else {},
     )
     db.add(ev)
     await db.flush()
@@ -386,13 +432,20 @@ async def list_events_after(
     db: AsyncSession,
     run_id: int,
     after_sequence: int = 0,
+    *,
+    limit: int = MAX_EVENTS_LIMIT,
 ) -> list[AgentEvent]:
+    safe_after = max(0, after_sequence)
+    safe_limit = _clamp_limit(limit, maximum=MAX_EVENTS_LIMIT)
+    if safe_limit == 0:
+        return []
     result = await db.execute(
         select(AgentEvent)
         .where(
             AgentEvent.run_id == run_id,
-            AgentEvent.sequence > after_sequence,
+            AgentEvent.sequence > safe_after,
         )
         .order_by(AgentEvent.sequence)
+        .limit(safe_limit)
     )
     return list(result.scalars().all())
