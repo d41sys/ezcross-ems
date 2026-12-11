@@ -39,11 +39,11 @@ const sim = (
 
 const simulationsByStrategy: Record<number, ReturnType<typeof sim>[]> = {
   101: [
-    sim(1001, 101, 'COMPLETED', 1, 1, 3, { self_consumption_rate: 0.712, self_sufficiency_rate: 0.438 }),
-    sim(1002, 101, 'COMPLETED', 1.5, 1, 5, { self_consumption_rate: 0.664, self_sufficiency_rate: 0.521 }),
+    sim(1001, 101, 'COMPLETED', 1, 1, 3, { self_consumption_pct: 71.2, self_sufficiency_pct: 43.8 }),
+    sim(1002, 101, 'COMPLETED', 1.5, 1, 5, { self_consumption_pct: 66.4, self_sufficiency_pct: 52.1 }),
   ],
   111: [
-    sim(1101, 111, 'COMPLETED', 1, 2, 8, { self_consumption_rate: 0.853, self_sufficiency_rate: 0.612 }),
+    sim(1101, 111, 'COMPLETED', 1, 2, 8, { self_consumption_pct: 85.3, self_sufficiency_pct: 61.2 }),
     sim(1102, 111, 'RUNNING', 1.2, 2, 14, null),
   ],
   121: [
