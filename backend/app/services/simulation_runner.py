@@ -561,12 +561,23 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
         # ------------------------------------------------------------------
         # 15. Persist results and mark COMPLETED
         # ------------------------------------------------------------------
+        # Counterfactual what-ifs re-solve this problem, so keep its inputs:
+        # pv is stored before pv_factor, which counterfactuals re-apply.
+        pv_unscaled = list(pv_p50_full[:horizon_hours])
+        pv_unscaled.extend([0.0] * (horizon_hours - len(pv_unscaled)))
         forecast_summary: dict[str, Any] = {
             "pv_p50_kwh_total": round(sum(pv_p50), 2),
             "demand_kwh_total": round(sum(demand_total), 2),
             "horizon_hours": horizon_hours,
             "pv_assets_count": len(pv_assets),
             "buildings_count": len(buildings),
+            "demand": list(demand_total),
+            "pv": pv_unscaled,
+            "tariffs": {
+                "import_prices": tariffs_import,
+                "export_prices": tariffs_export,
+            },
+            "assets": [spec.model_dump(mode="json") for spec in asset_specs],
         }
 
         await simulation_repo.update_simulation_results(

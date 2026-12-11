@@ -137,6 +137,28 @@ def _resolve_algorithm(algorithm_name: str) -> OptimizationAlgorithm:
             return RuleBasedAlgorithm()
 
 
+# simulation_runner persists one HourlyDispatch dict per hour; map its fields
+# to the per-series keys _reconstruct_solution reads.
+_DISPATCH_ROW_FIELDS: dict[str, str] = {
+    "pv": "pv_kw",
+    "grid_import": "grid_import_kw",
+    "grid_export": "grid_export_kw",
+    "battery_charge": "battery_charge_kw",
+    "battery_discharge": "battery_discharge_kw",
+    "soc": "battery_soc",
+}
+
+
+def _dispatch_rows_to_series(rows: Sequence[Any]) -> dict[str, list[Any]]:
+    for idx, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            raise ValueError(f"dispatch[{idx}] must be a mapping")
+    return {
+        key: [row.get(field, 0.0) for row in rows]
+        for key, field in _DISPATCH_ROW_FIELDS.items()
+    }
+
+
 def _validate_finite_deltas(deltas: Mapping[str, Any]) -> dict[str, float]:
     sanitized: dict[str, float] = {}
     for key, raw_value in deltas.items():
@@ -315,6 +337,14 @@ class CounterfactualService:
         )
         if not demand_forecast and simulation.horizon_hours is None:
             raise ValueError("Simulation forecast_data missing non-empty demand series")
+        stored_dispatch: object = simulation.dispatch
+        if not demand_forecast and isinstance(stored_dispatch, list):
+            # Runner output saved before problem inputs were persisted: re-solving
+            # with zero demand and default assets would invent the savings.
+            raise ValueError(
+                "Simulation predates stored problem inputs; re-run it to generate "
+                "counterfactuals"
+            )
 
         raw_pv = forecast_data.get("pv", [])
         pv_forecast_raw = (
@@ -435,8 +465,8 @@ class CounterfactualService:
                 capacity_kwh = _require_finite_float(
                     raw_cap_kwh, f"assets[{idx}].capacity_kwh"
                 )
-                if capacity_kwh <= 0.0:
-                    raise ValueError(f"assets[{idx}].capacity_kwh must be positive")
+                if capacity_kwh < 0.0:
+                    raise ValueError(f"assets[{idx}].capacity_kwh must be non-negative")
             soc_min = _require_finite_float(
                 asset_data.get("soc_min", 0.1), f"assets[{idx}].soc_min"
             )
@@ -513,10 +543,20 @@ class CounterfactualService:
         Rebuilds the HourlyDispatch and KPIs from
         simulation.dispatch and simulation.kpis.
         """
-        raw_dispatch = simulation.dispatch
-        if raw_dispatch is not None and not isinstance(raw_dispatch, Mapping):
-            raise ValueError("Simulation dispatch must be a mapping")
-        dispatch_data: Mapping[str, Any] = raw_dispatch or {}
+        # Typed as a mapping on the model, but simulation_runner stores a list
+        # of HourlyDispatch rows; legacy rows use per-series keys.
+        raw_dispatch: object = simulation.dispatch
+        dispatch_data: Mapping[str, Any]
+        if raw_dispatch is None:
+            dispatch_data = {}
+        elif isinstance(raw_dispatch, Mapping):
+            dispatch_data = raw_dispatch
+        elif isinstance(raw_dispatch, Sequence) and not isinstance(
+            raw_dispatch, (str, bytes)
+        ):
+            dispatch_data = _dispatch_rows_to_series(raw_dispatch)
+        else:
+            raise ValueError("Simulation dispatch must be a mapping or a list of rows")
 
         def _extract_series(key: str) -> list[float]:
             raw = dispatch_data.get(key, [])

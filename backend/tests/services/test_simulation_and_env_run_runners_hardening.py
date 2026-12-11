@@ -446,6 +446,152 @@ async def test_run_simulation_happy_path_and_audit_failure_isolation() -> None:
 
 
 @pytest.mark.asyncio
+async def test_counterfactual_runs_on_what_simulation_runner_persists() -> None:
+    """Counterfactuals must work on a real run's stored dispatch and forecast."""
+    sim_mod, _, enums_mod = _load_runners()
+    cf_mod = importlib.import_module("app.services.counterfactual_service")
+    AlgorithmType = enums_mod.AlgorithmType
+    AssetType = enums_mod.AssetType
+    SimulationScope = enums_mod.SimulationScope
+    SimulationStatus = enums_mod.SimulationStatus
+
+    sim = SimpleNamespace(
+        id=42,
+        strategy_id=7,
+        horizon_hours=24,
+        pv_factor=1.0,
+        bess_factor=1.0,
+        power_contract_kw=50.0,
+    )
+    strategy = SimpleNamespace(
+        id=7,
+        scenario_id=3,
+        scope=SimulationScope.BUILDING,
+        building_id=101,
+        lec_id=None,
+        algorithm=AlgorithmType.RULE_BASED,
+        parameters={},
+    )
+    scenario = SimpleNamespace(id=3, environment_id=5, parameters={})
+    project = SimpleNamespace(
+        id=5, user_id=9, workspace_id=1, country="NL", latitude=52.1
+    )
+    building = SimpleNamespace(
+        id=101, name="Lab", building_type="OFFICE", floor_area_m2=150.0
+    )
+    assets = [
+        SimpleNamespace(
+            id=201, building_id=101, asset_type=AssetType.SOLAR_PV, capacity_kw=5.0
+        ),
+        SimpleNamespace(
+            id=202,
+            building_id=101,
+            asset_type=AssetType.BATTERY,
+            capacity_kw=5.0,
+            storage_kwh=10.0,
+        ),
+    ]
+    persist = AsyncMock()
+
+    async def _status(_db: Any, _sim: Any, status: Any, error_message: Any = None):
+        assert status != SimulationStatus.FAILED, error_message
+        return _sim
+
+    with (
+        patch.object(
+            sim_mod.simulation_repo, "get_simulation", AsyncMock(return_value=sim)
+        ),
+        patch.object(
+            sim_mod.strategy_repo, "get_strategy", AsyncMock(return_value=strategy)
+        ),
+        patch.object(
+            sim_mod.scenario_repo, "get_scenario", AsyncMock(return_value=scenario)
+        ),
+        patch.object(
+            sim_mod.environment_repo,
+            "get_environment",
+            AsyncMock(return_value=project),
+        ),
+        patch.object(
+            sim_mod.building_repo, "get_building", AsyncMock(return_value=building)
+        ),
+        patch.object(sim_mod.asset_repo, "get_assets", AsyncMock(return_value=assets)),
+        patch.object(
+            sim_mod.ConfigService,
+            "get_calculation_config",
+            AsyncMock(return_value={}),
+        ),
+        patch.object(
+            sim_mod.ConfigService, "get_scope_map", AsyncMock(return_value={})
+        ),
+        patch.object(
+            sim_mod.simulation_repo,
+            "update_simulation_status",
+            AsyncMock(side_effect=_status),
+        ),
+        patch.object(
+            sim_mod.simulation_repo, "update_simulation_progress", AsyncMock()
+        ),
+        patch.object(sim_mod.simulation_repo, "update_simulation_results", persist),
+    ):
+        await sim_mod.run_simulation(42, MagicMock(add=MagicMock(), flush=AsyncMock()))
+
+    stored = persist.await_args.kwargs
+    assert isinstance(stored["dispatch"], list)  # the runner's real shape
+    completed = SimpleNamespace(
+        id=42,
+        status=SimulationStatus.COMPLETED,
+        algorithm_used=stored["algorithm_used"],
+        horizon_hours=24,
+        pv_factor=1.0,
+        power_contract_kw=50.0,
+        dispatch=stored["dispatch"],
+        kpis=stored["kpis"],
+        forecast_data=stored["forecast_data"],
+        solve_time_s=stored["solve_time_s"],
+    )
+    created = AsyncMock()
+    with (
+        patch.object(cf_mod, "get_simulation", AsyncMock(return_value=completed)),
+        patch.object(cf_mod, "create_counterfactual", created),
+    ):
+        # Same battery as the run: re-solving the reconstructed problem must
+        # reproduce the run, which only holds if demand, PV, tariffs and assets
+        # were persisted (missing series silently fall back to zeros/defaults).
+        result = await cf_mod.CounterfactualService(
+            MagicMock()
+        ).generate_counterfactual(42, "battery_capacity", 10.0)
+
+    stored_cost = stored["kpis"]["total_cost_eur"]  # KPI suite rounds to cents
+    assert stored_cost > 0.0
+    assert result["base_value"] == pytest.approx(10.0)
+    assert created.await_args.kwargs["original_cost"] == pytest.approx(stored_cost)
+    assert created.await_args.kwargs["counterfactual_cost"] == pytest.approx(
+        stored_cost, abs=0.005
+    )
+
+    service = cf_mod.CounterfactualService(MagicMock())
+    # A battery with storage_kwh=0 is a valid asset and must still reconstruct.
+    zero_battery = copy.deepcopy(completed)
+    for spec in zero_battery.forecast_data["assets"]:
+        if spec["asset_type"] == "BATTERY":
+            spec["capacity_kwh"] = 0.0
+    rebuilt = service._reconstruct_problem_inputs(zero_battery)
+    assert any(a.capacity_kwh == 0.0 for a in rebuilt.assets)
+
+    # Runs stored before the inputs were persisted must fail loudly rather than
+    # re-solve with zero demand and default assets.
+    legacy = copy.deepcopy(completed)
+    legacy.forecast_data = {
+        k: v
+        for k, v in legacy.forecast_data.items()
+        if k not in {"demand", "pv", "tariffs", "assets"}
+    }
+    with pytest.raises(ValueError, match="predates stored problem inputs"):
+        service._reconstruct_problem_inputs(legacy)
+
+
+@pytest.mark.asyncio
 async def test_run_simulation_failure_bounds_error_message_and_rolls_back_db_error() -> (
     None
 ):
