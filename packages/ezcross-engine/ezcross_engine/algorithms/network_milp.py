@@ -59,6 +59,8 @@ class _House:
     soc_initial: float
     charge_efficiency: float
     discharge_efficiency: float
+    ramp_kw: float | None
+    cycle_budget: float | None
 
 
 def _fit_length(values: tuple[float, ...], horizon: int) -> tuple[float, ...]:
@@ -77,7 +79,7 @@ def _profile(values: tuple[float, ...] | None, horizon: int) -> tuple[float, ...
     return _fit_length(tuple(float(v) for v in values), horizon)
 
 
-def _collect_houses(network: Network, horizon: int) -> list[_House]:
+def _collect_houses(network: Network, horizon: int, dt_hours: float) -> list[_House]:
     """Flatten every building in every district into a (district, house) list."""
     houses: list[_House] = []
     for d_idx, district in enumerate(network.districts):
@@ -108,6 +110,8 @@ def _collect_houses(network: Network, horizon: int) -> list[_House]:
                         soc_initial=0.0,
                         charge_efficiency=1.0,
                         discharge_efficiency=1.0,
+                        ramp_kw=None,
+                        cycle_budget=None,
                     )
                 )
                 continue
@@ -126,6 +130,10 @@ def _collect_houses(network: Network, horizon: int) -> list[_House]:
                     soc_initial=float(battery.soc_initial),
                     charge_efficiency=float(battery.charge_efficiency),
                     discharge_efficiency=float(battery.discharge_efficiency),
+                    ramp_kw=battery.ramp_kw_per_hour,
+                    cycle_budget=(
+                        float(battery.max_cycles_per_day) * horizon * dt_hours / 24.0
+                    ),
                 )
             )
     return houses
@@ -139,6 +147,7 @@ try:
         NonNegativeReals,
         Objective,
         Param,
+        Reals,
         Set,
         SolverFactory,
         Var,
@@ -208,7 +217,7 @@ def _build_model(
     # ── Decision variables ──────────────────────────────────────────────────
     model.alpha = Var(model.Houses, model.Time, within=NonNegativeReals, bounds=(0, 1))
     model.beta = Var(model.Houses, model.Time, within=NonNegativeReals, bounds=(0, 1))
-    model.PH = Var(model.Houses, model.Time, within=NonNegativeReals, initialize=0)
+    model.PH = Var(model.Houses, model.Time, within=Reals, initialize=0)
     # Per-district transformer import/export + anti-simultaneity binary.
     model.PT_imp = Var(model.Districts, model.Time, within=NonNegativeReals)
     model.PT_exp = Var(model.Districts, model.Time, within=NonNegativeReals)
@@ -313,18 +322,46 @@ def _build_model(
     model.SoC_limit = Constraint(model.Houses, model.Time, rule=soc_limit_rule)
 
     def pess_ch_limit_rule(m, i, t):
-        limit = max(houses[i].max_charge_kw, houses[i].max_discharge_kw)
-        return m.Pess_ch[i, t] <= m.mu_Pess[i, t] * limit
+        return m.Pess_ch[i, t] <= m.mu_Pess[i, t] * houses[i].max_charge_kw
 
     model.Pess_ch_limit = Constraint(model.Houses, model.Time, rule=pess_ch_limit_rule)
 
     def pess_dis_limit_rule(m, i, t):
-        limit = max(houses[i].max_charge_kw, houses[i].max_discharge_kw)
-        return m.Pess_dis[i, t] <= (1 - m.mu_Pess[i, t]) * limit
+        return m.Pess_dis[i, t] <= (1 - m.mu_Pess[i, t]) * houses[i].max_discharge_kw
 
     model.Pess_dis_limit = Constraint(
         model.Houses, model.Time, rule=pess_dis_limit_rule
     )
+
+    def pess_ch_ramp_rule(m, i, t):
+        ramp = houses[i].ramp_kw
+        if ramp is None or t == 1:
+            return Constraint.Skip
+        step = ramp * m.dT
+        return (-step, m.Pess_ch[i, t] - m.Pess_ch[i, t - 1], step)
+
+    model.Pess_ch_ramp = Constraint(model.Houses, model.Time, rule=pess_ch_ramp_rule)
+
+    def pess_dis_ramp_rule(m, i, t):
+        ramp = houses[i].ramp_kw
+        if ramp is None or t == 1:
+            return Constraint.Skip
+        step = ramp * m.dT
+        return (-step, m.Pess_dis[i, t] - m.Pess_dis[i, t - 1], step)
+
+    model.Pess_dis_ramp = Constraint(model.Houses, model.Time, rule=pess_dis_ramp_rule)
+
+    def bess_lifecycle_rule(m, i):
+        house = houses[i]
+        if house.cycle_budget is None or house.capacity_kwh <= 0:
+            return Constraint.Skip
+        return (
+            sum((m.Pess_ch[i, t] + m.Pess_dis[i, t]) * m.dT for t in m.Time)
+            / (2.0 * house.capacity_kwh)
+            <= house.cycle_budget
+        )
+
+    model.BESS_lifecycle = Constraint(model.Houses, rule=bess_lifecycle_rule)
 
     return model
 
@@ -375,7 +412,7 @@ def _kpis(
     price_arr = np.asarray(price)
     total_pv = float(pv_avail.sum() * dt_hours)
     total_demand = float(demand.sum() * dt_hours)
-    onsite = float(pv_used.sum() * dt_hours)
+    onsite = max(0.0, float((pv_used.sum() - ge.sum()) * dt_hours))
     cost = float((gi * price_arr).sum() * dt_hours)
     peak = float(gi.max(initial=0.0))
     total_cap = sum(h.capacity_kwh for h in houses)
@@ -393,9 +430,11 @@ def _kpis(
         "grid_export_kwh": float(ge.sum() * dt_hours),
         "pv_generation_kwh": total_pv,
         "pv_curtailed_kwh": float((pv_avail - pv_used).sum() * dt_hours),
-        "self_consumption_pct": (onsite / total_pv * 100.0) if total_pv > 0 else 0.0,
+        "self_consumption_pct": (
+            min(100.0, onsite / total_pv * 100.0) if total_pv > 0 else 0.0
+        ),
         "self_sufficiency_pct": (
-            onsite / total_demand * 100.0 if total_demand > 0 else 0.0
+            min(100.0, onsite / total_demand * 100.0) if total_demand > 0 else 0.0
         ),
         "bess_cycles": throughput / (2.0 * total_cap) if total_cap > 0 else 0.0,
         "bess_utilisation_pct": (
@@ -439,12 +478,19 @@ class NetworkMILP:
         if not _PYOMO_AVAILABLE or _find_solver() is None:
             return self._fallback(network, prices, reason="pyomo/solver unavailable")
 
-        houses = _collect_houses(network, horizon)
+        houses = _collect_houses(network, horizon, dt_hours)
         transformer_limits = [
-            float(d.transformer_limit_kw or d.grid_limit_kw) for d in network.districts
+            float(
+                d.grid_limit_kw
+                if d.transformer_limit_kw is None
+                else d.transformer_limit_kw
+            )
+            for d in network.districts
         ]
         substation_limit = float(
-            network.substation_limit_kw or sum(transformer_limits)
+            sum(transformer_limits)
+            if network.substation_limit_kw is None
+            else network.substation_limit_kw
         )
 
         try:
@@ -467,7 +513,7 @@ class NetworkMILP:
             term = str(results.solver.termination_condition).lower()
             if "optimal" in term:
                 status = OptimisationStatus.OPTIMAL
-            elif "feasible" in term:
+            elif term == "feasible":
                 status = OptimisationStatus.FEASIBLE
             else:
                 return self._fallback(
@@ -526,20 +572,24 @@ class NetworkMILP:
         from ezcross_engine.scenario import Scenario
 
         horizon = network.horizon_hours
+        dt_hours = network.timestep_minutes / 60.0
+        houses = _collect_houses(network, horizon, dt_hours)
         agg: dict[str, np.ndarray] = {}
-        for district in network.districts:
-            demand = tuple(float(v) for v in district.net_load[:horizon])
+        for d_idx, district in enumerate(network.districts):
+            members = [h for h in houses if h.district == d_idx]
+            demand = tuple(sum(h.demand[t] for h in members) for t in range(horizon))
+            pv = tuple(sum(h.pv[t] for h in members) for t in range(horizon))
             # Build via EnergyProfile.to_timeseries so TimeSeries gets the
             # required timestamps (a bare TimeSeries(...) without timestamps
             # fails validation).
             forecast = ForecastBundle(
                 demand=EnergyProfile(
-                    values=tuple(max(0.0, d) for d in demand),
+                    values=demand,
                     unit="kW",
                     cadence_minutes=district.timestep_minutes,
                 ).to_timeseries(kind="electric_demand"),
                 pv=EnergyProfile(
-                    values=tuple(0.0 for _ in range(horizon)),
+                    values=pv,
                     unit="kW",
                     cadence_minutes=district.timestep_minutes,
                 ).to_timeseries(kind="pv_generation"),
@@ -568,7 +618,6 @@ class NetworkMILP:
             data_vars={k: ("time", v.tolist()) for k, v in agg.items()},
             coords={"time": list(range(horizon))},
         )
-        dt_hours = network.timestep_minutes / 60.0
         gi = agg.get("grid_import_kw", np.zeros(horizon))
         scalars = {
             "total_cost_eur": float((gi * np.asarray(price)).sum() * dt_hours),
@@ -577,7 +626,9 @@ class NetworkMILP:
             "grid_export_kwh": float(
                 agg.get("grid_export_kw", np.zeros(horizon)).sum() * dt_hours
             ),
-            "pv_generation_kwh": 0.0,
+            "pv_generation_kwh": float(
+                agg.get("pv_kw", np.zeros(horizon)).sum() * dt_hours
+            ),
             "pv_curtailed_kwh": 0.0,
             "self_consumption_pct": 0.0,
             "self_sufficiency_pct": 0.0,
