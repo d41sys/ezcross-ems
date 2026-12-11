@@ -20,14 +20,27 @@ _PASS_THRESHOLD = 15.0
 _WARN_THRESHOLD = 25.0
 
 
+def _finite_pairs(
+    simulated: list[float],
+    measured: list[float],
+) -> list[tuple[float, float]]:
+    """Return aligned (simulated, measured) pairs excluding NaN/Inf entries."""
+    return [
+        (sim, meas)
+        for sim, meas in zip(simulated, measured, strict=False)
+        if math.isfinite(sim) and math.isfinite(meas)
+    ]
+
+
 def _mape(simulated: list[float], measured: list[float]) -> float:
     """Compute Mean Absolute Percentage Error (%).
 
-    Pairs where measured == 0 are excluded to avoid division by zero.
+    Pairs where measured == 0 or either value is non-finite are excluded to
+    avoid division by zero and NaN/Inf propagation.
     Returns 0.0 if no valid pairs remain.
     """
     errors: list[float] = []
-    for sim, meas in zip(simulated, measured, strict=False):
+    for sim, meas in _finite_pairs(simulated, measured):
         if meas != 0.0:
             errors.append(abs((meas - sim) / meas) * 100.0)
     if not errors:
@@ -36,37 +49,34 @@ def _mape(simulated: list[float], measured: list[float]) -> float:
 
 
 def _rmse(simulated: list[float], measured: list[float]) -> float:
-    """Compute Root Mean Square Error."""
-    n = min(len(simulated), len(measured))
-    if n == 0:
+    """Compute Root Mean Square Error over finite aligned pairs."""
+    pairs = _finite_pairs(simulated, measured)
+    if not pairs:
         return 0.0
-    sq_sum = sum(
-        (s - m) ** 2 for s, m in zip(simulated[:n], measured[:n], strict=False)
-    )
-    return math.sqrt(sq_sum / n)
+    sq_sum = sum((s - m) ** 2 for s, m in pairs)
+    return math.sqrt(sq_sum / len(pairs))
 
 
 def _mae(simulated: list[float], measured: list[float]) -> float:
-    """Compute Mean Absolute Error."""
-    n = min(len(simulated), len(measured))
-    if n == 0:
+    """Compute Mean Absolute Error over finite aligned pairs."""
+    pairs = _finite_pairs(simulated, measured)
+    if not pairs:
         return 0.0
-    return (
-        sum(abs(s - m) for s, m in zip(simulated[:n], measured[:n], strict=False)) / n
-    )
+    return sum(abs(s - m) for s, m in pairs) / len(pairs)
 
 
 def _bias_pct(simulated: list[float], measured: list[float]) -> float:
     """Compute bias as (mean(simulated) - mean(measured)) / mean(measured) * 100.
 
     Positive = over-prediction, negative = under-prediction.
-    Returns 0.0 if mean(measured) is zero.
+    Returns 0.0 if no finite pairs exist or mean(measured) is zero.
     """
-    n = min(len(simulated), len(measured))
-    if n == 0:
+    pairs = _finite_pairs(simulated, measured)
+    if not pairs:
         return 0.0
-    mean_sim = sum(simulated[:n]) / n
-    mean_meas = sum(measured[:n]) / n
+    n = len(pairs)
+    mean_sim = sum(s for s, _ in pairs) / n
+    mean_meas = sum(m for _, m in pairs) / n
     if mean_meas == 0.0:
         return 0.0
     return (mean_sim - mean_meas) / mean_meas * 100.0
@@ -74,6 +84,8 @@ def _bias_pct(simulated: list[float], measured: list[float]) -> float:
 
 def _validation_status(mape_pct: float) -> str:
     """Map MAPE value to validation status label."""
+    if not math.isfinite(mape_pct):
+        return "FAIL"
     if mape_pct < _PASS_THRESHOLD:
         return "PASS"
     if mape_pct < _WARN_THRESHOLD:
@@ -103,7 +115,8 @@ def compute_validation_metrics(
           - n_samples (float/int)
           - status (str): "PASS" | "WARN" | "FAIL"
     """
-    if not simulated or not measured:
+    pairs = _finite_pairs(simulated, measured)
+    if not pairs:
         return {
             "metric_name": metric_name,
             "mape_pct": 0.0,
@@ -114,11 +127,13 @@ def compute_validation_metrics(
             "status": "PASS",
         }
 
-    n = min(len(simulated), len(measured))
-    mape = round(_mape(simulated, measured), 4)
-    rmse = round(_rmse(simulated, measured), 4)
-    mae = round(_mae(simulated, measured), 4)
-    bias = round(_bias_pct(simulated, measured), 4)
+    sim_clean = [s for s, _ in pairs]
+    meas_clean = [m for _, m in pairs]
+    n = len(pairs)
+    mape = round(_mape(sim_clean, meas_clean), 4)
+    rmse = round(_rmse(sim_clean, meas_clean), 4)
+    mae = round(_mae(sim_clean, meas_clean), 4)
+    bias = round(_bias_pct(sim_clean, meas_clean), 4)
     status = _validation_status(mape)
 
     return {
@@ -150,9 +165,9 @@ def validate_pv_forecast(
         measured=measured_kwh,
         metric_name="PV generation",
     )
-    n = min(len(simulated_kwh), len(measured_kwh))
-    total_sim = round(sum(simulated_kwh[:n]), 2)
-    total_meas = round(sum(measured_kwh[:n]), 2)
+    pairs = _finite_pairs(simulated_kwh, measured_kwh)
+    total_sim = round(sum(s for s, _ in pairs), 2)
+    total_meas = round(sum(m for _, m in pairs), 2)
 
     return {
         **base,
@@ -180,9 +195,9 @@ def validate_demand_forecast(
         measured=measured_kwh,
         metric_name="Demand",
     )
-    n = min(len(simulated_kwh), len(measured_kwh))
-    total_sim = round(sum(simulated_kwh[:n]), 2)
-    total_meas = round(sum(measured_kwh[:n]), 2)
+    pairs = _finite_pairs(simulated_kwh, measured_kwh)
+    total_sim = round(sum(s for s, _ in pairs), 2)
+    total_meas = round(sum(m for _, m in pairs), 2)
 
     return {
         **base,
@@ -243,8 +258,9 @@ def _aggregate_status(statuses: list[str]) -> str:
     """
     if not statuses:
         return "PASS"
-    if "FAIL" in statuses:
+    normalized = {s.upper() for s in statuses}
+    if "FAIL" in normalized:
         return "FAIL"
-    if "WARN" in statuses:
+    if "WARN" in normalized:
         return "WARN"
     return "PASS"
