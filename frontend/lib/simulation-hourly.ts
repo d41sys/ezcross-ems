@@ -9,22 +9,29 @@ import { extractTroefSimResult, type TroefSeries } from '@/lib/visualization-uti
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const HOUR_MS = 3_600_000
 
+/** Year TROEF simulates when a simulation row has none (backend `map_metadata_to_runtime_input`). */
+export const DEFAULT_SIMULATION_YEAR = 2025
+
 /**
  * Labels ("Jan 01 00:00") for `hours` hourly samples from midnight on 1 January of `year`. TROEF runs
  * start there, so sample h is 1 January + h hours; in a leap year 8 760 samples end on 30 December.
  */
 export function hourlyLabels(year: number, hours = 8760): string[] {
-  const start = Date.UTC(year, 0, 1)
-  return Array.from({ length: hours }, (_, hour) => {
+  if (!Number.isFinite(hours) || hours <= 0) return []
+  const count = Math.floor(hours)
+  if (count <= 0) return []
+
+  const safeYear = Number.isFinite(year) ? Math.trunc(year) : DEFAULT_SIMULATION_YEAR
+  const rawStart = Date.UTC(safeYear, 0, 1)
+  const start = Number.isFinite(rawStart) ? rawStart : Date.UTC(DEFAULT_SIMULATION_YEAR, 0, 1)
+
+  return Array.from({ length: count }, (_, hour) => {
     const date = new Date(start + hour * HOUR_MS)
     const day = String(date.getUTCDate()).padStart(2, '0')
     const clock = String(date.getUTCHours()).padStart(2, '0')
     return `${MONTH_ABBR[date.getUTCMonth()]} ${day} ${clock}:00`
   })
 }
-
-/** Year TROEF simulates when a simulation row has none (backend `map_metadata_to_runtime_input`). */
-export const DEFAULT_SIMULATION_YEAR = 2025
 
 /** What an hourly run needs besides its series: where hour 0 falls and the battery it dispatched. */
 interface HourlyRunConfig {
@@ -44,6 +51,10 @@ export interface HourlyRun {
   config: HourlyRunConfig
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
 /**
  * One simulation's hourly result from a run plus the configuration it was solved with: the simulation
  * row in the run's metadata snapshot (what the backend read), else `fallbackRow` (the environment's
@@ -55,35 +66,60 @@ export function extractHourlyRun(
   fallbackRow?: Record<string, unknown> | null,
 ): HourlyRun | null {
   const result = extractTroefSimResult(run.result_summary, rowId)
-  if (!result || !(result.series.demand?.length > 0)) return null
+  if (!result || !Array.isArray(result.series.demand) || result.series.demand.length === 0) {
+    return null
+  }
 
   const snapshotRows = run.input_metadata_snapshot?.simulation_rows
   const snapshotRow = Array.isArray(snapshotRows)
-    ? (snapshotRows as Array<Record<string, unknown> | null>).find((row) => row?.id === rowId)
+    ? (snapshotRows as unknown[]).find(
+        (candidate): candidate is Record<string, unknown> =>
+          isPlainObject(candidate) && Object.hasOwn(candidate, 'id') && candidate.id === rowId,
+      )
     : undefined
-  const row = snapshotRow ?? fallbackRow ?? null
+  const row = snapshotRow ?? (isPlainObject(fallbackRow) ? fallbackRow : null)
   const read = (key: string): number | null => {
-    const raw = row?.[key]
+    if (!row || !Object.hasOwn(row, key)) return null
+    const raw = row[key]
     const value = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw
     return typeof value === 'number' && Number.isFinite(value) ? value : null
   }
   // Row limits are percentages (20.00) or fractions (0.2); the backend reads anything above 1 as percent.
   const percent = (key: string): number | null => {
     const value = read(key)
-    return value == null ? null : value > 1 ? value : value * 100
+    if (value == null || value < 0) return null
+    const pct = value > 1 ? value : value * 100
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null
+    return pct === 0 ? 0 : pct
   }
   const scale = read('batteryScale')
   const capacity = read('batteryCapacity')
+  const kpiCap = result.kpis.cap
+  const rowCap =
+    scale != null && capacity != null && scale >= 0 && capacity >= 0
+      ? scale * capacity
+      : 0
+  const rawCapacity =
+    typeof kpiCap === 'number' && Number.isFinite(kpiCap) && kpiCap > 0
+      ? kpiCap
+      : rowCap
+  const batteryCapacityKwh =
+    Number.isFinite(rawCapacity) && rawCapacity > 0 ? rawCapacity : 0
+  const hiddenFields = isPlainObject(result.hidden_fields) ? result.hidden_fields : null
+  const socUnit =
+    hiddenFields && Object.hasOwn(hiddenFields, 'algorithm') && hiddenFields.algorithm === 'ai_dispatch'
+      ? 'kwh'
+      : 'fraction'
 
   return {
     series: result.series,
     config: {
       year: Math.trunc(read('year') ?? DEFAULT_SIMULATION_YEAR),
       // The run's own installed capacity first; the row's scale × capacity is what the backend multiplies.
-      batteryCapacityKwh: result.kpis.cap > 0 ? result.kpis.cap : scale != null && capacity != null ? scale * capacity : 0,
+      batteryCapacityKwh,
       socMinPct: percent('socMin'),
       socMaxPct: percent('socMax'),
-      socUnit: result.hidden_fields?.algorithm === 'ai_dispatch' ? 'kwh' : 'fraction',
+      socUnit,
     },
   }
 }

@@ -56,11 +56,31 @@ export interface MonthlyChartDatum {
   soc: number
 }
 
-/** Compute average of a numeric slice; returns 0 for empty inputs. */
-function sliceAvg(arr: number[], start: number, end: number): number {
-  if (!arr.length || end <= start) return 0
-  const clamped = arr.slice(start, Math.min(end, arr.length))
-  return clamped.length > 0 ? clamped.reduce((a, b) => a + b, 0) / clamped.length : 0
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Compute average of finite numeric entries in a slice; returns 0 for missing or empty inputs. */
+function sliceAvg(arr: readonly number[] | null | undefined, start: number, end: number): number {
+  if (!Array.isArray(arr) || arr.length === 0 || end <= start) return 0
+  const from = Math.max(0, start)
+  const to = Math.min(end, arr.length)
+  if (to <= from) return 0
+
+  let sum = 0
+  let count = 0
+  for (let i = from; i < to; i++) {
+    const value = arr[i]
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      sum += value
+      count += 1
+    }
+  }
+
+  if (count === 0) return 0
+  const avg = sum / count
+  if (!Number.isFinite(avg) || avg === 0) return 0
+  return avg
 }
 
 /**
@@ -69,7 +89,7 @@ function sliceAvg(arr: number[], start: number, end: number): number {
  * Shorter arrays (e.g. preview data) are handled gracefully — missing hours are
  * treated as 0 by the slice/avg logic.
  */
-export function hourlyToMonthlyChartData(series: TroefSeries): MonthlyChartDatum[] {
+export function hourlyToMonthlyChartData(series: Partial<TroefSeries> | null | undefined): MonthlyChartDatum[] {
   let offset = 0
   return VIZ_MONTHS.map((month, i) => {
     const hours = MONTH_HOURS[i]
@@ -77,17 +97,18 @@ export function hourlyToMonthlyChartData(series: TroefSeries): MonthlyChartDatum
     const end = offset + hours
     offset = end
 
-    const avgBatteryDischarge = sliceAvg(series.battery_discharge, start, end)
+    const avgBatteryDischarge = sliceAvg(series?.battery_discharge, start, end)
+    const rawPowerExchange =
+      sliceAvg(series?.grid_import, start, end) - sliceAvg(series?.grid_export, start, end)
 
     return {
       month,
-      pvGeneration: sliceAvg(series.pv, start, end),
-      baseLoad: sliceAvg(series.demand, start, end),
-      powerExchange:
-        sliceAvg(series.grid_import, start, end) - sliceAvg(series.grid_export, start, end),
-      batteryCharge: sliceAvg(series.battery_charge, start, end),
+      pvGeneration: sliceAvg(series?.pv, start, end),
+      baseLoad: sliceAvg(series?.demand, start, end),
+      powerExchange: rawPowerExchange === 0 ? 0 : rawPowerExchange,
+      batteryCharge: sliceAvg(series?.battery_charge, start, end),
       batteryDischarge: avgBatteryDischarge === 0 ? 0 : -avgBatteryDischarge,
-      soc: sliceAvg(series.soc, start, end),
+      soc: sliceAvg(series?.soc, start, end),
     } satisfies MonthlyChartDatum
   })
 }
@@ -121,22 +142,22 @@ export function extractTroefSimResult(
   simulationId: string,
 ): TroefSimResult | null {
   if (
-    resultSummary == null ||
-    typeof resultSummary !== 'object' ||
+    !isRecord(resultSummary) ||
     // Guard against the legacy `by_simulation_id` shape
-    'by_simulation_id' in (resultSummary as object)
+    Object.hasOwn(resultSummary, 'by_simulation_id') ||
+    !Object.hasOwn(resultSummary, simulationId)
   ) {
     return null
   }
 
-  const map = resultSummary as Record<string, unknown>
-  const entry = map[simulationId]
-  if (entry == null || typeof entry !== 'object') return null
+  const entry = resultSummary[simulationId]
+  if (!isRecord(entry)) return null
 
-  const typed = entry as Partial<TroefSimResult>
-  if (!typed.kpis || !typed.series) return null
+  const kpis = Object.hasOwn(entry, 'kpis') ? entry.kpis : null
+  const series = Object.hasOwn(entry, 'series') ? entry.series : null
+  if (!isRecord(kpis) || !isRecord(series)) return null
 
-  return typed as TroefSimResult
+  return entry as unknown as TroefSimResult
 }
 
 export function toggleChartModes(current: string[], toggled: ChartMode): string[] {
@@ -178,11 +199,17 @@ export function buildChartLegendSelection(visibleModes: string[]): ChartLegendSe
 
 export function readDataZoomWindow(event: unknown): ChartZoomWindow | null {
   const pickWindow = (value: unknown): ChartZoomWindow | null => {
-    if (!value || typeof value !== 'object') return null
+    if (!isRecord(value)) return null
 
-    const maybeWindow = value as { start?: unknown; end?: unknown }
-    if (typeof maybeWindow.start === 'number' && typeof maybeWindow.end === 'number') {
-      return { start: maybeWindow.start, end: maybeWindow.end }
+    const start = Object.hasOwn(value, 'start') ? value.start : undefined
+    const end = Object.hasOwn(value, 'end') ? value.end : undefined
+    if (
+      typeof start === 'number' &&
+      Number.isFinite(start) &&
+      typeof end === 'number' &&
+      Number.isFinite(end)
+    ) {
+      return { start, end }
     }
 
     return null
@@ -191,8 +218,8 @@ export function readDataZoomWindow(event: unknown): ChartZoomWindow | null {
   const direct = pickWindow(event)
   if (direct) return direct
 
-  if (!event || typeof event !== 'object') return null
-  const batch = (event as { batch?: unknown }).batch
+  if (!isRecord(event)) return null
+  const batch = Object.hasOwn(event, 'batch') ? event.batch : undefined
   if (!Array.isArray(batch) || batch.length === 0) return null
 
   return pickWindow(batch[0])
