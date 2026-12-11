@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import datetime
 import math
+import sys
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -33,6 +35,7 @@ _ACF_MAX_LAG_HOURS = 168
 _ACF_MIN_SPAN_HOURS = 48
 _TOP_GAPS = 5
 _TOP_OUTLIER_SAMPLES = 10
+_CORRELATION_REL_EPS = 1e-12
 
 _STRPTIME_FORMATS = (
     "%Y-%m-%dT%H:%M:%S%z",
@@ -43,21 +46,57 @@ _STRPTIME_FORMATS = (
 )
 
 
+def _normalize_zero(val: float) -> float:
+    return 0.0 if val == 0.0 else val
+
+
+def _validate_rows(data: Any) -> Sequence[Mapping[str, Any]]:
+    if isinstance(data, (str, bytes)) or not isinstance(data, Sequence):
+        raise ValueError("data must be a sequence of row mappings")
+    for idx, row in enumerate(data):
+        if not isinstance(row, Mapping):
+            raise ValueError(f"data[{idx}] must be a mapping")
+    return data
+
+
+def _validate_columns_arg(columns: Any) -> list[str]:
+    if isinstance(columns, (str, bytes)) or not isinstance(columns, Sequence):
+        raise ValueError("columns must be a sequence of column names")
+    out: list[str] = []
+    for idx, col in enumerate(columns):
+        if not isinstance(col, str):
+            raise ValueError(f"columns[{idx}] must be a string")
+        out.append(col)
+    return out
+
+
+def _validate_optional_column(column: Any, name: str) -> str | None:
+    if column is not None and not isinstance(column, str):
+        raise ValueError(f"{name} must be a string or None")
+    return column
+
+
 def parse_wallclock_timestamp(val: Any) -> datetime.datetime | None:
     """Parse a timestamp keeping the offset as written (naive stays naive).
 
     Numeric values are treated as unix epoch seconds (or milliseconds) in UTC.
     """
-    if val is None:
+    if val is None or isinstance(val, bool):
         return None
     if isinstance(val, datetime.datetime):
         return val
     if isinstance(val, (int, float)):
-        # Could be unix timestamp in seconds or ms
-        if val > 1e11:
-            val = val / 1000.0
         try:
-            return datetime.datetime.fromtimestamp(val, tz=datetime.UTC)
+            num = float(val)
+        except OverflowError:
+            return None
+        if not math.isfinite(num):
+            return None
+        # Could be unix timestamp in seconds or ms
+        if abs(num) > 1e11:
+            num = num / 1000.0
+        try:
+            return datetime.datetime.fromtimestamp(num, tz=datetime.UTC)
         except (OverflowError, OSError, ValueError):
             return None
     if isinstance(val, str):
@@ -79,23 +118,29 @@ def parse_wallclock_timestamp(val: Any) -> datetime.datetime | None:
 
 def _as_utc(dt: datetime.datetime) -> datetime.datetime:
     """Return ``dt`` aware, taking a naive value as UTC (ordering/arithmetic only)."""
-    return dt.replace(tzinfo=datetime.UTC) if dt.tzinfo is None else dt
+    return (
+        dt.replace(tzinfo=datetime.UTC)
+        if dt.tzinfo is None or dt.utcoffset() is None
+        else dt
+    )
 
 
 def parse_finite_float(val: Any) -> float | None:
     """Return ``val`` as a finite float, or None when missing/non-numeric."""
-    if val is None:
+    if val is None or isinstance(val, bool):
         return None
     try:
         out = float(val)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
-    if math.isnan(out) or math.isinf(out):
+    if not math.isfinite(out):
         return None
-    return out
+    return _normalize_zero(out)
 
 
-def _non_empty_sample(data: list[dict[str, Any]], column: str, limit: int) -> list[Any]:
+def _non_empty_sample(
+    data: Sequence[Mapping[str, Any]], column: str, limit: int
+) -> list[Any]:
     sample: list[Any] = []
     for row in data:
         val = row.get(column)
@@ -117,11 +162,13 @@ def _is_datetime_like(val: Any) -> bool:
 
 
 def detect_timestamp_column(
-    data: list[dict[str, Any]], columns: list[str]
+    data: Sequence[Mapping[str, Any]], columns: Sequence[str]
 ) -> str | None:
     """First column whose first non-empty values are >=90% parseable datetimes."""
-    for column in columns:
-        sample = _non_empty_sample(data, column, _DATETIME_SAMPLE_SIZE)
+    rows = _validate_rows(data)
+    cols = _validate_columns_arg(columns)
+    for column in cols:
+        sample = _non_empty_sample(rows, column, _DATETIME_SAMPLE_SIZE)
         if sample and sum(map(_is_datetime_like, sample)) >= _DETECTION_THRESHOLD * len(
             sample
         ):
@@ -130,16 +177,18 @@ def detect_timestamp_column(
 
 
 def detect_numeric_columns(
-    data: list[dict[str, Any]],
-    columns: list[str],
+    data: Sequence[Mapping[str, Any]],
+    columns: Sequence[str],
     exclude: set[str | None],
 ) -> list[str]:
     """Columns (dataset order) whose first non-empty values are >=90% numeric."""
+    rows = _validate_rows(data)
+    cols = _validate_columns_arg(columns)
     numeric: list[str] = []
-    for column in columns:
+    for column in cols:
         if column in exclude:
             continue
-        sample = _non_empty_sample(data, column, _NUMERIC_SAMPLE_SIZE)
+        sample = _non_empty_sample(rows, column, _NUMERIC_SAMPLE_SIZE)
         if not sample:
             continue
         hits = sum(1 for val in sample if parse_finite_float(val) is not None)
@@ -149,7 +198,7 @@ def detect_numeric_columns(
 
 
 def resolve_forecast_columns(
-    data: list[dict[str, Any]],
+    data: Sequence[Mapping[str, Any]],
     target_column: str | None,
     timestamp_column: str | None,
     series_id_column: str | None = None,
@@ -161,19 +210,22 @@ def resolve_forecast_columns(
     non-timestamp column. When detection finds nothing the requested value is
     returned unchanged.
     """
-    columns = list(data[0].keys()) if data else []
-    if timestamp_column not in columns:
-        timestamp_column = detect_timestamp_column(data, columns) or timestamp_column
-    numeric_columns = detect_numeric_columns(
-        data, columns, exclude={timestamp_column, series_id_column}
-    )
-    if target_column not in columns and numeric_columns:
-        target_column = numeric_columns[0]
-    return target_column, timestamp_column, numeric_columns
+    rows = _validate_rows(data)
+    target_col = _validate_optional_column(target_column, "target_column")
+    ts_col = _validate_optional_column(timestamp_column, "timestamp_column")
+    sid_col = _validate_optional_column(series_id_column, "series_id_column")
+
+    columns = [str(k) for k in rows[0].keys()] if rows else []
+    if ts_col not in columns:
+        ts_col = detect_timestamp_column(rows, columns) or ts_col
+    numeric_columns = detect_numeric_columns(rows, columns, exclude={ts_col, sid_col})
+    if target_col not in columns and numeric_columns:
+        target_col = numeric_columns[0]
+    return target_col, ts_col, numeric_columns
 
 
 def _format_resolution(seconds: float) -> str:
-    if seconds <= 0:
+    if not math.isfinite(seconds) or seconds <= 0:
         return "unknown"
     if abs(seconds - 900) < 60:
         return "15m"
@@ -192,7 +244,7 @@ def _format_resolution(seconds: float) -> str:
 
 def _format_duration(start: datetime.datetime, end: datetime.datetime) -> str:
     diff = end - start
-    total_hours = diff.total_seconds() / 3600.0
+    total_hours = max(0.0, diff.total_seconds() / 3600.0)
     total_days = round(total_hours / 24.0)
     if total_days >= 365:
         years = round(total_days / 365.0, 1)
@@ -204,20 +256,116 @@ def _format_duration(start: datetime.datetime, end: datetime.datetime) -> str:
     return f"{int(round(total_hours))} hours"
 
 
-def _round(val: float) -> float:
-    return round(float(val), 4)
+def _round(val: float, ndigits: int = 4) -> float:
+    f = float(val)
+    if not math.isfinite(f):
+        return 0.0
+    return _normalize_zero(round(f, ndigits))
 
 
-def _round_or_none(val: float) -> float | None:
-    return None if math.isnan(val) else round(float(val), 4)
+def _round_or_none(val: float, ndigits: int = 4) -> float | None:
+    f = float(val)
+    if not math.isfinite(f):
+        return None
+    return _normalize_zero(round(f, ndigits))
+
+
+def _safe_mean_and_std(vals: np.ndarray) -> tuple[float, float]:
+    """Overflow- and cancellation-resistant population mean and std."""
+    n = int(vals.size)
+    if n == 0:
+        return math.nan, math.nan
+    scale = float(np.max(np.abs(vals)))
+    if scale == 0.0:
+        return 0.0, 0.0
+    scaled = [float(v) / scale for v in vals]
+    mean_s = math.fsum(scaled) / n
+    mean = _normalize_zero(mean_s * scale)
+    diffs_s = [v - mean_s for v in scaled]
+    d_scale = max(abs(d) for d in diffs_s)
+    if d_scale == 0.0:
+        return mean, 0.0
+    var_s = math.fsum((d / d_scale) ** 2 for d in diffs_s) / n
+    std = _normalize_zero((math.sqrt(var_s) * d_scale) * scale)
+    return mean, std
+
+
+def _safe_percentiles(vals: np.ndarray, quantiles: Sequence[float]) -> list[float]:
+    """Compute percentiles without overflow on extreme float ranges."""
+    if vals.size == 0:
+        return [math.nan for _ in quantiles]
+    scale = float(np.max(np.abs(vals)))
+    if scale == 0.0:
+        return [0.0 for _ in quantiles]
+    scaled_pct = np.percentile(vals / scale, quantiles)
+    return [_normalize_zero(float(p) * scale) for p in scaled_pct]
+
+
+def _safe_histogram(vals: np.ndarray, bins: int) -> tuple[list[int], list[float]]:
+    """Compute histogram counts/edges without overflow on extreme float ranges."""
+    vmin = float(vals.min())
+    vmax = float(vals.max())
+    if math.isfinite(vmax - vmin):
+        try:
+            counts, edges = np.histogram(vals, bins=bins)
+            return [int(c) for c in counts], [_round(float(e)) for e in edges]
+        except ValueError:
+            # Degenerate or narrow large-float range cannot form `bins` distinct
+            # float64 intervals (e.g., constant 1e16/1.5e308 or [1e16, 1e16+2]).
+            return [int(vals.size)], [_round(vmin), _round(vmax)]
+    scale = max(abs(vmin), abs(vmax))
+    counts, scaled_edges = np.histogram(vals / scale, bins=bins)
+    return [int(c) for c in counts], [_round(float(e) * scale) for e in scaled_edges]
+
+
+def _safe_pearson(x: np.ndarray, y: np.ndarray) -> float:
+    """Overflow-resistant Pearson correlation clamped to [-1.0, 1.0]."""
+    n = int(x.size)
+    if n < 2 or int(y.size) != n:
+        return 0.0
+    sx_raw = float(np.max(np.abs(x)))
+    sy_raw = float(np.max(np.abs(y)))
+    if sx_raw == 0.0 or sy_raw == 0.0:
+        return 0.0
+    xs = [float(v) / sx_raw for v in x]
+    ys = [float(v) / sy_raw for v in y]
+    mx = math.fsum(xs) / n
+    my = math.fsum(ys) / n
+    cx = [v - mx for v in xs]
+    cy = [v - my for v in ys]
+    dx = max(abs(v) for v in cx)
+    dy = max(abs(v) for v in cy)
+    if dx <= _CORRELATION_REL_EPS or dy <= _CORRELATION_REL_EPS:
+        return 0.0
+    ux = [v / dx for v in cx]
+    uy = [v / dy for v in cy]
+    nx = math.sqrt(math.fsum(v * v for v in ux))
+    ny = math.sqrt(math.fsum(v * v for v in uy))
+    denom = nx * ny
+    if denom <= 0.0 or not math.isfinite(denom):
+        return 0.0
+    corr = math.fsum(a * b for a, b in zip(ux, uy, strict=True)) / denom
+    if not math.isfinite(corr):
+        return 0.0
+    return _normalize_zero(max(-1.0, min(1.0, corr)))
 
 
 def _group_means(keys: np.ndarray, values: np.ndarray, size: int) -> np.ndarray:
     """Mean of ``values`` per integer key in ``[0, size)``; NaN for empty keys."""
-    counts = np.bincount(keys, minlength=size)
-    sums = np.bincount(keys, weights=values, minlength=size)
-    means = np.full(size, np.nan)
-    np.divide(sums, counts, out=means, where=counts > 0)
+    means = np.full(size, np.nan, dtype=float)
+    if values.size == 0 or size <= 0:
+        return means
+    buckets: dict[int, list[float]] = {}
+    for key, val in zip(keys.tolist(), values.tolist(), strict=True):
+        if 0 <= key < size:
+            buckets.setdefault(key, []).append(val)
+    for idx, bucket in buckets.items():
+        scale = max(abs(v) for v in bucket)
+        if scale == 0.0:
+            means[idx] = 0.0
+        else:
+            mean_val = (math.fsum(v / scale for v in bucket) / len(bucket)) * scale
+            means[idx] = _normalize_zero(mean_val)
     return means
 
 
@@ -233,16 +381,17 @@ def _daily_overview(
     means = _group_means(keys, vals, n_days)
     mins = np.full(n_days, np.inf)
     maxs = np.full(n_days, -np.inf)
-    np.minimum.at(mins, keys, vals)
-    np.maximum.at(maxs, keys, vals)
+    if vals.size > 0:
+        np.minimum.at(mins, keys, vals)
+        np.maximum.at(maxs, keys, vals)
     mins[np.isinf(mins)] = np.nan
     maxs[np.isinf(maxs)] = np.nan
     return [
         {
             "date": datetime.date.fromordinal(first + i).isoformat(),
-            "mean": _round_or_none(means[i]),
-            "min": _round_or_none(mins[i]),
-            "max": _round_or_none(maxs[i]),
+            "mean": _round_or_none(float(means[i])),
+            "min": _round_or_none(float(mins[i])),
+            "max": _round_or_none(float(maxs[i])),
         }
         for i in range(n_days)
     ]
@@ -258,14 +407,15 @@ def _hourly_profile(
     groups = np.split(vals[order], np.cumsum(np.bincount(hours, minlength=24))[:-1])
     profile: list[dict[str, Any]] = []
     for hour, group in enumerate(groups):
-        p10, p90 = (
-            (np.nan, np.nan) if group.size == 0 else np.percentile(group, [10, 90])
-        )
+        if group.size == 0:
+            p10, p90 = math.nan, math.nan
+        else:
+            p10, p90 = _safe_percentiles(group, (10.0, 90.0))
         profile.append(
             {
                 "hour": hour,
-                "weekday_mean": _round_or_none(weekday_means[hour]),
-                "weekend_mean": _round_or_none(weekend_means[hour]),
+                "weekday_mean": _round_or_none(float(weekday_means[hour])),
+                "weekend_mean": _round_or_none(float(weekend_means[hour])),
                 "p10": _round_or_none(p10),
                 "p90": _round_or_none(p90),
             }
@@ -277,12 +427,20 @@ def _hourly_acf(
     epoch_seconds: np.ndarray, vals: np.ndarray, median_step: float
 ) -> list[dict[str, float]]:
     """Pearson autocorrelation on a regular grid (1h, or the native step if coarser)."""
+    if epoch_seconds.size < 2 or not math.isfinite(median_step):
+        return []
     step_hours = max(1.0, median_step / 3600.0)
-    bins = np.floor(
-        (epoch_seconds - epoch_seconds.min()) / (step_hours * 3600.0)
-    ).astype(np.int64)
+    step_seconds = step_hours * 3600.0
+    if not math.isfinite(step_seconds) or step_seconds <= 0.0:
+        return []
+    span_seconds = float(epoch_seconds.max() - epoch_seconds.min())
+    if not math.isfinite(span_seconds):
+        return []
+    bins = np.floor((epoch_seconds - epoch_seconds.min()) / step_seconds).astype(
+        np.int64
+    )
     n_bins = int(bins.max()) + 1
-    if n_bins * step_hours < _ACF_MIN_SPAN_HOURS:
+    if n_bins <= 0 or n_bins * step_hours < _ACF_MIN_SPAN_HOURS:
         return []
     grid = _group_means(bins, vals, n_bins)
     present = ~np.isnan(grid)
@@ -294,12 +452,8 @@ def _hourly_acf(
         if int(pairs.sum()) >= 3:
             x = grid[:-lag][pairs]
             y = grid[lag:][pairs]
-            x = x - x.mean()
-            y = y - y.mean()
-            denom = math.sqrt(float(np.dot(x, x)) * float(np.dot(y, y)))
-            if denom > 1e-12:
-                value = float(np.dot(x, y)) / denom
-        acf.append({"lag_hours": round(lag * step_hours, 4), "value": _round(value)})
+            value = _safe_pearson(x, y)
+        acf.append({"lag_hours": _round(lag * step_hours, 4), "value": _round(value)})
     return acf
 
 
@@ -315,8 +469,9 @@ def _target_analysis(
 ) -> dict[str, Any]:
     vals = values[valid]
     count = int(vals.size)
-    p05, p25, p50, p75, p95 = np.percentile(vals, [5, 25, 50, 75, 95])
-    hist_counts, hist_edges = np.histogram(vals, bins=_HISTOGRAM_BINS)
+    mean_val, std_val = _safe_mean_and_std(vals)
+    p05, p25, p50, p75, p95 = _safe_percentiles(vals, (5.0, 25.0, 50.0, 75.0, 95.0))
+    hist_counts, hist_edges = _safe_histogram(vals, bins=_HISTOGRAM_BINS)
 
     hours_all = np.fromiter(
         (ts.hour for ts in timestamps), dtype=np.int64, count=len(timestamps)
@@ -330,7 +485,7 @@ def _target_analysis(
         {
             "weekday": cell // 24,
             "hour": cell % 24,
-            "mean": _round_or_none(cell_means[cell]),
+            "mean": _round_or_none(float(cell_means[cell])),
         }
         for cell in range(168)
     ]
@@ -344,15 +499,19 @@ def _target_analysis(
     outlier_samples: list[dict[str, Any]] = []
     if outlier_count:
         valid_idx = np.flatnonzero(valid)
-        distance = np.maximum(low_bound - vals, vals - high_bound)
+        scale = max(float(np.max(np.abs(vals))), abs(low_bound), abs(high_bound), 1.0)
+        vals_s = vals / scale
+        low_s = low_bound / scale
+        high_s = high_bound / scale
+        distance = np.maximum(low_s - vals_s, vals_s - high_s)
         outside = np.flatnonzero(distance > 0)
         top = outside[np.argsort(-distance[outside], kind="stable")][
             :_TOP_OUTLIER_SAMPLES
         ]
         outlier_samples = [
             {
-                "timestamp": timestamps[valid_idx[i]].isoformat(),
-                "value": _round(vals[i]),
+                "timestamp": timestamps[int(valid_idx[i])].isoformat(),
+                "value": _round(float(vals[i])),
             }
             for i in top
         ]
@@ -360,21 +519,21 @@ def _target_analysis(
     return {
         "summary": {
             "count": count,
-            "mean": _round(vals.mean()),
-            "std": _round(vals.std()),
-            "min": _round(vals.min()),
+            "mean": _round(mean_val),
+            "std": _round(std_val),
+            "min": _round(float(vals.min())),
             "p05": _round(p05),
             "p25": _round(p25),
             "p50": _round(p50),
             "p75": _round(p75),
             "p95": _round(p95),
-            "max": _round(vals.max()),
+            "max": _round(float(vals.max())),
             "zero_share": _round(np.count_nonzero(vals == 0.0) / count),
             "negative_count": int(np.count_nonzero(vals < 0.0)),
         },
         "histogram": {
-            "edges": [_round(e) for e in hist_edges],
-            "counts": [int(c) for c in hist_counts],
+            "edges": hist_edges,
+            "counts": hist_counts,
         },
         "hourly_profile": _hourly_profile(hours, weekdays, vals),
         "weekly_heatmap": weekly_heatmap,
@@ -385,7 +544,7 @@ def _target_analysis(
                 {
                     "start": timestamps[i - 1].isoformat(),
                     "end": timestamps[i].isoformat(),
-                    "hours": round(diff / 3600.0, 2),
+                    "hours": _round(diff / 3600.0, 2),
                 }
                 for diff, i in longest_gaps
             ],
@@ -400,7 +559,7 @@ def _target_analysis(
 
 
 def calculate_forecast_eda(
-    data: list[dict[str, Any]],
+    data: Sequence[Mapping[str, Any]],
     target_column: str | None,
     timestamp_column: str | None,
     series_id_column: str | None = None,
@@ -408,7 +567,7 @@ def calculate_forecast_eda(
     """Pure calculation function for forecasting EDA.
 
     Args:
-        data: List of row dictionaries
+        data: Sequence of row mappings
         target_column: Name of numeric target column; auto-detected (first
             numeric non-timestamp column) when missing or not in the dataset
         timestamp_column: Name of datetime/timestamp column; auto-detected
@@ -416,10 +575,11 @@ def calculate_forecast_eda(
         series_id_column: Optional name of series ID column
 
     Returns:
-        Deterministic EDA profile dict.
+        Deterministic EDA profile dict with strictly JSON-safe finite values.
     """
+    rows = _validate_rows(data)
     target_column, timestamp_column, numeric_columns = resolve_forecast_columns(
-        data, target_column, timestamp_column, series_id_column
+        rows, target_column, timestamp_column, series_id_column
     )
     resolved_columns = {
         "target_column": target_column,
@@ -427,7 +587,7 @@ def calculate_forecast_eda(
         "numeric_columns": numeric_columns,
     }
 
-    if not data:
+    if not rows:
         return {
             "row_count": 0,
             "series_count": 0,
@@ -462,7 +622,7 @@ def calculate_forecast_eda(
 
     # Extract timestamps and targets
     parsed_rows: list[
-        tuple[datetime.datetime, float | None, str | None, dict[str, Any]]
+        tuple[datetime.datetime, float | None, str | None, Mapping[str, Any]]
     ] = []
     parse_failures = 0
     seen_timestamps: set[tuple[str | None, datetime.datetime]] = set()
@@ -471,13 +631,13 @@ def calculate_forecast_eda(
     # are normalised to UTC, so their isoformat() no longer tells naive from aware.
     all_carry_offset = True
 
-    for row in data:
+    for row in rows:
         raw_ts = row.get(timestamp_column) if timestamp_column is not None else None
         written = parse_wallclock_timestamp(raw_ts)
         if written is None:
             parse_failures += 1
             continue
-        if written.tzinfo is None:
+        if written.tzinfo is None or written.utcoffset() is None:
             all_carry_offset = False
         dt = _as_utc(written)
 
@@ -501,7 +661,7 @@ def calculate_forecast_eda(
 
     if not parsed_rows:
         return {
-            "row_count": len(data),
+            "row_count": len(rows),
             "series_count": 0,
             "resolution": "unknown",
             "duration": "0 days",
@@ -518,7 +678,7 @@ def calculate_forecast_eda(
             "weekly_seasonality": False,
             "detected_seasonality": [],
             "quality": {
-                "missing_values": len(data),
+                "missing_values": len(rows),
                 "duplicates": duplicate_count,
                 "gaps": 0,
                 "constant_columns": [],
@@ -564,7 +724,7 @@ def calculate_forecast_eda(
     # Missing values
     missing_count = sum(1 for r in parsed_rows if r[1] is None)
     total_valid_rows = len(parsed_rows)
-    missing_percentage = round((missing_count / total_valid_rows) * 100.0, 1)
+    missing_percentage = _round((missing_count / total_valid_rows) * 100.0, 1)
 
     # Gaps (intervals > 1.8 * median_step)
     gap_intervals = [(s, i) for s, i in step_intervals if s > 1.8 * median_step]
@@ -579,8 +739,14 @@ def calculate_forecast_eda(
         q1 = sorted_targets[int(0.25 * len(sorted_targets))]
         q3 = sorted_targets[int(0.75 * len(sorted_targets))]
         iqr = q3 - q1
-        low_bound = q1 - 1.5 * iqr
-        high_bound = q3 + 1.5 * iqr
+        if math.isfinite(iqr):
+            raw_low = q1 - 1.5 * iqr
+            raw_high = q3 + 1.5 * iqr
+            low_bound = raw_low if math.isfinite(raw_low) else -sys.float_info.max
+            high_bound = raw_high if math.isfinite(raw_high) else sys.float_info.max
+        else:
+            low_bound = -sys.float_info.max
+            high_bound = sys.float_info.max
         if len(valid_targets) >= 4:
             outlier_count = sum(
                 1 for v in valid_targets if v < low_bound or v > high_bound
@@ -592,42 +758,43 @@ def calculate_forecast_eda(
     detected_seasonality: list[str] = []
 
     if len(valid_targets) >= 48:
-        # Determine lag for 24h
-        steps_in_day = int(round(86400.0 / median_step)) if median_step > 0 else 24
+        # Determine lag for 24h safely without overflow
+        if median_step > 0 and math.isfinite(86400.0 / median_step):
+            raw_steps = round(86400.0 / median_step)
+            steps_in_day = int(raw_steps) if raw_steps <= len(valid_targets) else 0
+        else:
+            steps_in_day = 24
         steps_in_week = steps_in_day * 7
 
         def calc_autocorr(series: list[float], lag: int) -> float:
-            if len(series) <= lag:
+            if lag <= 0 or len(series) <= lag:
                 return 0.0
             n = len(series) - lag
-            x1 = np.asarray(series[:n])
-            x2 = np.asarray(series[lag : lag + n])
-            c1 = x1 - x1.mean()
-            c2 = x2 - x2.mean()
-            var1 = float(np.dot(c1, c1))
-            var2 = float(np.dot(c2, c2))
-            if var1 <= 1e-9 or var2 <= 1e-9:
-                return 0.0
-            return float(np.dot(c1, c2)) / math.sqrt(var1 * var2)
+            return _safe_pearson(
+                np.asarray(series[:n], dtype=float),
+                np.asarray(series[lag : lag + n], dtype=float),
+            )
 
         if steps_in_day > 0 and len(valid_targets) > steps_in_day * 2:
             r_day = calc_autocorr(valid_targets, steps_in_day)
             if r_day > 0.30:
                 daily_seasonality = True
-                detected_seasonality.append(f"24h daily pattern (r={round(r_day, 2)})")
+                detected_seasonality.append(f"24h daily pattern (r={_round(r_day, 2)})")
 
         if steps_in_week > 0 and len(valid_targets) > steps_in_week * 2:
             r_week = calc_autocorr(valid_targets, steps_in_week)
             if r_week > 0.25:
                 weekly_seasonality = True
-                detected_seasonality.append(f"7d weekly pattern (r={round(r_week, 2)})")
+                detected_seasonality.append(
+                    f"7d weekly pattern (r={_round(r_week, 2)})"
+                )
 
     # Constant columns check
-    all_keys = list(data[0].keys())
+    all_keys = [str(k) for k in rows[0].keys()]
     constant_columns: list[str] = []
     for k in all_keys:
-        vals = {str(row.get(k)) for row in data[:50]}
-        if len(vals) == 1:
+        vals_sample = {str(row.get(k)) for row in rows[:50]}
+        if len(vals_sample) == 1:
             constant_columns.append(k)
 
     # Feature correlations against target
@@ -647,16 +814,16 @@ def calculate_forecast_eda(
                     ys.append(r[1])
 
             if len(xs) >= 10:
-                xa = np.asarray(xs) - np.mean(xs)
-                ya = np.asarray(ys) - np.mean(ys)
-                vx = float(np.dot(xa, xa))
-                vy = float(np.dot(ya, ya))
-                if vx > 1e-9 and vy > 1e-9:
-                    r_corr = float(np.dot(xa, ya)) / math.sqrt(vx * vy)
+                x_arr = np.asarray(xs, dtype=float)
+                y_arr = np.asarray(ys, dtype=float)
+                if float(np.max(x_arr)) != float(np.min(x_arr)) and float(
+                    np.max(y_arr)
+                ) != float(np.min(y_arr)):
+                    r_corr = _safe_pearson(x_arr, y_arr)
                     correlations.append(
                         {
                             "feature": k,
-                            "correlation": round(r_corr, 3),
+                            "correlation": _round(r_corr, 3),
                         }
                     )
 
@@ -673,7 +840,7 @@ def calculate_forecast_eda(
     line_chart = [
         {
             "timestamp": r[0].isoformat(),
-            "value": round(r[1], 2) if r[1] is not None else None,
+            "value": _round(r[1], 2) if r[1] is not None else None,
         }
         for r in preview_rows
     ]
@@ -706,14 +873,14 @@ def calculate_forecast_eda(
     )
 
     return {
-        "row_count": len(data),
+        "row_count": len(rows),
         "series_count": series_count,
         "resolution": resolution,
         "duration": duration,
         "time_coverage": {
             "start": start_dt.isoformat(),
             "end": end_dt.isoformat(),
-            "span_hours": round(span_hours, 1),
+            "span_hours": _round(span_hours, 1),
             "tz_aware": all_carry_offset,
         },
         "missing_percentage": missing_percentage,
