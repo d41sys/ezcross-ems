@@ -1253,7 +1253,12 @@ class TestEngineRegistryHardening:
         with pytest.raises(ValueError, match="2000"):
             list_engines()
 
-        non_str_desc = EngineInfo(id="e1", name="E1", description=cast(Any, 123))
+        # The EngineInfo dataclass owns the type check for its fields;
+        # list_engines still rejects entries that bypassed it.
+        with pytest.raises(TypeError, match="must be a str"):
+            EngineInfo(id="e1", name="E1", description=cast(Any, 123))
+        non_str_desc = EngineInfo(id="e1", name="E1", description="ok")
+        object.__setattr__(non_str_desc, "description", 123)
         monkeypatch.setattr(
             engine_registry, "_upstream_list_engines", lambda: [non_str_desc]
         )

@@ -22,7 +22,6 @@ from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
 from app.repositories import workspace_repository
-from app.repositories.job_store import InMemoryJobStore, JobStore, RedisJobStore
 from app.schemas.job import (
     TERMINAL_JOB_STATUSES,
     JobCancelResponse,
@@ -35,6 +34,7 @@ from app.schemas.job import (
     JobStatus,
     JobTrigger,
 )
+from app.services.job_store import InMemoryJobStore, JobStore, RedisJobStore
 
 logger = logging.getLogger(__name__)
 

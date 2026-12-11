@@ -53,6 +53,9 @@ jobs:
       - run: uv run --no-sync alembic upgrade head
       - name: pytest + coverage
         # Quarantined tests (#73).
+        # sys.monitoring tracer: the default C tracer slows the numeric suites ~3x.
+        env:
+          COVERAGE_CORE: sysmon
         run: >-
           uv run --no-sync pytest -q -m "not validation"
           --cov=app --cov-report=term-missing --cov-fail-under=55
