@@ -16,7 +16,10 @@ import {
 	LOCAL_BASE_URL_ENV,
 	type Provider,
 } from "@ezcross/ezc-ai";
+import { redactSensitiveText, stripControlAndAnsi } from "./backend-auth.ts";
 import type { Io } from "./io.ts";
+
+const KEY_INVALID_CHARS_RE = /[^\x21-\x7e]/;
 
 export interface LoginCommandOptions {
 	provider: string;
@@ -28,8 +31,9 @@ export interface LoginCommandOptions {
 /** @throws Error with a user-facing message when `provider` cannot hold a stored key. */
 function assertKnownProvider(provider: string): Provider {
 	const known = getProviders();
-	if (!known.includes(provider)) {
-		throw new Error(`Unknown provider "${provider}". Known: ${known.join(", ") || "(none)"}`);
+	if (typeof provider !== "string" || !known.includes(provider)) {
+		const safeProvider = stripControlAndAnsi(String(provider));
+		throw new Error(`Unknown provider "${safeProvider}". Known: ${known.join(", ") || "(none)"}`);
 	}
 	if (isKeylessProvider(provider)) {
 		throw new Error(`Provider "${provider}" needs no API key; set ${LOCAL_BASE_URL_ENV} to choose the server.`);
@@ -39,8 +43,8 @@ function assertKnownProvider(provider: string): Provider {
 
 function describeStore(source: string, auth: AuthStorage): string {
 	if (source === "keychain") return `macOS Keychain (service ${KEYCHAIN_SERVICE})`;
-	if (source === "file") return auth.authPath;
-	return source;
+	if (source === "file") return stripControlAndAnsi(auth.authPath);
+	return stripControlAndAnsi(source);
 }
 
 /** Store an API key for `provider`; prompts hidden when `--api-key` is omitted. */
@@ -49,15 +53,31 @@ export async function runLoginCommand(options: LoginCommandOptions): Promise<num
 	try {
 		provider = assertKnownProvider(options.provider);
 	} catch (error) {
-		options.io.stderr(`Login failed: ${error instanceof Error ? error.message : String(error)}\n`);
+		options.io.stderr(`Login failed: ${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`);
 		return 1;
 	}
-	let key = options.apiKey?.trim();
-	if (!key) {
-		key = (await options.io.readHidden(`API key for ${provider}: `)).trim();
+	let rawKey: string;
+	if (options.apiKey !== undefined) {
+		rawKey = options.apiKey;
+	} else {
+		try {
+			rawKey = await options.io.readHidden(`API key for ${provider}: `);
+		} catch (error) {
+			options.io.stderr(
+				`Login failed: ${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`,
+			);
+			return 1;
+		}
 	}
+	const key = rawKey.trim();
 	if (!key) {
 		options.io.stderr("Login failed: empty API key\n");
+		return 1;
+	}
+	if (KEY_INVALID_CHARS_RE.test(key)) {
+		options.io.stderr(
+			"Login failed: API key must contain only printable ASCII (no whitespace or control characters)\n",
+		);
 		return 1;
 	}
 	try {
@@ -66,7 +86,8 @@ export async function runLoginCommand(options: LoginCommandOptions): Promise<num
 		options.io.stdout(`Credentials saved to ${describeStore(source, options.auth)}\n`);
 		return 0;
 	} catch (error) {
-		options.io.stderr(`Login failed: ${error instanceof Error ? error.message : String(error)}\n`);
+		const rawMsg = error instanceof Error ? error.message : String(error);
+		options.io.stderr(`Login failed: ${redactSensitiveText(rawMsg, [key])}\n`);
 		return 1;
 	}
 }
@@ -83,7 +104,9 @@ export async function runLogoutCommand(options: LogoutCommandOptions): Promise<n
 	try {
 		provider = assertKnownProvider(options.provider);
 	} catch (error) {
-		options.io.stderr(`Logout failed: ${error instanceof Error ? error.message : String(error)}\n`);
+		options.io.stderr(
+			`Logout failed: ${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`,
+		);
 		return 1;
 	}
 	try {
@@ -95,7 +118,8 @@ export async function runLogoutCommand(options: LogoutCommandOptions): Promise<n
 		options.io.stdout(`Logged out of ${provider} (${cleared.join(", ")})\n`);
 		return 0;
 	} catch (error) {
-		options.io.stderr(`Logout failed: ${error instanceof Error ? error.message : String(error)}\n`);
+		const rawMsg = error instanceof Error ? error.message : String(error);
+		options.io.stderr(`Logout failed: ${redactSensitiveText(rawMsg)}\n`);
 		return 1;
 	}
 }

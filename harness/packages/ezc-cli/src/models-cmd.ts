@@ -24,7 +24,11 @@ import {
 	resolveLocalBaseUrl,
 } from "@ezcross/ezc-ai";
 import { parseModelRef } from "./args.ts";
+import { redactSensitiveText, stripControlAndAnsi, validateHttpBaseUrl } from "./backend-auth.ts";
 import type { Io } from "./io.ts";
+
+const KEY_INVALID_CHARS_RE = /[^\x21-\x7e]/;
+
 export interface ModelsCommandOptions {
 	provider?: string;
 	auth: AuthStorage;
@@ -40,8 +44,17 @@ export interface LocalDiscoveryDeps {
 	fetch?: FetchLike;
 }
 
+function formatPrice(value: unknown): string {
+	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? `$${value}/M` : "n/a";
+}
+
+function formatLimit(value: unknown): string {
+	return typeof value === "number" && Number.isFinite(value) && value > 0 ? String(value) : "n/a";
+}
+
 function formatCost(model: Model): string {
-	return `in $${model.cost.input}/M out $${model.cost.output}/M`;
+	const cost = (model as { cost?: { input?: unknown; output?: unknown } }).cost;
+	return `in ${formatPrice(cost?.input)} out ${formatPrice(cost?.output)}`;
 }
 
 function pad(text: string, width: number): string {
@@ -58,21 +71,49 @@ export async function renderModelsTable(
 	auth: AuthStorage,
 ): Promise<string[]> {
 	const rows: Array<{ id: string; context: string; maxTokens: string; cost: string; key: string }> = [];
+	const keyStatusCache = new Map<string, string>();
+
 	for (const model of models) {
-		const resolved = isKeylessProvider(model.provider) ? undefined : await auth.resolveApiKey(model.provider);
+		if (!model || typeof model !== "object") continue;
+		const provider = typeof model.provider === "string" ? model.provider : "";
+		let keyStatus = keyStatusCache.get(provider);
+		if (keyStatus === undefined) {
+			if (!provider) {
+				keyStatus = "missing";
+			} else if (isKeylessProvider(provider)) {
+				keyStatus = "not needed";
+			} else {
+				try {
+					const resolved = await auth.resolveApiKey(provider);
+					keyStatus = resolved && typeof resolved.source === "string" ? stripControlAndAnsi(resolved.source) : "missing";
+				} catch {
+					keyStatus = "error";
+				}
+			}
+			keyStatusCache.set(provider, keyStatus);
+		}
+		const cleanId = typeof model.id === "string" ? stripControlAndAnsi(model.id).trim() : "";
 		rows.push({
-			id: model.id,
-			context: String(model.contextWindow),
-			maxTokens: String(model.maxTokens),
+			id: cleanId || "(unknown)",
+			context: formatLimit(model.contextWindow),
+			maxTokens: formatLimit(model.maxTokens),
 			cost: formatCost(model),
-			key: isKeylessProvider(model.provider) ? "not needed" : resolved ? resolved.source : "missing",
+			key: keyStatus,
 		});
 	}
-	const wId = Math.max(2, ...rows.map(r => r.id.length), "id".length);
-	const wCtx = Math.max(7, ...rows.map(r => r.context.length), "context".length);
-	const wMax = Math.max(9, ...rows.map(r => r.maxTokens.length), "maxTokens".length);
-	const wCost = Math.max(4, ...rows.map(r => r.cost.length), "cost".length);
-	const wKey = Math.max(3, ...rows.map(r => r.key.length), "key".length);
+
+	let wId = 2;
+	let wCtx = 7;
+	let wMax = 9;
+	let wCost = 4;
+	let wKey = 3;
+	for (const row of rows) {
+		if (row.id.length > wId) wId = row.id.length;
+		if (row.context.length > wCtx) wCtx = row.context.length;
+		if (row.maxTokens.length > wMax) wMax = row.maxTokens.length;
+		if (row.cost.length > wCost) wCost = row.cost.length;
+		if (row.key.length > wKey) wKey = row.key.length;
+	}
 	const header =
 		`${pad("id", wId)}  ${padLeft("context", wCtx)}  ${padLeft("maxTokens", wMax)}  ${pad("cost", wCost)}  ${pad("key", wKey)}`;
 	const lines = [header, "-".repeat(header.length)];
@@ -85,14 +126,14 @@ export async function renderModelsTable(
 }
 
 export async function runModelsCommand(options: ModelsCommandOptions): Promise<number> {
-	const providers: Provider[] = options.provider
-		? [options.provider]
-		: getProviders();
-
-	if (options.provider && !getProviders().includes(options.provider)) {
-		options.io.stderr(`Unknown provider "${options.provider}". Known: ${getProviders().join(", ")}\n`);
+	const knownProviders = getProviders();
+	if (options.provider !== undefined && !knownProviders.includes(options.provider)) {
+		const safeProvider = stripControlAndAnsi(String(options.provider));
+		options.io.stderr(`Unknown provider "${safeProvider}". Known: ${knownProviders.join(", ")}\n`);
 		return 1;
 	}
+
+	const providers: Provider[] = options.provider !== undefined ? [options.provider] : knownProviders;
 
 	if (providers.length === 0) {
 		options.io.stdout("(no providers registered)\n");
@@ -101,7 +142,7 @@ export async function runModelsCommand(options: ModelsCommandOptions): Promise<n
 
 	for (const provider of providers) {
 		if (provider === LOCAL_PROVIDER) {
-			const code = await renderLocalModels(options, Boolean(options.provider));
+			const code = await renderLocalModels(options, options.provider !== undefined);
 			if (code !== 0) return code;
 			continue;
 		}
@@ -122,7 +163,19 @@ export async function runModelsCommand(options: ModelsCommandOptions): Promise<n
  * hint (no network call); `ezc models local` queries the server and fails clearly when it is down.
  */
 async function renderLocalModels(options: ModelsCommandOptions, explicit: boolean): Promise<number> {
-	const baseUrl = resolveLocalBaseUrl(options.env ?? process.env);
+	const rawBaseUrl = resolveLocalBaseUrl(options.env ?? process.env);
+	let baseUrl: string;
+	try {
+		baseUrl = validateHttpBaseUrl(rawBaseUrl, LOCAL_BASE_URL_ENV);
+	} catch (error) {
+		if (!explicit) {
+			options.io.stdout(`\n${LOCAL_PROVIDER} (invalid ${LOCAL_BASE_URL_ENV})\n  Set ${LOCAL_BASE_URL_ENV} to an http(s) URL without embedded credentials.\n`);
+			return 0;
+		}
+		options.io.stderr(`${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`);
+		return 1;
+	}
+
 	if (!explicit) {
 		options.io.stdout(`\n${LOCAL_PROVIDER} (server at ${baseUrl})\n  Run: ezc models local\n`);
 		return 0;
@@ -137,7 +190,7 @@ async function renderLocalModels(options: ModelsCommandOptions, explicit: boolea
 		for (const line of await renderModelsTable(models, options.auth)) options.io.stdout(`${line}\n`);
 		return 0;
 	} catch (error) {
-		options.io.stderr(`${error instanceof Error ? error.message : String(error)}\n`);
+		options.io.stderr(`${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`);
 		return 1;
 	}
 }
@@ -147,18 +200,28 @@ async function resolveLocalModel(
 	io: Io,
 	deps: LocalDiscoveryDeps,
 ): Promise<{ model: Model; apiKey: string } | { exitCode: number }> {
-	const baseUrl = resolveLocalBaseUrl(deps.env ?? process.env);
+	const rawBaseUrl = resolveLocalBaseUrl(deps.env ?? process.env);
+	let baseUrl: string;
+	try {
+		baseUrl = validateHttpBaseUrl(rawBaseUrl, LOCAL_BASE_URL_ENV);
+	} catch (error) {
+		io.stderr(`${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`);
+		return { exitCode: 1 };
+	}
+
 	try {
 		const models = await discoverLocalModels({ baseUrl, fetch: deps.fetch });
 		const model = models.find(entry => entry.id === id);
 		if (model) return { model, apiKey: "" };
+		const available = models.map(entry => stripControlAndAnsi(entry.id)).filter(Boolean);
 		io.stderr(
-			`The local server at ${baseUrl} does not serve "${id}". ` +
-				`${models.length > 0 ? `Available: ${models.map(entry => entry.id).join(", ")}` : "It serves no models."} ` +
+			`The local server at ${baseUrl} does not serve "${stripControlAndAnsi(id)}". ` +
+				`${available.length > 0 ? `Available: ${available.join(", ")}` : "It serves no models."} ` +
 				`(${LOCAL_BASE_URL_ENV} selects the server)\n`,
 		);
 	} catch (error) {
-		io.stderr(`${error instanceof LocalServerError ? error.message : String(error)}\n`);
+		const msg = error instanceof LocalServerError ? error.message : error instanceof Error ? error.message : String(error);
+		io.stderr(`${redactSensitiveText(msg)}\n`);
 	}
 	return { exitCode: 1 };
 }
@@ -175,20 +238,37 @@ export async function resolveModelOrExit(
 	try {
 		({ provider, id } = parseModelRef(ref));
 	} catch (error) {
-		io.stderr(`${error instanceof Error ? error.message : String(error)}\n`);
+		io.stderr(`${redactSensitiveText(error instanceof Error ? error.message : String(error))}\n`);
 		return { exitCode: 1 };
 	}
 
 	if (provider === LOCAL_PROVIDER) return resolveLocalModel(id, io, deps);
-	const model = getModel(provider, id);
+	const knownProviders = getProviders();
+	const model = knownProviders.includes(provider) ? getModel(provider, id) : undefined;
 	if (!model) {
-		io.stderr(`Unknown model ${provider}/${id}. Run: ezc models ${provider}\n`);
+		const safeProvider = stripControlAndAnsi(provider);
+		const safeId = stripControlAndAnsi(id);
+		io.stderr(`Unknown model ${safeProvider}/${safeId}. Run: ezc models ${safeProvider}\n`);
 		return { exitCode: 1 };
 	}
-	const resolved = await auth.resolveApiKey(provider);
+	let resolved: Awaited<ReturnType<AuthStorage["resolveApiKey"]>>;
+	try {
+		resolved = await auth.resolveApiKey(provider);
+	} catch (error) {
+		const msg = error instanceof Error ? error.message : String(error);
+		io.stderr(`Failed to resolve API key for ${provider}: ${redactSensitiveText(msg)}\n`);
+		return { exitCode: 2 };
+	}
 	if (!resolved) {
 		io.stderr(`No API key for ${provider}. Run: ezc login ${provider}\n`);
 		return { exitCode: 2 };
 	}
-	return { model, apiKey: resolved.key };
+	const key = typeof resolved.key === "string" ? resolved.key.trim() : "";
+	if (!key || KEY_INVALID_CHARS_RE.test(key)) {
+		io.stderr(
+			`Invalid API key for ${provider} (must contain only printable ASCII; no whitespace or control characters). Run: ezc login ${provider}\n`,
+		);
+		return { exitCode: 2 };
+	}
+	return { model, apiKey: key };
 }
