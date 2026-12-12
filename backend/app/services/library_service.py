@@ -350,6 +350,7 @@ class LibraryService:
         uploaded_by: int,
         workspace_id: int | None,
         validate_csv: bool = False,
+        extra_metadata: dict[str, Any] | None = None,
     ) -> Dataset:
         """Upload a dataset with content-addressed deduplication and version lineage."""
         if len(content) > MAX_FILE_SIZE:
@@ -415,6 +416,9 @@ class LibraryService:
         else:
             version = 1
             previous_version_id = None
+
+        if extra_metadata:
+            metadata_.update(extra_metadata)
 
         metadata_.update(
             {

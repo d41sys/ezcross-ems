@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { Database, FileSpreadsheet, LayoutGrid, Layers, UploadCloud } from '@/components/ui/solar-icons'
+import { Database, Euro, FileSpreadsheet, LayoutGrid, Layers, UploadCloud } from '@/components/ui/solar-icons'
 import { DatasetsClient } from '@/components/datasets/datasets-client'
 import { RESOURCE_HREF } from '@/components/layout/resource-tabs'
-import { Button, ConfirmDialog, PageHeader } from '@/components/ui'
+import { Button, ConfirmDialog, Link, PageHeader } from '@/components/ui'
 import {
   getDatasets,
   deleteDataset,
@@ -86,10 +86,18 @@ export function DatasetsPanel({ datasetId }: { datasetId?: string }) {
           title="Datasets"
           description="Upload, preview, and manage measured time-series CSV files for forecasting and optimisation."
           actions={
-            <Button type="button" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setUploadOpen(true)}>
-              <UploadCloud aria-hidden="true" />
-              Upload dataset
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
+                <Link href="/dashboard/market-prices">
+                  <Euro aria-hidden="true" />
+                  Fetch Day-Ahead Prices
+                </Link>
+              </Button>
+              <Button type="button" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setUploadOpen(true)}>
+                <UploadCloud aria-hidden="true" />
+                Upload dataset
+              </Button>
+            </div>
           }
           stats={[
             { label: 'Total datasets', value: loading ? '–' : datasets.length, sublabel: 'In workspace library', icon: <Database />, tone: 'blue' },

@@ -13,6 +13,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   projects: 'Projects',
   settings: 'Settings',
   library: 'Library',
+  'market-prices': 'Market prices',
   models: 'Model comparison',
   compare: 'Compare',
   results: 'Results',
