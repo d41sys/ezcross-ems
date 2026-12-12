@@ -52,7 +52,7 @@ _CLEAN_SQL = text(
     "algorithm_metadata, algorithm_comparisons, building_timeseries, "
     "config_parameters, experiment_schedules, experiments, forecast_actuals, "
     "forecast_tasks, "
-    "lecs, notifications, "
+    "lecs, notifications, alert_rules, "
     "agent_conversations, agent_messages, agent_inputs, agent_plans, "
     "agent_runs, agent_events, specialist_tasks, agent_session_entries, "
     "explanation_artifacts, explanation_blocks, counterfactual_proposals, "

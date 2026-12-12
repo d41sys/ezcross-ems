@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.v1.endpoints.activity import router as activity_router
 from app.api.v1.endpoints.agent import router as agent_router
 from app.api.v1.endpoints.agent_sessions import router as agent_sessions_router
+from app.api.v1.endpoints.alerts import router as alerts_router
 from app.api.v1.endpoints.algorithm_comparison import (
     router as algorithm_comparison_router,
 )
@@ -81,6 +82,7 @@ api_router.include_router(datasets_router)
 api_router.include_router(models_router)
 api_router.include_router(schedules_router)
 api_router.include_router(notifications_router)
+api_router.include_router(alerts_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)

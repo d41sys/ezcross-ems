@@ -38,6 +38,7 @@ from app.repositories.experiment_repository import (
     update_experiment_results,
     update_experiment_status,
 )
+from app.services.alert_rule_service import AlertRuleService
 from app.services.config_service import ConfigService
 from app.services.library_service import UPLOAD_DIR
 
@@ -1833,4 +1834,29 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
                     completed_at=completed_at,
                     duration_sec=duration_sec,
                 )
+                try:
+                    owner_id = getattr(exp, "created_by", None)
+                    if isinstance(owner_id, int) and not isinstance(owner_id, bool):
+                        await AlertRuleService.evaluate_and_notify(
+                            db,
+                            user_id=owner_id,
+                            rule_type="run_failed",
+                            metric="status",
+                            value=1.0,
+                            title=f"Experiment failed: {exp.name}",
+                            body=str(exc)[:300],
+                            workspace_id=exp.workspace_id,
+                            environment_id=exp.environment_id,
+                            metadata={
+                                "experiment_id": exp.id,
+                                "href": f"/experiments/{exp.id}/results",
+                            },
+                            auto_notify_if_no_rule=True,
+                        )
+                except Exception as alert_exc:
+                    logger.warning(
+                        "Experiment %d: failed-run alert notification skipped: %s",
+                        experiment_id,
+                        alert_exc,
+                    )
         raise

@@ -3,6 +3,7 @@
 import { Fragment } from 'react'
 import { usePathname } from 'next/navigation'
 import {
+  BellWorkbenchIcon,
   BuildingEnvIcon,
   Button,
   CalendarWorkbenchIcon,
@@ -46,6 +47,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
     { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
+    { href: '/dashboard/alerts', label: 'Alerts', icon: BellWorkbenchIcon },
   ],
 ]
 

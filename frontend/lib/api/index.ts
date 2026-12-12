@@ -9,7 +9,27 @@ export * from '@/lib/api/config'
 export * from '@/lib/api/auth'
 export * from '@/lib/api/experiments'
 export * from '@/lib/api/notifications'
+export * from '@/lib/api/alerts'
 export * from '@/lib/api/forecast-tasks'
 export * from '@/lib/api/site-map'
-export { getDatasets, getDataset, getDatasetPreview, uploadDataset, deleteDataset, downloadDataset } from '@/lib/api/datasets'
-export type { Dataset, DatasetPreview, FileType } from '@/lib/api/datasets'
+export {
+  getDatasets,
+  getDataset,
+  getDatasetPreview,
+  uploadDataset,
+  deleteDataset,
+  downloadDataset,
+  getDatasetQuality,
+  checkDatasetQuality,
+} from '@/lib/api/datasets'
+export type {
+  Dataset,
+  DatasetPreview,
+  FileType,
+  DataQualityGrade,
+  DataQualitySeverity,
+  DataQualityIssue,
+  ColumnQuality,
+  DatasetQualityCheckInput,
+  DatasetQualityReport,
+} from '@/lib/api/datasets'

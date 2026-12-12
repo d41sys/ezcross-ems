@@ -14,12 +14,14 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.enums import DatasetCategory, WorkspaceRole
 from app.models.user import User
+from app.schemas.alerts import DatasetQualityCheckRequest, DatasetQualityRead
 from app.schemas.datasets import (
     DatasetInspectRead,
     DatasetPreviewResponse,
     DatasetResponse,
     DatasetVersionRead,
 )
+from app.services.dataset_quality_service import DatasetQualityService
 from app.services.library_service import LibraryService
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
@@ -145,6 +147,34 @@ async def download_dataset(
         path=str(file_path),
         media_type="text/csv",
         filename=ds.name,
+    )
+
+
+@router.get("/{dataset_id}/quality", response_model=DatasetQualityRead)
+async def get_dataset_quality(
+    dataset_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DatasetQualityRead:
+    """Return the latest stored (or computed) data-quality score for a dataset."""
+    return await DatasetQualityService.get_dataset_quality(
+        db, dataset_id=dataset_id, user_id=current_user.id
+    )
+
+
+@router.post("/{dataset_id}/quality", response_model=DatasetQualityRead)
+async def check_dataset_quality(
+    dataset_id: int,
+    payload: DatasetQualityCheckRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> DatasetQualityRead:
+    """Run a continuous data-quality check on a dataset and evaluate alert rules."""
+    return await DatasetQualityService.check_dataset_quality(
+        db,
+        dataset_id=dataset_id,
+        user_id=current_user.id,
+        request=payload,
     )
 
 

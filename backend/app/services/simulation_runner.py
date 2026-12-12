@@ -34,6 +34,7 @@ from app.repositories import lec as lec_repo
 from app.repositories import scenario as scenario_repo
 from app.repositories import simulation as simulation_repo
 from app.repositories import strategy as strategy_repo
+from app.services.alert_rule_service import AlertRuleService
 from app.services.calculations.forecast_demand import forecast_demand_degree_day
 from app.services.calculations.forecast_pv import forecast_pv
 from app.services.calculations.kpi_suite import compute_full_kpi_suite
@@ -123,6 +124,9 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
     await simulation_repo.update_simulation_progress(db, sim, 5)
 
     transformer_limit: float | None = None
+    owner_user_id: int | None = None
+    project_workspace_id: int | None = None
+    project_environment_id: int | None = None
 
     try:
         # ------------------------------------------------------------------
@@ -157,6 +161,10 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
         project = await environment_repo.get_environment(db, scenario.environment_id)
         if project is None:
             raise ValueError(f"Environment {scenario.environment_id} not found")
+        if isinstance(project.user_id, int) and not isinstance(project.user_id, bool):
+            owner_user_id = project.user_id
+        project_workspace_id = project.workspace_id
+        project_environment_id = project.id
 
         # Normalise country string (Country enum or plain str)
         country: str = (
@@ -594,6 +602,49 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
             db, sim, SimulationStatus.COMPLETED
         )
 
+        # Evaluate grid_limit_breach alert rules if peak grid import exceeded limit
+        try:
+            raw_peak = kpis_dict.get("peak_import_kw")
+            effective_limit = (
+                transformer_limit if transformer_limit is not None else grid_limit_kw
+            )
+            if (
+                owner_user_id is not None
+                and raw_peak is not None
+                and isinstance(raw_peak, (int, float))
+                and not isinstance(raw_peak, bool)
+                and math.isfinite(float(raw_peak))
+                and effective_limit > 0.0
+                and float(raw_peak) > effective_limit
+            ):
+                peak_kw = float(raw_peak)
+                await AlertRuleService.evaluate_and_notify(
+                    db,
+                    user_id=owner_user_id,
+                    rule_type="grid_limit_breach",
+                    metric="peak_import_kw",
+                    value=peak_kw,
+                    title=f"Grid limit breach in simulation #{simulation_id}",
+                    body=(
+                        f"Peak grid import ({peak_kw:.1f} kW) exceeded configured "
+                        f"limit ({effective_limit:.1f} kW)."
+                    ),
+                    workspace_id=project_workspace_id,
+                    environment_id=project_environment_id,
+                    metadata={
+                        "simulation_id": simulation_id,
+                        "peak_import_kw": peak_kw,
+                        "grid_limit_kw": effective_limit,
+                        "href": f"/environments/{project_environment_id}/simulations",
+                    },
+                )
+        except Exception as alert_exc:
+            logger.warning(
+                "Simulation %d: grid-limit alert evaluation skipped: %s",
+                simulation_id,
+                alert_exc,
+            )
+
         # ------------------------------------------------------------------
         # 16. EU AI Act audit trail — record every algorithm decision
         # ------------------------------------------------------------------
@@ -674,6 +725,34 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
                 simulation_id,
                 extra={"simulation_id": simulation_id},
             )
+        if owner_user_id is not None:
+            try:
+                await AlertRuleService.evaluate_and_notify(
+                    db,
+                    user_id=owner_user_id,
+                    rule_type="run_failed",
+                    metric="status",
+                    value=1.0,
+                    title=f"Simulation #{simulation_id} failed",
+                    body=error_message[:300],
+                    workspace_id=project_workspace_id,
+                    environment_id=project_environment_id,
+                    metadata={
+                        "simulation_id": simulation_id,
+                        "href": (
+                            f"/environments/{project_environment_id}/simulations"
+                            if project_environment_id is not None
+                            else "/dashboard/alerts"
+                        ),
+                    },
+                    auto_notify_if_no_rule=True,
+                )
+            except Exception as alert_exc:
+                logger.warning(
+                    "Simulation %d: failed-run alert notification skipped: %s",
+                    simulation_id,
+                    alert_exc,
+                )
         raise
 
 
