@@ -32,6 +32,7 @@ from app.api.v1.endpoints.import_export import router as import_export_router
 from app.api.v1.endpoints.jobs import router as jobs_router
 from app.api.v1.endpoints.lecs import router as lecs_router
 from app.api.v1.endpoints.library import router as library_router
+from app.api.v1.endpoints.market_compliance import router as market_compliance_router
 from app.api.v1.endpoints.models import router as models_router
 from app.api.v1.endpoints.notifications import router as notifications_router
 from app.api.v1.endpoints.pareto import router as pareto_router
@@ -84,3 +85,4 @@ api_router.include_router(notifications_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
+api_router.include_router(market_compliance_router)
