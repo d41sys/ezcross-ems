@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: 86aa0595084d58201857f2b958467321c0a6ab054e79016543038e18ed3cd869
+// Contract SHA-256: a88e59c39f943c8b891674276e938e901f61bca360de96b3f80ab499d5c073bf
 
-export const OPENAPI_CONTRACT_SHA256 = '86aa0595084d58201857f2b958467321c0a6ab054e79016543038e18ed3cd869' as const
+export const OPENAPI_CONTRACT_SHA256 = 'a88e59c39f943c8b891674276e938e901f61bca360de96b3f80ab499d5c073bf' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -72,9 +72,12 @@ export interface AlgorithmRecommendationResponse {
 
 export interface AlgorithmResultSummary {
   cost_eur?: number | null
+  curtailed_during_zero_export_kwh?: number | null
   error?: string | null
   grid_export_kwh?: number | null
   grid_import_kwh?: number | null
+  grid_limit_breach_steps?: number | null
+  max_import_utilization_pct?: number | null
   metadata?: Record<string, unknown>
   name: string
   peak_import_kw?: number | null
@@ -84,6 +87,7 @@ export interface AlgorithmResultSummary {
   solve_time_s?: number | null
   status: string
   violations?: number | null
+  zero_export_window_steps?: number | null
 }
 
 export interface AlgorithmSummary {
@@ -1016,7 +1020,11 @@ export interface ShapSummaryResponse {
 
 export interface SimulationComparisonRequest {
   algorithms: string[]
+  grid_export_limit_profile_kw?: number[] | null
+  grid_import_limit_profile_kw?: number[] | null
+  grid_limit_kw?: number | null
   timeout_seconds?: number
+  zero_export_hours?: number[] | null
 }
 
 export interface SimulationComparisonResponse {

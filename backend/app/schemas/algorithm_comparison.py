@@ -167,8 +167,8 @@ class ProblemSummary(BaseModel):
     grid_limit_kw: float = Field(..., description="Grid connection limit in kW")
 
 
-class AlgorithmComparisonResponse(BaseModel):
-    """Response schema for generic algorithm comparison endpoint."""
+class AlgorithmComparisonRunResponse(BaseModel):
+    """Response schema for direct algorithm comparison run endpoint."""
 
     algorithms: list[AlgorithmResultSummary] = Field(
         ..., description="Results for each algorithm, ranked by cost"

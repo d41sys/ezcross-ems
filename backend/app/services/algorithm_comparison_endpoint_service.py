@@ -21,7 +21,7 @@ from app.repositories.simulation import get_simulation
 from app.repositories.strategy import get_strategy
 from app.schemas.algorithm_comparison import (
     AlgorithmComparisonRequest,
-    AlgorithmComparisonResponse,
+    AlgorithmComparisonRunResponse,
     SimulationComparisonRequest,
     SimulationComparisonResponse,
 )
@@ -231,7 +231,7 @@ async def run_problem_comparison(
     *,
     user_id: int,
     request: AlgorithmComparisonRequest,
-) -> AlgorithmComparisonResponse:
+) -> AlgorithmComparisonRunResponse:
     """Verify environment ownership and run direct multi-algorithm comparison."""
     environment = await get_environment(db, request.environment_id)
     if environment is None or environment.user_id != user_id:
@@ -293,7 +293,7 @@ async def run_problem_comparison(
             algorithm_names=request.algorithm_names,
             timeout_seconds=request.timeout_seconds,
         )
-        return AlgorithmComparisonResponse(
+        return AlgorithmComparisonRunResponse(
             algorithms=comparison_result["algorithms"],
             problem_summary=comparison_result["problem_summary"],
         )

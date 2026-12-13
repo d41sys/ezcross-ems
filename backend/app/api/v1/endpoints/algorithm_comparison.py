@@ -18,7 +18,7 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.algorithm_comparison import (
     AlgorithmComparisonRequest,
-    AlgorithmComparisonResponse,
+    AlgorithmComparisonRunResponse,
     SimulationComparisonRequest,
     SimulationComparisonResponse,
 )
@@ -110,13 +110,13 @@ async def get_comparison_endpoint(
 @router.post(
     "/algorithm-comparison/run",
     status_code=status.HTTP_200_OK,
-    response_model=AlgorithmComparisonResponse,
+    response_model=AlgorithmComparisonRunResponse,
 )
 async def run_algorithm_comparison_endpoint(
     request: AlgorithmComparisonRequest,
     db: DatabaseSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> AlgorithmComparisonResponse:
+) -> AlgorithmComparisonRunResponse:
     """Run direct multi-algorithm comparison with optional time-varying grid limits."""
     try:
         return await run_problem_comparison(
