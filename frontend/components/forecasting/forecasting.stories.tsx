@@ -335,7 +335,8 @@ export const WorkbenchRunComparison: Story = {
     await expect(within(maeRow).getByText('3.84')).not.toHaveClass('font-bold')
     await expect(within(maeRow).getByText('5.21')).not.toHaveClass('font-bold')
     await expect(within(within(table).getByRole('row', { name: /^sMAPE/ })).getByText('3.10')).toHaveClass('font-bold')
-    await expect(within(table).getAllByLabelText('Run 94 in progress')).toHaveLength(4)
+    await expect(within(table).getByRole('row', { name: /^Skill vs Naive/ })).toBeInTheDocument()
+    await expect(within(table).getAllByLabelText('Run 94 in progress')).toHaveLength(5)
     // The (i) names the model and its settings.
     await userEvent.hover(within(table).getByRole('button', { name: 'Run 92 details' }))
     await expect(await body.findByRole('tooltip', {}, { timeout: 3000 })).toHaveTextContent(/Seasonal naive/)
