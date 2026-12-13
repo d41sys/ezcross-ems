@@ -9,6 +9,7 @@ import {
   CompareRunsIcon,
   EnvironmentsIcon,
   ForecastingAlgorithmsIcon,
+  HeatPumpWorkbenchIcon,
   HelpWorkbenchIcon,
   HomeWorkbenchIcon,
   Link,
@@ -41,6 +42,7 @@ export const HOME_NAV: NavItem[][] = [
   [
     { href: '/dashboard', label: 'Dashboard', icon: HomeWorkbenchIcon },
     { href: '/environments', label: 'Environments', icon: EnvironmentsIcon },
+    { href: '/dashboard/multi-energy', label: 'Multi-energy district', icon: HeatPumpWorkbenchIcon },
   ],
   [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
