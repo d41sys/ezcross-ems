@@ -15,6 +15,7 @@ import {
   LogsWorkbenchIcon,
   MonitoringWorkbenchIcon,
   OptimizationAlgorithmsIcon,
+  PeakBatteryIcon,
   SidebarCloseWorkbenchIcon,
   SidebarOpenWorkbenchIcon,
   SlidingHighlight,
@@ -46,6 +47,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
     { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
+    { href: '/dashboard/asset-diagnostics', label: 'Asset diagnostics', icon: PeakBatteryIcon },
   ],
 ]
 
