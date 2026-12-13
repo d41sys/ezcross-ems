@@ -9,6 +9,7 @@ import {
   CompareRunsIcon,
   EnvironmentsIcon,
   ForecastingAlgorithmsIcon,
+  HeatPumpWorkbenchIcon,
   HelpWorkbenchIcon,
   HomeWorkbenchIcon,
   Link,
@@ -46,6 +47,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
     { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
+    { href: '/dashboard/thermal-systems', label: 'Thermal & WKO', icon: HeatPumpWorkbenchIcon },
   ],
 ]
 
