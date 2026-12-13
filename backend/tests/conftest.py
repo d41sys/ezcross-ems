@@ -3,13 +3,15 @@ import os
 from collections.abc import AsyncGenerator
 from urllib.parse import urlparse
 
+import bcrypt
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import text
+from sqlalchemy import TextClause, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.core.database import get_db
+import app.models  # noqa: F401
+from app.core.database import Base, get_db
 from app.core.rate_limit import limiter as _auth_rate_limiter
 from app.main import app
 
@@ -44,35 +46,72 @@ _assert_safe_test_database(TEST_DATABASE_URL)
 test_engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
 TestSession = async_sessionmaker(test_engine, expire_on_commit=False)
 
-_CLEAN_SQL = text(
-    "TRUNCATE TABLE users, environments, environment_runs, buildings, "
-    "assets, scenarios, "
-    "strategies, simulations, workspaces, workspace_members, workspace_invites, "
-    'datasets, "references", shap_explanations, counterfactuals, ai_decisions, '
-    "algorithm_metadata, algorithm_comparisons, building_timeseries, "
-    "config_parameters, experiment_schedules, experiments, forecast_actuals, "
-    "forecast_tasks, "
-    "lecs, notifications, "
-    "agent_conversations, agent_messages, agent_inputs, agent_plans, "
-    "agent_runs, agent_events, specialist_tasks, agent_session_entries, "
-    "explanation_artifacts, explanation_blocks, counterfactual_proposals, "
-    "counterfactual_runs CASCADE"
+
+def _build_clean_sql() -> TextClause:
+    table_names = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
+    return text(f"TRUNCATE TABLE {table_names} CASCADE")
+
+
+_CLEAN_SQL = _build_clean_sql()
+
+_DB_FIXTURE_NAMES = frozenset(
+    {"db", "client", "auth_client", "auth_headers", "environment_id"}
 )
+
+_db_was_used = False
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Auto-mark tests requesting any PostgreSQL fixture with ``@pytest.mark.db``."""
+    for item in items:
+        if item.get_closest_marker("db") is not None:
+            continue
+        fixturenames = getattr(item, "fixturenames", ())
+        if any(name in _DB_FIXTURE_NAMES for name in fixturenames):
+            item.add_marker(pytest.mark.db)
 
 
 @pytest.fixture(autouse=True)
-async def clean_db() -> AsyncGenerator[None, None]:
-    """Truncate tables before+after each test and reset rate limits."""
-    # Truncate BEFORE test to guarantee clean state even if previous teardown failed
+def _fast_bcrypt_for_tests(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use minimal bcrypt rounds (4) in tests unless marked ``real_bcrypt``."""
+    if request.node.get_closest_marker("real_bcrypt") is not None:
+        return
+    orig_gensalt = bcrypt.gensalt
+
+    def _fast_gensalt(rounds: int = 4, prefix: bytes = b"2b") -> bytes:
+        return orig_gensalt(rounds=rounds, prefix=prefix)
+
+    monkeypatch.setattr(bcrypt, "gensalt", _fast_gensalt)
+
+
+@pytest.fixture
+async def _clean_db_async() -> AsyncGenerator[None, None]:
+    """Truncate tables once before a DB test and reset in-memory rate limits."""
+    global _db_was_used
+    _db_was_used = True
+    # Single pre-test TRUNCATE guarantees clean state even if a prior teardown failed.
     async with test_engine.begin() as conn:
         await conn.execute(_CLEAN_SQL)
     if _RATE_LIMITER_AVAILABLE and _auth_rate_limiter is not None:
         _auth_rate_limiter.reset()
     yield
-    async with test_engine.begin() as conn:
-        await conn.execute(_CLEAN_SQL)
     if _RATE_LIMITER_AVAILABLE and _auth_rate_limiter is not None:
         _auth_rate_limiter.reset()
+
+
+@pytest.fixture(autouse=True)
+def clean_db(request: pytest.FixtureRequest) -> None:
+    """Opt-in DB cleanup triggered only for ``@pytest.mark.db`` tests.
+
+    Keeping the autouse wrapper synchronous ensures non-DB tests incur zero
+    PostgreSQL round-trips and zero asyncio event-loop setup/teardown overhead.
+    """
+    if request.node.get_closest_marker("db") is None:
+        return
+    request.getfixturevalue("_clean_db_async")
 
 
 @pytest.fixture
@@ -157,7 +196,14 @@ async def auth_headers(auth_client: AsyncClient) -> dict[str, str]:
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Re-seed demo users after every test run — tests TRUNCATE users table."""
+    """Truncate leftovers and re-seed demo users once after any DB test session."""
+    if not _db_was_used:
+        return
     from app.seed import seed  # local import avoids circular issues at collection time
 
-    asyncio.run(seed())
+    async def _reset_and_seed() -> None:
+        async with test_engine.begin() as conn:
+            await conn.execute(_CLEAN_SQL)
+        await seed()
+
+    asyncio.run(_reset_and_seed())

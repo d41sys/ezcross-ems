@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from app.core.security import hash_password
@@ -8,6 +9,8 @@ from app.repositories import workspace_repository
 from app.repositories.user import create_user
 from app.services.notification_service import NotificationService
 from tests.conftest import TestSession
+
+pytestmark = pytest.mark.db
 
 
 async def _create_user(email: str) -> int:

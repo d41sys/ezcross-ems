@@ -102,6 +102,7 @@ def test_read_profile_csv_infers_year_from_timestamp(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.db
 @pytest.mark.asyncio
 async def test_seed_creates_all_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -174,6 +175,7 @@ async def test_seed_creates_all_records(
         assert comps[0].pv_factor == pytest.approx(3.0)
 
 
+@pytest.mark.db
 @pytest.mark.asyncio
 async def test_seed_is_idempotent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -231,6 +233,7 @@ async def test_seed_is_idempotent(
         assert len(comp_count) == 1
 
 
+@pytest.mark.db
 @pytest.mark.asyncio
 async def test_seed_exits_gracefully_when_csv_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

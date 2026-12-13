@@ -55,6 +55,7 @@ dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.1.post1",
     "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.6.0",
     "ruff>=0.17.4",
     "mypy>=2.4.0",
     "pydeps>=3.0.9",
@@ -113,6 +114,8 @@ testpaths = ["tests"]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "validation: marks tests as validation/acceptance tests",
+    "db: marks tests that access PostgreSQL (auto-applied to DB fixtures; run sequentially in CI)",
+    "real_bcrypt: marks tests requiring production bcrypt work factor (rounds=12)",
 ]
 
 [tool.mypy]

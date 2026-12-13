@@ -26,6 +26,8 @@ from app.services.job_service import (
 from app.services.schedule_service import run_due_schedules
 from tests.conftest import TestSession
 
+pytestmark = pytest.mark.db
+
 
 def _parse_sse_frames(body: str) -> list[tuple[str, dict[str, Any]]]:
     """Parse raw SSE text into a list of ``(event_name, json_payload)`` pairs."""
