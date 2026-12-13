@@ -845,3 +845,29 @@ async def test_create_experiment_endpoint_returns_422_for_non_finite_json(
     """HTTP POST /api/v1/experiments returns 422 for non-finite numeric payloads."""
     resp = await auth_client.post("/api/v1/experiments", json=payload)
     assert resp.status_code == 422, resp.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_bytes",
+    [
+        b'{"name":"NaN lat","engine_id":"ezcross","service":"optimisation","algorithm_ids":["rule_based"],"kpi_ids":["self_suff"],"latitude":NaN}',
+        b'{"name":"Inf quantile","engine_id":"ezcross","service":"optimisation","algorithm_ids":["rule_based"],"kpi_ids":["self_suff"],"quantile_levels":[0.5,Infinity]}',
+        b'{"name":"NaN backtest","engine_id":"ezcross","service":"optimisation","algorithm_ids":["rule_based"],"kpi_ids":["self_suff"],"backtest_config":{"lr":NaN}}',
+        b'{"name":"Inf metalearn","engine_id":"ezcross","service":"optimisation","algorithm_ids":["rule_based"],"kpi_ids":["self_suff"],"metalearn_config":{"threshold":-Infinity}}',
+    ],
+)
+async def test_create_experiment_endpoint_returns_422_for_raw_unquoted_non_finite_json(
+    auth_client: AsyncClient,
+    raw_bytes: bytes,
+) -> None:
+    """Raw unquoted NaN/Infinity/-Infinity JSON returns 422 with valid JSON (never 500)."""
+    resp = await auth_client.post(
+        "/api/v1/experiments",
+        content=raw_bytes,
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422, resp.text
+    body = resp.json()
+    assert isinstance(body.get("detail"), list)
+    assert body["detail"]
