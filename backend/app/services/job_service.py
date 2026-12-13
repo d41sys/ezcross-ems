@@ -50,6 +50,8 @@ _JOB_STATUS_TO_CELERY_STATE: dict[JobStatus, str] = {
     JobStatus.CANCELLED: "REVOKED",
 }
 
+_LIST_SYNC_CONCURRENCY = 8
+
 
 class JobNotFoundError(LookupError):
     """Raised when a job or referenced target does not exist or is not accessible."""
@@ -486,6 +488,25 @@ class JobService:
         job = self._assert_access(job, user_id=user_id, workspace_id=workspace_id)
         return await self._sync_from_celery(job)
 
+    async def _sync_jobs_bounded(
+        self,
+        jobs: list[JobResponse],
+        *,
+        concurrency: int = _LIST_SYNC_CONCURRENCY,
+    ) -> list[JobResponse]:
+        """Sync non-terminal Celery-backed jobs concurrently under a semaphore cap."""
+        if not jobs:
+            return []
+        semaphore = asyncio.Semaphore(max(1, concurrency))
+
+        async def _sync_one(item: JobResponse) -> JobResponse:
+            if item.status in TERMINAL_JOB_STATUSES or not item.celery_task_id:
+                return item
+            async with semaphore:
+                return await self._sync_from_celery(item)
+
+        return list(await asyncio.gather(*(_sync_one(item) for item in jobs)))
+
     async def list_jobs(
         self,
         user_id: int,
@@ -498,6 +519,19 @@ class JobService:
         offset: int = 0,
     ) -> JobListResponse:
         """List jobs scoped strictly to ``user_id`` (and optional workspace/filters)."""
+        if status is None:
+            page, total = await self._store.list_for_user(
+                user_id,
+                workspace_id=workspace_id,
+                kind=kind,
+                status=None,
+                schedule_id=schedule_id,
+                limit=limit,
+                offset=offset,
+            )
+            synced_page = await self._sync_jobs_bounded(page)
+            return JobListResponse(items=synced_page, total=total)
+
         candidates, _ = await self._store.list_for_user(
             user_id,
             workspace_id=workspace_id,
@@ -507,16 +541,12 @@ class JobService:
             limit=None,
             offset=0,
         )
-        filtered: list[JobResponse] = []
-        for item in candidates:
-            if item.status not in TERMINAL_JOB_STATUSES and item.celery_task_id:
-                item = await self._sync_from_celery(item)
-            if status is not None and item.status != status:
-                continue
-            filtered.append(item)
-
-        total = len(filtered)
-        return JobListResponse(items=filtered[offset : offset + limit], total=total)
+        synced = await self._sync_jobs_bounded(candidates)
+        filtered = [item for item in synced if item.status == status]
+        return JobListResponse(
+            items=filtered[offset : offset + limit],
+            total=len(filtered),
+        )
 
     async def record_progress(
         self,

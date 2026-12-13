@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AlgorithmCatalog } from '@/components/library/algorithm-catalog'
@@ -46,18 +46,25 @@ describe('AlgorithmCatalog', () => {
   })
 
   it('says so when one engine\'s algorithms cannot be read, and still lists the others', async () => {
+    let cloudFails = true
     getEngines.mockResolvedValue([
       { id: 'native', name: 'Native engine', description: '', licenseStatus: null },
       { id: 'cloud', name: 'Cloud engine', description: '', licenseStatus: 'unlicensed' },
     ])
     getAlgorithms.mockImplementation(async (engineId: string) => {
-      if (engineId === 'cloud') throw new Error('down')
+      if (engineId === 'cloud' && cloudFails) throw new Error('down')
+      if (engineId === 'cloud') return [{ id: 'cloud-fast', name: 'CloudFast', description: '', service: 'forecasting' }]
       return [{ id: 'tide', name: 'TiDE', description: '', service: 'forecasting' }]
     })
     renderCatalog()
 
     expect(await screen.findByText('The algorithms of Cloud engine could not be loaded.')).toBeInTheDocument()
+    expect(screen.getByText(/Failed to load algorithms from Cloud engine/i)).toBeInTheDocument()
     expect(screen.getByText('TiDE')).toBeInTheDocument()
+
+    cloudFails = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('CloudFast')).toBeInTheDocument()
   })
 
   it('shows an error when the engines cannot be read', async () => {

@@ -1,4 +1,5 @@
 import { apiFetch, apiFetchBlob } from '@/lib/api/core'
+import { apiStream, type SseFrame } from '@/lib/api/sse'
 
 export type ExperimentStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 export type ServiceType = 'forecasting' | 'optimisation'
@@ -454,6 +455,14 @@ export async function getExperimentResults(
   token: string,
 ): Promise<ExperimentResults> {
   return apiFetch<ExperimentResults>(`/api/v1/experiments/${id}/results`, { token })
+}
+
+export function streamExperimentEvents(
+  experimentId: number,
+  token?: string,
+  signal?: AbortSignal,
+): Promise<AsyncGenerator<SseFrame>> {
+  return apiStream(`/experiments/${experimentId}/stream`, { token, signal })
 }
 
 export async function createExperiment(

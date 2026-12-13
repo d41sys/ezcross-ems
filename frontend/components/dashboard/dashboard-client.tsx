@@ -108,22 +108,57 @@ function useSites(token: string | undefined): { sites: Site[] | null; failed: bo
   return { sites, failed, reload }
 }
 
-/** The result of the run on show, read when it is first shown. `undefined` while loading; `null` when there is none. */
-function useResults(id: number | undefined, token: string | undefined): ExperimentResults | null | undefined {
-  const [cache, setCache] = useState<Record<number, ExperimentResults | null>>({})
-  const known = id !== undefined && id in cache
+interface CachedResultEntry {
+  results: ExperimentResults | null
+  error: string | null
+}
+
+/** The result of the run on show, read when it is first shown. Distinguishes fetch failure from an empty run. */
+function useResults(
+  id: number | undefined,
+  token: string | undefined,
+): { results: ExperimentResults | null | undefined; error: string | null; retry: () => void } {
+  const [cache, setCache] = useState<Record<number, CachedResultEntry>>({})
+  const entry = id !== undefined ? cache[id] : undefined
+  const known = entry !== undefined
+
   useEffect(() => {
     if (id === undefined || !token || known) return
     let alive = true
-    // A run whose result cannot be read still lists; its panel says there is no result.
     void getExperimentResults(id, token)
-      .catch(() => null)
-      .then((results) => alive && setCache((current) => ({ ...current, [id]: results })))
+      .then((results) => {
+        if (!alive) return
+        setCache((current) => ({ ...current, [id]: { results, error: null } }))
+      })
+      .catch((err: unknown) => {
+        if (!alive) return
+        const message =
+          err instanceof Error && err.message ? err.message : 'The run result could not be loaded from the server.'
+        setCache((current) => ({ ...current, [id]: { results: null, error: message } }))
+      })
     return () => {
       alive = false
     }
   }, [id, token, known])
-  return id === undefined ? null : cache[id]
+
+  const retry = useCallback(() => {
+    if (id === undefined) return
+    setCache((current) => {
+      if (!(id in current)) return current
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+  }, [id])
+
+  if (id === undefined) {
+    return { results: null, error: null, retry }
+  }
+  return {
+    results: entry ? entry.results : undefined,
+    error: entry?.error ?? null,
+    retry,
+  }
 }
 
 // ── What a run shows ──────────────────────────────────────────────────────────
@@ -508,11 +543,15 @@ function Result({
   site,
   run,
   results,
+  resultsError,
+  onRetryResults,
   building,
 }: {
   site: Site
   run: Experiment | undefined
   results: ExperimentResults | null | undefined
+  resultsError: string | null
+  onRetryResults: () => void
   building: string
 }) {
   return (
@@ -573,7 +612,21 @@ function Result({
         </div>
       </header>
       <div className="flex min-h-0 flex-1 flex-col px-4 pt-3 pb-3">
-        {run && results === undefined ? (
+        {run && resultsError != null ? (
+          <div className="flex flex-1 items-center justify-center p-8">
+            <Alert
+              className="w-full max-w-xl"
+              variant="danger"
+              title="Run result could not be loaded"
+              description={resultsError}
+              action={
+                <Button type="button" variant="outline" size="sm" onClick={onRetryResults}>
+                  Retry
+                </Button>
+              }
+            />
+          </div>
+        ) : run && results === undefined ? (
           chartFallback()
         ) : results ? (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -651,7 +704,7 @@ export function DashboardClient() {
 
   const site = sites?.find((s) => String(s.environment.id) === pickedSite) ?? sites?.[0]
   const run = site?.runs.find((r) => String(r.id) === pickedRun) ?? site?.runs[0]
-  const results = useResults(run?.id, token)
+  const { results, error: resultsError, retry: retryResults } = useResults(run?.id, token)
   const buildings = buildingsOf(results)
   const building = buildings.find((name) => name === pickedBuilding) ?? buildings[0] ?? ''
 
@@ -760,7 +813,14 @@ export function DashboardClient() {
                 />
               </div>
               <TabsContent value={String(site.environment.id)} className={`mt-0 ${HOME_LAYOUT.main}`}>
-                <Result site={site} run={run} results={results} building={building} />
+                <Result
+                  site={site}
+                  run={run}
+                  results={results}
+                  resultsError={resultsError}
+                  onRetryResults={retryResults}
+                  building={building}
+                />
                 <Figures results={results} />
               </TabsContent>
             </Tabs>

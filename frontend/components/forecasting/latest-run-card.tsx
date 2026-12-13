@@ -35,7 +35,20 @@ import type { ForecastMetric, ForecastTaskRun } from '@/lib/api/forecast-tasks'
 import { formatNumber } from '@/lib/formatters'
 import { RowsTable } from './results/forecast-data-card'
 import { KpiStrip } from './results/kpi-strip'
-import { FORECAST_METRICS, forecastColumns, meanAbsActual, normalizeForecastRows, pointsFromRows, scoreSteps, type ForecastDataRow, type MetricMeta } from './results/run-data'
+import {
+  FORECAST_METRICS,
+  computeSeasonalNaiveBaseline,
+  computeSkillScores,
+  forecastColumns,
+  meanAbsActual,
+  normalizeForecastRows,
+  pointsFromRows,
+  scoreSteps,
+  seasonalNaiveLabel,
+  type ForecastDataRow,
+  type ForecastPoint,
+  type MetricMeta,
+} from './results/run-data'
 import { modelLabel } from './forecast-options'
 import { RunComparison, type RunComparisonProps } from './run-comparison'
 
@@ -145,6 +158,18 @@ export function LatestRunCard({ token, unit, ...comparison }: LatestRunCardProps
     for (const w of windows) for (const r of w.rows) if (r.scored && !byTime.has(r.timestamp)) byTime.set(r.timestamp, r)
     return [...byTime.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp))
   }, [view, current, windows])
+  const shownScoredPoints = useMemo<ForecastPoint[]>(
+    () =>
+      shown
+        .filter((r) => r.scored && typeof r.actual === 'number')
+        .map((r, index) => ({
+          t: r.timestamp,
+          day: Math.floor(index / 24) + 1,
+          actual: r.actual as number,
+          forecasted: r.forecasted,
+        })),
+    [shown],
+  )
   const shownMetrics = useMemo(
     () =>
       scoreSteps(
@@ -154,6 +179,16 @@ export function LatestRunCard({ token, unit, ...comparison }: LatestRunCardProps
       ),
     [shown],
   )
+  const seasonalBaseline = useMemo(
+    () => computeSeasonalNaiveBaseline(shownScoredPoints.length > 0 ? shownScoredPoints : points),
+    [shownScoredPoints, points],
+  )
+  const skillScores = useMemo(() => {
+    if (!seasonalBaseline) return null
+    const modelMetrics = shown.length > 0 ? shownMetrics : ((latest?.metrics ?? {}) as Record<string, number>)
+    return computeSkillScores(modelMetrics, seasonalBaseline.metrics)
+  }, [latest?.metrics, seasonalBaseline, shown.length, shownMetrics])
+  const fullSeasonalBaseline = useMemo(() => computeSeasonalNaiveBaseline(points), [points])
   const chart = useMemo(() => {
     const lead = view === 'day' ? shown.findIndex((r) => r.scored) : 0
     return {
@@ -258,6 +293,9 @@ export function LatestRunCard({ token, unit, ...comparison }: LatestRunCardProps
             )}
             <KpiStrip
               className="border-y border-(--border-subtle)"
+              skillScores={skillScores}
+              baselineLabel={seasonalBaseline ? seasonalNaiveLabel(seasonalBaseline.lagSteps) : undefined}
+              unit={unit}
               items={METRICS.map(({ id, meta }) => {
                 // Scored over the shown span once the forecast rows are in; the run's own metrics until then.
                 const value = shown.length > 0 ? shownMetrics[id] : latest.metrics?.[id]
@@ -303,7 +341,13 @@ export function LatestRunCard({ token, unit, ...comparison }: LatestRunCardProps
       <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
         <SheetContent side="bottom" className="flex h-[50dvh] flex-col">
           <RunsPanelBody
-            comparison={comparison}
+            comparison={{
+              ...comparison,
+              baselineMetrics: comparison.baselineMetrics ?? fullSeasonalBaseline?.metrics ?? null,
+              baselineLabel:
+                comparison.baselineLabel ??
+                (fullSeasonalBaseline ? seasonalNaiveLabel(fullSeasonalBaseline.lagSteps) : undefined),
+            }}
             finishedRuns={finishedRuns}
             initialRunId={latest?.status === 'completed' ? latest.experiment_id : (finishedRuns[0]?.experiment_id ?? null)}
             token={token}

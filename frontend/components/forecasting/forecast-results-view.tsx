@@ -29,11 +29,14 @@ import {
   FORECAST_METRICS,
   METRIC_ORDER,
   computeForecastMetrics,
+  computeSeasonalNaiveBaseline,
+  computeSkillScores,
   findInferenceFallback,
   meanAbsActual,
   normalizeForecastRows,
   pointsFromLegacyChart,
   pointsFromRows,
+  seasonalNaiveLabel,
 } from './results/run-data'
 
 export interface ForecastResultsViewProps {
@@ -63,6 +66,11 @@ export function ForecastResultsView({ experiment, results, drift, unit = 'kW' }:
     const computed = points.length > 0 ? computeForecastMetrics(points) : {}
     return { ...(results.metrics ?? {}), ...computed }
   }, [points, results.metrics])
+  const seasonalBaseline = useMemo(() => computeSeasonalNaiveBaseline(points), [points])
+  const skillScores = useMemo(
+    () => (seasonalBaseline ? computeSkillScores(metrics, seasonalBaseline.metrics) : null),
+    [metrics, seasonalBaseline],
+  )
   const scale = useMemo(() => meanAbsActual(points), [points])
   const fallback = findInferenceFallback(results)
 
@@ -97,6 +105,9 @@ export function ForecastResultsView({ experiment, results, drift, unit = 'kW' }:
 
       <Card className="overflow-hidden">
         <KpiStrip
+          skillScores={skillScores}
+          baselineLabel={seasonalBaseline ? seasonalNaiveLabel(seasonalBaseline.lagSteps) : undefined}
+          unit={unit}
           items={kpis.map((key) => {
             const meta = FORECAST_METRICS[key]
             const value = metrics[key]

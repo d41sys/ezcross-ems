@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { CalendarClock } from '@/components/ui/solar-icons'
 import { useSession } from 'next-auth/react'
 import {
+  Alert,
+  Button,
   DataPagination,
   EmptyState,
   Select,
@@ -69,6 +71,8 @@ export function SchedulesClient({
 }: SchedulesClientProps) {
   const { data: session } = useSession()
   const [experiments, setExperiments] = useState<Experiment[]>([])
+  const [experimentsError, setExperimentsError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [sort, setSort] = useState<SortValue>('newest')
@@ -78,10 +82,25 @@ export function SchedulesClient({
   useEffect(() => {
     const token = session?.user?.accessToken
     if (!token) return
+    let cancelled = false
     getExperiments(token)
-      .then(setExperiments)
-      .catch(() => null)
-  }, [session?.user?.accessToken])
+      .then((data) => {
+        if (cancelled) return
+        setExperiments(data)
+        setExperimentsError(null)
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setExperimentsError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not load experiment metrics for scheduled runs.',
+        )
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [session?.user?.accessToken, reloadKey])
 
   const experimentById = useMemo(() => {
     const map = new Map<number, Experiment>()
@@ -155,6 +174,27 @@ export function SchedulesClient({
           </Select>
         </ToolbarFilters>
       </Toolbar>
+
+      {experimentsError && (
+        <Alert
+          variant="warning"
+          title="Some run metrics could not be loaded"
+          description={experimentsError}
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setExperimentsError(null)
+                setReloadKey((k) => k + 1)
+              }}
+            >
+              Retry
+            </Button>
+          }
+        />
+      )}
 
       {/* Schedule cards list */}
       {filtered.length === 0 ? (

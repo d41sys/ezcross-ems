@@ -296,9 +296,9 @@ export function useGridCanvas({
         .then((address) => {
           if (address) return setBuildingParameters(token, building.id, { 'identity.address': address })
         })
-        .catch(() => {})
+        .catch(() => onError('Building created, but its street address could not be resolved.'))
     },
-    [buildings.length, env, setBuildings, setSelectedNodeId, token],
+    [buildings.length, env, onError, setBuildings, setSelectedNodeId, token],
   )
 
   /** The map view's "place on the map": the building takes the point of the registered building the user picked. */
@@ -311,7 +311,7 @@ export function useGridCanvas({
             .then((address) => {
               if (address) return setBuildingParameters(token, buildingId, { 'identity.address': address })
             })
-            .catch(() => {})
+            .catch(() => onError('Building location saved, but its street address could not be resolved.'))
         })
         .catch(() => onError('Could not save the building location.'))
     },

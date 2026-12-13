@@ -43,7 +43,7 @@ import type {
 
 interface WorkspacesClientProps {
   token: string
-  /** Open the create dialog on mount (`/workspaces/new` redirects here with `?create=1`). */
+  /** Open the create dialog when navigated to with `?create=1`. */
   openCreate?: boolean
 }
 
@@ -61,6 +61,10 @@ export function WorkspacesClient({ token, openCreate = false }: WorkspacesClient
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(openCreate)
+
+  useEffect(() => {
+    if (openCreate) setCreateOpen(true)
+  }, [openCreate])
 
   const selectedWorkspace =
     workspaces.find((ws) => ws.id === activeWorkspaceId) ?? workspaces[0] ?? null

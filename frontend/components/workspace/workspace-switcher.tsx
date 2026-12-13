@@ -96,7 +96,7 @@ export function WorkspaceSwitcher() {
 
         <DropdownMenuItem asChild>
           <Link
-            href="/workspaces/new"
+            href="/workspaces?create=1"
             animation="none"
             className="flex cursor-pointer items-center gap-2"
           >

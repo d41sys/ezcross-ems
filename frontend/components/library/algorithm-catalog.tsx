@@ -42,6 +42,7 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
   const token = session?.user?.accessToken
   const [groups, setGroups] = useState<EngineAlgorithms[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [reloadKey, setReloadKey] = useState(0)
 
   const catalogKey = `${token ?? ''}|${service}`
   const [prevCatalogKey, setPrevCatalogKey] = useState(catalogKey)
@@ -74,9 +75,17 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
     return () => {
       ignore = true
     }
-  }, [token, service])
+  }, [token, service, reloadKey])
+
+  const handleRetry = () => {
+    setError(null)
+    setReloadKey((k) => k + 1)
+  }
 
   const shown = groups?.filter((group) => group.algorithms === null || group.algorithms.length > 0)
+  const failedEngines = (groups ?? [])
+    .filter((group) => group.algorithms === null)
+    .map((group) => group.engine.name)
   const loading = !error && shown === undefined
   const totalAlgorithms = (shown ?? []).reduce((sum, group) => sum + (group.algorithms?.length ?? 0), 0)
   const ServiceIcon = service === 'forecasting' ? ForecastingAlgorithmsIcon : OptimizationAlgorithmsIcon
@@ -106,9 +115,29 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
       </div>
 
       {error && (
-        <Alert variant="danger">
+        <Alert
+          variant="danger"
+          action={
+            <Button type="button" variant="outline" size="sm" onClick={handleRetry}>
+              Retry
+            </Button>
+          }
+        >
           <AlertDescription>{error}</AlertDescription>
         </Alert>
+      )}
+
+      {!error && failedEngines.length > 0 && (
+        <Alert
+          variant="warning"
+          title="Some engines could not be loaded"
+          description={`Failed to load algorithms from ${failedEngines.join(', ')}.`}
+          action={
+            <Button type="button" variant="outline" size="sm" onClick={handleRetry}>
+              Retry
+            </Button>
+          }
+        />
       )}
 
       {loading && (

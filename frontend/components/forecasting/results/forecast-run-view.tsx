@@ -158,6 +158,20 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
 
         {run.error && <Alert variant="danger" description={run.error} />}
 
+        {run.resultsError && (
+          <Alert
+            variant="danger"
+            title="Could not load full results"
+            description={run.resultsError}
+            action={
+              <Button type="button" variant="outline" size="sm" onClick={run.retryResults}>
+                <RefreshCw aria-hidden="true" />
+                Retry
+              </Button>
+            }
+          />
+        )}
+
         {!experiment && !run.error && (
           <div className="flex flex-col gap-3" aria-busy="true">
             <Skeleton className="h-40 w-full" />
