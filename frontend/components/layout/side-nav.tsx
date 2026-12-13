@@ -8,6 +8,7 @@ import {
   CalendarWorkbenchIcon,
   CompareRunsIcon,
   EnvironmentsIcon,
+  EvChargerWorkbenchIcon,
   ForecastingAlgorithmsIcon,
   HelpWorkbenchIcon,
   HomeWorkbenchIcon,
@@ -46,6 +47,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
     { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
+    { href: '/dashboard/transport-hubs', label: 'Transport Hubs', icon: EvChargerWorkbenchIcon },
   ],
 ]
 
