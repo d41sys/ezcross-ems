@@ -51,7 +51,7 @@ _CLEAN_SQL = text(
     'datasets, "references", shap_explanations, counterfactuals, ai_decisions, '
     "algorithm_metadata, algorithm_comparisons, building_timeseries, "
     "config_parameters, experiment_schedules, experiments, forecast_actuals, "
-    "forecast_tasks, "
+    "forecast_promotion_events, forecast_champion_policies, forecast_tasks, "
     "lecs, notifications, "
     "agent_conversations, agent_messages, agent_inputs, agent_plans, "
     "agent_runs, agent_events, specialist_tasks, agent_session_entries, "
