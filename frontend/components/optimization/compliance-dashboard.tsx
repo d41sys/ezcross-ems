@@ -47,6 +47,61 @@ interface ComplianceDashboardProps {
   simulationId: number
 }
 
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}
+
+export function escapeHtml(value: unknown): string {
+  if (value == null) return ''
+  return String(value).replace(/[&<>"']/g, (char) => HTML_ESCAPE_MAP[char] ?? char)
+}
+
+export function buildCompliancePrintHtml(
+  report: ComplianceReport,
+  simulationId: number | string,
+): string {
+  const sections: string[] = []
+  sections.push(`<h1>EU AI Act compliance report — simulation ${escapeHtml(simulationId)}</h1>`)
+  sections.push(
+    `<p><strong>Algorithm:</strong> ${escapeHtml(report.algorithm_summary?.algorithm_used || 'N/A')}</p>`,
+  )
+  sections.push(
+    `<p><strong>Status:</strong> ${escapeHtml(report.algorithm_summary?.status || 'N/A')}</p>`,
+  )
+
+  if (report.extracted_rules?.rules?.length) {
+    sections.push('<h2>Extracted decision rules</h2><ul>')
+    for (const rule of report.extracted_rules.rules) {
+      const confidencePct = Number.isFinite(rule.confidence)
+        ? (rule.confidence * 100).toFixed(0)
+        : '0'
+      sections.push(
+        `<li><strong>IF</strong> ${escapeHtml(rule.if)} <strong>THEN</strong> ${escapeHtml(rule.then)} (confidence: ${escapeHtml(confidencePct)}%)</li>`,
+      )
+    }
+    sections.push('</ul>')
+  }
+
+  if (report.override_history?.overrides?.length) {
+    sections.push('<h2>Override history</h2><ul>')
+    for (const o of report.override_history.overrides) {
+      sections.push(
+        `<li>${escapeHtml(o.timestamp ?? '')}: ${escapeHtml(o.reason ?? 'No reason provided')}</li>`,
+      )
+    }
+    sections.push('</ul>')
+  }
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Compliance report</title>
+      <style>body{font-family:sans-serif;max-width:800px;margin:0 auto;padding:20px}
+      h1{border-bottom:2px solid currentColor;padding-bottom:8px}ul{line-height:1.8}</style></head>
+      <body>${sections.join('')}</body></html>`
+}
+
 export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) {
   const [report, setReport] = useState<ComplianceReport | null>(null)
   const [checklist, setChecklist] = useState<ComplianceChecklist | null>(null)
@@ -106,36 +161,11 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
 
   const handleDownloadPdf = useCallback(() => {
     if (!report) return
-    const sections: string[] = []
-    sections.push(`<h1>EU AI Act compliance report — simulation ${simulationId}</h1>`)
-    sections.push(`<p><strong>Algorithm:</strong> ${report.algorithm_summary?.algorithm_used || 'N/A'}</p>`)
-    sections.push(`<p><strong>Status:</strong> ${report.algorithm_summary?.status || 'N/A'}</p>`)
-
-    if (report.extracted_rules?.rules?.length) {
-      sections.push('<h2>Extracted decision rules</h2><ul>')
-      for (const rule of report.extracted_rules.rules) {
-        sections.push(
-          `<li><strong>IF</strong> ${rule.if} <strong>THEN</strong> ${rule.then} (confidence: ${(rule.confidence * 100).toFixed(0)}%)</li>`
-        )
-      }
-      sections.push('</ul>')
-    }
-
-    if (report.override_history?.overrides?.length) {
-      sections.push('<h2>Override history</h2><ul>')
-      for (const o of report.override_history.overrides) {
-        sections.push(`<li>${o.timestamp ?? ''}: ${o.reason ?? 'No reason provided'}</li>`)
-      }
-      sections.push('</ul>')
-    }
-
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Compliance report</title>
-      <style>body{font-family:sans-serif;max-width:800px;margin:0 auto;padding:20px}
-      h1{border-bottom:2px solid #333;padding-bottom:8px}ul{line-height:1.8}</style></head>
-      <body>${sections.join('')}</body></html>`
+    const html = buildCompliancePrintHtml(report, simulationId)
 
     const printWindow = window.open('', '_blank')
     if (printWindow) {
+      printWindow.opener = null
       printWindow.document.write(html)
       printWindow.document.close()
       printWindow.print()
