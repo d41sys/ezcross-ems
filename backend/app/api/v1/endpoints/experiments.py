@@ -40,8 +40,13 @@ from app.repositories.experiment_repository import (
     rename_experiment,
     update_experiment_status,
 )
+from app.schemas._validators import STRICT_REQUEST_CONFIG, FiniteJsonDict
 from app.services.engine_registry import list_engines
-from app.services.experiment_service import build_model_comparison_payload
+from app.services.experiment_service import (
+    build_model_comparison_payload,
+    sanitize_csv_cell,
+    validate_experiment_references,
+)
 from app.services.forecast_accuracy_service import ForecastAccuracyService
 from app.services.library_service import LibraryService
 from app.services.monitoring.forecast_drift import compute_drift_report
@@ -69,6 +74,8 @@ class ExperimentTimeSeriesInput(BaseModel):
 
 
 class ExperimentCreate(BaseModel):
+    model_config = STRICT_REQUEST_CONFIG
+
     name: str = ""
     environment_id: int | None = None
     engine_id: str
@@ -87,13 +94,13 @@ class ExperimentCreate(BaseModel):
     model_selection: dict[str, str] = Field(default_factory=dict)
     # Probabilistic + backtest + weather + coupling (all optional).
     quantile_levels: list[float] | None = Field(default=None)
-    backtest_config: dict[str, Any] | None = Field(default=None)
+    backtest_config: FiniteJsonDict | None = Field(default=None)
     weather_source: str | None = Field(default=None, max_length=32)
     latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
     longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
     forecast_source_experiment_id: int | None = Field(default=None, ge=1)
     robust_quantile: str | None = Field(default=None, max_length=16)
-    metalearn_config: dict[str, Any] | None = Field(default=None)
+    metalearn_config: FiniteJsonDict | None = Field(default=None)
     optimization_scope: str | None = Field(default=None, max_length=32)
     building_ids: list[int] | None = Field(default=None)
     lec_id: int | None = Field(default=None)
@@ -460,17 +467,6 @@ async def create_experiment_endpoint(
     current_user: User = Depends(get_current_user),
 ) -> ExperimentOut:
     """Create a new experiment row and enqueue the Celery task."""
-    # Verify environment belongs to the current user before creating experiment.
-    if payload.environment_id is not None:
-        from app.repositories.environment import get_environment
-
-        env = await get_environment(db, payload.environment_id)
-        if env is None or env.user_id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Environment not found",
-            )
-
     if payload.engine_id not in _valid_engine_ids():
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -518,6 +514,16 @@ async def create_experiment_endpoint(
             detail=f"Invalid optimization_scope "
             f"'{payload.optimization_scope}'. Must be 'building', 'lec', or 'all'",
         )
+
+    await validate_experiment_references(
+        db,
+        user_id=current_user.id,
+        environment_id=payload.environment_id,
+        optimization_scope=payload.optimization_scope,
+        building_ids=payload.building_ids,
+        lec_id=payload.lec_id,
+        forecast_source_experiment_id=payload.forecast_source_experiment_id,
+    )
 
     # Resolve the user's primary workspace so explanation artifacts and
     # other workspace-scoped rows don't FK-fail on a NULL workspace_id.
@@ -756,6 +762,28 @@ async def clone_experiment_endpoint(
     source = await _get_experiment_or_404(db, experiment_id, current_user.id)
     assert isinstance(source, ExperimentModel)
 
+    await validate_experiment_references(
+        db,
+        user_id=current_user.id,
+        environment_id=source.environment_id,
+        optimization_scope=source.optimization_scope,
+        building_ids=source.building_ids,
+        lec_id=source.lec_id,
+        forecast_source_experiment_id=source.forecast_source_experiment_id,
+    )
+    provenance_cfg = await LibraryService.resolve_dataset_provenance_for_run(
+        db,
+        dataset_id=source.dataset_id,
+        time_series_inputs=list(source.time_series_inputs or []),
+        user_id=current_user.id,
+        strict_missing=False,
+    )
+    forecast_run_config = (
+        dict(source.forecast_run_config) if source.forecast_run_config else None
+    )
+    if provenance_cfg:
+        forecast_run_config = {**(forecast_run_config or {}), **provenance_cfg}
+
     clone = await create_experiment(
         db,
         created_by=current_user.id,
@@ -789,9 +817,7 @@ async def clone_experiment_endpoint(
         metalearn_config=dict(source.metalearn_config)
         if source.metalearn_config
         else None,
-        forecast_run_config=dict(source.forecast_run_config)
-        if source.forecast_run_config
-        else None,
+        forecast_run_config=forecast_run_config,
         parent_id=source.id,
     )
 
@@ -871,9 +897,10 @@ def _rows_to_csv(rows: list[dict[str, Any]]) -> str:
             if key not in columns:
                 columns.append(key)
     buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore")
-    writer.writeheader()
-    writer.writerows(scalar_rows)
+    writer = csv.writer(buffer)
+    writer.writerow([sanitize_csv_cell(col) for col in columns])
+    for row in scalar_rows:
+        writer.writerow([sanitize_csv_cell(row.get(col, "")) for col in columns])
     return buffer.getvalue()
 
 

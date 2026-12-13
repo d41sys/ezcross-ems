@@ -21,6 +21,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.building import Building
 from app.models.enums import AssetType, ExperimentStatus, ProfileKind
 from app.models.experiment import Experiment
 from app.repositories.asset import get_assets_by_building
@@ -38,6 +39,7 @@ from app.repositories.experiment_repository import (
     update_experiment_results,
     update_experiment_status,
 )
+from app.repositories.lec import get_lec
 from app.services.config_service import ConfigService
 from app.services.library_service import UPLOAD_DIR
 
@@ -727,10 +729,8 @@ async def _coupled_demand_values(
     if source_id is None:
         return None
     source = await get_experiment(db, int(source_id))
-    if source is None:
-        raise ValueError(f"forecast_source_experiment_id {source_id} not found")
-    if source.created_by != exp.created_by:
-        raise ValueError("Forecast source experiment is not owned by the creator")
+    if source is None or source.created_by != exp.created_by:
+        raise ValueError("Forecast source experiment not found")
     results = source.results or {}
     rows = results.get("forecastRows") or []
     if not isinstance(rows, list) or not rows:
@@ -749,6 +749,62 @@ async def _coupled_demand_values(
     if not values:
         return None
     return _normalise_profile_values(values)
+
+
+async def _load_scoped_buildings(
+    db: AsyncSession,
+    exp: Experiment,
+) -> list[Building]:
+    """Load buildings for *exp* strictly scoped to ``exp.environment_id``."""
+    if exp.environment_id is None:
+        raise ValueError(f"Experiment {exp.id} has no environment_id set")
+
+    if exp.optimization_scope == "building" and exp.building_ids:
+        unique_ids = list(dict.fromkeys(exp.building_ids))
+        db_buildings = await get_buildings_by_ids(
+            db, unique_ids, environment_id=exp.environment_id
+        )
+        if len(db_buildings) != len(unique_ids):
+            raise ValueError(
+                f"One or more target buildings do not belong to environment "
+                f"{exp.environment_id} (experiment {exp.id})"
+            )
+        logger.info(
+            "Experiment %d: targeting specific buildings %s",
+            exp.id,
+            unique_ids,
+        )
+        return db_buildings
+
+    if exp.optimization_scope == "lec" and exp.lec_id:
+        lec = await get_lec(db, exp.lec_id, environment_id=exp.environment_id)
+        if lec is None:
+            raise ValueError(
+                f"LEC {exp.lec_id} not found in environment "
+                f"{exp.environment_id} (experiment {exp.id})"
+            )
+        db_buildings = await get_buildings_by_lec_id(
+            db, exp.lec_id, environment_id=exp.environment_id
+        )
+        logger.info("Experiment %d: targeting LEC %s buildings", exp.id, exp.lec_id)
+        return db_buildings
+
+    db_buildings = await get_buildings(
+        db, exp.environment_id, ids=exp.building_ids or None
+    )
+    if exp.building_ids:
+        unique_ids = list(dict.fromkeys(exp.building_ids))
+        if len(db_buildings) != len(unique_ids):
+            raise ValueError(
+                f"One or more target buildings do not belong to environment "
+                f"{exp.environment_id} (experiment {exp.id})"
+            )
+    logger.info(
+        "Experiment %d: targeting buildings from environment %s",
+        exp.id,
+        exp.environment_id,
+    )
+    return db_buildings
 
 
 def _weather_time_series_inputs(
@@ -1358,27 +1414,7 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
         # ------------------------------------------------------------------
         # 3. Load buildings based on optimization targeting
         # ------------------------------------------------------------------
-        if exp.optimization_scope == "building" and exp.building_ids:
-            db_buildings = await get_buildings_by_ids(db, exp.building_ids)
-            logger.info(
-                "Experiment %d: targeting specific buildings %s",
-                experiment_id,
-                exp.building_ids,
-            )
-        elif exp.optimization_scope == "lec" and exp.lec_id:
-            db_buildings = await get_buildings_by_lec_id(db, exp.lec_id)
-            logger.info(
-                "Experiment %d: targeting LEC %s buildings", experiment_id, exp.lec_id
-            )
-        else:
-            db_buildings = await get_buildings(
-                db, exp.environment_id, ids=exp.building_ids or None
-            )
-            logger.info(
-                "Experiment %d: targeting buildings from environment %s",
-                experiment_id,
-                exp.environment_id,
-            )
+        db_buildings = await _load_scoped_buildings(db, exp)
 
         if not db_buildings:
             raise ValueError(
