@@ -27,6 +27,7 @@ import {
   queuedForecastRun,
   runningForecastRun,
   seriesDay,
+  taskLeaderboard,
   taskRuns,
   workspaceDatasets,
 } from './__fixtures__/forecasting'
@@ -66,6 +67,20 @@ const meta: Meta = {
       '/forecast-tasks/7/forecast-data/crawl': forecastDataCrawl,
       '/forecast-tasks/7/schedule': { status: 204, body: null },
       '/forecast-tasks/': { status: 204, body: null },
+      '/leaderboard': taskLeaderboard,
+      '/champion-policy': taskLeaderboard.policy,
+      '/evaluate-challengers': {
+        promoted: false,
+        reason: 'Current champion remains best within threshold.',
+        promotion_event: null,
+        leaderboard: taskLeaderboard,
+      },
+      '/promote': {
+        promoted: true,
+        reason: 'Promoted candidate to champion.',
+        promotion_event: taskLeaderboard.promotion_history[0] ?? null,
+        leaderboard: taskLeaderboard,
+      },
       '/datasets': workspaceDatasets,
     },
   },
