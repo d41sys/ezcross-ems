@@ -462,3 +462,55 @@ class SessionSummary(BaseModel):
     last_seq: int
     last_entry_at: datetime
     last_outcome: SessionOutcomeOut | None
+
+
+# ── Allowlisted tool inspection & read-only execution ─────────────────────────
+
+
+class AgentToolDefinitionResponse(BaseModel):
+    """Metadata and JSON Schema for one allowlisted agent tool."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    name: str
+    description: str
+    authorization: Literal["user_action", "auto_read", "auto_write"]
+    profiles: list[str]
+    input_schema: dict[str, Any]
+
+    @field_validator("input_schema")
+    @classmethod
+    def _schema_finite(cls, v: dict[str, Any]) -> dict[str, Any]:
+        _ensure_finite_nested(v)
+        return v
+
+
+class AgentToolExecuteRequest(BaseModel):
+    """Arguments payload for executing an allowlisted ``auto_read`` tool."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("arguments")
+    @classmethod
+    def _arguments_finite(cls, v: dict[str, Any]) -> dict[str, Any]:
+        _ensure_finite_nested(v)
+        return v
+
+
+class AgentToolExecuteResponse(BaseModel):
+    """Structured result envelope returned by a read-only agent tool call."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    tool_name: str
+    authorization: Literal["auto_read"]
+    result: dict[str, Any]
+    duration_s: float = Field(ge=0.0)
+
+    @field_validator("result")
+    @classmethod
+    def _result_finite(cls, v: dict[str, Any]) -> dict[str, Any]:
+        _ensure_finite_nested(v)
+        return v

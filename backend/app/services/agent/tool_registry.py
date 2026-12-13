@@ -438,6 +438,82 @@ _DEFAULT_REGISTRY = ToolRegistry(
             authorization="auto_read",
             profiles=frozenset({"lead", "evidence_summarizer"}),
         ),
+        ToolDefinition(
+            name="list_environments",
+            description="List owned environments with building, asset, and simulation counts.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "country": {"type": ["string", "null"]},
+                    "limit": {"type": "integer"},
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+            authorization="auto_read",
+            profiles=frozenset({"lead", "planner", "evidence_summarizer"}),
+        ),
+        ToolDefinition(
+            name="get_environment_summary",
+            description="Read detailed metadata, buildings, assets, LECs, and capacity totals for an owned environment.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "environment_id": {"type": "integer"},
+                },
+                "required": ["environment_id"],
+                "additionalProperties": False,
+            },
+            authorization="auto_read",
+            profiles=frozenset({"lead", "planner", "evidence_summarizer"}),
+        ),
+        ToolDefinition(
+            name="list_simulation_runs",
+            description="List owned simulation runs with optional environment, status, or algorithm filters.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "environment_id": {"type": ["integer", "null"]},
+                    "status": {"type": ["string", "null"]},
+                    "algorithm": {"type": ["string", "null"]},
+                    "limit": {"type": "integer"},
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+            authorization="auto_read",
+            profiles=frozenset({"lead", "planner", "evidence_summarizer"}),
+        ),
+        ToolDefinition(
+            name="compare_runs_baseline_delta",
+            description="Compare two owned simulation runs as baseline-delta KPIs with DigiRES O1-O5 scorecard.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "candidate_simulation_id": {"type": "integer"},
+                    "baseline_simulation_id": {"type": "integer"},
+                },
+                "required": ["candidate_simulation_id", "baseline_simulation_id"],
+                "additionalProperties": False,
+            },
+            authorization="auto_read",
+            profiles=frozenset({"lead", "planner", "evidence_summarizer"}),
+        ),
+        ToolDefinition(
+            name="list_study_references",
+            description="List workspace-scoped datasets and bibliographic study references.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": ["string", "null"]},
+                    "limit": {"type": "integer"},
+                },
+                "required": [],
+                "additionalProperties": False,
+            },
+            authorization="auto_read",
+            profiles=frozenset({"lead", "planner", "evidence_summarizer"}),
+        ),
     ),
     # specialists get their own per-type allowlist
     known_profiles=frozenset({"planner", "lead", "specialist", "evidence_summarizer"}),
@@ -451,6 +527,11 @@ TOOL_DEFINITIONS: Mapping[str, ToolDefinition] = (
 PROFILE_TOOL_POLICY: Mapping[str, frozenset[str]] = (
     _DEFAULT_REGISTRY.snapshot_profile_policy()
 )
+
+
+def snapshot_definitions() -> Mapping[str, ToolDefinition]:
+    """Return a read-only snapshot of all registered tool definitions."""
+    return _DEFAULT_REGISTRY.snapshot_definitions()
 
 
 def is_tool_allowed(tool_name: str, profile: str) -> bool:

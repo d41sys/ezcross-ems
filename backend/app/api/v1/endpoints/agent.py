@@ -14,6 +14,9 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.agent import (
+    AgentToolDefinitionResponse,
+    AgentToolExecuteRequest,
+    AgentToolExecuteResponse,
     ConversationCreate,
     ConversationHistoryResponse,
     ConversationResponse,
@@ -32,6 +35,8 @@ from app.services.agent_endpoint_service import (
     AgentPlanConflictError,
     AgentRunNotFoundError,
     AgentServiceUnavailableError,
+    AgentToolForbiddenError,
+    AgentToolNotFoundError,
     AgentUnauthorizedError,
     AgentValidationError,
     AgentWsTicketService,
@@ -48,10 +53,19 @@ def _raise_http_error(exc: AgentEndpointError) -> NoReturn:
     """Translate typed agent domain exceptions into FastAPI HTTPExceptions."""
     if isinstance(
         exc,
-        (WorkspaceNotFoundError, ConversationNotFoundError, AgentRunNotFoundError),
+        (
+            WorkspaceNotFoundError,
+            ConversationNotFoundError,
+            AgentRunNotFoundError,
+            AgentToolNotFoundError,
+        ),
     ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    if isinstance(exc, AgentToolForbiddenError):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)
         ) from exc
     if isinstance(exc, AgentPlanConflictError):
         raise HTTPException(
@@ -73,6 +87,40 @@ def _raise_http_error(exc: AgentEndpointError) -> NoReturn:
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         detail="Agent request failed",
     ) from exc
+
+
+@router.get(
+    "/tools",
+    response_model=list[AgentToolDefinitionResponse],
+)
+async def list_agent_tools_endpoint(
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
+    current_user: User = Depends(get_current_user),
+) -> list[AgentToolDefinitionResponse]:
+    """List all allowlisted agent tools with their schemas and authorization levels."""
+    del current_user
+    return service.list_registered_tools()
+
+
+@router.post(
+    "/tools/{tool_name}/execute",
+    response_model=AgentToolExecuteResponse,
+)
+async def execute_agent_read_tool_endpoint(
+    tool_name: str,
+    payload: AgentToolExecuteRequest | None = None,
+    service: AgentEndpointService = Depends(get_agent_endpoint_service),
+    current_user: User = Depends(get_current_user),
+) -> AgentToolExecuteResponse:
+    """Execute an allowlisted ``auto_read`` tool scoped to the authenticated user."""
+    try:
+        return await service.execute_read_only_tool(
+            tool_name,
+            current_user.id,
+            payload,
+        )
+    except AgentEndpointError as exc:
+        _raise_http_error(exc)
 
 
 @router.get(
