@@ -40,6 +40,7 @@ from app.models.reference import Reference
 from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
+from app.models.tariff_profile import TariffProfile
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceInvite, WorkspaceMember
 
@@ -74,6 +75,7 @@ __all__ = [
     "Simulation",
     "SpecialistTask",
     "Strategy",
+    "TariffProfile",
     "User",
     "Workspace",
     "WorkspaceInvite",

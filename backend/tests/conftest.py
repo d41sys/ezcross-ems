@@ -56,7 +56,7 @@ _CLEAN_SQL = text(
     "agent_conversations, agent_messages, agent_inputs, agent_plans, "
     "agent_runs, agent_events, specialist_tasks, agent_session_entries, "
     "explanation_artifacts, explanation_blocks, counterfactual_proposals, "
-    "counterfactual_runs CASCADE"
+    "counterfactual_runs, tariff_profiles CASCADE"
 )
 
 

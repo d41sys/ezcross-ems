@@ -93,6 +93,7 @@ def _build_base_lp_matrices(
     soc_0: float,
     eta_c: float,
     eta_d: float,
+    demand_charge_eur_per_kw: float = 0.0,
 ) -> tuple[
     np.ndarray,
     list[int],
@@ -102,7 +103,8 @@ def _build_base_lp_matrices(
     list[tuple[float, float]],
 ]:
     """Construct objective vector, sparse equality triplets, RHS, and bounds."""
-    n_vars = 5 * n_steps
+    has_peak_var = demand_charge_eur_per_kw > 0.0
+    n_vars = 5 * n_steps + (1 if has_peak_var else 0)
     c = np.zeros(n_vars, dtype=np.float64)
     bounds: list[tuple[float, float]] = []
 
@@ -152,6 +154,11 @@ def _build_base_lp_matrices(
             vals.append(-1.0)
             b_eq[row_soc] = 0.0
 
+    if has_peak_var:
+        p_peak_col = 5 * n_steps
+        c[p_peak_col] = demand_charge_eur_per_kw
+        bounds.append((0.0, glim))
+
     return c, rows, cols, vals, b_eq, bounds
 
 
@@ -167,15 +174,19 @@ def _solve_with_complementarity(
     bat_kw: float,
     grid_bin_hours: list[int],
     bat_bin_hours: list[int],
+    *,
+    has_peak_var: bool = False,
 ) -> Any:
-    """Solve LP or MILP (with complementarity binaries when needed) via HiGHS."""
-    n_base = 5 * n_steps
+    """Solve LP or MILP (with optional peak-import variable and complementarity binaries) via HiGHS."""
+    n_base = int(len(c))
     n_eq = 2 * n_steps
     n_grid_bin = len(grid_bin_hours)
     n_bat_bin = len(bat_bin_hours)
     n_bin = n_grid_bin + n_bat_bin
+    n_peak_ub = n_steps if has_peak_var else 0
+    n_ub = n_peak_ub + 2 * n_bin
 
-    if n_bin == 0:
+    if n_ub == 0:
         a_eq = _csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(n_eq, n_base))
         return _linprog(c, A_eq=a_eq, b_eq=b_eq, bounds=bounds, method="highs")
 
@@ -183,17 +194,26 @@ def _solve_with_complementarity(
     c_ext = np.zeros(n_total, dtype=np.float64)
     c_ext[:n_base] = c
     bounds_ext = list(bounds) + [(0.0, 1.0)] * n_bin
-    integrality = np.zeros(n_total, dtype=np.int8)
-    integrality[n_base:] = 1
 
     a_eq = _csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(n_eq, n_total))
 
     ub_rows: list[int] = []
     ub_cols: list[int] = []
     ub_vals: list[float] = []
-    b_ub = np.zeros(2 * n_bin, dtype=np.float64)
+    b_ub = np.zeros(n_ub, dtype=np.float64)
 
     row_idx = 0
+    if has_peak_var:
+        p_peak_col = 5 * n_steps
+        for h in range(n_steps):
+            gi_col = h * 5 + 0
+            # gi[h] - p_peak <= 0
+            ub_rows.extend((row_idx, row_idx))
+            ub_cols.extend((gi_col, p_peak_col))
+            ub_vals.extend((1.0, -1.0))
+            b_ub[row_idx] = 0.0
+            row_idx += 1
+
     bin_col = n_base
 
     for h in grid_bin_hours:
@@ -230,7 +250,20 @@ def _solve_with_complementarity(
         row_idx += 1
         bin_col += 1
 
-    a_ub = _csc_matrix((ub_vals, (ub_rows, ub_cols)), shape=(2 * n_bin, n_total))
+    a_ub = _csc_matrix((ub_vals, (ub_rows, ub_cols)), shape=(n_ub, n_total))
+    if n_bin == 0:
+        return _linprog(
+            c_ext,
+            A_ub=a_ub,
+            b_ub=b_ub,
+            A_eq=a_eq,
+            b_eq=b_eq,
+            bounds=bounds_ext,
+            method="highs",
+        )
+
+    integrality = np.zeros(n_total, dtype=np.int8)
+    integrality[n_base:] = 1
     return _linprog(
         c_ext,
         A_ub=a_ub,
@@ -390,6 +423,9 @@ def solve_milp(
         for h in range(n_steps)
     ]
 
+    demand_charge = inputs.tariffs.demand_charge_eur_per_kw
+    has_peak_var = demand_charge > 0.0
+
     c, eq_rows, eq_cols, eq_vals, b_eq, bounds = _build_base_lp_matrices(
         n_steps=n_steps,
         dt_hours=dt_hours,
@@ -404,6 +440,7 @@ def solve_milp(
         soc_0=soc_0,
         eta_c=eta_c,
         eta_d=eta_d,
+        demand_charge_eur_per_kw=demand_charge,
     )
 
     # Identify hours where LP relaxation could arbitrage or burn energy via loss
@@ -435,6 +472,7 @@ def solve_milp(
             bat_kw=bat_kw,
             grid_bin_hours=grid_bin_hours,
             bat_bin_hours=bat_bin_hours,
+            has_peak_var=has_peak_var,
         )
         grid_bin_set = set(grid_bin_hours)
         bat_bin_set = set(bat_bin_hours)
@@ -491,6 +529,7 @@ def solve_milp(
                 bat_kw=bat_kw,
                 grid_bin_hours=grid_bin_hours,
                 bat_bin_hours=bat_bin_hours,
+                has_peak_var=has_peak_var,
             )
     except Exception as exc:
         solve_time = max(0.0, time.perf_counter() - t0)
@@ -567,19 +606,24 @@ def solve_milp(
         step_minutes=inputs.step_minutes,
     )
     n_binaries = len(grid_bin_hours) + len(bat_bin_hours)
+    solution_metadata: dict[str, Any] = {
+        "solver": "scipy-highs",
+        "n_variables": int(len(c)) + n_binaries,
+        "n_binary_variables": n_binaries,
+        "n_constraints_eq": 2 * n_steps,
+        "battery_count": battery.battery_count if battery is not None else 0,
+    }
+    if has_peak_var:
+        solution_metadata["demand_charge_eur_per_kw"] = demand_charge
+        solution_metadata["n_constraints_ub_peak"] = n_steps
+
     return Solution(
         algorithm="milp",
         status="optimal",
         dispatch=dispatch,
         kpis=kpis,
         solve_time_s=normalize_zero(round(solve_time, 6)),
-        metadata={
-            "solver": "scipy-highs",
-            "n_variables": 5 * n_steps + n_binaries,
-            "n_binary_variables": n_binaries,
-            "n_constraints_eq": 2 * n_steps,
-            "battery_count": battery.battery_count if battery is not None else 0,
-        },
+        metadata=solution_metadata,
     )
 
 
