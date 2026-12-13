@@ -224,6 +224,8 @@ def test_router_routes_contract_preserved() -> None:
         }
 
     assert _routes(mods["agent_ep"].router) == {
+        ("/agent/tools", ("GET",)),
+        ("/agent/tools/{tool_name}/execute", ("POST",)),
         ("/agent/conversations", ("GET",)),
         ("/agent/conversations", ("POST",)),
         ("/agent/conversations/{conversation_id}", ("GET",)),
