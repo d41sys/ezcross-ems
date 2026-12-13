@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { SmartAlgorithmSelector } from '@/components/optimization/smart-algorithm-selector'
 
 const mockFetch = vi.fn()
@@ -57,16 +57,24 @@ describe('SmartAlgorithmSelector', () => {
     })
   })
 
-  it('shows loading state while fetching', () => {
-    mockFetch.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve({ ok: true, json: async () => mockRecommendation }), 100))
+  it('shows loading state while fetching', async () => {
+    let resolveFetch!: (val: { ok: boolean; json: () => Promise<typeof mockRecommendation> }) => void
+    mockFetch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFetch = resolve
+        }),
     )
 
     render(<SmartAlgorithmSelector {...defaultProps} />)
-    
+
     fireEvent.click(screen.getByRole('button', { name: /get smart recommendation/i }))
 
     expect(screen.getByRole('button', { name: /analyzing/i })).toBeInTheDocument()
+
+    await act(async () => {
+      resolveFetch({ ok: true, json: async () => mockRecommendation })
+    })
   })
 
   it('displays recommendation after successful fetch', async () => {

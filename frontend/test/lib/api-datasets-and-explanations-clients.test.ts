@@ -230,8 +230,10 @@ describe('datasets.ts API client', () => {
       new Response(csvText, { status: 200, headers: { 'Content-Type': 'text/csv' } }),
     )
     const blob = await downloadDataset(14, 'tok-ds')
-    expect(blob).toBeInstanceOf(Blob)
+    expect(Object.prototype.toString.call(blob)).toBe('[object Blob]')
+    expect(await blob.text()).toBe(csvText)
     expect(blob.size).toBe(csvText.length)
+    expect(blob.type).toContain('text/csv')
     const dlCall = getCall(blobMock)
     expect(dlCall.url).toBe('/api/v1/datasets/14/download')
     expect(dlCall.headers.Authorization).toBe('Bearer tok-ds')
