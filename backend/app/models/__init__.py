@@ -34,6 +34,11 @@ from app.models.explanation_artifact import (
 )
 from app.models.forecast_actual import ForecastActual
 from app.models.forecast_task import ForecastTask
+from app.models.integration import (
+    PersonalAccessToken,
+    WebhookDelivery,
+    WebhookSubscription,
+)
 from app.models.lec import LEC
 from app.models.notification import Notification
 from app.models.reference import Reference
@@ -69,12 +74,15 @@ __all__ = [
     "ForecastActual",
     "LEC",
     "Notification",
+    "PersonalAccessToken",
     "Reference",
     "Scenario",
     "Simulation",
     "SpecialistTask",
     "Strategy",
     "User",
+    "WebhookDelivery",
+    "WebhookSubscription",
     "Workspace",
     "WorkspaceInvite",
     "WorkspaceMember",

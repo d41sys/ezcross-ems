@@ -12,6 +12,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   environments: 'Environments',
   projects: 'Projects',
   settings: 'Settings',
+  integrations: 'Integrations',
   library: 'Library',
   models: 'Model comparison',
   compare: 'Compare',
