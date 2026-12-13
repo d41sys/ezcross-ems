@@ -1,6 +1,7 @@
 export * from '@/lib/api/core'
 export * from '@/lib/api/sse'
 export * from '@/lib/api/agent'
+export * from '@/lib/api/baseline-delta'
 export * from '@/lib/api/environments'
 export * from '@/lib/api/comparisons'
 export * from '@/lib/api/workspaces'

@@ -9,6 +9,7 @@ from app.api.v1.endpoints.algorithm_comparison import (
 from app.api.v1.endpoints.algorithm_ranking import router as algorithm_ranking_router
 from app.api.v1.endpoints.assets import router as assets_router
 from app.api.v1.endpoints.auth import router as auth_router
+from app.api.v1.endpoints.baseline_delta import router as baseline_delta_router
 from app.api.v1.endpoints.benchmark_report import router as benchmark_report_router
 from app.api.v1.endpoints.building_profiles import router as building_profiles_router
 from app.api.v1.endpoints.buildings import router as buildings_router
@@ -66,6 +67,7 @@ api_router.include_router(explanations_router)
 api_router.include_router(confidence_intervals_router)
 api_router.include_router(pareto_router)
 api_router.include_router(algorithm_ranking_router)
+api_router.include_router(baseline_delta_router)
 api_router.include_router(benchmark_report_router)
 api_router.include_router(jobs_router)
 api_router.include_router(tasks_router)

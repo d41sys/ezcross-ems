@@ -60,6 +60,8 @@ def _rule_based_step(
     battery: AggregateBattery | None,
     grid_limit_kw: float,
     dt_hours: float = 1.0,
+    import_limit_kw: float | None = None,
+    export_limit_kw: float | None = None,
 ) -> tuple[HourlyDispatch, float, float, float, float]:
     """Compute greedy dispatch for a single timestep.
 
@@ -68,7 +70,12 @@ def _rule_based_step(
     """
     pv = max(0.0, float(pv_kw))
     demand = float(demand_kw)
-    glim = max(0.0, float(grid_limit_kw))
+    imp_lim = max(
+        0.0, float(grid_limit_kw if import_limit_kw is None else import_limit_kw)
+    )
+    exp_lim = max(
+        0.0, float(grid_limit_kw if export_limit_kw is None else export_limit_kw)
+    )
 
     bat_charge_kw = 0.0
     bat_discharge_kw = 0.0
@@ -116,9 +123,9 @@ def _rule_based_step(
             )
             remaining_demand = max(0.0, remaining_demand - bat_discharge_kw)
 
-    # Priority 4: Grid balances the rest within connection limit
-    grid_import_kw = min(remaining_demand, glim)
-    grid_export_kw = min(excess_pv, glim)
+    # Priority 4: Grid balances the rest within per-step connection limits
+    grid_import_kw = min(remaining_demand, imp_lim)
+    grid_export_kw = min(excess_pv, exp_lim)
 
     unserved_demand_kw = max(0.0, remaining_demand - grid_import_kw)
     residual_surplus_kw = max(0.0, excess_pv - grid_export_kw)
@@ -187,6 +194,8 @@ def solve_rule_based(
 
     n_steps = inputs.horizon_steps
     dt_hours = float(inputs.step_minutes) / 60.0
+    import_limits = inputs.effective_import_limits_kw()
+    export_limits = inputs.effective_export_limits_kw()
 
     dispatch: list[HourlyDispatch] = []
     unserved_terms: list[float] = []
@@ -207,6 +216,8 @@ def solve_rule_based(
             battery=battery,
             grid_limit_kw=inputs.grid_limit_kw,
             dt_hours=dt_hours,
+            import_limit_kw=import_limits[h],
+            export_limit_kw=export_limits[h],
         )
         dispatch.append(disp)
         soc_kwh = next_soc
@@ -234,6 +245,8 @@ def solve_rule_based(
         inputs.tariffs,
         inputs.pv_forecast_p50,
         step_minutes=inputs.step_minutes,
+        import_limits_kw=import_limits,
+        export_limits_kw=export_limits,
     )
     solve_time = max(0.0, time.perf_counter() - t0)
 

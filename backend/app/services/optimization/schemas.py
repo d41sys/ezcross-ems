@@ -100,6 +100,36 @@ def _validate_float_sequence(
     return cleaned
 
 
+def _validate_optional_float_sequence(
+    values: Any,
+    *,
+    field_name: str,
+    non_negative: bool = False,
+) -> Any:
+    """Validate an optional sequence of finite, non-boolean floats."""
+    if values is None:
+        return None
+    return _validate_float_sequence(
+        values, field_name=field_name, non_negative=non_negative
+    )
+
+
+def _validate_optional_int_sequence(values: Any, *, field_name: str) -> Any:
+    """Validate an optional sequence of non-negative, non-boolean integers."""
+    if values is None:
+        return None
+    if not isinstance(values, (list, tuple)):
+        return values
+    cleaned: list[int] = []
+    for idx, item in enumerate(values):
+        if _is_bool_like(item) or not isinstance(item, int):
+            raise ValueError(f"{field_name}[{idx}] must be a non-negative integer")
+        if item < 0:
+            raise ValueError(f"{field_name}[{idx}] must be >= 0, got {item}")
+        cleaned.append(item)
+    return cleaned
+
+
 class AssetSpec(BaseModel):
     """Specification for a single controllable asset."""
 
@@ -217,6 +247,23 @@ class ProblemInputs(BaseModel):
     assets: list[AssetSpec] = Field(default_factory=list)
     tariffs: TariffSchedule = Field(default_factory=TariffSchedule)
     grid_limit_kw: float = Field(default=100.0, ge=0.0, allow_inf_nan=False)
+    grid_import_limit_profile_kw: list[float] | None = Field(
+        default=None,
+        description="Optional per-step grid import cap in kW (defaults to grid_limit_kw)",
+    )
+    grid_export_limit_profile_kw: list[float] | None = Field(
+        default=None,
+        description=(
+            "Optional per-step grid export cap in kW (0.0 enforces a zero-export "
+            "window; defaults to grid_limit_kw)"
+        ),
+    )
+    zero_export_hours: list[int] | None = Field(
+        default=None,
+        description=(
+            "Optional hours-of-day [0..23] or step indices forced to 0.0 kW export"
+        ),
+    )
 
     @field_validator("environment_id", "horizon_hours", "step_minutes", mode="before")
     @classmethod
@@ -227,6 +274,25 @@ class ProblemInputs(BaseModel):
     @classmethod
     def _check_grid_limit(cls, v: Any) -> Any:
         return _validate_finite_float(v)
+
+    @field_validator("grid_import_limit_profile_kw", mode="before")
+    @classmethod
+    def _check_grid_import_limit_profile(cls, v: Any) -> Any:
+        return _validate_optional_float_sequence(
+            v, field_name="grid_import_limit_profile_kw", non_negative=True
+        )
+
+    @field_validator("grid_export_limit_profile_kw", mode="before")
+    @classmethod
+    def _check_grid_export_limit_profile(cls, v: Any) -> Any:
+        return _validate_optional_float_sequence(
+            v, field_name="grid_export_limit_profile_kw", non_negative=True
+        )
+
+    @field_validator("zero_export_hours", mode="before")
+    @classmethod
+    def _check_zero_export_hours(cls, v: Any) -> Any:
+        return _validate_optional_int_sequence(v, field_name="zero_export_hours")
 
     @field_validator("pv_forecast_p50", mode="before")
     @classmethod
@@ -270,12 +336,65 @@ class ProblemInputs(BaseModel):
                 f"tariffs length ({len(self.tariffs.import_prices)}) must equal "
                 f"horizon_steps ({expected})"
             )
+        if (
+            self.grid_import_limit_profile_kw is not None
+            and len(self.grid_import_limit_profile_kw) != expected
+        ):
+            raise ValueError(
+                f"grid_import_limit_profile_kw length "
+                f"({len(self.grid_import_limit_profile_kw)}) must equal "
+                f"horizon_steps ({expected})"
+            )
+        if (
+            self.grid_export_limit_profile_kw is not None
+            and len(self.grid_export_limit_profile_kw) != expected
+        ):
+            raise ValueError(
+                f"grid_export_limit_profile_kw length "
+                f"({len(self.grid_export_limit_profile_kw)}) must equal "
+                f"horizon_steps ({expected})"
+            )
+        if self.zero_export_hours is not None:
+            upper_bound = max(24, expected)
+            for idx, entry in enumerate(self.zero_export_hours):
+                if entry < 0 or entry >= upper_bound:
+                    raise ValueError(
+                        f"zero_export_hours[{idx}] ({entry}) must be in "
+                        f"[0, {upper_bound - 1}]"
+                    )
         return self
 
     @property
     def horizon_steps(self) -> int:
         """Number of discrete dispatch steps across ``horizon_hours``."""
         return self.horizon_hours * (60 // self.step_minutes)
+
+    def effective_import_limits_kw(self) -> list[float]:
+        """Resolve per-step grid import limits (kW) across ``horizon_steps``."""
+        if self.grid_import_limit_profile_kw is not None:
+            return list(self.grid_import_limit_profile_kw)
+        return [self.grid_limit_kw] * self.horizon_steps
+
+    def effective_export_limits_kw(self) -> list[float]:
+        """Resolve per-step grid export limits (kW), applying ``zero_export_hours``."""
+        n_steps = self.horizon_steps
+        if self.grid_export_limit_profile_kw is not None:
+            limits = list(self.grid_export_limit_profile_kw)
+        else:
+            limits = [self.grid_limit_kw] * n_steps
+
+        if self.zero_export_hours:
+            zero_set = set(self.zero_export_hours)
+            use_hour_of_day = max(zero_set) < 24
+            for step in range(n_steps):
+                if use_hour_of_day:
+                    hour_of_day = ((step * self.step_minutes) // 60) % 24
+                    if hour_of_day in zero_set:
+                        limits[step] = 0.0
+                elif step in zero_set:
+                    limits[step] = 0.0
+
+        return limits
 
 
 class HourlyDispatch(BaseModel):
@@ -321,6 +440,21 @@ class KPIs(BaseModel):
     self_consumption_pct: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
     self_sufficiency_pct: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
     peak_import_kw: float = Field(ge=0.0, allow_inf_nan=False)
+    grid_limit_breach_steps: int = Field(default=0, ge=0)
+    max_import_utilization_pct: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
+    zero_export_window_steps: int = Field(default=0, ge=0)
+    curtailed_during_zero_export_kwh: float = Field(
+        default=0.0, ge=0.0, allow_inf_nan=False
+    )
+
+    @field_validator(
+        "grid_limit_breach_steps",
+        "zero_export_window_steps",
+        mode="before",
+    )
+    @classmethod
+    def _check_ints(cls, v: Any) -> Any:
+        return _validate_non_bool_int(v)
 
     @field_validator(
         "total_cost_eur",
@@ -329,6 +463,8 @@ class KPIs(BaseModel):
         "self_consumption_pct",
         "self_sufficiency_pct",
         "peak_import_kw",
+        "max_import_utilization_pct",
+        "curtailed_during_zero_export_kwh",
         mode="before",
     )
     @classmethod
@@ -470,16 +606,23 @@ def compute_dispatch_kpis(
     pv_forecast: Sequence[float],
     *,
     step_minutes: int = 60,
+    import_limits_kw: Sequence[float] | None = None,
+    export_limits_kw: Sequence[float] | None = None,
 ) -> KPIs:
     """Compute dispatch KPIs using ``math.fsum``, zero-denominator guards, and -0.0 cleanup."""
     dt_hours = float(step_minutes) / 60.0
     n_steps = len(dispatch)
+    breach_tol = 1e-4
 
     import_kwh_terms: list[float] = []
     export_kwh_terms: list[float] = []
     cost_terms: list[float] = []
     pv_direct_terms: list[float] = []
+    curtailed_zero_export_terms: list[float] = []
     peak_import = 0.0
+    grid_limit_breach_steps = 0
+    max_import_utilization_pct = 0.0
+    zero_export_window_steps = 0
 
     for h, disp in enumerate(dispatch):
         imp_price = tariffs.import_prices[h] if h < len(tariffs.import_prices) else 0.0
@@ -498,11 +641,46 @@ def compute_dispatch_kpis(
         pv_direct_kwh = max(0.0, (disp.pv_kw - disp.grid_export_kw) * dt_hours)
         pv_direct_terms.append(pv_direct_kwh)
 
+        imp_lim = (
+            float(import_limits_kw[h])
+            if import_limits_kw is not None and h < len(import_limits_kw)
+            else None
+        )
+        exp_lim = (
+            float(export_limits_kw[h])
+            if export_limits_kw is not None and h < len(export_limits_kw)
+            else None
+        )
+
+        breached = False
+        if imp_lim is not None:
+            if disp.grid_import_kw > imp_lim + breach_tol:
+                breached = True
+            if imp_lim > 0.0:
+                util_pct = (disp.grid_import_kw / imp_lim) * 100.0
+                if util_pct > max_import_utilization_pct:
+                    max_import_utilization_pct = util_pct
+        if exp_lim is not None:
+            if disp.grid_export_kw > exp_lim + breach_tol:
+                breached = True
+            if exp_lim <= 1e-9:
+                zero_export_window_steps += 1
+                pv_avail_kwh = (
+                    float(pv_forecast[h])
+                    if h < len(pv_forecast)
+                    else disp.pv_kw * dt_hours
+                )
+                curtailed_kwh = max(0.0, pv_avail_kwh - disp.pv_kw * dt_hours)
+                curtailed_zero_export_terms.append(curtailed_kwh)
+        if breached:
+            grid_limit_breach_steps += 1
+
     total_import_kwh = math.fsum(import_kwh_terms)
     total_export_kwh = math.fsum(export_kwh_terms)
     total_cost_eur = math.fsum(cost_terms)
     total_pv_generated = math.fsum(pv_forecast[:n_steps])
     pv_used_directly = math.fsum(pv_direct_terms)
+    curtailed_during_zero_export_kwh = math.fsum(curtailed_zero_export_terms)
 
     self_consumption = (
         (pv_used_directly / total_pv_generated * 100.0)
@@ -527,4 +705,12 @@ def compute_dispatch_kpis(
             round(min(100.0, max(0.0, self_sufficiency)), 2)
         ),
         peak_import_kw=normalize_zero(round(max(0.0, peak_import), 4)),
+        grid_limit_breach_steps=grid_limit_breach_steps,
+        max_import_utilization_pct=normalize_zero(
+            round(max(0.0, max_import_utilization_pct), 2)
+        ),
+        zero_export_window_steps=zero_export_window_steps,
+        curtailed_during_zero_export_kwh=normalize_zero(
+            round(max(0.0, curtailed_during_zero_export_kwh), 4)
+        ),
     )
