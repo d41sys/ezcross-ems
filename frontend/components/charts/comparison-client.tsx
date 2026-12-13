@@ -125,6 +125,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
   const [profiles, setProfiles] = useState<BuildingProfileSummary[]>([])
   const [form, setForm] = useState<ComparisonCreate>(DEFAULT_FORM)
   const [selectedComparisonId, setSelectedComparisonId] = useState<number | null>(null)
+  const [baselineIndex, setBaselineIndex] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -409,9 +410,14 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
           aria-labelledby="comparison-results-heading"
         >
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-(--border-subtle) px-4 py-3">
-            <Text as="h2" id="comparison-results-heading" size="sm" weight="semibold" className="text-(--text-default)">
-              Results
-            </Text>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <Text as="h2" id="comparison-results-heading" size="sm" weight="semibold" className="text-(--text-default)">
+                Results
+              </Text>
+              <Text size="xs" tone="muted">
+                Baseline: {ALGORITHM_COLUMNS[baselineIndex]?.label ?? 'Rule-based'}
+              </Text>
+            </div>
             <Select
               value={String(activeComparisonId ?? '')}
               onValueChange={(value) => setSelectedComparisonId(Number(value))}
@@ -432,6 +438,8 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
           <div className="flex flex-col gap-3.5 p-3.5">
             <ComparisonKpiTable
               columns={ALGORITHM_COLUMNS}
+              baselineColumnIndex={baselineIndex}
+              onSelectBaseline={setBaselineIndex}
               rows={COMPARISON_KPI_ROWS.map((row) => ({
                 ...row,
                 values: [comparison?.rule_based_kpis, comparison?.milp_kpis, comparison?.mpc_kpis].map(

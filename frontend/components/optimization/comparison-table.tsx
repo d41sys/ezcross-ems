@@ -40,6 +40,45 @@ interface ComparisonTableProps {
 type SortKey = 'rank' | 'cost_eur' | 'solve_time_s' | 'violations'
 type SortDirection = 'asc' | 'desc'
 
+const EPSILON = 1e-9
+
+function defaultBaselineName(results: AlgorithmResult[]): string | null {
+  const ruleBased = results.find(
+    (r) => /rule.?based/i.test(r.name) && r.cost_eur != null && Number.isFinite(r.cost_eur),
+  )
+  if (ruleBased) return ruleBased.name
+  const firstWithCost = results.find((r) => r.cost_eur != null && Number.isFinite(r.cost_eur))
+  return firstWithCost?.name ?? null
+}
+
+function formatCostDelta(
+  cost: number,
+  baselineCost: number,
+): { formatted: string; tone: 'success' | 'danger' | 'muted' } {
+  const diff = cost - baselineCost
+  const hasNonZeroBaseline = Math.abs(baselineCost) > EPSILON
+  if (Math.abs(diff) < EPSILON) {
+    return {
+      formatted: hasNonZeroBaseline ? '€0.00 (0.0%)' : '€0.00',
+      tone: 'muted',
+    }
+  }
+  const pct = hasNonZeroBaseline ? (diff / Math.abs(baselineCost)) * 100 : null
+  const sign = diff > 0 ? '+' : '−'
+  const tone: 'success' | 'danger' = diff < 0 ? 'success' : 'danger'
+  if (pct != null && Number.isFinite(pct)) {
+    const pctSign = pct > 0 ? '+' : '−'
+    return {
+      formatted: `${sign}€${Math.abs(diff).toFixed(2)} (${pctSign}${Math.abs(pct).toFixed(1)}%)`,
+      tone,
+    }
+  }
+  return {
+    formatted: `${sign}€${Math.abs(diff).toFixed(2)}`,
+    tone,
+  }
+}
+
 export function ComparisonTable({
   results,
   onSelectAlgorithm,
@@ -48,6 +87,15 @@ export function ComparisonTable({
 }: ComparisonTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('rank')
   const [sortDir, setSortDir] = useState<SortDirection>('asc')
+  const [baselineOverride, setBaselineOverride] = useState<string | null>(null)
+
+  const effectiveBaselineName =
+    baselineOverride != null &&
+    results.some((r) => r.name === baselineOverride && r.cost_eur != null && Number.isFinite(r.cost_eur))
+      ? baselineOverride
+      : defaultBaselineName(results)
+  const baselineResult =
+    effectiveBaselineName != null ? (results.find((r) => r.name === effectiveBaselineName) ?? null) : null
 
   const sortedResults = [...results].sort((a, b) => {
     let aVal: number | null = null
@@ -105,14 +153,21 @@ export function ComparisonTable({
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          Algorithm comparison results
-          {results.length > 0 && (
-            <Badge variant="neutral">
-              <Text as="span" mono className="text-numeric">{results.length}</Text> algorithms
-            </Badge>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2">
+            Algorithm comparison results
+            {results.length > 0 && (
+              <Badge variant="neutral">
+                <Text as="span" mono className="text-numeric">{results.length}</Text> algorithms
+              </Badge>
+            )}
+          </CardTitle>
+          {baselineResult && (
+            <Text size="xs" tone="muted">
+              Baseline: {baselineResult.name.replace('_', ' ')}
+            </Text>
           )}
-        </CardTitle>
+        </div>
       </CardHeader>
       <CardContent>
         <Table framed aria-label="Algorithm comparison results">
@@ -151,6 +206,7 @@ export function ComparisonTable({
                   {renderSortIcon('cost_eur')}
                 </div>
               </TableHead>
+              <TableHead numeric>Δ vs baseline</TableHead>
               <TableHead
                 className="cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={() => handleSort('solve_time_s')}
@@ -186,6 +242,15 @@ export function ComparisonTable({
               const isSelected = selectedAlgorithms.has(result.name)
               const isBestCost = result.cost_eur === bestCost && result.cost_eur != null
               const isBestTime = result.solve_time_s === bestTime && result.solve_time_s != null
+              const isBaseline = baselineResult != null && result.name === baselineResult.name
+              const costDelta =
+                !isBaseline &&
+                baselineResult?.cost_eur != null &&
+                Number.isFinite(baselineResult.cost_eur) &&
+                result.cost_eur != null &&
+                Number.isFinite(result.cost_eur)
+                  ? formatCostDelta(result.cost_eur, baselineResult.cost_eur)
+                  : null
 
               return (
                 <TableRow
@@ -242,6 +307,37 @@ export function ComparisonTable({
                         '-'
                       )}
                     </div>
+                  </TableCell>
+                  <TableCell numeric>
+                    {isBaseline ? (
+                      <Badge variant="neutral" size="sm">
+                        Baseline
+                      </Badge>
+                    ) : costDelta ? (
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Text
+                          as="span"
+                          mono
+                          size="xs"
+                          tone={costDelta.tone}
+                          data-testid={`cost-delta-${result.name}`}
+                        >
+                          {costDelta.formatted}
+                        </Text>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-5 px-1.5 text-2xs font-normal"
+                          onClick={() => setBaselineOverride(result.name)}
+                          aria-label={`Set baseline: ${result.name.replace('_', ' ')}`}
+                        >
+                          Set baseline
+                        </Button>
+                      </div>
+                    ) : (
+                      '-'
+                    )}
                   </TableCell>
                   <TableCell className="text-numeric">
                     <div className="flex items-center gap-2">
