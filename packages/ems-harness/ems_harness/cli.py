@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ems_harness.demo import scripted_dso_cap_turns, write_demo_tasks
+from ems_harness.demo import scripted_turns_for_task, write_demo_tasks
 from ems_harness.evaluation import Task, admit_candidates, evaluate, load_tasks, safe_trace_path, score, scores_to_json
 from ems_harness.loop import Budget, run_agent
 from ems_harness.playbooks import PlaybookLibrary
@@ -22,9 +22,7 @@ from ems_harness.tools import Gate, HarnessConfig, Session
 
 def _client(args: argparse.Namespace, task: Task) -> ModelClient:
     if args.provider == "scripted-demo":
-        if task.id != "d1-dso-import-cap":
-            raise ValueError("scripted-demo only has a script for task d1-dso-import-cap")
-        return ScriptedClient(scripted_dso_cap_turns())
+        return ScriptedClient(scripted_turns_for_task(task))
     client = OpenAICompatClient.from_env(args.model)
     if args.base_url:
         client.base_url = args.base_url.rstrip("/")
