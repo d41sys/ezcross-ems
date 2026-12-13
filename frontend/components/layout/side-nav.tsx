@@ -14,6 +14,7 @@ import {
   Link,
   LogsWorkbenchIcon,
   MonitoringWorkbenchIcon,
+  NetworkViewIcon,
   OptimizationAlgorithmsIcon,
   SidebarCloseWorkbenchIcon,
   SidebarOpenWorkbenchIcon,
@@ -46,6 +47,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
     { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
+    { href: '/dashboard/network-flex', label: 'Network-aware ADMM & P-Q FOR', icon: NetworkViewIcon },
   ],
 ]
 
