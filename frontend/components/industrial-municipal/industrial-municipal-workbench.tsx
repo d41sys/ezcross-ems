@@ -218,7 +218,7 @@ export function IndustrialMunicipalWorkbench() {
   const [waterDemandCharge, setWaterDemandCharge] = useState<string>('6')
   const [pumpMaxFlow, setPumpMaxFlow] = useState<string>('420')
   const [biogasEnabled, setBiogasEnabled] = useState<boolean>(true)
-  const [chpMaxKw, setChpMaxKw] = useState<string>('250')
+  const [chpMaxKw, setChpMaxKw] = useState<string>('45')
   const [waterLoading, setWaterLoading] = useState<boolean>(false)
   const [waterError, setWaterError] = useState<string | null>(null)
   const [waterResult, setWaterResult] = useState<WaterPumpingResponse | null>(null)
@@ -351,11 +351,11 @@ export function IndustrialMunicipalWorkbench() {
       },
       biogas: biogasEnabled
         ? {
-            inflow_nm3_per_h: Array(24).fill(85.0),
+            inflow_nm3_per_h: Array(24).fill(10.0),
             gasometer_capacity_nm3: 1200.0,
             chp_eta_elec: 0.38,
             chp_eta_th: 0.45,
-            chp_p_elec_max_kw: parsePositiveNumber(chpMaxKw, 250, 0),
+            chp_p_elec_max_kw: parsePositiveNumber(chpMaxKw, 45, 0),
           }
         : null,
     }
@@ -1353,7 +1353,7 @@ export function IndustrialMunicipalWorkbench() {
                   id="wp-chp"
                   type="number"
                   min={0}
-                  step={25}
+                  step={5}
                   value={chpMaxKw}
                   disabled={!biogasEnabled}
                   onChange={(e) => setChpMaxKw(e.target.value)}

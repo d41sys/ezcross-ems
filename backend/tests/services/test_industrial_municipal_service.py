@@ -422,3 +422,114 @@ async def test_db_hydration_direct_kw_and_idor_guard(db: AsyncSession) -> None:
         await industrial_municipal_service.run_fuel_switching_ets(
             db, owner.id, missing_req
         )
+
+
+@pytest.mark.asyncio
+async def test_fuel_switching_hydration_guards_small_boiler_and_transformer(
+    db: AsyncSession,
+) -> None:
+    """Small residential/LEC boiler & transformer must not break industrial feasibility."""
+    owner, env = await _create_user_and_env(
+        db,
+        email="small-lec-guard@example.com",
+        country=Country.NL,
+    )
+    db.add_all(
+        [
+            Asset(
+                name="Small Building Boiler",
+                asset_type=AssetType.BOILER,
+                capacity_kw=20.0,
+                environment_id=env.id,
+            ),
+            Asset(
+                name="Roof PV",
+                asset_type=AssetType.SOLAR_PV,
+                capacity_kw=133.0,
+                environment_id=env.id,
+            ),
+            LEC(
+                name="LEC Template Feeder",
+                transformer_capacity_kw=220.0,
+                environment_id=env.id,
+            ),
+        ]
+    )
+    await db.commit()
+
+    req = FuelSwitchingEtsRequest(
+        environment_id=env.id,
+        dt_hours=1.0,
+        heat_demand_kw_th=[
+            1150.0,
+            1100.0,
+            1080.0,
+            1100.0,
+            1220.0,
+            1450.0,
+            1750.0,
+            1950.0,
+            2000.0,
+            1920.0,
+            1880.0,
+            1850.0,
+            1820.0,
+            1860.0,
+            1900.0,
+            1940.0,
+            1880.0,
+            1760.0,
+            1600.0,
+            1480.0,
+            1380.0,
+            1300.0,
+            1240.0,
+            1180.0,
+        ],
+        electricity_price_eur_per_kwh=_sample_24h_elec_prices_kwh(),
+        gas_price_eur_per_kwh=0.055,
+        eua_price_eur_per_tco2=90.0,
+        gas_boiler=GasBoilerInput(max_th_kw=2400.0, eta_gas=0.90),
+        electric_boiler=ElectricBoilerInput(max_th_kw=1200.0, eta_elec_boiler=0.99),
+        hthp=HthpInput(max_th_kw=900.0, cop_hthp=3.0),
+        clean_fuel_burner=CleanFuelBurnerInput(
+            max_th_kw=600.0, clean_fuel_eur_per_kwh=0.11, fuel_name="biomethane"
+        ),
+        tes=IndustrialTesInput(
+            capacity_kwh_th=4000.0,
+            max_charge_kw_th=1000.0,
+            max_discharge_kw_th=1000.0,
+        ),
+        ets_cbam=EtsCbamInput(
+            year=2026,
+            production_tonnes=25.0,
+            benchmark_tco2_per_tonne=0.25,
+            include_scope2_in_carbon_price=False,
+        ),
+    )
+
+    resp = await industrial_municipal_service.run_fuel_switching_ets(db, owner.id, req)
+    assert resp.hydrated_from_environment is not None
+    overrides = resp.hydrated_from_environment["applied_overrides"]
+    notes = resp.hydrated_from_environment["notes"]
+
+    # Undersized boiler & transformer must NOT be applied as destructive overrides
+    assert "gas_boiler.max_th_kw" not in overrides
+    assert "grid_import_limit_kw" not in overrides
+    # Compatible metadata overrides (grid CO2 & PV) still apply
+    assert overrides["grid_co2_kg_per_kwh"] == 0.389
+    assert overrides["pv_generation_peak_kw"] == 133.0
+    # Transparent notes explain both guards
+    assert any(
+        "BOILER capacity" in note and "gas_boiler.max_th_kw" in note for note in notes
+    )
+    assert any(
+        "LEC transformer" in note and "grid_import_limit_kw" in note for note in notes
+    )
+    # Feasibility & positive savings preserved
+    assert resp.baseline["unmet_heat_kwh_th"] == pytest.approx(0.0, abs=1e-9)
+    assert resp.hybrid["unmet_heat_kwh_th"] == pytest.approx(0.0, abs=1e-9)
+    assert resp.comparison["dominance_satisfied"] is True
+    assert resp.comparison["total_cost_savings_eur"] > 0.0
+    assert resp.comparison["avoided_scope1_tco2"] > 0.0
+    assert resp.conservation["all_balanced"] is True

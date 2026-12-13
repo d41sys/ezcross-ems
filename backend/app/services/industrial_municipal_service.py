@@ -178,9 +178,18 @@ async def run_fuel_switching_ets(
             payload["grid_co2_kg_per_kwh"] = ctx.grid_co2_kg_per_kwh
             overrides["grid_co2_kg_per_kwh"] = ctx.grid_co2_kg_per_kwh
 
+        peak_heat_demand_kw_th = max(request.heat_demand_kw_th)
+
         if ctx.boiler_kw > 0.0:
-            payload["gas_boiler"]["max_th_kw"] = ctx.boiler_kw
-            overrides["gas_boiler.max_th_kw"] = ctx.boiler_kw
+            if ctx.boiler_kw >= peak_heat_demand_kw_th:
+                payload["gas_boiler"]["max_th_kw"] = ctx.boiler_kw
+                overrides["gas_boiler.max_th_kw"] = ctx.boiler_kw
+            else:
+                notes.append(
+                    f"Environment BOILER capacity ({ctx.boiler_kw:.1f} kW) is below "
+                    f"peak heat demand ({peak_heat_demand_kw_th:.1f} kW_th); "
+                    "kept request gas_boiler.max_th_kw for baseline feasibility."
+                )
 
         if ctx.heat_pump_kw > 0.0:
             hthp_cfg = dict(payload.get("hthp") or {})
@@ -199,10 +208,29 @@ async def run_fuel_switching_ets(
             and ctx.transformer_capacity_kw > 0.0
             and request.grid_import_limit_kw is None
         ):
-            payload["grid_import_limit_kw"] = ctx.transformer_capacity_kw
-            overrides["grid_import_limit_kw"] = ctx.transformer_capacity_kw
+            eff_hthp_cfg: dict[str, Any] = payload.get("hthp") or {}
+            hthp_max_th = float(eff_hthp_cfg.get("max_th_kw", 0.0))
+            cop_raw = eff_hthp_cfg.get("cop_hthp", 2.8)
+            hthp_cop = (
+                max(1.0, min(float(v) for v in cop_raw))
+                if isinstance(cop_raw, list) and cop_raw
+                else max(1.0, float(cop_raw))
+            )
+            eff_eb_cfg: dict[str, Any] = payload.get("electric_boiler") or {}
+            eb_max_th = float(eff_eb_cfg.get("max_th_kw", 0.0))
+            eb_eta = max(0.01, float(eff_eb_cfg.get("eta_elec_boiler", 0.99)))
+            est_elec_heat_kw = (hthp_max_th / hthp_cop) + (eb_max_th / eb_eta)
+            if ctx.transformer_capacity_kw >= est_elec_heat_kw:
+                payload["grid_import_limit_kw"] = ctx.transformer_capacity_kw
+                overrides["grid_import_limit_kw"] = ctx.transformer_capacity_kw
+            else:
+                notes.append(
+                    f"Environment LEC transformer ({ctx.transformer_capacity_kw:.1f} kW) "
+                    f"is below rated electric heat supply ({est_elec_heat_kw:.1f} kW_e); "
+                    "kept request grid_import_limit_kw to preserve feasible electrification."
+                )
 
-        if not overrides:
+        if not overrides and not notes:
             notes.append(
                 "No matching BOILER/HEAT_PUMP/SOLAR_PV/LEC overrides found; kept request inputs."
             )
