@@ -108,7 +108,7 @@ function parseOptionalInt(raw: string): number | null {
 
 export function RollingHorizonWorkbench() {
   const { data: session } = useSession()
-  const token = (session as { accessToken?: string } | null)?.accessToken
+  const token = session?.user?.accessToken
 
   const [environments, setEnvironments] = useState<Environment[]>([])
   const [selectedEnvId, setSelectedEnvId] = useState<string>('none')
@@ -182,6 +182,7 @@ export function RollingHorizonWorkbench() {
               }
             : createSampleRollingHorizonRequest({
                 environment_id: useSamplePreset ? null : parsedEnvId,
+                ...(useSamplePreset || parsedEnvId === null ? {} : { bess: null }),
                 lookahead_steps: lookahead,
                 grid_export_limit_kw: gridExportLimit,
                 seed,
@@ -248,15 +249,16 @@ export function RollingHorizonWorkbench() {
     try {
       const sourceManifest = rollingResult?.manifest
       const seed = sourceManifest?.seed ?? (Number.isInteger(Number(seedInput)) ? Number(seedInput) : 42)
+      const expectedAlgorithmParams = rollingResult
+        ? rollingResult.algorithm_params
+        : { lookahead_steps: Math.max(1, Number(lookaheadInput) || 4) }
       const res = await buildStudyManifest(token, {
         environment_id: sourceManifest ? null : parsedEnvId,
         site_hash: sourceManifest?.site_hash ?? (parsedEnvId === null ? 'manual-site-hash-v1' : null),
         dataset_version: sourceManifest?.dataset_version ?? 'manual-check-v1',
         dataset_hash: sourceManifest?.dataset_hash ?? '0'.repeat(64),
         algorithm_id: sourceManifest?.algorithm_id ?? 'rolling_horizon_dispatch_v1',
-        algorithm_params: sourceManifest
-          ? undefined
-          : { lookahead_steps: Math.max(1, Number(lookaheadInput) || 4) },
+        algorithm_params: expectedAlgorithmParams,
         baseline_id: sourceManifest?.baseline_id ?? 'uncontrolled_baseline',
         seed,
         horizon_steps: sourceManifest?.horizon_steps ?? 24,
@@ -264,15 +266,21 @@ export function RollingHorizonWorkbench() {
       })
       setVerifiedManifest(res)
       if (sourceManifest) {
-        // Re-hashing with identical site_hash/dataset_hash/algorithm_params_hash check
-        setManifestMatch(
-          res.site_hash === sourceManifest.site_hash &&
-            res.dataset_hash === sourceManifest.dataset_hash &&
-            res.seed === sourceManifest.seed &&
-            res.study_fingerprint_sha256.length === 64,
-        )
+        const matches =
+          res.study_fingerprint_sha256 === sourceManifest.study_fingerprint_sha256 &&
+          res.algorithm_params_hash === sourceManifest.algorithm_params_hash
+        setManifestMatch(matches)
+        if (!matches) {
+          setErrorMessage(
+            `Manifest SHA-256 verification mismatch: expected ${sourceManifest.study_fingerprint_sha256}, received ${res.study_fingerprint_sha256}.`,
+          )
+        }
       } else {
-        setManifestMatch(res.study_fingerprint_sha256.length === 64)
+        const valid = res.study_fingerprint_sha256.length === 64
+        setManifestMatch(valid)
+        if (!valid) {
+          setErrorMessage('Manifest SHA-256 verification failed: invalid fingerprint length.')
+        }
       }
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Study manifest verification failed.')

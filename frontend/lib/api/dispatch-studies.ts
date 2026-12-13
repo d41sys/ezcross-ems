@@ -188,6 +188,7 @@ export interface RollingHorizonStudyResponse {
   series: RollingHorizonSeries
   summary: RollingHorizonSummary
   scorecard: DigiresScorecard
+  algorithm_params: Record<string, unknown>
   manifest: StudyManifestResponse
 }
 

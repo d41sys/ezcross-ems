@@ -830,6 +830,7 @@ class RollingHorizonStudyService:
             series=RollingHorizonSeries.model_validate(dispatch_result["series"]),
             summary=RollingHorizonSummary.model_validate(summary),
             scorecard=scorecard,
+            algorithm_params=algorithm_params,
             manifest=StudyManifestResponse.model_validate(manifest_dict),
         )
 

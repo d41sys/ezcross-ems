@@ -44,6 +44,13 @@ describe('dispatch-studies API client', () => {
         },
         summary: { zero_export_violations: 0 },
         scorecard: { revenue_streams: { streams_separated: true } },
+        algorithm_params: {
+          lookahead_steps: 4,
+          bess: { capacity_kwh: 160 },
+          grid_import_limit_kw: 55,
+          grid_export_limit_kw: 0,
+          co2_kg_per_kwh: 0.25,
+        },
         manifest: { study_fingerprint_sha256: 'a'.repeat(64) },
       }),
     )

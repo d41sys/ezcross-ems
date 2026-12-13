@@ -257,6 +257,7 @@ class RollingHorizonStudyResponse(BaseModel):
     series: RollingHorizonSeries
     summary: RollingHorizonSummary
     scorecard: dict[str, Any]
+    algorithm_params: dict[str, Any]
     manifest: StudyManifestResponse
 
 

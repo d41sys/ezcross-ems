@@ -364,6 +364,30 @@ async def test_rolling_horizon_direct_mode_scorecard_and_deterministic_manifest(
     assert len(sha1) == 64
     assert sha1 == sha2
 
+    # Re-hashing via /study-manifest with returned algorithm_params must match SHA-256 identically
+    rehash_resp = await client.post(
+        "/api/v1/dispatch-studies/study-manifest",
+        headers=headers,
+        json={
+            "site_hash": data1["manifest"]["site_hash"],
+            "dataset_version": data1["manifest"]["dataset_version"],
+            "dataset_hash": data1["manifest"]["dataset_hash"],
+            "algorithm_id": data1["manifest"]["algorithm_id"],
+            "algorithm_params": data1["algorithm_params"],
+            "baseline_id": data1["manifest"]["baseline_id"],
+            "seed": data1["manifest"]["seed"],
+            "horizon_steps": data1["manifest"]["horizon_steps"],
+            "timestep_minutes": data1["manifest"]["timestep_minutes"],
+        },
+    )
+    assert rehash_resp.status_code == 200, rehash_resp.text
+    rehash_data = rehash_resp.json()
+    assert (
+        rehash_data["algorithm_params_hash"]
+        == data1["manifest"]["algorithm_params_hash"]
+    )
+    assert rehash_data["study_fingerprint_sha256"] == sha1
+
     # Mutating seed must change SHA-256 fingerprint
     mutated = {**payload, "seed": 99}
     resp3 = await client.post(
