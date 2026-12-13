@@ -22,6 +22,7 @@ from app.api.v1.endpoints.csv_upload import router as csv_upload_router
 from app.api.v1.endpoints.datasets import router as datasets_router
 from app.api.v1.endpoints.engines import router as engines_router
 from app.api.v1.endpoints.environments import router as environments_router
+from app.api.v1.endpoints.ev_depot import router as ev_depot_router
 from app.api.v1.endpoints.experiment_explanations import (
     router as experiment_explanations_router,
 )
@@ -84,3 +85,4 @@ api_router.include_router(notifications_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
+api_router.include_router(ev_depot_router)
