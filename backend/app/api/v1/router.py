@@ -35,6 +35,9 @@ from app.api.v1.endpoints.library import router as library_router
 from app.api.v1.endpoints.models import router as models_router
 from app.api.v1.endpoints.notifications import router as notifications_router
 from app.api.v1.endpoints.pareto import router as pareto_router
+from app.api.v1.endpoints.portfolio_reports import (
+    router as portfolio_reports_router,
+)
 from app.api.v1.endpoints.regulation import router as regulation_router
 from app.api.v1.endpoints.rule_extraction import router as rule_extraction_router
 from app.api.v1.endpoints.scenarios import router as scenarios_router
@@ -65,6 +68,7 @@ api_router.include_router(simulations_router)
 api_router.include_router(explanations_router)
 api_router.include_router(confidence_intervals_router)
 api_router.include_router(pareto_router)
+api_router.include_router(portfolio_reports_router)
 api_router.include_router(algorithm_ranking_router)
 api_router.include_router(benchmark_report_router)
 api_router.include_router(jobs_router)
