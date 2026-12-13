@@ -67,6 +67,7 @@ interface FleetPreset {
   horizonSteps: number
   timestepHours: number
   defaultSiteCapKw: number
+  defaultPeakShavingTargetKw?: number
   baseLoadKw: number[]
   priceEurPerKwh: number[]
   sessions: EvDepotSessionInput[]
@@ -96,10 +97,11 @@ const FLEET_PRESETS: FleetPreset[] = [
     id: 'office-10x22',
     label: 'Office Fleet Depot (10×22 kW V1G/V2G)',
     description:
-      'Ten 22 kW workplace chargers on a 130 kW transformer with late-afternoon tariff spikes and V2G-capable fleet EVs.',
+      'Ten 22 kW workplace chargers on a 150 kW transformer with late-afternoon tariff spikes and V2G-capable fleet EVs.',
     horizonSteps: 24,
     timestepHours: 1.0,
-    defaultSiteCapKw: 130,
+    defaultSiteCapKw: 150,
+    defaultPeakShavingTargetKw: 105,
     baseLoadKw: [
       22, 20, 20, 20, 22, 25, 32, 42,
       54, 58, 56, 54, 52, 54, 56, 60,
@@ -156,7 +158,7 @@ const FLEET_PRESETS: FleetPreset[] = [
         v2g_min_soc: 0.25,
         p_charge_max_kw: 22,
         p_v2g_max_kw: 11,
-        arrival_step: 9,
+        arrival_step: 8,
         departure_step: 22,
       },
       {
@@ -168,8 +170,8 @@ const FLEET_PRESETS: FleetPreset[] = [
         v2g_min_soc: 0.20,
         p_charge_max_kw: 22,
         p_v2g_max_kw: 11,
-        arrival_step: 9,
-        departure_step: 15,
+        arrival_step: 8,
+        departure_step: 16,
       },
       {
         session_id: 'ev-06',
@@ -180,7 +182,7 @@ const FLEET_PRESETS: FleetPreset[] = [
         v2g_min_soc: 0.25,
         p_charge_max_kw: 22,
         p_v2g_max_kw: 11,
-        arrival_step: 10,
+        arrival_step: 9,
         departure_step: 23,
       },
       {
@@ -192,7 +194,7 @@ const FLEET_PRESETS: FleetPreset[] = [
         v2g_min_soc: 0.25,
         p_charge_max_kw: 22,
         p_v2g_max_kw: 11,
-        arrival_step: 10,
+        arrival_step: 9,
         departure_step: 21,
       },
       {
@@ -204,7 +206,7 @@ const FLEET_PRESETS: FleetPreset[] = [
         v2g_min_soc: 0.25,
         p_charge_max_kw: 22,
         p_v2g_max_kw: 11,
-        arrival_step: 11,
+        arrival_step: 9,
         departure_step: 22,
       },
       {
@@ -216,7 +218,7 @@ const FLEET_PRESETS: FleetPreset[] = [
         v2g_min_soc: 0.25,
         p_charge_max_kw: 22,
         p_v2g_max_kw: 11,
-        arrival_step: 12,
+        arrival_step: 10,
         departure_step: 23,
       },
       {
@@ -228,7 +230,7 @@ const FLEET_PRESETS: FleetPreset[] = [
         v2g_min_soc: 0.25,
         p_charge_max_kw: 22,
         p_v2g_max_kw: 11,
-        arrival_step: 13,
+        arrival_step: 10,
         departure_step: 24,
       },
     ],
@@ -352,7 +354,7 @@ const AFIR_PRESETS: AfirPreset[] = [
     id: 'corridor-ldv-2027',
     label: 'TEN-T Core LDV Hub (600 kW Pool on 400 kW Grid)',
     description:
-      'Two 300 kW DC fast chargers on a congested 400 kW MV feeder; co-located BESS booster eliminates peak shortages and unlocks 2027 AFIR pool compliance.',
+      'Two 300 kW DC fast chargers (600 kW nameplate) on a congested 400 kW MV feeder with an evening zero-PV peak; a 200 kW BESS booster eliminates shortages and unlocks 2027 AFIR pool compliance.',
     corridorTier: 'ten_t_core',
     milestoneYear: 2027,
     dtHours: 1.0,
@@ -360,14 +362,14 @@ const AFIR_PRESETS: AfirPreset[] = [
     peakDemandChargeEurPerKw: 12,
     gridUpgradeCapexEurPerKw: 500,
     chargingDemandKw: [
-      80, 65, 55, 55, 75, 130, 240, 380,
-      540, 640, 560, 440, 360, 410, 530, 610,
-      470, 310, 230, 175, 135, 105, 85, 75,
+      80, 65, 55, 55, 75, 130, 220, 340,
+      460, 520, 480, 400, 340, 380, 460, 520,
+      540, 560, 600, 380, 220, 140, 100, 80,
     ],
     spotPriceEurPerKwh: [
       0.09, 0.08, 0.07, 0.07, 0.09, 0.13, 0.18, 0.23,
       0.29, 0.33, 0.25, 0.18, 0.14, 0.16, 0.23, 0.34,
-      0.39, 0.32, 0.26, 0.21, 0.17, 0.13, 0.11, 0.09,
+      0.39, 0.36, 0.32, 0.24, 0.18, 0.13, 0.11, 0.09,
     ],
     pvGenerationKw: [
       0, 0, 0, 0, 0, 5, 20, 45,
@@ -381,24 +383,24 @@ const AFIR_PRESETS: AfirPreset[] = [
   },
   {
     id: 'corridor-mixed-2030',
-    label: 'TEN-T Core Mixed LDV + HDV Hub (2030 Milestone)',
+    label: 'TEN-T Core Mixed LDV + HDV Hub (4,200 kW Pool on 3,000 kW Grid)',
     description:
-      'Corridor plaza with 2×300 kW LDV bays and 4×900 kW HDV bays on a 2,400 kW grid connection, sizing a megawatt BESS booster.',
+      'Corridor plaza with 2×300 kW LDV bays and 4×900 kW HDV bays (4,200 kW nameplate) on a 3,000 kW MV/HV connection; a 1,200 kW BESS booster meets the evening zero-PV peak and unlocks 2030 AFIR compliance.',
     corridorTier: 'ten_t_core',
     milestoneYear: 2030,
     dtHours: 1.0,
-    defaultGridCapKw: 2400,
+    defaultGridCapKw: 3000,
     peakDemandChargeEurPerKw: 15,
     gridUpgradeCapexEurPerKw: 600,
     chargingDemandKw: [
       450, 400, 380, 420, 620, 980, 1550, 2250,
       2950, 3450, 3100, 2550, 2100, 2350, 2900, 3300,
-      2750, 1950, 1450, 1050, 820, 680, 560, 480,
+      3400, 3600, 4200, 2400, 1500, 1000, 700, 500,
     ],
     spotPriceEurPerKwh: [
-      0.08, 0.07, 0.06, 0.06, 0.08, 0.12, 0.17, 0.22,
-      0.28, 0.32, 0.24, 0.16, 0.11, 0.14, 0.22, 0.34,
-      0.40, 0.33, 0.26, 0.20, 0.16, 0.12, 0.10, 0.08,
+      0.09, 0.08, 0.07, 0.07, 0.09, 0.13, 0.18, 0.23,
+      0.29, 0.33, 0.25, 0.18, 0.14, 0.16, 0.23, 0.34,
+      0.39, 0.36, 0.32, 0.24, 0.18, 0.13, 0.11, 0.09,
     ],
     pvGenerationKw: [
       0, 0, 0, 0, 0, 20, 80, 180,
@@ -551,6 +553,8 @@ export function EvDepotWorkbench() {
         price_eur_per_kwh: currentFleetPreset.priceEurPerKwh,
         v2g_degradation_cost_eur_per_kwh:
           Number.isFinite(parsedDeg) && parsedDeg >= 0 ? parsedDeg : 0.0,
+        peak_shaving_target_kw:
+          currentFleetPreset.defaultPeakShavingTargetKw ?? null,
         sessions: currentFleetPreset.sessions,
       }
 
