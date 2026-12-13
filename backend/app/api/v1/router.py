@@ -34,6 +34,7 @@ from app.api.v1.endpoints.lecs import router as lecs_router
 from app.api.v1.endpoints.library import router as library_router
 from app.api.v1.endpoints.models import router as models_router
 from app.api.v1.endpoints.notifications import router as notifications_router
+from app.api.v1.endpoints.p2x_hydrogen import router as p2x_hydrogen_router
 from app.api.v1.endpoints.pareto import router as pareto_router
 from app.api.v1.endpoints.regulation import router as regulation_router
 from app.api.v1.endpoints.rule_extraction import router as rule_extraction_router
@@ -84,3 +85,4 @@ api_router.include_router(notifications_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
+api_router.include_router(p2x_hydrogen_router)
