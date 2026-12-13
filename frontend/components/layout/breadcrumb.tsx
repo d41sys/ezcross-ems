@@ -8,6 +8,7 @@ import { useHeaderState } from './header-state'
 
 const SEGMENT_LABELS: Record<string, string> = {
   dashboard: 'Dashboard',
+  'analytics-studio': 'Analytics Studio',
   activity: 'Activity',
   environments: 'Environments',
   projects: 'Projects',
