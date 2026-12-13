@@ -7,6 +7,7 @@ from app.api.v1.endpoints.algorithm_comparison import (
     router as algorithm_comparison_router,
 )
 from app.api.v1.endpoints.algorithm_ranking import router as algorithm_ranking_router
+from app.api.v1.endpoints.ancillary_markets import router as ancillary_markets_router
 from app.api.v1.endpoints.assets import router as assets_router
 from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.endpoints.benchmark_report import router as benchmark_report_router
@@ -84,3 +85,4 @@ api_router.include_router(notifications_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
+api_router.include_router(ancillary_markets_router)
