@@ -388,6 +388,45 @@ async def test_rolling_horizon_direct_mode_scorecard_and_deterministic_manifest(
     )
     assert rehash_data["study_fingerprint_sha256"] == sha1
 
+    # Browser JSON.stringify turns integral floats (120.0, 40.0, 0.0) into JSON integers (120, 40, 0)
+    js_roundtrip_params = {
+        "lookahead_steps": 3,
+        "bess": {
+            "capacity_kwh": 120,
+            "max_charge_kw": 40,
+            "max_discharge_kw": 40,
+            "min_soc": 0.1,
+            "max_soc": 0.9,
+            "initial_soc": 0.5,
+            "charge_efficiency": 0.95,
+            "discharge_efficiency": 0.95,
+        },
+        "grid_import_limit_kw": 38,
+        "grid_export_limit_kw": 0,
+        "co2_kg_per_kwh": 0.25,
+    }
+    js_rehash_resp = await client.post(
+        "/api/v1/dispatch-studies/study-manifest",
+        headers=headers,
+        json={
+            "site_hash": data1["manifest"]["site_hash"],
+            "dataset_version": data1["manifest"]["dataset_version"],
+            "dataset_hash": data1["manifest"]["dataset_hash"],
+            "algorithm_id": data1["manifest"]["algorithm_id"],
+            "algorithm_params": js_roundtrip_params,
+            "baseline_id": data1["manifest"]["baseline_id"],
+            "seed": data1["manifest"]["seed"],
+            "horizon_steps": data1["manifest"]["horizon_steps"],
+            "timestep_minutes": 60,
+        },
+    )
+    assert js_rehash_resp.status_code == 200, js_rehash_resp.text
+    assert (
+        js_rehash_resp.json()["algorithm_params_hash"]
+        == data1["manifest"]["algorithm_params_hash"]
+    )
+    assert js_rehash_resp.json()["study_fingerprint_sha256"] == sha1
+
     # Mutating seed must change SHA-256 fingerprint
     mutated = {**payload, "seed": 99}
     resp3 = await client.post(

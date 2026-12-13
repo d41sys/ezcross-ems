@@ -20,6 +20,7 @@ from app.schemas.dispatch_studies import (
     RollingHorizonStudyRequest,
 )
 from app.services.rolling_horizon_service import (
+    _canonicalize_json_numbers,
     _extract_simulation_series,
     hydrate_bess_for_intraday,
     hydrate_bess_for_rolling,
@@ -211,3 +212,70 @@ def test_schema_guardrails_reject_invalid_soc_extra_fields_and_non_finite() -> N
 
     with pytest.raises(ValidationError):
         IntradayRedispatchRequest.model_validate({"unknown_extra_field": 123})
+
+
+def test_canonicalize_json_numbers_matches_js_json_stringify_for_integral_floats() -> (
+    None
+):
+    """Integral floats (160.0) must normalize to ints (160) without touching bools or fractions."""
+    from app.services.calculations.rolling_horizon_dispatch import build_study_manifest
+
+    py_params = {
+        "lookahead_steps": 4,
+        "bess": {
+            "capacity_kwh": 160.0,
+            "max_charge_kw": 50.0,
+            "charge_efficiency": 0.95,
+            "enabled": True,
+        },
+        "grid_export_limit_kw": 0.0,
+        "steps": [1.0, 2.5, False],
+    }
+    js_params = {
+        "lookahead_steps": 4,
+        "bess": {
+            "capacity_kwh": 160,
+            "max_charge_kw": 50,
+            "charge_efficiency": 0.95,
+            "enabled": True,
+        },
+        "grid_export_limit_kw": 0,
+        "steps": [1, 2.5, False],
+    }
+
+    norm_py = _canonicalize_json_numbers(py_params)
+    norm_js = _canonicalize_json_numbers(js_params)
+    assert norm_py == norm_js
+    assert type(norm_py["bess"]["capacity_kwh"]) is int
+    assert type(norm_py["bess"]["enabled"]) is bool
+    assert type(norm_py["bess"]["charge_efficiency"]) is float
+
+    m_py = build_study_manifest(
+        {
+            "site_config": _canonicalize_json_numbers({"cap": 160.0}),
+            "dataset_version": "v1",
+            "dataset_hash": "a" * 64,
+            "algorithm_id": "rolling_horizon_dispatch_v1",
+            "algorithm_params": norm_py,
+            "baseline_id": "uncontrolled_baseline",
+            "seed": 42,
+            "horizon_steps": 24,
+            "timestep_minutes": 60.0,
+        }
+    )
+    m_js = build_study_manifest(
+        {
+            "site_config": _canonicalize_json_numbers({"cap": 160}),
+            "dataset_version": "v1",
+            "dataset_hash": "a" * 64,
+            "algorithm_id": "rolling_horizon_dispatch_v1",
+            "algorithm_params": norm_js,
+            "baseline_id": "uncontrolled_baseline",
+            "seed": 42,
+            "horizon_steps": 24,
+            "timestep_minutes": 60.0,
+        }
+    )
+    assert m_py["site_hash"] == m_js["site_hash"]
+    assert m_py["algorithm_params_hash"] == m_js["algorithm_params_hash"]
+    assert m_py["study_fingerprint_sha256"] == m_js["study_fingerprint_sha256"]

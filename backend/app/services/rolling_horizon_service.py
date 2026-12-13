@@ -56,10 +56,23 @@ _DEFAULT_INIT_SOC_FRAC: float = 0.5
 _DEFAULT_EFFICIENCY: float = 0.95
 
 
+def _canonicalize_json_numbers(value: Any) -> Any:
+    """Normalize integral floats (e.g. ``160.0``) to ``int`` for JS/Python JSON parity."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {k: _canonicalize_json_numbers(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonicalize_json_numbers(item) for item in value]
+    return value
+
+
 def _sha256_canonical_json(data: Any) -> str:
     """Compute a deterministic SHA-256 hex digest of a JSON-serializable object."""
     encoded = json.dumps(
-        data,
+        _canonicalize_json_numbers(data),
         sort_keys=True,
         separators=(",", ":"),
         allow_nan=False,
@@ -786,6 +799,7 @@ class RollingHorizonStudyService:
                 "sample-preset-v1" if payload.is_sample_preset else "user-supplied-v1"
             )
 
+        site_config = _canonicalize_json_numbers(site_config)
         dataset_hash = _sha256_canonical_json(
             {
                 "committed_schedule_kw": committed,
@@ -797,13 +811,15 @@ class RollingHorizonStudyService:
                 "retail_tariff_eur_per_mwh": retail_tariff,
             }
         )
-        algorithm_params: dict[str, Any] = {
-            "lookahead_steps": payload.lookahead_steps,
-            "bess": bess_dict,
-            "grid_import_limit_kw": payload.grid_import_limit_kw,
-            "grid_export_limit_kw": payload.grid_export_limit_kw,
-            "co2_kg_per_kwh": payload.co2_kg_per_kwh,
-        }
+        algorithm_params: dict[str, Any] = _canonicalize_json_numbers(
+            {
+                "lookahead_steps": payload.lookahead_steps,
+                "bess": bess_dict,
+                "grid_import_limit_kw": payload.grid_import_limit_kw,
+                "grid_export_limit_kw": payload.grid_export_limit_kw,
+                "co2_kg_per_kwh": payload.co2_kg_per_kwh,
+            }
+        )
         manifest_dict = build_study_manifest(
             {
                 "site_config": site_config,
@@ -1089,15 +1105,19 @@ class RollingHorizonStudyService:
                 else {**hydrated_site, **site_config}
             )
 
+        canonical_site_config = (
+            _canonicalize_json_numbers(site_config) if site_config is not None else None
+        )
+        canonical_algorithm_params = _canonicalize_json_numbers(
+            payload.algorithm_params if payload.algorithm_params is not None else {}
+        )
         manifest_input: dict[str, Any] = {
-            "site_config": site_config,
+            "site_config": canonical_site_config,
             "site_hash": payload.site_hash,
             "dataset_version": payload.dataset_version,
             "dataset_hash": payload.dataset_hash,
             "algorithm_id": payload.algorithm_id,
-            "algorithm_params": (
-                payload.algorithm_params if payload.algorithm_params is not None else {}
-            ),
+            "algorithm_params": canonical_algorithm_params,
             "baseline_id": payload.baseline_id,
             "seed": payload.seed,
             "horizon_steps": payload.horizon_steps,
