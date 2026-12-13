@@ -19,6 +19,7 @@ import {
   SidebarOpenWorkbenchIcon,
   SlidingHighlight,
   Text,
+  TransformerWorkbenchIcon,
   type WorkbenchIcon,
 } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -46,6 +47,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
     { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
+    { href: '/dashboard/grid-congestion', label: 'Grid congestion', icon: TransformerWorkbenchIcon },
   ],
 ]
 
