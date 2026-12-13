@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession as AsyncSession
 
 from app.models.dataset import Dataset
 from app.models.enums import ExperimentStatus
@@ -17,6 +17,7 @@ from app.models.experiment_schedule import ExperimentSchedule
 from app.repositories import workspace_repository
 from app.repositories.experiment_repository import (
     create_experiment,
+    list_recent_experiments_by_schedules,
     update_experiment_status,
 )
 from app.schemas.job import JobKind, JobResponse, JobTrigger
@@ -29,6 +30,34 @@ from app.services.job_service import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class ScheduleServiceError(Exception):
+    """Base domain error raised by schedule service operations."""
+
+    status_code: int = 500
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+class ScheduleNotFoundError(ScheduleServiceError):
+    """Raised when a schedule does not exist."""
+
+    status_code = 404
+
+
+class ScheduleForbiddenError(ScheduleServiceError):
+    """Raised when a user does not own the requested schedule."""
+
+    status_code = 403
+
+
+class ScheduleValidationError(ScheduleServiceError):
+    """Raised when schedule timing or configuration is invalid."""
+
+    status_code = 422
 
 
 class RelativeTargetRule(BaseModel):
@@ -378,3 +407,147 @@ async def run_due_schedules(
             logger.exception("Schedule %d failed to dispatch: %s", schedule.id, exc)
 
     return dispatched_jobs
+
+
+async def create_user_schedule(
+    db: AsyncSession,
+    *,
+    owner_id: int,
+    name: str,
+    template_config: dict[str, Any],
+    interval_seconds: int | None = None,
+    cron_expression: str | None = None,
+    start_in_seconds: int | None = None,
+    relative_target_rule: RelativeTargetRule | None = None,
+) -> ExperimentSchedule:
+    """Validate timing, persist a new recurring schedule, and return it."""
+    if not interval_seconds and not cron_expression and relative_target_rule is None:
+        raise ScheduleValidationError(
+            "Provide interval_seconds, cron_expression, or relative_target_rule."
+        )
+    first_run = compute_next_schedule_run(
+        now=datetime.now(UTC),
+        interval_seconds=interval_seconds,
+        cron_expression=cron_expression,
+        start_in_seconds=start_in_seconds,
+        relative_target_rule=relative_target_rule,
+    )
+    if first_run is None:
+        raise ScheduleValidationError("Schedule timing could not be computed.")
+
+    merged_config: dict[str, Any] = {
+        **template_config,
+        **(
+            {"relative_target_rule": relative_target_rule.model_dump()}
+            if relative_target_rule is not None
+            else {}
+        ),
+    }
+
+    schedule = ExperimentSchedule(
+        owner_id=owner_id,
+        name=name,
+        template_config=merged_config,
+        interval_seconds=interval_seconds,
+        cron_expression=cron_expression,
+        enabled=True,
+        next_run_at=first_run,
+    )
+    db.add(schedule)
+    await db.commit()
+    await db.refresh(schedule)
+    logger.info("Schedule %d created by user %d", schedule.id, owner_id)
+    return schedule
+
+
+async def get_owned_schedule(
+    db: AsyncSession,
+    *,
+    schedule_id: int,
+    owner_id: int,
+) -> ExperimentSchedule:
+    """Fetch a schedule by ID and enforce owner access."""
+    result = await db.execute(
+        select(ExperimentSchedule).where(ExperimentSchedule.id == schedule_id)
+    )
+    schedule = result.scalar_one_or_none()
+    if schedule is None:
+        raise ScheduleNotFoundError("Schedule not found")
+    if schedule.owner_id != owner_id:
+        raise ScheduleForbiddenError("Forbidden")
+    return schedule
+
+
+async def list_user_schedules_with_recent_runs(
+    db: AsyncSession,
+    *,
+    owner_id: int,
+    recent_runs_limit: int = 8,
+) -> list[tuple[ExperimentSchedule, list[Experiment]]]:
+    """List a user's schedules and batch-load recent runs in 2 queries total."""
+    result = await db.execute(
+        select(ExperimentSchedule)
+        .where(ExperimentSchedule.owner_id == owner_id)
+        .order_by(ExperimentSchedule.created_at.desc())
+    )
+    schedules = list(result.scalars().all())
+    if not schedules:
+        return []
+
+    runs_by_schedule = await list_recent_experiments_by_schedules(
+        db,
+        [schedule.id for schedule in schedules],
+        limit_per_schedule=recent_runs_limit,
+    )
+    return [(schedule, runs_by_schedule.get(schedule.id, [])) for schedule in schedules]
+
+
+async def get_user_schedule_with_recent_runs(
+    db: AsyncSession,
+    *,
+    schedule_id: int,
+    owner_id: int,
+    recent_runs_limit: int = 8,
+) -> tuple[ExperimentSchedule, list[Experiment]]:
+    """Fetch an owned schedule along with its recent experiment runs."""
+    schedule = await get_owned_schedule(db, schedule_id=schedule_id, owner_id=owner_id)
+    runs_by_schedule = await list_recent_experiments_by_schedules(
+        db,
+        [schedule.id],
+        limit_per_schedule=recent_runs_limit,
+    )
+    return schedule, runs_by_schedule.get(schedule.id, [])
+
+
+async def update_user_schedule(
+    db: AsyncSession,
+    *,
+    schedule_id: int,
+    owner_id: int,
+    name: str | None = None,
+    enabled: bool | None = None,
+    interval_seconds: int | None = None,
+) -> ExperimentSchedule:
+    """Update mutable fields on an owned schedule and persist the changes."""
+    schedule = await get_owned_schedule(db, schedule_id=schedule_id, owner_id=owner_id)
+    if name is not None:
+        schedule.name = name
+    if enabled is not None:
+        schedule.enabled = enabled
+    if interval_seconds is not None:
+        schedule.interval_seconds = interval_seconds
+    await db.commit()
+    await db.refresh(schedule)
+    return schedule
+
+
+async def delete_user_schedule(
+    db: AsyncSession,
+    *,
+    schedule_id: int,
+    owner_id: int,
+) -> None:
+    """Delete an owned schedule."""
+    schedule = await get_owned_schedule(db, schedule_id=schedule_id, owner_id=owner_id)
+    await db.delete(schedule)
+    await db.commit()

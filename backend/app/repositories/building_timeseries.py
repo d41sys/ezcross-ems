@@ -108,6 +108,29 @@ async def get_building_timeseries(
     return result.scalar_one_or_none()
 
 
+async def get_buildings_timeseries_batch(
+    db: AsyncSession,
+    *,
+    building_ids: Sequence[int],
+    year: int,
+    kinds: Sequence[ProfileKind] = (ProfileKind.DEMAND, ProfileKind.PV),
+) -> dict[tuple[int, ProfileKind], BuildingTimeSeries]:
+    """Batch-fetch timeseries profiles for multiple buildings and kinds in one query."""
+    unique_ids = list(dict.fromkeys(bid for bid in building_ids if bid > 0))
+    unique_kinds = list(dict.fromkeys(kinds))
+    if not unique_ids or not unique_kinds:
+        return {}
+
+    result = await db.execute(
+        select(BuildingTimeSeries).where(
+            BuildingTimeSeries.building_id.in_(unique_ids),
+            BuildingTimeSeries.year == year,
+            BuildingTimeSeries.kind.in_(unique_kinds),
+        )
+    )
+    return {(row.building_id, row.kind): row for row in result.scalars().all()}
+
+
 async def list_building_timeseries(
     db: AsyncSession,
     *,

@@ -659,6 +659,12 @@ async def test_scenario_service_ownership_and_compare_guards(
     async def fake_get_scenario(db: AsyncSession, sid: int) -> SimpleNamespace | None:
         return {1: s_ok, 2: s_other_env, 3: s_no_results}.get(sid)
 
+    async def fake_get_scenarios_by_ids(
+        db: AsyncSession, scenario_ids: list[int]
+    ) -> list[SimpleNamespace]:
+        mapping = {1: s_ok, 2: s_other_env, 3: s_no_results}
+        return [mapping[sid] for sid in dict.fromkeys(scenario_ids) if sid in mapping]
+
     async def fake_create_scenario(db: AsyncSession, **kwargs: Any) -> SimpleNamespace:
         return _make_fake_scenario(
             scenario_id=10,
@@ -673,6 +679,9 @@ async def test_scenario_service_ownership_and_compare_guards(
 
     monkeypatch.setattr(scenario_endpoint_service, "get_environment", fake_get_env)
     monkeypatch.setattr(scenario_repo, "get_scenario", fake_get_scenario)
+    monkeypatch.setattr(
+        scenario_repo, "get_scenarios_by_ids", fake_get_scenarios_by_ids
+    )
     monkeypatch.setattr(scenario_repo, "create_scenario", fake_create_scenario)
     monkeypatch.setattr(scenario_endpoint_service, "invalidate", fake_invalidate)
 

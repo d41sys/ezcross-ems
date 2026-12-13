@@ -170,9 +170,12 @@ async def compare_scenarios(
     await get_owned_environment(db, environment_id=environment_id, user_id=user_id)
     scenario_ids = parse_scenario_ids(ids)
 
+    fetched = await scenario_repo.get_scenarios_by_ids(db, scenario_ids)
+    scenarios_by_id = {scenario.id: scenario for scenario in fetched}
+
     compare_items: list[ScenarioCompareItem] = []
     for sid in scenario_ids:
-        scenario = await scenario_repo.get_scenario(db, sid)
+        scenario = scenarios_by_id.get(sid)
         if scenario is None:
             raise ScenarioNotFoundError(f"Scenario {sid} not found")
         if scenario.environment_id != environment_id:

@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.asset import Asset
 from app.models.enums import AssetType, ProfileKind
 from app.models.environment_run import EnvironmentRun
 from app.repositories import asset as asset_repo
@@ -347,23 +348,36 @@ async def _profile_from_database(
     if not building_ids:
         raise ValueError("LEC run requires at least one building")
 
+    fetched_buildings = await building_repo.get_buildings_by_ids(db, building_ids)
+    buildings_by_id = {b.id: b for b in fetched_buildings}
+    ordered_buildings = [
+        buildings_by_id[bid] for bid in building_ids if bid in buildings_by_id
+    ]
+    if not ordered_buildings:
+        raise ValueError("No valid buildings found for LEC")
+
+    present_ids = [b.id for b in ordered_buildings]
+    ts_map = await timeseries_repo.get_buildings_timeseries_batch(
+        db,
+        building_ids=present_ids,
+        year=year,
+        kinds=(ProfileKind.DEMAND, ProfileKind.PV),
+    )
+
+    missing_pv_ids = [
+        b.id for b in ordered_buildings if (b.id, ProfileKind.PV) not in ts_map
+    ]
+    assets_by_building: dict[int, list[Asset]] = {}
+    if missing_pv_ids:
+        all_assets = await asset_repo.get_assets_by_buildings(db, missing_pv_ids)
+        for asset in all_assets:
+            if asset.building_id is not None:
+                assets_by_building.setdefault(asset.building_id, []).append(asset)
+
     profiles: list[LECBuildingProfileInput] = []
-    for building_id in building_ids:
-        building = await building_repo.get_building(db, building_id)
-        if building is None:
-            continue
-        demand_ts = await timeseries_repo.get_building_timeseries(
-            db,
-            building_id=building.id,
-            kind=ProfileKind.DEMAND,
-            year=year,
-        )
-        pv_ts = await timeseries_repo.get_building_timeseries(
-            db,
-            building_id=building.id,
-            kind=ProfileKind.PV,
-            year=year,
-        )
+    for building in ordered_buildings:
+        demand_ts = ts_map.get((building.id, ProfileKind.DEMAND))
+        pv_ts = ts_map.get((building.id, ProfileKind.PV))
         if demand_ts is not None:
             demand = _series(
                 list(demand_ts.values),
@@ -398,9 +412,7 @@ async def _profile_from_database(
                 non_negative=True,
             )
         else:
-            assets = await asset_repo.get_assets_by_building(
-                db, building.id, limit=1000
-            )
+            assets = assets_by_building.get(building.id, [])
             pv_capacity = sum(
                 _require_non_negative(
                     asset.capacity_kw,
@@ -428,9 +440,6 @@ async def _profile_from_database(
                 pv_kw=pv,
             )
         )
-
-    if not profiles:
-        raise ValueError("No valid buildings found for LEC")
 
     return build_lec_profile(profiles, horizon_hours=_DEFAULT_HORIZON)
 
