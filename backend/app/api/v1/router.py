@@ -41,6 +41,9 @@ from app.api.v1.endpoints.scenarios import router as scenarios_router
 from app.api.v1.endpoints.schedules import router as schedules_router
 from app.api.v1.endpoints.simulations import router as simulations_router
 from app.api.v1.endpoints.sizing import router as sizing_router
+from app.api.v1.endpoints.stochastic_stability import (
+    router as stochastic_stability_router,
+)
 from app.api.v1.endpoints.strategies import router as strategies_router
 from app.api.v1.endpoints.tasks import router as tasks_router
 from app.api.v1.endpoints.workspaces import router as workspaces_router
@@ -84,3 +87,4 @@ api_router.include_router(notifications_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
+api_router.include_router(stochastic_stability_router)
