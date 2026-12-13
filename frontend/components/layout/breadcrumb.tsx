@@ -28,6 +28,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   workspaces: 'Workspaces',
   files: 'Files & data',
   lec: 'Energy community',
+  'heavy-industry-offshore': 'Heavy Industry & Offshore',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */
