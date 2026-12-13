@@ -18,6 +18,7 @@ import {
   SidebarCloseWorkbenchIcon,
   SidebarOpenWorkbenchIcon,
   SlidingHighlight,
+  SunWorkbenchIcon,
   Text,
   type WorkbenchIcon,
 } from '@/components/ui'
@@ -46,6 +47,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
     { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
+    { href: '/dashboard/agri-bipv-desalination', label: 'Agri, BIPV & Desalination', icon: SunWorkbenchIcon },
   ],
 ]
 

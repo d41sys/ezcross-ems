@@ -3,6 +3,9 @@ from fastapi import APIRouter
 from app.api.v1.endpoints.activity import router as activity_router
 from app.api.v1.endpoints.agent import router as agent_router
 from app.api.v1.endpoints.agent_sessions import router as agent_sessions_router
+from app.api.v1.endpoints.agri_bipv_desalination import (
+    router as agri_bipv_desalination_router,
+)
 from app.api.v1.endpoints.algorithm_comparison import (
     router as algorithm_comparison_router,
 )
@@ -84,3 +87,4 @@ api_router.include_router(notifications_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
+api_router.include_router(agri_bipv_desalination_router)
