@@ -1276,6 +1276,94 @@
         "title": "BuildingResponse",
         "type": "object"
       },
+      "ColumnQualityRead": {
+        "properties": {
+          "column": {
+            "title": "Column",
+            "type": "string"
+          },
+          "gap_count": {
+            "minimum": 0.0,
+            "title": "Gap Count",
+            "type": "integer"
+          },
+          "grade": {
+            "enum": [
+              "excellent",
+              "good",
+              "fair",
+              "poor"
+            ],
+            "title": "Grade",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/DataQualityIssueRead"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "missing_count": {
+            "minimum": 0.0,
+            "title": "Missing Count",
+            "type": "integer"
+          },
+          "missing_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Missing Pct",
+            "type": "number"
+          },
+          "out_of_bounds_count": {
+            "minimum": 0.0,
+            "title": "Out Of Bounds Count",
+            "type": "integer"
+          },
+          "quality_score": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Quality Score",
+            "type": "number"
+          },
+          "spike_count": {
+            "minimum": 0.0,
+            "title": "Spike Count",
+            "type": "integer"
+          },
+          "stuck_points": {
+            "minimum": 0.0,
+            "title": "Stuck Points",
+            "type": "integer"
+          },
+          "stuck_run_count": {
+            "minimum": 0.0,
+            "title": "Stuck Run Count",
+            "type": "integer"
+          },
+          "total_points": {
+            "minimum": 0.0,
+            "title": "Total Points",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "column",
+          "gap_count",
+          "grade",
+          "issues",
+          "missing_count",
+          "missing_pct",
+          "out_of_bounds_count",
+          "quality_score",
+          "spike_count",
+          "stuck_points",
+          "stuck_run_count",
+          "total_points"
+        ],
+        "title": "ColumnQualityRead",
+        "type": "object"
+      },
       "ComparisonStatus": {
         "enum": [
           "PENDING",
@@ -1746,6 +1834,51 @@
         "title": "CounterfactualResponse",
         "type": "object"
       },
+      "DataQualityIssueRead": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "count": {
+            "minimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "count",
+          "message",
+          "severity"
+        ],
+        "title": "DataQualityIssueRead",
+        "type": "object"
+      },
       "DatasetCategory": {
         "enum": [
           "DEMAND",
@@ -1978,6 +2111,213 @@
           "total_rows"
         ],
         "title": "DatasetPreviewResponse",
+        "type": "object"
+      },
+      "DatasetQualityCheckRequest": {
+        "properties": {
+          "expected_interval_minutes": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Interval Minutes"
+          },
+          "max_bound": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bound"
+          },
+          "min_bound": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Bound"
+          },
+          "notify": {
+            "default": true,
+            "title": "Notify",
+            "type": "boolean"
+          },
+          "spike_z_threshold": {
+            "default": 4.5,
+            "exclusiveMinimum": 0.0,
+            "maximum": 50.0,
+            "title": "Spike Z Threshold",
+            "type": "number"
+          },
+          "stuck_run_threshold": {
+            "default": 6,
+            "maximum": 1000.0,
+            "minimum": 2.0,
+            "title": "Stuck Run Threshold",
+            "type": "integer"
+          },
+          "timestamps": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamps"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values"
+          }
+        },
+        "title": "DatasetQualityCheckRequest",
+        "type": "object"
+      },
+      "DatasetQualityRead": {
+        "properties": {
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ColumnQualityRead"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "columns_checked": {
+            "minimum": 0.0,
+            "title": "Columns Checked",
+            "type": "integer"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "integer"
+          },
+          "dataset_name": {
+            "title": "Dataset Name",
+            "type": "string"
+          },
+          "gap_count": {
+            "minimum": 0.0,
+            "title": "Gap Count",
+            "type": "integer"
+          },
+          "grade": {
+            "enum": [
+              "excellent",
+              "good",
+              "fair",
+              "poor"
+            ],
+            "title": "Grade",
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/DataQualityIssueRead"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "missing_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Missing Pct",
+            "type": "number"
+          },
+          "notifications_created": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Notifications Created",
+            "type": "integer"
+          },
+          "out_of_bounds_count": {
+            "minimum": 0.0,
+            "title": "Out Of Bounds Count",
+            "type": "integer"
+          },
+          "overall_score": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Overall Score",
+            "type": "number"
+          },
+          "spike_count": {
+            "minimum": 0.0,
+            "title": "Spike Count",
+            "type": "integer"
+          },
+          "stuck_points": {
+            "minimum": 0.0,
+            "title": "Stuck Points",
+            "type": "integer"
+          },
+          "stuck_run_count": {
+            "minimum": 0.0,
+            "title": "Stuck Run Count",
+            "type": "integer"
+          },
+          "total_rows": {
+            "minimum": 0.0,
+            "title": "Total Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checked_at",
+          "columns",
+          "columns_checked",
+          "dataset_id",
+          "dataset_name",
+          "gap_count",
+          "grade",
+          "issues",
+          "missing_pct",
+          "out_of_bounds_count",
+          "overall_score",
+          "spike_count",
+          "stuck_points",
+          "stuck_run_count",
+          "total_rows"
+        ],
+        "title": "DatasetQualityRead",
         "type": "object"
       },
       "DatasetReferenceRead": {
@@ -8354,6 +8694,117 @@
           }
         ],
         "summary": "Preview Dataset",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/quality": {
+      "get": {
+        "description": "Return the latest stored (or computed) data-quality score for a dataset.",
+        "operationId": "get_dataset_quality_api_v1_datasets__dataset_id__quality_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetQualityRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Dataset Quality",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "post": {
+        "description": "Run a continuous data-quality check on a dataset and evaluate alert rules.",
+        "operationId": "check_dataset_quality_api_v1_datasets__dataset_id__quality_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DatasetQualityCheckRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetQualityRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Check Dataset Quality",
         "tags": [
           "datasets"
         ]

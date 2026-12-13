@@ -638,7 +638,21 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
                         "href": f"/environments/{project_environment_id}/simulations",
                     },
                 )
-        except Exception as alert_exc:
+        except (
+            SQLAlchemyError,
+            ValueError,
+            TypeError,
+            OSError,
+            RuntimeError,
+        ) as alert_exc:
+            if isinstance(alert_exc, SQLAlchemyError) and hasattr(db, "rollback"):
+                try:
+                    await db.rollback()
+                except SQLAlchemyError:
+                    logger.exception(
+                        "Simulation %d: failed to roll back session after grid-limit alert error",
+                        simulation_id,
+                    )
             logger.warning(
                 "Simulation %d: grid-limit alert evaluation skipped: %s",
                 simulation_id,
@@ -747,7 +761,21 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
                     },
                     auto_notify_if_no_rule=True,
                 )
-            except Exception as alert_exc:
+            except (
+                SQLAlchemyError,
+                ValueError,
+                TypeError,
+                OSError,
+                RuntimeError,
+            ) as alert_exc:
+                if isinstance(alert_exc, SQLAlchemyError) and hasattr(db, "rollback"):
+                    try:
+                        await db.rollback()
+                    except SQLAlchemyError:
+                        logger.exception(
+                            "Simulation %d: failed to roll back session after failed-run alert error",
+                            simulation_id,
+                        )
                 logger.warning(
                     "Simulation %d: failed-run alert notification skipped: %s",
                     simulation_id,

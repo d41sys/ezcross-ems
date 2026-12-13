@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: 86aa0595084d58201857f2b958467321c0a6ab054e79016543038e18ed3cd869
+// Contract SHA-256: 38e09db58552bc8413a5fc06178edc7302ff264015e871cbc772fbe7c01b64f3
 
-export const OPENAPI_CONTRACT_SHA256 = '86aa0595084d58201857f2b958467321c0a6ab054e79016543038e18ed3cd869' as const
+export const OPENAPI_CONTRACT_SHA256 = '38e09db58552bc8413a5fc06178edc7302ff264015e871cbc772fbe7c01b64f3' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -191,6 +191,21 @@ export interface BuildingResponse {
   num_floors: number
 }
 
+export interface ColumnQualityRead {
+  column: string
+  gap_count: number
+  grade: 'excellent' | 'good' | 'fair' | 'poor'
+  issues: DataQualityIssueRead[]
+  missing_count: number
+  missing_pct: number
+  out_of_bounds_count: number
+  quality_score: number
+  spike_count: number
+  stuck_points: number
+  stuck_run_count: number
+  total_points: number
+}
+
 export type ComparisonStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'
 
 export interface ComplianceCheck {
@@ -274,6 +289,14 @@ export interface CounterfactualResponse {
   simulation_id: number
 }
 
+export interface DataQualityIssueRead {
+  code: string
+  column?: string | null
+  count: number
+  message: string
+  severity: 'info' | 'warning' | 'critical'
+}
+
 export type DatasetCategory = 'DEMAND' | 'PV' | 'WEATHER' | 'TARIFF' | 'OTHER'
 
 export interface DatasetInspectRead {
@@ -307,6 +330,36 @@ export interface DatasetPreviewResponse {
   name: string
   rows: Record<string, string>[]
   total_rows: number | null
+}
+
+export interface DatasetQualityCheckRequest {
+  expected_interval_minutes?: number | null
+  max_bound?: number | null
+  min_bound?: number | null
+  notify?: boolean
+  spike_z_threshold?: number
+  stuck_run_threshold?: number
+  timestamps?: string[] | null
+  values?: Array<number | null> | null
+}
+
+export interface DatasetQualityRead {
+  checked_at: string
+  columns: ColumnQualityRead[]
+  columns_checked: number
+  dataset_id: number
+  dataset_name: string
+  gap_count: number
+  grade: 'excellent' | 'good' | 'fair' | 'poor'
+  issues: DataQualityIssueRead[]
+  missing_pct: number
+  notifications_created?: number
+  out_of_bounds_count: number
+  overall_score: number
+  spike_count: number
+  stuck_points: number
+  stuck_run_count: number
+  total_rows: number
 }
 
 export interface DatasetReferenceRead {
@@ -1165,6 +1218,22 @@ export interface app__services__rule_extraction_service__ExtractedRule {
 // ─── Operations ─────────────────────────────────────────────────────────────
 
 export interface ApiOperations {
+  check_dataset_quality_api_v1_datasets__dataset_id__quality_post: {
+    path: '/api/v1/datasets/{dataset_id}/quality'
+    method: 'post'
+    parameters: {
+      path: {
+        dataset_id: number
+      }
+      query: never
+      header: never
+    }
+    requestBody: DatasetQualityCheckRequest | null | undefined
+    responses: {
+      200: DatasetQualityRead
+      422: HTTPValidationError
+    }
+  }
   clone_experiment_endpoint_api_v1_experiments__experiment_id__clone_post: {
     path: '/api/v1/experiments/{experiment_id}/clone'
     method: 'post'
@@ -1781,6 +1850,22 @@ export interface ApiOperations {
     requestBody: never
     responses: {
       200: DatasetResponse
+      422: HTTPValidationError
+    }
+  }
+  get_dataset_quality_api_v1_datasets__dataset_id__quality_get: {
+    path: '/api/v1/datasets/{dataset_id}/quality'
+    method: 'get'
+    parameters: {
+      path: {
+        dataset_id: number
+      }
+      query: never
+      header: never
+    }
+    requestBody: never
+    responses: {
+      200: DatasetQualityRead
       422: HTTPValidationError
     }
   }
@@ -2791,6 +2876,10 @@ export interface ApiPaths {
   }
   '/api/v1/datasets/{dataset_id}/preview': {
     get: ApiOperations['preview_dataset_api_v1_datasets__dataset_id__preview_get']
+  }
+  '/api/v1/datasets/{dataset_id}/quality': {
+    get: ApiOperations['get_dataset_quality_api_v1_datasets__dataset_id__quality_get']
+    post: ApiOperations['check_dataset_quality_api_v1_datasets__dataset_id__quality_post']
   }
   '/api/v1/datasets/{dataset_id}/versions': {
     get: ApiOperations['list_dataset_versions_api_v1_datasets__dataset_id__versions_get']
