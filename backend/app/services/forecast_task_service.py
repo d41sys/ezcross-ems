@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import bisect
 import csv
 import hashlib
+import io
 import logging
 import math
 from datetime import UTC, date, datetime, timedelta
@@ -37,8 +39,9 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.dataset import Dataset
-from app.models.enums import ExperimentStatus
+from app.models.enums import DatasetCategory, ExperimentStatus, FileType
 from app.models.experiment import Experiment
 from app.models.experiment_schedule import ExperimentSchedule
 from app.models.forecast_task import ForecastTask
@@ -488,27 +491,211 @@ async def get_forecast_series(
     }
 
 
+_DEFAULT_NGSI_ATTRIBUTE_BY_FORECAST_TYPE: dict[str, str] = {
+    "electric_demand": "activePower",
+    "pv_generation": "powerGeneration",
+    "market_price": "electricityPrice",
+    "heat_demand": "heatingDemand",
+}
+
+_DATASET_CATEGORY_BY_FORECAST_TYPE: dict[str, DatasetCategory] = {
+    "electric_demand": DatasetCategory.DEMAND,
+    "heat_demand": DatasetCategory.DEMAND,
+    "pv_generation": DatasetCategory.PV,
+    "market_price": DatasetCategory.TARIFF,
+}
+
+
 async def crawl_historical_data(
     db: AsyncSession,
     task_id: int,
     user_id: int,
     req: HistoricalCrawlRequest,
 ) -> dict[str, Any]:
-    """Reject historical crawls until a real IoE adapter is configured."""
-    await get_forecast_task(db, task_id, user_id)
+    """Ingest historical telemetry from an ETSI GS CIM 009 NGSI-LD Context Broker."""
+    task = await get_forecast_task(db, task_id, user_id)
 
     if req.start_date >= req.end_date:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="start_date must be strictly before end_date",
         )
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail=(
-            "Historical IoE/NGSI-LD ingestion is unavailable: no provider "
-            "adapter is configured. No forecast data was generated."
-        ),
+
+    raw_broker_url = (
+        req.broker_url or settings.NGSI_LD_BROKER_URL or settings.IOE_BASE_URL
     )
+    if not raw_broker_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Historical IoE/NGSI-LD ingestion is unavailable: no NGSI-LD Context "
+                "Broker URL is configured (provide broker_url or set NGSI_LD_BROKER_URL). "
+                "No forecast data was generated."
+            ),
+        )
+
+    from app.services.ioe.ngsi_ld_client import (
+        NgsiLdConfigError,
+        NgsiLdError,
+        fetch_temporal_timeseries,
+        validate_broker_url,
+    )
+
+    try:
+        broker_url = validate_broker_url(raw_broker_url)
+    except NgsiLdConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    entity_id = req.entity_id or req.endpoint
+    attribute = req.attribute or _DEFAULT_NGSI_ATTRIBUTE_BY_FORECAST_TYPE.get(
+        task.forecast_type, "activePower"
+    )
+    tenant = req.tenant if req.tenant is not None else settings.NGSI_LD_TENANT
+
+    try:
+        observations = await asyncio.to_thread(
+            fetch_temporal_timeseries,
+            broker_url,
+            entity_id=entity_id,
+            attribute=attribute,
+            start_iso=req.start_date,
+            end_iso=req.end_date,
+            tenant=tenant,
+            auth_token=settings.NGSI_LD_AUTH_TOKEN,
+        )
+    except NgsiLdConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except NgsiLdError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+    if not observations:
+        return {
+            "status": "empty",
+            "provider": req.provider,
+            "broker_url": broker_url,
+            "entity_id": entity_id,
+            "attribute": attribute,
+            "tenant": tenant,
+            "dataset_id": None,
+            "point_count": 0,
+            "coverage": {"start": None, "end": None},
+            "eda_profile": None,
+        }
+
+    csv_buf = io.StringIO()
+    writer = csv.writer(csv_buf, lineterminator="\n")
+    writer.writerow(["timestamp", attribute])
+    for ts_iso, val in observations:
+        writer.writerow([ts_iso, f"{val:.6f}"])
+    csv_bytes = csv_buf.getvalue().encode("utf-8")
+
+    safe_entity_slug = "".join(
+        ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in entity_id
+    )[:64]
+    filename = f"ngsi_ld_{safe_entity_slug}_{attribute}.csv"
+    rel_path, _full_path, content_hash, _dedup = (
+        LibraryService.save_content_addressed_blob(
+            csv_bytes,
+            filename=filename,
+            file_type=FileType.CSV,
+            workspace_id=task.workspace_id,
+            user_id=user_id,
+        )
+    )
+
+    category = _DATASET_CATEGORY_BY_FORECAST_TYPE.get(
+        task.forecast_type, DatasetCategory.OTHER
+    )
+    dataset = Dataset(
+        workspace_id=task.workspace_id,
+        name=f"NGSI-LD {entity_id} ({attribute})"[:255],
+        description=(
+            f"Ingested {len(observations)} observations from {broker_url} "
+            f"[{req.start_date} .. {req.end_date}]"
+        ),
+        file_type=FileType.CSV,
+        category=category,
+        file_path=rel_path,
+        file_size_bytes=len(csv_bytes),
+        row_count=len(observations),
+        metadata_={
+            "content_hash": content_hash,
+            "source": "ngsi-ld",
+            "broker_url": broker_url,
+            "entity_id": entity_id,
+            "attribute": attribute,
+            "tenant": tenant,
+            "start_date": req.start_date,
+            "end_date": req.end_date,
+        },
+        tags=["ngsi-ld", "ioe"],
+        uploaded_by=user_id,
+    )
+    db.add(dataset)
+    await db.flush()
+
+    rows = [{"timestamp": ts_iso, attribute: str(val)} for ts_iso, val in observations]
+    eda_profile: dict[str, Any] | None = None
+    if len(rows) >= 2:
+        eda_profile = calculate_forecast_eda(
+            data=rows,
+            target_column=attribute,
+            timestamp_column="timestamp",
+        )
+        raw_fingerprint = (
+            f"{dataset.id}:{attribute}:timestamp:{len(rows)}:"
+            f"{eda_profile.get('duration')}"
+        )
+        task.dataset_fingerprint = hashlib.sha256(raw_fingerprint.encode()).hexdigest()[
+            :16
+        ]
+        task.eda_profile = eda_profile
+
+    task.dataset_id = dataset.id
+    task.target_column = attribute
+    task.timestamp_column = "timestamp"
+    task.start_date = req.start_date
+    task.end_date = req.end_date
+    task.historical_source = {
+        "kind": "api",
+        "provider": req.provider,
+        "endpoint": entity_id,
+        "broker_url": broker_url,
+        "entity_id": entity_id,
+        "attribute": attribute,
+        "tenant": tenant,
+        "dataset_id": dataset.id,
+        "start_date": req.start_date,
+        "end_date": req.end_date,
+    }
+
+    await db.commit()
+    await db.refresh(task)
+
+    return {
+        "status": "ingested",
+        "provider": req.provider,
+        "broker_url": broker_url,
+        "entity_id": entity_id,
+        "attribute": attribute,
+        "tenant": tenant,
+        "dataset_id": dataset.id,
+        "point_count": len(observations),
+        "coverage": {
+            "start": observations[0][0],
+            "end": observations[-1][0],
+        },
+        "eda_profile": eda_profile,
+    }
 
 
 async def crawl_forecast_data(

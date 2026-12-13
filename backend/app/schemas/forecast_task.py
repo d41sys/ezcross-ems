@@ -270,11 +270,23 @@ class HistoricalCrawlRequest(BaseModel):
     endpoint: str = Field(..., min_length=1, max_length=512)
     start_date: str = Field(..., min_length=1)
     end_date: str = Field(..., min_length=1)
+    broker_url: str | None = Field(default=None, max_length=512)
+    entity_id: str | None = Field(default=None, max_length=512)
+    attribute: str | None = Field(default=None, max_length=256)
+    tenant: str | None = Field(default=None, max_length=128)
 
     @field_validator("endpoint", "start_date", "end_date")
     @classmethod
     def _required_string_not_blank(cls, v: str) -> str:
         return _ensure_non_blank(v)
+
+    @field_validator("broker_url", "entity_id", "attribute", "tenant")
+    @classmethod
+    def _optional_trimmed(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        stripped = v.strip()
+        return stripped or None
 
 
 class ForecastCrawlRequest(BaseModel):

@@ -128,8 +128,8 @@ async def test_historical_crawl_is_refused_without_provider(auth_client: AsyncCl
     )
     assert inv_crawl.status_code == 422
 
-    # No IoE provider adapter is configured: a valid request must be refused
-    # with 501 rather than fabricating data.
+    # No NGSI-LD Context Broker URL is configured: a valid request must be
+    # refused with 503 rather than fabricating data.
     crawl_resp = await auth_client.post(
         f"/api/v1/forecast-tasks/{task_id}/historical-data/crawl",
         json={
@@ -139,7 +139,7 @@ async def test_historical_crawl_is_refused_without_provider(auth_client: AsyncCl
             "end_date": "2026-04-30T00:00:00Z",
         },
     )
-    assert crawl_resp.status_code == 501
+    assert crawl_resp.status_code == 503
 
     # Nothing was attached to the task
     task_data = (await auth_client.get(f"/api/v1/forecast-tasks/{task_id}")).json()
