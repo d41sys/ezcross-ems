@@ -340,16 +340,15 @@ def _validate_community_scope(
             _check_row_scope(rows[row_id], kind, target_id, row_id, require=True)
 
 
-async def _load_scoped_profiles(
-    db: AsyncSession, building_id: int, year: int
+def _validate_profile_pair(
+    building_id: int,
+    year: int,
+    demand_ts: Any,
+    pv_ts: Any,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Stored hourly demand and PV of one building; never falls back to defaults."""
+    """Validate stored demand and PV timeseries objects for a building/year."""
     arrays: list[np.ndarray] = []
-    for kind in (ProfileKind.DEMAND, ProfileKind.PV):
-        series = await timeseries_repo.get_building_timeseries(
-            db, building_id=building_id, kind=kind, year=year
-        )
-        label = "demand" if kind == ProfileKind.DEMAND else "PV"
+    for label, series in (("demand", demand_ts), ("PV", pv_ts)):
         if series is None:
             raise ValueError(
                 f"Building {building_id} has no {label} profile for {year};"
@@ -362,6 +361,19 @@ async def _load_scoped_profiles(
         )
         arrays.append(values)
     return arrays[0], arrays[1]
+
+
+async def _load_scoped_profiles(
+    db: AsyncSession, building_id: int, year: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Stored hourly demand and PV of one building; never falls back to defaults."""
+    demand_ts = await timeseries_repo.get_building_timeseries(
+        db, building_id=building_id, kind=ProfileKind.DEMAND, year=year
+    )
+    pv_ts = await timeseries_repo.get_building_timeseries(
+        db, building_id=building_id, kind=ProfileKind.PV, year=year
+    )
+    return _validate_profile_pair(building_id, year, demand_ts, pv_ts)
 
 
 async def _execute_run(
@@ -422,6 +434,41 @@ async def _execute_run(
 
     by_simulation_id: dict[str, Any] = {}
     profiles_by_year: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    resolved_years: dict[str, int] = {}
+
+    if building_id is not None:
+        distinct_years: list[int] = []
+        seen_years: set[int] = set()
+        for row_id in selected_ids:
+            row = row_by_id.get(row_id)
+            if row is None:
+                continue
+            row_copy = copy.deepcopy(row)
+            _check_row_scope(row_copy, "building", building_id, row_id, require=False)
+            year = map_metadata_to_runtime_input(
+                environment_id=run.environment_id,
+                simulation_row=row_copy,
+                metadata=metadata,
+            ).sim_year
+            resolved_years[row_id] = year
+            if year not in seen_years:
+                seen_years.add(year)
+                distinct_years.append(year)
+
+        if len(distinct_years) > 1:
+            all_series = await timeseries_repo.list_building_timeseries(
+                db, building_id=building_id
+            )
+            by_year_kind: dict[tuple[int, ProfileKind], Any] = {
+                (ts.year, ts.kind): ts for ts in all_series
+            }
+            for year in distinct_years:
+                profiles_by_year[year] = _validate_profile_pair(
+                    building_id,
+                    year,
+                    by_year_kind.get((year, ProfileKind.DEMAND)),
+                    by_year_kind.get((year, ProfileKind.PV)),
+                )
 
     for row_id in selected_ids:
         row = row_by_id.get(row_id)
@@ -434,12 +481,7 @@ async def _execute_run(
         row_copy = copy.deepcopy(row)
         profiles: tuple[np.ndarray, np.ndarray] | None = None
         if building_id is not None:
-            _check_row_scope(row_copy, "building", building_id, row_id, require=False)
-            year = map_metadata_to_runtime_input(
-                environment_id=run.environment_id,
-                simulation_row=row_copy,
-                metadata=metadata,
-            ).sim_year
+            year = resolved_years[row_id]
             if year not in profiles_by_year:
                 profiles_by_year[year] = await _load_scoped_profiles(
                     db, building_id, year

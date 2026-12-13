@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import csv
 import io
+import math
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 
+from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.building import Building
@@ -39,6 +42,11 @@ TIMESTAMP_FORMATS = (
 )
 EXPECTED_HOURLY_VALUES = 8760
 PREVIEW_LENGTH = 24
+MAX_PROFILE_UPLOAD_BYTES = 20 * 1024 * 1024
+UPLOAD_CHUNK_SIZE = 65_536
+MIN_PROFILE_YEAR = 1900
+MAX_PROFILE_YEAR = 2200
+_DISALLOWED_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 class BuildingProfileServiceError(Exception):
@@ -63,10 +71,68 @@ class UnsupportedProfileFileTypeError(BuildingProfileServiceError):
     status_code = 400
 
 
+class ProfileFileTooLargeError(BuildingProfileServiceError):
+    """Raised when an uploaded profile exceeds the maximum allowed size."""
+
+    status_code = 413
+
+
 class InvalidProfileDataError(BuildingProfileServiceError):
     """Raised when CSV parsing, timestamp inference, or length validation fails."""
 
     status_code = 422
+
+
+def _format_size_limit(max_bytes: int) -> str:
+    mib = 1024 * 1024
+    if max_bytes >= mib and max_bytes % mib == 0:
+        return f"{max_bytes // mib} MiB"
+    return f"{max_bytes} bytes"
+
+
+async def read_bounded_profile_upload(
+    file: UploadFile,
+    *,
+    max_bytes: int = MAX_PROFILE_UPLOAD_BYTES,
+    chunk_size: int = UPLOAD_CHUNK_SIZE,
+) -> bytes:
+    """Read an uploaded CSV file in bounded chunks to prevent OOM DoS."""
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be > 0")
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be > 0")
+
+    buf = bytearray()
+    try:
+        while True:
+            chunk = await file.read(chunk_size)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise ProfileFileTooLargeError(
+                    "Uploaded profile CSV exceeds maximum allowed size of "
+                    f"{_format_size_limit(max_bytes)}"
+                )
+    finally:
+        await file.close()
+    return bytes(buf)
+
+
+def _decode_and_validate_csv_text(content: bytes) -> str:
+    if not content or not content.strip():
+        raise InvalidProfileDataError("Uploaded CSV file is empty")
+    if b"\x00" in content:
+        raise InvalidProfileDataError("CSV file contains NUL bytes")
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise InvalidProfileDataError("Could not decode CSV file as UTF-8") from exc
+    if not text.strip():
+        raise InvalidProfileDataError("Uploaded CSV file is empty")
+    if _DISALLOWED_CONTROL_CHAR_RE.search(text) is not None:
+        raise InvalidProfileDataError("CSV file contains disallowed control characters")
+    return text
 
 
 async def get_owned_building(
@@ -89,10 +155,7 @@ def validate_content_type(content_type: str | None) -> None:
 
 
 def infer_profile_year(content: bytes) -> int:
-    try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise InvalidProfileDataError("Could not decode CSV file as UTF-8") from exc
+    text = _decode_and_validate_csv_text(content)
 
     delimiter = ";" if text.count(";") > text.count(",") else ","
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
@@ -103,9 +166,15 @@ def infer_profile_year(content: bytes) -> int:
             cleaned = value.strip().strip('"').strip("'")
             for fmt in TIMESTAMP_FORMATS:
                 try:
-                    return datetime.strptime(cleaned, fmt).year
+                    year = datetime.strptime(cleaned, fmt).year
                 except ValueError:
                     continue
+                if not (MIN_PROFILE_YEAR <= year <= MAX_PROFILE_YEAR):
+                    raise InvalidProfileDataError(
+                        f"Inferred profile year {year} must be between "
+                        f"{MIN_PROFILE_YEAR} and {MAX_PROFILE_YEAR}"
+                    )
+                return year
     raise InvalidProfileDataError("Could not infer profile year from CSV timestamps")
 
 
@@ -126,6 +195,13 @@ async def upload_profile(
     validate_content_type(content_type)
     content = await read_content()
 
+    if len(content) > MAX_PROFILE_UPLOAD_BYTES:
+        raise ProfileFileTooLargeError(
+            "Uploaded profile CSV exceeds maximum allowed size of "
+            f"{_format_size_limit(MAX_PROFILE_UPLOAD_BYTES)}"
+        )
+    _decode_and_validate_csv_text(content)
+
     try:
         if kind == ProfileKind.DEMAND:
             parsed = parse_demand_csv(content, expected_hours=EXPECTED_HOURLY_VALUES)
@@ -141,13 +217,24 @@ async def upload_profile(
     if len(parsed.values) != EXPECTED_HOURLY_VALUES:
         raise InvalidProfileDataError(length_detail)
 
+    validated_values: list[float] = []
+    for raw_value in parsed.values:
+        numeric = float(raw_value)
+        if not math.isfinite(numeric):
+            raise InvalidProfileDataError(
+                "Profile values must all be finite numbers (NaN/Inf not allowed)"
+            )
+        if numeric < 0.0:
+            raise InvalidProfileDataError("Profile values must be non-negative")
+        validated_values.append(numeric)
+
     year = infer_profile_year(content)
     series = await upsert_building_timeseries(
         db,
         building_id=building_id,
         kind=kind,
         year=year,
-        values=[float(value) for value in parsed.values],
+        values=validated_values,
     )
     return BuildingProfileResponse(
         kind=series.kind,
