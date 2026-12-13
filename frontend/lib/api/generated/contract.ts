@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: 86aa0595084d58201857f2b958467321c0a6ab054e79016543038e18ed3cd869
+// Contract SHA-256: 54396e894c86d77338b0b98331d78eba89863771a3ca56dfae8b90583a92081f
 
-export const OPENAPI_CONTRACT_SHA256 = '86aa0595084d58201857f2b958467321c0a6ab054e79016543038e18ed3cd869' as const
+export const OPENAPI_CONTRACT_SHA256 = '54396e894c86d77338b0b98331d78eba89863771a3ca56dfae8b90583a92081f' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -829,10 +829,14 @@ export interface HTTPValidationError {
 }
 
 export interface HistoricalCrawlRequest {
+  attribute?: string | null
+  broker_url?: string | null
   end_date: string
   endpoint: string
+  entity_id?: string | null
   provider?: 'ioe'
   start_date: string
+  tenant?: string | null
 }
 
 export interface HourlyExplanationResponse {
