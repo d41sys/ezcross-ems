@@ -33,11 +33,15 @@ describe('renewable-thermal-hubs API client & presets', () => {
   }
 
   it('calls POST /renewable-thermal-hubs/solar-ptes with auth token and payload', async () => {
-    mockJsonResponse({ kpis: { opex_savings_eur: 120.5 }, hydrated_from_environment: null })
+    mockJsonResponse({
+      stratified_ptes: { layer_temperatures_c: [[35.0, 35.0], [35.5, 34.9]] },
+      kpis: { opex_savings_eur: 120.5 },
+      hydrated_from_environment: null,
+    })
     const payload = buildSolarPtesPreset({ environmentId: 7 })
     const controller = new AbortController()
 
-    await runSolarPtesDispatch('tok-solar', payload, controller.signal)
+    const res = await runSolarPtesDispatch('tok-solar', payload, controller.signal)
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]
@@ -46,6 +50,7 @@ describe('renewable-thermal-hubs API client & presets', () => {
     expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer tok-solar')
     expect(init?.signal).toBe(controller.signal)
     expect(JSON.parse(String(init?.body))).toMatchObject({ environment_id: 7 })
+    expect(res.stratified_ptes?.layer_temperatures_c).toHaveLength(2)
   })
 
   it('calls POST /renewable-thermal-hubs/geothermal-orc with nested time_series', async () => {
@@ -64,10 +69,24 @@ describe('renewable-thermal-hubs API client & presets', () => {
   })
 
   it('calls POST /renewable-thermal-hubs/wte-biomass-chp with flat MW contract', async () => {
-    mockJsonResponse({ kpis: { cost_savings_eur: 210.0 }, hydrated_from_environment: null })
+    mockJsonResponse({
+      dispatch: {
+        chp_extraction_heat_mw: [18.2],
+        chp_bypass_heat_mw: [4.5],
+        chp_electric_mw: [12.1],
+        direct_condensation_heat_mw: [5.4],
+        hp_heat_mw: [3.2],
+        aux_boiler_heat_mw: [0.0],
+        tes_soc_mwh: [49.5, 51.0],
+        tes_charge_mw: [1.5],
+        tes_discharge_mw: [0.0],
+      },
+      kpis: { cost_savings_eur: 210.0 },
+      hydrated_from_environment: null,
+    })
     const payload = buildWteBiomassChpPreset({ etsPriceEurPerTonne: 95 })
 
-    await runWteBiomassChpDispatch('tok-wte', payload)
+    const res = await runWteBiomassChpDispatch('tok-wte', payload)
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]
@@ -75,6 +94,10 @@ describe('renewable-thermal-hubs API client & presets', () => {
     const sent = JSON.parse(String(init?.body))
     expect(sent.ets_price_eur_per_tonne).toBe(95)
     expect(Array.isArray(sent.heat_demand_mw)).toBe(true)
+    expect(res.dispatch.chp_extraction_heat_mw).toEqual([18.2])
+    expect(res.dispatch.chp_bypass_heat_mw).toEqual([4.5])
+    expect(res.dispatch.chp_electric_mw).toEqual([12.1])
+    expect(res.dispatch.direct_condensation_heat_mw).toEqual([5.4])
   })
 
   it('calls POST /renewable-thermal-hubs/greenhouse-hub with step_hours', async () => {
@@ -92,12 +115,13 @@ describe('renewable-thermal-hubs API client & presets', () => {
   })
 
   it('enforces all Gate B physics invariants on every sample preset', () => {
-    // 1. Solar PTES: required collector temps & positive PTES charge/discharge caps
+    // 1. Solar PTES: required collector temps, active solar cycling (initial_soc_fraction=0), & positive PTES caps
     const solar = buildSolarPtesPreset()
     expect(solar.collector.ambient_temp_c).toBeDefined()
     expect(solar.collector.mean_fluid_temp_c).toBeDefined()
     expect(solar.ptes.ptes_max_charge_kw).toBeGreaterThan(0)
     expect(solar.ptes.ptes_max_discharge_kw).toBeGreaterThan(0)
+    expect(solar.ptes.initial_soc_fraction).toBe(0)
     expect(Number.isInteger(solar.economics?.project_lifetime_years)).toBe(true)
 
     // 2. Geothermal ORC: nested time_series & dh_supply > dh_return

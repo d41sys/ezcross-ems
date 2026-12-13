@@ -37,7 +37,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
-import { useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
+import { colorRamp, useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
 import { getEnvironments, type Environment } from '@/lib/api/environments'
 import {
   buildGeothermalOrcPreset,
@@ -319,8 +319,20 @@ export function RenewableThermalHubsWorkbench() {
   // ── Charts ─────────────────────────────────────────────────────────────────
 
   const solarDispatchChart = useMemo<EChartsOption>(() => {
-    if (!solarResult) return {}
-    const n = solarResult.dispatch.solar_used_kw.length
+    const dispatch = solarResult?.dispatch
+    if (!dispatch) return {}
+    const solarUsed = Array.isArray(dispatch.solar_used_kw) ? dispatch.solar_used_kw : []
+    const ptesDischarge = Array.isArray(dispatch.ptes_discharge_kw) ? dispatch.ptes_discharge_kw : []
+    const hpThermal = Array.isArray(dispatch.hp_thermal_kw) ? dispatch.hp_thermal_kw : []
+    const backupThermal = Array.isArray(dispatch.backup_thermal_kw) ? dispatch.backup_thermal_kw : []
+    const socKwh = Array.isArray(dispatch.soc_kwh) ? dispatch.soc_kwh : []
+    const n = Math.max(
+      solarUsed.length,
+      ptesDischarge.length,
+      hpThermal.length,
+      backupThermal.length,
+    )
+    if (n === 0) return {}
     const hours = Array.from({ length: n }, (_, i) => `H${i + 1}`)
     return {
       tooltip: { trigger: 'axis' },
@@ -336,28 +348,28 @@ export function RenewableThermalHubsWorkbench() {
           name: 'Solar Used',
           type: 'bar',
           stack: 'supply',
-          data: solarResult.dispatch.solar_used_kw,
+          data: solarUsed,
           itemStyle: { color: chartTheme.node.pv },
         },
         {
           name: 'PTES Discharge',
           type: 'bar',
           stack: 'supply',
-          data: solarResult.dispatch.ptes_discharge_kw,
+          data: ptesDischarge,
           itemStyle: { color: chartTheme.status.cyan },
         },
         {
           name: 'Booster HP',
           type: 'bar',
           stack: 'supply',
-          data: solarResult.dispatch.hp_thermal_kw,
+          data: hpThermal,
           itemStyle: { color: chartTheme.node.heatPump },
         },
         {
           name: 'Backup Boiler',
           type: 'bar',
           stack: 'supply',
-          data: solarResult.dispatch.backup_thermal_kw,
+          data: backupThermal,
           itemStyle: { color: chartTheme.node.boiler },
         },
         {
@@ -366,7 +378,7 @@ export function RenewableThermalHubsWorkbench() {
           yAxisIndex: 1,
           smooth: true,
           showSymbol: false,
-          data: solarResult.dispatch.soc_kwh.slice(0, n).map((v) => Math.round((v / 1000) * 100) / 100),
+          data: socKwh.slice(0, n).map((v) => Math.round((v / 1000) * 100) / 100),
           lineStyle: { color: chartTheme.accent, width: 2 },
         },
       ],
@@ -374,29 +386,57 @@ export function RenewableThermalHubsWorkbench() {
   }, [solarResult, chartTheme])
 
   const solarStratifiedChart = useMemo<EChartsOption>(() => {
-    if (!solarResult?.stratified_ptes?.layer_temps_c?.length) return {}
-    const layers = solarResult.stratified_ptes.layer_temps_c
+    const layers = solarResult?.stratified_ptes?.layer_temperatures_c
+    if (!Array.isArray(layers) || layers.length === 0) return {}
+    const numLayers = Array.isArray(layers[0]) ? layers[0].length : 0
+    if (numLayers === 0) return {}
     const n = layers.length
-    const hours = Array.from({ length: n }, (_, i) => `H${i + 1}`)
-    const numLayers = layers[0]?.length ?? 0
-    const indices = numLayers >= 3 ? [0, Math.floor(numLayers / 2), numLayers - 1] : [0]
-    const labels = ['Top Layer (Hot)', 'Middle Layer', 'Bottom Layer (Cold)']
-    const colors = [chartTheme.status.red, chartTheme.status.orange, chartTheme.status.blue]
+    const hours = Array.from({ length: n }, (_, i) => `H${i}`)
+    const thermalPalette = [
+      chartTheme.status.red,
+      chartTheme.status.orange,
+      chartTheme.status.yellow,
+      chartTheme.status.aqua,
+      chartTheme.status.cyan,
+      chartTheme.status.blue,
+    ]
+    const colors =
+      numLayers <= thermalPalette.length
+        ? Array.from({ length: numLayers }, (_, idx) => {
+            if (numLayers === 1) return thermalPalette[0]
+            const mapped = Math.round((idx * (thermalPalette.length - 1)) / (numLayers - 1))
+            return thermalPalette[mapped] ?? chartTheme.series[idx % chartTheme.series.length]
+          })
+        : colorRamp(chartTheme.status.red, chartTheme.status.blue, numLayers)
 
     return {
       tooltip: { trigger: 'axis' },
       legend: { bottom: 0, textStyle: { color: chartTheme.axisColor } },
-      grid: { top: 24, left: 52, right: 24, bottom: 42 },
+      grid: { top: 24, left: 56, right: 24, bottom: 48 },
       xAxis: { type: 'category', data: hours },
-      yAxis: { type: 'value', name: '°C' },
-      series: indices.map((layerIdx, idx) => ({
-        name: labels[idx] ?? `Layer ${layerIdx + 1}`,
-        type: 'line',
-        smooth: true,
-        showSymbol: false,
-        data: layers.map((row) => Math.round((row[layerIdx] ?? 0) * 100) / 100),
-        lineStyle: { color: colors[idx] ?? chartTheme.series[idx % chartTheme.series.length], width: 2 },
-      })),
+      yAxis: { type: 'value', name: '°C', scale: true },
+      series: Array.from({ length: numLayers }, (_, layerIdx) => {
+        const label =
+          layerIdx === 0
+            ? 'Layer 1 (Top / Hot)'
+            : layerIdx === numLayers - 1
+              ? `Layer ${numLayers} (Bottom / Cold)`
+              : `Layer ${layerIdx + 1}`
+        const lineColor = colors[layerIdx] ?? chartTheme.series[layerIdx % chartTheme.series.length]
+        return {
+          name: label,
+          type: 'line' as const,
+          smooth: true,
+          showSymbol: false,
+          data: layers.map((row) =>
+            typeof row?.[layerIdx] === 'number' && Number.isFinite(row[layerIdx])
+              ? Math.round(row[layerIdx] * 100) / 100
+              : 0,
+          ),
+          lineStyle: { color: lineColor, width: 2 },
+          itemStyle: { color: lineColor },
+        }
+      }),
     }
   }, [solarResult, chartTheme])
 
@@ -502,13 +542,35 @@ export function RenewableThermalHubsWorkbench() {
   }, [geoResult, chartTheme])
 
   const wteHeatChart = useMemo<EChartsOption>(() => {
-    if (!wteResult) return {}
-    const n = wteResult.dispatch.chp_heat_mw.length
+    const dispatch = wteResult?.dispatch
+    if (!dispatch) return {}
+    const extractionHeat = Array.isArray(dispatch.chp_extraction_heat_mw)
+      ? dispatch.chp_extraction_heat_mw
+      : []
+    const bypassHeat = Array.isArray(dispatch.chp_bypass_heat_mw)
+      ? dispatch.chp_bypass_heat_mw
+      : []
+    const directCondHeat = Array.isArray(dispatch.direct_condensation_heat_mw)
+      ? dispatch.direct_condensation_heat_mw
+      : []
+    const hpHeat = Array.isArray(dispatch.hp_heat_mw) ? dispatch.hp_heat_mw : []
+    const auxBoilerHeat = Array.isArray(dispatch.aux_boiler_heat_mw)
+      ? dispatch.aux_boiler_heat_mw
+      : []
+    const tesSoc = Array.isArray(dispatch.tes_soc_mwh) ? dispatch.tes_soc_mwh : []
+    const n = Math.max(
+      extractionHeat.length,
+      bypassHeat.length,
+      directCondHeat.length,
+      hpHeat.length,
+      auxBoilerHeat.length,
+    )
+    if (n === 0) return {}
     const hours = Array.from({ length: n }, (_, i) => `H${i + 1}`)
     return {
       tooltip: { trigger: 'axis' },
       legend: { bottom: 0, textStyle: { color: chartTheme.axisColor } },
-      grid: { top: 24, left: 52, right: 52, bottom: 42 },
+      grid: { top: 24, left: 52, right: 52, bottom: 48 },
       xAxis: { type: 'category', data: hours },
       yAxis: [
         { type: 'value', name: 'MW_th' },
@@ -519,28 +581,35 @@ export function RenewableThermalHubsWorkbench() {
           name: 'CHP Extraction Heat',
           type: 'bar',
           stack: 'wte-heat',
-          data: wteResult.dispatch.chp_heat_mw,
+          data: extractionHeat,
           itemStyle: { color: chartTheme.status.orange },
+        },
+        {
+          name: 'CHP Turbine Bypass',
+          type: 'bar',
+          stack: 'wte-heat',
+          data: bypassHeat,
+          itemStyle: { color: chartTheme.status.yellow },
         },
         {
           name: 'Flue-Gas Condensation',
           type: 'bar',
           stack: 'wte-heat',
-          data: wteResult.dispatch.direct_cond_heat_mw,
+          data: directCondHeat,
           itemStyle: { color: chartTheme.status.emerald },
         },
         {
           name: 'Condensation HP',
           type: 'bar',
           stack: 'wte-heat',
-          data: wteResult.dispatch.hp_heat_mw,
+          data: hpHeat,
           itemStyle: { color: chartTheme.status.cyan },
         },
         {
           name: 'Aux Boiler',
           type: 'bar',
           stack: 'wte-heat',
-          data: wteResult.dispatch.aux_boiler_heat_mw,
+          data: auxBoilerHeat,
           itemStyle: { color: chartTheme.status.red },
         },
         {
@@ -549,7 +618,7 @@ export function RenewableThermalHubsWorkbench() {
           yAxisIndex: 1,
           smooth: true,
           showSymbol: false,
-          data: wteResult.dispatch.tes_soc_mwh.slice(0, n),
+          data: tesSoc.slice(0, n),
           lineStyle: { color: chartTheme.accent, width: 2 },
         },
       ],
@@ -557,8 +626,14 @@ export function RenewableThermalHubsWorkbench() {
   }, [wteResult, chartTheme])
 
   const wteElectricChart = useMemo<EChartsOption>(() => {
-    if (!wteResult) return {}
-    const n = wteResult.dispatch.chp_elec_mw.length
+    const chpElectric = Array.isArray(wteResult?.dispatch?.chp_electric_mw)
+      ? wteResult.dispatch.chp_electric_mw
+      : []
+    const hpCop = Array.isArray(wteResult?.thermodynamics?.hp_cop)
+      ? wteResult.thermodynamics.hp_cop
+      : []
+    const n = Math.max(chpElectric.length, hpCop.length)
+    if (n === 0) return {}
     const hours = Array.from({ length: n }, (_, i) => `H${i + 1}`)
     return {
       tooltip: { trigger: 'axis' },
@@ -577,7 +652,7 @@ export function RenewableThermalHubsWorkbench() {
           showSymbol: false,
           areaStyle: { color: withAlpha(chartTheme.status.indigo, 0.18) },
           lineStyle: { color: chartTheme.status.indigo, width: 2 },
-          data: wteResult.dispatch.chp_elec_mw,
+          data: chpElectric,
         },
         {
           name: 'Flue-Gas HP COP',
@@ -586,7 +661,7 @@ export function RenewableThermalHubsWorkbench() {
           smooth: true,
           showSymbol: false,
           lineStyle: { color: chartTheme.status.aqua, width: 2 },
-          data: wteResult.thermodynamics.hp_cop,
+          data: hpCop,
         },
       ],
     }
@@ -1147,7 +1222,7 @@ export function RenewableThermalHubsWorkbench() {
             <Card loading={wteLoading && !wteResult}>
               <CardHeader>
                 <CardTitle>CHP Thermal Supply & Flue-Gas Recovery</CardTitle>
-                <CardDescription>Extraction heat, direct condensation, condensation HP, aux boiler, and TES SoC</CardDescription>
+                <CardDescription>Extraction heat, turbine bypass, direct condensation, condensation HP, aux boiler, and TES SoC</CardDescription>
               </CardHeader>
               <CardContent>
                 <EChartsBase option={wteHeatChart} height={300} />

@@ -108,7 +108,7 @@ export interface SolarPtesResponse {
     equivalent_alpha: number
   } & Record<string, unknown>
   stratified_ptes: ({
-    layer_temps_c: number[][]
+    layer_temperatures_c: number[][]
   } & Record<string, unknown>) | null
   hp_cop_series: number[]
   dispatch: {
@@ -286,9 +286,10 @@ export interface WteBiomassChpResponse {
   } & Record<string, unknown>
   chp_polygon: Record<string, unknown>
   dispatch: {
-    chp_heat_mw: number[]
-    chp_elec_mw: number[]
-    direct_cond_heat_mw: number[]
+    chp_extraction_heat_mw: number[]
+    chp_bypass_heat_mw: number[]
+    chp_electric_mw: number[]
+    direct_condensation_heat_mw: number[]
     hp_heat_mw: number[]
     aux_boiler_heat_mw: number[]
     tes_soc_mwh: number[]
@@ -550,7 +551,7 @@ export function buildSolarPtesPreset(overrides?: {
       n_layers: 6,
       ptes_max_charge_kw: ptesPower,
       ptes_max_discharge_kw: ptesPower,
-      initial_soc_fraction: 0.42,
+      initial_soc_fraction: 0.0,
     },
     heat_pump: {
       max_thermal_kw: overrides?.hpMaxThermalKw ?? 600,
