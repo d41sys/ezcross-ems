@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import urllib.parse
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -350,6 +352,112 @@ async def test_confidence_intervals_rejects_oversized_seeds_and_nan(
     assert any(
         "demand_forecast" in err.get("loc", []) for err in nan_ci.json()["detail"]
     )
+
+
+def _parse_strict_json(raw_text: str) -> Any:
+    def _reject_constant(token: str) -> None:
+        raise AssertionError(f"Non-standard JSON constant {token!r} in response body")
+
+    return json.loads(raw_text, parse_constant=_reject_constant)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "path", "raw_body", "expected_token"),
+    [
+        (
+            "PATCH",
+            "/api/v1/config/test.param",
+            '{"value_json": NaN}',
+            "NaN",
+        ),
+        (
+            "PATCH",
+            "/api/v1/config/test.param",
+            '{"value_json": {"nested": [1.0, Infinity, -Infinity]}}',
+            "Infinity",
+        ),
+        (
+            "POST",
+            "/api/v1/pareto-frontier",
+            (
+                '{"algorithm_results": ['
+                '{"algorithm": "a", "objectives": {"cost_eur": NaN}}, '
+                '{"algorithm": "b", "objectives": {"cost_eur": 10.0}}'
+                "]}"
+            ),
+            "NaN",
+        ),
+        (
+            "POST",
+            "/api/v1/pareto-frontier",
+            (
+                '{"algorithm_results": ['
+                '{"algorithm": "a", "objectives": {"cost_eur": -Infinity}}, '
+                '{"algorithm": "b", "objectives": {"cost_eur": 10.0}}'
+                "]}"
+            ),
+            "-Infinity",
+        ),
+        (
+            "POST",
+            "/api/v1/pareto-frontier",
+            (
+                '{"algorithm_results": ['
+                '{"algorithm": "a", "objectives": {"cost_eur": 1.0}, '
+                '"metadata": {"nested": {"limit": Infinity}}}, '
+                '{"algorithm": "b", "objectives": {"cost_eur": 10.0}}'
+                "]}"
+            ),
+            "Infinity",
+        ),
+        (
+            "POST",
+            "/api/v1/algorithm-ranking",
+            '{"algorithm_results": [{"algorithm": "milp", "cost_eur": NaN}]}',
+            "NaN",
+        ),
+        (
+            "POST",
+            "/api/v1/algorithm-ranking",
+            '{"algorithm_results": [{"algorithm": "milp", "cost_eur": Infinity}]}',
+            "Infinity",
+        ),
+        (
+            "POST",
+            "/api/v1/benchmark-report",
+            '{"algorithm_results": [{"name": "milp", "cost_eur": NaN}]}',
+            "NaN",
+        ),
+        (
+            "POST",
+            "/api/v1/benchmark-report",
+            '{"algorithm_results": [{"name": "milp", "cost_eur": -Infinity}]}',
+            "-Infinity",
+        ),
+    ],
+)
+async def test_raw_unquoted_non_finite_json_returns_422_not_500(
+    auth_client: AsyncClient,
+    method: str,
+    path: str,
+    raw_body: str,
+    expected_token: str,
+) -> None:
+    """Raw JSON NaN/Infinity must serialize to a valid 422 response instead of crashing 500."""
+    resp = await auth_client.request(
+        method,
+        path,
+        content=raw_body,
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp.status_code == 422, (
+        f"{method} {path} returned {resp.status_code}: {resp.text}"
+    )
+    payload = _parse_strict_json(resp.text)
+    assert isinstance(payload.get("detail"), list)
+    assert len(payload["detail"]) >= 1
+    assert expected_token in json.dumps(payload["detail"])
 
 
 # ---------------------------------------------------------------------------
