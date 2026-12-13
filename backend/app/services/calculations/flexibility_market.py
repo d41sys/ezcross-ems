@@ -286,6 +286,51 @@ _MARKET_RULES: dict[str, dict[str, _MarketRule]] = {
 }
 
 
+def get_market_rules(country: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Return European 15-minute MTU market pre-qualification rules per country.
+
+    Args:
+        country: Optional ISO-3166 alpha-2 country code (``"NL"``, ``"SE"``, or
+            ``"BE"``). When omitted, returns rules for all supported countries.
+
+    Returns:
+        Dict mapping country code to an ordered list of rule dicts.
+    """
+    selected_countries: tuple[str, ...]
+    if country is not None:
+        if not isinstance(country, str) or not country.strip():
+            raise ValueError("country must be a non-empty string (NL, SE, or BE)")
+        code = country.strip().upper()
+        if code not in _MARKET_RULES:
+            supported = ", ".join(sorted(_MARKET_RULES))
+            raise ValueError(
+                f"Unsupported country '{country}'. Supported countries: {supported}"
+            )
+        selected_countries = (code,)
+    else:
+        selected_countries = tuple(sorted(_MARKET_RULES))
+
+    result: dict[str, list[dict[str, Any]]] = {}
+    for code in selected_countries:
+        rules = _MARKET_RULES[code]
+        result[code] = [
+            {
+                "country": code,
+                "service": rules[svc].service,
+                "operator": rules[svc].operator,
+                "min_bid_kw": rules[svc].min_bid_kw,
+                "min_bid_mw": round(rules[svc].min_bid_kw / 1000.0, 4),
+                "symmetric_required": rules[svc].symmetric_required,
+                "mtu_minutes": _DEFAULT_TIMESTEP_MINUTES,
+                "max_activation_time_s": rules[svc].max_activation_time_s,
+                "min_sustained_minutes": rules[svc].min_sustained_minutes,
+                "notes": rules[svc].notes,
+            }
+            for svc in _SERVICE_ORDER
+        ]
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Validation & coercion helpers
 # ---------------------------------------------------------------------------
