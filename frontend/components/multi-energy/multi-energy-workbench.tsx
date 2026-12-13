@@ -441,42 +441,59 @@ export function MultiEnergyWorkbench() {
 
   // Auto-evaluate the active tab on first visit once JWT token is available
   useEffect(() => {
-    if (!token || initialLoadedTabs.current.has(activeTab)) return
-    initialLoadedTabs.current.add(activeTab)
+    const loadedTabs = initialLoadedTabs.current
+    if (!token || loadedTabs.has(activeTab)) return
+    loadedTabs.add(activeTab)
     let alive = true
+    let settled = false
     if (activeTab === 'thermal') {
       void evaluateThermalFlex(token, THERMAL_SAMPLE_PRESETS[0].payload)
         .then((res) => {
-          if (alive) setThermalResult(res)
+          if (alive) {
+            settled = true
+            setThermalResult(res)
+          }
         })
         .catch((err: unknown) => {
           if (alive) {
+            settled = true
             setThermalError(err instanceof Error ? err.message : 'Thermal evaluation failed.')
           }
         })
     } else if (activeTab === 'sector') {
       void evaluateSectorCoupling(token, SECTOR_SAMPLE_PRESETS[0].payload)
         .then((res) => {
-          if (alive) setSectorResult(res)
+          if (alive) {
+            settled = true
+            setSectorResult(res)
+          }
         })
         .catch((err: unknown) => {
           if (alive) {
+            settled = true
             setSectorError(err instanceof Error ? err.message : 'Sector evaluation failed.')
           }
         })
     } else if (activeTab === 'dhn') {
       void evaluateDistrictHeating(token, DHN_SAMPLE_PRESETS[0].payload)
         .then((res) => {
-          if (alive) setDhnResult(res)
+          if (alive) {
+            settled = true
+            setDhnResult(res)
+          }
         })
         .catch((err: unknown) => {
           if (alive) {
+            settled = true
             setDhnError(err instanceof Error ? err.message : 'DHN evaluation failed.')
           }
         })
     }
     return () => {
       alive = false
+      if (!settled) {
+        loadedTabs.delete(activeTab)
+      }
     }
   }, [token, activeTab])
 
