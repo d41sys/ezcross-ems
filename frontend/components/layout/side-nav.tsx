@@ -6,6 +6,7 @@ import {
   BuildingEnvIcon,
   Button,
   CalendarWorkbenchIcon,
+  CommunityEnvIcon,
   CompareRunsIcon,
   EnvironmentsIcon,
   ForecastingAlgorithmsIcon,
@@ -41,6 +42,7 @@ export const HOME_NAV: NavItem[][] = [
   [
     { href: '/dashboard', label: 'Dashboard', icon: HomeWorkbenchIcon },
     { href: '/environments', label: 'Environments', icon: EnvironmentsIcon },
+    { href: '/dashboard/district-planning', label: 'District planning', icon: CommunityEnvIcon },
   ],
   [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
