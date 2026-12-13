@@ -45,6 +45,7 @@ export const HOME_NAV: NavItem[][] = [
   [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
     { href: '/optimization', label: 'Optimization', icon: OptimizationAlgorithmsIcon, also: ['/experiments'] },
+    { href: '/dashboard/study-pipeline', label: 'Study pipeline', icon: CompareRunsIcon },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
   ],
 ]
