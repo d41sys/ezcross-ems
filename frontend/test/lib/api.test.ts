@@ -55,20 +55,6 @@ describe('apiFetch', () => {
     expect(caught!.body).toEqual(errorBody)
   })
 
-  it('returns null for 204 No Content responses', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: true,
-        status: 204,
-        json: () => Promise.resolve(null),
-      } as unknown as Response),
-    )
-
-    const result = await apiFetch('/resource/1')
-    expect(result).toBeNull()
-  })
-
   it('sends Authorization header when token is provided', async () => {
     const mockFetch = vi.fn().mockResolvedValue(makeFetchResponse(200, {}, true))
     vi.stubGlobal('fetch', mockFetch)

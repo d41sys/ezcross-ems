@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.schemas._validators import STRICT_REQUEST_CONFIG, FiniteJsonDict
 from app.services.optimization.pareto_frontier import (
     compute_pareto_frontier,
     get_trade_off_recommendations,
@@ -25,11 +26,15 @@ logger = logging.getLogger(__name__)
 class AlgorithmResult(BaseModel):
     """Single algorithm result for Pareto analysis."""
 
+    model_config = STRICT_REQUEST_CONFIG
+
     algorithm: str = Field(..., description="Algorithm name")
     objectives: dict[str, float] = Field(
-        ..., description="Objective values (e.g., cost_eur, solve_time_s)"
+        ...,
+        max_length=20,
+        description="Objective values (e.g., cost_eur, solve_time_s)",
     )
-    metadata: dict[str, Any] = Field(
+    metadata: FiniteJsonDict = Field(
         default_factory=dict, description="Additional info"
     )
 
@@ -37,15 +42,22 @@ class AlgorithmResult(BaseModel):
 class ParetoRequest(BaseModel):
     """Request schema for Pareto frontier computation."""
 
+    model_config = STRICT_REQUEST_CONFIG
+
     algorithm_results: list[AlgorithmResult] = Field(
-        ..., min_length=2, description="Algorithm results to compare"
+        ...,
+        min_length=2,
+        max_length=100,
+        description="Algorithm results to compare",
     )
     objectives: list[str] | None = Field(
         default=None,
+        max_length=20,
         description="Objectives to consider (default: ['cost_eur', 'solve_time_s'])",
     )
     is_maximization: dict[str, bool] | None = Field(
         default=None,
+        max_length=20,
         description="Whether each objective should be maximized (default: all False)",
     )
 

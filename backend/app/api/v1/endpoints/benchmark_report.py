@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.schemas._validators import STRICT_REQUEST_CONFIG
 from app.services.benchmark_report_service import (
     BenchmarkChartUnavailableError,
     BenchmarkReportError,
@@ -38,6 +39,8 @@ router = APIRouter(tags=["benchmark-report"])
 class AlgorithmResultInput(BaseModel):
     """Input for a single algorithm result."""
 
+    model_config = STRICT_REQUEST_CONFIG
+
     name: str = Field(..., description="Algorithm name")
     status: str = Field(default="optimal", description="Solution status")
     cost_eur: float | None = Field(None, description="Total cost in EUR")
@@ -54,8 +57,13 @@ class AlgorithmResultInput(BaseModel):
 class BenchmarkReportRequest(BaseModel):
     """Request for benchmark report generation."""
 
+    model_config = STRICT_REQUEST_CONFIG
+
     algorithm_results: list[AlgorithmResultInput] = Field(
-        ..., min_length=1, description="Algorithm results to include in report"
+        ...,
+        min_length=1,
+        max_length=100,
+        description="Algorithm results to include in report",
     )
     base_url: str = Field(
         default="/experiments/compare",
@@ -77,7 +85,14 @@ class BenchmarkReportResponse(BaseModel):
 class ShareableLinkDecodeRequest(BaseModel):
     """Request to decode a shareable comparison link."""
 
-    url: str = Field(..., description="Shareable URL to decode")
+    model_config = STRICT_REQUEST_CONFIG
+
+    url: str = Field(
+        ...,
+        min_length=1,
+        max_length=8_192,
+        description="Shareable URL to decode",
+    )
 
 
 class ShareableLinkDecodeResponse(BaseModel):

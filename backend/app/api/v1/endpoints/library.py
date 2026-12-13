@@ -36,7 +36,11 @@ from app.schemas.library import (
     SimulationRunLibraryRead,
 )
 from app.services import reference_search_service, workspace_service
-from app.services.library_service import MAX_FILE_SIZE, LibraryService
+from app.services.library_service import (
+    MAX_FILE_SIZE,
+    LibraryService,
+    read_bounded_upload,
+)
 
 router = APIRouter(tags=["library"])
 
@@ -68,7 +72,7 @@ async def upload_dataset(
     workspace, member = workspace_and_member
     workspace_service.check_permission(member, WorkspaceRole.MEMBER)
 
-    content = await file.read()
+    content = await read_bounded_upload(file, max_bytes=MAX_FILE_SIZE)
     dataset = await LibraryService.upload_dataset(
         db,
         content=content,
@@ -241,12 +245,7 @@ async def create_reference(
 
     file_path: str | None = None
     if file is not None:
-        content = await file.read()
-        if len(content) > MAX_FILE_SIZE:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="File exceeds the 50 MB upload limit",
-            )
+        content = await read_bounded_upload(file, max_bytes=MAX_FILE_SIZE)
         dest_dir = LibraryService.get_reference_upload_path(workspace.id)
         relative_path, _ = await LibraryService.save_uploaded_file(
             file, dest_dir, content=content

@@ -40,7 +40,31 @@ logger = logging.getLogger(__name__)
 
 UPLOAD_DIR = Path(os.getenv("DIGIRES_UPLOAD_DIR", "./uploads"))
 MAX_FILE_SIZE = 50 * 1024 * 1024  # 50 MB
+UPLOAD_CHUNK_SIZE = 65_536  # 64 KiB
 _SAFE_EXT_RE = re.compile(r"^\.[a-z0-9]{1,15}$")
+
+
+async def read_bounded_upload(
+    file: UploadFile,
+    *,
+    max_bytes: int = MAX_FILE_SIZE,
+    chunk_size: int = UPLOAD_CHUNK_SIZE,
+) -> bytes:
+    """Read *file* in bounded chunks, aborting immediately if *max_bytes* is exceeded."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="File exceeds the 50 MB upload limit",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 class LibraryService:

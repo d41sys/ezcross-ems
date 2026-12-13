@@ -1,5 +1,8 @@
-"""Layer-conformance, unit, and HTTP wiring tests for agent, explanations,
+"""Unit and HTTP wiring tests for agent, explanations,
 and benchmark_report endpoints/services (Issue #381 / TD-6A).
+
+AST layer-conformance and suppression checks are centralized in
+``tests/test_architecture_conformance.py``.
 
 Run standalone without PostgreSQL via:
     pytest --noconftest tests/api/test_agent_explanations_benchmark_layer.py
@@ -7,11 +10,9 @@ Run standalone without PostgreSQL via:
 
 from __future__ import annotations
 
-import ast
 import importlib
 import os
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -20,26 +21,6 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.exc import SQLAlchemyError
-
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
-AGENT_ENDPOINT_PATH = BACKEND_ROOT / "app" / "api" / "v1" / "endpoints" / "agent.py"
-EXPLANATIONS_ENDPOINT_PATH = (
-    BACKEND_ROOT / "app" / "api" / "v1" / "endpoints" / "explanations.py"
-)
-BENCHMARK_ENDPOINT_PATH = (
-    BACKEND_ROOT / "app" / "api" / "v1" / "endpoints" / "benchmark_report.py"
-)
-AGENT_SERVICE_PATH = BACKEND_ROOT / "app" / "services" / "agent_endpoint_service.py"
-EXPLANATIONS_SERVICE_PATH = (
-    BACKEND_ROOT / "app" / "services" / "explanation_endpoint_service.py"
-)
-BENCHMARK_SERVICE_PATH = (
-    BACKEND_ROOT / "app" / "services" / "benchmark_report_service.py"
-)
-
-_FORBIDDEN_DB_METHODS = frozenset(
-    {"execute", "commit", "add", "refresh", "delete", "flush"}
-)
 
 
 def _ensure_settings_env() -> None:
@@ -67,149 +48,8 @@ def _load_modules() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# AST Layer-Conformance & Hygiene Tests
+# HTTP Route Contract Tests
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "endpoint_path",
-    [AGENT_ENDPOINT_PATH, EXPLANATIONS_ENDPOINT_PATH, BENCHMARK_ENDPOINT_PATH],
-    ids=["agent.py", "explanations.py", "benchmark_report.py"],
-)
-def test_endpoint_has_no_sqlalchemy_repo_orm_or_direct_db_calls(
-    endpoint_path: Path,
-) -> None:
-    """Endpoint modules must not import SQLAlchemy, repositories, or domain ORM models."""
-    source = endpoint_path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(endpoint_path))
-
-    sqlalchemy_imports: list[str] = []
-    repo_imports: list[str] = []
-    orm_model_imports: list[str] = []
-    direct_db_calls: list[str] = []
-    select_calls: list[str] = []
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "sqlalchemy" or alias.name.startswith("sqlalchemy."):
-                    sqlalchemy_imports.append(alias.name)
-                if alias.name == "app.repositories" or alias.name.startswith(
-                    "app.repositories."
-                ):
-                    repo_imports.append(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module == "sqlalchemy" or module.startswith("sqlalchemy."):
-                sqlalchemy_imports.append(module)
-            if module == "app.repositories" or module.startswith("app.repositories."):
-                repo_imports.append(module)
-            if module.startswith("app.models.") and module != "app.models.user":
-                orm_model_imports.append(module)
-            if module == "app.core.database":
-                sqlalchemy_imports.append(module)
-        elif isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Name) and func.id == "select":
-                select_calls.append(f"line {node.lineno}: select(...)")
-            elif isinstance(func, ast.Attribute):
-                if func.attr == "select":
-                    select_calls.append(f"line {node.lineno}: .{func.attr}(...)")
-                if (
-                    isinstance(func.value, ast.Name)
-                    and func.value.id == "db"
-                    and func.attr in _FORBIDDEN_DB_METHODS
-                ):
-                    direct_db_calls.append(f"line {node.lineno}: db.{func.attr}(...)")
-                elif func.attr in {"execute", "commit", "refresh", "flush"}:
-                    direct_db_calls.append(f"line {node.lineno}: .{func.attr}(...)")
-
-    assert sqlalchemy_imports == [], (
-        f"Forbidden SQLAlchemy/DB imports in {endpoint_path.name}: {sqlalchemy_imports}"
-    )
-    assert repo_imports == [], (
-        f"Forbidden repository imports in {endpoint_path.name}: {repo_imports}"
-    )
-    assert orm_model_imports == [], (
-        f"Forbidden domain ORM imports in {endpoint_path.name}: {orm_model_imports}"
-    )
-    assert select_calls == [], (
-        f"Forbidden select() calls in {endpoint_path.name}: {select_calls}"
-    )
-    assert direct_db_calls == [], (
-        f"Forbidden direct DB calls in {endpoint_path.name}: {direct_db_calls}"
-    )
-
-
-@pytest.mark.parametrize(
-    "service_path",
-    [AGENT_SERVICE_PATH, EXPLANATIONS_SERVICE_PATH, BENCHMARK_SERVICE_PATH],
-    ids=[
-        "agent_endpoint_service.py",
-        "explanation_endpoint_service.py",
-        "benchmark_report_service.py",
-    ],
-)
-def test_services_do_not_import_api_layer(service_path: Path) -> None:
-    """Service modules must never import from app.api.*."""
-    source = service_path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(service_path))
-
-    api_imports: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "app.api" or alias.name.startswith("app.api."):
-                    api_imports.append(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module == "app.api" or module.startswith("app.api."):
-                api_imports.append(module)
-
-    assert api_imports == [], f"Service {service_path.name} imported api: {api_imports}"
-
-
-@pytest.mark.parametrize(
-    "module_path",
-    [
-        AGENT_ENDPOINT_PATH,
-        EXPLANATIONS_ENDPOINT_PATH,
-        BENCHMARK_ENDPOINT_PATH,
-        AGENT_SERVICE_PATH,
-        EXPLANATIONS_SERVICE_PATH,
-        BENCHMARK_SERVICE_PATH,
-    ],
-    ids=[
-        "agent.py",
-        "explanations.py",
-        "benchmark_report.py",
-        "agent_endpoint_service.py",
-        "explanation_endpoint_service.py",
-        "benchmark_report_service.py",
-    ],
-)
-def test_modules_have_no_suppressions_or_broad_exception_handlers(
-    module_path: Path,
-) -> None:
-    """Touched endpoints and new services must not use type:ignore, noqa, or broad except."""
-    source = module_path.read_text(encoding="utf-8")
-    assert "type: ignore" not in source, f"Found 'type: ignore' in {module_path.name}"
-    assert "noqa" not in source, f"Found 'noqa' in {module_path.name}"
-
-    tree = ast.parse(source, filename=str(module_path))
-    broad_handlers: list[int] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ExceptHandler):
-            if node.type is None:
-                broad_handlers.append(node.lineno)
-            elif isinstance(node.type, ast.Name) and node.type.id in {
-                "Exception",
-                "BaseException",
-            }:
-                broad_handlers.append(node.lineno)
-    assert broad_handlers == [], (
-        f"Found broad exception handlers in {module_path.name} at lines {broad_handlers}"
-    )
 
 
 def test_router_routes_contract_preserved() -> None:

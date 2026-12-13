@@ -6,6 +6,12 @@ import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
 import { playwright } from '@vitest/browser-playwright';
 const dirname = typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
 
+const DOM_LIB_TESTS = [
+  'test/lib/agent/rest-source.test.ts',
+  'test/lib/agent/transcript.test.ts',
+  'test/lib/experiments-api.test.ts',
+];
+
 // More info at: https://storybook.js.org/docs/next/writing-tests/integrations/vitest-addon
 export default defineConfig({
   plugins: [react()],
@@ -32,8 +38,23 @@ export default defineConfig({
         environment: 'jsdom',
         setupFiles: ['./test/setup.ts'],
         globals: true,
-        include: ['test/**/*.{test,spec}.{ts,tsx}'],
+        include: [
+          'test/*.{test,spec}.{ts,tsx}',
+          'test/!(lib)/**/*.{test,spec}.{ts,tsx}',
+          'test/lib/**/*.{test,spec}.tsx',
+          ...DOM_LIB_TESTS,
+        ],
         exclude: ['e2e/**', 'node_modules/**']
+      }
+    }, {
+      extends: true,
+      test: {
+        name: 'unit-node',
+        environment: 'node',
+        setupFiles: ['./test/setup-node.ts'],
+        globals: true,
+        include: ['test/lib/**/*.{test,spec}.ts'],
+        exclude: ['e2e/**', 'node_modules/**', ...DOM_LIB_TESTS]
       }
     }, {
       extends: true,
