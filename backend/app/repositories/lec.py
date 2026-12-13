@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -142,3 +144,27 @@ async def get_lec_building_ids(
     stmt = stmt.order_by(Building.id)
     result = await db.execute(stmt)
     return [int(bid) for bid in result.scalars().all()]
+
+
+async def get_building_ids_by_lec_ids(
+    db: AsyncSession,
+    lec_ids: Sequence[int],
+    *,
+    environment_id: int | None = None,
+) -> dict[int, list[int]]:
+    """Return building IDs grouped by LEC ID in a single batched query."""
+    valid_ids = list(dict.fromkeys(lid for lid in lec_ids if lid > 0))
+    if not valid_ids:
+        return {}
+
+    grouped: dict[int, list[int]] = {lid: [] for lid in valid_ids}
+    stmt = select(Building.lec_id, Building.id).where(Building.lec_id.in_(valid_ids))
+    if environment_id is not None:
+        stmt = stmt.where(Building.environment_id == environment_id)
+    stmt = stmt.order_by(Building.lec_id, Building.id)
+
+    result = await db.execute(stmt)
+    for lec_id, building_id in result.all():
+        if lec_id is not None:
+            grouped[int(lec_id)].append(int(building_id))
+    return grouped
