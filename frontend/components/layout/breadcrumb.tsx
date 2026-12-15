@@ -42,6 +42,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'multi-energy': 'Multi-energy district',
   'ev-depot': 'EV fleet depot',
   'grid-congestion': 'Grid congestion',
+  'dro-dispatch': 'Wasserstein DRO dispatch',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */

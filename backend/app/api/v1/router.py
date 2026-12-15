@@ -27,6 +27,7 @@ from app.api.v1.endpoints.csv_upload import router as csv_upload_router
 from app.api.v1.endpoints.datasets import router as datasets_router
 from app.api.v1.endpoints.district_planning import router as district_planning_router
 from app.api.v1.endpoints.dispatch_studies import router as dispatch_studies_router
+from app.api.v1.endpoints.dro_dispatch import router as dro_dispatch_router
 from app.api.v1.endpoints.engines import router as engines_router
 from app.api.v1.endpoints.environments import router as environments_router
 from app.api.v1.endpoints.ev_depot import router as ev_depot_router
@@ -109,6 +110,7 @@ api_router.include_router(forecast_tasks_router)
 api_router.include_router(flexibility_router)
 api_router.include_router(champion_challenger_router)
 api_router.include_router(activity_router)
+api_router.include_router(dro_dispatch_router)
 api_router.include_router(regulation_router)
 api_router.include_router(market_prices_router)
 api_router.include_router(ngsi_ld_router)
