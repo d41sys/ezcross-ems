@@ -19,6 +19,7 @@ export * from '@/lib/api/ngsi-ld'
 export * from '@/lib/api/champion-challenger'
 export * from '@/lib/api/portfolio-reports'
 export * from '@/lib/api/grid-congestion'
+export * from '@/lib/api/forecast-verification'
 export * from '@/lib/api/site-map'
 export {
   getDatasets,

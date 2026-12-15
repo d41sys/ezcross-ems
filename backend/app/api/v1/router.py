@@ -39,6 +39,9 @@ from app.api.v1.endpoints.explanations import router as explanations_router
 from app.api.v1.endpoints.flexibility import router as flexibility_router
 from app.api.v1.endpoints.forecast_tasks import router as forecast_tasks_router
 from app.api.v1.endpoints.grid_congestion import router as grid_congestion_router
+from app.api.v1.endpoints.forecast_verification import (
+    router as forecast_verification_router,
+)
 from app.api.v1.endpoints.import_export import router as import_export_router
 from app.api.v1.endpoints.integrations import router as integrations_router
 from app.api.v1.endpoints.jobs import router as jobs_router
@@ -109,6 +112,7 @@ api_router.include_router(alerts_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(flexibility_router)
 api_router.include_router(champion_challenger_router)
+api_router.include_router(forecast_verification_router)
 api_router.include_router(activity_router)
 api_router.include_router(dro_dispatch_router)
 api_router.include_router(regulation_router)
