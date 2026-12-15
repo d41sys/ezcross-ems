@@ -12,6 +12,7 @@ import {
   DispatchWaveIcon,
   DriversChartIcon,
   EnvironmentsIcon,
+  EvChargerWorkbenchIcon,
   ForecastingAlgorithmsIcon,
   HeatPumpWorkbenchIcon,
   HelpWorkbenchIcon,
@@ -60,6 +61,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
     { href: '/dashboard/alerts', label: 'Alerts', icon: BellWorkbenchIcon },
     { href: '/dashboard/tariffs', label: 'Tariffs', icon: UsageMeterIcon },
+    { href: '/dashboard/ev-depot', label: 'EV fleet depot', icon: EvChargerWorkbenchIcon },
   ],
 ]
 

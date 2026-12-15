@@ -29,6 +29,7 @@ from app.api.v1.endpoints.district_planning import router as district_planning_r
 from app.api.v1.endpoints.dispatch_studies import router as dispatch_studies_router
 from app.api.v1.endpoints.engines import router as engines_router
 from app.api.v1.endpoints.environments import router as environments_router
+from app.api.v1.endpoints.ev_depot import router as ev_depot_router
 from app.api.v1.endpoints.experiment_explanations import (
     router as experiment_explanations_router,
 )
@@ -116,3 +117,4 @@ api_router.include_router(research_analytics_router)
 api_router.include_router(district_planning_router)
 api_router.include_router(dispatch_studies_router)
 api_router.include_router(multi_energy_router)
+api_router.include_router(ev_depot_router)
