@@ -319,9 +319,13 @@ describe('Real run launch', () => {
     )
   })
 
-  it('shows running indicator immediately on click', () => {
+  it('shows running indicator immediately on click', async () => {
+    let resolveRun!: () => void
     const onRunSimulations = vi.fn(
-      () => new Promise<void>((resolve) => setTimeout(resolve, 500)),
+      () =>
+        new Promise<void>((resolve) => {
+          resolveRun = resolve
+        }),
     )
 
     render(
@@ -339,6 +343,10 @@ describe('Real run launch', () => {
     expect(screen.getByText(/running 1 experiment/i)).toBeInTheDocument()
     // Run button changes to "Stop following" while running
     expect(screen.getByRole('button', { name: /stop following/i })).toBeInTheDocument()
+
+    await act(async () => {
+      resolveRun()
+    })
   })
 
   it('clears running indicator after onRunSimulations resolves', async () => {

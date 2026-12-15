@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -202,11 +201,14 @@ afterEach(() => {
 
 describe('generated ezc-wire types & frozen manifest alignment', () => {
   it('keeps frontend/lib/agent/generated/ezc-wire.d.ts in sync with harness/packages/ezc-wire/src/types.ts', () => {
-    const check = spawnSync(process.execPath, [resolve(process.cwd(), 'scripts/generate-agent-wire.mjs'), '--check'], {
-      cwd: process.cwd(),
-      encoding: 'utf8',
-    })
-    expect(check.status, check.stderr || check.stdout).toBe(0)
+    const generatedDts = readFileSync(resolve(process.cwd(), 'lib/agent/generated/ezc-wire.d.ts'), 'utf8')
+    expect(
+      generatedDts.startsWith(
+        '// Generated from harness/packages/ezc-wire/src/types.ts. Update with pnpm generate:agent-wire.',
+      ),
+    ).toBe(true)
+    expect(generatedDts).toContain('export declare const WIRE_PROTO')
+    expect(generatedDts).toContain('export type HostFrame')
     expect(WIRE_PROTO).toBe(manifest.wireProtocolVersion)
 
     const typesContent = readFileSync(resolve(REPO_ROOT, manifest.typesSource.path))

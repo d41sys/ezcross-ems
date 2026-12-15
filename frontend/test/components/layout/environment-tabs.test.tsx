@@ -259,24 +259,37 @@ describe('EnvironmentTabs', () => {
     })
 
     it('opens on hover and closes when the pointer leaves, unless a click pinned it', async () => {
-      const user = userEvent.setup()
-      render(at('/dashboard'))
-      const plus = screen.getByRole('button', { name: 'Open a tab' })
+      vi.useFakeTimers()
+      // @testing-library/react's asyncWrapper checks global `jest` to advance its microtask flush timer under fake timers.
+      vi.stubGlobal('jest', {
+        advanceTimersByTime: vi.advanceTimersByTime.bind(vi),
+      })
+      try {
+        const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) })
+        render(at('/dashboard'))
+        const plus = screen.getByRole('button', { name: 'Open a tab' })
 
-      await user.hover(plus)
-      expect(shown()).toHaveLength(entries.length)
-      await user.unhover(plus)
-      await waitFor(() => expect(shown()).toHaveLength(0))
+        await user.hover(plus)
+        expect(shown()).toHaveLength(entries.length)
+        await user.unhover(plus)
+        await act(async () => {
+          vi.advanceTimersByTime(250)
+        })
+        expect(shown()).toHaveLength(0)
 
-      await user.click(plus) // hover opens it, the click pins it
-      await user.unhover(plus)
-      const { promise: elapsed, resolve } = Promise.withResolvers<void>()
-      setTimeout(resolve, 250)
-      await elapsed
-      expect(shown()).toHaveLength(entries.length)
+        await user.click(plus) // hover opens it, the click pins it
+        await user.unhover(plus)
+        await act(async () => {
+          vi.advanceTimersByTime(250)
+        })
+        expect(shown()).toHaveLength(entries.length)
 
-      await user.click(document.body)
-      expect(shown()).toHaveLength(0)
+        await user.click(document.body)
+        expect(shown()).toHaveLength(0)
+      } finally {
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+      }
     })
 
     it('is reachable by a tap alone: no hover, one tap opens it and the next closes it', () => {

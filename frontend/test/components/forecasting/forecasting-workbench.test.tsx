@@ -1,5 +1,5 @@
 import { act, render, renderHook, screen, fireEvent, waitFor } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { ForecastingOverview } from '@/components/forecasting/forecasting-overview'
 import { ForecastingWorkbench } from '@/components/forecasting/forecasting-workbench'
 import * as forecastTasks from '@/lib/api/forecast-tasks'
@@ -34,6 +34,7 @@ vi.mock('@/lib/api/forecast-tasks', async () => {
       auto: { candidates: ['seasonal_naive'] },
     }),
     listForecastTaskRuns: vi.fn().mockResolvedValue([]),
+    getForecastSeries: vi.fn().mockResolvedValue({ days: [], columns: [], timezone: 'UTC' }),
     crawlHistoricalData: vi.fn().mockResolvedValue({
       dataset_id: 42,
       status: 'profiled',
@@ -61,6 +62,22 @@ vi.mock('@/lib/api/datasets', () => ({
   getDatasets: vi.fn().mockResolvedValue([
     { id: 1, name: 'Building Metering CSV', category: 'DEMAND' },
   ]),
+  getDataset: vi.fn().mockResolvedValue({
+    id: 1,
+    name: 'Building Metering CSV',
+    category: 'DEMAND',
+    metadata_: { columns: ['timestamp', 'power_kw'] },
+  }),
+}))
+
+vi.mock('@/components/charts/energy-time-series-chart', () => ({
+  EnergyTimeSeriesChart: () => <div data-testid="energy-time-series-chart" />,
+  DayNavigator: () => <div data-testid="day-navigator" />,
+  formatDayTitle: (date: string) => date,
+}))
+
+vi.mock('@/components/charts/echarts-base', () => ({
+  EChartsBase: () => <div data-testid="echarts-base" />,
 }))
 
 vi.mock('@/lib/api/experiments', () => ({
@@ -84,6 +101,10 @@ vi.mock('@/lib/api/experiments', () => ({
     },
   ]),
 }))
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
 
 describe('Forecasting Workbench UI Suite', () => {
   const sampleTask: ForecastTask = {
