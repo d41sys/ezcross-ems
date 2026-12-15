@@ -15,6 +15,7 @@ import {
   DocumentsIcon,
   EnvironmentsIcon,
   EvChargerWorkbenchIcon,
+  FlameWorkbenchIcon,
   ForecastingAlgorithmsIcon,
   HeatPumpWorkbenchIcon,
   HelpWorkbenchIcon,
@@ -76,6 +77,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/market-compliance', label: 'Market compliance', icon: MonitoringWorkbenchIcon },
     { href: '/dashboard/asset-diagnostics', label: 'Asset diagnostics', icon: PeakBatteryIcon },
     { href: '/dashboard/clean-energy-compliance', label: 'EU Compliance', icon: DocumentsIcon },
+    { href: '/dashboard/p2x-hydrogen', label: 'P2X & Hydrogen', icon: FlameWorkbenchIcon },
   ],
 ]
 

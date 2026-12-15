@@ -58,6 +58,7 @@ from app.api.v1.endpoints.ngsi_ld import router as ngsi_ld_router
 from app.api.v1.endpoints.multi_energy import router as multi_energy_router
 from app.api.v1.endpoints.network_flex import router as network_flex_router
 from app.api.v1.endpoints.notifications import router as notifications_router
+from app.api.v1.endpoints.p2x_hydrogen import router as p2x_hydrogen_router
 from app.api.v1.endpoints.pareto import router as pareto_router
 from app.api.v1.endpoints.portfolio_reports import (
     router as portfolio_reports_router,
@@ -139,3 +140,4 @@ api_router.include_router(ancillary_markets_router)
 api_router.include_router(market_compliance_router)
 api_router.include_router(asset_diagnostics_router)
 api_router.include_router(clean_energy_compliance_router)
+api_router.include_router(p2x_hydrogen_router)

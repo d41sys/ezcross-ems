@@ -50,6 +50,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'market-compliance': 'Market compliance',
   'asset-diagnostics': 'Asset diagnostics',
   'clean-energy-compliance': 'Clean-energy compliance',
+  'p2x-hydrogen': 'P2X & Hydrogen',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */
