@@ -29,6 +29,7 @@ import {
   SidebarCloseWorkbenchIcon,
   SidebarOpenWorkbenchIcon,
   SlidingHighlight,
+  SunWorkbenchIcon,
   Text,
   UsageMeterIcon,
   TransformerWorkbenchIcon,
@@ -90,6 +91,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/renewable-thermal-hubs', label: 'Renewable Thermal Hubs', icon: EnvironmentsIcon },
     { href: '/dashboard/transport-hubs', label: 'Transport Hubs', icon: EvChargerWorkbenchIcon },
     { href: '/dashboard/heavy-industry-offshore', label: 'Heavy Industry & Offshore', icon: TransformerWorkbenchIcon },
+    { href: '/dashboard/agri-bipv-desalination', label: 'Agri, BIPV & Desalination', icon: SunWorkbenchIcon },
   ],
 ]
 
