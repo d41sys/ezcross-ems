@@ -60,6 +60,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'stochastic-stability': 'Stochastic & Stability',
   'ci-flexibility': 'C&I Flexibility',
   'industrial-municipal': 'Industrial & Municipal',
+  'renewable-thermal-hubs': 'Renewable Thermal Hubs',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */

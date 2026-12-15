@@ -87,6 +87,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/stochastic-stability', label: 'Stochastic & Stability', icon: OptimizationAlgorithmsIcon },
     { href: '/dashboard/ci-flexibility', label: 'C&I Flexibility', icon: BuildingEnvIcon },
     { href: '/dashboard/industrial-municipal', label: 'Industrial & Municipal', icon: MonitoringWorkbenchIcon },
+    { href: '/dashboard/renewable-thermal-hubs', label: 'Renewable Thermal Hubs', icon: EnvironmentsIcon },
   ],
 ]
 

@@ -76,6 +76,8 @@ from app.api.v1.endpoints.portfolio_reports import (
 from app.api.v1.endpoints.regulation import router as regulation_router
 from app.api.v1.endpoints.research_analytics import (
     router as research_analytics_router,
+from app.api.v1.endpoints.renewable_thermal_hubs import (
+    router as renewable_thermal_hubs_router,
 )
 from app.api.v1.endpoints.rule_extraction import router as rule_extraction_router
 from app.api.v1.endpoints.scenarios import router as scenarios_router
@@ -165,3 +167,4 @@ api_router.include_router(system_adequacy_router)
 api_router.include_router(stochastic_stability_router)
 api_router.include_router(ci_flexibility_router)
 api_router.include_router(industrial_municipal_router)
+api_router.include_router(renewable_thermal_hubs_router)
