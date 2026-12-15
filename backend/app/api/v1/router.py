@@ -81,6 +81,7 @@ from app.api.v1.endpoints.sizing import router as sizing_router
 from app.api.v1.endpoints.strategies import router as strategies_router
 from app.api.v1.endpoints.tariffs import router as tariffs_router
 from app.api.v1.endpoints.study_pipelines import router as study_pipelines_router
+from app.api.v1.endpoints.system_adequacy import router as system_adequacy_router
 from app.api.v1.endpoints.tasks import router as tasks_router
 from app.api.v1.endpoints.thermal_systems import router as thermal_systems_router
 from app.api.v1.endpoints.workspaces import router as workspaces_router
@@ -153,3 +154,4 @@ api_router.include_router(thermal_systems_router)
 api_router.include_router(grid_code_vvo_router)
 api_router.include_router(community_markets_router)
 api_router.include_router(dso_deferral_router)
+api_router.include_router(system_adequacy_router)

@@ -83,6 +83,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/grid-code-vvo', label: 'Grid Code & VVO', icon: TransformerWorkbenchIcon },
     { href: '/dashboard/community-markets', label: 'Community Markets', icon: CommunityEnvIcon },
     { href: '/dashboard/dso-deferral', label: 'DSO Deferral & DLR', icon: TransformerWorkbenchIcon },
+    { href: '/dashboard/system-adequacy', label: 'System adequacy', icon: MonitoringWorkbenchIcon },
   ],
 ]
 

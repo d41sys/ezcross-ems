@@ -56,6 +56,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'community-markets': 'Community Markets',
   'dso-deferral': 'DSO Deferral & DLR',
   'conformal-calibration': 'Conformal Calibration',
+  'system-adequacy': 'System Adequacy',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */
