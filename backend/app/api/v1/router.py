@@ -29,6 +29,7 @@ from app.api.v1.endpoints.experiment_explanations import (
 )
 from app.api.v1.endpoints.experiments import router as experiments_router
 from app.api.v1.endpoints.explanations import router as explanations_router
+from app.api.v1.endpoints.flexibility import router as flexibility_router
 from app.api.v1.endpoints.forecast_tasks import router as forecast_tasks_router
 from app.api.v1.endpoints.import_export import router as import_export_router
 from app.api.v1.endpoints.jobs import router as jobs_router
@@ -87,6 +88,7 @@ api_router.include_router(schedules_router)
 api_router.include_router(notifications_router)
 api_router.include_router(alerts_router)
 api_router.include_router(forecast_tasks_router)
+api_router.include_router(flexibility_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
 api_router.include_router(market_prices_router)

@@ -21,6 +21,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   experiments: 'Experiments',
   new: 'New',
   forecasting: 'Forecasting',
+  flexibility: 'Flexibility',
   optimization: 'Optimization',
   schedules: 'Schedules',
   visualization: 'Visualization',
