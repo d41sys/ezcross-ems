@@ -37,6 +37,7 @@ from app.api.v1.endpoints.experiments import router as experiments_router
 from app.api.v1.endpoints.explanations import router as explanations_router
 from app.api.v1.endpoints.flexibility import router as flexibility_router
 from app.api.v1.endpoints.forecast_tasks import router as forecast_tasks_router
+from app.api.v1.endpoints.grid_congestion import router as grid_congestion_router
 from app.api.v1.endpoints.import_export import router as import_export_router
 from app.api.v1.endpoints.integrations import router as integrations_router
 from app.api.v1.endpoints.jobs import router as jobs_router
@@ -118,3 +119,4 @@ api_router.include_router(district_planning_router)
 api_router.include_router(dispatch_studies_router)
 api_router.include_router(multi_energy_router)
 api_router.include_router(ev_depot_router)
+api_router.include_router(grid_congestion_router)

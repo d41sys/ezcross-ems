@@ -26,6 +26,7 @@ import {
   SlidingHighlight,
   Text,
   UsageMeterIcon,
+  TransformerWorkbenchIcon,
   type WorkbenchIcon,
 } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -62,6 +63,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/alerts', label: 'Alerts', icon: BellWorkbenchIcon },
     { href: '/dashboard/tariffs', label: 'Tariffs', icon: UsageMeterIcon },
     { href: '/dashboard/ev-depot', label: 'EV fleet depot', icon: EvChargerWorkbenchIcon },
+    { href: '/dashboard/grid-congestion', label: 'Grid congestion', icon: TransformerWorkbenchIcon },
   ],
 ]
 
