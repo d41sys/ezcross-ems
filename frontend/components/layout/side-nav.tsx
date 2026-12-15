@@ -86,6 +86,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/system-adequacy', label: 'System adequacy', icon: MonitoringWorkbenchIcon },
     { href: '/dashboard/stochastic-stability', label: 'Stochastic & Stability', icon: OptimizationAlgorithmsIcon },
     { href: '/dashboard/ci-flexibility', label: 'C&I Flexibility', icon: BuildingEnvIcon },
+    { href: '/dashboard/industrial-municipal', label: 'Industrial & Municipal', icon: MonitoringWorkbenchIcon },
   ],
 ]
 

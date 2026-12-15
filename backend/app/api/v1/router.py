@@ -55,6 +55,9 @@ from app.api.v1.endpoints.forecast_verification import (
 from app.api.v1.endpoints.grid_code_vvo import router as grid_code_vvo_router
 from app.api.v1.endpoints.import_export import router as import_export_router
 from app.api.v1.endpoints.integrations import router as integrations_router
+from app.api.v1.endpoints.industrial_municipal import (
+    router as industrial_municipal_router,
+)
 from app.api.v1.endpoints.jobs import router as jobs_router
 from app.api.v1.endpoints.lecs import router as lecs_router
 from app.api.v1.endpoints.library import router as library_router
@@ -161,3 +164,4 @@ api_router.include_router(dso_deferral_router)
 api_router.include_router(system_adequacy_router)
 api_router.include_router(stochastic_stability_router)
 api_router.include_router(ci_flexibility_router)
+api_router.include_router(industrial_municipal_router)
