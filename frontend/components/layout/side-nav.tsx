@@ -20,6 +20,7 @@ import {
   Link,
   LogsWorkbenchIcon,
   MonitoringWorkbenchIcon,
+  NetworkViewIcon,
   OptimizationAlgorithmsIcon,
   SidebarCloseWorkbenchIcon,
   SidebarOpenWorkbenchIcon,
@@ -66,6 +67,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/tariffs', label: 'Tariffs', icon: UsageMeterIcon },
     { href: '/dashboard/ev-depot', label: 'EV fleet depot', icon: EvChargerWorkbenchIcon },
     { href: '/dashboard/grid-congestion', label: 'Grid congestion', icon: TransformerWorkbenchIcon },
+    { href: '/dashboard/network-flex', label: 'Network-aware ADMM & P-Q FOR', icon: NetworkViewIcon },
   ],
 ]
 

@@ -51,6 +51,7 @@ from app.api.v1.endpoints.market_prices import router as market_prices_router
 from app.api.v1.endpoints.models import router as models_router
 from app.api.v1.endpoints.ngsi_ld import router as ngsi_ld_router
 from app.api.v1.endpoints.multi_energy import router as multi_energy_router
+from app.api.v1.endpoints.network_flex import router as network_flex_router
 from app.api.v1.endpoints.notifications import router as notifications_router
 from app.api.v1.endpoints.pareto import router as pareto_router
 from app.api.v1.endpoints.portfolio_reports import (
@@ -126,3 +127,4 @@ api_router.include_router(dispatch_studies_router)
 api_router.include_router(multi_energy_router)
 api_router.include_router(ev_depot_router)
 api_router.include_router(grid_congestion_router)
+api_router.include_router(network_flex_router)
