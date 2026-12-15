@@ -62,6 +62,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/flexibility', label: 'Flexibility', icon: DispatchWaveIcon },
     { href: '/dashboard/rolling-horizon', label: 'Rolling-horizon dispatch', icon: DispatchWaveIcon },
     { href: '/dashboard/dro-dispatch', label: 'Wasserstein DRO', icon: OptimizationAlgorithmsIcon },
+    { href: '/dashboard/study-pipeline', label: 'Study pipeline', icon: CompareRunsIcon },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
     { href: '/dashboard/alerts', label: 'Alerts', icon: BellWorkbenchIcon },
     { href: '/dashboard/tariffs', label: 'Tariffs', icon: UsageMeterIcon },

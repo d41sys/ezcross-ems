@@ -68,6 +68,7 @@ from app.api.v1.endpoints.simulations import router as simulations_router
 from app.api.v1.endpoints.sizing import router as sizing_router
 from app.api.v1.endpoints.strategies import router as strategies_router
 from app.api.v1.endpoints.tariffs import router as tariffs_router
+from app.api.v1.endpoints.study_pipelines import router as study_pipelines_router
 from app.api.v1.endpoints.tasks import router as tasks_router
 from app.api.v1.endpoints.workspaces import router as workspaces_router
 
@@ -128,3 +129,4 @@ api_router.include_router(multi_energy_router)
 api_router.include_router(ev_depot_router)
 api_router.include_router(grid_congestion_router)
 api_router.include_router(network_flex_router)
+api_router.include_router(study_pipelines_router)
