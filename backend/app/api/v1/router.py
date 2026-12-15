@@ -18,6 +18,8 @@ from app.api.v1.endpoints.building_profiles import router as building_profiles_r
 from app.api.v1.endpoints.buildings import router as buildings_router
 from app.api.v1.endpoints.champion_challenger import (
     router as champion_challenger_router,
+from app.api.v1.endpoints.clean_energy_compliance import (
+    router as clean_energy_compliance_router,
 )
 from app.api.v1.endpoints.comparisons import router as comparisons_router
 from app.api.v1.endpoints.compliance import router as compliance_router
@@ -136,3 +138,4 @@ api_router.include_router(study_pipelines_router)
 api_router.include_router(ancillary_markets_router)
 api_router.include_router(market_compliance_router)
 api_router.include_router(asset_diagnostics_router)
+api_router.include_router(clean_energy_compliance_router)

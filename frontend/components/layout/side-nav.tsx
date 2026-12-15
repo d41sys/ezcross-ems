@@ -12,6 +12,7 @@ import {
   CompareRunsIcon,
   DispatchWaveIcon,
   DriversChartIcon,
+  DocumentsIcon,
   EnvironmentsIcon,
   EvChargerWorkbenchIcon,
   ForecastingAlgorithmsIcon,
@@ -74,6 +75,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/ancillary-markets', label: 'Ancillary markets', icon: BoltWorkbenchIcon },
     { href: '/dashboard/market-compliance', label: 'Market compliance', icon: MonitoringWorkbenchIcon },
     { href: '/dashboard/asset-diagnostics', label: 'Asset diagnostics', icon: PeakBatteryIcon },
+    { href: '/dashboard/clean-energy-compliance', label: 'EU Compliance', icon: DocumentsIcon },
   ],
 ]
 
