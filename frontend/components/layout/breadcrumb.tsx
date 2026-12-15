@@ -31,6 +31,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   simulations: 'Experiments',
   buildings: 'Building info',
   workspaces: 'Workspaces',
+  portfolio: 'Portfolio & Reports',
   files: 'Files & data',
   lec: 'Energy community',
   'ngsi-ld': 'NGSI-LD Interop',
