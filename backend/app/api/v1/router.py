@@ -93,6 +93,7 @@ from app.api.v1.endpoints.study_pipelines import router as study_pipelines_route
 from app.api.v1.endpoints.system_adequacy import router as system_adequacy_router
 from app.api.v1.endpoints.tasks import router as tasks_router
 from app.api.v1.endpoints.thermal_systems import router as thermal_systems_router
+from app.api.v1.endpoints.transport_hubs import router as transport_hubs_router
 from app.api.v1.endpoints.workspaces import router as workspaces_router
 
 api_router = APIRouter()
@@ -168,3 +169,4 @@ api_router.include_router(stochastic_stability_router)
 api_router.include_router(ci_flexibility_router)
 api_router.include_router(industrial_municipal_router)
 api_router.include_router(renewable_thermal_hubs_router)
+api_router.include_router(transport_hubs_router)
