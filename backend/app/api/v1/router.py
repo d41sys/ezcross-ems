@@ -76,6 +76,7 @@ from app.api.v1.endpoints.strategies import router as strategies_router
 from app.api.v1.endpoints.tariffs import router as tariffs_router
 from app.api.v1.endpoints.study_pipelines import router as study_pipelines_router
 from app.api.v1.endpoints.tasks import router as tasks_router
+from app.api.v1.endpoints.thermal_systems import router as thermal_systems_router
 from app.api.v1.endpoints.workspaces import router as workspaces_router
 
 api_router = APIRouter()
@@ -141,3 +142,4 @@ api_router.include_router(market_compliance_router)
 api_router.include_router(asset_diagnostics_router)
 api_router.include_router(clean_energy_compliance_router)
 api_router.include_router(p2x_hydrogen_router)
+api_router.include_router(thermal_systems_router)

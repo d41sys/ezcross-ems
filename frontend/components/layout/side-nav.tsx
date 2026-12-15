@@ -78,6 +78,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/asset-diagnostics', label: 'Asset diagnostics', icon: PeakBatteryIcon },
     { href: '/dashboard/clean-energy-compliance', label: 'EU Compliance', icon: DocumentsIcon },
     { href: '/dashboard/p2x-hydrogen', label: 'P2X & Hydrogen', icon: FlameWorkbenchIcon },
+    { href: '/dashboard/thermal-systems', label: 'Thermal & WKO', icon: HeatPumpWorkbenchIcon },
   ],
 ]
 
