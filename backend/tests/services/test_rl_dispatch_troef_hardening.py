@@ -852,6 +852,7 @@ async def test_profile_from_database_preserves_equator_latitude_and_validates_se
     None
 ):
     lec_runner, asset_type_cls = _load_lec_runner()
+    profile_kind_cls = lec_runner.ProfileKind
     fake_db = MagicMock()
     env_equator = SimpleNamespace(country="NL", latitude=0.0)
     building = SimpleNamespace(
@@ -862,7 +863,7 @@ async def test_profile_from_database_preserves_equator_latitude_and_validates_se
     )
     demand_ts = SimpleNamespace(values=[2.0] * 8760)
     pv_asset = SimpleNamespace(
-        id=10, asset_type=asset_type_cls.SOLAR_PV, capacity_kw=5.0
+        id=10, building_id=1, asset_type=asset_type_cls.SOLAR_PV, capacity_kw=5.0
     )
 
     captured_lat: list[float] = []
@@ -885,17 +886,17 @@ async def test_profile_from_database_preserves_equator_latitude_and_validates_se
             return_value=[1],
         ),
         patch(
-            "app.services.troef.lec_runner.building_repo.get_building",
+            "app.services.troef.lec_runner.building_repo.get_buildings_by_ids",
             new_callable=AsyncMock,
-            return_value=building,
+            return_value=[building],
         ),
         patch(
-            "app.services.troef.lec_runner.timeseries_repo.get_building_timeseries",
+            "app.services.troef.lec_runner.timeseries_repo.get_buildings_timeseries_batch",
             new_callable=AsyncMock,
-            side_effect=[demand_ts, None],
+            return_value={(1, profile_kind_cls.DEMAND): demand_ts},
         ),
         patch(
-            "app.services.troef.lec_runner.asset_repo.get_assets_by_building",
+            "app.services.troef.lec_runner.asset_repo.get_assets_by_buildings",
             new_callable=AsyncMock,
             return_value=[pv_asset],
         ),
@@ -935,14 +936,23 @@ async def test_profile_from_database_preserves_equator_latitude_and_validates_se
             return_value=[1],
         ),
         patch(
-            "app.services.troef.lec_runner.building_repo.get_building",
+            "app.services.troef.lec_runner.building_repo.get_buildings_by_ids",
             new_callable=AsyncMock,
-            return_value=building,
+            return_value=[building],
         ),
         patch(
-            "app.services.troef.lec_runner.timeseries_repo.get_building_timeseries",
+            "app.services.troef.lec_runner.timeseries_repo.get_buildings_timeseries_batch",
             new_callable=AsyncMock,
-            side_effect=[SimpleNamespace(values=[float("nan")] * 10), None],
+            return_value={
+                (1, profile_kind_cls.DEMAND): SimpleNamespace(
+                    values=[float("nan")] * 10
+                )
+            },
+        ),
+        patch(
+            "app.services.troef.lec_runner.asset_repo.get_assets_by_buildings",
+            new_callable=AsyncMock,
+            return_value=[],
         ),
     ):
         with pytest.raises(ValueError, match="finite"):

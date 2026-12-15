@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -209,6 +210,53 @@ async def list_experiments_by_schedule(
         .limit(safe_limit)
     )
     return list(result.scalars().all())
+
+
+async def list_recent_experiments_by_schedules(
+    db: AsyncSession,
+    schedule_ids: Sequence[int],
+    *,
+    limit_per_schedule: int = 8,
+) -> dict[int, list[Experiment]]:
+    """Batch-fetch up to ``limit_per_schedule`` most recent experiments per schedule.
+
+    Executes a single window-function query partitioned by ``source_schedule_id``
+    so callers listing schedules avoid ``1 + N`` per-schedule lookups.
+    """
+    unique_ids = list(dict.fromkeys(sid for sid in schedule_ids if sid > 0))
+    safe_limit = max(0, min(limit_per_schedule, MAX_EXPERIMENTS_LIMIT))
+    if not unique_ids or safe_limit == 0:
+        return {}
+
+    row_num = (
+        func.row_number()
+        .over(
+            partition_by=Experiment.source_schedule_id,
+            order_by=(Experiment.created_at.desc(), Experiment.id.desc()),
+        )
+        .label("rn")
+    )
+    ranked = (
+        select(
+            Experiment.id.label("id"),
+            Experiment.source_schedule_id.label("source_schedule_id"),
+            row_num,
+        )
+        .where(Experiment.source_schedule_id.in_(unique_ids))
+        .subquery()
+    )
+    stmt = (
+        select(Experiment)
+        .join(ranked, Experiment.id == ranked.c.id)
+        .where(ranked.c.rn <= safe_limit)
+        .order_by(ranked.c.source_schedule_id.asc(), ranked.c.rn.asc())
+    )
+    result = await db.execute(stmt)
+    grouped: dict[int, list[Experiment]] = {sid: [] for sid in unique_ids}
+    for exp in result.scalars().all():
+        if exp.source_schedule_id is not None:
+            grouped.setdefault(exp.source_schedule_id, []).append(exp)
+    return grouped
 
 
 async def count_experiments(db: AsyncSession, created_by: int) -> int:

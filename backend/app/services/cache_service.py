@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 _GLOB_METACHARS: frozenset[str] = frozenset("*?[]\\")
 _MAX_KEY_SEGMENT_LENGTH: int = 256
 _MAX_TTL_SECONDS: int = 2_147_483_647
+_DELETE_BATCH_SIZE: int = 200
 
 
 class AsyncRedisClient(Protocol):
@@ -42,6 +43,20 @@ class AsyncRedisClient(Protocol):
     async def delete(self, *names: str | bytes) -> int: ...
 
     async def ping(self) -> object: ...
+
+
+async def _delete_matching_keys(client: AsyncRedisClient, pattern: str) -> int:
+    """Scan and delete Redis keys matching *pattern* in bounded chunks."""
+    deleted = 0
+    batch: list[str | bytes] = []
+    async for key in client.scan_iter(match=pattern):
+        batch.append(key)
+        if len(batch) >= _DELETE_BATCH_SIZE:
+            deleted += int(await client.delete(*batch))
+            batch.clear()
+    if batch:
+        deleted += int(await client.delete(*batch))
+    return deleted
 
 
 def _has_forbidden_chars(value: str, *, allow_colon: bool) -> bool:
@@ -344,8 +359,7 @@ class CacheService:
         pattern = f"*:{validated_sim_id}:*"
         try:
             client = await self._ensure_client()
-            async for key in client.scan_iter(match=pattern):
-                await client.delete(key)
+            await _delete_matching_keys(client, pattern)
         except (RedisError, OSError) as exc:
             logger.warning(
                 "Redis invalidation failed for simulation_id=%d (%s)",
@@ -368,11 +382,9 @@ class CacheService:
         """
         validated_prefix = _validate_key_prefix(prefix)
         pattern = f"{validated_prefix}*"
-        deleted = 0
         try:
             client = await self._ensure_client()
-            async for key in client.scan_iter(match=pattern):
-                deleted += int(await client.delete(key))
+            return await _delete_matching_keys(client, pattern)
         except (RedisError, OSError) as exc:
             logger.warning(
                 "Redis prefix invalidation failed for prefix=%s (%s)",
@@ -380,7 +392,6 @@ class CacheService:
                 type(exc).__name__,
             )
             return 0
-        return deleted
 
     async def get_algorithm_recommendation(
         self, strategy_id: int, priority_hash: str

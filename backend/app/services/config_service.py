@@ -68,6 +68,19 @@ VALID_SCOPES: frozenset[str] = frozenset(_PRIORITY)
 API_CONFIG_SCOPES: frozenset[str] = frozenset({"global", "workspace", "environment"})
 
 
+def _validate_scope_invariants(scope: str, scope_id: int | None) -> None:
+    """Validate internal ConfigService scope and scope_id invariants."""
+    if scope not in VALID_SCOPES:
+        raise ValueError(
+            f"Unknown config scope {scope!r}; expected one of {sorted(VALID_SCOPES)}"
+        )
+    if scope == "global":
+        if scope_id is not None:
+            raise ValueError("scope_id must be None for global scope")
+    elif scope_id is None:
+        raise ValueError(f"scope_id is required for scope={scope!r}")
+
+
 def _validate_api_scope(scope: str, scope_id: int | None) -> None:
     """Validate API-exposed config scope and scope_id invariants."""
     if scope not in API_CONFIG_SCOPES:
@@ -260,17 +273,7 @@ class ConfigService:
         description: str | None = None,
     ) -> ConfigParameter:
         """Upsert a config parameter (INSERT … ON CONFLICT DO UPDATE)."""
-        if scope not in VALID_SCOPES:
-            raise ValueError(
-                f"Unknown config scope {scope!r}; "
-                f"expected one of {sorted(VALID_SCOPES)}"
-            )
-        if scope == "global":
-            if scope_id is not None:
-                raise ValueError("scope_id must be None for global scope")
-        else:
-            if scope_id is None:
-                raise ValueError(f"scope_id is required for scope={scope!r}")
+        _validate_scope_invariants(scope, scope_id)
         stmt = (
             pg_insert(ConfigParameter)
             .values(
@@ -320,16 +323,69 @@ class ConfigService:
         parameters: dict[str, Any],
         updated_by: int | None = None,
     ) -> dict[str, Any]:
-        """Upsert every key in *parameters* for the given scope. Returns the map."""
-        for key, value in parameters.items():
-            await ConfigService.set_param(
-                db,
-                key=key,
-                value=value,
-                scope=scope,
-                scope_id=scope_id,
-                updated_by=updated_by,
+        """Upsert every key in *parameters* for the given scope in one transaction."""
+        _validate_scope_invariants(scope, scope_id)
+        if not parameters:
+            return {}
+
+        if scope_id is not None:
+            rows = [
+                {
+                    "scope": scope,
+                    "scope_id": scope_id,
+                    "key": key,
+                    "value_json": value,
+                    "updated_by": updated_by,
+                }
+                for key, value in parameters.items()
+            ]
+            insert_stmt = pg_insert(ConfigParameter).values(rows)
+            upsert_stmt = insert_stmt.on_conflict_do_update(
+                constraint="uq_config_scope_key",
+                set_={
+                    "value_json": insert_stmt.excluded.value_json,
+                    "updated_by": insert_stmt.excluded.updated_by,
+                },
             )
+            await db.execute(upsert_stmt)
+            await db.commit()
+            return parameters
+
+        # Postgres UNIQUE (scope, scope_id, key) treats NULL scope_id values as
+        # distinct, so global-scope batch upserts cannot rely on ON CONFLICT.
+        keys = list(parameters.keys())
+        existing_result = await db.execute(
+            select(ConfigParameter).where(
+                ConfigParameter.scope == scope,
+                ConfigParameter.scope_id.is_(None),
+                ConfigParameter.key.in_(keys),
+            )
+        )
+        existing_by_key: dict[str, list[ConfigParameter]] = {}
+        for row in existing_result.scalars().all():
+            existing_by_key.setdefault(row.key, []).append(row)
+
+        new_rows: list[ConfigParameter] = []
+        for key, value in parameters.items():
+            matched = existing_by_key.get(key)
+            if matched:
+                for row in matched:
+                    row.value_json = value
+                    row.updated_by = updated_by
+            else:
+                new_rows.append(
+                    ConfigParameter(
+                        scope=scope,
+                        scope_id=None,
+                        key=key,
+                        value_json=value,
+                        updated_by=updated_by,
+                    )
+                )
+
+        if new_rows:
+            db.add_all(new_rows)
+        await db.commit()
         return parameters
 
     @staticmethod
