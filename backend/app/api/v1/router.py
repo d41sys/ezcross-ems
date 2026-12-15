@@ -78,6 +78,9 @@ from app.api.v1.endpoints.scenarios import router as scenarios_router
 from app.api.v1.endpoints.schedules import router as schedules_router
 from app.api.v1.endpoints.simulations import router as simulations_router
 from app.api.v1.endpoints.sizing import router as sizing_router
+from app.api.v1.endpoints.stochastic_stability import (
+    router as stochastic_stability_router,
+)
 from app.api.v1.endpoints.strategies import router as strategies_router
 from app.api.v1.endpoints.tariffs import router as tariffs_router
 from app.api.v1.endpoints.study_pipelines import router as study_pipelines_router
@@ -155,3 +158,4 @@ api_router.include_router(grid_code_vvo_router)
 api_router.include_router(community_markets_router)
 api_router.include_router(dso_deferral_router)
 api_router.include_router(system_adequacy_router)
+api_router.include_router(stochastic_stability_router)

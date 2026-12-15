@@ -84,6 +84,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/community-markets', label: 'Community Markets', icon: CommunityEnvIcon },
     { href: '/dashboard/dso-deferral', label: 'DSO Deferral & DLR', icon: TransformerWorkbenchIcon },
     { href: '/dashboard/system-adequacy', label: 'System adequacy', icon: MonitoringWorkbenchIcon },
+    { href: '/dashboard/stochastic-stability', label: 'Stochastic & Stability', icon: OptimizationAlgorithmsIcon },
   ],
 ]
 
