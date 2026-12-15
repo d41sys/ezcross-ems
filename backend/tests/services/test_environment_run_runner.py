@@ -25,6 +25,8 @@ from app.repositories import environment_run as run_repo
 from app.services.environment_run_runner import run_environment_run
 from tests.conftest import TestSession
 
+pytestmark = pytest.mark.db
+
 # Synthetic test data — two simple simulation rows
 _SIMULATION_ROW_1 = {
     "id": "row-1",

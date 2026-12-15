@@ -51,15 +51,21 @@ jobs:
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync mypy app/
       - run: uv run --no-sync alembic upgrade head
-      - name: pytest + coverage
+      - name: pytest + coverage (parallel pure + sequential DB)
         # Quarantined tests (#73).
         # sys.monitoring tracer: the default C tracer slows the numeric suites ~3x.
+        # Pin BLAS/OpenMP to 1 thread per xdist worker to avoid oversubscription.
         env:
           COVERAGE_CORE: sysmon
-        run: >-
-          uv run --no-sync pytest -q -m "not validation"
-          --cov=app --cov-report=term-missing --cov-fail-under=55
-          --deselect tests/test_forecast_tasks_api.py::test_forecast_covariates_crawl
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          uv run --no-sync pytest -q -n auto -m "not validation and not db" \
+            --cov=app --cov-report=
+          uv run --no-sync pytest -q -m "not validation and db" \
+            --cov=app --cov-append --cov-report=term-missing --cov-fail-under=55 \
+            --deselect tests/test_forecast_tasks_api.py::test_forecast_covariates_crawl
       - name: ezcross-engine tests
         # The engine is installed editable in the backend env; pyomo + highspy let the
         # district/network MILP tests run instead of skipping.
