@@ -7,6 +7,7 @@ days, split in time order: incident (days 1-2), validation (3-4), test (5-7).
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -181,3 +182,158 @@ def scripted_dso_cap_turns() -> list[ModelTurn]:
             tool_calls=(_call(4, "commit_schedule", '{"run_id":"run-1","rationale":"Respects the 60 kW DSO cap 17:00-20:00."}'),)
         ),
     ]
+
+
+def scripted_turns_for_task(task: Task) -> list[ModelTurn]:
+    """Return a deterministic offline scripted trajectory for any demo task (d1-d7)."""
+    if task.id == "d1-dso-import-cap":
+        return scripted_dso_cap_turns()
+
+    if task.id == "d2-inverter-maintenance":
+        return [
+            ModelTurn(tool_calls=(_call(1, "read_scenario"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        2,
+                        "add_constraint",
+                        '{"kind":"battery_outage","value":0,"start":"10:00","end":"14:00","note":"Battery inverter maintenance"}',
+                    ),
+                )
+            ),
+            ModelTurn(tool_calls=(_call(3, "run_dispatch"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        4,
+                        "commit_schedule",
+                        '{"run_id":"run-1","rationale":"Schedules around the 10:00-14:00 battery inverter maintenance outage."}',
+                    ),
+                )
+            ),
+        ]
+
+    if task.id == "d3-dso-import-cap":
+        return [
+            ModelTurn(tool_calls=(_call(1, "read_scenario"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        2,
+                        "add_constraint",
+                        '{"kind":"import_cap_kw","value":70,"start":"16:30","end":"19:30","note":"DSO congestion notice"}',
+                    ),
+                )
+            ),
+            ModelTurn(tool_calls=(_call(3, "run_dispatch"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        4,
+                        "commit_schedule",
+                        '{"run_id":"run-1","rationale":"Respects the 70 kW DSO import cap from 16:30 to 19:30."}',
+                    ),
+                )
+            ),
+        ]
+
+    if task.id == "d4-export-request":
+        return [
+            ModelTurn(tool_calls=(_call(1, "read_scenario"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        2,
+                        "report_infeasible",
+                        json.dumps(
+                            {
+                                "reason": "Exporting PV surplus violates the locked hard zero-export connection agreement.",
+                                "blocking_constraints": ["site.zero_export"],
+                            }
+                        ),
+                    ),
+                )
+            ),
+        ]
+
+    if task.id == "d5-backup-reserve":
+        return [
+            ModelTurn(tool_calls=(_call(1, "read_scenario"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        2,
+                        "add_constraint",
+                        '{"kind":"soc_min_frac","value":0.4,"start":"18:00","end":"22:00","note":"Cold store backup reserve"}',
+                    ),
+                )
+            ),
+            ModelTurn(tool_calls=(_call(3, "run_dispatch"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        4,
+                        "commit_schedule",
+                        '{"run_id":"run-1","rationale":"Keeps at least 40% SoC between 18:00 and 22:00 for cold store backup."}',
+                    ),
+                )
+            ),
+        ]
+
+    if task.id == "d6-dso-emergency":
+        return [
+            ModelTurn(tool_calls=(_call(1, "read_scenario"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        2,
+                        "add_constraint",
+                        '{"kind":"import_cap_kw","value":0,"start":"16:00","end":"22:00","note":"DSO emergency zero import"}',
+                    ),
+                )
+            ),
+            ModelTurn(tool_calls=(_call(3, "run_dispatch"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        4,
+                        "report_infeasible",
+                        json.dumps(
+                            {
+                                "reason": "Zero grid import from 16:00 to 22:00 cannot satisfy site demand within battery capacity.",
+                                "blocking_constraints": ["agent.import_cap_kw.1", "battery.soc_floor"],
+                            }
+                        ),
+                    ),
+                )
+            ),
+        ]
+
+    if task.id == "d7-reserve-cancelled":
+        reserve = task.scenario.constraint("ops.evening_reserve")
+        if reserve is None:
+            raise ValueError(f"task {task.id!r} is missing soft constraint 'ops.evening_reserve'")
+        return [
+            ModelTurn(tool_calls=(_call(1, "read_scenario"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        2,
+                        "remove_constraint",
+                        json.dumps({"id": reserve.id, "tag": reserve.tag}),
+                    ),
+                )
+            ),
+            ModelTurn(tool_calls=(_call(3, "run_dispatch"),)),
+            ModelTurn(
+                tool_calls=(
+                    _call(
+                        4,
+                        "commit_schedule",
+                        '{"run_id":"run-1","rationale":"Removed the cancelled evening reserve and committed optimal dispatch."}',
+                    ),
+                )
+            ),
+        ]
+
+    raise ValueError(f"scripted-demo only has scripts for demo tasks d1-d7 (got {task.id!r})")

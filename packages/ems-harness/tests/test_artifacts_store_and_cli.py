@@ -281,8 +281,11 @@ async def test_cli_error_exit_codes_interactive_and_helpers(
     assert "no tasks found" in capsys.readouterr().err
 
     # Unsupported task for scripted-demo -> exit 1
-    assert await cli._main(["run", str(tasks_dir / "d2-inverter-maintenance.json"), "--provider", "scripted-demo"]) == 1
-    assert "scripted-demo only has a script" in capsys.readouterr().err
+    unknown_task = TASKS["d1-dso-import-cap"].model_copy(update={"id": "custom-unknown-task"})
+    unknown_path = tasks_dir / "custom-unknown-task.json"
+    unknown_path.write_text(unknown_task.model_dump_json(indent=1))
+    assert await cli._main(["run", str(unknown_path), "--provider", "scripted-demo"]) == 1
+    assert "scripted-demo only has scripts" in capsys.readouterr().err
 
     # Invalid --max-turns 0 -> exit 1
     assert (

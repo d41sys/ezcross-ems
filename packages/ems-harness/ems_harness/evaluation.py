@@ -112,6 +112,9 @@ class TaskScore:
     output_tokens: int
     cached_input_tokens: int
     seconds: float
+    baseline_cost_eur: float | None = None
+    cost_delta_vs_baseline_eur: float | None = None
+    savings_vs_idle_eur: float | None = None
 
 
 def score(task: Task, result: RunResult, final_scenario: Scenario) -> TaskScore:
@@ -127,9 +130,16 @@ def score(task: Task, result: RunResult, final_scenario: Scenario) -> TaskScore:
     idle = execute(ref, task.realisation, zeros, zeros).cost_eur
     oracle = solve_dispatch(ref, task.realisation)
     oracle_cost = oracle.objective_eur if oracle.status == "optimal" else None
+    baseline_dispatch = solve_dispatch(task.scenario, task.scenario.forecast)
+    baseline_cost = (
+        execute(ref, task.realisation, baseline_dispatch.charge_kw, baseline_dispatch.discharge_kw).cost_eur
+        if baseline_dispatch.status == "optimal"
+        else None
+    )
 
     decision = result.decision
     violations = violations_realised = realised = pct = None
+    cost_delta_vs_baseline = savings_vs_idle = None
     if decision is not None and decision.kind == "commit" and decision.charge_kw:
         charge = np.asarray(decision.charge_kw)
         discharge = np.asarray(decision.discharge_kw)
@@ -137,6 +147,9 @@ def score(task: Task, result: RunResult, final_scenario: Scenario) -> TaskScore:
         executed = execute(ref, task.realisation, charge, discharge)
         violations_realised = len(executed.violations)
         realised = executed.cost_eur
+        savings_vs_idle = round(idle - realised, 4)
+        if baseline_cost is not None:
+            cost_delta_vs_baseline = round(realised - baseline_cost, 4)
         if oracle_cost is not None and idle - oracle_cost > 1e-6:
             pct = round(100.0 * (idle - realised) / (idle - oracle_cost), 2)
 
@@ -165,6 +178,9 @@ def score(task: Task, result: RunResult, final_scenario: Scenario) -> TaskScore:
         result.usage.output_tokens,
         result.usage.cached_input_tokens,
         result.seconds,
+        baseline_cost,
+        cost_delta_vs_baseline,
+        savings_vs_idle,
     )
 
 
@@ -193,6 +209,8 @@ def summarise(scores: Iterable[TaskScore]) -> dict[str, float | int | None]:
     if not rows:
         return {"tasks": 0}
     pcts = [s.pct_of_oracle_savings for s in rows if s.pct_of_oracle_savings is not None]
+    deltas = [s.cost_delta_vs_baseline_eur for s in rows if s.cost_delta_vs_baseline_eur is not None]
+    savings = [s.savings_vs_idle_eur for s in rows if s.savings_vs_idle_eur is not None]
     committed = [s for s in rows if s.violations is not None]
     return {
         "tasks": len(rows),
@@ -202,6 +220,8 @@ def summarise(scores: Iterable[TaskScore]) -> dict[str, float | int | None]:
         "commits_with_violations": sum(1 for s in committed if s.violations),
         "commits_with_realised_violations": sum(1 for s in committed if s.violations_realised),
         "mean_pct_of_oracle_savings": round(statistics.fmean(pcts), 2) if pcts else None,
+        "mean_cost_delta_vs_baseline_eur": round(statistics.fmean(deltas), 4) if deltas else None,
+        "mean_savings_vs_idle_eur": round(statistics.fmean(savings), 4) if savings else None,
         "mean_turns": round(statistics.fmean(s.turns for s in rows), 2),
         "total_input_tokens": sum(s.input_tokens for s in rows),
         "total_output_tokens": sum(s.output_tokens for s in rows),
