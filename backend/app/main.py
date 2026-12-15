@@ -1,11 +1,15 @@
 import logging
+import math
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -189,6 +193,30 @@ app = FastAPI(
 # Rate limiter — shared instance from core.rate_limit
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
+
+
+def _sanitize_non_finite(value: Any) -> Any:
+    """Recursively stringify non-finite floats so error payloads stay JSON-safe."""
+    if isinstance(value, float):
+        return str(value) if not math.isfinite(value) else value
+    if isinstance(value, dict):
+        return {k: _sanitize_non_finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_non_finite(item) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_non_finite(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    """Return HTTP 422 even when validation errors echo non-finite floats (NaN/Inf)."""
+    sanitized = _sanitize_non_finite(jsonable_encoder(exc.errors()))
+    return JSONResponse(status_code=422, content={"detail": sanitized})
+
 
 # RequestIDMiddleware must be added before SecurityHeadersMiddleware
 app.add_middleware(RequestIDMiddleware)

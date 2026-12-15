@@ -1,10 +1,18 @@
-"""Experiment model comparison payload builders and metric validators."""
+"""Experiment service helpers: ownership checks, CSV sanitization, and model comparisons."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, TypedDict
+
+from fastapi import HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.repositories.building import get_buildings_by_ids
+from app.repositories.environment import get_environment
+from app.repositories.experiment_repository import get_experiment
+from app.repositories.lec import get_lec
 
 ModelStatus = Literal["available", "unavailable"]
 
@@ -13,6 +21,123 @@ MAX_SMAPE = 200.0
 MAX_R2 = 1.0
 _RMSE_MAE_TOLERANCE = 1e-9
 _VALID_STATUSES = frozenset({"available", "unavailable"})
+_CSV_ALWAYS_FORMULA_PREFIXES = ("=", "@", "\t", "\r")
+_CSV_SIGNED_PREFIXES = ("+", "-")
+
+
+def _is_plain_finite_number(text: str) -> bool:
+    if "_" in text:
+        return False
+    try:
+        return math.isfinite(float(text))
+    except ValueError:
+        return False
+
+
+def sanitize_csv_cell(value: Any) -> Any:
+    """Neutralize CSV formula injection (OWASP CWE-1236) on string cells.
+
+    Prefixes string values starting with ``=``, ``@``, ``+``, ``-``, ``\\t``, or
+    ``\\r`` (including after leading ASCII whitespace) with a single quote ``'``.
+    Numeric primitives (``int``, ``float``, ``bool``) and plain finite signed
+    numeric strings (such as ``"-12.5"``) are preserved untouched.
+    """
+    if not isinstance(value, str) or not value:
+        return value
+    if value[0] in _CSV_ALWAYS_FORMULA_PREFIXES:
+        return f"'{value}"
+    stripped = value.lstrip(" \t\r\n\x00\x0b\x0c")
+    if not stripped:
+        return value
+    if stripped[0] in _CSV_ALWAYS_FORMULA_PREFIXES:
+        return f"'{value}"
+    if stripped[0] in _CSV_SIGNED_PREFIXES and not _is_plain_finite_number(stripped):
+        return f"'{value}"
+    return value
+
+
+async def validate_experiment_references(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    environment_id: int | None,
+    optimization_scope: str | None,
+    building_ids: Sequence[int] | None,
+    lec_id: int | None,
+    forecast_source_experiment_id: int | None,
+) -> None:
+    """Verify tenant ownership of every entity referenced by an experiment.
+
+    Raises uniform HTTP 404 errors whether a referenced record does not exist
+    or belongs to another tenant, preventing cross-tenant existence oracles.
+    """
+    if environment_id is not None:
+        env = await get_environment(db, environment_id)
+        if env is None or env.user_id != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Environment not found",
+            )
+
+    if building_ids and (
+        optimization_scope == "building" or optimization_scope is None
+    ):
+        unique_ids = list(dict.fromkeys(building_ids))
+        if environment_id is not None:
+            found = await get_buildings_by_ids(
+                db, unique_ids, environment_id=environment_id
+            )
+            if len(found) != len(unique_ids):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Building not found",
+                )
+        else:
+            found = await get_buildings_by_ids(db, unique_ids)
+            if len(found) != len(unique_ids):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Building not found",
+                )
+            for b_env_id in {b.environment_id for b in found}:
+                b_env = await get_environment(db, b_env_id)
+                if b_env is None or b_env.user_id != user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Building not found",
+                    )
+
+    if lec_id is not None and (
+        optimization_scope == "lec" or optimization_scope is None
+    ):
+        if environment_id is not None:
+            lec = await get_lec(db, lec_id, environment_id=environment_id)
+            if lec is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="LEC not found",
+                )
+        else:
+            lec = await get_lec(db, lec_id)
+            if lec is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="LEC not found",
+                )
+            lec_env = await get_environment(db, lec.environment_id)
+            if lec_env is None or lec_env.user_id != user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="LEC not found",
+                )
+
+    if forecast_source_experiment_id is not None:
+        src_exp = await get_experiment(db, forecast_source_experiment_id)
+        if src_exp is None or src_exp.created_by != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Forecast source experiment not found",
+            )
 
 
 class ModelComparisonEntry(TypedDict):
