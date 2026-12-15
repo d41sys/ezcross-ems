@@ -15,6 +15,7 @@ export * from '@/lib/api/flexibility'
 export * from '@/lib/api/forecast-tasks'
 export * from '@/lib/api/market-prices'
 export * from '@/lib/api/ngsi-ld'
+export * from '@/lib/api/champion-challenger'
 export * from '@/lib/api/site-map'
 export {
   getDatasets,

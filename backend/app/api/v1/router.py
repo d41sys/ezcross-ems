@@ -14,6 +14,9 @@ from app.api.v1.endpoints.baseline_delta import router as baseline_delta_router
 from app.api.v1.endpoints.benchmark_report import router as benchmark_report_router
 from app.api.v1.endpoints.building_profiles import router as building_profiles_router
 from app.api.v1.endpoints.buildings import router as buildings_router
+from app.api.v1.endpoints.champion_challenger import (
+    router as champion_challenger_router,
+)
 from app.api.v1.endpoints.comparisons import router as comparisons_router
 from app.api.v1.endpoints.compliance import router as compliance_router
 from app.api.v1.endpoints.confidence_intervals import (
@@ -91,6 +94,7 @@ api_router.include_router(notifications_router)
 api_router.include_router(alerts_router)
 api_router.include_router(forecast_tasks_router)
 api_router.include_router(flexibility_router)
+api_router.include_router(champion_challenger_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
 api_router.include_router(market_prices_router)

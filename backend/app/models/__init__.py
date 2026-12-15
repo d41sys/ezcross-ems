@@ -34,6 +34,10 @@ from app.models.explanation_artifact import (
     ExplanationBlock,
 )
 from app.models.forecast_actual import ForecastActual
+from app.models.forecast_champion import (
+    ForecastChampionPolicy,
+    ForecastPromotionEvent,
+)
 from app.models.forecast_task import ForecastTask
 from app.models.lec import LEC
 from app.models.notification import Notification
@@ -60,6 +64,8 @@ __all__ = [
     "CounterfactualRun",
     "Experiment",
     "ExperimentSchedule",
+    "ForecastChampionPolicy",
+    "ForecastPromotionEvent",
     "ForecastTask",
     "ConfigParameter",
     "Building",

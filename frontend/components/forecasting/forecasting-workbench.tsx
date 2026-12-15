@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { BarChart2, Calendar, Check, ChevronDown, Database, ListPlus, Pencil, Play, RefreshCw, X } from '@/components/ui/solar-icons'
+import NextLink from 'next/link'
+import { BarChart2, Calendar, Check, ChevronDown, Database, ListPlus, Pencil, Play, RefreshCw, Trophy, X } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,
@@ -48,6 +49,7 @@ import {
   WEATHER_MODELS,
   modelLabel,
 } from './forecast-options'
+import { ChampionLeaderboardPanel } from './champion-leaderboard-panel'
 import { CovariateCrawl } from './covariate-crawl'
 import { ModelConfig } from './model-config'
 import { ProfilePreview } from './profile-preview'
@@ -152,6 +154,16 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
           )
         }
         description="Profile history, pick a model, run it and compare the runs side by side."
+        actions={
+          wb.taskId ? (
+            <Button asChild variant="outline" size="sm">
+              <NextLink href={`/dashboard/forecasting-leaderboard?taskId=${wb.taskId}`}>
+                <Trophy className="size-3.5" aria-hidden="true" />
+                Champion leaderboard
+              </NextLink>
+            </Button>
+          ) : undefined
+        }
       />
       {wb.typeResetNotice && (
         <Alert
@@ -672,6 +684,10 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
         hasSavedSchedule={wb.hasSavedSchedule}
         onDeleteRun={wb.deleteRun}
       />
+
+      {wb.taskId != null && (
+        <ChampionLeaderboardPanel taskId={wb.taskId} token={token} compact />
+      )}
 
       <DetailedAnalysisDrawer
         open={wb.drawerOpen}

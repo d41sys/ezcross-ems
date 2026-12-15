@@ -1,3 +1,4 @@
+import type { TaskLeaderboardResponse } from '@/lib/api/champion-challenger'
 import type { Dataset } from '@/lib/api/datasets'
 import type { DriftReport, Experiment, ExperimentResults } from '@/lib/api/experiments'
 import type { EDAProfile, ForecastDataCrawl, ForecastModelCatalog, ForecastSeriesDay, ForecastTask, ForecastTaskRun } from '@/lib/api/forecast-tasks'
@@ -425,5 +426,74 @@ export const forecastDataCrawl: ForecastDataCrawl = {
     { feature: 'irradiance', variable: 'shortwave_radiation', min: 0, mean: 118.3, max: 512 },
     { feature: 'direct_irradiance', variable: 'direct_radiation', min: 0, mean: 61.7, max: 344 },
     { feature: 'diffuse_irradiance', variable: 'diffuse_radiation', min: 0, mean: 56.6, max: 190 },
+  ],
+}
+
+/** Champion/challenger leaderboard fixture for task 7. */
+export const taskLeaderboard: TaskLeaderboardResponse = {
+  forecast_task_id: 7,
+  forecast_task_name: 'Amsterdam-Noord community demand',
+  forecast_type: 'electric_demand',
+  higher_is_better: false,
+  policy: {
+    id: 1,
+    forecast_task_id: 7,
+    primary_metric: 'rmse',
+    min_improvement_pct: 2.0,
+    auto_promote_enabled: true,
+    retrain_cron: '0 2 * * *',
+    champion_experiment_id: 93,
+    champion_algorithm: 'quantile_gbm',
+    champion_metric_value: 5.12,
+    last_evaluated_at: '2024-03-15T10:06:15Z',
+    created_at: '2024-03-01T08:00:00Z',
+    updated_at: '2024-03-15T10:06:15Z',
+  },
+  leaderboard: [
+    {
+      rank: 1,
+      experiment_id: 93,
+      experiment_name: 'Run 2',
+      algorithm: 'quantile_gbm',
+      primary_metric: 'rmse',
+      primary_metric_value: 5.12,
+      metrics: { smape: 7.9, mae: 3.84, rmse: 5.12, r2: 0.91, pinball: 0.061, crps: null },
+      delta_vs_champion: 0,
+      improvement_pct_vs_champion: 0,
+      beats_threshold: false,
+      role: 'champion',
+      completed_at: '2024-03-15T10:06:10Z',
+    },
+    {
+      rank: 2,
+      experiment_id: 92,
+      experiment_name: 'Run 1',
+      algorithm: 'seasonal_naive',
+      primary_metric: 'rmse',
+      primary_metric_value: 7.03,
+      metrics: { smape: 6.8, mae: 5.21, rmse: 7.03, r2: 0.84, pinball: null, crps: null },
+      delta_vs_champion: 1.91,
+      improvement_pct_vs_champion: -37.3,
+      beats_threshold: false,
+      role: 'challenger',
+      completed_at: '2024-03-15T09:58:20Z',
+    },
+  ],
+  promotion_history: [
+    {
+      id: 1,
+      forecast_task_id: 7,
+      trigger: 'auto_evaluate',
+      previous_algorithm: 'seasonal_naive',
+      previous_experiment_id: 92,
+      previous_metric_value: 7.03,
+      new_algorithm: 'quantile_gbm',
+      new_experiment_id: 93,
+      new_metric_value: 5.12,
+      metric_name: 'rmse',
+      improvement_pct: 27.17,
+      reason: 'LightGBM quantile improved RMSE by 27.17% over Seasonal naive (threshold 2.0%).',
+      created_at: '2024-03-15T10:06:15Z',
+    },
   ],
 }
