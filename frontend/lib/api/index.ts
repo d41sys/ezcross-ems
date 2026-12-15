@@ -41,5 +41,6 @@ export type {
   DatasetQualityReport,
 } from '@/lib/api/datasets'
 export * from '@/lib/api/tariffs'
+export * from '@/lib/api/research-analytics'
 export { getDatasets, getDataset, getDatasetPreview, uploadDataset, deleteDataset, downloadDataset } from '@/lib/api/datasets'
 export type { Dataset, DatasetPreview, FileType } from '@/lib/api/datasets'

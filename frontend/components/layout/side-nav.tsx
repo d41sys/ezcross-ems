@@ -43,7 +43,8 @@ export interface NavItem {
 /** The pages of the Home tab. Home has no left panel; the header names these pages to screen readers. */
 export const HOME_NAV: NavItem[][] = [
   [
-    { href: '/dashboard', label: 'Dashboard', icon: HomeWorkbenchIcon },
+    { href: '/dashboard', label: 'Dashboard', icon: HomeWorkbenchIcon, exact: true },
+    { href: '/dashboard/analytics-studio', label: 'Analytics Studio', icon: DriversChartIcon },
     { href: '/environments', label: 'Environments', icon: EnvironmentsIcon },
     { href: '/dashboard/portfolio', label: 'Portfolio & Reports', icon: DriversChartIcon },
   ],

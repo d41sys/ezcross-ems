@@ -48,6 +48,9 @@ from app.api.v1.endpoints.portfolio_reports import (
     router as portfolio_reports_router,
 )
 from app.api.v1.endpoints.regulation import router as regulation_router
+from app.api.v1.endpoints.research_analytics import (
+    router as research_analytics_router,
+)
 from app.api.v1.endpoints.rule_extraction import router as rule_extraction_router
 from app.api.v1.endpoints.scenarios import router as scenarios_router
 from app.api.v1.endpoints.schedules import router as schedules_router
@@ -106,3 +109,4 @@ api_router.include_router(market_prices_router)
 api_router.include_router(ngsi_ld_router)
 api_router.include_router(tariffs_router)
 api_router.include_router(integrations_router)
+api_router.include_router(research_analytics_router)
