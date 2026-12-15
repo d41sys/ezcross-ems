@@ -33,6 +33,7 @@ from app.api.v1.endpoints.datasets import router as datasets_router
 from app.api.v1.endpoints.district_planning import router as district_planning_router
 from app.api.v1.endpoints.dispatch_studies import router as dispatch_studies_router
 from app.api.v1.endpoints.dro_dispatch import router as dro_dispatch_router
+from app.api.v1.endpoints.dso_deferral import router as dso_deferral_router
 from app.api.v1.endpoints.engines import router as engines_router
 from app.api.v1.endpoints.environments import router as environments_router
 from app.api.v1.endpoints.ev_depot import router as ev_depot_router
@@ -147,3 +148,4 @@ api_router.include_router(p2x_hydrogen_router)
 api_router.include_router(thermal_systems_router)
 api_router.include_router(grid_code_vvo_router)
 api_router.include_router(community_markets_router)
+api_router.include_router(dso_deferral_router)

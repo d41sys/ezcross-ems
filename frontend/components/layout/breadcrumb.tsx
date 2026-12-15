@@ -54,6 +54,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'thermal-systems': 'Thermal & WKO',
   'grid-code-vvo': 'Grid Code & VVO',
   'community-markets': 'Community Markets',
+  'dso-deferral': 'DSO Deferral & DLR',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */
