@@ -13,7 +13,7 @@ import ast
 import asyncio
 import math
 import os
-import time
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1071,12 +1071,14 @@ class TestAlgorithmComparisonServiceHardening:
     ) -> None:
         shared_meta = {"solver": "fast", "nested": {"x": 1}}
 
+        release_slow = threading.Event()
+
         def _mutating_fast(inp: ProblemInputs) -> Solution:
             inp.demand_forecast[0] = 9999.0
             return _make_solution(algorithm="fast", cost_eur=2.0, metadata=shared_meta)
 
         def _slow(_inp: ProblemInputs) -> Solution:
-            time.sleep(0.3)
+            release_slow.wait(timeout=2.0)
             return _make_solution(algorithm="slow", cost_eur=1.0)
 
         fake_algos: dict[str, OptimizationAlgorithm] = {
@@ -1087,9 +1089,12 @@ class TestAlgorithmComparisonServiceHardening:
 
         inputs = _make_problem_inputs()
         service = AlgorithmComparisonService()
-        result = await service.compare_algorithms(
-            inputs, ["fast", "slow"], timeout_seconds=0.05
-        )
+        try:
+            result = await service.compare_algorithms(
+                inputs, ["fast", "slow"], timeout_seconds=0.02
+            )
+        finally:
+            release_slow.set()
 
         # Caller's ProblemInputs was not mutated by _mutating_fast
         assert inputs.demand_forecast[0] == 2.0

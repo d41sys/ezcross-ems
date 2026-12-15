@@ -1,11 +1,13 @@
-"""AST layer-conformance and unit tests for auth, compliance, and agent_sessions."""
+"""Unit and HTTP contract tests for auth, compliance, and agent_sessions.
+
+AST layer-conformance checks are centralized in
+``tests/test_architecture_conformance.py``.
+"""
 
 from __future__ import annotations
 
-import ast
 import os
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -59,107 +61,9 @@ from app.services.compliance_endpoint_service import (  # noqa: E402
     get_compliance_endpoint_service,
 )
 
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
-ENDPOINT_DIR = BACKEND_ROOT / "app" / "api" / "v1" / "endpoints"
-SERVICES_DIR = BACKEND_ROOT / "app" / "services"
-
-TARGET_ENDPOINT_FILES = (
-    ENDPOINT_DIR / "auth.py",
-    ENDPOINT_DIR / "compliance.py",
-    ENDPOINT_DIR / "agent_sessions.py",
-)
-
-FORBIDDEN_DB_ATTR_CALLS = frozenset(
-    {
-        "execute",
-        "commit",
-        "add",
-        "refresh",
-        "delete",
-        "flush",
-        "scalar",
-        "scalars",
-        "rollback",
-    }
-)
-
-
 # ---------------------------------------------------------------------------
-# 1. AST layer-conformance tests
+# 1. HTTP route contract tests
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("endpoint_path", TARGET_ENDPOINT_FILES, ids=lambda p: p.name)
-def test_endpoint_has_no_sqlalchemy_or_direct_db_calls(endpoint_path: Path) -> None:
-    """Endpoints must contain zero SQLAlchemy imports or direct DB session calls."""
-    source = endpoint_path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(endpoint_path))
-
-    sqlalchemy_imports: list[str] = []
-    repository_imports: list[str] = []
-    forbidden_calls: list[str] = []
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "sqlalchemy" or alias.name.startswith("sqlalchemy."):
-                    sqlalchemy_imports.append(
-                        f"line {node.lineno}: import {alias.name}"
-                    )
-                if alias.name.startswith("app.repositories"):
-                    repository_imports.append(
-                        f"line {node.lineno}: import {alias.name}"
-                    )
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            if mod == "sqlalchemy" or mod.startswith("sqlalchemy."):
-                sqlalchemy_imports.append(f"line {node.lineno}: from {mod} import ...")
-            if mod.startswith("app.repositories"):
-                repository_imports.append(f"line {node.lineno}: from {mod} import ...")
-        elif isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Name) and func.id == "select":
-                forbidden_calls.append(f"line {node.lineno}: select(...)")
-            elif isinstance(func, ast.Attribute):
-                if func.attr in FORBIDDEN_DB_ATTR_CALLS and (
-                    isinstance(func.value, ast.Name) and func.value.id == "db"
-                ):
-                    forbidden_calls.append(
-                        f"line {node.lineno}: {func.value.id}.{func.attr}(...)"
-                    )
-
-    assert not sqlalchemy_imports, (
-        f"Forbidden SQLAlchemy imports in {endpoint_path.name}: {sqlalchemy_imports}"
-    )
-    assert not repository_imports, (
-        f"Forbidden repository imports in {endpoint_path.name}: {repository_imports}"
-    )
-    assert not forbidden_calls, (
-        f"Forbidden direct DB calls in {endpoint_path.name}: {forbidden_calls}"
-    )
-
-
-@pytest.mark.parametrize(
-    "module_path",
-    (ENDPOINT_DIR / "auth.py", SERVICES_DIR / "auth_service.py"),
-    ids=lambda p: p.name,
-)
-def test_auth_modules_have_no_broad_except_exception(module_path: Path) -> None:
-    """Auth endpoint and service must not use bare `except:` or `except Exception`."""
-    tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
-    broad_handlers: list[int] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ExceptHandler):
-            if node.type is None:
-                broad_handlers.append(node.lineno)
-            elif isinstance(node.type, ast.Name) and node.type.id in {
-                "Exception",
-                "BaseException",
-            }:
-                broad_handlers.append(node.lineno)
-    assert not broad_handlers, (
-        f"Broad exception handler(s) found in {module_path.name} at lines {broad_handlers}"
-    )
 
 
 def test_endpoint_routers_preserve_exact_http_contracts() -> None:

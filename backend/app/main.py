@@ -9,12 +9,11 @@ from fastapi import FastAPI
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from app.api.v1.router import api_router
 from app.core.config import settings
@@ -196,14 +195,20 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # ty
 
 
 def _sanitize_non_finite(value: Any) -> Any:
-    """Recursively stringify non-finite floats so error payloads stay JSON-safe."""
+    """Recursively replace non-finite floats so JSONResponse(allow_nan=False) never crashes."""
     if isinstance(value, float):
-        return str(value) if not math.isfinite(value) else value
+        if math.isnan(value):
+            return "NaN"
+        if math.isinf(value):
+            return "Infinity" if value > 0 else "-Infinity"
+        return value
     if isinstance(value, dict):
         return {k: _sanitize_non_finite(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_sanitize_non_finite(item) for item in value]
     if isinstance(value, tuple):
+        return tuple(_sanitize_non_finite(item) for item in value)
+    if isinstance(value, (set, frozenset)):
         return [_sanitize_non_finite(item) for item in value]
     return value
 
@@ -214,7 +219,7 @@ async def request_validation_exception_handler(
     exc: RequestValidationError,
 ) -> JSONResponse:
     """Return HTTP 422 even when validation errors echo non-finite floats (NaN/Inf)."""
-    sanitized = _sanitize_non_finite(jsonable_encoder(exc.errors()))
+    sanitized = _sanitize_non_finite(jsonable_encoder(_sanitize_non_finite(exc.errors())))
     return JSONResponse(status_code=422, content={"detail": sanitized})
 
 

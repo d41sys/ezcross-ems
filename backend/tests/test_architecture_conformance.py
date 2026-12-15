@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 BACKEND_DIR: Path = REPO_ROOT / "backend"
 BACKEND_APP_DIR: Path = BACKEND_DIR / "app"
@@ -648,3 +650,274 @@ def test_architecture_adr_and_doc_links_resolve() -> None:
     assert not broken_links, "Broken relative Markdown links:\n" + "\n".join(
         broken_links
     )
+
+
+# ---------------------------------------------------------------------------
+# 5. Thin endpoint & service AST hygiene (consolidated from layer suites)
+# ---------------------------------------------------------------------------
+
+FORBIDDEN_DB_METHODS: frozenset[str] = frozenset(
+    {
+        "execute",
+        "scalars",
+        "scalar",
+        "scalar_one",
+        "scalar_one_or_none",
+        "add",
+        "add_all",
+        "delete",
+        "commit",
+        "flush",
+        "rollback",
+        "refresh",
+        "merge",
+        "begin",
+        "begin_nested",
+    }
+)
+
+_UNQUALIFIED_FORBIDDEN_DB_METHODS: frozenset[str] = frozenset(
+    {
+        "execute",
+        "scalars",
+        "scalar",
+        "scalar_one",
+        "scalar_one_or_none",
+        "add_all",
+        "commit",
+        "flush",
+        "rollback",
+        "refresh",
+        "merge",
+        "begin",
+        "begin_nested",
+    }
+)
+
+THIN_LAYER_ENDPOINTS: tuple[str, ...] = (
+    "backend/app/api/v1/endpoints/agent.py",
+    "backend/app/api/v1/endpoints/agent_sessions.py",
+    "backend/app/api/v1/endpoints/algorithm_comparison.py",
+    "backend/app/api/v1/endpoints/auth.py",
+    "backend/app/api/v1/endpoints/benchmark_report.py",
+    "backend/app/api/v1/endpoints/compliance.py",
+    "backend/app/api/v1/endpoints/environments.py",
+    "backend/app/api/v1/endpoints/explanations.py",
+    "backend/app/api/v1/endpoints/rule_extraction.py",
+    "backend/app/api/v1/endpoints/simulations.py",
+)
+
+NO_REPO_IMPORT_ENDPOINTS: tuple[str, ...] = (
+    "backend/app/api/v1/endpoints/agent.py",
+    "backend/app/api/v1/endpoints/agent_sessions.py",
+    "backend/app/api/v1/endpoints/auth.py",
+    "backend/app/api/v1/endpoints/benchmark_report.py",
+    "backend/app/api/v1/endpoints/compliance.py",
+    "backend/app/api/v1/endpoints/explanations.py",
+)
+
+NO_ORM_OR_DB_MODULE_ENDPOINTS: tuple[str, ...] = (
+    "backend/app/api/v1/endpoints/agent.py",
+    "backend/app/api/v1/endpoints/benchmark_report.py",
+    "backend/app/api/v1/endpoints/explanations.py",
+)
+
+STRICT_UNQUALIFIED_DB_CALL_ENDPOINTS: frozenset[str] = frozenset(
+    {
+        "backend/app/api/v1/endpoints/algorithm_comparison.py",
+        "backend/app/api/v1/endpoints/rule_extraction.py",
+    }
+)
+
+NO_BROAD_EXCEPT_MODULES: tuple[str, ...] = (
+    "backend/app/api/v1/endpoints/agent.py",
+    "backend/app/api/v1/endpoints/algorithm_comparison.py",
+    "backend/app/api/v1/endpoints/auth.py",
+    "backend/app/api/v1/endpoints/benchmark_report.py",
+    "backend/app/api/v1/endpoints/environments.py",
+    "backend/app/api/v1/endpoints/explanations.py",
+    "backend/app/api/v1/endpoints/rule_extraction.py",
+    "backend/app/api/v1/endpoints/simulations.py",
+    "backend/app/services/agent_endpoint_service.py",
+    "backend/app/services/algorithm_comparison_endpoint_service.py",
+    "backend/app/services/auth_service.py",
+    "backend/app/services/benchmark_report_service.py",
+    "backend/app/services/environment_endpoint_service.py",
+    "backend/app/services/explanation_endpoint_service.py",
+    "backend/app/services/rule_extraction_service.py",
+    "backend/app/services/simulation_endpoint_service.py",
+)
+
+NO_SUPPRESSION_MODULES: tuple[str, ...] = (
+    "backend/app/api/v1/endpoints/agent.py",
+    "backend/app/api/v1/endpoints/benchmark_report.py",
+    "backend/app/api/v1/endpoints/environments.py",
+    "backend/app/api/v1/endpoints/explanations.py",
+    "backend/app/api/v1/endpoints/simulations.py",
+    "backend/app/services/agent_endpoint_service.py",
+    "backend/app/services/benchmark_report_service.py",
+    "backend/app/services/environment_endpoint_service.py",
+    "backend/app/services/explanation_endpoint_service.py",
+    "backend/app/services/simulation_endpoint_service.py",
+)
+
+
+def _is_broad_exception_handler(handler: ast.ExceptHandler) -> bool:
+    if handler.type is None:
+        return True
+    if isinstance(handler.type, ast.Name) and handler.type.id in {
+        "Exception",
+        "BaseException",
+    }:
+        return True
+    if isinstance(handler.type, ast.Tuple):
+        return any(
+            isinstance(elt, ast.Name) and elt.id in {"Exception", "BaseException"}
+            for elt in handler.type.elts
+        )
+    return False
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    THIN_LAYER_ENDPOINTS,
+    ids=lambda p: Path(p).name,
+)
+def test_thin_endpoints_have_no_sqlalchemy_or_direct_db_calls(rel_path: str) -> None:
+    """Consolidated endpoints must not import SQLAlchemy or perform direct DB calls."""
+    endpoint_path = REPO_ROOT / rel_path
+    tree = ast.parse(
+        endpoint_path.read_text(encoding="utf-8"), filename=str(endpoint_path)
+    )
+
+    sqlalchemy_imports: list[str] = []
+    direct_db_calls: list[str] = []
+    select_calls: list[str] = []
+    strict_unqualified = rel_path in STRICT_UNQUALIFIED_DB_CALL_ENDPOINTS
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "sqlalchemy" or alias.name.startswith("sqlalchemy."):
+                    sqlalchemy_imports.append(f"line {node.lineno}: {alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "sqlalchemy" or module.startswith("sqlalchemy."):
+                sqlalchemy_imports.append(f"line {node.lineno}: {module}")
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "select":
+                select_calls.append(f"line {node.lineno}: select(...)")
+            elif isinstance(func, ast.Attribute):
+                if func.attr == "select":
+                    select_calls.append(f"line {node.lineno}: .select(...)")
+                if (
+                    isinstance(func.value, ast.Name)
+                    and func.value.id == "db"
+                    and func.attr in FORBIDDEN_DB_METHODS
+                ):
+                    direct_db_calls.append(f"line {node.lineno}: db.{func.attr}(...)")
+                elif func.attr in (
+                    FORBIDDEN_DB_METHODS
+                    if strict_unqualified
+                    else _UNQUALIFIED_FORBIDDEN_DB_METHODS
+                ):
+                    direct_db_calls.append(f"line {node.lineno}: .{func.attr}(...)")
+
+    assert not sqlalchemy_imports, (
+        f"Forbidden SQLAlchemy imports in {rel_path}: {sqlalchemy_imports}"
+    )
+    assert not select_calls, f"Forbidden select() calls in {rel_path}: {select_calls}"
+    assert not direct_db_calls, (
+        f"Forbidden direct DB calls in {rel_path}: {direct_db_calls}"
+    )
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    NO_REPO_IMPORT_ENDPOINTS,
+    ids=lambda p: Path(p).name,
+)
+def test_thin_endpoints_do_not_import_repositories(rel_path: str) -> None:
+    """Thin endpoints must delegate through services rather than importing repositories."""
+    endpoint_path = REPO_ROOT / rel_path
+    tree = ast.parse(
+        endpoint_path.read_text(encoding="utf-8"), filename=str(endpoint_path)
+    )
+
+    repo_imports: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "app.repositories" or alias.name.startswith(
+                    "app.repositories."
+                ):
+                    repo_imports.append(f"line {node.lineno}: {alias.name}")
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "app.repositories" or module.startswith("app.repositories."):
+                repo_imports.append(f"line {node.lineno}: {module}")
+
+    assert not repo_imports, (
+        f"Forbidden repository imports in {rel_path}: {repo_imports}"
+    )
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    NO_ORM_OR_DB_MODULE_ENDPOINTS,
+    ids=lambda p: Path(p).name,
+)
+def test_thin_endpoints_do_not_import_domain_orm_or_database_module(
+    rel_path: str,
+) -> None:
+    """Adapter endpoints must not import app.core.database or non-User ORM models."""
+    endpoint_path = REPO_ROOT / rel_path
+    tree = ast.parse(
+        endpoint_path.read_text(encoding="utf-8"), filename=str(endpoint_path)
+    )
+
+    forbidden_imports: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "app.core.database":
+                forbidden_imports.append(f"line {node.lineno}: {module}")
+            if module.startswith("app.models.") and module != "app.models.user":
+                forbidden_imports.append(f"line {node.lineno}: {module}")
+
+    assert not forbidden_imports, (
+        f"Forbidden ORM/database imports in {rel_path}: {forbidden_imports}"
+    )
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    NO_BROAD_EXCEPT_MODULES,
+    ids=lambda p: Path(p).name,
+)
+def test_layer_modules_have_no_broad_exception_handlers(rel_path: str) -> None:
+    """Consolidated endpoints/services must not use bare except or except Exception."""
+    module_path = REPO_ROOT / rel_path
+    tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
+    broad_handlers = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ExceptHandler) and _is_broad_exception_handler(node)
+    ]
+    assert not broad_handlers, (
+        f"Broad exception handler(s) found in {rel_path} at lines {broad_handlers}"
+    )
+
+
+@pytest.mark.parametrize(
+    "rel_path",
+    NO_SUPPRESSION_MODULES,
+    ids=lambda p: Path(p).name,
+)
+def test_layer_modules_have_no_lint_or_type_suppressions(rel_path: str) -> None:
+    """Consolidated endpoints/services must not contain inline noqa or type: ignore."""
+    module_path = REPO_ROOT / rel_path
+    source = module_path.read_text(encoding="utf-8")
+    assert "type: ignore" not in source, f"Found 'type: ignore' in {rel_path}"
+    assert "noqa" not in source, f"Found 'noqa' in {rel_path}"

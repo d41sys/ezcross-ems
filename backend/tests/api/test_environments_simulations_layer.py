@@ -1,4 +1,7 @@
-"""Layer-conformance and unit tests for environments and simulations endpoints/services.
+"""Unit and HTTP contract tests for environments and simulations endpoints/services.
+
+AST layer-conformance and suppression checks are centralized in
+``tests/test_architecture_conformance.py``.
 
 Run standalone without PostgreSQL via:
     pytest --noconftest tests/api/test_environments_simulations_layer.py
@@ -6,12 +9,10 @@ Run standalone without PostgreSQL via:
 
 from __future__ import annotations
 
-import ast
 import importlib
 import io
 import os
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -19,24 +20,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import FastAPI, HTTPException, UploadFile
 from httpx import ASGITransport, AsyncClient
-
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
-ENVIRONMENTS_ENDPOINT_PATH = (
-    BACKEND_ROOT / "app" / "api" / "v1" / "endpoints" / "environments.py"
-)
-SIMULATIONS_ENDPOINT_PATH = (
-    BACKEND_ROOT / "app" / "api" / "v1" / "endpoints" / "simulations.py"
-)
-ENVIRONMENT_SERVICE_PATH = (
-    BACKEND_ROOT / "app" / "services" / "environment_endpoint_service.py"
-)
-SIMULATION_SERVICE_PATH = (
-    BACKEND_ROOT / "app" / "services" / "simulation_endpoint_service.py"
-)
-
-_FORBIDDEN_DB_METHODS = frozenset(
-    {"execute", "commit", "add", "refresh", "delete", "flush"}
-)
 
 
 def _ensure_settings_env() -> None:
@@ -76,97 +59,8 @@ def _load_endpoint_modules() -> tuple[Any, Any, Any]:
 
 
 # ---------------------------------------------------------------------------
-# AST Layer-Conformance & Hygiene Tests
+# HTTP Route Contract Tests
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "endpoint_path",
-    [ENVIRONMENTS_ENDPOINT_PATH, SIMULATIONS_ENDPOINT_PATH],
-    ids=["environments.py", "simulations.py"],
-)
-def test_endpoint_has_no_sqlalchemy_or_direct_db_calls(endpoint_path: Path) -> None:
-    """Endpoint modules must not import SQLAlchemy or perform direct DB operations."""
-    source = endpoint_path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(endpoint_path))
-
-    sqlalchemy_imports: list[str] = []
-    direct_db_calls: list[str] = []
-    select_calls: list[str] = []
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "sqlalchemy" or alias.name.startswith("sqlalchemy."):
-                    sqlalchemy_imports.append(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module == "sqlalchemy" or module.startswith("sqlalchemy."):
-                sqlalchemy_imports.append(module)
-        elif isinstance(node, ast.Call):
-            func = node.func
-            if isinstance(func, ast.Name) and func.id == "select":
-                select_calls.append(f"line {node.lineno}: select(...)")
-            elif isinstance(func, ast.Attribute):
-                if func.attr == "select":
-                    select_calls.append(f"line {node.lineno}: .{func.attr}(...)")
-                if (
-                    isinstance(func.value, ast.Name)
-                    and func.value.id == "db"
-                    and func.attr in _FORBIDDEN_DB_METHODS
-                ):
-                    direct_db_calls.append(f"line {node.lineno}: db.{func.attr}(...)")
-                elif func.attr in {"execute", "commit", "refresh", "flush"}:
-                    direct_db_calls.append(f"line {node.lineno}: .{func.attr}(...)")
-
-    assert sqlalchemy_imports == [], (
-        f"Forbidden SQLAlchemy imports in {endpoint_path.name}: {sqlalchemy_imports}"
-    )
-    assert select_calls == [], (
-        f"Forbidden select() calls in {endpoint_path.name}: {select_calls}"
-    )
-    assert direct_db_calls == [], (
-        f"Forbidden direct DB calls in {endpoint_path.name}: {direct_db_calls}"
-    )
-
-
-@pytest.mark.parametrize(
-    "module_path",
-    [
-        ENVIRONMENTS_ENDPOINT_PATH,
-        SIMULATIONS_ENDPOINT_PATH,
-        ENVIRONMENT_SERVICE_PATH,
-        SIMULATION_SERVICE_PATH,
-    ],
-    ids=[
-        "environments.py",
-        "simulations.py",
-        "environment_endpoint_service.py",
-        "simulation_endpoint_service.py",
-    ],
-)
-def test_modules_have_no_suppressions_or_broad_exception_handlers(
-    module_path: Path,
-) -> None:
-    """Touched endpoints and new services must not use type:ignore, noqa, or broad except Exception."""
-    source = module_path.read_text(encoding="utf-8")
-    assert "type: ignore" not in source, f"Found 'type: ignore' in {module_path.name}"
-    assert "noqa" not in source, f"Found 'noqa' in {module_path.name}"
-
-    tree = ast.parse(source, filename=str(module_path))
-    broad_handlers: list[int] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ExceptHandler):
-            if node.type is None:
-                broad_handlers.append(node.lineno)
-            elif isinstance(node.type, ast.Name) and node.type.id in {
-                "Exception",
-                "BaseException",
-            }:
-                broad_handlers.append(node.lineno)
-    assert broad_handlers == [], (
-        f"Found broad exception handlers in {module_path.name} at lines {broad_handlers}"
-    )
 
 
 def test_router_routes_contract_preserved() -> None:

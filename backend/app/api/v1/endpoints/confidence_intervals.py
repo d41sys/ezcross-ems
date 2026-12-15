@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.schemas._validators import STRICT_REQUEST_CONFIG
 from app.services.optimization.confidence_intervals import compute_confidence_intervals
 from app.services.optimization.schemas import ProblemInputs
 
@@ -25,6 +26,8 @@ logger = logging.getLogger(__name__)
 class ConfidenceIntervalRequest(BaseModel):
     """Request schema for confidence interval computation."""
 
+    model_config = STRICT_REQUEST_CONFIG
+
     inputs: ProblemInputs
     algorithm_name: str = Field(
         ..., description="Algorithm to run (must be 'sac' or 'ppo')"
@@ -33,7 +36,9 @@ class ConfidenceIntervalRequest(BaseModel):
         default=3, ge=1, le=10, description="Number of independent runs"
     )
     seeds: list[int] | None = Field(
-        default=None, description="Random seeds for each run (optional)"
+        default=None,
+        max_length=10,
+        description="Random seeds for each run (optional)",
     )
 
 

@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 _CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _ALLOWED_URL_SCHEMES = frozenset({"http", "https"})
+MAX_SHAREABLE_LINK_LENGTH = 8_192
 
 
 def _sanitize_finite_float(value: Any) -> float | None:
@@ -402,7 +403,7 @@ def decode_shareable_link(url: str) -> dict[str, Any] | None:
     Returns:
         Decoded comparison state, or None if invalid
     """
-    if not isinstance(url, str):
+    if not isinstance(url, str) or len(url) > MAX_SHAREABLE_LINK_LENGTH:
         return None
     try:
         parsed = urllib.parse.urlparse(url)
@@ -418,8 +419,8 @@ def decode_shareable_link(url: str) -> dict[str, Any] | None:
         # Verify integrity
         payload = algorithms_str + "|" + metrics_str
         expected_sig = hashlib.sha256(payload.encode()).hexdigest()[:8]
-        if signature and not hmac.compare_digest(signature, expected_sig):
-            logger.warning("Shareable link signature mismatch — possible tampering")
+        if not signature or not hmac.compare_digest(signature, expected_sig):
+            logger.warning("Shareable link missing or mismatched signature")
             return None
 
         algorithms = algorithms_str.split(",")

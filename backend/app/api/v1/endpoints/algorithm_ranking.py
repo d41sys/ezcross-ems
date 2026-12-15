@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.core.deps import get_current_user
 from app.models.user import User
+from app.schemas._validators import STRICT_REQUEST_CONFIG
 from app.services.optimization.algorithm_ranking import (
     RankingCriteria,
     get_ranking_presets,
@@ -26,6 +27,8 @@ logger = logging.getLogger(__name__)
 class AlgorithmMetrics(BaseModel):
     """Metrics for a single algorithm."""
 
+    model_config = STRICT_REQUEST_CONFIG
+
     algorithm: str = Field(..., description="Algorithm name")
     cost_eur: float | None = Field(None, description="Total cost in EUR")
     solve_time_s: float | None = Field(None, description="Runtime in seconds")
@@ -37,8 +40,10 @@ class AlgorithmMetrics(BaseModel):
 class RankingRequest(BaseModel):
     """Request schema for algorithm ranking."""
 
+    model_config = STRICT_REQUEST_CONFIG
+
     algorithm_results: list[AlgorithmMetrics] = Field(
-        ..., min_length=1, description="Algorithm results to rank"
+        ..., min_length=1, max_length=100, description="Algorithm results to rank"
     )
     cost_weight: float = Field(default=0.25, ge=0.0, le=1.0, description="Cost weight")
     speed_weight: float = Field(
@@ -51,7 +56,9 @@ class RankingRequest(BaseModel):
         default=0.25, ge=0.0, le=1.0, description="Explainability weight"
     )
     custom_explainability: dict[str, float] | None = Field(
-        default=None, description="Custom explainability scores (0-1) per algorithm"
+        default=None,
+        max_length=100,
+        description="Custom explainability scores (0-1) per algorithm",
     )
 
 

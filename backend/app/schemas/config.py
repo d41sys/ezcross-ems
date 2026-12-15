@@ -3,6 +3,12 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from app.schemas._validators import (
+    STRICT_REQUEST_CONFIG,
+    FiniteJsonDict,
+    FiniteJsonValue,
+)
+
 ConfigScope = Literal["global", "workspace", "environment"]
 
 
@@ -20,7 +26,9 @@ class ConfigParameterRead(BaseModel):
 
 
 class ConfigParameterUpdate(BaseModel):
-    value_json: Any
+    model_config = STRICT_REQUEST_CONFIG
+
+    value_json: FiniteJsonValue
     description: str | None = None
     scope: ConfigScope = "global"
     scope_id: int | None = None
@@ -44,4 +52,6 @@ class ScopedParameters(BaseModel):
     /buildings/{id}/parameters, /assets/{id}/parameters.
     """
 
-    parameters: dict[str, Any]
+    model_config = STRICT_REQUEST_CONFIG
+
+    parameters: FiniteJsonDict

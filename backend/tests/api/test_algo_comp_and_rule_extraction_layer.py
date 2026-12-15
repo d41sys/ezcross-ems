@@ -1,21 +1,19 @@
-"""Layer-conformance and unit tests for algorithm_comparison and rule_extraction.
+"""Unit and HTTP contract tests for algorithm_comparison and rule_extraction.
+
+AST layer-conformance checks are centralized in
+``tests/test_architecture_conformance.py``.
 
 Verifies:
-1. AST layer conformance: zero SQLAlchemy imports, zero direct DB operations,
-   and zero broad ``except Exception`` catches in both endpoint files (and zero
-   broad ``except Exception`` catches in the extracted services).
-2. Full service-layer unit coverage (ownership, status validation, error
+1. Full service-layer unit coverage (ownership, status validation, error
    mapping, Redis degradation, KPI persistence, heuristic rule extraction).
-3. FastAPI route contract parity (status codes, detail messages, response
+2. FastAPI route contract parity (status codes, detail messages, response
    shapes, and ``Depends(get_db)`` override compatibility) under
    ``pytest --noconftest``.
 """
 
 from __future__ import annotations
 
-import ast
 import os
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -48,34 +46,6 @@ from app.services.algorithm_comparison_service import (  # noqa: E402
     AlgorithmComparisonService,
 )
 from app.services.counterfactual_service import CounterfactualService  # noqa: E402
-
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
-ENDPOINT_FILES = [
-    BACKEND_ROOT / "app/api/v1/endpoints/algorithm_comparison.py",
-    BACKEND_ROOT / "app/api/v1/endpoints/rule_extraction.py",
-]
-SERVICE_FILES = [
-    BACKEND_ROOT / "app/services/algorithm_comparison_endpoint_service.py",
-    BACKEND_ROOT / "app/services/rule_extraction_service.py",
-]
-
-FORBIDDEN_DB_METHODS = frozenset(
-    {
-        "execute",
-        "commit",
-        "add",
-        "add_all",
-        "refresh",
-        "delete",
-        "flush",
-        "rollback",
-        "scalars",
-        "scalar",
-        "scalar_one",
-        "scalar_one_or_none",
-    }
-)
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -193,93 +163,8 @@ def _patch_ownership_chain(
     monkeypatch.setattr(module, "get_environment", AsyncMock(return_value=environment))
 
 
-def _is_broad_exception_handler(handler: ast.ExceptHandler) -> bool:
-    if handler.type is None:
-        return True
-    if isinstance(handler.type, ast.Name) and handler.type.id in {
-        "Exception",
-        "BaseException",
-    }:
-        return True
-    if isinstance(handler.type, ast.Tuple):
-        return any(
-            isinstance(elt, ast.Name) and elt.id in {"Exception", "BaseException"}
-            for elt in handler.type.elts
-        )
-    return False
-
-
 # ---------------------------------------------------------------------------
-# 1. AST Layer-Conformance Tests
-# ---------------------------------------------------------------------------
-
-
-class TestAstLayerConformance:
-    """Enforce strict endpoint/service layer separation via AST inspection."""
-
-    @pytest.mark.parametrize("endpoint_path", ENDPOINT_FILES, ids=lambda p: p.name)
-    def test_no_sqlalchemy_imports_in_endpoints(self, endpoint_path: Path) -> None:
-        tree = ast.parse(endpoint_path.read_text(encoding="utf-8"))
-        sqlalchemy_imports: list[str] = []
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.name == "sqlalchemy" or alias.name.startswith(
-                        "sqlalchemy."
-                    ):
-                        sqlalchemy_imports.append(alias.name)
-            elif isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                if module == "sqlalchemy" or module.startswith("sqlalchemy."):
-                    sqlalchemy_imports.append(module)
-
-        assert sqlalchemy_imports == [], (
-            f"{endpoint_path.name} must not import SQLAlchemy: {sqlalchemy_imports}"
-        )
-
-    @pytest.mark.parametrize("endpoint_path", ENDPOINT_FILES, ids=lambda p: p.name)
-    def test_no_direct_db_calls_or_select_in_endpoints(
-        self, endpoint_path: Path
-    ) -> None:
-        tree = ast.parse(endpoint_path.read_text(encoding="utf-8"))
-        violations: list[str] = []
-
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if isinstance(func, ast.Name) and func.id == "select":
-                violations.append(f"line {node.lineno}: select()")
-            elif isinstance(func, ast.Attribute):
-                if func.attr == "select" or func.attr in FORBIDDEN_DB_METHODS:
-                    violations.append(f"line {node.lineno}: .{func.attr}()")
-
-        assert violations == [], (
-            f"{endpoint_path.name} must not execute direct DB calls: {violations}"
-        )
-
-    @pytest.mark.parametrize(
-        "file_path",
-        ENDPOINT_FILES + SERVICE_FILES,
-        ids=lambda p: p.name,
-    )
-    def test_no_broad_except_exception(self, file_path: Path) -> None:
-        tree = ast.parse(file_path.read_text(encoding="utf-8"))
-        broad_catches = [
-            f"line {node.lineno}"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ExceptHandler) and _is_broad_exception_handler(node)
-        ]
-
-        assert broad_catches == [], (
-            f"{file_path.name} must not use broad except Exception/bare except: "
-            f"{broad_catches}"
-        )
-
-
-# ---------------------------------------------------------------------------
-# 2. Algorithm Comparison Service Unit Tests
+# 1. Algorithm Comparison Service Unit Tests
 # ---------------------------------------------------------------------------
 
 

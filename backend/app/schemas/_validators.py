@@ -16,8 +16,8 @@ def _reject_blank_str(value: str) -> str:
     return value
 
 
-def _reject_non_finite_json_mapping(value: dict[str, Any]) -> dict[str, Any]:
-    """Iteratively reject NaN/Inf floats anywhere inside a JSON object."""
+def _reject_non_finite_json_value(value: Any) -> Any:
+    """Iteratively reject NaN/Inf floats anywhere inside a JSON value."""
     stack: list[Any] = [value]
     while stack:
         current = stack.pop()
@@ -33,9 +33,16 @@ def _reject_non_finite_json_mapping(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
+def _reject_non_finite_json_mapping(value: dict[str, Any]) -> dict[str, Any]:
+    """Iteratively reject NaN/Inf floats anywhere inside a JSON object."""
+    _reject_non_finite_json_value(value)
+    return value
+
+
 NonBlankStr = Annotated[str, AfterValidator(_reject_blank_str)]
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 NonNegativeFiniteFloat = Annotated[float, Field(ge=0.0, allow_inf_nan=False)]
 FiniteJsonDict = Annotated[
     dict[str, Any], AfterValidator(_reject_non_finite_json_mapping)
 ]
+FiniteJsonValue = Annotated[Any, AfterValidator(_reject_non_finite_json_value)]
