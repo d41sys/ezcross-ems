@@ -49,12 +49,12 @@ import {
   getEnvironments,
   type ElccSynergyResponse,
   type Environment,
-  type EnvironmentHydrationMetadata,
   type LdesDunkelflauteResponse,
   type LdesTechnology,
   type TelemetryIntegrityResponse,
   type WindIec61400Response,
 } from '@/lib/api'
+import type { EnvironmentHydrationMetadata } from '@/lib/api/system-adequacy'
 import {
   buildElccPreset,
   buildLdesPreset,

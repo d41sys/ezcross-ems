@@ -50,7 +50,6 @@ import {
   type Environment,
   type FuelSwitchingEtsRequest,
   type FuelSwitchingEtsResponse,
-  type HydratedEnvironmentInfo,
   type SteamAirFlexRequest,
   type SteamAirFlexResponse,
   type UrbanPublicFlexRequest,
@@ -58,6 +57,7 @@ import {
   type WaterPumpingRequest,
   type WaterPumpingResponse,
 } from '@/lib/api'
+import type { HydratedEnvironmentInfo } from '@/lib/api/industrial-municipal'
 
 type TabId = 'fuel-switching' | 'steam-air' | 'water-pumping' | 'urban-public'
 

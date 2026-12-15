@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: 38e09db58552bc8413a5fc06178edc7302ff264015e871cbc772fbe7c01b64f3
+// Contract SHA-256: d90830e6f7c86a5e7e0237c512ee5d99e08bf23929f915093bd1f82fce09d012
 
-export const OPENAPI_CONTRACT_SHA256 = '38e09db58552bc8413a5fc06178edc7302ff264015e871cbc772fbe7c01b64f3' as const
+export const OPENAPI_CONTRACT_SHA256 = 'd90830e6f7c86a5e7e0237c512ee5d99e08bf23929f915093bd1f82fce09d012' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -72,9 +72,12 @@ export interface AlgorithmRecommendationResponse {
 
 export interface AlgorithmResultSummary {
   cost_eur?: number | null
+  curtailed_during_zero_export_kwh?: number | null
   error?: string | null
   grid_export_kwh?: number | null
   grid_import_kwh?: number | null
+  grid_limit_breach_steps?: number | null
+  max_import_utilization_pct?: number | null
   metadata?: Record<string, unknown>
   name: string
   peak_import_kw?: number | null
@@ -84,6 +87,7 @@ export interface AlgorithmResultSummary {
   solve_time_s?: number | null
   status: string
   violations?: number | null
+  zero_export_window_steps?: number | null
 }
 
 export interface AlgorithmSummary {
@@ -882,10 +886,14 @@ export interface HTTPValidationError {
 }
 
 export interface HistoricalCrawlRequest {
+  attribute?: string | null
+  broker_url?: string | null
   end_date: string
   endpoint: string
+  entity_id?: string | null
   provider?: 'ioe'
   start_date: string
+  tenant?: string | null
 }
 
 export interface HourlyExplanationResponse {
@@ -1069,7 +1077,11 @@ export interface ShapSummaryResponse {
 
 export interface SimulationComparisonRequest {
   algorithms: string[]
+  grid_export_limit_profile_kw?: number[] | null
+  grid_import_limit_profile_kw?: number[] | null
+  grid_limit_kw?: number | null
   timeout_seconds?: number
+  zero_export_hours?: number[] | null
 }
 
 export interface SimulationComparisonResponse {

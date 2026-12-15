@@ -46,6 +46,7 @@ _assert_safe_test_database(TEST_DATABASE_URL)
 test_engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
 TestSession = async_sessionmaker(test_engine, expire_on_commit=False)
 
+
 def _build_clean_sql() -> TextClause:
     table_names = ", ".join(f'"{table.name}"' for table in Base.metadata.sorted_tables)
     return text(f"TRUNCATE TABLE {table_names} CASCADE")

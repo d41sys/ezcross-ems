@@ -108,7 +108,9 @@ def _build_base_lp_matrices(
     """Construct objective vector, sparse equality triplets, RHS, and bounds."""
     n_base = 5 * n_steps
     has_peak_var = demand_charge_eur_per_kw > 0.0
-    n_vars = n_base + (n_steps if allow_pv_curtailment else 0) + (1 if has_peak_var else 0)
+    n_vars = (
+        n_base + (n_steps if allow_pv_curtailment else 0) + (1 if has_peak_var else 0)
+    )
     c = np.zeros(n_vars, dtype=np.float64)
     bounds: list[tuple[float, float]] = []
 

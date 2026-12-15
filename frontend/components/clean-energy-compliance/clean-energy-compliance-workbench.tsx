@@ -57,7 +57,6 @@ import {
   getEnvironments,
   getSriCatalogue,
   type Environment,
-  type EnvironmentHydrationInfo,
   type EpbdComplianceGate,
   type EpbdPreset,
   type EpbdSriResponse,
@@ -67,6 +66,7 @@ import {
   type PpaHedgeResponse,
   type SriCatalogueResponse,
 } from '@/lib/api'
+import type { EnvironmentHydrationInfo } from '@/lib/api/clean-energy-compliance'
 
 type ComplianceTab = 'epbd-sri' | 'hourly-goo' | 'ppa-hedge'
 

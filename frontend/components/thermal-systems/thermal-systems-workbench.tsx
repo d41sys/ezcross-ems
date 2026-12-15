@@ -54,9 +54,9 @@ import {
   type BivalentHybridHpResponse,
   type ChpSystemResponse,
   type Environment,
-  type HydratedEnvironmentInfo,
   type StratifiedTesResponse,
 } from '@/lib/api'
+import type { HydratedEnvironmentInfo } from '@/lib/api/thermal-systems'
 import {
   ATES_SAMPLE_LABEL,
   ATES_SAMPLE_PRESET,

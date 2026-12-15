@@ -54,8 +54,8 @@ import {
   type P2PAuctionResponse,
   type P2PMechanism,
   type TariffFairnessResponse,
-  type TariffType,
 } from '@/lib/api'
+import type { TariffType } from '@/lib/api/community-markets'
 import {
   MECHANISM_LABELS,
   P2P_PRESETS,

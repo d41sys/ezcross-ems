@@ -68,6 +68,11 @@ export * from '@/lib/api/renewable-thermal-hubs'
 export * from '@/lib/api/transport-hubs'
 export * from '@/lib/api/heavy-industry-offshore'
 export * from '@/lib/api/agri-bipv-desalination'
-export { getDatasets, getDataset, getDatasetPreview, uploadDataset, deleteDataset, downloadDataset } from '@/lib/api/datasets'
-export type { Dataset, DatasetPreview, FileType } from '@/lib/api/datasets'
 export * from '@/lib/api/ev-depot'
+
+// Explicit disambiguation for helper type names shared across domain modules
+export type { SiteValidationIssue } from '@/lib/api/study-pipelines'
+export type { EnvironmentHydrationInfo } from '@/lib/api/asset-diagnostics'
+export type { HydratedEnvironmentInfo } from '@/lib/api/p2x-hydrogen'
+export type { TariffType } from '@/lib/api/tariffs'
+export type { EnvironmentHydrationMetadata } from '@/lib/api/grid-code-vvo'

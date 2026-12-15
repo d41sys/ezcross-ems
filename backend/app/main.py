@@ -219,7 +219,9 @@ async def request_validation_exception_handler(
     exc: RequestValidationError,
 ) -> JSONResponse:
     """Return HTTP 422 even when validation errors echo non-finite floats (NaN/Inf)."""
-    sanitized = _sanitize_non_finite(jsonable_encoder(_sanitize_non_finite(exc.errors())))
+    sanitized = _sanitize_non_finite(
+        jsonable_encoder(_sanitize_non_finite(exc.errors()))
+    )
     return JSONResponse(status_code=422, content={"detail": sanitized})
 
 

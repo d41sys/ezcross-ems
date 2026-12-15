@@ -56,9 +56,9 @@ import {
   type BipvSmartGlazingResponse,
   type Environment,
   type GlazingControlMode,
-  type HydratedEnvironmentInfo,
   type SwroDesalinationResponse,
 } from '@/lib/api'
+import type { HydratedEnvironmentInfo } from '@/lib/api/agri-bipv-desalination'
 
 type StudioTab = 'agrivoltaics' | 'bipv' | 'swro'
 
