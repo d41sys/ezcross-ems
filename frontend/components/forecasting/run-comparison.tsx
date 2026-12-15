@@ -30,8 +30,10 @@ import {
   TooltipTrigger,
 } from '@/components/ui'
 import type { ForecastMetric, ForecastTaskRun, ForecastType } from '@/lib/api/forecast-tasks'
+import { formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { FORECAST_TYPE_LABELS, FORECAST_TYPE_OPTIONS, modelLabel } from './forecast-options'
+import { computeSkillScores } from './results/run-data'
 
 const METRIC_ROWS: { id: ForecastMetric; label: string }[] = [
   { id: 'mae', label: 'MAE' },
@@ -258,6 +260,10 @@ export interface RunComparisonProps {
   hasSavedSchedule?: boolean
   /** Deletes a finished or failed run after a confirmation. */
   onDeleteRun?: (experimentId: number) => Promise<void>
+  /** Optional seasonal-naive baseline metrics used to show a Skill vs Naive comparison row. */
+  baselineMetrics?: Record<string, number> | null
+  /** Short label describing the reference baseline (e.g. "vs 24h seasonal naive"). */
+  baselineLabel?: string
 }
 
 /**
@@ -274,6 +280,8 @@ export function RunComparison({
   cancellingSchedule = false,
   hasSavedSchedule = false,
   onDeleteRun,
+  baselineMetrics = null,
+  baselineLabel,
 }: RunComparisonProps) {
   const [deleting, setDeleting] = useState<ForecastTaskRun | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
@@ -291,6 +299,30 @@ export function RunComparison({
 
   const ordered = runs.filter((run) => typeOf(run) === type).sort((a, b) => a.experiment_id - b.experiment_id)
   const best = bestRunMetrics(ordered)
+  const naiveRunMetrics =
+    ordered.find(
+      (run) =>
+        (run.model_id === 'seasonal_naive' || run.chosen_model_id === 'seasonal_naive') &&
+        typeof run.metrics?.rmse === 'number' &&
+        Number.isFinite(run.metrics.rmse),
+    )?.metrics ?? null
+  const referenceBaseline = baselineMetrics ?? (naiveRunMetrics as Record<string, number> | null)
+  const skillByRunId = new Map<number, number | null>()
+  let bestSkill: number | undefined
+  for (const run of ordered) {
+    let skill: number | null = null
+    if (referenceBaseline && run.metrics) {
+      skill = computeSkillScores(run.metrics as Record<string, number>, referenceBaseline).rmseSkillPct
+    } else if (run.baseline && run.baseline.baseline_mae > 1e-12) {
+      skill = (1 - run.baseline.model_mae / run.baseline.baseline_mae) * 100
+    }
+    skillByRunId.set(run.experiment_id, skill)
+    if (skill !== null && Number.isFinite(skill) && (bestSkill === undefined || skill > bestSkill)) {
+      bestSkill = skill
+    }
+  }
+  const showSkillRow = bestSkill !== undefined
+  const totalMetricRows = METRIC_ROWS.length + (showSkillRow ? 1 : 0)
   const latestFinished = [...ordered].reverse().find((run) => run.status === 'completed')
   const showScheduled = scheduled != null && type === forecastType
   const newest = ordered[ordered.length - 1]?.experiment_id
@@ -427,7 +459,7 @@ export function RunComparison({
                 {showScheduled && scheduled && (
                   rowIndex === 0 ? (
                     // One cell spans the metric rows: the countdown until the scheduled run starts.
-                    <TableCell numeric rowSpan={METRIC_ROWS.length} className="align-middle">
+                    <TableCell numeric rowSpan={totalMetricRows} className="align-middle">
                       <Stack gap={2} align="end">
                         <Countdown scheduled={scheduled} />
                         {onCancelSchedule && (
@@ -444,6 +476,39 @@ export function RunComparison({
                 )}
               </TableRow>
             ))}
+            {showSkillRow && (
+              <TableRow>
+                <TableCell
+                  className="sticky left-0 z-10 bg-(--surface-default) font-medium"
+                  title={baselineLabel ?? 'RMSE skill vs seasonal-naive baseline'}
+                >
+                  Skill vs Naive
+                </TableCell>
+                {ordered.map((run) => {
+                  const skill = skillByRunId.get(run.experiment_id) ?? null
+                  const isBest = skill !== null && ordered.length > 1 && skill === bestSkill && skill > 0
+                  return (
+                    <TableCell key={run.experiment_id} numeric>
+                      {skill !== null && Number.isFinite(skill) ? (
+                        <Text
+                          as="span"
+                          size="xs"
+                          weight={isBest ? 'semibold' : undefined}
+                          tone={skill > 0 ? 'success' : skill < 0 ? 'danger' : 'default'}
+                          className={cn('tabular-nums', isBest && 'font-bold')}
+                        >
+                          {`${skill > 0 ? '+' : ''}${formatNumber(skill, 1)}%`}
+                        </Text>
+                      ) : ACTIVE.has(run.status) ? (
+                        <Spinner size="xs" ariaLabel={`Run ${run.experiment_id} in progress`} className="ml-auto" />
+                      ) : (
+                        <Text as="span" tone="muted">—</Text>
+                      )}
+                    </TableCell>
+                  )
+                })}
+              </TableRow>
+            )}
           </TableBody>
         </Table>
       )}

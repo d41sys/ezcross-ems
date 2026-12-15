@@ -52,4 +52,13 @@ describe('EnvironmentsClient', () => {
     expect(screen.getByRole('link', { name: /amsterdam district environment/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /rotterdam lec environment/i })).toBeInTheDocument()
   })
+
+  it('offers an inline New environment action in the empty state', async () => {
+    vi.mocked(getEnvironments).mockResolvedValueOnce([])
+    render(<EnvironmentsClient />)
+
+    expect(await screen.findByText('No environments yet')).toBeInTheDocument()
+    // One button in the header and one inline inside the empty state.
+    expect(screen.getAllByRole('button', { name: /new environment/i }).length).toBeGreaterThanOrEqual(2)
+  })
 })

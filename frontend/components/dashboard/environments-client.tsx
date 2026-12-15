@@ -108,7 +108,13 @@ function EnvironmentCard({ env }: { env: Environment }) {
 }
 
 /** The searchable grid of environments. */
-function EnvironmentList({ environments }: { environments: Environment[] }) {
+function EnvironmentList({
+  environments,
+  onCreate,
+}: {
+  environments: Environment[]
+  onCreate: () => void
+}) {
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<KindFilter>('ALL')
   const needle = query.trim().toLowerCase()
@@ -126,7 +132,18 @@ function EnvironmentList({ environments }: { environments: Environment[] }) {
           size="compact"
           icon={<BuildingEnvIcon />}
           title="No environments yet"
-          description="Use the button above to create your first environment."
+          description="Create your first environment to model buildings, energy communities, and assets."
+          action={
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
+              onClick={onCreate}
+            >
+              <PlusWorkbenchIcon aria-hidden="true" />
+              New environment
+            </Button>
+          }
         />
       </section>
     )
@@ -327,7 +344,11 @@ export function EnvironmentsClient() {
         ]}
       >
         {error ? <Alert variant="danger" description={`Failed to load environments: ${error}`} /> : null}
-        {loading ? <CardsSkeleton /> : error ? null : <EnvironmentList environments={list} />}
+        {loading ? (
+          <CardsSkeleton />
+        ) : error ? null : (
+          <EnvironmentList environments={list} onCreate={() => setShowModal(true)} />
+        )}
       </Page>
 
       {showModal ? <CreateProjectEnvModal onClose={() => setShowModal(false)} token={token} /> : null}

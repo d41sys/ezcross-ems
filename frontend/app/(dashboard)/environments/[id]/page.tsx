@@ -947,7 +947,9 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           token={token}
           onClose={closeAll}
           onLecUpdated={() => {
-            getLecs(token, envId).then(setLecs).catch(() => undefined)
+            getLecs(token, envId)
+              .then(setLecs)
+              .catch(() => onError('Could not refresh energy communities.'))
           }}
           buildingInfo={buildingInfo}
           onBuildingInfoChange={setBuildingInfo}

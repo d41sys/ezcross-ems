@@ -364,4 +364,23 @@ describe('DashboardClient', () => {
     expect(screen.getByRole('button', { name: 'Previous day' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Next day' })).toBeDisabled()
   })
+
+  it('distinguishes a failed result fetch from an empty run and retries cleanly', async () => {
+    vi.mocked(getExperimentResults)
+      .mockRejectedValueOnce(new Error('503 Result Store Unavailable'))
+      .mockResolvedValueOnce({
+        metrics: { aggregator_margin_eur: 19.5 },
+        buildingNames: ['North Office'],
+        buildingChartData: {},
+      })
+    render(<DashboardClient />)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/503 Result Store Unavailable/i)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByText('Aggregator margin')).toBeInTheDocument()
+    expect(getExperimentResults).toHaveBeenCalledTimes(2)
+  })
 })

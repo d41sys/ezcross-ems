@@ -43,7 +43,7 @@ describe('WorkspaceSwitcher', () => {
 
     expect(screen.getByRole('menuitem', { name: /new workspace/i })).toHaveAttribute(
       'href',
-      '/workspaces/new',
+      '/workspaces?create=1',
     )
     expect(screen.getByRole('menuitem', { name: /manage workspace/i })).toHaveAttribute(
       'href',

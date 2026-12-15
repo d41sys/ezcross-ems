@@ -6,11 +6,11 @@ import {
   getExperiment,
   getExperimentDrift,
   getExperimentResults,
+  streamExperimentEvents,
   type DriftReport,
   type Experiment,
   type ExperimentResults,
 } from '@/lib/api/experiments'
-import { apiStream } from '@/lib/api/sse'
 import { listExplanations, triggerExplanation } from '@/lib/api/experiment-explanations'
 import type { ExplanationArtifact } from '@/types/explanation-artifact'
 
@@ -24,6 +24,8 @@ export interface ExperimentRun {
   setExplanations: (explanations: ExplanationArtifact[]) => void
   error: string | null
   setError: (error: string | null) => void
+  resultsError: string | null
+  retryResults: () => void
   reloading: boolean
   reload: () => Promise<void>
   generatingExplanation: boolean
@@ -44,6 +46,8 @@ export function useExperimentRun(id: number, forecastTaskId?: number): Experimen
   const [drift, setDrift] = useState<DriftReport | null>(null)
   const [explanations, setExplanations] = useState<ExplanationArtifact[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [resultsError, setResultsError] = useState<string | null>(null)
+  const [resultsAttempt, setResultsAttempt] = useState(0)
   const [reloading, setReloading] = useState(false)
   const [generatingExplanation, setGeneratingExplanation] = useState(false)
   const [explanationError, setExplanationError] = useState<string | null>(null)
@@ -72,7 +76,7 @@ export function useExperimentRun(id: number, forecastTaskId?: number): Experimen
       poll = window.setInterval(() => void refresh(), 1500)
       void (async () => {
         try {
-          for await (const frame of await apiStream(`/api/v1/experiments/${id}/stream`, { token, signal: abort.signal })) {
+          for await (const frame of await streamExperimentEvents(id, token, abort.signal)) {
             if (frame.event === 'done') {
               await refresh()
               return stop()
@@ -114,13 +118,37 @@ export function useExperimentRun(id: number, forecastTaskId?: number): Experimen
   useEffect(() => {
     if (!completed || !token) return
     let mounted = true
-    void getExperimentResults(id, token).then((data) => mounted && setFetchedResults(data)).catch(() => null)
+    void getExperimentResults(id, token)
+      .then((data) => {
+        if (!mounted) return
+        setFetchedResults(data)
+        setResultsError(null)
+      })
+      .catch((err: unknown) => {
+        if (!mounted) return
+        setResultsError(
+          err instanceof Error && err.message ? err.message : 'Failed to load experiment results.',
+        )
+      })
+    return () => {
+      mounted = false
+    }
+  }, [completed, id, token, resultsAttempt])
+
+  useEffect(() => {
+    if (!completed || !token) return
+    let mounted = true
     void listExplanations(id, token).then((arts) => mounted && setExplanations(arts)).catch(() => null)
     if (isForecast) void getExperimentDrift(id, token).then((report) => mounted && setDrift(report)).catch(() => null)
     return () => {
       mounted = false
     }
   }, [completed, id, isForecast, token])
+
+  const retryResults = useCallback(() => {
+    setResultsError(null)
+    setResultsAttempt((n) => n + 1)
+  }, [])
 
   const reload = useCallback(async () => {
     if (!token) return
@@ -158,6 +186,8 @@ export function useExperimentRun(id: number, forecastTaskId?: number): Experimen
     setExplanations,
     error,
     setError,
+    resultsError,
+    retryResults,
     reloading,
     reload,
     generatingExplanation,

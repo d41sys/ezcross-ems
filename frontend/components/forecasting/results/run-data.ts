@@ -99,6 +99,87 @@ export function computeForecastMetrics(data: ForecastPoint[]): Record<string, nu
   }
 }
 
+export interface SeasonalNaiveBaseline {
+  metrics: Record<string, number>
+  lagSteps: number
+  evaluatedPoints: number
+}
+
+export interface SkillScores {
+  /** Positive percentage means the model beats the seasonal-naive baseline on RMSE. */
+  rmseSkillPct: number | null
+  /** `modelMae - baselineMae`; negative means lower absolute error than the baseline. */
+  maeDelta: number | null
+  baselineRmse: number | null
+  baselineMae: number | null
+}
+
+/**
+ * Seasonal-naive baseline scored over the trailing window: for `i >= lagSteps`, predict
+ * `points[i - lagSteps].actual` against `points[i].actual`. Defaults to 24 steps when at least
+ * 48 points exist, otherwise 1-step persistence. Returns `null` when fewer than 2 points exist.
+ */
+export function computeSeasonalNaiveBaseline(
+  points: ForecastPoint[],
+  lagSteps?: number,
+): SeasonalNaiveBaseline | null {
+  if (points.length < 2) return null
+  const resolvedLag = lagSteps ?? (points.length >= 48 ? 24 : 1)
+  if (!Number.isInteger(resolvedLag) || resolvedLag < 1 || resolvedLag >= points.length) return null
+
+  const tail: ForecastPoint[] = []
+  for (let i = resolvedLag; i < points.length; i += 1) {
+    tail.push({
+      ...points[i],
+      forecasted: points[i - resolvedLag].actual,
+    })
+  }
+  if (tail.length === 0) return null
+
+  return {
+    metrics: computeForecastMetrics(tail),
+    lagSteps: resolvedLag,
+    evaluatedPoints: tail.length,
+  }
+}
+
+/**
+ * Relative RMSE skill score (%) and MAE delta against a named baseline.
+ * Positive `rmseSkillPct` and negative `maeDelta` indicate improvement over the baseline.
+ */
+export function computeSkillScores(
+  modelMetrics: Record<string, number>,
+  baselineMetrics: Record<string, number>,
+): SkillScores {
+  const modelRmse =
+    typeof modelMetrics.rmse === 'number' && Number.isFinite(modelMetrics.rmse) ? modelMetrics.rmse : null
+  const baselineRmse =
+    typeof baselineMetrics.rmse === 'number' && Number.isFinite(baselineMetrics.rmse) ? baselineMetrics.rmse : null
+  const modelMae =
+    typeof modelMetrics.mae === 'number' && Number.isFinite(modelMetrics.mae) ? modelMetrics.mae : null
+  const baselineMae =
+    typeof baselineMetrics.mae === 'number' && Number.isFinite(baselineMetrics.mae) ? baselineMetrics.mae : null
+
+  const rmseSkillPct =
+    modelRmse !== null && baselineRmse !== null && baselineRmse > 1e-12
+      ? (1 - modelRmse / baselineRmse) * 100
+      : null
+  const maeDelta = modelMae !== null && baselineMae !== null ? modelMae - baselineMae : null
+
+  return {
+    rmseSkillPct,
+    maeDelta,
+    baselineRmse,
+    baselineMae,
+  }
+}
+
+export function seasonalNaiveLabel(lagSteps: number): string {
+  if (lagSteps === 1) return 'vs 1-step persistence'
+  if (lagSteps === 24) return 'vs 24h seasonal naive'
+  return `vs ${lagSteps}-step seasonal naive`
+}
+
 /** A scored forecast step with its actual and (when the run has quantiles) its P10–P90 band. */
 export interface ScoredStep {
   actual: number
