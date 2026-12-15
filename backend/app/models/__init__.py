@@ -39,6 +39,11 @@ from app.models.forecast_champion import (
     ForecastPromotionEvent,
 )
 from app.models.forecast_task import ForecastTask
+from app.models.integration import (
+    PersonalAccessToken,
+    WebhookDelivery,
+    WebhookSubscription,
+)
 from app.models.lec import LEC
 from app.models.notification import Notification
 from app.models.reference import Reference
@@ -78,6 +83,7 @@ __all__ = [
     "ForecastActual",
     "LEC",
     "Notification",
+    "PersonalAccessToken",
     "Reference",
     "Scenario",
     "Simulation",
@@ -85,6 +91,8 @@ __all__ = [
     "Strategy",
     "TariffProfile",
     "User",
+    "WebhookDelivery",
+    "WebhookSubscription",
     "Workspace",
     "WorkspaceInvite",
     "WorkspaceMember",

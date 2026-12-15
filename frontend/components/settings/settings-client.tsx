@@ -3,6 +3,7 @@
 import { startTransition, useEffect, useRef, useState } from 'react'
 import { signOut } from 'next-auth/react'
 import {
+  ArrowRight,
   LogOut,
   Mail,
   Monitor,
@@ -33,6 +34,7 @@ import {
   FormActions,
   FormSubmitButton,
   Input,
+  Link,
   PageHeader,
   Select,
   SelectContent,
@@ -434,6 +436,33 @@ export function SettingsClient({ token, user, defaultTab = 'profile' }: ISetting
                     <FormSubmitButton>Change password</FormSubmitButton>
                   </FormActions>
                 </Form>
+              </CardContent>
+            </Card>
+
+            <Card as="section" aria-label="API Tokens & Webhooks">
+              <CardHeader>
+                <CardTitle>API Tokens &amp; Webhooks</CardTitle>
+                <CardDescription>
+                  Mint Personal Access Tokens for machine clients and configure HMAC-SHA256 signed outbound webhooks.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="min-w-0 flex-1">
+                    <Text size="sm" weight="medium">
+                      Developer integrations
+                    </Text>
+                    <Text size="xs" tone="muted" leading="relaxed">
+                      Create scoped Bearer tokens, inspect webhook delivery logs, and send signed test pings.
+                    </Text>
+                  </div>
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/dashboard/integrations" animation="none">
+                      Manage integrations
+                      <ArrowRight aria-hidden="true" />
+                    </Link>
+                  </Button>
+                </div>
               </CardContent>
             </Card>
 

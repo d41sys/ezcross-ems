@@ -1,5 +1,6 @@
 """Security utilities: JWT issuance/verification, shared-secret check, and bcrypt hashing."""
 
+import hashlib
 import math
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -17,6 +18,7 @@ _ALLOWED_ALGORITHMS: tuple[str, ...] = (ALGORITHM,)
 
 TOKEN_TYPE_ACCESS = "access"
 TOKEN_TYPE_REFRESH = "refresh"
+PAT_PREFIX = "ezc_pat_"
 
 # Guard against DoS from oversized JWTs or passwords (bcrypt hard limit is 72 bytes).
 MAX_TOKEN_LENGTH = 8192
@@ -171,6 +173,11 @@ def verify_token(token: str, *, expected_type: str = TOKEN_TYPE_ACCESS) -> str |
         return _normalize_subject(raw_sub)
     except ValueError:
         return None
+
+
+def hash_pat_token(raw_token: str) -> str:
+    """Return the SHA-256 hex digest of a raw personal access token."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 def server_secret_matches(candidate: str | None) -> bool:

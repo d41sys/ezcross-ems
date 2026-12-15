@@ -35,6 +35,7 @@ from app.api.v1.endpoints.explanations import router as explanations_router
 from app.api.v1.endpoints.flexibility import router as flexibility_router
 from app.api.v1.endpoints.forecast_tasks import router as forecast_tasks_router
 from app.api.v1.endpoints.import_export import router as import_export_router
+from app.api.v1.endpoints.integrations import router as integrations_router
 from app.api.v1.endpoints.jobs import router as jobs_router
 from app.api.v1.endpoints.lecs import router as lecs_router
 from app.api.v1.endpoints.library import router as library_router
@@ -100,3 +101,4 @@ api_router.include_router(regulation_router)
 api_router.include_router(market_prices_router)
 api_router.include_router(ngsi_ld_router)
 api_router.include_router(tariffs_router)
+api_router.include_router(integrations_router)

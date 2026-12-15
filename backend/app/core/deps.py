@@ -1,16 +1,23 @@
 """FastAPI authentication, workspace membership, and role guard dependencies."""
 
+from datetime import UTC, datetime
 from typing import Final
 
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import WORKSPACE_ID_HEADER
 from app.core.database import get_db
-from app.core.security import verify_token
+from app.core.security import (
+    MAX_TOKEN_LENGTH,
+    PAT_PREFIX,
+    hash_pat_token,
+    verify_token,
+)
 from app.models.enums import Role, WorkspaceRole
+from app.models.integration import PersonalAccessToken
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
 
@@ -53,6 +60,55 @@ async def _resolve_authenticated_user(
             detail="Invalid token",
             headers=_BEARER_AUTH_HEADERS,
         )
+    if token.startswith(PAT_PREFIX):
+        if len(token) > MAX_TOKEN_LENGTH or any(
+            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in token
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token",
+                headers=_BEARER_AUTH_HEADERS,
+            )
+        digest = hash_pat_token(token)
+        pat_result = await db.execute(
+            select(PersonalAccessToken).where(PersonalAccessToken.token_hash == digest)
+        )
+        pat = pat_result.scalar_one_or_none()
+        if pat is None or pat.revoked_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid token",
+                headers=_BEARER_AUTH_HEADERS,
+            )
+        now = datetime.now(UTC)
+        if pat.expires_at is not None:
+            expires_at = (
+                pat.expires_at
+                if pat.expires_at.tzinfo is not None
+                else pat.expires_at.replace(tzinfo=UTC)
+            )
+            if expires_at <= now:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Token expired",
+                    headers=_BEARER_AUTH_HEADERS,
+                )
+        user_result = await db.execute(select(User).where(User.id == pat.user_id))
+        pat_user = user_result.scalar_one_or_none()
+        if pat_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User not found",
+                headers=_BEARER_AUTH_HEADERS,
+            )
+        await db.execute(
+            update(PersonalAccessToken)
+            .where(PersonalAccessToken.id == pat.id)
+            .values(last_used_at=now)
+        )
+        await db.commit()
+        return pat_user
+
     raw_user_id = verify_token(token)
     user_id = _parse_user_id(raw_user_id)
     if user_id is None:
