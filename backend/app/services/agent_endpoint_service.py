@@ -9,15 +9,19 @@ SQLAlchemy or repository usage.
 from __future__ import annotations
 
 import logging
-from typing import Any
+import time
+from typing import Any, Literal, cast
 
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import server_secret_matches
-from app.repositories import workspace_repository
+from app.repositories import explanation_artifact_repository, workspace_repository
 from app.schemas.agent import (
+    AgentToolDefinitionResponse,
+    AgentToolExecuteRequest,
+    AgentToolExecuteResponse,
     ConversationCreate,
     ConversationHistoryResponse,
     ConversationResponse,
@@ -30,9 +34,14 @@ from app.schemas.agent import (
     WsTicketRedeemResponse,
     WsTicketResponse,
 )
+from app.services.agent import tool_registry
 from app.services.agent.conversation_service import (
     ConversationService,
     PlanConflictError,
+)
+from app.services.agent.tools.study_archive import (
+    STUDY_ARCHIVE_TOOLS,
+    execute_study_archive_tool,
 )
 from app.services.agent.ws_ticket import (
     TICKET_TTL_SECONDS,
@@ -74,6 +83,14 @@ class AgentServiceUnavailableError(AgentEndpointError):
 
 class AgentUnauthorizedError(AgentEndpointError):
     """Raised when server-secret or WebSocket ticket verification fails."""
+
+
+class AgentToolNotFoundError(AgentEndpointError):
+    """Raised when a requested agent tool is not registered."""
+
+
+class AgentToolForbiddenError(AgentEndpointError):
+    """Raised when a caller attempts direct execution of a non-read-only tool."""
 
 
 class AgentEndpointService:
@@ -271,6 +288,93 @@ class AgentEndpointService:
             )
         except LookupError as exc:
             raise AgentRunNotFoundError(str(exc)) from exc
+
+    def list_registered_tools(self) -> list[AgentToolDefinitionResponse]:
+        """Return all allowlisted tool definitions sorted by tool name."""
+        definitions = tool_registry.snapshot_definitions()
+        return [
+            AgentToolDefinitionResponse(
+                name=defn.name,
+                description=defn.description,
+                authorization=cast(
+                    Literal["user_action", "auto_read", "auto_write"],
+                    defn.authorization,
+                ),
+                profiles=sorted(defn.profiles),
+                input_schema=defn.input_schema,
+            )
+            for _, defn in sorted(definitions.items(), key=lambda item: item[0])
+        ]
+
+    async def execute_read_only_tool(
+        self,
+        tool_name: str,
+        user_id: int,
+        payload: AgentToolExecuteRequest | None = None,
+    ) -> AgentToolExecuteResponse:
+        """Execute an allowlisted ``auto_read`` tool with tenant/workspace scoping."""
+        defn = tool_registry.get_tool_definition(tool_name)
+        if defn is None:
+            raise AgentToolNotFoundError(f"Unknown agent tool: {tool_name}")
+        if defn.authorization != "auto_read":
+            raise AgentToolForbiddenError(
+                f"Tool '{tool_name}' has authorization '{defn.authorization}' "
+                "and cannot be executed without plan approval"
+            )
+
+        raw_arguments = payload.arguments if payload is not None else {}
+        try:
+            validated_args = tool_registry.validate_tool_arguments(
+                tool_name, raw_arguments
+            )
+        except (ValueError, TypeError) as exc:
+            raise AgentValidationError(str(exc)) from exc
+
+        workspace_id = await self._resolve_workspace_id(user_id)
+        started = time.monotonic()
+
+        if tool_name in STUDY_ARCHIVE_TOOLS:
+            try:
+                result = await execute_study_archive_tool(
+                    self._db,
+                    tool_name=tool_name,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    arguments=validated_args,
+                )
+            except (ValueError, TypeError) as exc:
+                raise AgentValidationError(str(exc)) from exc
+        elif tool_name == "get_explanation_artifact":
+            artifact_id = validated_args.get("artifact_id")
+            if (
+                isinstance(artifact_id, bool)
+                or not isinstance(artifact_id, int)
+                or artifact_id < 1
+            ):
+                raise AgentValidationError("artifact_id must be a positive integer")
+            artifact = await explanation_artifact_repository.get_artifact(
+                self._db, artifact_id, user_id, workspace_id=workspace_id
+            )
+            raw_status = (
+                getattr(artifact.status, "value", artifact.status) if artifact else None
+            )
+            result = {
+                "artifact_id": artifact_id,
+                "found": artifact is not None,
+                "status": str(raw_status) if raw_status is not None else None,
+            }
+        else:
+            raise AgentValidationError(
+                f"Tool '{tool_name}' is not supported for direct read-only execution"
+            )
+
+        duration_s = round(max(0.0, time.monotonic() - started), 4)
+        return AgentToolExecuteResponse(
+            tool_name=tool_name,
+            authorization="auto_read",
+            result=result,
+            duration_s=duration_s,
+        )
 
 
 class AgentWsTicketService:

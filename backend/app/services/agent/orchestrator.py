@@ -22,7 +22,15 @@ from app.services.agent.contracts import (
     ToolCallProposed,
 )
 from app.services.agent.gateway import AgentModelGateway
-from app.services.agent.tool_registry import get_tool_definition, is_tool_allowed
+from app.services.agent.tool_registry import (
+    get_tool_definition,
+    is_tool_allowed,
+    validate_tool_arguments,
+)
+from app.services.agent.tools.study_archive import (
+    STUDY_ARCHIVE_TOOLS,
+    execute_study_archive_tool,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -348,6 +356,31 @@ async def _execute_tool(
                 "found": artifact is not None,
                 "status": _enum_or_str(artifact.status) if artifact else None,
             },
+        )
+    elif tool_call.name in STUDY_ARCHIVE_TOOLS:
+        try:
+            validated_args = validate_tool_arguments(
+                tool_call.name, tool_call.arguments
+            )
+            archive_result = await execute_study_archive_tool(
+                db,
+                tool_name=tool_call.name,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                arguments=validated_args,
+            )
+        except _TOOL_EXECUTION_ERRORS as exc:
+            await _emit_tool_exec(
+                db, run_id, conversation_id, tool_call, started, exc=exc
+            )
+            return
+        await _emit_tool_exec(
+            db,
+            run_id,
+            conversation_id,
+            tool_call,
+            started,
+            result=archive_result,
         )
     else:
         await _emit_tool_exec(

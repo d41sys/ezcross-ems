@@ -132,6 +132,46 @@ export interface WsTicketResponse {
   expires_in: number
 }
 
+export type AgentToolAuthorization = 'user_action' | 'auto_read' | 'auto_write'
+
+export interface AgentToolDefinition {
+  name: string
+  description: string
+  authorization: AgentToolAuthorization
+  profiles: string[]
+  input_schema: Record<string, unknown>
+}
+
+export interface AgentToolExecuteResponse<TResult = Record<string, unknown>> {
+  tool_name: string
+  authorization: 'auto_read'
+  result: TResult
+  duration_s: number
+}
+
+/** List all allowlisted agent tools and their JSON schemas. */
+export async function listAgentTools(token: string): Promise<AgentToolDefinition[]> {
+  return apiFetch<AgentToolDefinition[]>('/api/v1/agent/tools', {
+    token,
+  })
+}
+
+/** Execute an allowlisted `auto_read` agent tool scoped to the authenticated user. */
+export async function executeAgentReadTool<TResult = Record<string, unknown>>(
+  toolName: string,
+  args: Record<string, unknown>,
+  token: string,
+): Promise<AgentToolExecuteResponse<TResult>> {
+  return apiFetch<AgentToolExecuteResponse<TResult>>(
+    `/api/v1/agent/tools/${encodeURIComponent(toolName)}/execute`,
+    {
+      token,
+      method: 'POST',
+      body: JSON.stringify({ arguments: args }),
+    },
+  )
+}
+
 export interface OpenAgentSocketOptions {
   /** JWT from login. */
   token: string
