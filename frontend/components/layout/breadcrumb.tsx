@@ -47,6 +47,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'network-flex': 'Network-aware ADMM & P-Q FOR',
   'study-pipeline': 'Study pipeline',
   'ancillary-markets': 'Ancillary markets',
+  'market-compliance': 'Market compliance',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */

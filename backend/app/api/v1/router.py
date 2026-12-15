@@ -49,6 +49,7 @@ from app.api.v1.endpoints.jobs import router as jobs_router
 from app.api.v1.endpoints.lecs import router as lecs_router
 from app.api.v1.endpoints.library import router as library_router
 from app.api.v1.endpoints.market_prices import router as market_prices_router
+from app.api.v1.endpoints.market_compliance import router as market_compliance_router
 from app.api.v1.endpoints.models import router as models_router
 from app.api.v1.endpoints.ngsi_ld import router as ngsi_ld_router
 from app.api.v1.endpoints.multi_energy import router as multi_energy_router
@@ -132,3 +133,4 @@ api_router.include_router(grid_congestion_router)
 api_router.include_router(network_flex_router)
 api_router.include_router(study_pipelines_router)
 api_router.include_router(ancillary_markets_router)
+api_router.include_router(market_compliance_router)
