@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
@@ -12,6 +13,7 @@ import { ComparisonKpiTable, type ComparisonKpiRow } from '@/components/charts/c
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import {
   Alert,
+  Button,
   Card,
   EmptyState,
   Legend,
@@ -87,6 +89,7 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedOverride, setSelectedOverride] = useState<number[] | null>(null)
+  const [baselineRunId, setBaselineRunId] = useState<number | null>(null)
   const ct = useChartTheme()
   const runColors = [ct.info, ct.success, ct.warning]
 
@@ -127,6 +130,18 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
   const selectedRuns = selected
     .map((runId) => runs.find((run) => run.id === runId))
     .filter((run): run is EnvironmentRun => run != null)
+
+  const effectiveBaselineRunId =
+    baselineRunId != null && selectedRuns.some((run) => run.id === baselineRunId)
+      ? baselineRunId
+      : (selectedRuns[0]?.id ?? null)
+  const baselineColumnIndex =
+    selectedRuns.length >= 2 && effectiveBaselineRunId != null
+      ? Math.max(
+          0,
+          selectedRuns.findIndex((run) => run.id === effectiveBaselineRunId),
+        )
+      : undefined
 
   const toggleRun = (runId: number) => {
     setSelectedOverride((prev) => {
@@ -205,6 +220,11 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
                 icon={<BarChart3 aria-hidden="true" />}
                 title="No completed runs yet"
                 description="Run an optimization experiment for this environment to compare its results."
+                action={
+                  <Button asChild size="sm">
+                    <Link href={`/environments/${envId}/visualization`}>Run visualization</Link>
+                  </Button>
+                }
               />
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -246,16 +266,23 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
               className="overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none"
               aria-labelledby="kpi-comparison-heading"
             >
-              <div className="border-b border-(--border-subtle) px-4 py-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--border-subtle) px-4 py-3">
                 <Text as="h2" id="kpi-comparison-heading" size="sm" weight="semibold" className="text-(--text-default)">
                   KPI comparison
                 </Text>
+                {baselineColumnIndex !== undefined && selectedRuns[baselineColumnIndex] && (
+                  <Text size="xs" tone="muted">
+                    Baseline: Run #{selectedRuns[baselineColumnIndex].id}
+                  </Text>
+                )}
               </div>
               <div className="p-3.5">
                 <ComparisonKpiTable
                   data-testid="kpi-table"
                   columns={selectedRuns.map((run, index) => ({ id: run.id, label: `Run #${run.id}`, color: RUN_TOKENS[index] }))}
                   rows={kpiRows}
+                  baselineColumnIndex={baselineColumnIndex}
+                  onSelectBaseline={(idx) => setBaselineRunId(selectedRuns[idx]?.id ?? null)}
                 />
               </div>
             </section>

@@ -9,10 +9,12 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Check, GitCompareArrows } from '@/components/ui/solar-icons'
 
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -30,6 +32,7 @@ import {
   Text,
   PageHeader,
 } from '@/components/ui'
+import { computeBaselineDelta } from '@/components/charts/comparison-kpi-table'
 import { cn } from '@/lib/utils'
 import { formatCurrency, formatNumber, formatPercent } from '@/lib/formatters'
 import { DashboardPageShell } from '@/components/layout'
@@ -58,7 +61,10 @@ function seriesColor(id: number, selected: number[]): string {
 }
 
 interface MetricDef {
+  key: string
   label: string
+  unit?: string
+  digits?: number
   get: (r: DemoRun) => number | null
   lowerIsBetter: boolean
   fmt: (v: number) => string
@@ -69,12 +75,12 @@ const kwh = (v: number) => `${formatNumber(v, 1)} kWh`
 const kw = (v: number) => `${formatNumber(v, 1)} kW`
 
 const METRICS: MetricDef[] = [
-  { label: 'Cost saving vs no-battery baseline', get: (r) => r.experiment.results?.metrics.cost_saving ?? null, lowerIsBetter: false, fmt: formatCurrency },
-  { label: 'Self-sufficiency', get: (r) => r.experiment.results?.metrics.self_sufficiency_pct ?? null, lowerIsBetter: false, fmt: pct },
-  { label: 'Peak reduction', get: (r) => r.experiment.results?.metrics.peak_reduction_pct ?? null, lowerIsBetter: false, fmt: pct },
-  { label: 'Aggregator margin €/day', get: (r) => r.experiment.results?.metrics.aggregator_margin_eur ?? null, lowerIsBetter: false, fmt: formatCurrency },
-  { label: 'Grid import', get: (r) => r.experiment.results?.metrics.grid_import_kwh ?? null, lowerIsBetter: true, fmt: kwh },
-  { label: 'Peak import', get: (r) => r.experiment.results?.metrics.peak_import_kw ?? null, lowerIsBetter: true, fmt: kw },
+  { key: 'cost_saving', label: 'Cost saving vs no-battery baseline', unit: '€', digits: 2, get: (r) => r.experiment.results?.metrics.cost_saving ?? null, lowerIsBetter: false, fmt: formatCurrency },
+  { key: 'self_sufficiency_pct', label: 'Self-sufficiency', unit: '%', digits: 1, get: (r) => r.experiment.results?.metrics.self_sufficiency_pct ?? null, lowerIsBetter: false, fmt: pct },
+  { key: 'peak_reduction_pct', label: 'Peak reduction', unit: '%', digits: 1, get: (r) => r.experiment.results?.metrics.peak_reduction_pct ?? null, lowerIsBetter: false, fmt: pct },
+  { key: 'aggregator_margin_eur', label: 'Aggregator margin €/day', unit: '€', digits: 2, get: (r) => r.experiment.results?.metrics.aggregator_margin_eur ?? null, lowerIsBetter: false, fmt: formatCurrency },
+  { key: 'grid_import_kwh', label: 'Grid import', unit: 'kWh', digits: 1, get: (r) => r.experiment.results?.metrics.grid_import_kwh ?? null, lowerIsBetter: true, fmt: kwh },
+  { key: 'peak_import_kw', label: 'Peak import', unit: 'kW', digits: 1, get: (r) => r.experiment.results?.metrics.peak_import_kw ?? null, lowerIsBetter: true, fmt: kw },
 ]
 
 export function CompareView({ token }: { token: string }) {
@@ -84,6 +90,12 @@ export function CompareView({ token }: { token: string }) {
   const toggleCompare = useExperimentsV2((s) => s.toggleCompare)
   const { runs, loading } = useDemoRuns(token)
   const [detailsMap, setDetailsMap] = useState<Record<number, Experiment>>({})
+  const [failedIds, setFailedIds] = useState<number[]>([])
+  const [detailError, setDetailError] = useState<string | null>(null)
+  const [retryCount, setRetryCount] = useState(0)
+  const [baselineId, setBaselineId] = useState<number | null>(null)
+  const detailsMapRef = useRef<Record<number, Experiment>>({})
+  const attemptedRef = useRef<Set<string>>(new Set())
   const appliedUrlRunsRef = useRef<string | null>(null)
 
   const runsParam = searchParams?.get('runs') ?? null
@@ -101,24 +113,58 @@ export function CompareView({ token }: { token: string }) {
 
   useEffect(() => {
     if (!token || compareSel.length === 0) return
-    const missing = compareSel.filter((id) => !detailsMap[id])
+    const missing = compareSel.filter(
+      (id) => !detailsMapRef.current[id] && !attemptedRef.current.has(`${token}:${id}`),
+    )
     if (missing.length === 0) return
+    for (const id of missing) attemptedRef.current.add(`${token}:${id}`)
     let alive = true
-    Promise.all(missing.map((id) => getExperiment(id, token).catch(() => null)))
-      .then((results) => {
+    Promise.allSettled(missing.map((id) => getExperiment(id, token)))
+      .then((settled) => {
         if (!alive) return
-        setDetailsMap((prev) => {
-          const next = { ...prev }
-          for (const exp of results) {
-            if (exp) next[exp.id] = exp
+        const loaded: Experiment[] = []
+        const failed: number[] = []
+        settled.forEach((outcome, idx) => {
+          if (outcome.status === 'fulfilled' && outcome.value) {
+            loaded.push(outcome.value)
+          } else {
+            failed.push(missing[idx])
           }
-          return next
         })
+        if (loaded.length > 0) {
+          setDetailsMap((prev) => {
+            const next = { ...prev }
+            for (const exp of loaded) next[exp.id] = exp
+            detailsMapRef.current = next
+            return next
+          })
+        }
+        if (failed.length > 0) {
+          setFailedIds((prev) => [...new Set([...prev, ...failed])])
+          setDetailError(
+            `Could not load detailed results for ${failed.map((id) => `EXP-${id}`).join(', ')}. Showing available summary metrics.`,
+          )
+        } else if (loaded.length > 0) {
+          setFailedIds((prev) => {
+            const remaining = prev.filter((id) => !loaded.some((exp) => exp.id === id))
+            if (remaining.length === 0) setDetailError(null)
+            return remaining
+          })
+        }
       })
     return () => {
       alive = false
     }
-  }, [compareSel, token, detailsMap])
+  }, [compareSel, token, retryCount])
+
+  const handleRetryDetails = () => {
+    for (const id of failedIds) {
+      attemptedRef.current.delete(`${token}:${id}`)
+    }
+    setFailedIds([])
+    setDetailError(null)
+    setRetryCount((count) => count + 1)
+  }
 
   if (loading) {
     return (
@@ -141,6 +187,16 @@ export function CompareView({ token }: { token: string }) {
       }
     })
     .filter((r) => r.experiment.results)
+
+  const effectiveBaselineId =
+    baselineId != null && selected.some((r) => r.id === baselineId)
+      ? baselineId
+      : (selected[0]?.id ?? null)
+  const baselineIndex =
+    selected.length >= 2 && effectiveBaselineId != null
+      ? selected.findIndex((r) => r.id === effectiveBaselineId)
+      : -1
+  const activeFailedIds = failedIds.filter((id) => compareSel.includes(id))
 
   return (
     <DashboardPageShell className="compare-view">
@@ -199,10 +255,28 @@ export function CompareView({ token }: { token: string }) {
                 className="w-full"
                 icon={<GitCompareArrows className="size-4" />}
                 title="No completed runs to compare yet."
+                action={
+                  <Button asChild size="sm">
+                    <Link href="/optimization/new">New optimization run</Link>
+                  </Button>
+                }
               />
             )}
           </div>
         </Card>
+
+        {activeFailedIds.length > 0 && detailError && (
+          <Alert
+            variant="warning"
+            title="Some run details could not be loaded"
+            description={detailError}
+            action={
+              <Button type="button" size="sm" variant="outline" onClick={handleRetryDetails}>
+                Retry
+              </Button>
+            }
+          />
+        )}
 
         {/* 2. Comparison table */}
         {selected.length > 0 && (
@@ -210,15 +284,38 @@ export function CompareView({ token }: { token: string }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Metric</TableHead>
-                {selected.map((r) => (
-                  <TableHead
-                    key={r.id}
-                    numeric
-                    style={{ color: seriesColor(r.id, compareSel) }}
-                  >
-                    {r.name} · EXP-{r.id}
-                  </TableHead>
-                ))}
+                {selected.map((r, idx) => {
+                  const isBaseline = baselineIndex >= 0 && idx === baselineIndex
+                  return (
+                    <TableHead
+                      key={r.id}
+                      numeric
+                      style={{ color: seriesColor(r.id, compareSel) }}
+                    >
+                      <div className="flex flex-col items-end gap-1">
+                        <span>{r.name} · EXP-{r.id}</span>
+                        {selected.length >= 2 && (
+                          isBaseline ? (
+                            <Badge variant="neutral" size="sm">
+                              Baseline
+                            </Badge>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-5 px-1.5 text-2xs font-normal"
+                              onClick={() => setBaselineId(r.id)}
+                              aria-label={`Set baseline: ${r.name} · EXP-${r.id}`}
+                            >
+                              Set baseline
+                            </Button>
+                          )
+                        )}
+                      </div>
+                    </TableHead>
+                  )
+                })}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -229,22 +326,54 @@ export function CompareView({ token }: { token: string }) {
                 const best = hasSpread
                   ? (m.lowerIsBetter ? Math.min(...numeric) : Math.max(...numeric))
                   : null
+                const baselineVal = baselineIndex >= 0 ? vals[baselineIndex] : null
                 return (
-                  <TableRow key={m.label}>
+                  <TableRow key={m.key}>
                     <TableCell>{m.label}</TableCell>
                     {selected.map((r, i) => {
                       const v = vals[i]
                       const isBest = v != null && best != null && v === best
+                      const delta =
+                        baselineIndex >= 0 && i !== baselineIndex
+                          ? computeBaselineDelta(
+                              v,
+                              baselineVal,
+                              m.lowerIsBetter ? 'lower' : 'higher',
+                              m.unit,
+                              m.digits ?? 1,
+                            )
+                          : null
                       return (
                         <TableCell key={r.id} numeric>
                           {v == null ? (
                             '—'
-                          ) : isBest ? (
-                            <Badge variant="success" size="sm" icon={Check}>
-                              <Text as="span" mono>{m.fmt(v)}</Text>
-                            </Badge>
                           ) : (
-                            m.fmt(v)
+                            <div className="flex flex-col items-end gap-0.5">
+                              {isBest ? (
+                                <Badge variant="success" size="sm" icon={Check}>
+                                  <Text as="span" mono>{m.fmt(v)}</Text>
+                                </Badge>
+                              ) : (
+                                <span>{m.fmt(v)}</span>
+                              )}
+                              {delta && (
+                                <Text
+                                  as="div"
+                                  mono
+                                  size="xs"
+                                  tone={
+                                    delta.tone === 'success'
+                                      ? 'success'
+                                      : delta.tone === 'danger'
+                                        ? 'danger'
+                                        : 'muted'
+                                  }
+                                  data-testid={`compare-delta-${m.key}-${r.id}`}
+                                >
+                                  Δ {delta.formatted}
+                                </Text>
+                              )}
+                            </div>
                           )}
                         </TableCell>
                       )
@@ -261,7 +390,7 @@ export function CompareView({ token }: { token: string }) {
           <LoadProfileOverlayCard
             selected={selected}
             compareSel={compareSel}
-            loading={compareSel.some((id) => !detailsMap[id])}
+            loading={compareSel.some((id) => !detailsMap[id] && !failedIds.includes(id))}
           />
         )}
 

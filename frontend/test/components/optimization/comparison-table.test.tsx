@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { ComparisonTable } from '@/components/optimization/comparison-table'
 import type { AlgorithmResult } from '@/lib/api/algorithm-comparison'
 
@@ -74,5 +74,41 @@ describe('ComparisonTable', () => {
   it('hides rank column when showRank is false', () => {
     render(<ComparisonTable results={mockResults} showRank={false} />)
     expect(screen.queryByText('Rank')).not.toBeInTheDocument()
+  })
+
+  it('pins Rule-Based by default, shows Δ vs baseline for MILP, and allows switching baseline', () => {
+    render(<ComparisonTable results={mockResults} />)
+
+    expect(screen.getByText('Δ vs baseline')).toBeInTheDocument()
+    const ruleBasedRow = screen.getByText('Rule-Based').closest('tr')
+    expect(ruleBasedRow).not.toBeNull()
+    expect(within(ruleBasedRow!).getByText('Baseline')).toBeInTheDocument()
+
+    const milpDelta = screen.getByTestId('cost-delta-MILP')
+    expect(milpDelta).toHaveTextContent('−€9.50 (−8.6%)')
+
+    fireEvent.click(screen.getByRole('button', { name: /Set baseline: MILP/i }))
+
+    const milpRow = screen.getByText('MILP').closest('tr')
+    expect(milpRow).not.toBeNull()
+    expect(within(milpRow!).getByText('Baseline')).toBeInTheDocument()
+
+    const ruleBasedDelta = screen.getByTestId('cost-delta-Rule-Based')
+    expect(ruleBasedDelta).toHaveTextContent('+€9.50 (+9.5%)')
+  })
+
+  it('falls back to the first finite-cost algorithm and guards zero baseline cost', () => {
+    const zeroBaseResults: AlgorithmResult[] = [
+      { ...mockResults[0], name: 'Heuristic', cost_eur: 0 },
+      { ...mockResults[1], name: 'MPC', cost_eur: 15.5 },
+    ]
+    render(<ComparisonTable results={zeroBaseResults} />)
+
+    const heuristicRow = screen.getByText('Heuristic').closest('tr')
+    expect(within(heuristicRow!).getByText('Baseline')).toBeInTheDocument()
+
+    const mpcDelta = screen.getByTestId('cost-delta-MPC')
+    expect(mpcDelta).toHaveTextContent('+€15.50')
+    expect(mpcDelta.textContent).not.toMatch(/Infinity|NaN/)
   })
 })
