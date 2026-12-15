@@ -53,6 +53,8 @@ from app.api.v1.endpoints.forecast_verification import (
     router as forecast_verification_router,
 )
 from app.api.v1.endpoints.grid_code_vvo import router as grid_code_vvo_router
+from app.api.v1.endpoints.heavy_industry_offshore import (
+    router as heavy_industry_offshore_router,
 from app.api.v1.endpoints.import_export import router as import_export_router
 from app.api.v1.endpoints.integrations import router as integrations_router
 from app.api.v1.endpoints.industrial_municipal import (
@@ -170,3 +172,4 @@ api_router.include_router(ci_flexibility_router)
 api_router.include_router(industrial_municipal_router)
 api_router.include_router(renewable_thermal_hubs_router)
 api_router.include_router(transport_hubs_router)
+api_router.include_router(heavy_industry_offshore_router)
