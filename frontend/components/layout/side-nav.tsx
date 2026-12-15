@@ -4,6 +4,7 @@ import { Fragment } from 'react'
 import { usePathname } from 'next/navigation'
 import {
   BellWorkbenchIcon,
+  BoltWorkbenchIcon,
   BuildingEnvIcon,
   Button,
   CalendarWorkbenchIcon,
@@ -69,6 +70,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/ev-depot', label: 'EV fleet depot', icon: EvChargerWorkbenchIcon },
     { href: '/dashboard/grid-congestion', label: 'Grid congestion', icon: TransformerWorkbenchIcon },
     { href: '/dashboard/network-flex', label: 'Network-aware ADMM & P-Q FOR', icon: NetworkViewIcon },
+    { href: '/dashboard/ancillary-markets', label: 'Ancillary markets', icon: BoltWorkbenchIcon },
   ],
 ]
 
