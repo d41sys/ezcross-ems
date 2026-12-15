@@ -2,6 +2,61 @@ import { apiFetch, apiFetchBlob } from '@/lib/api/core'
 
 export type DatasetCategory = 'DEMAND' | 'PV' | 'WEATHER' | 'TARIFF' | 'OTHER'
 export type FileType = 'CSV' | 'EXCEL' | 'JSON'
+export type DataQualityGrade = 'excellent' | 'good' | 'fair' | 'poor'
+export type DataQualitySeverity = 'info' | 'warning' | 'critical'
+
+export interface DataQualityIssue {
+  code: string
+  severity: DataQualitySeverity
+  count: number
+  message: string
+  column?: string | null
+}
+
+export interface ColumnQuality {
+  column: string
+  total_points: number
+  missing_count: number
+  missing_pct: number
+  gap_count: number
+  spike_count: number
+  stuck_run_count: number
+  stuck_points: number
+  out_of_bounds_count: number
+  quality_score: number
+  grade: DataQualityGrade
+  issues: DataQualityIssue[]
+}
+
+export interface DatasetQualityCheckInput {
+  values?: (number | null)[]
+  timestamps?: string[]
+  expected_interval_minutes?: number
+  min_bound?: number
+  max_bound?: number
+  stuck_run_threshold?: number
+  spike_z_threshold?: number
+  notify?: boolean
+}
+
+export interface DatasetQualityReport {
+  dataset_id: number
+  dataset_name: string
+  checked_at: string
+  overall_score: number
+  grade: DataQualityGrade
+  total_rows: number
+  columns_checked: number
+  missing_pct: number
+  gap_count: number
+  spike_count: number
+  stuck_run_count: number
+  stuck_points: number
+  out_of_bounds_count: number
+  columns: ColumnQuality[]
+  issues: DataQualityIssue[]
+  notifications_created: number
+}
 
 export interface Dataset {
   id: number
@@ -16,6 +71,7 @@ export interface Dataset {
     first_date?: string
     last_date?: string
     resolution_minutes?: number
+    data_quality?: DatasetQualityReport
   } | null
   tags: string[]
   uploaded_by: number
@@ -76,4 +132,26 @@ export async function deleteDataset(id: number, token: string): Promise<void> {
 
 export async function downloadDataset(id: number, token: string): Promise<Blob> {
   return apiFetchBlob(`/datasets/${id}/download`, { token })
+}
+
+export async function getDatasetQuality(
+  id: number,
+  token: string,
+): Promise<DatasetQualityReport> {
+  return apiFetch<DatasetQualityReport>(`/datasets/${id}/quality`, {
+    token,
+    cache: 'no-store',
+  })
+}
+
+export async function checkDatasetQuality(
+  id: number,
+  token: string,
+  payload?: DatasetQualityCheckInput,
+): Promise<DatasetQualityReport> {
+  return apiFetch<DatasetQualityReport>(`/datasets/${id}/quality`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload ?? { notify: true }),
+  })
 }

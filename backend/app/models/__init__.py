@@ -8,6 +8,7 @@ from app.models.agent import (
     AgentSessionEntry,
     SpecialistTask,
 )
+from app.models.alert_rule import AlertRule
 from app.models.algorithm_comparison import AlgorithmComparison
 from app.models.asset import Asset
 from app.models.building import Building
@@ -51,6 +52,7 @@ __all__ = [
     "AgentPlan",
     "AgentRun",
     "AgentSessionEntry",
+    "AlertRule",
     "AlgorithmComparison",
     "Asset",
     "CounterfactualProposal",

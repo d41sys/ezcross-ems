@@ -50,8 +50,11 @@ const KIND_DEFAULT: NotificationKind = {
 }
 
 function notificationKind(type: string): NotificationKind {
-  if (type.endsWith('.failed')) {
+  if (type.endsWith('.failed') || type === 'alert.run_failed' || type === 'alert.grid_limit_breach') {
     return { icon: CircleAlert, iconClass: 'text-(--danger-foreground)' }
+  }
+  if (type.startsWith('alert.')) {
+    return { icon: CircleAlert, iconClass: 'text-(--warning-foreground)' }
   }
   if (type.endsWith('.completed')) {
     return { icon: CircleCheck, iconClass: 'text-(--success-foreground)' }
@@ -350,6 +353,18 @@ export function NotificationBell() {
         </div>
         <Separator />
         <div className="max-h-[min(28rem,65dvh)] overflow-y-auto">{body}</div>
+        <Separator />
+        <div className="flex items-center justify-between px-4 py-2.5">
+          <Link
+            href="/dashboard/alerts"
+            animation="none"
+            onClick={() => setOpen(false)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-(--accent-text) hover:underline"
+          >
+            Manage Alert Rules
+            <ArrowUpRight className="size-3.5" aria-hidden="true" />
+          </Link>
+        </div>
       </PopoverContent>
     </Popover>
   )

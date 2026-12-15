@@ -6,15 +6,21 @@ Performance optimizations:
 - Efficient time-window queries using composite indexes
 """
 
+import logging
 import math
 import sys
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.experiment import Experiment
 from app.repositories.forecast_actual_repository import ForecastActualRepository
+from app.services.alert_rule_service import AlertRuleService
+
+logger = logging.getLogger(__name__)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -426,9 +432,57 @@ class ForecastAccuracyService:
                 )
                 if alert["degraded"]:
                     degradation_alerts.append({"experiment_id": experiment_id, **alert})
+                    await self._notify_degradation(experiment_id, alert)
 
         return {
             "processed_count": processed_count,
             "experiments_updated": experiments_updated,
             "degradation_alerts": degradation_alerts,
         }
+
+    async def _notify_degradation(
+        self,
+        experiment_id: int,
+        alert: dict[str, Any],
+    ) -> None:
+        """Evaluate forecast_degradation alert rules for the experiment owner."""
+        try:
+            res = await self.db.execute(
+                select(Experiment).where(Experiment.id == experiment_id)
+            )
+            exp = res.scalar_one_or_none()
+            if not isinstance(exp, Experiment):
+                return
+            owner_id = exp.created_by
+            if isinstance(owner_id, bool) or not isinstance(owner_id, int):
+                return
+            degradation_pct = float(alert["degradation_pct"])
+            current_smape = float(alert["current_smape"])
+            baseline_smape = float(alert["baseline_smape"])
+            await AlertRuleService.evaluate_and_notify(
+                self.db,
+                user_id=owner_id,
+                rule_type="forecast_degradation",
+                metric="degradation_pct",
+                value=degradation_pct,
+                title=f"Forecast accuracy degraded: {exp.name}",
+                body=(
+                    f"7-day SMAPE ({current_smape:.2f}%) degraded by "
+                    f"{degradation_pct:.1f}% vs 30-day baseline ({baseline_smape:.2f}%)."
+                ),
+                workspace_id=exp.workspace_id,
+                environment_id=exp.environment_id,
+                metadata={
+                    "experiment_id": experiment_id,
+                    "current_smape": current_smape,
+                    "baseline_smape": baseline_smape,
+                    "degradation_pct": degradation_pct,
+                    "href": f"/experiments/{experiment_id}/results",
+                },
+            )
+        except Exception as exc:
+            logger.warning(
+                "Forecast degradation alert notification skipped for experiment %d: %s",
+                experiment_id,
+                exc,
+            )
