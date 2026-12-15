@@ -192,6 +192,10 @@ class Settings(BaseSettings):
     OPEN_METEO_ARCHIVE_URL: str = "https://archive-api.open-meteo.com/v1/archive"
     OPEN_METEO_TIMEOUT_SECONDS: float = 20.0
 
+    # Day-ahead electricity price feed (Energy-Charts / Fraunhofer ISE, CC-BY, no API key).
+    DAY_AHEAD_PRICE_API_URL: str = "https://api.energy-charts.info/price"
+    DAY_AHEAD_PRICE_TIMEOUT_SECONDS: float = 20.0
+
     # ioe-digires checkout the Innova M1 model reads in place (checkpoints, data, Korea reference; read-only).
     # Default: ../ioe-digires next to this repo.
     IOE_DIGIRES_DIR: Path = Field(default_factory=default_ioe_digires_dir)
@@ -391,6 +395,13 @@ class Settings(BaseSettings):
             raise ValueError("OPEN_METEO_ARCHIVE_URL must be a string.")
         return _validate_http_url(v, field_name="OPEN_METEO_ARCHIVE_URL")
 
+    @field_validator("DAY_AHEAD_PRICE_API_URL", mode="before")
+    @classmethod
+    def validate_day_ahead_price_api_url(cls, v: object) -> str:
+        if not isinstance(v, str):
+            raise ValueError("DAY_AHEAD_PRICE_API_URL must be a string.")
+        return _validate_http_url(v, field_name="DAY_AHEAD_PRICE_API_URL")
+
     @field_validator("ACCESS_TOKEN_EXPIRE_HOURS", mode="before")
     @classmethod
     def validate_access_token_expire_hours(cls, v: object) -> int:
@@ -465,6 +476,15 @@ class Settings(BaseSettings):
         return _parse_strict_positive_float(
             v,
             field_name="OPEN_METEO_TIMEOUT_SECONDS",
+            max_value=MAX_HTTP_TIMEOUT_SECONDS,
+        )
+
+    @field_validator("DAY_AHEAD_PRICE_TIMEOUT_SECONDS", mode="before")
+    @classmethod
+    def validate_day_ahead_price_timeout_seconds(cls, v: object) -> float:
+        return _parse_strict_positive_float(
+            v,
+            field_name="DAY_AHEAD_PRICE_TIMEOUT_SECONDS",
             max_value=MAX_HTTP_TIMEOUT_SECONDS,
         )
 
