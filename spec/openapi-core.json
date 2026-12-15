@@ -6295,6 +6295,30 @@
       },
       "HistoricalCrawlRequest": {
         "properties": {
+          "attribute": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
+          },
+          "broker_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Broker Url"
+          },
           "end_date": {
             "minLength": 1,
             "title": "End Date",
@@ -6306,6 +6330,18 @@
             "title": "Endpoint",
             "type": "string"
           },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
           "provider": {
             "const": "ioe",
             "default": "ioe",
@@ -6316,6 +6352,18 @@
             "minLength": 1,
             "title": "Start Date",
             "type": "string"
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant"
           }
         },
         "required": [

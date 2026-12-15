@@ -37,6 +37,7 @@ from app.api.v1.endpoints.lecs import router as lecs_router
 from app.api.v1.endpoints.library import router as library_router
 from app.api.v1.endpoints.market_prices import router as market_prices_router
 from app.api.v1.endpoints.models import router as models_router
+from app.api.v1.endpoints.ngsi_ld import router as ngsi_ld_router
 from app.api.v1.endpoints.notifications import router as notifications_router
 from app.api.v1.endpoints.pareto import router as pareto_router
 from app.api.v1.endpoints.regulation import router as regulation_router
@@ -92,3 +93,4 @@ api_router.include_router(flexibility_router)
 api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
 api_router.include_router(market_prices_router)
+api_router.include_router(ngsi_ld_router)

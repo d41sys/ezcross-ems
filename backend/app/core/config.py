@@ -177,6 +177,12 @@ class Settings(BaseSettings):
     # Leave unset to run in mock/offline mode.
     IOE_BASE_URL: str | None = None
 
+    # NGSI-LD Context Broker (ETSI GS CIM 009 v1.8)
+    NGSI_LD_BROKER_URL: str | None = None
+    NGSI_LD_TENANT: str | None = None
+    NGSI_LD_TIMEOUT_SECONDS: float = 20.0
+    NGSI_LD_AUTH_TOKEN: str | None = None
+
     # Agent model gateway
     AGENT_PROVIDER: str = "disabled"  # disabled | fake | openai
     AGENT_MODEL: str | None = None
@@ -373,6 +379,40 @@ class Settings(BaseSettings):
         if not v.strip():
             return None
         return _validate_http_url(v, field_name="IOE_BASE_URL")
+
+    @field_validator("NGSI_LD_BROKER_URL", mode="before")
+    @classmethod
+    def validate_ngsi_ld_broker_url(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            raise ValueError("NGSI_LD_BROKER_URL must be a string or None.")
+        if not v.strip():
+            return None
+        return _validate_http_url(v, field_name="NGSI_LD_BROKER_URL")
+
+    @field_validator("NGSI_LD_TENANT", "NGSI_LD_AUTH_TOKEN", mode="before")
+    @classmethod
+    def validate_optional_ngsi_ld_str(cls, v: object) -> str | None:
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            raise ValueError("NGSI-LD setting must be a string or None.")
+        stripped = v.strip()
+        if not stripped:
+            return None
+        if any(ord(ch) < 32 or ch in "\r\n" for ch in stripped):
+            raise ValueError("NGSI-LD setting must not contain control characters.")
+        return stripped
+
+    @field_validator("NGSI_LD_TIMEOUT_SECONDS", mode="before")
+    @classmethod
+    def validate_ngsi_ld_timeout_seconds(cls, v: object) -> float:
+        return _parse_strict_positive_float(
+            v,
+            field_name="NGSI_LD_TIMEOUT_SECONDS",
+            max_value=MAX_HTTP_TIMEOUT_SECONDS,
+        )
 
     @field_validator("OPENAI_BASE_URL", mode="before")
     @classmethod
