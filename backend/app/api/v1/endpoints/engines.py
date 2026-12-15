@@ -4,9 +4,10 @@ import os
 import sys
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import Path as FastAPIPath
 from pydantic import BaseModel
 
 from app.core.config import settings
@@ -129,9 +130,14 @@ async def get_providers(
 
 @router.get("/{engine_id}/algorithms", response_model=list[AlgorithmOut])
 async def get_algorithms(
-    engine_id: str,
+    engine_id: Annotated[
+        str,
+        FastAPIPath(min_length=1, max_length=64, pattern=r"^[a-z0-9_-]+$"),
+    ],
     _current_user: CurrentUser,
-    service: str | None = Query(default=None, description="Filter by service type"),
+    service: Literal["forecasting", "optimisation"] | None = Query(
+        default=None, description="Filter by service type"
+    ),
 ) -> list[AlgorithmOut]:
     """List algorithms for a given engine, optionally filtered by service."""
     if engine_id == "metalearn":

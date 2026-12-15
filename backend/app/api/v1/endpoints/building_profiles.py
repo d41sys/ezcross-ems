@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -40,11 +42,18 @@ async def _get_building_or_404(
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_demand_profile(
-    building_id: int,
+    building_id: Annotated[int, Path(ge=1)],
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BuildingProfileResponse:
+    async def _read_upload() -> bytes:
+        return await building_profile_service.read_bounded_profile_upload(
+            file,
+            max_bytes=building_profile_service.MAX_PROFILE_UPLOAD_BYTES,
+            chunk_size=building_profile_service.UPLOAD_CHUNK_SIZE,
+        )
+
     try:
         return await building_profile_service.upload_profile(
             db,
@@ -52,7 +61,7 @@ async def upload_demand_profile(
             user_id=current_user.id,
             kind=ProfileKind.DEMAND,
             content_type=file.content_type,
-            read_content=file.read,
+            read_content=_read_upload,
         )
     except BuildingProfileServiceError as exc:
         raise _to_http_error(exc) from exc
@@ -64,11 +73,18 @@ async def upload_demand_profile(
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_pv_profile(
-    building_id: int,
+    building_id: Annotated[int, Path(ge=1)],
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> BuildingProfileResponse:
+    async def _read_upload() -> bytes:
+        return await building_profile_service.read_bounded_profile_upload(
+            file,
+            max_bytes=building_profile_service.MAX_PROFILE_UPLOAD_BYTES,
+            chunk_size=building_profile_service.UPLOAD_CHUNK_SIZE,
+        )
+
     try:
         return await building_profile_service.upload_profile(
             db,
@@ -76,7 +92,7 @@ async def upload_pv_profile(
             user_id=current_user.id,
             kind=ProfileKind.PV,
             content_type=file.content_type,
-            read_content=file.read,
+            read_content=_read_upload,
         )
     except BuildingProfileServiceError as exc:
         raise _to_http_error(exc) from exc
@@ -87,7 +103,7 @@ async def upload_pv_profile(
     response_model=list[BuildingProfileSummary],
 )
 async def list_profiles(
-    building_id: int,
+    building_id: Annotated[int, Path(ge=1)],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[BuildingProfileSummary]:
@@ -106,9 +122,9 @@ async def list_profiles(
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_profile(
-    building_id: int,
+    building_id: Annotated[int, Path(ge=1)],
     kind: ProfileKind,
-    year: int,
+    year: Annotated[int, Path(ge=1900, le=2200)],
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> None:
