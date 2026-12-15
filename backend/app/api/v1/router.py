@@ -46,6 +46,7 @@ from app.api.v1.endpoints.grid_congestion import router as grid_congestion_route
 from app.api.v1.endpoints.forecast_verification import (
     router as forecast_verification_router,
 )
+from app.api.v1.endpoints.grid_code_vvo import router as grid_code_vvo_router
 from app.api.v1.endpoints.import_export import router as import_export_router
 from app.api.v1.endpoints.integrations import router as integrations_router
 from app.api.v1.endpoints.jobs import router as jobs_router
@@ -143,3 +144,4 @@ api_router.include_router(asset_diagnostics_router)
 api_router.include_router(clean_energy_compliance_router)
 api_router.include_router(p2x_hydrogen_router)
 api_router.include_router(thermal_systems_router)
+api_router.include_router(grid_code_vvo_router)
