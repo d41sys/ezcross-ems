@@ -47,6 +47,7 @@ from app.api.v1.endpoints.schedules import router as schedules_router
 from app.api.v1.endpoints.simulations import router as simulations_router
 from app.api.v1.endpoints.sizing import router as sizing_router
 from app.api.v1.endpoints.strategies import router as strategies_router
+from app.api.v1.endpoints.tariffs import router as tariffs_router
 from app.api.v1.endpoints.tasks import router as tasks_router
 from app.api.v1.endpoints.workspaces import router as workspaces_router
 
@@ -94,3 +95,4 @@ api_router.include_router(activity_router)
 api_router.include_router(regulation_router)
 api_router.include_router(market_prices_router)
 api_router.include_router(ngsi_ld_router)
+api_router.include_router(tariffs_router)

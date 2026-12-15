@@ -32,6 +32,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   files: 'Files & data',
   lec: 'Energy community',
   'ngsi-ld': 'NGSI-LD Interop',
+  tariffs: 'Tariffs',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */

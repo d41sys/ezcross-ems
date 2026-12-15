@@ -195,11 +195,22 @@ class TariffSchedule(BaseModel):
         default=60,
         description="Market Time Unit resolution in minutes (15 for EU SDAC MTU or 60 hourly)",
     )
+    demand_charge_eur_per_kw: float = Field(
+        default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+        description="Optional peak-import demand charge in EUR/kW applied to max(grid_import_kw)",
+    )
 
     @field_validator("step_minutes", mode="before")
     @classmethod
     def _check_step_minutes(cls, v: Any) -> Any:
         return _validate_non_bool_int(v)
+
+    @field_validator("demand_charge_eur_per_kw", mode="before")
+    @classmethod
+    def _check_demand_charge(cls, v: Any) -> Any:
+        return _validate_finite_float(v)
 
     @field_validator("import_prices", mode="before")
     @classmethod
@@ -677,6 +688,8 @@ def compute_dispatch_kpis(
 
     total_import_kwh = math.fsum(import_kwh_terms)
     total_export_kwh = math.fsum(export_kwh_terms)
+    if tariffs.demand_charge_eur_per_kw > 0.0:
+        cost_terms.append(peak_import * tariffs.demand_charge_eur_per_kw)
     total_cost_eur = math.fsum(cost_terms)
     total_pv_generated = math.fsum(pv_forecast[:n_steps])
     pv_used_directly = math.fsum(pv_direct_terms)

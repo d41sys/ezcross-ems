@@ -37,3 +37,6 @@ export type {
   DatasetQualityCheckInput,
   DatasetQualityReport,
 } from '@/lib/api/datasets'
+export * from '@/lib/api/tariffs'
+export { getDatasets, getDataset, getDatasetPreview, uploadDataset, deleteDataset, downloadDataset } from '@/lib/api/datasets'
+export type { Dataset, DatasetPreview, FileType } from '@/lib/api/datasets'

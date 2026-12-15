@@ -21,6 +21,7 @@ import {
   SidebarOpenWorkbenchIcon,
   SlidingHighlight,
   Text,
+  UsageMeterIcon,
   type WorkbenchIcon,
 } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -50,6 +51,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/flexibility', label: 'Flexibility', icon: DispatchWaveIcon },
     { href: '/schedules', label: 'Schedules', icon: CalendarWorkbenchIcon },
     { href: '/dashboard/alerts', label: 'Alerts', icon: BellWorkbenchIcon },
+    { href: '/dashboard/tariffs', label: 'Tariffs', icon: UsageMeterIcon },
   ],
 ]
 
