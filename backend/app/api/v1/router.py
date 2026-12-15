@@ -9,6 +9,7 @@ from app.api.v1.endpoints.algorithm_comparison import (
 )
 from app.api.v1.endpoints.algorithm_ranking import router as algorithm_ranking_router
 from app.api.v1.endpoints.ancillary_markets import router as ancillary_markets_router
+from app.api.v1.endpoints.asset_diagnostics import router as asset_diagnostics_router
 from app.api.v1.endpoints.assets import router as assets_router
 from app.api.v1.endpoints.auth import router as auth_router
 from app.api.v1.endpoints.baseline_delta import router as baseline_delta_router
@@ -134,3 +135,4 @@ api_router.include_router(network_flex_router)
 api_router.include_router(study_pipelines_router)
 api_router.include_router(ancillary_markets_router)
 api_router.include_router(market_compliance_router)
+api_router.include_router(asset_diagnostics_router)

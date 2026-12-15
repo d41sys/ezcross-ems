@@ -48,6 +48,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'study-pipeline': 'Study pipeline',
   'ancillary-markets': 'Ancillary markets',
   'market-compliance': 'Market compliance',
+  'asset-diagnostics': 'Asset diagnostics',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */

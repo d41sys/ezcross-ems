@@ -23,6 +23,7 @@ import {
   MonitoringWorkbenchIcon,
   NetworkViewIcon,
   OptimizationAlgorithmsIcon,
+  PeakBatteryIcon,
   SidebarCloseWorkbenchIcon,
   SidebarOpenWorkbenchIcon,
   SlidingHighlight,
@@ -72,6 +73,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/network-flex', label: 'Network-aware ADMM & P-Q FOR', icon: NetworkViewIcon },
     { href: '/dashboard/ancillary-markets', label: 'Ancillary markets', icon: BoltWorkbenchIcon },
     { href: '/dashboard/market-compliance', label: 'Market compliance', icon: MonitoringWorkbenchIcon },
+    { href: '/dashboard/asset-diagnostics', label: 'Asset diagnostics', icon: PeakBatteryIcon },
   ],
 ]
 
