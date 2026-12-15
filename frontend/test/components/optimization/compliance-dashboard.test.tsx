@@ -1,6 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
-import { ComplianceDashboard } from '@/components/optimization/compliance-dashboard'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  ComplianceDashboard,
+  buildCompliancePrintHtml,
+  escapeHtml,
+} from '@/components/optimization/compliance-dashboard'
 import * as complianceApi from '@/lib/api/compliance'
 
 const mockReport = {
@@ -120,5 +124,101 @@ describe('ComplianceDashboard', () => {
     await waitFor(() => {
       expect(screen.getByText(/technical documentation/i)).toBeInTheDocument()
     })
+  })
+
+  it('opens a hardened print window with opener nulled and escaped HTML on PDF download', async () => {
+    const fakeWindow = {
+      opener: {} as Window | null,
+      document: {
+        write: vi.fn(),
+        close: vi.fn(),
+      },
+      print: vi.fn(),
+    }
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakeWindow as unknown as Window)
+    vi.mocked(complianceApi.getComplianceReport).mockResolvedValue({
+      ...mockReport,
+      algorithm_summary: {
+        ...mockReport.algorithm_summary,
+        algorithm_used: '<script>alert(1)</script>',
+      },
+    })
+
+    render(<ComplianceDashboard {...defaultProps} />)
+    fireEvent.click(await screen.findByRole('button', { name: /download pdf report/i }))
+
+    expect(openSpy).toHaveBeenCalledWith('', '_blank')
+    expect(fakeWindow.opener).toBeNull()
+    expect(fakeWindow.document.write).toHaveBeenCalledTimes(1)
+    const writtenHtml = String(fakeWindow.document.write.mock.calls[0]?.[0])
+    expect(writtenHtml).not.toContain('<script>')
+    expect(writtenHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(fakeWindow.document.close).toHaveBeenCalledTimes(1)
+    expect(fakeWindow.print).toHaveBeenCalledTimes(1)
+    openSpy.mockRestore()
+  })
+})
+
+describe('escapeHtml and buildCompliancePrintHtml', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('escapes HTML special characters cleanly', () => {
+    expect(escapeHtml(`<script>alert("x" & 'y')</script>`)).toBe(
+      '&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39;)&lt;/script&gt;',
+    )
+    expect(escapeHtml(null)).toBe('')
+    expect(escapeHtml(undefined)).toBe('')
+    expect(escapeHtml(42)).toBe('42')
+  })
+
+  it('escapes malicious payloads in every interpolated field and avoids hardcoded #333', () => {
+    const xssReport: complianceApi.ComplianceReport = {
+      ...mockReport,
+      algorithm_summary: {
+        ...mockReport.algorithm_summary,
+        algorithm_used: '<script>alert(1)</script>',
+        status: '<img src=x onerror="alert(2)">',
+      },
+      extracted_rules: {
+        available: true,
+        rules: [
+          {
+            if: `price > 0.25 & <script>evil()</script>`,
+            then: `<img src=x onerror='steal()'> "charge"`,
+            confidence: 0.91,
+          },
+        ],
+        total_rules: 1,
+        fidelity_score: 0.91,
+      },
+      override_history: {
+        available: true,
+        total_overrides: 1,
+        overrides: [
+          {
+            timestamp: '2026-01-01<script>t()</script>',
+            original_decision: 'charge',
+            reason: `<img src=x onerror="alert('override')"> & operator note`,
+          },
+        ],
+        human_oversight_active: true,
+      },
+    }
+
+    const html = buildCompliancePrintHtml(xssReport, `1"><script>id()</script>`)
+
+    expect(html).not.toContain('<script>')
+    expect(html).not.toContain('<img ')
+    expect(html).not.toContain('#333')
+    expect(html).toContain('border-bottom:2px solid currentColor')
+    expect(html).toContain('1&quot;&gt;&lt;script&gt;id()&lt;/script&gt;')
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(html).toContain('&lt;img src=x onerror=&quot;alert(2)&quot;&gt;')
+    expect(html).toContain('price &gt; 0.25 &amp; &lt;script&gt;evil()&lt;/script&gt;')
+    expect(html).toContain('&lt;img src=x onerror=&#39;steal()&#39;&gt; &quot;charge&quot;')
+    expect(html).toContain('2026-01-01&lt;script&gt;t()&lt;/script&gt;')
+    expect(html).toContain('&lt;img src=x onerror=&quot;alert(&#39;override&#39;)&quot;&gt; &amp; operator note')
   })
 })

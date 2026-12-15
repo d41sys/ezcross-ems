@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { EnvironmentVisualizationClient } from '@/components/charts/environment-visualization-client'
@@ -47,6 +47,29 @@ const environment: Environment = {
   updated_at: '2026-04-22T10:00:00.000Z',
 }
 
+const twoScenarioEnvironment: Environment = {
+  ...environment,
+  metadata: {
+    simulation_rows: [
+      { id: 'row-1', description: 'Baseline', batteryScale: '1', batteryCapacity: '15' },
+      { id: 'row-2', description: 'High BESS', batteryScale: '2', batteryCapacity: '15' },
+    ],
+  } as Environment['metadata'],
+}
+
+function makeTroefSeries() {
+  return {
+    demand: [10, 12, 11, 9],
+    pv: [0, 4, 8, 2],
+    grid_import: [10, 8, 3, 7],
+    grid_export: [0, 0, 0, 0],
+    battery_charge: [0, 0, 2, 0],
+    battery_discharge: [0, 0, 0, 1],
+    soc: [0.5, 0.5, 0.6, 0.55],
+    net_load: [10, 8, 3, 7],
+  }
+}
+
 function run(status: EnvironmentRun['status']): EnvironmentRun {
   return {
     id: 41,
@@ -65,8 +88,35 @@ function run(status: EnvironmentRun['status']): EnvironmentRun {
   }
 }
 
+function completedTwoScenarioRun(): EnvironmentRun {
+  return {
+    ...run('COMPLETED'),
+    id: 52,
+    selected_simulation_ids: ['row-1', 'row-2'],
+    input_metadata_snapshot: {
+      simulation_rows: [
+        { id: 'row-1', description: 'Baseline', year: 2025, batteryScale: '1', batteryCapacity: '15' },
+        { id: 'row-2', description: 'High BESS', year: 2025, batteryScale: '2', batteryCapacity: '15' },
+      ],
+    },
+    result_summary: {
+      'row-1': {
+        kpis: { sc: 0.72, ss: 0.30, bess: 0.45, fp: 0.25, cap: 15, cost: 20000 },
+        series: makeTroefSeries(),
+        hidden_fields: {},
+      },
+      'row-2': {
+        kpis: { sc: 0.80, ss: 0.27, bess: 0.60, fp: 0.25, cap: 30, cost: 24500 },
+        series: makeTroefSeries(),
+        hidden_fields: {},
+      },
+    },
+  }
+}
+
 describe('EnvironmentVisualizationClient', () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     vi.mocked(getEnvironment).mockResolvedValue(environment)
     vi.mocked(getScenarios).mockResolvedValue([])
     vi.mocked(listEnvironmentRuns).mockResolvedValue([])
@@ -88,5 +138,82 @@ describe('EnvironmentVisualizationClient', () => {
 
     expect(await screen.findByText('The run finished, but its results could not be loaded.')).toBeInTheDocument()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('badges fallback preview charts and KPIs as sample data until real hourly results load', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    expect(await screen.findByText('Sample preview data')).toBeInTheDocument()
+    expect(screen.getAllByText('Sample preview')).toHaveLength(2)
+
+    const deltaStrip = screen.getByTestId('comparison-delta-strip')
+    expect(within(deltaStrip).getByText('Sample estimate')).toBeInTheDocument()
+    expect(within(deltaStrip).getByText('vs Baseline')).toBeInTheDocument()
+
+    // Opening the KPI sheet labels fallback metrics as Sample estimate
+    fireEvent.click(screen.getByRole('button', { name: 'Run KPIs for Baseline' }))
+    expect(await screen.findByText('Run KPIs')).toBeInTheDocument()
+    expect(screen.getAllByText('Sample estimate').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('hides sample badges and renders stored-run Secondary minus Primary KPI deltas when real results exist', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([completedTwoScenarioRun()])
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    const deltaStrip = await screen.findByTestId('comparison-delta-strip')
+    expect(screen.queryByText('Sample preview data')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sample preview')).not.toBeInTheDocument()
+    expect(within(deltaStrip).getByText('Stored runs')).toBeInTheDocument()
+    expect(within(deltaStrip).getByText('vs Baseline')).toBeInTheDocument()
+
+    // SC: 80.0 - 72.0 = +8.0 pp (success)
+    const scDelta = within(deltaStrip).getByTestId('delta-SC')
+    expect(scDelta).toHaveTextContent('+8.0 pp')
+    expect(scDelta.querySelector('[data-tone="success"]')).not.toBeNull()
+
+    // SS: 27.0 - 30.0 = -3.0 pp (danger)
+    const ssDelta = within(deltaStrip).getByTestId('delta-SS')
+    expect(ssDelta).toHaveTextContent('−3.0 pp')
+    expect(ssDelta.querySelector('[data-tone="danger"]')).not.toBeNull()
+
+    // FP: 25.0 - 25.0 = 0.0 pp (neutral)
+    const fpDelta = within(deltaStrip).getByTestId('delta-FP')
+    expect(fpDelta).toHaveTextContent('0.0 pp')
+    expect(fpDelta.querySelector('[data-tone="neutral"]')).not.toBeNull()
+
+    // Cost (Annual revenue): 24500 - 20000 = +€4,500 (success)
+    const costDelta = within(deltaStrip).getByTestId('delta-Cost')
+    expect(costDelta).toHaveTextContent('+€4,500')
+    expect(costDelta.querySelector('[data-tone="success"]')).not.toBeNull()
+
+    // KPI sheet should display Stored run badge
+    fireEvent.click(screen.getByRole('button', { name: 'Run KPIs for Baseline' }))
+    expect(await screen.findByText('Stored run')).toBeInTheDocument()
+  })
+
+  it('renders an inline CTA linking to the environment when no experiments exist', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue({
+      ...environment,
+      metadata: { simulation_rows: [] } as Environment['metadata'],
+    })
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    expect(await screen.findByText('No experiments to visualize')).toBeInTheDocument()
+    const cta = screen.getByRole('link', { name: 'Open environment' })
+    expect(cta).toHaveAttribute('href', '/environments/3')
   })
 })

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import NextLink from "next/link";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChartCard } from '@/components/charts/chart-card'
@@ -417,6 +418,128 @@ function buildRunKpiStats(selectedKpis: string[], kpis: SimKpis | null, realKpis
   return stats
 }
 
+interface ComparisonDeltaItem {
+  key: 'SC' | 'SS' | 'FP' | 'Cost'
+  label: string
+  formatted: string
+  tone: 'success' | 'danger' | 'neutral'
+}
+
+function resolveComparisonKpis(kpis: SimKpis | null, realKpis: EnvironmentRunKpis | null) {
+  return {
+    SC: realKpis ? realKpis.SC * 100 : (kpis?.self_consumption_rate ?? DEFAULT_KPIS.self_consumption_rate) * 100,
+    SS: realKpis ? realKpis.SS * 100 : (kpis?.self_sufficiency_rate ?? DEFAULT_KPIS.self_sufficiency_rate) * 100,
+    FP: realKpis ? realKpis.FP * 100 : (kpis?.peak_reduction_pct ?? DEFAULT_KPIS.peak_reduction_pct),
+    Cost: realKpis ? realKpis.Cost : (kpis?.annual_revenue_eur ?? DEFAULT_KPIS.annual_revenue_eur),
+  }
+}
+
+function formatKpiDelta(diff: number, kind: 'pp' | 'eur'): { formatted: string; tone: 'success' | 'danger' | 'neutral' } {
+  if (!Number.isFinite(diff)) {
+    return { formatted: '—', tone: 'neutral' }
+  }
+  if (kind === 'pp') {
+    const rounded = Number(diff.toFixed(1))
+    if (rounded === 0) return { formatted: '0.0 pp', tone: 'neutral' }
+    const sign = rounded > 0 ? '+' : '−'
+    return {
+      formatted: `${sign}${formatNumber(Math.abs(rounded), 1)} pp`,
+      tone: rounded > 0 ? 'success' : 'danger',
+    }
+  }
+  const rounded = Math.round(diff)
+  if (rounded === 0) return { formatted: '€0', tone: 'neutral' }
+  const sign = rounded > 0 ? '+' : '−'
+  return {
+    formatted: `${sign}€${formatNumber(Math.abs(rounded), 0)}`,
+    tone: rounded > 0 ? 'success' : 'danger',
+  }
+}
+
+function buildComparisonDeltas(
+  primaryKpis: SimKpis | null,
+  primaryRealKpis: EnvironmentRunKpis | null,
+  secondaryKpis: SimKpis | null,
+  secondaryRealKpis: EnvironmentRunKpis | null,
+): ComparisonDeltaItem[] {
+  const primary = resolveComparisonKpis(primaryKpis, primaryRealKpis)
+  const secondary = resolveComparisonKpis(secondaryKpis, secondaryRealKpis)
+  return [
+    { key: 'SC', label: 'Self-consumption', ...formatKpiDelta(secondary.SC - primary.SC, 'pp') },
+    { key: 'SS', label: 'Self-sufficiency', ...formatKpiDelta(secondary.SS - primary.SS, 'pp') },
+    { key: 'FP', label: 'Peak reduction', ...formatKpiDelta(secondary.FP - primary.FP, 'pp') },
+    { key: 'Cost', label: 'Annual revenue', ...formatKpiDelta(secondary.Cost - primary.Cost, 'eur') },
+  ]
+}
+
+function ComparisonDeltaStrip({
+  primaryLabel,
+  secondaryLabel,
+  primaryKpis,
+  primaryRealKpis,
+  secondaryKpis,
+  secondaryRealKpis,
+}: {
+  primaryLabel: string
+  secondaryLabel: string
+  primaryKpis: SimKpis | null
+  primaryRealKpis: EnvironmentRunKpis | null
+  secondaryKpis: SimKpis | null
+  secondaryRealKpis: EnvironmentRunKpis | null
+}) {
+  const deltas = useMemo(
+    () => buildComparisonDeltas(primaryKpis, primaryRealKpis, secondaryKpis, secondaryRealKpis),
+    [primaryKpis, primaryRealKpis, secondaryKpis, secondaryRealKpis],
+  )
+  const isSampleEstimate = primaryRealKpis == null || secondaryRealKpis == null
+
+  return (
+    <Card
+      as="section"
+      rounded="xl"
+      aria-label="Scenario comparison delta"
+      data-testid="comparison-delta-strip"
+      className="shrink-0 border-(--border-default) bg-(--surface-bg) px-3.5 py-2.5 shadow-none"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Text as="span" size="xs" weight="semibold">
+            {secondaryLabel}
+          </Text>
+          <Text as="span" size="xs" tone="muted">
+            vs {primaryLabel}
+          </Text>
+          <Badge variant="neutral" size="xs">
+            Baseline: {primaryLabel}
+          </Badge>
+        </div>
+        <Badge variant={isSampleEstimate ? 'warning' : 'success'} size="sm">
+          {isSampleEstimate ? 'Sample estimate' : 'Stored runs'}
+        </Badge>
+      </div>
+      <dl className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {deltas.map((item) => (
+          <div key={item.key} className="flex flex-col gap-0.5" data-testid={`delta-${item.key}`}>
+            <Text as="dt" size="xs" tone="muted">
+              {item.label}
+            </Text>
+            <Text
+              as="dd"
+              size="sm"
+              weight="semibold"
+              mono
+              tone={item.tone === 'neutral' ? 'muted' : item.tone}
+              data-tone={item.tone}
+            >
+              {item.formatted}
+            </Text>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  )
+}
+
 function VisualizationChartCard({
   data,
   hourly,
@@ -433,6 +556,8 @@ function VisualizationChartCard({
   selectedKpis: string[];
   label: string;
 }) {
+  const isSampleSeries = hourly == null && data != null
+  const isSampleKpis = realKpis == null
   const stats = realKpis || data ? buildRunKpiStats(selectedKpis, kpis, realKpis) : []
   const year = hourly?.config.year
   const sampleCount = hourly?.series.demand.length ?? 0
@@ -454,32 +579,46 @@ function VisualizationChartCard({
       }
       height="fill"
       actions={
-        stats.length > 0 ? (
-          <Sheet>
-            <SheetTrigger asChild>
-              <Button variant="outline" size="sm" aria-label={`Run KPIs for ${label}`}>
-                <Gauge aria-hidden="true" />
-                KPIs
-              </Button>
-            </SheetTrigger>
-            <SheetContent className="flex flex-col gap-4">
-              <SheetHeader>
-                <SheetTitle>Run KPIs</SheetTitle>
-                <SheetDescription>
-                  {label} · {realKpis ? 'stored run results' : 'estimate until the first run completes'}
-                </SheetDescription>
-              </SheetHeader>
-              <Card className="overflow-hidden">
-                <div className="grid grid-cols-2 gap-px bg-(--border-subtle)">
-                  {stats.map((stat) => (
-                    <div key={stat.key} className="bg-(--surface-bg) p-4 last:odd:col-span-2">
-                      <CardStat label={stat.label} value={stat.value} unit={stat.unit} />
+        isSampleSeries || stats.length > 0 ? (
+          <div className="flex items-center gap-2">
+            {isSampleSeries && (
+              <Badge variant="warning" size="sm">
+                Sample preview
+              </Badge>
+            )}
+            {stats.length > 0 && (
+              <Sheet>
+                <SheetTrigger asChild>
+                  <Button variant="outline" size="sm" aria-label={`Run KPIs for ${label}`}>
+                    <Gauge aria-hidden="true" />
+                    KPIs
+                  </Button>
+                </SheetTrigger>
+                <SheetContent className="flex flex-col gap-4">
+                  <SheetHeader>
+                    <div className="flex items-center gap-2">
+                      <SheetTitle>Run KPIs</SheetTitle>
+                      <Badge variant={isSampleKpis ? 'warning' : 'success'} size="sm">
+                        {isSampleKpis ? 'Sample estimate' : 'Stored run'}
+                      </Badge>
                     </div>
-                  ))}
-                </div>
-              </Card>
-            </SheetContent>
-          </Sheet>
+                    <SheetDescription>
+                      {label} · {realKpis ? 'stored run results' : 'estimate until the first run completes'}
+                    </SheetDescription>
+                  </SheetHeader>
+                  <Card className="overflow-hidden">
+                    <div className="grid grid-cols-2 gap-px bg-(--border-subtle)">
+                      {stats.map((stat) => (
+                        <div key={stat.key} className="bg-(--surface-bg) p-4 last:odd:col-span-2">
+                          <CardStat label={stat.label} value={stat.value} unit={stat.unit} />
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                </SheetContent>
+              </Sheet>
+            )}
+          </div>
         ) : null
       }
     >
@@ -909,6 +1048,10 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
   const handleExportPdf = () => { window.print(); };
 
   const comparing = comparisonMode && secondaryOption != null
+  const primaryRealKpis = runKpis?.[selectedPrimaryId] ?? null
+  const secondaryRealKpis = runKpis?.[selectedSecondaryId] ?? null
+  const showingSamplePreview =
+    primaryOption != null && (!primaryHourly || (comparing && !secondaryHourly))
   const runInProgress =
     pollingRunId != null && (runState.status === 'RUNNING' || runState.status === 'QUEUED' || runState.status === 'PENDING')
 
@@ -1000,30 +1143,49 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
           />
         )}
         {runError != null && <Alert variant="danger" title="Experiment failed" description={runError} />}
+        {showingSamplePreview && (
+          <Alert
+            variant="warning"
+            title="Sample preview data"
+            description="Showing estimated preview profiles and KPIs until you run Plot on this environment."
+          />
+        )}
 
         {primaryOption ? (
-          <div className={cn('grid flex-1 gap-3', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
-            <EnergyTimeSeriesLink key={envId}>
-              <VisualizationChartCard
-                data={primaryData}
-                hourly={primaryHourly}
-                kpis={primaryOption.kpis}
-                realKpis={runKpis?.[selectedPrimaryId] ?? null}
-                selectedKpis={storedRunConfig.selectedKpis}
-                label={primaryOption.label}
+          <>
+            {comparing && secondaryOption && (
+              <ComparisonDeltaStrip
+                primaryLabel={primaryOption.label}
+                secondaryLabel={secondaryOption.label}
+                primaryKpis={primaryOption.kpis}
+                primaryRealKpis={primaryRealKpis}
+                secondaryKpis={secondaryOption.kpis}
+                secondaryRealKpis={secondaryRealKpis}
               />
-              {comparing && (
+            )}
+            <div className={cn('grid flex-1 gap-3', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
+              <EnergyTimeSeriesLink key={envId}>
                 <VisualizationChartCard
-                  data={secondaryData}
-                  hourly={secondaryHourly}
-                  kpis={secondaryOption.kpis}
-                  realKpis={runKpis?.[selectedSecondaryId] ?? null}
+                  data={primaryData}
+                  hourly={primaryHourly}
+                  kpis={primaryOption.kpis}
+                  realKpis={primaryRealKpis}
                   selectedKpis={storedRunConfig.selectedKpis}
-                  label={secondaryOption.label}
+                  label={primaryOption.label}
                 />
-              )}
-            </EnergyTimeSeriesLink>
-          </div>
+                {comparing && (
+                  <VisualizationChartCard
+                    data={secondaryData}
+                    hourly={secondaryHourly}
+                    kpis={secondaryOption.kpis}
+                    realKpis={secondaryRealKpis}
+                    selectedKpis={storedRunConfig.selectedKpis}
+                    label={secondaryOption.label}
+                  />
+                )}
+              </EnergyTimeSeriesLink>
+            </div>
+          </>
         ) : (
           <div className="flex flex-1 rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 shadow-none">
             <EmptyState
@@ -1032,6 +1194,11 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
               className="flex-1"
               title="No experiments to visualize"
               description="Create an experiment for this environment first, then plot its results here."
+              action={
+                <Button asChild size="sm">
+                  <NextLink href={`/environments/${envId}`}>Open environment</NextLink>
+                </Button>
+              }
             />
           </div>
         )}

@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
 
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { EnergyTimeSeriesChart, type EnergyTimeSeriesSeries } from '@/components/charts/energy-time-series-chart'
 import { ChartCard, ToggleGroup, ToggleGroupItem, type LegendItem } from '@/components/ui'
 import { useChartTheme } from '@/hooks/use-chart-theme'
-import { apiFetch } from '@/lib/api'
+import { getTariffPreview } from '@/lib/api/tariff-preview'
 
 /** A `--series-*` token's value: ECharts paints on canvas and cannot read CSS variables. */
 function seriesTokenColor(token: string): string | undefined {
@@ -15,19 +16,6 @@ function seriesTokenColor(token: string): string | undefined {
   return getComputedStyle(document.documentElement).getPropertyValue(token).trim() || undefined
 }
 const CHART_HEIGHT = 240
-
-// ─── Backend response shape ───────────────────────────────────────────────────
-
-interface DailyPreview {
-  hours: number[]
-  import_prices: number[]
-  export_price: number
-  peak_hours: number[]
-  shoulder_hours: number[]
-  offpeak_hours: number[]
-  currency: string
-  country: string
-}
 
 // ─── Chart data ───────────────────────────────────────────────────────────────
 
@@ -71,6 +59,8 @@ export interface TariffChartProps {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function TariffChart({ country, defaultView = 'hourly', className }: TariffChartProps) {
+  const { data: session, status } = useSession()
+  const token = session?.user?.accessToken
   const [data, setData] = useState<TariffData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -87,19 +77,13 @@ export function TariffChart({ country, defaultView = 'hourly', className }: Tari
   }
 
   useEffect(() => {
-    if (!country) return
+    if (!country || status === 'loading') return
 
     let cancelled = false
 
     const fetchPreview = async () => {
       try {
-        const sessionRes = await fetch('/api/auth/session')
-        const session = (await sessionRes.json()) as { user?: { accessToken?: string } }
-        const token = session?.user?.accessToken ?? ''
-
-        const preview = await apiFetch<DailyPreview>(`/tariffs/${encodeURIComponent(country)}/preview`, {
-          token,
-        })
+        const preview = await getTariffPreview(country, token)
         if (cancelled) return
 
         const peak = new Set(preview.peak_hours)
@@ -124,7 +108,7 @@ export function TariffChart({ country, defaultView = 'hourly', className }: Tari
     return () => {
       cancelled = true
     }
-  }, [country])
+  }, [country, status, token])
 
   const currency = data?.currency ?? 'EUR'
   const unit = `${currency}/kWh`
