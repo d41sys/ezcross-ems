@@ -26,6 +26,7 @@ from app.api.v1.endpoints.config import router as config_router
 from app.api.v1.endpoints.csv_upload import router as csv_upload_router
 from app.api.v1.endpoints.datasets import router as datasets_router
 from app.api.v1.endpoints.district_planning import router as district_planning_router
+from app.api.v1.endpoints.dispatch_studies import router as dispatch_studies_router
 from app.api.v1.endpoints.engines import router as engines_router
 from app.api.v1.endpoints.environments import router as environments_router
 from app.api.v1.endpoints.experiment_explanations import (
@@ -112,3 +113,4 @@ api_router.include_router(tariffs_router)
 api_router.include_router(integrations_router)
 api_router.include_router(research_analytics_router)
 api_router.include_router(district_planning_router)
+api_router.include_router(dispatch_studies_router)

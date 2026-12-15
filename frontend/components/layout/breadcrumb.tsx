@@ -38,6 +38,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   'ngsi-ld': 'NGSI-LD Interop',
   tariffs: 'Tariffs',
   'district-planning': 'District planning',
+  'rolling-horizon': 'Rolling-horizon dispatch',
 }
 
 /** Labels that depend on the section: `<section>/<segment>` → label. */
