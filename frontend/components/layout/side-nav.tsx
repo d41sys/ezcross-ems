@@ -85,6 +85,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/dso-deferral', label: 'DSO Deferral & DLR', icon: TransformerWorkbenchIcon },
     { href: '/dashboard/system-adequacy', label: 'System adequacy', icon: MonitoringWorkbenchIcon },
     { href: '/dashboard/stochastic-stability', label: 'Stochastic & Stability', icon: OptimizationAlgorithmsIcon },
+    { href: '/dashboard/ci-flexibility', label: 'C&I Flexibility', icon: BuildingEnvIcon },
   ],
 ]
 

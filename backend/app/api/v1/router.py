@@ -22,6 +22,7 @@ from app.api.v1.endpoints.clean_energy_compliance import (
     router as clean_energy_compliance_router,
 )
 from app.api.v1.endpoints.community_markets import router as community_markets_router
+from app.api.v1.endpoints.ci_flexibility import router as ci_flexibility_router
 from app.api.v1.endpoints.comparisons import router as comparisons_router
 from app.api.v1.endpoints.compliance import router as compliance_router
 from app.api.v1.endpoints.confidence_intervals import (
@@ -159,3 +160,4 @@ api_router.include_router(community_markets_router)
 api_router.include_router(dso_deferral_router)
 api_router.include_router(system_adequacy_router)
 api_router.include_router(stochastic_stability_router)
+api_router.include_router(ci_flexibility_router)
