@@ -21,6 +21,7 @@ from app.api.v1.endpoints.champion_challenger import (
 from app.api.v1.endpoints.clean_energy_compliance import (
     router as clean_energy_compliance_router,
 )
+from app.api.v1.endpoints.community_markets import router as community_markets_router
 from app.api.v1.endpoints.comparisons import router as comparisons_router
 from app.api.v1.endpoints.compliance import router as compliance_router
 from app.api.v1.endpoints.confidence_intervals import (
@@ -145,3 +146,4 @@ api_router.include_router(clean_energy_compliance_router)
 api_router.include_router(p2x_hydrogen_router)
 api_router.include_router(thermal_systems_router)
 api_router.include_router(grid_code_vvo_router)
+api_router.include_router(community_markets_router)

@@ -80,6 +80,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/p2x-hydrogen', label: 'P2X & Hydrogen', icon: FlameWorkbenchIcon },
     { href: '/dashboard/thermal-systems', label: 'Thermal & WKO', icon: HeatPumpWorkbenchIcon },
     { href: '/dashboard/grid-code-vvo', label: 'Grid Code & VVO', icon: TransformerWorkbenchIcon },
+    { href: '/dashboard/community-markets', label: 'Community Markets', icon: CommunityEnvIcon },
   ],
 ]
 
