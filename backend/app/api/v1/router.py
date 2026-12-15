@@ -28,6 +28,9 @@ from app.api.v1.endpoints.confidence_intervals import (
     router as confidence_intervals_router,
 )
 from app.api.v1.endpoints.config import router as config_router
+from app.api.v1.endpoints.conformal_calibration import (
+    router as conformal_calibration_router,
+)
 from app.api.v1.endpoints.csv_upload import router as csv_upload_router
 from app.api.v1.endpoints.datasets import router as datasets_router
 from app.api.v1.endpoints.district_planning import router as district_planning_router
@@ -101,6 +104,7 @@ api_router.include_router(strategies_router)
 api_router.include_router(simulations_router)
 api_router.include_router(explanations_router)
 api_router.include_router(confidence_intervals_router)
+api_router.include_router(conformal_calibration_router)
 api_router.include_router(pareto_router)
 api_router.include_router(portfolio_reports_router)
 api_router.include_router(algorithm_ranking_router)
