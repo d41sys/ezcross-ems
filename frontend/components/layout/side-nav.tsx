@@ -7,6 +7,7 @@ import {
   BuildingEnvIcon,
   Button,
   CalendarWorkbenchIcon,
+  CommunityEnvIcon,
   CompareRunsIcon,
   DispatchWaveIcon,
   DriversChartIcon,
@@ -47,6 +48,7 @@ export const HOME_NAV: NavItem[][] = [
     { href: '/dashboard/analytics-studio', label: 'Analytics Studio', icon: DriversChartIcon },
     { href: '/environments', label: 'Environments', icon: EnvironmentsIcon },
     { href: '/dashboard/portfolio', label: 'Portfolio & Reports', icon: DriversChartIcon },
+    { href: '/dashboard/district-planning', label: 'District planning', icon: CommunityEnvIcon },
   ],
   [
     { href: '/forecasting', label: 'Forecasting', icon: ForecastingAlgorithmsIcon },
