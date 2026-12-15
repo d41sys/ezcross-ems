@@ -17,6 +17,8 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.algorithm_comparison import (
+    AlgorithmComparisonRequest,
+    AlgorithmComparisonRunResponse,
     SimulationComparisonRequest,
     SimulationComparisonResponse,
 )
@@ -24,10 +26,12 @@ from app.services.algorithm_comparison_endpoint_service import (
     CachedComparisonNotFoundError,
     ComparisonExecutionError,
     DatabaseSession,
+    EnvironmentNotFoundError,
     InvalidAlgorithmSelectionError,
     SimulationNotCompletedError,
     SimulationNotFoundError,
     get_cached_simulation_comparison,
+    run_problem_comparison,
     run_simulation_comparison,
 )
 
@@ -99,5 +103,39 @@ async def get_comparison_endpoint(
     except (SimulationNotFoundError, CachedComparisonNotFoundError) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/algorithm-comparison/run",
+    status_code=status.HTTP_200_OK,
+    response_model=AlgorithmComparisonRunResponse,
+)
+async def run_algorithm_comparison_endpoint(
+    request: AlgorithmComparisonRequest,
+    db: DatabaseSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> AlgorithmComparisonRunResponse:
+    """Run direct multi-algorithm comparison with optional time-varying grid limits."""
+    try:
+        return await run_problem_comparison(
+            db,
+            user_id=current_user.id,
+            request=request,
+        )
+    except EnvironmentNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except InvalidAlgorithmSelectionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except ComparisonExecutionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
         ) from exc

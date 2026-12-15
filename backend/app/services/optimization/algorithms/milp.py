@@ -86,13 +86,16 @@ def _build_base_lp_matrices(
     dem_kw: list[float],
     imp_prices: list[float],
     exp_prices: list[float],
-    glim: float,
+    import_limits: list[float],
+    export_limits: list[float],
     bat_kw: float,
     soc_min_kwh: float,
     soc_max_kwh: float,
     soc_0: float,
     eta_c: float,
     eta_d: float,
+    *,
+    allow_pv_curtailment: bool = False,
 ) -> tuple[
     np.ndarray,
     list[int],
@@ -102,7 +105,8 @@ def _build_base_lp_matrices(
     list[tuple[float, float]],
 ]:
     """Construct objective vector, sparse equality triplets, RHS, and bounds."""
-    n_vars = 5 * n_steps
+    n_base = 5 * n_steps
+    n_vars = n_base + (n_steps if allow_pv_curtailment else 0)
     c = np.zeros(n_vars, dtype=np.float64)
     bounds: list[tuple[float, float]] = []
 
@@ -127,13 +131,13 @@ def _build_base_lp_matrices(
         c[gi_col] = imp_prices[h] * dt_hours
         c[ge_col] = -exp_prices[h] * dt_hours
 
-        bounds.append((0.0, glim))
-        bounds.append((0.0, glim))
+        bounds.append((0.0, import_limits[h]))
+        bounds.append((0.0, export_limits[h]))
         bounds.append((0.0, bat_kw))
         bounds.append((0.0, bat_kw))
         bounds.append((soc_min_kwh, soc_max_kwh))
 
-        # Row h: gi - ge + bd - bc = dem - pv
+        # Row h: gi - ge + bd - bc (- pv_curt) = dem - pv
         rows.extend((h, h, h, h))
         cols.extend((gi_col, ge_col, bd_col, bc_col))
         vals.extend((1.0, -1.0, 1.0, -1.0))
@@ -152,6 +156,17 @@ def _build_base_lp_matrices(
             vals.append(-1.0)
             b_eq[row_soc] = 0.0
 
+    if allow_pv_curtailment:
+        for h in range(n_steps):
+            curt_col = n_base + h
+            # Tiny positive tie-breaker ensures battery charging / export is strictly
+            # preferred over PV curtailment whenever export headroom exists.
+            c[curt_col] = 1e-6 * dt_hours
+            bounds.append((0.0, pv_kw[h]))
+            rows.append(h)
+            cols.append(curt_col)
+            vals.append(-1.0)
+
     return c, rows, cols, vals, b_eq, bounds
 
 
@@ -163,28 +178,29 @@ def _solve_with_complementarity(
     eq_vals: list[float],
     b_eq: np.ndarray,
     bounds: list[tuple[float, float]],
-    glim: float,
+    import_limits: list[float],
+    export_limits: list[float],
     bat_kw: float,
     grid_bin_hours: list[int],
     bat_bin_hours: list[int],
 ) -> Any:
     """Solve LP or MILP (with complementarity binaries when needed) via HiGHS."""
-    n_base = 5 * n_steps
+    n_cont = len(bounds)
     n_eq = 2 * n_steps
     n_grid_bin = len(grid_bin_hours)
     n_bat_bin = len(bat_bin_hours)
     n_bin = n_grid_bin + n_bat_bin
 
     if n_bin == 0:
-        a_eq = _csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(n_eq, n_base))
+        a_eq = _csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(n_eq, n_cont))
         return _linprog(c, A_eq=a_eq, b_eq=b_eq, bounds=bounds, method="highs")
 
-    n_total = n_base + n_bin
+    n_total = n_cont + n_bin
     c_ext = np.zeros(n_total, dtype=np.float64)
-    c_ext[:n_base] = c
+    c_ext[:n_cont] = c
     bounds_ext = list(bounds) + [(0.0, 1.0)] * n_bin
     integrality = np.zeros(n_total, dtype=np.int8)
-    integrality[n_base:] = 1
+    integrality[n_cont:] = 1
 
     a_eq = _csc_matrix((eq_vals, (eq_rows, eq_cols)), shape=(n_eq, n_total))
 
@@ -194,22 +210,24 @@ def _solve_with_complementarity(
     b_ub = np.zeros(2 * n_bin, dtype=np.float64)
 
     row_idx = 0
-    bin_col = n_base
+    bin_col = n_cont
 
     for h in grid_bin_hours:
         gi_col = h * 5 + 0
         ge_col = h * 5 + 1
-        # gi - glim * y <= 0
+        imp_lim = import_limits[h]
+        exp_lim = export_limits[h]
+        # gi - imp_lim * y <= 0
         ub_rows.extend((row_idx, row_idx))
         ub_cols.extend((gi_col, bin_col))
-        ub_vals.extend((1.0, -glim))
+        ub_vals.extend((1.0, -imp_lim))
         b_ub[row_idx] = 0.0
         row_idx += 1
-        # ge + glim * y <= glim
+        # ge + exp_lim * y <= exp_lim
         ub_rows.extend((row_idx, row_idx))
         ub_cols.extend((ge_col, bin_col))
-        ub_vals.extend((1.0, glim))
-        b_ub[row_idx] = glim
+        ub_vals.extend((1.0, exp_lim))
+        b_ub[row_idx] = exp_lim
         row_idx += 1
         bin_col += 1
 
@@ -246,23 +264,31 @@ def _solve_with_complementarity(
 def _cleanup_degenerate_solution(
     x: np.ndarray,
     n_steps: int,
-    glim: float,
+    import_limits: list[float],
+    export_limits: list[float],
     bat_kw: float,
     soc_min_kwh: float,
     soc_max_kwh: float,
     eta_c: float,
     eta_d: float,
+    *,
+    pv_kw: list[float] | None = None,
+    allow_pv_curtailment: bool = False,
 ) -> tuple[np.ndarray, list[int], list[int]]:
     """Cancel degenerate simultaneous flows and report any remaining violations."""
-    cleaned = np.array(x[: 5 * n_steps], dtype=np.float64, copy=True)
+    n_base = 5 * n_steps
+    n_cont = n_base + (n_steps if allow_pv_curtailment else 0)
+    cleaned = np.array(x[:n_cont], dtype=np.float64, copy=True)
     unit_roundtrip = abs(eta_c * eta_d - 1.0) <= 1e-12
     violating_grid: list[int] = []
     violating_bat: list[int] = []
 
     for h in range(n_steps):
         base = h * 5
-        gi = min(glim, max(0.0, float(cleaned[base + 0])))
-        ge = min(glim, max(0.0, float(cleaned[base + 1])))
+        imp_lim = import_limits[h]
+        exp_lim = export_limits[h]
+        gi = min(imp_lim, max(0.0, float(cleaned[base + 0])))
+        ge = min(exp_lim, max(0.0, float(cleaned[base + 1])))
         bc = min(bat_kw, max(0.0, float(cleaned[base + 2])))
         bd = min(bat_kw, max(0.0, float(cleaned[base + 3])))
         sc = min(soc_max_kwh, max(soc_min_kwh, float(cleaned[base + 4])))
@@ -270,9 +296,9 @@ def _cleanup_degenerate_solution(
         if gi > 0.0 and ge > 0.0:
             net_grid = gi - ge
             if net_grid >= 0.0:
-                gi, ge = net_grid, 0.0
+                gi, ge = min(imp_lim, net_grid), 0.0
             else:
-                gi, ge = 0.0, -net_grid
+                gi, ge = 0.0, min(exp_lim, -net_grid)
 
         if bc > _ZERO_TOL and bd > _ZERO_TOL:
             if unit_roundtrip:
@@ -306,6 +332,13 @@ def _cleanup_degenerate_solution(
         cleaned[base + 2] = bc
         cleaned[base + 3] = bd
         cleaned[base + 4] = sc
+
+        if allow_pv_curtailment:
+            pv_cap = pv_kw[h] if pv_kw is not None and h < len(pv_kw) else float("inf")
+            curt = min(pv_cap, max(0.0, float(cleaned[n_base + h])))
+            if curt <= _ZERO_TOL:
+                curt = 0.0
+            cleaned[n_base + h] = curt
 
     return cleaned, violating_grid, violating_bat
 
@@ -366,7 +399,12 @@ def solve_milp(
         eta_d = 1.0
         has_battery = False
 
-    glim = inputs.grid_limit_kw
+    import_limits = inputs.effective_import_limits_kw()
+    export_limits = inputs.effective_export_limits_kw()
+    allow_pv_curtailment = (
+        inputs.grid_export_limit_profile_kw is not None
+        or inputs.zero_export_hours is not None
+    )
     pv_kw = [
         max(0.0, inputs.pv_forecast_p50[h] / dt_hours)
         if h < len(inputs.pv_forecast_p50)
@@ -397,21 +435,25 @@ def solve_milp(
         dem_kw=dem_kw,
         imp_prices=imp_prices,
         exp_prices=exp_prices,
-        glim=glim,
+        import_limits=import_limits,
+        export_limits=export_limits,
         bat_kw=bat_kw,
         soc_min_kwh=soc_min_kwh,
         soc_max_kwh=soc_max_kwh,
         soc_0=soc_0,
         eta_c=eta_c,
         eta_d=eta_d,
+        allow_pv_curtailment=allow_pv_curtailment,
     )
 
     # Identify hours where LP relaxation could arbitrage or burn energy via loss
-    grid_bin_hours = (
-        [h for h in range(n_steps) if imp_prices[h] < exp_prices[h]]
-        if glim > 0.0
-        else []
-    )
+    grid_bin_hours = [
+        h
+        for h in range(n_steps)
+        if import_limits[h] > 0.0
+        and export_limits[h] > 0.0
+        and imp_prices[h] < exp_prices[h]
+    ]
     has_loss = eta_c * eta_d < 1.0 - 1e-12
     bat_bin_hours = (
         [h for h in range(n_steps) if imp_prices[h] <= 0.0 or exp_prices[h] <= 0.0]
@@ -431,7 +473,8 @@ def solve_milp(
             eq_vals=eq_vals,
             b_eq=b_eq,
             bounds=bounds,
-            glim=glim,
+            import_limits=import_limits,
+            export_limits=export_limits,
             bat_kw=bat_kw,
             grid_bin_hours=grid_bin_hours,
             bat_bin_hours=bat_bin_hours,
@@ -449,18 +492,25 @@ def solve_milp(
             cleaned_x, extra_grid_bins, extra_bat_bins = _cleanup_degenerate_solution(
                 result.x,
                 n_steps=n_steps,
-                glim=glim,
+                import_limits=import_limits,
+                export_limits=export_limits,
                 bat_kw=bat_kw,
                 soc_min_kwh=soc_min_kwh,
                 soc_max_kwh=soc_max_kwh,
                 eta_c=eta_c,
                 eta_d=eta_d,
+                pv_kw=pv_kw,
+                allow_pv_curtailment=allow_pv_curtailment,
             )
             if not extra_grid_bins and not extra_bat_bins:
                 break
 
             new_grid_bins = [
-                h for h in extra_grid_bins if glim > 0.0 and h not in grid_bin_set
+                h
+                for h in extra_grid_bins
+                if import_limits[h] > 0.0
+                and export_limits[h] > 0.0
+                and h not in grid_bin_set
             ]
             new_bat_bins = [
                 h
@@ -487,7 +537,8 @@ def solve_milp(
                 eq_vals=eq_vals,
                 b_eq=b_eq,
                 bounds=bounds,
-                glim=glim,
+                import_limits=import_limits,
+                export_limits=export_limits,
                 bat_kw=bat_kw,
                 grid_bin_hours=grid_bin_hours,
                 bat_bin_hours=bat_bin_hours,
@@ -544,12 +595,17 @@ def solve_milp(
         )
 
     dispatch: list[HourlyDispatch] = []
+    curtailed_pv_kwh = 0.0
+    n_base = 5 * n_steps
     for h in range(n_steps):
         base = h * 5
+        curt_kw = float(cleaned_x[n_base + h]) if allow_pv_curtailment else 0.0
+        dispatched_pv_kw = max(0.0, pv_kw[h] - curt_kw)
+        curtailed_pv_kwh += curt_kw * dt_hours
         dispatch.append(
             HourlyDispatch(
                 hour=h,
-                pv_kw=normalize_zero(round(pv_kw[h], 6)),
+                pv_kw=normalize_zero(round(dispatched_pv_kw, 6)),
                 battery_charge_kw=normalize_zero(round(float(cleaned_x[base + 2]), 6)),
                 battery_discharge_kw=normalize_zero(
                     round(float(cleaned_x[base + 3]), 6)
@@ -565,6 +621,8 @@ def solve_milp(
         inputs.tariffs,
         inputs.pv_forecast_p50,
         step_minutes=inputs.step_minutes,
+        import_limits_kw=import_limits,
+        export_limits_kw=export_limits,
     )
     n_binaries = len(grid_bin_hours) + len(bat_bin_hours)
     return Solution(
@@ -575,10 +633,11 @@ def solve_milp(
         solve_time_s=normalize_zero(round(solve_time, 6)),
         metadata={
             "solver": "scipy-highs",
-            "n_variables": 5 * n_steps + n_binaries,
+            "n_variables": len(bounds) + n_binaries,
             "n_binary_variables": n_binaries,
             "n_constraints_eq": 2 * n_steps,
             "battery_count": battery.battery_count if battery is not None else 0,
+            "curtailed_pv_kwh": normalize_zero(round(curtailed_pv_kwh, 6)),
         },
     )
 

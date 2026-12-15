@@ -217,6 +217,16 @@ class AlgorithmComparisonService:
                 peak_import_kw = _require_finite_float(
                     solution.kpis.peak_import_kw, "peak_import_kw"
                 )
+                max_import_utilization_pct = _require_finite_float(
+                    solution.kpis.max_import_utilization_pct,
+                    "max_import_utilization_pct",
+                )
+                curtailed_during_zero_export_kwh = _require_finite_float(
+                    solution.kpis.curtailed_during_zero_export_kwh,
+                    "curtailed_during_zero_export_kwh",
+                )
+                grid_limit_breach_steps = int(solution.kpis.grid_limit_breach_steps)
+                zero_export_window_steps = int(solution.kpis.zero_export_window_steps)
             except ValueError as exc:
                 logger.error(
                     "Algorithm %s produced non-finite metrics: %s",
@@ -247,6 +257,10 @@ class AlgorithmComparisonService:
                     "self_consumption_pct": self_consumption_pct,
                     "self_sufficiency_pct": self_sufficiency_pct,
                     "peak_import_kw": peak_import_kw,
+                    "grid_limit_breach_steps": grid_limit_breach_steps,
+                    "max_import_utilization_pct": max_import_utilization_pct,
+                    "zero_export_window_steps": zero_export_window_steps,
+                    "curtailed_during_zero_export_kwh": curtailed_during_zero_export_kwh,
                     "violations": violations,
                     "metadata": copy.deepcopy(solution.metadata),
                 }

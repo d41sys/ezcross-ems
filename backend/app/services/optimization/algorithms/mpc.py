@@ -118,6 +118,20 @@ def _slice_inputs(
         step_minutes=inputs.step_minutes,
     )
 
+    new_import_limits = (
+        inputs.effective_import_limits_kw()[start_step:end_step]
+        if inputs.grid_import_limit_profile_kw is not None
+        else None
+    )
+    new_export_limits = (
+        inputs.effective_export_limits_kw()[start_step:end_step]
+        if (
+            inputs.grid_export_limit_profile_kw is not None
+            or inputs.zero_export_hours is not None
+        )
+        else None
+    )
+
     return ProblemInputs(
         environment_id=inputs.environment_id,
         horizon_hours=actual_hours,
@@ -127,6 +141,9 @@ def _slice_inputs(
         assets=list(inputs.assets),
         tariffs=new_tariffs,
         grid_limit_kw=inputs.grid_limit_kw,
+        grid_import_limit_profile_kw=new_import_limits,
+        grid_export_limit_profile_kw=new_export_limits,
+        zero_export_hours=None,
     )
 
 
@@ -218,6 +235,8 @@ def solve_mpc(
         inputs.tariffs,
         inputs.pv_forecast_p50,
         step_minutes=inputs.step_minutes,
+        import_limits_kw=inputs.effective_import_limits_kw(),
+        export_limits_kw=inputs.effective_export_limits_kw(),
     )
     solve_time = max(0.0, time.perf_counter() - t0)
     status = _aggregate_status(window_statuses)

@@ -42,6 +42,9 @@ def compute_kpis(
     dispatch: list[HourlyDispatch],
     tariffs: TariffSchedule,
     pv_forecast: list[float],
+    *,
+    import_limits_kw: list[float] | None = None,
+    export_limits_kw: list[float] | None = None,
 ) -> KPIs:
     """Derive KPIs from a completed hourly dispatch schedule.
 
@@ -49,6 +52,8 @@ def compute_kpis(
         dispatch: Hourly dispatch decisions (length == horizon_hours).
         tariffs: Import/export price schedule aligned to dispatch.
         pv_forecast: Hourly PV generation forecast (kWh) aligned to dispatch.
+        import_limits_kw: Optional per-step grid import cap (kW).
+        export_limits_kw: Optional per-step grid export cap (kW).
 
     Returns:
         Immutable KPIs object.
@@ -68,12 +73,33 @@ def compute_kpis(
         _validate_finite_float(pv, f"pv_forecast[{idx}]")
         for idx, pv in enumerate(pv_forecast)
     ]
+    validated_import_limits = (
+        [
+            _validate_finite_float(lim, f"import_limits_kw[{idx}]")
+            for idx, lim in enumerate(import_limits_kw)
+        ]
+        if import_limits_kw is not None
+        else None
+    )
+    validated_export_limits = (
+        [
+            _validate_finite_float(lim, f"export_limits_kw[{idx}]")
+            for idx, lim in enumerate(export_limits_kw)
+        ]
+        if export_limits_kw is not None
+        else None
+    )
 
+    breach_tol = 1e-4
     import_terms: list[float] = []
     export_terms: list[float] = []
     cost_terms: list[float] = []
     pv_direct_terms: list[float] = []
+    curtailed_zero_export_terms: list[float] = []
     peak_import = 0.0
+    grid_limit_breach_steps = 0
+    max_import_utilization_pct = 0.0
+    zero_export_window_steps = 0
 
     for h, disp in enumerate(dispatch):
         grid_import_kw = _validate_finite_float(
@@ -102,6 +128,38 @@ def compute_kpis(
         pv_direct = max(0.0, pv_kw - grid_export_kw)
         pv_direct_terms.append(pv_direct)
 
+        imp_lim = (
+            validated_import_limits[h]
+            if validated_import_limits is not None and h < len(validated_import_limits)
+            else None
+        )
+        exp_lim = (
+            validated_export_limits[h]
+            if validated_export_limits is not None and h < len(validated_export_limits)
+            else None
+        )
+        breached = False
+        if imp_lim is not None:
+            if grid_import_kw > imp_lim + breach_tol:
+                breached = True
+            if imp_lim > 0.0:
+                max_import_utilization_pct = max(
+                    max_import_utilization_pct, (grid_import_kw / imp_lim) * 100.0
+                )
+        if exp_lim is not None:
+            if grid_export_kw > exp_lim + breach_tol:
+                breached = True
+            if exp_lim <= 1e-9:
+                zero_export_window_steps += 1
+                pv_avail = (
+                    validated_pv_forecast[h]
+                    if h < len(validated_pv_forecast)
+                    else pv_kw
+                )
+                curtailed_zero_export_terms.append(max(0.0, pv_avail - pv_kw))
+        if breached:
+            grid_limit_breach_steps += 1
+
     total_import_kwh = _safe_fsum(import_terms, "grid_import_kwh")
     total_export_kwh = _safe_fsum(export_terms, "grid_export_kwh")
     total_cost_eur = _safe_fsum(cost_terms, "total_cost_eur")
@@ -109,6 +167,9 @@ def compute_kpis(
         validated_pv_forecast[: len(dispatch)], "pv_forecast"
     )
     pv_used_directly = _safe_fsum(pv_direct_terms, "pv_used_directly")
+    curtailed_during_zero_export_kwh = _safe_fsum(
+        curtailed_zero_export_terms, "curtailed_during_zero_export_kwh"
+    )
 
     # Self-consumption: share of PV that was used on-site (not exported)
     self_consumption = (
@@ -137,4 +198,12 @@ def compute_kpis(
             round(min(100.0, max(0.0, self_sufficiency)), 2)
         ),
         peak_import_kw=_normalize_zero(round(peak_import, 4)),
+        grid_limit_breach_steps=grid_limit_breach_steps,
+        max_import_utilization_pct=_normalize_zero(
+            round(max(0.0, max_import_utilization_pct), 2)
+        ),
+        zero_export_window_steps=zero_export_window_steps,
+        curtailed_during_zero_export_kwh=_normalize_zero(
+            round(max(0.0, curtailed_during_zero_export_kwh), 4)
+        ),
     )

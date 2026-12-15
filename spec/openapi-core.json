@@ -427,6 +427,18 @@
             "description": "Total cost in EUR",
             "title": "Cost Eur"
           },
+          "curtailed_during_zero_export_kwh": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Curtailed PV energy (kWh) during zero-export windows",
+            "title": "Curtailed During Zero Export Kwh"
+          },
           "error": {
             "anyOf": [
               {
@@ -462,6 +474,30 @@
             ],
             "description": "Grid import in kWh",
             "title": "Grid Import Kwh"
+          },
+          "grid_limit_breach_steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number of steps breaching import or export limits",
+            "title": "Grid Limit Breach Steps"
+          },
+          "max_import_utilization_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Peak grid import utilization (% of effective limit)",
+            "title": "Max Import Utilization Pct"
           },
           "metadata": {
             "additionalProperties": true,
@@ -550,6 +586,18 @@
             ],
             "description": "Number of constraint violations",
             "title": "Violations"
+          },
+          "zero_export_window_steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number of steps configured with zero-export cap (0.0 kW)",
+            "title": "Zero Export Window Steps"
           }
         },
         "required": [
@@ -7370,6 +7418,51 @@
             "title": "Algorithms",
             "type": "array"
           },
+          "grid_export_limit_profile_kw": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional per-step grid export cap override (kW)",
+            "title": "Grid Export Limit Profile Kw"
+          },
+          "grid_import_limit_profile_kw": {
+            "anyOf": [
+              {
+                "items": {
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional per-step grid import cap override (kW)",
+            "title": "Grid Import Limit Profile Kw"
+          },
+          "grid_limit_kw": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional scalar grid connection limit override (kW)",
+            "title": "Grid Limit Kw"
+          },
           "timeout_seconds": {
             "default": 300.0,
             "description": "Max runtime per algorithm in seconds",
@@ -7377,6 +7470,21 @@
             "minimum": 1.0,
             "title": "Timeout Seconds",
             "type": "number"
+          },
+          "zero_export_hours": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional hours-of-day [0..23] or step indices forced to 0.0 kW export",
+            "title": "Zero Export Hours"
           }
         },
         "required": [
