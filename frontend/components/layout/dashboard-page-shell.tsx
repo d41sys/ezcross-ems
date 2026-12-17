@@ -12,19 +12,19 @@ type DashboardPageShellProps = ComponentPropsWithoutRef<'div'> & {
 
 const spacingClasses = {
   compact: {
-    wrapper: 'm-3 mb-3',
-    inner: 'px-4 pb-6 pt-4 sm:px-6 lg:px-5',
-    gap: 'gap-4',
+    wrapper: 'look-grid min-h-full bg-(--surface-canvas) p-2.5',
+    inner: 'w-full',
+    gap: 'gap-3',
   },
   default: {
-    wrapper: 'm-3 mb-3',
-    inner: 'px-4 pb-10 pt-6 sm:px-6 lg:px-5',
-    gap: 'gap-6',
+    wrapper: 'look-grid min-h-full bg-(--surface-canvas) p-2.5',
+    inner: 'w-full',
+    gap: 'gap-3',
   },
   spacious: {
-    wrapper: 'm-4 mb-4',
-    inner: 'px-6 pb-12 pt-8 sm:px-8 lg:px-8',
-    gap: 'gap-8',
+    wrapper: 'look-grid min-h-full bg-(--surface-canvas) p-3',
+    inner: 'w-full',
+    gap: 'gap-4',
   },
 }
 
@@ -34,7 +34,7 @@ const maxWidthClasses = {
   '2xl': 'max-w-screen-2xl mx-auto',
   '4xl': 'max-w-[96rem] mx-auto',
   '6xl': 'max-w-[120rem] mx-auto',
-  '7xl': 'max-w-[160rem] mx-auto',
+  '7xl': '',
 }
 
 export function DashboardPageShell({
@@ -51,10 +51,10 @@ export function DashboardPageShell({
   return (
     <div
       data-testid="dashboard-page-shell"
+      data-workbench-page=""
       {...rest}
       className={cn(
         spacingConfig.wrapper,
-        maxWidthClasses[maxWidth],
         fullHeight ? 'h-svh overflow-y-auto' : '',
         className,
       )}
@@ -63,10 +63,18 @@ export function DashboardPageShell({
         className={cn(
           'flex min-h-0 flex-col',
           spacingConfig.inner,
+          maxWidthClasses[maxWidth],
           spacingConfig.gap,
         )}
       >
-        {header}
+        {header && (
+          <div
+            data-slot="page-header-card"
+            className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none"
+          >
+            {header}
+          </div>
+        )}
         {children}
       </div>
     </div>

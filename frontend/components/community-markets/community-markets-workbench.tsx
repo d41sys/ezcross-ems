@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
 
+import { DashboardPageShell } from '@/components/layout'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import {
@@ -511,7 +512,7 @@ export function CommunityMarketsWorkbench() {
   }, [tariffResult, chartTheme])
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-6">
+    <DashboardPageShell>
       <PageHeader
         eyebrow="LEC Market Design & Prosumer Equity"
         title="Community Markets Workbench"
@@ -1204,6 +1205,6 @@ export function CommunityMarketsWorkbench() {
           )}
         </TabsContent>
       </Tabs>
-    </div>
+    </DashboardPageShell>
   )
 }

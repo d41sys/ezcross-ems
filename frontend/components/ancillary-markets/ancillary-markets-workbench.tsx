@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
+import { DashboardPageShell } from '@/components/layout'
 import type { EChartsOption } from 'echarts'
 import {
   Activity,
@@ -487,7 +488,7 @@ export function AncillaryMarketsWorkbench() {
       grid: {
         left: 56,
         right: 60,
-        top: 42,
+        top: 60,
         bottom: 36,
       },
       xAxis: {
@@ -498,10 +499,12 @@ export function AncillaryMarketsWorkbench() {
         {
           type: 'value',
           name: 'Power (kW)',
+          nameGap: 14,
         },
         {
           type: 'value',
           name: 'SoC (kWh)',
+          nameGap: 14,
           min: 0,
           max: Math.ceil(stackResult.bess_summary.energy_capacity_kwh * 1.05),
         },
@@ -519,14 +522,14 @@ export function AncillaryMarketsWorkbench() {
           type: 'bar',
           stack: 'up',
           data: ts.p_afrr_up_kw,
-          itemStyle: { color: chartTheme.status.indigo },
+          itemStyle: { color: chartTheme.status.blue },
         },
         {
           name: 'mFRR Up (kW)',
           type: 'bar',
           stack: 'up',
           data: ts.p_mfrr_up_kw,
-          itemStyle: { color: chartTheme.status.violet },
+          itemStyle: { color: chartTheme.status.emerald },
         },
         {
           name: 'Peak Shave (kW)',
@@ -739,7 +742,7 @@ export function AncillaryMarketsWorkbench() {
     : null
 
   return (
-    <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 p-6">
+    <DashboardPageShell>
       <PageHeader
         eyebrow="ENTSO-E EBGL · Multi-Market Flexibility"
         title="Ancillary Markets & Portfolio Prequalification"
@@ -1640,6 +1643,6 @@ export function AncillaryMarketsWorkbench() {
           </Card>
         </TabsContent>
       </Tabs>
-    </div>
+    </DashboardPageShell>
   )
 }

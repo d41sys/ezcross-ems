@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
 
+import { DashboardPageShell } from '@/components/layout'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import {
   Alert,
@@ -632,7 +633,7 @@ export function DsoDeferralWorkbench() {
   }, [pqResult, chartTheme])
 
   return (
-    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6 p-6">
+    <DashboardPageShell>
       <PageHeader
         eyebrow="DSO Grid Planning & Congestion Studio"
         title="DSO Deferral, Dynamic Line Rating & Harmonics"
@@ -1537,6 +1538,6 @@ export function DsoDeferralWorkbench() {
           ) : null}
         </TabsContent>
       </Tabs>
-    </div>
+    </DashboardPageShell>
   )
 }

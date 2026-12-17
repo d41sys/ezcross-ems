@@ -3,6 +3,7 @@
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
+import { DashboardPageShell } from '@/components/layout'
 import type { EChartsOption } from 'echarts'
 
 import {
@@ -436,7 +437,7 @@ export function RollingHorizonWorkbench() {
   const activeDataSource = rollingResult?.data_source ?? intradayResult?.data_source ?? null
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-6">
+    <DashboardPageShell>
       <PageHeader
         eyebrow="DISPATCH STUDIES · TWO-STAGE DA -> RT & SIDC"
         title="Rolling-Horizon Dispatch & Intraday Re-Dispatch"
@@ -1051,6 +1052,6 @@ export function RollingHorizonWorkbench() {
           </Card>
         </TabsContent>
       </Tabs>
-    </div>
+    </DashboardPageShell>
   )
 }

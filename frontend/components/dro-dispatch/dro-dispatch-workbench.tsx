@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
 import { Activity, CheckCircle2, RefreshCw, ShieldCheck, SlidersHorizontal, TrendingDown } from 'lucide-react'
 
+import { DashboardPageShell } from '@/components/layout'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { DroDispatchLoading } from '@/components/dro-dispatch/dro-dispatch-loading'
 import {
@@ -378,7 +379,7 @@ export function DroDispatchWorkbench() {
   const delta = solveResult?.baseline_delta
 
   return (
-    <div className="flex flex-col gap-5 p-6" data-testid="dro-dispatch-workbench">
+    <DashboardPageShell data-testid="dro-dispatch-workbench">
       <PageHeader
         eyebrow="Distributionally robust dispatch"
         title="Wasserstein DRO Dispatch & Shift Stress"
@@ -759,6 +760,6 @@ export function DroDispatchWorkbench() {
           </Tabs>
         </div>
       </div>
-    </div>
+    </DashboardPageShell>
   )
 }

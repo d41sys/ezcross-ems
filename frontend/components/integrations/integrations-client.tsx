@@ -427,13 +427,13 @@ export function IntegrationsClient({ token }: IntegrationsClientProps) {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-3">
       <PageHeader
         title="Integrations"
         description="Manage Personal Access Tokens for machine clients and HMAC-SHA256 signed outbound webhooks."
       />
 
-      <Tabs defaultValue="tokens" className="flex flex-col gap-6">
+      <Tabs defaultValue="tokens" className="flex flex-col gap-3">
         <TabsList aria-label="Integration sections">
           <TabsTrigger value="tokens" icon={Shield}>
             Personal Access Tokens

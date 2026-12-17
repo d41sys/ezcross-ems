@@ -32,12 +32,14 @@ export function DashboardLoadingShell({ label = 'Loading dashboard' }: Dashboard
         }
         stats={STAT_PLACEHOLDERS}
       />
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {Array.from({ length: 3 }, (_, i) => (
           <SkeletonCard key={i} media={false} className="h-40 justify-between" />
         ))}
       </div>
-      <SkeletonTable rows={5} columns={4} />
+      <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-4 shadow-none">
+        <SkeletonTable rows={5} columns={4} />
+      </div>
     </DashboardPageShell>
   )
 }

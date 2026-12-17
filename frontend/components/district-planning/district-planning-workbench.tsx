@@ -716,7 +716,7 @@ export function DistrictPlanningWorkbench() {
         </TabsList>
 
         {/* ── TAB 1: PROJECT FINANCE & BANKABILITY ────────────────────────── */}
-        <TabsContent value="finance" className="mt-4 flex flex-col gap-6">
+        <TabsContent value="finance" className="mt-3 flex flex-col gap-3">
           <Card>
             <CardHeader
               action={
@@ -1031,7 +1031,7 @@ export function DistrictPlanningWorkbench() {
                 </Card>
               </div>
 
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 <ChartCard
                   title="Cumulative Discounted Cashflow & Annual DSCR"
                   description="NPV trajectory over project lifetime alongside annual debt-service coverage ratio."
@@ -1052,7 +1052,7 @@ export function DistrictPlanningWorkbench() {
         </TabsContent>
 
         {/* ── TAB 2: MICROGRID OUTAGE RESILIENCE ──────────────────────────── */}
-        <TabsContent value="resilience" className="mt-4 flex flex-col gap-6">
+        <TabsContent value="resilience" className="mt-3 flex flex-col gap-3">
           <Card>
             <CardHeader
               action={
@@ -1353,7 +1353,7 @@ export function DistrictPlanningWorkbench() {
         </TabsContent>
 
         {/* ── TAB 3: EU RED II/III LEC ENERGY SHARING ─────────────────────── */}
-        <TabsContent value="lec" className="mt-4 flex flex-col gap-6">
+        <TabsContent value="lec" className="mt-3 flex flex-col gap-3">
           <Card>
             <CardHeader
               action={

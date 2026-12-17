@@ -78,7 +78,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
       surface = 'default',
       elevation = 'none',
       shadow,
-      rounded = 'lg',
+      rounded = 'xl',
       interactive = false,
       selectable = false,
       selected = false,

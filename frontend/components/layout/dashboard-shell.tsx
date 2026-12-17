@@ -95,7 +95,7 @@ function WorkspaceFrames({
         >
           {/* A page with its own back link already names its parent; the trail would say it twice. */}
           {!ownCanvas && nested && (
-            <Breadcrumb variant="topbar" className="shrink-0 px-8 pt-4 [main:has([data-slot=page-header][data-back])_&]:hidden" />
+            <Breadcrumb variant="topbar" className="shrink-0 px-3 pt-2.5 [main:has([data-slot=page-header][data-back])_&]:hidden" />
           )}
           <PageScrollArea key={pathname}>{children}</PageScrollArea>
         </main>
@@ -117,8 +117,15 @@ export function DashboardShell({ children, userName, userEmail }: DashboardShell
   const { environmentId, resourceId } = useTabInView(pathname)
   const inEnvironment = environmentId !== null
   const ownCanvas = /^\/environments\/\d+$/.test(pathname)
-  // Inside an environment the left panel already names the page, and a resource's tab names its own.
-  const nested = pathname.split('/').filter(Boolean).length > 1 && !pathname.startsWith('/environments/') && resourceId === null
+  // Inside an environment the left panel already names the page, a resource's tab names its own,
+  // and top-level /dashboard/<workbench> pages sit flush at p-2.5 like /forecasting and /optimization.
+  const segments = pathname.split('/').filter(Boolean)
+  const isTopLevelDashboardRoute = segments.length === 2 && segments[0] === 'dashboard'
+  const nested =
+    segments.length > 1 &&
+    !pathname.startsWith('/environments/') &&
+    !isTopLevelDashboardRoute &&
+    resourceId === null
   const [introActive, setIntroActive] = useState(false)
   const handleIntroActive = useCallback((active: boolean) => setIntroActive(active), [])
 

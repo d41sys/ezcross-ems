@@ -141,3 +141,44 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-default) transparent;
 }
+
+/* Unified workbench anatomy matching /forecasting and /optimization:
+   1. Top-level PageHeader inside DashboardPageShell sits inside a crisp white rounded-xl header card
+      with compact 16px heading scale (size="sm"), never floating bare over the dot grid.
+   2. Top-level horizontal TabsList directly on the dotted canvas sits inside a white rounded-xl bar;
+      nested TabsList inside cards/headers stays border-b transparent. */
+[data-workbench-page] [data-slot='page-header'] {
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-default);
+  background-color: var(--surface-bg);
+  padding: 0.875rem 1rem;
+}
+
+[data-workbench-page] :is([data-slot='page-header-card'], [data-slot='card']) [data-slot='page-header'] {
+  border-radius: 0;
+  border: 0;
+  background-color: transparent;
+  padding: 0;
+}
+
+[data-workbench-page] [data-slot='page-header'] h1 {
+  font-size: var(--text-xl);
+  line-height: 1.375;
+}
+
+[data-workbench-page] [data-slot='tabs-list'][data-orientation='horizontal'] {
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-default);
+  background-color: var(--surface-bg);
+  padding-inline: 0.75rem;
+  padding-top: 0.25rem;
+}
+
+[data-workbench-page] :is([data-slot='card'], [data-slot='page-header-card']) [data-slot='tabs-list'][data-orientation='horizontal'] {
+  border-radius: 0;
+  border-width: 0 0 1px 0;
+  border-color: var(--border-subtle);
+  background-color: transparent;
+  padding-inline: 0;
+  padding-top: 0;
+}

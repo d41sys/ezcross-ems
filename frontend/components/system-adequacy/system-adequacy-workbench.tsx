@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
 
+import { DashboardPageShell } from '@/components/layout'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import {
   Alert,
@@ -567,7 +568,7 @@ export function SystemAdequacyWorkbench() {
           : (telemetryResult?.hydrated_from_environment ?? null)
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-6">
+    <DashboardPageShell>
       <PageHeader
         eyebrow="PLANNING & ADEQUACY RESEARCH STUDIO"
         title="System Adequacy & LDES Studio"
@@ -1316,6 +1317,6 @@ export function SystemAdequacyWorkbench() {
           )}
         </TabsContent>
       </Tabs>
-    </div>
+    </DashboardPageShell>
   )
 }

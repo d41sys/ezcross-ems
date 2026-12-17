@@ -501,7 +501,7 @@ export function TariffsWorkbench() {
 
   return (
     <DashboardPageShell>
-      <div className="space-y-6">
+      <div className="space-y-3">
         <PageHeader
           eyebrow="Pricing & Capacity Tariffs"
           title="Structured Tariffs"
@@ -553,7 +553,7 @@ export function TariffsWorkbench() {
           </Alert>
         )}
 
-        <div className="grid items-start gap-6 lg:grid-cols-12">
+        <div className="grid items-start gap-3 lg:grid-cols-12">
           {/* Left column: Saved profiles & CSV import */}
           <Card className="lg:col-span-5">
             <CardContent className="p-5">
@@ -805,7 +805,7 @@ export function TariffsWorkbench() {
           </Card>
 
           {/* Right column: Baseline vs Controlled Billing Calculator */}
-          <div className="space-y-6 lg:col-span-7">
+          <div className="space-y-3 lg:col-span-7">
             <Card>
               <CardHeader
                 action={

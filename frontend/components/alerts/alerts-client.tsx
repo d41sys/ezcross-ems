@@ -455,86 +455,45 @@ export function AlertsClient() {
               </Button>
             </div>
           }
+          stats={[
+            {
+              label: 'Active Rules',
+              value: loading ? '–' : `${activeRulesCount} / ${totalRulesCount}`,
+              sublabel: 'Enabled rules evaluating incoming telemetry & runs',
+              icon: <ShieldCheck />,
+              tone: 'success',
+            },
+            {
+              label: 'Unread Alerts',
+              value: loading ? '–' : unreadAlertsCount,
+              sublabel: 'Unread alert notifications waiting in your inbox',
+              icon: <Bell />,
+              tone: 'warning',
+            },
+            {
+              label: 'Recently Triggered',
+              value: loading ? '–' : recentTriggered.length,
+              sublabel: 'Latest alert events emitted across workspaces',
+              icon: <Activity />,
+              tone: 'danger',
+            },
+            {
+              label: 'Datasets Tracked',
+              value: loading ? '–' : datasets.length,
+              sublabel: `${Object.keys(qualityByDataset).length} scored with continuous quality metrics`,
+              icon: <Database />,
+              tone: 'blue',
+            },
+          ]}
         />
       }
     >
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3">
         {error && <Alert variant="danger" description={error} />}
 
-        {/* KPI summary strip */}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription className="flex items-center gap-1.5">
-                <ShieldCheck className="size-3.5 text-(--accent-text)" aria-hidden="true" />
-                Active Rules
-              </CardDescription>
-              <CardTitle className="text-2xl tabular-nums">
-                {loading ? <Skeleton className="h-7 w-16" /> : `${activeRulesCount} / ${totalRulesCount}`}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-0">
-              <Text size="xs" tone="muted">
-                Enabled rules evaluating incoming telemetry & runs
-              </Text>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription className="flex items-center gap-1.5">
-                <Bell className="size-3.5 text-(--warning-foreground)" aria-hidden="true" />
-                Unread Alerts
-              </CardDescription>
-              <CardTitle className="text-2xl tabular-nums">
-                {loading ? <Skeleton className="h-7 w-12" /> : unreadAlertsCount}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-0">
-              <Text size="xs" tone="muted">
-                Unread alert notifications waiting in your inbox
-              </Text>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription className="flex items-center gap-1.5">
-                <Activity className="size-3.5 text-(--danger-foreground)" aria-hidden="true" />
-                Recently Triggered
-              </CardDescription>
-              <CardTitle className="text-2xl tabular-nums">
-                {loading ? <Skeleton className="h-7 w-12" /> : recentTriggered.length}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-0">
-              <Text size="xs" tone="muted">
-                Latest alert events emitted across workspaces
-              </Text>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription className="flex items-center gap-1.5">
-                <Database className="size-3.5 text-(--info-foreground)" aria-hidden="true" />
-                Datasets Tracked
-              </CardDescription>
-              <CardTitle className="text-2xl tabular-nums">
-                {loading ? <Skeleton className="h-7 w-12" /> : datasets.length}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="pt-0">
-              <Text size="xs" tone="muted">
-                {Object.keys(qualityByDataset).length} scored with continuous quality metrics
-              </Text>
-            </CardContent>
-          </Card>
-        </div>
-
         {/* Main tabbed workbench */}
-        <Tabs defaultValue="rules" className="flex flex-col gap-4">
-          <TabsList className="w-fit">
+        <Tabs defaultValue="rules" className="flex flex-col gap-3">
+          <TabsList>
             <TabsTrigger value="rules" className="gap-1.5">
               <Bell className="size-3.5" aria-hidden="true" />
               Alert Rules
@@ -552,7 +511,7 @@ export function AlertsClient() {
           </TabsList>
 
           {/* Tab 1: Alert Rules */}
-          <TabsContent value="rules" className="flex flex-col gap-5">
+          <TabsContent value="rules" className="mt-3 flex flex-col gap-3">
             {loading ? (
               <div className="flex flex-col gap-2">
                 {[0, 1, 2].map((i) => (
@@ -560,25 +519,31 @@ export function AlertsClient() {
                 ))}
               </div>
             ) : rules.length === 0 ? (
-              <EmptyState
-                icon={<Bell className="size-5" aria-hidden="true" />}
-                title="No alert rules configured"
-                description="Create a rule to receive automatic notifications on forecast degradation, grid limit breaches, failed runs, or low dataset quality."
-                action={
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      resetCreateForm()
-                      setCreateOpen(true)
-                    }}
-                  >
-                    <Plus className="size-4" aria-hidden="true" />
-                    Create first rule
-                  </Button>
-                }
-              />
+              <Card>
+                <CardContent className="p-5">
+                  <EmptyState
+                    variant="plain"
+                    size="compact"
+                    icon={<Bell className="size-5" aria-hidden="true" />}
+                    title="No alert rules configured"
+                    description="Create a rule to receive automatic notifications on forecast degradation, grid limit breaches, failed runs, or low dataset quality."
+                    action={
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          resetCreateForm()
+                          setCreateOpen(true)
+                        }}
+                      >
+                        <Plus className="size-4" aria-hidden="true" />
+                        Create first rule
+                      </Button>
+                    }
+                  />
+                </CardContent>
+              </Card>
             ) : (
               <Card>
                 <CardContent className="p-0">

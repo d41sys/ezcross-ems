@@ -16,11 +16,15 @@ Authoritative UI & Design System rules for every human and coding agent touching
 
 ---
 
-## 2. Canonical Page Shell & Dotted Canvas Ground
+## 2. Canonical Workbench Page Anatomy (`/forecasting` & `/optimization` Standard)
 
-- Every signed-in dashboard page sits on the DigiRES dotted workbench canvas (`.look-grid` on `DashboardShell`'s `environment-pane` in `bg-(--surface-canvas)`). Never override the canvas with a flat white wrapper or duplicate `.look-grid` wrappers.
-- Every dashboard page uses `DashboardPageShell` with `header={<PageHeader ... />}` and default full width (`maxWidth="none"`). Do not wrap `PageHeader` in an extra bordered box or give individual studios arbitrary `max-w-*` widths that break visual continuity across pages.
-- Every route segment under `/dashboard/*` MUST have a human-readable title-case entry in `frontend/components/layout/breadcrumb.tsx`.
+Every signed-in page MUST follow the exact visual anatomy of `/forecasting`, `/optimization`, and `/dashboard/library/datasets`:
+
+- **Dotted canvas + tight inset:** Use `DashboardPageShell` (`look-grid min-h-full bg-(--surface-canvas) p-2.5` with `flex w-full flex-col gap-3` — `10px` outer canvas inset, `12px` card-to-card rhythm). Never give individual studios arbitrary `max-w-7xl` / `p-6` / `gap-6` wrappers.
+- **White elevated Header Card:** Every page header sits inside a crisp white rounded card (`rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none`) wrapping `<PageHeader size="sm" ... />` (`16px` crisp semibold title, 1-line description, compact `h-8` actions, hairline-split `stats` card inside). Never float bare `<h1>` titles directly over the dotted canvas.
+- **White elevated Section Cards & Tab Bars:** Content blocks use `rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none` cards separated by `gap-3`. Top-level horizontal `TabsList` sits inside a white `rounded-xl` surface bar (never floating transparently over dots); nested `TabsList` inside a card stays `border-b bg-transparent`.
+- **No redundant top-level breadcrumbs:** Top-level routes (`/forecasting`, `/optimization`, `/dashboard/<page>`) start flush `10px` below the tab bar with no floating `Dashboard > Page` strip. Deep sub-pages use `PageHeader back={...}` or `Breadcrumb`.
+- **Route naming:** Every route segment under `/dashboard/*` MUST have a human-readable title-case entry in `frontend/components/layout/breadcrumb.tsx`.
 
 ---
 

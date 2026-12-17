@@ -521,7 +521,7 @@ export function PortfolioReportsWorkbench() {
         </TabsList>
 
         {/* ── Tab 1: P14 Workspace Portfolio Roll-Up ─────────────────────── */}
-        <TabsContent value="portfolio" className="space-y-6">
+        <TabsContent value="portfolio" className="mt-3 space-y-3">
           {summary?.scorecard && (
             <Card rounded="xl" className="border-(--border-default) bg-(--surface-bg) shadow-none">
               <CardContent className="flex flex-wrap items-center justify-between gap-4 py-3.5">
@@ -723,7 +723,7 @@ export function PortfolioReportsWorkbench() {
         </TabsContent>
 
         {/* ── Tab 2: P10 Run & Study Report Builder ──────────────────────── */}
-        <TabsContent value="reports" className="space-y-6">
+        <TabsContent value="reports" className="mt-3 space-y-3">
           <Card rounded="xl" className="border-(--border-default) bg-(--surface-bg) shadow-none">
             <CardHeader>
               <CardTitle>Report Configuration</CardTitle>
@@ -981,7 +981,7 @@ export function PortfolioReportsWorkbench() {
                   />
                 </div>
               ) : previewJson ? (
-                <div className="space-y-6">
+                <div className="space-y-3">
                   <div className="space-y-2">
                     <Text as="h3" size="sm" weight="semibold">
                       Executive Summary &amp; Key Takeaways
