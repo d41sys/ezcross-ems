@@ -2,36 +2,17 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
-  BellWorkbenchIcon,
   Button,
-  CommunityEnvIcon,
-  CompareRunsIcon,
-  DriversChartIcon,
   EnvironmentsIcon,
-  ForecastingAlgorithmsIcon,
   Kbd,
   Link,
-  MonitoringWorkbenchIcon,
   PlusWorkbenchIcon,
   SearchWorkbenchIcon,
-  UsageMeterIcon,
-  type WorkbenchIcon,
 } from '@/components/ui'
 import { useCommandPalette } from '@/components/command-palette'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
-import { RESOURCES } from './resource-tabs'
-
-const PLANNING_TOOLS: Array<{ id: string; label: string; href: string; icon: WorkbenchIcon }> = [
-  { id: 'tariffs', label: 'Structured Tariffs', href: '/dashboard/tariffs', icon: UsageMeterIcon },
-  { id: 'market-prices', label: 'Market Prices', href: '/dashboard/market-prices', icon: ForecastingAlgorithmsIcon },
-  { id: 'alerts', label: 'Alerts & Data Quality', href: '/dashboard/alerts', icon: BellWorkbenchIcon },
-  { id: 'portfolio', label: 'Portfolio & Reports', href: '/dashboard/portfolio', icon: DriversChartIcon },
-  { id: 'analytics-studio', label: 'Analytics Studio', href: '/dashboard/analytics-studio', icon: DriversChartIcon },
-  { id: 'study-pipeline', label: 'Study Pipeline', href: '/dashboard/study-pipeline', icon: CompareRunsIcon },
-  { id: 'district-planning', label: 'District Planning', href: '/dashboard/district-planning', icon: CommunityEnvIcon },
-  { id: 'integrations', label: 'Integrations', href: '/dashboard/integrations', icon: MonitoringWorkbenchIcon },
-]
+import { PLANNING_RESOURCES, RESOURCES } from './resource-tabs'
 
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)'
 const ROW = cn(
@@ -197,18 +178,8 @@ export function TabLauncher() {
             ))}
             <div aria-hidden="true" className="my-1 border-t border-(--border-default)" />
             <div className="px-2 py-1 text-[11px] font-medium text-(--text-muted)">Planning &amp; Analysis</div>
-            {PLANNING_TOOLS.map(({ id, label, href, icon: Icon }) => (
-              <Link
-                key={id}
-                href={href}
-                animation="none"
-                variant="subtle"
-                onClick={() => {
-                  activate(null)
-                  hide()
-                }}
-                className={ROW}
-              >
+            {PLANNING_RESOURCES.map(({ id, label, href, icon: Icon }) => (
+              <Link key={id} href={href} animation="none" variant="subtle" onClick={hide} className={ROW}>
                 <Icon aria-hidden="true" />
                 {label}
               </Link>

@@ -10,13 +10,52 @@ export interface EnvironmentTab {
   path: string
 }
 
-/** Account-wide resources that open as application tabs beside the environments. Each has its own page, so a tab is addressable and survives a reload. */
+/** Account-wide resources, planning tools, and research studios that open as application tabs beside environments. */
 export const RESOURCE_PATHS = Object.freeze({
   datasets: '/dashboard/library/datasets',
   documents: '/dashboard/library/documents',
   'forecasting-algorithms': '/dashboard/library/forecasting-algorithms',
   'optimization-algorithms': '/dashboard/library/optimization-algorithms',
+  tariffs: '/dashboard/tariffs',
+  'market-prices': '/dashboard/market-prices',
+  alerts: '/dashboard/alerts',
+  portfolio: '/dashboard/portfolio',
+  'analytics-studio': '/dashboard/analytics-studio',
+  'study-pipeline': '/dashboard/study-pipeline',
+  'district-planning': '/dashboard/district-planning',
+  integrations: '/dashboard/integrations',
+  'baseline-delta': '/dashboard/baseline-delta',
+  flexibility: '/dashboard/flexibility',
+  'rolling-horizon': '/dashboard/rolling-horizon',
+  'forecasting-leaderboard': '/dashboard/forecasting-leaderboard',
+  'forecast-verification': '/dashboard/forecast-verification',
+  'conformal-calibration': '/dashboard/conformal-calibration',
+  'dro-dispatch': '/dashboard/dro-dispatch',
+  'network-flex': '/dashboard/network-flex',
+  'multi-energy': '/dashboard/multi-energy',
+  'ev-depot': '/dashboard/ev-depot',
+  'grid-congestion': '/dashboard/grid-congestion',
+  'ancillary-markets': '/dashboard/ancillary-markets',
+  'market-compliance': '/dashboard/market-compliance',
+  'clean-energy-compliance': '/dashboard/clean-energy-compliance',
+  'asset-diagnostics': '/dashboard/asset-diagnostics',
+  'ngsi-ld': '/dashboard/ngsi-ld',
+  'p2x-hydrogen': '/dashboard/p2x-hydrogen',
+  'thermal-systems': '/dashboard/thermal-systems',
+  'grid-code-vvo': '/dashboard/grid-code-vvo',
+  'community-markets': '/dashboard/community-markets',
+  'dso-deferral': '/dashboard/dso-deferral',
+  'system-adequacy': '/dashboard/system-adequacy',
+  'stochastic-stability': '/dashboard/stochastic-stability',
+  'ci-flexibility': '/dashboard/ci-flexibility',
+  'industrial-municipal': '/dashboard/industrial-municipal',
+  'renewable-thermal-hubs': '/dashboard/renewable-thermal-hubs',
+  'transport-hubs': '/dashboard/transport-hubs',
+  'heavy-industry-offshore': '/dashboard/heavy-industry-offshore',
+  'agri-bipv-desalination': '/dashboard/agri-bipv-desalination',
 } as const)
+
+const RESOURCE_ENTRIES = Object.entries(RESOURCE_PATHS) as Array<[ResourceId, string]>
 
 export type ResourceId = keyof typeof RESOURCE_PATHS
 
@@ -145,11 +184,14 @@ function createSafeLocalStorage(): StateStorage {
   }
 }
 
-/** The resource whose page this is, or null. */
+/** The resource, planning tool, or studio whose page this is, or null. */
 export function resourceOf(pathname: string): ResourceId | null {
   if (typeof pathname !== 'string') return null
-  const id = pathname.match(/^\/dashboard\/library\/([^/?#]+)/)?.[1]
-  return isResourceId(id) ? id : null
+  const clean = pathname.split(/[?#]/, 1)[0].replace(/\/+$/, '') || '/'
+  for (const [id, path] of RESOURCE_ENTRIES) {
+    if (clean === path || clean.startsWith(`${path}/`)) return id
+  }
+  return null
 }
 
 export interface EnvironmentTabsStore {
