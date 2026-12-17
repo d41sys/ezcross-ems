@@ -503,17 +503,17 @@ export function TariffsWorkbench() {
     <DashboardPageShell>
       <div className="space-y-3">
         <PageHeader
-          eyebrow="Pricing & Capacity Tariffs"
-          title="Structured Tariffs"
-          description="Manage Time-of-Use windows, dynamic CSV spot price strips, and European capacity tariffs (NL kWmax, BE VREG, SE Effektavgift) with baseline-vs-controlled billing analysis."
+          size="sm"
+          title="Structured tariffs"
+          description="Manage time-of-use windows, CSV spot price strips, and capacity tariffs for bill comparison."
           actions={
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => setReloadKey((k) => k + 1)}>
-                <RefreshCw className="size-4" aria-hidden="true" />
+              <Button variant="outline" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setReloadKey((k) => k + 1)}>
+                <RefreshCw aria-hidden="true" />
                 Refresh
               </Button>
-              <Button size="sm" onClick={() => setCreateOpen(true)}>
-                <Plus className="size-4" aria-hidden="true" />
+              <Button size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setCreateOpen(true)}>
+                <Plus aria-hidden="true" />
                 New tariff
               </Button>
             </div>
@@ -522,26 +522,32 @@ export function TariffsWorkbench() {
             {
               label: 'Saved profiles',
               value: tariffs.length,
-              icon: <Euro className="size-3.5" />,
+              sublabel: 'In this workspace',
+              icon: <Euro />,
+              tone: 'blue',
             },
             {
               label: 'Selected tariff',
               value: selectedTariff ? selectedTariff.country : '—',
               sublabel: selectedTariff ? TARIFF_TYPE_LABELS[selectedTariff.tariff_type] : 'None selected',
-              icon: <Zap className="size-3.5" />,
+              icon: <Zap />,
+              tone: 'violet',
             },
             {
               label: 'Peak charge',
               value: selectedTariff ? formatEur(selectedTariff.demand_charge_eur_per_kw) : '—',
               unit: selectedTariff ? '/ kW' : undefined,
-              icon: <BarChart3 className="size-3.5" />,
+              sublabel: 'Monthly demand rate',
+              icon: <BarChart3 />,
+              tone: 'warning',
             },
             {
               label: 'Net bill savings',
               value: compareResult ? formatEur(compareResult.total_savings_eur) : '—',
+              sublabel: compareResult ? 'vs baseline profile' : 'Run calculator to compare',
               delta: compareResult ? Number(compareResult.total_savings_pct.toFixed(1)) : undefined,
-              tone: compareResult && compareResult.total_savings_eur > 0 ? 'success' : 'default',
-              icon: <TrendingDown className="size-3.5" />,
+              tone: 'success',
+              icon: <TrendingDown />,
             },
           ]}
         />

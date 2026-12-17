@@ -428,20 +428,27 @@ export function IntegrationsClient({ token }: IntegrationsClientProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      <PageHeader
-        title="Integrations"
-        description="Manage Personal Access Tokens for machine clients and HMAC-SHA256 signed outbound webhooks."
-      />
-
       <Tabs defaultValue="tokens" className="flex flex-col gap-3">
-        <TabsList aria-label="Integration sections">
-          <TabsTrigger value="tokens" icon={Shield}>
-            Personal Access Tokens
-          </TabsTrigger>
-          <TabsTrigger value="webhooks" icon={Globe}>
-            Outbound Webhooks
-          </TabsTrigger>
-        </TabsList>
+        <section
+          data-slot="page-header-card"
+          className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none"
+        >
+          <PageHeader
+            size="sm"
+            title="Integrations"
+            description="Manage personal access tokens for API clients and signed outbound webhooks."
+          />
+          <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+            <TabsList aria-label="Integration sections">
+              <TabsTrigger value="tokens" icon={Shield}>
+                Personal Access Tokens
+              </TabsTrigger>
+              <TabsTrigger value="webhooks" icon={Globe}>
+                Outbound Webhooks
+              </TabsTrigger>
+            </TabsList>
+          </div>
+        </section>
 
         {/* ── Personal Access Tokens ─────────────────────────────────────── */}
         <TabsContent value="tokens" className="mt-0">

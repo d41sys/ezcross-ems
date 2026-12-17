@@ -142,11 +142,13 @@
   scrollbar-color: var(--border-default) transparent;
 }
 
-/* Unified workbench anatomy matching /forecasting and /optimization:
+/* Unified workbench anatomy matching /forecasting, /optimization, /datasets, and /forecasting-algorithms:
    1. Top-level PageHeader inside DashboardPageShell sits inside a crisp white rounded-xl header card
-      with compact 16px heading scale (size="sm"), never floating bare over the dot grid.
+      with NO eyebrow, compact 16px title (size="sm"), and clean 1-line description.
    2. Top-level horizontal TabsList directly on the dotted canvas sits inside a white rounded-xl bar;
-      nested TabsList inside cards/headers stays border-b transparent. */
+      TabsList inside a header card or section card stays flush border-b transparent (ResultsPage pattern).
+   3. Section cards match /forecasting & /optimization density: compact hairline-divided CardHeader (px-4 py-3)
+      with 13px semibold CardTitle and compact p-4 CardContent. */
 [data-workbench-page] [data-slot='page-header'] {
   border-radius: 0.75rem;
   border: 1px solid var(--border-default);
@@ -161,9 +163,30 @@
   padding: 0;
 }
 
+[data-workbench-page] [data-slot='page-header-eyebrow'] {
+  display: none;
+}
+
 [data-workbench-page] [data-slot='page-header'] h1 {
   font-size: var(--text-xl);
   line-height: 1.375;
+}
+
+[data-workbench-page] [data-slot='card']:not([role='radio']):not([role='checkbox']) > [data-slot='card-header']:has(+ [data-slot='card-content']) {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+[data-workbench-page] [data-slot='card']:not([role='radio']):not([role='checkbox']) > [data-slot='card-header'] + [data-slot='card-content'] {
+  padding: 1rem;
+}
+
+[data-workbench-page] [data-slot='card-title'] {
+  font-size: var(--text-sm);
+}
+
+[data-workbench-page] [data-slot='card-description'] {
+  font-size: 12px;
 }
 
 [data-workbench-page] [data-slot='tabs-list'][data-orientation='horizontal'] {

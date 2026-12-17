@@ -19,7 +19,6 @@ import {
   CardStat,
   CardTitle,
   ChartCard,
-  CommunityEnvIcon,
   EmptyState,
   Field,
   FieldLabel,
@@ -668,55 +667,58 @@ export function DistrictPlanningWorkbench() {
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <DashboardPageShell
-      header={
-        <PageHeader
-          eyebrow="District Planning Workbench"
-          title="Bankability, Outage Resilience & LEC Energy Sharing"
-          description="Evaluate project finance bankability against a no-FaaS baseline, verify IEEE 1547 / EN 50549 islanding survivability and N-1 reserve margins, and audit EU RED II/III community sharing fairness."
-          icon={<CommunityEnvIcon className="size-4" aria-hidden="true" />}
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="w-64">
-                <Select value={selectedEnvId} onValueChange={setSelectedEnvId}>
-                  <SelectTrigger aria-label="Link database environment">
-                    <SelectValue placeholder="Select database environment" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Direct inputs (no linked site)</SelectItem>
-                    {environments.map((env) => (
-                      <SelectItem key={env.id} value={String(env.id)}>
-                        {env.name} ({env.country})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          }
-        />
-      }
-    >
-
-      {envLoadError && (
-        <Alert variant="warning">
-          <AlertTitle>Environment list unavailable</AlertTitle>
-          <AlertDescription>{envLoadError}</AlertDescription>
-        </Alert>
-      )}
-
+    <DashboardPageShell>
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as 'finance' | 'resilience' | 'lec')}
+        className="flex flex-col gap-3"
       >
-        <TabsList>
-          <TabsTrigger value="finance">Project Finance &amp; Bankability</TabsTrigger>
-          <TabsTrigger value="resilience">Microgrid Outage Resilience</TabsTrigger>
-          <TabsTrigger value="lec">EU RED II/III LEC Sharing</TabsTrigger>
-        </TabsList>
+        <section
+          data-slot="page-header-card"
+          className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none"
+        >
+          <PageHeader
+            size="sm"
+            title="District planning"
+            description="Evaluate project bankability, microgrid outage resilience, and local energy community sharing."
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-64">
+                  <Select value={selectedEnvId} onValueChange={setSelectedEnvId}>
+                    <SelectTrigger aria-label="Link database environment">
+                      <SelectValue placeholder="Select database environment" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">Direct inputs (no linked site)</SelectItem>
+                      {environments.map((env) => (
+                        <SelectItem key={env.id} value={String(env.id)}>
+                          {env.name} ({env.country})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            }
+          />
+          <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+            <TabsList>
+              <TabsTrigger value="finance">Project Finance &amp; Bankability</TabsTrigger>
+              <TabsTrigger value="resilience">Microgrid Outage Resilience</TabsTrigger>
+              <TabsTrigger value="lec">EU RED II/III LEC Sharing</TabsTrigger>
+            </TabsList>
+          </div>
+        </section>
+
+        {envLoadError && (
+          <Alert variant="warning">
+            <AlertTitle>Environment list unavailable</AlertTitle>
+            <AlertDescription>{envLoadError}</AlertDescription>
+          </Alert>
+        )}
 
         {/* ── TAB 1: PROJECT FINANCE & BANKABILITY ────────────────────────── */}
-        <TabsContent value="finance" className="mt-3 flex flex-col gap-3">
+        <TabsContent value="finance" className="mt-0 flex flex-col gap-3">
           <Card>
             <CardHeader
               action={

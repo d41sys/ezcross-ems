@@ -321,11 +321,12 @@ export function DayAheadPricePanel() {
     <DashboardPageShell
       header={
         <PageHeader
-          title="Day-Ahead Market Prices"
-          description="Fetch real EPEX / ENTSO-E day-ahead electricity spot prices per European bidding zone and import them as TARIFF datasets."
+          size="sm"
+          title="Day-ahead market prices"
+          description="Fetch EPEX and ENTSO-E day-ahead electricity spot prices by bidding zone and save as tariff datasets."
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <Button asChild variant="outline" size="sm">
+              <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
                 <Link href={RESOURCE_HREF.datasets} animation="none">
                   <ArrowLeft aria-hidden="true" />
                   Library datasets
@@ -334,11 +335,12 @@ export function DayAheadPricePanel() {
               <Button
                 type="button"
                 size="sm"
+                className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
                 disabled={!token || saving || loading || !startDate || !endDate}
                 onClick={() => void handleSaveDataset()}
               >
                 <Database aria-hidden="true" />
-                {saving ? 'Saving tariff…' : 'Save as Tariff Dataset'}
+                {saving ? 'Saving tariff…' : 'Save as tariff dataset'}
               </Button>
             </div>
           }

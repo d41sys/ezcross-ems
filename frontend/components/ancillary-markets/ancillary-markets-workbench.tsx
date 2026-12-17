@@ -20,7 +20,6 @@ import {
   AlertDescription,
   AlertTitle,
   Badge,
-  BoltWorkbenchIcon,
   Button,
   Card,
   CardContent,
@@ -743,53 +742,59 @@ export function AncillaryMarketsWorkbench() {
 
   return (
     <DashboardPageShell>
-      <PageHeader
-        eyebrow="ENTSO-E EBGL · Multi-Market Flexibility"
-        title="Ancillary Markets & Portfolio Prequalification"
-        description="Co-stack FCR Cooperation (4h LER blocks), PICASSO aFRR, MARI mFRR, Day-Ahead arbitrage, and BTM peak shaving against a DA-only baseline, and screen aggregated DER portfolios for probabilistic firm capacity."
-        icon={<BoltWorkbenchIcon className="size-4" />}
-        badge={
-          activeTab === 'stack' && stackBadge ? (
-            <Badge variant={stackBadge.variant} size="sm">
-              {stackBadge.label}
-            </Badge>
-          ) : activeTab === 'portfolio' && portfolioBadge ? (
-            <Badge variant={portfolioBadge.variant} size="sm">
-              {portfolioBadge.label}
-            </Badge>
-          ) : null
-        }
-      />
-
-      {envLoadError && (
-        <Alert variant="warning">
-          <AlertTitle>Environment list unavailable</AlertTitle>
-          <AlertDescription>
-            {envLoadError}. You can still evaluate labelled NL/SE/BE sample scenarios or custom parameters.
-          </AlertDescription>
-        </Alert>
-      )}
-
       <Tabs
         value={activeTab}
         onValueChange={(v) => setActiveTab(v as 'stack' | 'portfolio')}
+        className="flex flex-col gap-3"
       >
-        <TabsList>
-          <TabsTrigger value="stack" className="gap-2">
-            <TrendingUp className="size-4" aria-hidden="true" />
-            Multi-Market Revenue Stack
-          </TabsTrigger>
-          <TabsTrigger value="portfolio" className="gap-2">
-            <Layers className="size-4" aria-hidden="true" />
-            Portfolio Firm Capacity &amp; ENTSO-E Prequalification
-          </TabsTrigger>
-        </TabsList>
+        <section
+          data-slot="page-header-card"
+          className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none"
+        >
+          <PageHeader
+            size="sm"
+            title="Ancillary markets"
+            description="Co-stack FCR, aFRR, mFRR, day-ahead arbitrage, and peak shaving against a day-ahead baseline."
+            badge={
+              activeTab === 'stack' && stackBadge ? (
+                <Badge variant={stackBadge.variant} size="sm">
+                  {stackBadge.label}
+                </Badge>
+              ) : activeTab === 'portfolio' && portfolioBadge ? (
+                <Badge variant={portfolioBadge.variant} size="sm">
+                  {portfolioBadge.label}
+                </Badge>
+              ) : null
+            }
+          />
+          <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+            <TabsList>
+              <TabsTrigger value="stack" className="gap-2">
+                <TrendingUp className="size-4" aria-hidden="true" />
+                Multi-Market Revenue Stack
+              </TabsTrigger>
+              <TabsTrigger value="portfolio" className="gap-2">
+                <Layers className="size-4" aria-hidden="true" />
+                Portfolio Firm Capacity &amp; ENTSO-E Prequalification
+              </TabsTrigger>
+            </TabsList>
+          </div>
+        </section>
+
+        {envLoadError && (
+          <Alert variant="warning">
+            <AlertTitle>Environment list unavailable</AlertTitle>
+            <AlertDescription>
+              {envLoadError}. You can still evaluate labelled NL/SE/BE sample scenarios or custom parameters.
+            </AlertDescription>
+          </Alert>
+        )}
 
         {/* ═══════════════════════════════════════════════════════════════════
             TAB 1: MULTI-MARKET REVENUE STACK
            ═══════════════════════════════════════════════════════════════════ */}
-        <TabsContent value="stack" className="mt-6 flex flex-col gap-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <TabsContent value="stack" className="mt-0 flex flex-col gap-3">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             {/* Configuration Sidebar */}
             <Card className="lg:col-span-4">
               <CardHeader>

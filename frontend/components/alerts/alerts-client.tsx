@@ -425,93 +425,98 @@ export function AlertsClient() {
   const recentTriggered = summary?.recent_triggered ?? []
 
   return (
-    <DashboardPageShell
-      header={
-        <PageHeader
-          title="Alerts & Data Quality"
-          description="Manage threshold alert rules wired to notifications and monitor continuous dataset quality scores."
-          actions={
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void loadAll()}
-                disabled={loading}
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                Refresh
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  resetCreateForm()
-                  setCreateOpen(true)
-                }}
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                New alert rule
-              </Button>
-            </div>
-          }
-          stats={[
-            {
-              label: 'Active Rules',
-              value: loading ? '–' : `${activeRulesCount} / ${totalRulesCount}`,
-              sublabel: 'Enabled rules evaluating incoming telemetry & runs',
-              icon: <ShieldCheck />,
-              tone: 'success',
-            },
-            {
-              label: 'Unread Alerts',
-              value: loading ? '–' : unreadAlertsCount,
-              sublabel: 'Unread alert notifications waiting in your inbox',
-              icon: <Bell />,
-              tone: 'warning',
-            },
-            {
-              label: 'Recently Triggered',
-              value: loading ? '–' : recentTriggered.length,
-              sublabel: 'Latest alert events emitted across workspaces',
-              icon: <Activity />,
-              tone: 'danger',
-            },
-            {
-              label: 'Datasets Tracked',
-              value: loading ? '–' : datasets.length,
-              sublabel: `${Object.keys(qualityByDataset).length} scored with continuous quality metrics`,
-              icon: <Database />,
-              tone: 'blue',
-            },
-          ]}
-        />
-      }
-    >
-      <div className="flex flex-col gap-3">
+    <DashboardPageShell>
+      <Tabs defaultValue="rules" className="flex flex-col gap-3">
+        <section
+          data-slot="page-header-card"
+          className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none"
+        >
+          <PageHeader
+            size="sm"
+            title="Alerts & data quality"
+            description="Configure threshold alert rules and monitor continuous dataset quality scores."
+            actions={
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
+                  onClick={() => void loadAll()}
+                  disabled={loading}
+                >
+                  <RefreshCw aria-hidden="true" />
+                  Refresh
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
+                  onClick={() => {
+                    resetCreateForm()
+                    setCreateOpen(true)
+                  }}
+                >
+                  <Plus aria-hidden="true" />
+                  New alert rule
+                </Button>
+              </div>
+            }
+            stats={[
+              {
+                label: 'Active Rules',
+                value: loading ? '–' : `${activeRulesCount} / ${totalRulesCount}`,
+                sublabel: 'Enabled rules evaluating incoming telemetry & runs',
+                icon: <ShieldCheck />,
+                tone: 'success',
+              },
+              {
+                label: 'Unread Alerts',
+                value: loading ? '–' : unreadAlertsCount,
+                sublabel: 'Unread alert notifications waiting in your inbox',
+                icon: <Bell />,
+                tone: 'warning',
+              },
+              {
+                label: 'Recently Triggered',
+                value: loading ? '–' : recentTriggered.length,
+                sublabel: 'Latest alert events emitted across workspaces',
+                icon: <Activity />,
+                tone: 'danger',
+              },
+              {
+                label: 'Datasets Tracked',
+                value: loading ? '–' : datasets.length,
+                sublabel: `${Object.keys(qualityByDataset).length} scored with continuous quality metrics`,
+                icon: <Database />,
+                tone: 'blue',
+              },
+            ]}
+          />
+          <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+            <TabsList>
+              <TabsTrigger value="rules" className="gap-1.5">
+                <Bell className="size-3.5" aria-hidden="true" />
+                Alert Rules
+                <Badge variant="neutral" size="xs" mono>
+                  {rules.length}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger value="quality" className="gap-1.5">
+                <Database className="size-3.5" aria-hidden="true" />
+                Dataset Data Quality
+                <Badge variant="neutral" size="xs" mono>
+                  {datasets.length}
+                </Badge>
+              </TabsTrigger>
+            </TabsList>
+          </div>
+        </section>
+
         {error && <Alert variant="danger" description={error} />}
 
-        {/* Main tabbed workbench */}
-        <Tabs defaultValue="rules" className="flex flex-col gap-3">
-          <TabsList>
-            <TabsTrigger value="rules" className="gap-1.5">
-              <Bell className="size-3.5" aria-hidden="true" />
-              Alert Rules
-              <Badge variant="neutral" size="xs" mono>
-                {rules.length}
-              </Badge>
-            </TabsTrigger>
-            <TabsTrigger value="quality" className="gap-1.5">
-              <Database className="size-3.5" aria-hidden="true" />
-              Dataset Data Quality
-              <Badge variant="neutral" size="xs" mono>
-                {datasets.length}
-              </Badge>
-            </TabsTrigger>
-          </TabsList>
-
-          {/* Tab 1: Alert Rules */}
-          <TabsContent value="rules" className="mt-3 flex flex-col gap-3">
+        {/* Tab 1: Alert Rules */}
+        <TabsContent value="rules" className="mt-0 flex flex-col gap-3">
             {loading ? (
               <div className="flex flex-col gap-2">
                 {[0, 1, 2].map((i) => (
@@ -819,7 +824,6 @@ export function AlertsClient() {
             )}
           </TabsContent>
         </Tabs>
-      </div>
 
       {/* Create Alert Rule Dialog */}
       <Dialog

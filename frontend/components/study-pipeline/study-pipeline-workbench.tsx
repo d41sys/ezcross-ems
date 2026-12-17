@@ -55,7 +55,6 @@ import {
   type StudyPipelineRunResponse,
 } from '@/lib/api'
 import {
-  STUDY_PIPELINE_DESCRIPTION,
   StudyPipelineLoading,
 } from '@/components/study-pipeline/study-pipeline-loading'
 
@@ -561,8 +560,9 @@ export function StudyPipelineWorkbench() {
     <DashboardPageShell
       header={
         <PageHeader
-          title="End-to-End Study Pipeline"
-          description={STUDY_PIPELINE_DESCRIPTION}
+          size="sm"
+          title="Study pipeline"
+          description="Run an end-to-end site study from forecast and tariff billing to flexibility dispatch and reports."
           actions={
             result ? (
               <Badge variant={result.is_sample ? 'warning' : 'success'}>

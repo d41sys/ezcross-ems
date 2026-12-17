@@ -6,7 +6,6 @@ import {
   Activity,
   BatteryCharging,
   CheckCircle2,
-  FlaskConical,
   Grid3x3,
   Leaf,
   LineChart,
@@ -479,47 +478,52 @@ export function AnalyticsStudioWorkbench() {
 
   return (
     <DashboardPageShell>
-      <PageHeader
-        eyebrow="Research Analytics Studio"
-        title="Unified EMS Analytics Workbench"
-        description="Run pure calculation engines for GHG Scope 2 & 24/7 CFE accounting, ASTM rainflow battery degradation & LCOS, 2D PV×BESS capacity sweeps, conformal price intervals, IPMVP M&V, and OpenADR 3.0 DR settlement."
-        icon={<FlaskConical className="size-4" aria-hidden="true" />}
-      />
-
       <Tabs
         value={activeTab}
         onValueChange={handleTabChange}
-        className="flex flex-col gap-4"
+        className="flex flex-col gap-3"
       >
-        <TabsList>
-          <TabsTrigger value="carbon">
-            <Leaf className="mr-1.5 size-3.5" aria-hidden="true" />
-            Carbon
-          </TabsTrigger>
-          <TabsTrigger value="degradation">
-            <BatteryCharging className="mr-1.5 size-3.5" aria-hidden="true" />
-            Battery Degradation
-          </TabsTrigger>
-          <TabsTrigger value="sweep">
-            <Grid3x3 className="mr-1.5 size-3.5" aria-hidden="true" />
-            Capacity Sweep
-          </TabsTrigger>
-          <TabsTrigger value="conformal">
-            <LineChart className="mr-1.5 size-3.5" aria-hidden="true" />
-            Price Forecasting
-          </TabsTrigger>
-          <TabsTrigger value="ipmvp">
-            <Thermometer className="mr-1.5 size-3.5" aria-hidden="true" />
-            Weather M&amp;V
-          </TabsTrigger>
-          <TabsTrigger value="dr">
-            <Zap className="mr-1.5 size-3.5" aria-hidden="true" />
-            DR Simulator
-          </TabsTrigger>
-        </TabsList>
+        <section
+          data-slot="page-header-card"
+          className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none"
+        >
+          <PageHeader
+            size="sm"
+            title="Analytics workbench"
+            description="Evaluate carbon accounting, battery degradation, capacity sweeps, price forecasts, and DR settlement."
+          />
+          <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+            <TabsList>
+              <TabsTrigger value="carbon">
+                <Leaf className="mr-1.5 size-3.5" aria-hidden="true" />
+                Carbon
+              </TabsTrigger>
+              <TabsTrigger value="degradation">
+                <BatteryCharging className="mr-1.5 size-3.5" aria-hidden="true" />
+                Battery Degradation
+              </TabsTrigger>
+              <TabsTrigger value="sweep">
+                <Grid3x3 className="mr-1.5 size-3.5" aria-hidden="true" />
+                Capacity Sweep
+              </TabsTrigger>
+              <TabsTrigger value="conformal">
+                <LineChart className="mr-1.5 size-3.5" aria-hidden="true" />
+                Price Forecasting
+              </TabsTrigger>
+              <TabsTrigger value="ipmvp">
+                <Thermometer className="mr-1.5 size-3.5" aria-hidden="true" />
+                Weather M&amp;V
+              </TabsTrigger>
+              <TabsTrigger value="dr">
+                <Zap className="mr-1.5 size-3.5" aria-hidden="true" />
+                DR Simulator
+              </TabsTrigger>
+            </TabsList>
+          </div>
+        </section>
 
         {/* ── TAB 1: Carbon Accounting ──────────────────────────────────── */}
-        <TabsContent value="carbon" className="flex flex-col gap-4">
+        <TabsContent value="carbon" className="mt-0 flex flex-col gap-3">
           <Card>
             <CardHeader>
               <CardTitle>Time-Resolved Carbon Accounting</CardTitle>

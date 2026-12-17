@@ -18,11 +18,16 @@ Authoritative UI & Design System rules for every human and coding agent touching
 
 ## 2. Canonical Workbench Page Anatomy (`/forecasting` & `/optimization` Standard)
 
-Every signed-in page MUST follow the exact visual anatomy of `/forecasting`, `/optimization`, and `/dashboard/library/datasets`:
+Every signed-in page MUST follow the exact visual anatomy of `/forecasting`, `/optimization`, `/optimization/run/[runId]`, `/dashboard/library/datasets`, and `/dashboard/library/forecasting-algorithms`:
 
 - **Dotted canvas + tight inset:** Use `DashboardPageShell` (`look-grid min-h-full bg-(--surface-canvas) p-2.5` with `flex w-full flex-col gap-3` — `10px` outer canvas inset, `12px` card-to-card rhythm). Never give individual studios arbitrary `max-w-7xl` / `p-6` / `gap-6` wrappers.
-- **White elevated Header Card:** Every page header sits inside a crisp white rounded card (`rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none`) wrapping `<PageHeader size="sm" ... />` (`16px` crisp semibold title, 1-line description, compact `h-8` actions, hairline-split `stats` card inside). Never float bare `<h1>` titles directly over the dotted canvas.
-- **White elevated Section Cards & Tab Bars:** Content blocks use `rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none` cards separated by `gap-3`. Top-level horizontal `TabsList` sits inside a white `rounded-xl` surface bar (never floating transparently over dots); nested `TabsList` inside a card stays `border-b bg-transparent`.
+- **Clean Header Card — NO eyebrows, NO multi-line descriptions:** Every page header sits inside a white `rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none` card wrapping `<PageHeader size="sm" ... />`:
+  - **Zero `eyebrow`** above the title.
+  - **Short Sentence-case title** (`16px` semibold, e.g. `Structured tariffs`, `Analytics workbench`, `Forecasting algorithms`).
+  - **One crisp single-line description** (≤ 95 chars, plain English, no acronym soup).
+  - **Compact `h-8 rounded-[7px] px-3 text-xs` actions** on the right.
+  - **Colored-dot KPI stats** (`tone: 'blue' | 'success' | 'warning' | 'violet' | 'danger'`) with `sublabel` inside the hairline-split `stats` card.
+- **Integrated Page Tabs & Hairline Section Cards:** Top-level page tabs sit **inside the bottom of the white header card** separated by `mt-3 border-t border-(--border-subtle) pt-2.5` (exact `/optimization/run/[runId]` pattern) — never as a disconnected 3rd card floating on dots. Content cards use `rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none` with compact hairline-divided `CardHeader` (`px-4 py-3`, `13px` semibold `CardTitle`) and `p-4` `CardContent`.
 - **No redundant top-level breadcrumbs:** Top-level routes (`/forecasting`, `/optimization`, `/dashboard/<page>`) start flush `10px` below the tab bar with no floating `Dashboard > Page` strip. Deep sub-pages use `PageHeader back={...}` or `Breadcrumb`.
 - **Route naming:** Every route segment under `/dashboard/*` MUST have a human-readable title-case entry in `frontend/components/layout/breadcrumb.tsx`.
 

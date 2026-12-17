@@ -200,31 +200,34 @@ export function PortfolioReportsWorkbench() {
         label: 'Environments',
         value: summary.environment_count,
         sublabel: `${summary.total_buildings} buildings · ${summary.total_assets} assets`,
-        icon: <Building2 className="size-4" aria-hidden="true" />,
+        icon: <Building2 />,
+        tone: 'blue',
       },
       {
         label: 'Installed PV',
         value: formatNumber(summary.total_pv_kwp, 1),
         unit: 'kWp',
         sublabel: 'Aggregate solar fleet',
-        icon: <Sun className="size-4" aria-hidden="true" />,
+        icon: <Sun />,
+        tone: 'warning',
       },
       {
         label: 'Installed BESS',
         value: formatNumber(summary.total_bess_kwh, 1),
         unit: 'kWh',
         sublabel: 'Aggregate battery storage',
-        icon: <Battery className="size-4" aria-hidden="true" />,
+        icon: <Battery />,
+        tone: 'success',
       },
       {
-        label: 'Fleet Cost',
+        label: 'Fleet cost',
         value:
           summary.fleet_total_cost_eur !== null
             ? `€${formatNumber(summary.fleet_total_cost_eur, 0)}`
             : '—',
         sublabel: savingsSublabel,
-        tone: summary.fleet_cost_savings_eur && summary.fleet_cost_savings_eur > 0 ? 'success' : undefined,
-        icon: <Euro className="size-4" aria-hidden="true" />,
+        tone: summary.fleet_cost_savings_eur && summary.fleet_cost_savings_eur > 0 ? 'success' : 'violet',
+        icon: <Euro />,
       },
       {
         label: 'Fleet CO2',
@@ -235,7 +238,8 @@ export function PortfolioReportsWorkbench() {
           summary.avg_self_sufficiency_pct !== null
             ? `Avg self-sufficiency ${formatNumber(summary.avg_self_sufficiency_pct, 1)}%`
             : 'Awaiting completed runs',
-        icon: <Leaf className="size-4" aria-hidden="true" />,
+        icon: <Leaf />,
+        tone: 'brand',
       },
     ]
   }, [summary])
@@ -436,92 +440,96 @@ export function PortfolioReportsWorkbench() {
   }
 
   return (
-    <DashboardPageShell
-      header={
-        <PageHeader
-          eyebrow="Portfolio & Reporting"
-          icon={<FileBarChart className="size-4" aria-hidden="true" />}
-          title="Portfolio Benchmark & Study Reports"
-          description="Roll up KPIs across workspace environments using MCDA TOPSIS scoring and export executive or reproducible research reports in HTML, Print-PDF, and Excel (.xlsx)."
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="w-56">
-                <Select
-                  value={
-                    selectedWorkspaceId !== null
-                      ? String(selectedWorkspaceId)
-                      : ALL_ENVIRONMENTS_VALUE
-                  }
-                  onValueChange={(val) => {
-                    setSelectedWorkspaceId(
-                      val === ALL_ENVIRONMENTS_VALUE ? null : Number(val),
-                    )
-                    setPreviewJson(null)
-                    setPreviewHtml(null)
-                  }}
-                >
-                  <SelectTrigger aria-label="Select workspace scope">
-                    <SelectValue placeholder="All My Environments" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_ENVIRONMENTS_VALUE}>
-                      All My Environments
-                    </SelectItem>
-                    {workspaces.map((ws) => (
-                      <SelectItem key={ws.id} value={String(ws.id)}>
-                        {ws.name}
+    <DashboardPageShell>
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col gap-3">
+        <section
+          data-slot="page-header-card"
+          className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none"
+        >
+          <PageHeader
+            size="sm"
+            title="Portfolio & reports"
+            description="Benchmark KPIs across workspace environments and export executive or research reports."
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-56">
+                  <Select
+                    value={
+                      selectedWorkspaceId !== null
+                        ? String(selectedWorkspaceId)
+                        : ALL_ENVIRONMENTS_VALUE
+                    }
+                    onValueChange={(val) => {
+                      setSelectedWorkspaceId(
+                        val === ALL_ENVIRONMENTS_VALUE ? null : Number(val),
+                      )
+                      setPreviewJson(null)
+                      setPreviewHtml(null)
+                    }}
+                  >
+                    <SelectTrigger aria-label="Select workspace scope">
+                      <SelectValue placeholder="All My Environments" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={ALL_ENVIRONMENTS_VALUE}>
+                        All My Environments
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                      {workspaces.map((ws) => (
+                        <SelectItem key={ws.id} value={String(ws.id)}>
+                          {ws.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
+                  onClick={refreshPortfolio}
+                  disabled={loading}
+                >
+                  <RefreshCw
+                    className={loading ? 'animate-spin' : undefined}
+                    aria-hidden="true"
+                  />
+                  Refresh
+                </Button>
               </div>
+            }
+            stats={headerStats}
+          />
+          <div className="mt-3 border-t border-(--border-subtle) pt-2.5">
+            <TabsList>
+              <TabsTrigger value="portfolio" icon={BarChart3}>
+                Workspace Portfolio Roll-Up
+              </TabsTrigger>
+              <TabsTrigger value="reports" icon={FileText}>
+                Run &amp; Study Report Builder
+              </TabsTrigger>
+            </TabsList>
+          </div>
+        </section>
+
+        {error && (
+          <Alert
+            variant="danger"
+            title="Portfolio summary unavailable"
+            description={error}
+            action={
               <Button
                 variant="outline"
                 size="sm"
                 onClick={refreshPortfolio}
-                disabled={loading}
               >
-                <RefreshCw
-                  className={loading ? 'size-4 animate-spin' : 'size-4'}
-                  aria-hidden="true"
-                />
-                Refresh
+                Retry
               </Button>
-            </div>
-          }
-          stats={headerStats}
-        />
-      }
-    >
-      {error && (
-        <Alert
-          variant="danger"
-          title="Portfolio summary unavailable"
-          description={error}
-          action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={refreshPortfolio}
-            >
-              Retry
-            </Button>
-          }
-        />
-      )}
-
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList>
-          <TabsTrigger value="portfolio" icon={BarChart3}>
-            Workspace Portfolio Roll-Up
-          </TabsTrigger>
-          <TabsTrigger value="reports" icon={FileText}>
-            Run &amp; Study Report Builder
-          </TabsTrigger>
-        </TabsList>
+            }
+          />
+        )}
 
         {/* ── Tab 1: P14 Workspace Portfolio Roll-Up ─────────────────────── */}
-        <TabsContent value="portfolio" className="mt-3 space-y-3">
+        <TabsContent value="portfolio" className="mt-0 space-y-3">
           {summary?.scorecard && (
             <Card rounded="xl" className="border-(--border-default) bg-(--surface-bg) shadow-none">
               <CardContent className="flex flex-wrap items-center justify-between gap-4 py-3.5">

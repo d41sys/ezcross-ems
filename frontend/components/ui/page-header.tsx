@@ -133,7 +133,7 @@ export function PageHeader({
             <>
               {/* The icon only leads an eyebrow; alone it floats above the title. */}
               {eyebrow && (
-                <div className="flex items-center gap-2">
+                <div data-slot="page-header-eyebrow" className="flex items-center gap-2">
                   {icon && (
                     <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center text-(--accent-text) [&_svg]:size-4">
                       {icon}
@@ -154,7 +154,7 @@ export function PageHeader({
             <Skeleton variant="text" className={cn('mt-1 h-4 w-full max-w-md', back && 'ml-11')} />
           ) : (
             description && (
-              <Text tone="soft" className={cn('max-w-3xl leading-relaxed', back && 'pl-11')}>
+              <Text tone="soft" className={cn('leading-relaxed', back && 'pl-11')}>
                 {description}
               </Text>
             )
