@@ -593,7 +593,7 @@ export function AncillaryMarketsWorkbench() {
       {
         name: 'aFRR Cap',
         value: stackResult.afrr_capacity_eur,
-        color: chartTheme.status.indigo,
+        color: chartTheme.status.blue,
       },
       {
         name: 'aFRR Energy',
@@ -603,7 +603,7 @@ export function AncillaryMarketsWorkbench() {
       {
         name: 'mFRR Cap',
         value: stackResult.mfrr_capacity_eur,
-        color: chartTheme.status.violet,
+        color: chartTheme.status.emerald,
       },
       {
         name: 'mFRR Energy',
@@ -690,7 +690,7 @@ export function AncillaryMarketsWorkbench() {
       {
         label: 'Standalone Sum',
         value: fc.standalone_firm_capacity_sum_kw,
-        color: chartTheme.status.indigo,
+        color: chartTheme.status.blue,
       },
       {
         label: 'Pooling Gain',
@@ -954,7 +954,7 @@ export function AncillaryMarketsWorkbench() {
             </Card>
 
             {/* Main Results Column */}
-            <div className="flex flex-col gap-6 lg:col-span-8">
+            <div className="flex flex-col gap-3 lg:col-span-8">
               {stackError && (
                 <Alert variant="danger">
                   <AlertTitle>Revenue stacking failed</AlertTitle>
@@ -1083,8 +1083,8 @@ export function AncillaryMarketsWorkbench() {
         {/* ═══════════════════════════════════════════════════════════════════
             TAB 2: PORTFOLIO FIRM CAPACITY & ENTSO-E PREQUALIFICATION
            ═══════════════════════════════════════════════════════════════════ */}
-        <TabsContent value="portfolio" className="mt-6 flex flex-col gap-6">
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <TabsContent value="portfolio" className="mt-3 flex flex-col gap-3">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
             {/* Portfolio Controls */}
             <Card className="lg:col-span-4">
               <CardHeader>
@@ -1197,7 +1197,7 @@ export function AncillaryMarketsWorkbench() {
             </Card>
 
             {/* Portfolio Results Column */}
-            <div className="flex flex-col gap-6 lg:col-span-8">
+            <div className="flex flex-col gap-3 lg:col-span-8">
               {portfolioError && (
                 <Alert variant="danger">
                   <AlertTitle>Portfolio evaluation failed</AlertTitle>

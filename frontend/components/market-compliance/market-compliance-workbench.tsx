@@ -26,7 +26,6 @@ import {
   FieldDescription,
   FieldLabel,
   Input,
-  MonitoringWorkbenchIcon,
   PageHeader,
   Progress,
   Select,
@@ -521,8 +520,8 @@ export function MarketComplianceWorkbench() {
           type: 'line',
           data: byId.high_4_of_5?.cbl_kw ?? [],
           symbol: 'none',
-          lineStyle: { width: 1.5, type: 'dotted', color: chartTheme.status.indigo },
-          itemStyle: { color: chartTheme.status.indigo },
+          lineStyle: { width: 1.5, type: 'dotted', color: chartTheme.status.blue },
+          itemStyle: { color: chartTheme.status.blue },
         },
         {
           id: 'cbl-middle-4-of-6',
@@ -621,8 +620,8 @@ export function MarketComplianceWorkbench() {
           yAxisIndex: 1,
           data: mtuResult.series.price_15min_eur_per_mwh,
           symbol: 'none',
-          lineStyle: { width: 2, color: chartTheme.status.violet },
-          itemStyle: { color: chartTheme.status.violet },
+          lineStyle: { width: 2, color: chartTheme.status.emerald },
+          itemStyle: { color: chartTheme.status.emerald },
         },
         {
           id: 'mtu-price-60',
@@ -648,10 +647,9 @@ export function MarketComplianceWorkbench() {
     <DashboardPageShell
       header={
         <PageHeader
-          eyebrow="EU WP3 T3.4 · Market Compliance"
-          title="NC DR Baseline-Gaming Auditor & 15-Min MTU Workbench"
-          description="Benchmark five EU Network Code on Demand Response (NC DR) CBL methodologies against Dedicated Measurement Device (DMD) truth, audit pre-event sandbagging risk, and quantify 60-min vs 15-min MTU SDAC/MARI/PICASSO settlement deltas."
-          icon={<MonitoringWorkbenchIcon aria-hidden="true" />}
+          size="sm"
+          title="Market compliance & baseline audit"
+          description="Benchmark demand-response baseline methods against submeter truth and compare 60-min vs 15-min settlement deltas."
           badge={
             <Badge variant="warning" size="sm">
               Sample scenarios (labelled)

@@ -1152,7 +1152,7 @@ export function StochasticStabilityWorkbench() {
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <Card rounded="xl">
               <CardHeader
                 action={
@@ -1453,7 +1453,7 @@ export function StochasticStabilityWorkbench() {
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <Card rounded="xl">
               <CardHeader
                 action={
@@ -1748,7 +1748,7 @@ export function StochasticStabilityWorkbench() {
             </Card>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <Card rounded="xl">
               <CardHeader>
                 <CardTitle>Zonal Price Spread Convergence Across Regimes</CardTitle>

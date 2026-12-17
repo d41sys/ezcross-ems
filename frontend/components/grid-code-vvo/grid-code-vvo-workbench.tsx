@@ -280,7 +280,7 @@ export function GridCodeVvoWorkbench() {
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { top: 0 },
-      grid: { left: 52, right: 24, top: 44, bottom: 32 },
+      grid: { left: 52, right: 24, top: 56, bottom: 32 },
       xAxis: { type: 'category', data: labels },
       yAxis: {
         type: 'value',
@@ -342,7 +342,7 @@ export function GridCodeVvoWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0 },
-      grid: { left: 56, right: 56, top: 44, bottom: 32 },
+      grid: { left: 56, right: 56, top: 56, bottom: 32 },
       xAxis: { type: 'category', data: hours },
       yAxis: [
         { type: 'value', name: 'Voltage (pu)', min: 0.9, max: 1.1 },
@@ -390,7 +390,7 @@ export function GridCodeVvoWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0 },
-      grid: { left: 56, right: 56, top: 44, bottom: 32 },
+      grid: { left: 56, right: 56, top: 56, bottom: 32 },
       xAxis: { type: 'category', data: steps },
       yAxis: [
         { type: 'value', name: 'Feeder Voltage (pu)', min: 0.92, max: 1.18 },
@@ -438,7 +438,7 @@ export function GridCodeVvoWorkbench() {
 
   return (
     <DashboardPageShell>
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3">
         <PageHeader
           eyebrow="LV Distribution & Grid Codes"
           title="Grid Code & VVO Workbench"

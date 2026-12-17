@@ -574,7 +574,7 @@ export function TransportHubsWorkbench() {
         top: 0,
         textStyle: { color: theme.softColor },
       },
-      grid: { left: 56, right: 56, top: 40, bottom: 32 },
+      grid: { left: 56, right: 56, top: 56, bottom: 32 },
       xAxis: {
         type: 'category',
         data: HOURS_24.slice(0, ts.ops_delivered_kw.length),
@@ -658,7 +658,7 @@ export function TransportHubsWorkbench() {
         top: 0,
         textStyle: { color: theme.softColor },
       },
-      grid: { left: 56, right: 56, top: 40, bottom: 32 },
+      grid: { left: 56, right: 56, top: 56, bottom: 32 },
       xAxis: {
         type: 'category',
         data: HOURS_24.slice(0, profiles.flexible_grid_import_kw.length),
@@ -741,7 +741,7 @@ export function TransportHubsWorkbench() {
         top: 0,
         textStyle: { color: theme.softColor },
       },
-      grid: { left: 56, right: 56, top: 40, bottom: 32 },
+      grid: { left: 56, right: 56, top: 56, bottom: 32 },
       xAxis: {
         type: 'category',
         data: HOURS_24.slice(0, ts.traction_demand_kw.length),

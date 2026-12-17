@@ -451,8 +451,8 @@ export function P2xHydrogenWorkbench() {
     if (!vcResult) return {}
     const lcoh = vcResult.lcoh
     const items = [
-      { name: 'CAPEX', value: lcoh.capex_eur_per_kg, color: chartTheme.status.indigo },
-      { name: 'Stack Repl.', value: lcoh.stack_replacement_eur_per_kg, color: chartTheme.status.violet },
+      { name: 'CAPEX', value: lcoh.capex_eur_per_kg, color: chartTheme.status.blue },
+      { name: 'Stack Repl.', value: lcoh.stack_replacement_eur_per_kg, color: chartTheme.status.emerald },
       { name: 'Fixed OPEX', value: lcoh.fixed_opex_eur_per_kg, color: chartTheme.status.cyan },
       { name: 'Electricity', value: lcoh.electricity_eur_per_kg, color: chartTheme.status.yellow },
       { name: 'Comp. & Water', value: lcoh.compression_and_water_eur_per_kg, color: chartTheme.status.orange },
@@ -571,8 +571,8 @@ export function P2xHydrogenWorkbench() {
           name: 'Wobbe Index (MJ/Nm³)',
           type: 'line',
           data: ts.wobbe_superior_mj_nm3.map((v) => Number(v.toFixed(2))),
-          lineStyle: { color: chartTheme.status.indigo, width: 2 },
-          itemStyle: { color: chartTheme.status.indigo },
+          lineStyle: { color: chartTheme.status.blue, width: 2 },
+          itemStyle: { color: chartTheme.status.blue },
           markLine: {
             silent: true,
             symbol: 'none',
@@ -640,8 +640,8 @@ export function P2xHydrogenWorkbench() {
           type: 'line',
           yAxisIndex: 1,
           data: SAMPLE_HRS_PRESET.electricity_price_eur_per_kwh,
-          lineStyle: { color: chartTheme.status.violet, width: 2 },
-          itemStyle: { color: chartTheme.status.violet },
+          lineStyle: { color: chartTheme.status.emerald, width: 2 },
+          itemStyle: { color: chartTheme.status.emerald },
         },
       ],
     }
@@ -697,7 +697,7 @@ export function P2xHydrogenWorkbench() {
           stack: 'dispensed',
           yAxisIndex: 1,
           data: hrsResult.cascade.dispensed_h70_kg.map((v) => Number(v.toFixed(1))),
-          itemStyle: { color: chartTheme.status.indigo },
+          itemStyle: { color: chartTheme.status.blue },
         },
       ],
     }

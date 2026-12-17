@@ -473,8 +473,8 @@ export function AgriBipvDesalinationWorkbench() {
           smooth: true,
           showSymbol: false,
           data: ts?.optimized_grid_import_kw ?? [],
-          lineStyle: { color: chartTheme.status.indigo, width: 2 },
-          itemStyle: { color: chartTheme.status.indigo },
+          lineStyle: { color: chartTheme.status.blue, width: 2 },
+          itemStyle: { color: chartTheme.status.blue },
         },
         {
           name: 'Solar Heat Gain (kW)',
@@ -613,8 +613,8 @@ export function AgriBipvDesalinationWorkbench() {
           smooth: true,
           showSymbol: false,
           data: (disp?.tank_volume_m3 ?? []).slice(0, n),
-          lineStyle: { color: chartTheme.status.indigo, width: 2.5 },
-          itemStyle: { color: chartTheme.status.indigo },
+          lineStyle: { color: chartTheme.status.blue, width: 2.5 },
+          itemStyle: { color: chartTheme.status.blue },
         },
       ],
     }
@@ -667,7 +667,7 @@ export function AgriBipvDesalinationWorkbench() {
             Number((base?.capex_eur_per_m3 ?? 0).toFixed(4)),
             Number((opt?.capex_eur_per_m3 ?? 0).toFixed(4)),
           ],
-          itemStyle: { color: chartTheme.status.indigo },
+          itemStyle: { color: chartTheme.status.blue },
         },
         {
           name: 'Fixed O&M',

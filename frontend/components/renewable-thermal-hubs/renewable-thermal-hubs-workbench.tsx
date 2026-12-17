@@ -474,7 +474,7 @@ export function RenewableThermalHubsWorkbench() {
           type: 'bar',
           stack: 'heat',
           data: dispatch.aux_hp_heat_mw_th,
-          itemStyle: { color: chartTheme.status.indigo },
+          itemStyle: { color: chartTheme.status.blue },
         },
         {
           name: 'Aux Boiler',
@@ -534,7 +534,7 @@ export function RenewableThermalHubsWorkbench() {
           yAxisIndex: 1,
           smooth: true,
           showSymbol: false,
-          lineStyle: { color: chartTheme.status.violet, type: 'dashed', width: 2 },
+          lineStyle: { color: chartTheme.status.emerald, type: 'dashed', width: 2 },
           data: dispatch.reinjection_temp_c,
         },
       ],
@@ -650,8 +650,8 @@ export function RenewableThermalHubsWorkbench() {
           type: 'line',
           smooth: true,
           showSymbol: false,
-          areaStyle: { color: withAlpha(chartTheme.status.indigo, 0.18) },
-          lineStyle: { color: chartTheme.status.indigo, width: 2 },
+          areaStyle: { color: withAlpha(chartTheme.status.blue, 0.18) },
+          lineStyle: { color: chartTheme.status.blue, width: 2 },
           data: chpElectric,
         },
         {

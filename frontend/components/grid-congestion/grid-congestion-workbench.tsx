@@ -1262,7 +1262,7 @@ export function GridCongestionWorkbench() {
             },
             {
               value: Number(k.connection_utilization_hybrid_pct.toFixed(1)),
-              itemStyle: { color: chartTheme.status.violet, borderRadius: [4, 4, 0, 0] },
+              itemStyle: { color: chartTheme.status.emerald, borderRadius: [4, 4, 0, 0] },
             },
           ],
         },

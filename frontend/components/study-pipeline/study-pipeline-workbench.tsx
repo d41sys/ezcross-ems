@@ -393,7 +393,7 @@ export function StudyPipelineWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: chartTheme.axisColor } },
-      grid: { left: 48, right: 52, top: 36, bottom: 32 },
+      grid: { left: 48, right: 52, top: 56, bottom: 32 },
       xAxis: {
         type: 'category',
         data: ts,
@@ -451,7 +451,7 @@ export function StudyPipelineWorkbench() {
     return {
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
       legend: { top: 0, textStyle: { color: chartTheme.axisColor } },
-      grid: { left: 165, right: 24, top: 36, bottom: 28 },
+      grid: { left: 165, right: 24, top: 56, bottom: 28 },
       xAxis: {
         type: 'value',
         min: 0,
@@ -509,7 +509,7 @@ export function StudyPipelineWorkbench() {
         },
       },
       legend: { top: 0, textStyle: { color: chartTheme.axisColor } },
-      grid: { left: 68, right: 24, top: 36, bottom: 42 },
+      grid: { left: 68, right: 24, top: 56, bottom: 42 },
       xAxis: {
         type: 'value',
         name: 'Annual Net Savings (EUR/yr)',
@@ -1019,11 +1019,11 @@ export function StudyPipelineWorkbench() {
               <Card>
                 <CardHeader>
                   <CardTitle className="text-sm">
-                    DigiRES Objectives O1–O5 Baseline-Delta Scorecard (
+                    Baseline-delta objectives scorecard (
                     {result.digires_scorecard.evaluated_scenario_id ?? topScenarioId})
                   </CardTitle>
                   <CardDescription>
-                    ADR 0003 compliant separation of gross flexibility market revenue and avoided
+                    Explicit separation of gross flexibility market revenue and avoided
                     behind-the-meter retail cost.
                   </CardDescription>
                 </CardHeader>

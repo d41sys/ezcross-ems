@@ -453,7 +453,7 @@ export function TariffsWorkbench() {
           type: 'bar',
           stack: 'bill',
           barMaxWidth: 56,
-          itemStyle: { color: chartTheme.status.indigo },
+          itemStyle: { color: chartTheme.status.blue },
           data: [baseline.energy_cost_eur, controlled.energy_cost_eur],
         },
         {

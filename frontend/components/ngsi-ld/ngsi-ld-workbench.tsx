@@ -372,7 +372,7 @@ export function NgsiLdWorkbench() {
 
   return (
     <DashboardPageShell>
-      <div className="space-y-6">
+      <div className="space-y-3">
         <PageHeader
           title="NGSI-LD Interoperability"
           description="ETSI GS CIM 009 v1.8 & FIWARE Smart Data Models exchange for digital-twin environments and IoE Context Brokers."

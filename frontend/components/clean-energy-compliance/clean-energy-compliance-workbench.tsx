@@ -627,7 +627,7 @@ export function CleanEnergyComplianceWorkbench() {
 
   return (
     <DashboardPageShell>
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3">
         <PageHeader
           eyebrow="EU Regulatory Readiness"
           title="Clean-Energy Compliance Studio"
@@ -852,7 +852,7 @@ export function CleanEnergyComplianceWorkbench() {
                   </Card>
                 </div>
 
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                   <ChartCard
                     title="9-Domain EU SRI Profile"
                     description="Baseline vs optimal budget-constrained retrofit domain readiness (%)."
@@ -1407,7 +1407,7 @@ export function CleanEnergyComplianceWorkbench() {
                   </Card>
                 </div>
 
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
                   <div className="lg:col-span-2">
                     <ChartCard
                       title="Merchant Baseline vs Hedged Bucket Cashflows"

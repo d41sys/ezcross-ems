@@ -322,7 +322,7 @@ export function CommunityMarketsWorkbench() {
         top: 0,
         textStyle: { color: chartTheme.axisColor, fontSize: 11 },
       },
-      grid: { top: 38, right: 20, bottom: 56, left: 56 },
+      grid: { top: 56, right: 20, bottom: 56, left: 56 },
       xAxis: {
         type: 'category',
         data: labels,
@@ -399,7 +399,7 @@ export function CommunityMarketsWorkbench() {
         top: 0,
         textStyle: { color: chartTheme.axisColor, fontSize: 11 },
       },
-      grid: { top: 38, right: 28, bottom: 44, left: 60 },
+      grid: { top: 56, right: 28, bottom: 44, left: 60 },
       xAxis: {
         type: 'value',
         name: '|Cross-Subsidy to Prosumers| (EUR)',
@@ -461,7 +461,7 @@ export function CommunityMarketsWorkbench() {
         top: 0,
         textStyle: { color: chartTheme.axisColor, fontSize: 11 },
       },
-      grid: { top: 38, right: 20, bottom: 56, left: 56 },
+      grid: { top: 56, right: 20, bottom: 56, left: 56 },
       xAxis: {
         type: 'category',
         data: labels,
@@ -479,7 +479,7 @@ export function CommunityMarketsWorkbench() {
           name: 'Shapley Value',
           type: 'bar',
           data: playerIds.map((id) => Number((coop.shapley.allocation_eur[id] ?? 0).toFixed(2))),
-          itemStyle: { color: chartTheme.status.indigo, borderRadius: [3, 3, 0, 0] },
+          itemStyle: { color: chartTheme.status.blue, borderRadius: [3, 3, 0, 0] },
         },
         {
           name: 'Least-Core',
@@ -562,7 +562,7 @@ export function CommunityMarketsWorkbench() {
         </TabsList>
 
         {/* ─── TAB 1: P2P DOUBLE AUCTION ─────────────────────────────────── */}
-        <TabsContent value="p2p" className="mt-4 flex flex-col gap-6">
+        <TabsContent value="p2p" className="mt-4 flex flex-col gap-3">
           <Card>
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -908,7 +908,7 @@ export function CommunityMarketsWorkbench() {
         </TabsContent>
 
         {/* ─── TAB 2: NETWORK TARIFF FAIRNESS & SHAPLEY EQUITY ──────────── */}
-        <TabsContent value="tariff" className="mt-4 flex flex-col gap-6">
+        <TabsContent value="tariff" className="mt-4 flex flex-col gap-3">
           <Card>
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1096,7 +1096,7 @@ export function CommunityMarketsWorkbench() {
                 </Card>
               </div>
 
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                 <Card>
                   <CardHeader>
                     <CardTitle>Tariff Equity vs Cross-Subsidy Pareto Frontier</CardTitle>

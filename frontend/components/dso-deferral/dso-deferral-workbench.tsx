@@ -437,7 +437,7 @@ export function DsoDeferralWorkbench() {
           name: 'Baseline Peak (MVA)',
           type: 'bar',
           data: baseMva,
-          itemStyle: { color: withAlpha(chartTheme.status.indigo, 0.72) },
+          itemStyle: { color: withAlpha(chartTheme.status.blue, 0.72) },
         },
         {
           name: 'With BESS Peak (MVA)',
@@ -554,8 +554,8 @@ export function DsoDeferralWorkbench() {
           type: 'line',
           data: gen,
           smooth: true,
-          lineStyle: { color: chartTheme.status.indigo, width: 2 },
-          itemStyle: { color: chartTheme.status.indigo },
+          lineStyle: { color: chartTheme.status.blue, width: 2 },
+          itemStyle: { color: chartTheme.status.blue },
         },
         {
           name: 'SLR Curtailment (MW)',
@@ -619,7 +619,7 @@ export function DsoDeferralWorkbench() {
           type: 'bar',
           yAxisIndex: 1,
           data: baseS,
-          itemStyle: { color: withAlpha(chartTheme.status.indigo, 0.35) },
+          itemStyle: { color: withAlpha(chartTheme.status.blue, 0.35) },
         },
         {
           name: 'Compensated S_total (kVA)',

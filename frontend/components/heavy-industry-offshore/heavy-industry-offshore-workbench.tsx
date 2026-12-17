@@ -505,7 +505,7 @@ export function HeavyIndustryOffshoreWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: theme.axisColor } },
-      grid: { left: 52, right: 56, top: 38, bottom: 28 },
+      grid: { left: 52, right: 56, top: 56, bottom: 28 },
       xAxis: { type: 'category', data: HOURS_24, axisLabel: { color: theme.axisColor } },
       yAxis: [
         { type: 'value', name: 'MW', axisLabel: { color: theme.axisColor }, splitLine: { lineStyle: { color: theme.gridColor } } },
@@ -552,7 +552,7 @@ export function HeavyIndustryOffshoreWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: theme.axisColor } },
-      grid: { left: 52, right: 56, top: 38, bottom: 28 },
+      grid: { left: 52, right: 56, top: 56, bottom: 28 },
       xAxis: { type: 'category', data: HOURS_25, axisLabel: { color: theme.axisColor } },
       yAxis: [
         { type: 'value', name: 'Chest (ADT)', axisLabel: { color: theme.axisColor }, splitLine: { lineStyle: { color: theme.gridColor } } },
@@ -595,7 +595,7 @@ export function HeavyIndustryOffshoreWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: theme.axisColor } },
-      grid: { left: 54, right: 56, top: 38, bottom: 28 },
+      grid: { left: 54, right: 56, top: 56, bottom: 28 },
       xAxis: { type: 'category', data: HOURS_24, axisLabel: { color: theme.axisColor } },
       yAxis: [
         { type: 'value', name: 'MW', axisLabel: { color: theme.axisColor }, splitLine: { lineStyle: { color: theme.gridColor } } },
@@ -638,7 +638,7 @@ export function HeavyIndustryOffshoreWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: theme.axisColor } },
-      grid: { left: 52, right: 56, top: 38, bottom: 28 },
+      grid: { left: 52, right: 56, top: 56, bottom: 28 },
       xAxis: { type: 'category', data: HOURS_24, axisLabel: { color: theme.axisColor } },
       yAxis: [
         { type: 'value', name: 'MW', axisLabel: { color: theme.axisColor }, splitLine: { lineStyle: { color: theme.gridColor } } },
@@ -684,7 +684,7 @@ export function HeavyIndustryOffshoreWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: theme.axisColor } },
-      grid: { left: 52, right: 48, top: 38, bottom: 28 },
+      grid: { left: 52, right: 48, top: 56, bottom: 28 },
       xAxis: { type: 'category', data: HOURS_24, axisLabel: { color: theme.axisColor } },
       yAxis: {
         type: 'value',
@@ -732,7 +732,7 @@ export function HeavyIndustryOffshoreWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: theme.axisColor } },
-      grid: { left: 52, right: 64, top: 38, bottom: 28 },
+      grid: { left: 52, right: 64, top: 56, bottom: 28 },
       xAxis: { type: 'category', data: HOURS_25, axisLabel: { color: theme.axisColor } },
       yAxis: [
         { type: 'value', name: 'BESS (MWh)', axisLabel: { color: theme.axisColor }, splitLine: { lineStyle: { color: theme.gridColor } } },

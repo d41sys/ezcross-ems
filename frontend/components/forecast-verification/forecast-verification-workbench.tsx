@@ -854,7 +854,7 @@ export function ForecastVerificationWorkbench() {
         />
       }
     >
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-3">
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList>
             <TabsTrigger value="multivariate">

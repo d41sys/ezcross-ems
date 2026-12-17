@@ -228,8 +228,12 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
                 )
 
             building_ids = await lec_repo.get_lec_building_ids(db, lec.id)
+            fetched_buildings = await building_repo.get_buildings_by_ids(
+                db, building_ids
+            )
+            by_id = {b.id: b for b in fetched_buildings}
             for bid in building_ids:
-                b = await building_repo.get_building(db, bid)
+                b = by_id.get(bid)
                 if b is not None:
                     buildings.append(b)
 
@@ -246,6 +250,8 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
                     "parameters['lec_ids'] is empty"
                 )
             substation_total = 0.0
+            member_lec_entries: list[tuple[Any, float, list[int]]] = []
+            all_member_building_ids: list[int] = []
             for raw_lec_id in raw_lec_ids:
                 member_lec_id = _coerce_positive_int(raw_lec_id, "lec_id")
                 member_lec = await lec_repo.get_lec(db, member_lec_id)
@@ -259,9 +265,23 @@ async def run_simulation(simulation_id: int, db: AsyncSession) -> None:
                 member_building_ids = await lec_repo.get_lec_building_ids(
                     db, member_lec.id
                 )
+                member_lec_entries.append(
+                    (member_lec, member_transformer_kw, member_building_ids)
+                )
+                all_member_building_ids.extend(member_building_ids)
+
+            fetched_network_buildings = await building_repo.get_buildings_by_ids(
+                db, all_member_building_ids
+            )
+            network_buildings_by_id = {b.id: b for b in fetched_network_buildings}
+            for (
+                member_lec,
+                member_transformer_kw,
+                member_building_ids,
+            ) in member_lec_entries:
                 group_buildings: list[int] = []
                 for bid in member_building_ids:
-                    b = await building_repo.get_building(db, bid)
+                    b = network_buildings_by_id.get(bid)
                     if b is not None:
                         buildings.append(b)
                         group_buildings.append(b.id)

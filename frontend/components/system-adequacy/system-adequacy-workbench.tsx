@@ -389,7 +389,7 @@ export function SystemAdequacyWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: chartTheme.softColor } },
-      grid: { left: 58, right: 58, top: 36, bottom: 36 },
+      grid: { left: 58, right: 58, top: 56, bottom: 36 },
       xAxis: {
         type: 'category',
         data: labels,
@@ -427,7 +427,7 @@ export function SystemAdequacyWorkbench() {
           type: 'line',
           yAxisIndex: 1,
           showSymbol: false,
-          lineStyle: { width: 1.5, type: 'dashed', color: chartTheme.status.violet },
+          lineStyle: { width: 1.5, type: 'dashed', color: chartTheme.status.emerald },
           data: preset.prices_eur_per_mwh,
         },
         {
@@ -454,7 +454,7 @@ export function SystemAdequacyWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: chartTheme.softColor } },
-      grid: { left: 60, right: 24, top: 36, bottom: 36 },
+      grid: { left: 60, right: 24, top: 56, bottom: 36 },
       xAxis: {
         type: 'category',
         data: labels,
@@ -508,7 +508,7 @@ export function SystemAdequacyWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: chartTheme.softColor } },
-      grid: { left: 58, right: 58, top: 36, bottom: 36 },
+      grid: { left: 58, right: 58, top: 56, bottom: 36 },
       xAxis: {
         type: 'category',
         data: labels,

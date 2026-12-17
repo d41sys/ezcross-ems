@@ -586,7 +586,7 @@ export function ConformalCalibrationWorkbench() {
         top: 0,
         textStyle: { color: chartTheme.softColor, fontSize: 11 },
       },
-      grid: { left: 48, right: 20, top: 38, bottom: 32 },
+      grid: { left: 48, right: 20, top: 56, bottom: 32 },
       xAxis: {
         type: 'category',
         data: labels,
@@ -627,7 +627,7 @@ export function ConformalCalibrationWorkbench() {
         top: 0,
         textStyle: { color: chartTheme.softColor, fontSize: 11 },
       },
-      grid: { left: 52, right: 52, top: 38, bottom: 32 },
+      grid: { left: 52, right: 52, top: 56, bottom: 32 },
       xAxis: {
         type: 'category',
         data: labels,
@@ -699,7 +699,7 @@ export function ConformalCalibrationWorkbench() {
           type: 'bar',
           yAxisIndex: 1,
           data: driftStrat.series.psi_trace,
-          itemStyle: { color: withAlpha(chartTheme.status.violet, 0.32) },
+          itemStyle: { color: withAlpha(chartTheme.status.emerald, 0.32) },
         },
       ],
     }
@@ -734,7 +734,7 @@ export function ConformalCalibrationWorkbench() {
         top: 0,
         textStyle: { color: chartTheme.softColor, fontSize: 11 },
       },
-      grid: { left: 52, right: 52, top: 38, bottom: 36 },
+      grid: { left: 52, right: 52, top: 56, bottom: 36 },
       xAxis: {
         type: 'category',
         data: categories,

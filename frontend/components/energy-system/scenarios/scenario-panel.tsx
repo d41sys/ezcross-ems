@@ -1,5 +1,6 @@
 'use client'
 
+import { useMemo } from 'react'
 import { Play, Trash2, BarChart2, RefreshCw } from '@/components/ui/solar-icons'
 import type { EChartsOption } from 'echarts'
 import { EChartsBase } from '@/components/charts/echarts-base'
@@ -203,9 +204,65 @@ function buildBarData(scenarios: ScenarioWithResult[]) {
 const BESS_HOURS = Array.from({ length: 25 }, (_, h) => `${String(h).padStart(2, '0')}:00`)
 
 function ComparisonSection({ scenarios }: { scenarios: ScenarioWithResult[] }) {
-  const barData  = buildBarData(scenarios)
+  const barData  = useMemo(() => buildBarData(scenarios), [scenarios])
   const hasBess  = scenarios.some((s) => s.result.annual_bess_cycles > 0)
   const chartTheme = useChartTheme()
+  const independenceOption = useMemo<EChartsOption>(
+    () => ({
+      grid: { top: 8, right: 8, bottom: 24, left: 32 },
+      xAxis: {
+        type: 'category',
+        data: barData.map((d) => d.metric),
+        axisLabel: { fontSize: 10, color: chartTheme.axisColor },
+        axisLine: { show: false },
+        axisTick: { show: false },
+      },
+      yAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        axisLabel: {
+          fontSize: 10,
+          color: chartTheme.axisColor,
+          formatter: (v: number) => `${v}%`,
+        },
+        splitLine: { lineStyle: { color: chartTheme.gridColor } },
+      },
+      tooltip: {
+        trigger: 'axis',
+        formatter: (params) => {
+          const list = Array.isArray(params) ? params : [params]
+          return list
+            .map((p) => `${String(p.seriesName)}: ${String(p.value)}%`)
+            .join('<br/>')
+        },
+      },
+      series: scenarios.map((s, idx) => ({
+        name: s.name,
+        type: 'bar' as const,
+        data: barData.map((d) => (d as Record<string, unknown>)[s.name] as number),
+        itemStyle: {
+          color: chartTheme.status[SCENARIO_STATUS_KEYS[idx % SCENARIO_STATUS_KEYS.length]],
+          borderRadius: [3, 3, 0, 0],
+        },
+        barMaxWidth: 40,
+      })),
+    }),
+    [barData, chartTheme, scenarios],
+  )
+  const bessSeries = useMemo(
+    () =>
+      scenarios.map((s, idx) => ({
+        id: s.id,
+        label: s.name,
+        unit: '%',
+        axis: 'state' as const,
+        color: scenarioColor(idx),
+        fillOpacity: 0,
+        values: s.result.bess_soc_24h.slice(0, BESS_HOURS.length).map((value) => Math.round(value)),
+      })),
+    [scenarios],
+  )
   const seriesColor = (idx: number) => chartTheme.status[SCENARIO_STATUS_KEYS[idx % SCENARIO_STATUS_KEYS.length]]
 
   const bestIdx = (row: typeof TABLE_ROWS[0]) => {
@@ -235,49 +292,7 @@ function ComparisonSection({ scenarios }: { scenarios: ScenarioWithResult[] }) {
           }))}
           height={180}
         >
-          <EChartsBase
-            option={{
-              grid: { top: 8, right: 8, bottom: 24, left: 32 },
-              xAxis: {
-                type: 'category',
-                data: barData.map((d) => d.metric),
-                axisLabel: { fontSize: 10, color: chartTheme.axisColor },
-                axisLine: { show: false },
-                axisTick: { show: false },
-              },
-              yAxis: {
-                type: 'value',
-                min: 0,
-                max: 100,
-                axisLabel: {
-                  fontSize: 10,
-                  color: chartTheme.axisColor,
-                  formatter: (v: number) => `${v}%`,
-                },
-                splitLine: { lineStyle: { color: chartTheme.gridColor } },
-              },
-              tooltip: {
-                trigger: 'axis',
-                formatter: (params) => {
-                  const list = Array.isArray(params) ? params : [params]
-                  return list
-                    .map((p) => `${String(p.seriesName)}: ${String(p.value)}%`)
-                    .join('<br/>')
-                },
-              },
-              series: scenarios.map((s, idx) => ({
-                name: s.name,
-                type: 'bar' as const,
-                data: barData.map((d) => (d as Record<string, unknown>)[s.name] as number),
-                itemStyle: {
-                  color: seriesColor(idx),
-                  borderRadius: [3, 3, 0, 0],
-                },
-                barMaxWidth: 40,
-              })),
-            } satisfies EChartsOption}
-            height={180}
-          />
+          <EChartsBase option={independenceOption} height={180} />
         </ChartCard>
 
         <ChartCard
@@ -287,15 +302,7 @@ function ComparisonSection({ scenarios }: { scenarios: ScenarioWithResult[] }) {
         >
           <EnergyTimeSeriesChart
             labels={BESS_HOURS}
-            series={scenarios.map((s, idx) => ({
-              id: s.id,
-              label: s.name,
-              unit: '%',
-              axis: 'state' as const,
-              color: scenarioColor(idx),
-              fillOpacity: 0,
-              values: s.result.bess_soc_24h.slice(0, BESS_HOURS.length).map((value) => Math.round(value)),
-            }))}
+            series={bessSeries}
             referenceLines={[
               { axis: 'state', value: 80, label: 'Max SoC 80%' },
               { axis: 'state', value: 20, label: 'Min SoC 20%' },

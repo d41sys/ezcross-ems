@@ -147,7 +147,7 @@ function baseChartGrid(theme: ChartTheme): EChartsOption {
       top: 0,
       textStyle: { color: theme.softColor, fontSize: 12 },
     },
-    grid: { left: 54, right: 56, top: 42, bottom: 32 },
+    grid: { left: 54, right: 56, top: 56, bottom: 32 },
   }
 }
 
@@ -496,8 +496,8 @@ export function CiFlexibilityWorkbench() {
           yAxisIndex: 1,
           smooth: true,
           data: INDUSTRIAL_PRICES_EUR_MWH,
-          lineStyle: { color: chartTheme.status.violet, width: 1.8 },
-          itemStyle: { color: chartTheme.status.violet },
+          lineStyle: { color: chartTheme.status.emerald, width: 1.8 },
+          itemStyle: { color: chartTheme.status.emerald },
         },
       ],
     }
@@ -624,8 +624,8 @@ export function CiFlexibilityWorkbench() {
           type: 'line',
           yAxisIndex: 1,
           data: datacenterResult.flexible.soc_kwh_series.slice(0, 24),
-          lineStyle: { color: chartTheme.status.violet, width: 2 },
-          itemStyle: { color: chartTheme.status.violet },
+          lineStyle: { color: chartTheme.status.emerald, width: 2 },
+          itemStyle: { color: chartTheme.status.emerald },
         },
       ],
     }

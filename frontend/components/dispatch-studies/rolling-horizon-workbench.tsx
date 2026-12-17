@@ -397,7 +397,7 @@ export function RollingHorizonWorkbench() {
         top: 0,
         data: ['DA Cost', 'ID Trade + Fee', 'BRP Imbalance', 'Degradation + VOLL'],
       },
-      grid: { left: 56, right: 24, top: 40, bottom: 36 },
+      grid: { left: 56, right: 24, top: 56, bottom: 36 },
       xAxis: { type: 'category', data: rows.map((r) => r.label) },
       yAxis: { type: 'value', name: 'Cost (EUR)' },
       series: [
@@ -439,10 +439,9 @@ export function RollingHorizonWorkbench() {
   return (
     <DashboardPageShell>
       <PageHeader
-        eyebrow="DISPATCH STUDIES · TWO-STAGE DA -> RT & SIDC"
-        title="Rolling-Horizon Dispatch & Intraday Re-Dispatch"
-        description="Evaluate day-ahead schedule tracking, SIDC continuous intraday re-trading, ADR 0003 revenue separation, and deterministic SHA-256 study manifests against uncontrolled baselines."
-        icon={<DispatchWaveIcon />}
+        size="sm"
+        title="Rolling-horizon dispatch"
+        description="Evaluate day-ahead schedule tracking, intraday re-trading, and deterministic study manifests against baselines."
         badge={
           activeDataSource ? (
             <Badge variant={DATA_SOURCE_BADGE[activeDataSource].variant}>
@@ -580,7 +579,7 @@ export function RollingHorizonWorkbench() {
         </TabsList>
 
         {/* Tab 1: DA -> RT Rolling-Horizon */}
-        <TabsContent value="rolling-horizon" className="mt-4 flex flex-col gap-6">
+        <TabsContent value="rolling-horizon" className="mt-4 flex flex-col gap-3">
           {!rollingResult ? (
             <EmptyState
               icon={<DispatchWaveIcon />}
@@ -665,7 +664,7 @@ export function RollingHorizonWorkbench() {
                 <Card>
                   <CardContent className="pt-5">
                     <CardStat
-                      label="Avoided Retail Cost (ADR 0003)"
+                      label="Avoided retail cost"
                       value={fmtNum(rollingResult.summary.avoided_cost_eur)}
                       unit="EUR"
                       tone="blue"
@@ -677,7 +676,7 @@ export function RollingHorizonWorkbench() {
                 <Card>
                   <CardContent className="pt-5">
                     <CardStat
-                      label="Market Revenue (ADR 0003)"
+                      label="Market revenue"
                       value={fmtNum(rollingResult.summary.market_revenue_eur)}
                       unit="EUR"
                       tone="violet"
@@ -730,9 +729,9 @@ export function RollingHorizonWorkbench() {
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between gap-4">
                   <div>
-                    <CardTitle>DigiRES O1–O5 Baseline-Delta Scorecard</CardTitle>
+                    <CardTitle>Baseline-delta scorecard</CardTitle>
                     <CardDescription>
-                      Explicit candidate vs {rollingResult.baseline_label} deltas with ADR 0003 revenue stream separation.
+                      Explicit candidate vs {rollingResult.baseline_label} deltas with separated retail savings and market revenue.
                     </CardDescription>
                   </div>
                   <Badge
@@ -805,7 +804,7 @@ export function RollingHorizonWorkbench() {
         </TabsContent>
 
         {/* Tab 2: Intraday SIDC Re-Dispatch */}
-        <TabsContent value="intraday-redispatch" className="mt-4 flex flex-col gap-6">
+        <TabsContent value="intraday-redispatch" className="mt-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Text size="sm" tone="muted">
               Three-stage causal pipeline: Stage 1 Day-Ahead → Stage 2 SIDC/XBID Continuous Intraday → Stage 3 Real-Time BESS Recourse.
@@ -979,7 +978,7 @@ export function RollingHorizonWorkbench() {
         </TabsContent>
 
         {/* Tab 3: Study Manifest (SHA-256) */}
-        <TabsContent value="study-manifest" className="mt-4 flex flex-col gap-6">
+        <TabsContent value="study-manifest" className="mt-4 flex flex-col gap-3">
           <Card>
             <CardHeader className="flex flex-wrap items-center justify-between gap-4 sm:flex-row">
               <div>

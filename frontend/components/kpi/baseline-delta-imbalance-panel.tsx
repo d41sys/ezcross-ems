@@ -206,17 +206,22 @@ export function BaselineDeltaImbalancePanel() {
     async function loadEnvSimulations() {
       try {
         const scenarios = await getScenarios(token!, envId)
-        const loaded: LoadedSimulationOption[] = []
+        const scenarioBatches = await Promise.all(
+          scenarios.map(async (scenario) => {
+            const strategies = await getScenarioStrategies(token!, scenario.id).catch(() => [])
+            const simLists = await Promise.all(
+              strategies.map((strat) =>
+                getStrategySimulations(token!, strat.id)
+                  .then((items) => ({ strat, items }))
+                  .catch(() => ({ strat, items: [] as StrategySimulationRecord[] })),
+              ),
+            )
+            return { scenario, simLists }
+          }),
+        )
 
-        for (const scenario of scenarios) {
-          const strategies = await getScenarioStrategies(token!, scenario.id)
-          const simLists = await Promise.all(
-            strategies.map((strat) =>
-              getStrategySimulations(token!, strat.id)
-                .then((items) => ({ strat, items }))
-                .catch(() => ({ strat, items: [] as StrategySimulationRecord[] })),
-            ),
-          )
+        const loaded: LoadedSimulationOption[] = []
+        for (const { scenario, simLists } of scenarioBatches) {
           for (const { strat, items } of simLists) {
             for (const sim of items) {
               if (sim.status !== 'COMPLETED') continue
@@ -524,10 +529,9 @@ export function BaselineDeltaImbalancePanel() {
   return (
     <DashboardPageShell>
       <PageHeader
-        eyebrow="KPI & Grid Compliance Workbench"
-        title="Baseline-Delta, Imbalance & Grid Limits"
-        description="Compare persisted simulation runs against committed schedules (P5) and verify time-varying import caps & zero-export windows across MILP, MPC, and rule-based dispatch (P12)."
-        icon={<GitCompareArrows className="size-4" />}
+        size="sm"
+        title="Baseline-delta & grid limits"
+        description="Compare persisted simulations against committed schedules and verify import caps and zero-export windows."
         actions={
           <div className="w-64">
             <Select
@@ -552,20 +556,20 @@ export function BaselineDeltaImbalancePanel() {
         }
       />
 
-      <Tabs defaultValue="baseline-delta" className="space-y-6">
+      <Tabs defaultValue="baseline-delta" className="space-y-3">
         <TabsList>
           <TabsTrigger value="baseline-delta">
             <GitCompareArrows className="mr-1.5 size-4" aria-hidden="true" />
-            Baseline-Delta &amp; Imbalance (P5)
+            Baseline-Delta &amp; Imbalance
           </TabsTrigger>
           <TabsTrigger value="grid-limits">
             <ShieldCheck className="mr-1.5 size-4" aria-hidden="true" />
-            Grid Connection &amp; Zero-Export Tester (P12)
+            Grid Connection &amp; Zero-Export
           </TabsTrigger>
         </TabsList>
 
-        {/* ── TAB 1: BASELINE-DELTA & IMBALANCE (P5) ─────────────────────── */}
-        <TabsContent value="baseline-delta" className="space-y-6">
+        {/* ── TAB 1: BASELINE-DELTA & IMBALANCE ──────────────────────────── */}
+        <TabsContent value="baseline-delta" className="space-y-3">
           <Card>
             <CardHeader>
               <CardTitle>Simulation Comparison &amp; BRP Settlement Parameters</CardTitle>

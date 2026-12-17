@@ -126,7 +126,7 @@ export function AlgorithmComparisonDashboard({
     milp: chartTheme.status.blue,
     sac: chartTheme.status.green,
     ppo: chartTheme.warning,
-    qmix: chartTheme.status.violet,
+    qmix: chartTheme.status.emerald,
     hybrid_milp: chartTheme.status.pink,
   }
 

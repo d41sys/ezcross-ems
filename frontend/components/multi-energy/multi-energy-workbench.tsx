@@ -1184,7 +1184,7 @@ export function MultiEnergyWorkbench() {
             </Card>
 
             <ChartCard
-              title="Grid-Centric Flexibility Envelopes by Asset Carrier (ADR 0001)"
+              title="Grid-centric flexibility envelopes by asset carrier"
               description="Positive bars show upward flexibility (+kW export / load reduction); negative bars show downward flexibility (-kW absorption / curtailment)."
               height={400}
               loading={sectorLoading}

@@ -467,8 +467,8 @@ export function ThermalSystemsWorkbench() {
           type: 'line',
           smooth: true,
           data: ts.chp_elec_kw.map((v) => Math.round(v)),
-          lineStyle: { width: 2.5, color: chartTheme.status.indigo },
-          itemStyle: { color: chartTheme.status.indigo },
+          lineStyle: { width: 2.5, color: chartTheme.status.blue },
+          itemStyle: { color: chartTheme.status.blue },
         },
         {
           name: 'Grid Export',
@@ -505,7 +505,7 @@ export function ThermalSystemsWorkbench() {
           data: order.map((o) =>
             Number(hybridResult.strategies[o.key].kpis.total_cost_eur.toFixed(2)),
           ),
-          itemStyle: { color: chartTheme.status.indigo },
+          itemStyle: { color: chartTheme.status.blue },
         },
         {
           name: 'Total CO2 (kg)',
@@ -553,8 +553,8 @@ export function ThermalSystemsWorkbench() {
           yAxisIndex: 1,
           smooth: true,
           data: HYBRID_HP_SAMPLE_PRESET.outdoor_temp_c,
-          lineStyle: { width: 2, color: chartTheme.status.violet },
-          itemStyle: { color: chartTheme.status.violet },
+          lineStyle: { width: 2, color: chartTheme.status.emerald },
+          itemStyle: { color: chartTheme.status.emerald },
         },
       ],
     }

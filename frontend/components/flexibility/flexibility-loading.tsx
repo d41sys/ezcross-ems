@@ -15,7 +15,6 @@ export function FlexibilityLoading() {
   return (
     <DashboardPageShell role="status" aria-label="Loading flexibility workbench" aria-busy="true">
       <PageHeader
-        eyebrow="KER4.2 · European 15-min MTU"
         title="Flexibility Region & Market Offers"
         description="Computing conservative flexibility envelopes and European market product eligibility."
         stats={LOADING_STATS}

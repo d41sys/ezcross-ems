@@ -13,7 +13,6 @@ import {
   Layers,
   RefreshCw,
   ShieldCheck,
-  Zap,
 } from '@/components/ui/solar-icons'
 
 import { DashboardPageShell } from '@/components/layout'
@@ -278,10 +277,9 @@ export function FlexibilityWorkbench() {
   return (
     <DashboardPageShell>
       <PageHeader
-        eyebrow="KER4.2 · European 15-min MTU"
-        icon={<Zap aria-hidden="true" />}
-        title="Flexibility Region & Market Offers"
-        description="Compute chance-constrained conservative flexibility envelopes from your environment's real DER assets and map headroom into DA, ID, FCR, aFRR, mFRR, and congestion offers."
+        size="sm"
+        title="Flexibility regions & market offers"
+        description="Compute chance-constrained flexibility envelopes from site DER assets and map headroom into market offers."
         badge={
           result ? (
             <Badge variant="brand" size="sm">
