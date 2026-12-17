@@ -827,7 +827,7 @@ export function TransportHubsWorkbench() {
     <DashboardPageShell maxWidth="4xl">
       <PageHeader
         title="Electrified Transport Hubs Studio"
-        description="Simulate multi-berth ISO/IEC/IEEE 80005 port cold-ironing OPS and FuelEU Maritime compliance, airport eGSE & regional electric aircraft microgrids, and EN 50163 rail regenerative braking wayside ESS."
+        description="Simulate port cold-ironing, airport electric ground-support microgrids, and rail regenerative wayside ESS."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Field className="min-w-56">

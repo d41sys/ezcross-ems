@@ -673,7 +673,7 @@ export function ThermalSystemsWorkbench() {
           eyebrow="Thermal Systems & Seasonal Storage"
           icon={<HeatPumpWorkbenchIcon />}
           title="Thermal & WKO Studio"
-          description="EU EED high-efficiency CHP cogeneration, EN 14825 / NEN 7120 bivalent hybrid heat pumps, multi-node stratified TES with Legionella compliance, and Dutch WKO / ATES seasonal aquifer storage."
+          description="Model CHP cogeneration, hybrid heat pumps, stratified thermal storage, and seasonal WKO aquifer storage."
           badge={<Badge variant="brand">{SAMPLE_SCENARIO_BADGE}</Badge>}
           actions={headerActions}
         />

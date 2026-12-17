@@ -696,7 +696,7 @@ export function AgriBipvDesalinationWorkbench() {
         <PageHeader
           eyebrow="Water-Food-Envelope Nexus"
           title="Agri, BIPV & Desalination Studio"
-          description="Co-optimize bifacial agrivoltaic trackers under DIN SPEC 91434, vertical BIPV facades with electrochromic smart glazing, and SWRO desalination demand response."
+          description="Optimize agrivoltaic trackers, smart-glazing BIPV facades, and SWRO desalination demand response."
           icon={<SunWorkbenchIcon className="size-4" aria-hidden="true" />}
           badge={
             <Badge variant="info" data-testid="sample-scenario-badge">

@@ -572,7 +572,7 @@ export function SystemAdequacyWorkbench() {
       <PageHeader
         eyebrow="PLANNING & ADEQUACY RESEARCH STUDIO"
         title="System Adequacy & LDES Studio"
-        description="Evaluate ENTSO-E ERAA portfolio ELCC synergy, multi-week Dunkelflaute LDES dispatch vs 4h BESS, IEC 61400 wind farm yield, and pre-study IEC 62351 meter telemetry integrity."
+        description="Evaluate portfolio ELCC adequacy, multi-week LDES dispatch, wind yield, and meter telemetry integrity."
         icon={<MonitoringWorkbenchIcon className="size-4" aria-hidden="true" />}
         badge={<Badge variant="warning">Sample scenario (labelled)</Badge>}
         actions={

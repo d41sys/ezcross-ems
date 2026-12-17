@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Download, LayoutDashboard, Pencil, RefreshCw, Sparkles } from 'lucide-react'
+import { Download, LayoutDashboard, Pencil, RefreshCw, Sparkles } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

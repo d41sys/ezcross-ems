@@ -53,13 +53,22 @@ export function ExperimentsClient({ token }: ExperimentsClientProps) {
 
   useEffect(() => {
     if (!token) return
+    let cancelled = false
     Promise.all([getExperiments(token), getEnvironments(token)])
       .then(([exps, envs]: [Experiment[], Environment[]]) => {
+        if (cancelled) return
         setExperiments(exps)
         setEnvironments(envs.map(e => ({ id: e.id, name: e.name, metadata: e.metadata })))
       })
-      .catch(() => setError('Failed to load experiments.'))
-      .finally(() => setLoading(false))
+      .catch(() => {
+        if (!cancelled) setError('Failed to load experiments.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [token])
 
   const statusCounts = useMemo(() => countByStatus(experiments), [experiments])

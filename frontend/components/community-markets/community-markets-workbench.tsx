@@ -516,7 +516,7 @@ export function CommunityMarketsWorkbench() {
       <PageHeader
         eyebrow="LEC Market Design & Prosumer Equity"
         title="Community Markets Workbench"
-        description="Simulate multi-period peer-to-peer double auctions (Uniform, Pay-as-Bid, McAfee DSIC) against retail/FiT baselines and benchmark six revenue-adequate network tariffs with exact Shapley, least-core, and nucleolus equity."
+        description="Simulate peer-to-peer double auctions and benchmark network tariffs with cooperative equity allocation."
         icon={<CommunityEnvIcon aria-hidden="true" />}
         badge={<Badge variant="info">Sample scenario (labelled)</Badge>}
         actions={

@@ -935,7 +935,7 @@ export function StochasticStabilityWorkbench() {
       <PageHeader
         eyebrow="Stochastic Risk & Grid Stability Studio"
         title="Stochastic CVaR, Grid-Forming BESS & EU Core FBMC"
-        description="Evaluate two-stage stochastic recourse with CVaR tail-risk frontiers, co-valuate Grid-Forming BESS stability services under ENTSO-E RfG 2.0, and quantify EU CEP Art. 16(8) 70% MinRAM flow-based welfare uplift."
+        description="Evaluate stochastic CVaR frontiers, grid-forming BESS stability services, and flow-based market welfare."
         icon={<OptimizationAlgorithmsIcon aria-hidden="true" />}
         badge={
           <Badge variant="warning" size="sm">

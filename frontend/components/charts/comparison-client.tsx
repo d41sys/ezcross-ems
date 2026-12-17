@@ -148,6 +148,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
 
   useEffect(() => {
     if (status !== 'authenticated' || !token) return
+    let cancelled = false
     const load = async () => {
       setLoading(true)
       try {
@@ -155,24 +156,38 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
           getEnvironment(token, environmentId),
           getBuildings(token, environmentId),
         ])
+        if (cancelled) return
         setEnvironment(nextEnvironment)
         setBuildings(nextBuildings)
         setSelectedBuildingId((current) => current ?? nextBuildings[0]?.id ?? null)
         setError(null)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load comparison page')
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load comparison page')
+        }
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
     void load()
+    return () => {
+      cancelled = true
+    }
   }, [environmentId, status, token])
 
   useEffect(() => {
     if (!selectedBuildingId || !token) return
+    let cancelled = false
     void getBuildingProfiles(token, selectedBuildingId)
-      .then((next) => setProfiles(next))
-      .catch(() => setProfiles([]))
+      .then((next) => {
+        if (!cancelled) setProfiles(next)
+      })
+      .catch(() => {
+        if (!cancelled) setProfiles([])
+      })
+    return () => {
+      cancelled = true
+    }
   }, [selectedBuildingId, token])
 
   const { comparisons, loading: comparisonsLoading, refetch } = useComparisons(selectedBuildingId, token)

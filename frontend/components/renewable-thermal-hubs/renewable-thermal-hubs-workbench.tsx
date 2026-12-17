@@ -774,7 +774,7 @@ export function RenewableThermalHubsWorkbench() {
           icon={<EnvironmentsIcon />}
           title="Renewable Thermal Hubs"
           badge={<Badge variant="warning" size="sm">Sample scenario (labelled)</Badge>}
-          description="Exact convex dispatch and baseline-delta analysis for seasonal solar PTES, deep geothermal binary ORC districts, WtE/biomass CHP with flue-gas condensation, and Dutch horticultural greenhouses."
+          description="Dispatch seasonal solar pit storage, geothermal districts, biomass CHP, and horticultural greenhouses."
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <div className="w-64">

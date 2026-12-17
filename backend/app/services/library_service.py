@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import json
@@ -246,7 +247,7 @@ class LibraryService:
         if content is None:
             content = await upload_file.read()
 
-        dest_path.write_bytes(content)
+        await asyncio.to_thread(dest_path.write_bytes, content)
 
         relative_path = str(dest_path.relative_to(UPLOAD_DIR))
         return relative_path, len(content)
@@ -391,38 +392,45 @@ class LibraryService:
             uploaded_by=uploaded_by,
         )
 
-        relative_path, full_path, content_hash, deduplicated = (
-            LibraryService.save_content_addressed_blob(
-                content,
-                filename=filename,
-                file_type=file_type,
-                workspace_id=workspace_id,
-                user_id=uploaded_by,
-                existing_file_path=(
-                    existing_match.file_path if existing_match is not None else None
-                ),
-            )
+        relative_path, full_path, content_hash, deduplicated = await asyncio.to_thread(
+            LibraryService.save_content_addressed_blob,
+            content,
+            filename=filename,
+            file_type=file_type,
+            workspace_id=workspace_id,
+            user_id=uploaded_by,
+            existing_file_path=(
+                existing_match.file_path if existing_match is not None else None
+            ),
         )
 
         row_count: int | None = None
         metadata_: dict[str, Any] = {}
         if file_type == FileType.CSV:
-            row_count = LibraryService.count_csv_rows(full_path)
-            extracted = LibraryService.extract_csv_metadata(full_path)
+
+            def _inspect_uploaded_csv(
+                path: Path,
+            ) -> tuple[int | None, dict[str, Any] | None, dict[str, Any], str | None]:
+                rows = LibraryService.count_csv_rows(path)
+                meta = LibraryService.extract_csv_metadata(path)
+                try:
+                    return rows, meta, validate_dataset_frame(path), None
+                except DatasetValidationError as err:
+                    return rows, meta, {"ok": False, "warnings": [str(err)]}, str(err)
+
+            row_count, extracted, validation, validation_err = await asyncio.to_thread(
+                _inspect_uploaded_csv, full_path
+            )
             if extracted:
                 metadata_.update(extracted)
-            try:
-                validation = validate_dataset_frame(full_path)
-                metadata_["validation"] = validation
-            except DatasetValidationError as exc:
-                if validate_csv:
-                    if not deduplicated:
-                        full_path.unlink(missing_ok=True)
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail=str(exc),
-                    ) from exc
-                metadata_["validation"] = {"ok": False, "warnings": [str(exc)]}
+            if validation_err is not None and validate_csv:
+                if not deduplicated:
+                    await asyncio.to_thread(full_path.unlink, True)
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=validation_err,
+                )
+            metadata_["validation"] = validation
 
         existing_versions = await dataset_repository.list_versions_by_name(
             db,

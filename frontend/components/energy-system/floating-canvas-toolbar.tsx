@@ -1,6 +1,6 @@
 'use client'
 
-import { Activity, LayoutGrid } from 'lucide-react'
+import { Activity, LayoutGrid } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import {
   Button,

@@ -10,6 +10,7 @@ import io
 import logging
 import math
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -356,16 +357,24 @@ async def _load_rows_from_dataset(
             detail=f"Dataset {dataset_id} not found",
         )
 
-    file_path = UPLOAD_DIR / ds.file_path
-    if not file_path.exists() or not file_path.is_file():
+    upload_root = UPLOAD_DIR.resolve()
+    file_path = (UPLOAD_DIR / ds.file_path).resolve()
+    if (
+        not file_path.is_relative_to(upload_root)
+        or not file_path.exists()
+        or not file_path.is_file()
+    ):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Dataset {dataset_id} file is unavailable",
         )
 
+    def _read_csv_rows(path: Path) -> list[dict[str, Any]]:
+        with open(path, encoding="utf-8", errors="replace") as file:
+            return [dict(row) for row in csv.DictReader(file)]
+
     try:
-        with open(file_path, encoding="utf-8", errors="replace") as file:
-            rows = [dict(row) for row in csv.DictReader(file)]
+        rows = await asyncio.to_thread(_read_csv_rows, file_path)
     except OSError as exc:
         logger.exception("Unable to read dataset %s", dataset_id)
         raise HTTPException(

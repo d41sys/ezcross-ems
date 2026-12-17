@@ -860,7 +860,7 @@ export function IndustrialMunicipalWorkbench() {
         <PageHeader
           eyebrow="Industrial & Municipal Flexibility Studio"
           title="Process Decarbonization & Public Infrastructure"
-          description="Co-optimize EU ETS/CBAM fuel switching, Ruths steam and compressed-air storage, municipal water pumping with WWTP biogas CHP, and EN 13201 adaptive street lighting with battery-swap cabinets."
+          description="Optimize industrial fuel switching, steam/air storage, water pumping, biogas CHP, and adaptive lighting."
           icon={<MonitoringWorkbenchIcon className="size-4" aria-hidden="true" />}
           actions={
             <div className="flex flex-wrap items-center gap-2">

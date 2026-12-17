@@ -631,7 +631,7 @@ export function CleanEnergyComplianceWorkbench() {
         <PageHeader
           eyebrow="EU Regulatory Readiness"
           title="Clean-Energy Compliance Studio"
-          description="Screen buildings under EPBD (EU) 2024/1275 & Smart Readiness Indicator (EU) 2020/2155, quantify 24/7 hourly CFE / RFNBO GoO matching vs annual greenwashing gaps, and stress-test EFET PPA & Two-Way CfD revenue hedging."
+          description="Screen buildings for EPBD and SRI readiness, hourly 24/7 CFE matching, and PPA/CfD revenue hedging."
           icon={<DocumentsIcon aria-hidden="true" />}
           badge={
             sriCatalogue ? (

@@ -2,7 +2,7 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Thermometer } from 'lucide-react'
+import { Thermometer } from '@/components/ui/solar-icons'
 import { NodeShell } from './node-shell'
 import type { EnergyNodeData } from '../types'
 

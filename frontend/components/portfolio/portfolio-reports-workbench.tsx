@@ -5,6 +5,7 @@ import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
 
 import { EChartsBase } from '@/components/charts/echarts-base'
+import { useChartTheme } from '@/hooks/use-chart-theme'
 import { DashboardPageShell } from '@/components/layout'
 import { PortfolioReportsLoading } from '@/components/portfolio/portfolio-reports-loading'
 import {
@@ -117,6 +118,7 @@ export function PortfolioReportsWorkbench() {
   const [error, setError] = useState<string | null>(null)
 
   const [activeTab, setActiveTab] = useState<string>('portfolio')
+  const chartTheme = useChartTheme()
   const [chartMetric, setChartMetric] = useState<BenchmarkMetricKey>('score')
 
   // Report Builder state (P10)
@@ -253,25 +255,25 @@ export function PortfolioReportsWorkbench() {
       score: {
         label: 'TOPSIS Composite Score',
         unit: '0–1',
-        color: '#0B6E3B',
+        color: chartTheme.accent,
         extract: (r) => r.scorecard_composite_score,
       },
       cost: {
         label: 'Total Energy Cost',
         unit: 'EUR',
-        color: '#2563EB',
+        color: chartTheme.status.blue,
         extract: (r) => r.total_cost_eur,
       },
       self_sufficiency: {
         label: 'Self-Sufficiency',
         unit: '%',
-        color: '#0D9488',
+        color: chartTheme.status.emerald,
         extract: (r) => r.self_sufficiency_pct,
       },
       co2: {
         label: 'CO2 Emissions',
         unit: 'kg CO2',
-        color: '#D97706',
+        color: chartTheme.status.yellow,
         extract: (r) => r.co2_kg,
       },
     }
@@ -313,7 +315,7 @@ export function PortfolioReportsWorkbench() {
         },
       ],
     }
-  }, [summary, chartMetric])
+  }, [summary, chartMetric, chartTheme])
 
   const hasChartData = useMemo(() => {
     const envs = summary?.environments ?? []

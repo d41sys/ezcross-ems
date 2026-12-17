@@ -2,7 +2,7 @@
 // Adapted from oh-my-pi collab-web packages/collab-web/src/components/shell/Composer.tsx (MIT, © Mario Zechner / Stencil Labs)
 
 import { useLayoutEffect, useRef } from 'react'
-import { ArrowBigUp, ArrowUp, CornerDownLeft, Lightbulb, Square } from 'lucide-react'
+import { ArrowBigUp, ArrowUp, CornerDownLeft, Lightbulb, Square } from '@/components/ui/solar-icons'
 import { shouldSubmitOnEnter } from '@/lib/agent/composer'
 import {
   Badge,

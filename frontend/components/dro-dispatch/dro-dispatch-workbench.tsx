@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
-import { Activity, CheckCircle2, RefreshCw, ShieldCheck, SlidersHorizontal, TrendingDown } from 'lucide-react'
+import { Activity, CheckCircle2, RefreshCw, ShieldCheck, SlidersHorizontal, TrendingDown } from '@/components/ui/solar-icons'
 
 import { DashboardPageShell } from '@/components/layout'
 import { EChartsBase } from '@/components/charts/echarts-base'
@@ -383,7 +383,7 @@ export function DroDispatchWorkbench() {
       <PageHeader
         eyebrow="Distributionally robust dispatch"
         title="Wasserstein DRO Dispatch & Shift Stress"
-        description="Compare Deterministic P50 and Empirical SAA baselines against Type-1 Wasserstein DRO day-ahead commitments and BESS reserves under asymmetric imbalance pricing and out-of-sample tail shifts."
+        description="Compare deterministic and empirical baselines against Wasserstein DRO commitments and BESS reserves."
         badge={
           solveResult?.data_source === 'database_environment_with_user_scenarios' ? (
             <Badge variant="info" size="sm">

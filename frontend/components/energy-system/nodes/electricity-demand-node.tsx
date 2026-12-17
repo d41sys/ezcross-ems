@@ -2,7 +2,7 @@
 
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Zap } from 'lucide-react'
+import { Zap } from '@/components/ui/solar-icons'
 import { Text } from '@/components/ui'
 import { NodeShell } from './node-shell'
 import type { EnergyNodeData } from '../types'

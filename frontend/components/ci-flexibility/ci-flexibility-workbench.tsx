@@ -706,7 +706,7 @@ export function CiFlexibilityWorkbench() {
           eyebrow="Commercial & Industrial Flexibility"
           icon={<BuildingEnvIcon className="size-4" />}
           title="C&I Demand-Response Flexibility Studio"
-          description="Evaluate baseline-vs-flexible demand response across industrial batch DAGs, HACCP cold-chain storage, data center waste-heat recovery, and commercial chiller TES."
+          description="Evaluate demand response across industrial batch schedules, cold-chain storage, data centers, and chillers."
           badge={
             <Badge variant="outline" size="sm">
               Sample scenario (labelled)

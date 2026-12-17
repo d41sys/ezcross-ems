@@ -794,7 +794,7 @@ export function EvDepotWorkbench() {
           eyebrow="EV Fleet & Corridor Planning"
           icon={<EvChargerWorkbenchIcon />}
           title="EV Fleet Depot & AFIR BESS Booster Workbench"
-          description="Simulate uncontrolled charging baselines against V1G/V2G smart depot scheduling under transformer limits, and size co-located BESS boosters for EU AFIR (2023/1804) charging hubs."
+          description="Simulate uncontrolled vs V1G/V2G smart depot charging and size BESS boosters for charging hubs."
           badge={
             <Badge variant="info" size="sm">
               Simulation &amp; Planning Only

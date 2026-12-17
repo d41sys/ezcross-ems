@@ -711,7 +711,7 @@ export function P2xHydrogenWorkbench() {
           eyebrow="Power-to-X & Hydrogen"
           icon={<FlameWorkbenchIcon />}
           title="P2X Green Hydrogen Workbench"
-          description="Evaluate EU RFNBO green hydrogen production, ISO 6976 gas-grid blending with Sabatier methanation and linepack storage, and SAE J2601 H35/H70 refueling stations against explicit baselines."
+          description="Evaluate green hydrogen production, gas-grid blending with linepack storage, and H2 refueling stations."
           badge={
             <Badge variant="info" size="sm">
               Sample scenario (labelled)

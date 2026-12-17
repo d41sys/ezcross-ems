@@ -442,7 +442,7 @@ export function GridCodeVvoWorkbench() {
         <PageHeader
           eyebrow="LV Distribution & Grid Codes"
           title="Grid Code & VVO Workbench"
-          description="Evaluate 4-wire unbalanced LV hosting and active phase balancing, discrete OLTC Volt-Var optimization, and EN 50549-1 / EU 2016/631 / EN 50160 / IEC 60076-7 compliance."
+          description="Evaluate LV hosting capacity, phase balancing, OLTC Volt-Var optimization, and grid-code compliance."
           icon={<TransformerWorkbenchIcon aria-hidden="true" />}
           badge={<Badge variant="info">Sample scenario (labelled)</Badge>}
           actions={

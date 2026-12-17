@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowUpRight, BarChart3, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowUpRight, BarChart3, RefreshCw, ShieldCheck, Sparkles } from '@/components/ui/solar-icons'
 import {
   Alert,
   Badge,

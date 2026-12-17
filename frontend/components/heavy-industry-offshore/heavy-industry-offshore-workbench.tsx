@@ -770,7 +770,7 @@ export function HeavyIndustryOffshoreWorkbench() {
       header={
         <PageHeader
           title="Heavy Industry & Offshore Hybrid Studio"
-          description="Exact convex and dynamic-programming flexibility dispatch for megawatt-scale TMP pulp mills, drying kilns, aluminum potlines, steel EAFs, and offshore wind-BESS-hydrogen export parks."
+          description="Dispatch industrial flexibility across pulp mills, kilns, smelters, steel EAFs, and offshore hybrid parks."
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="warning" size="sm">

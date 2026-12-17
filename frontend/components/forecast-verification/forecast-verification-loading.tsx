@@ -2,7 +2,7 @@ import { DashboardPageShell } from '@/components/layout'
 import { PageHeader, Skeleton, Text } from '@/components/ui'
 
 export const FORECAST_VERIFICATION_DESCRIPTION =
-  'Multivariate proper scoring (Energy & Variogram), Kupiec/Christoffersen interval backtesting, Finite-Sample Modified Diebold-Mariano significance testing, and non-Gaussian conformalized MinT reconciliation.'
+  'Score probabilistic forecasts with CRPS and pinball skill and reconcile hierarchical loads with MinT.'
 
 export function ForecastVerificationLoading({
   label = 'Loading forecast verification workbench',

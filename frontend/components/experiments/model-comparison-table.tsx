@@ -31,16 +31,19 @@ export default function ModelComparisonTable({ token }: ModelComparisonTableProp
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    let cancelled = false
     async function fetchComparison() {
       try {
         setLoading(true)
         const result = await getModelComparison({ token })
+        if (cancelled) return
         startTransition(() => {
           setData(result)
           setError(null)
           setLoading(false)
         })
       } catch (err) {
+        if (cancelled) return
         startTransition(() => {
           setError(err instanceof Error ? err.message : "Failed to load model comparison")
           setLoading(false)
@@ -49,6 +52,9 @@ export default function ModelComparisonTable({ token }: ModelComparisonTableProp
     }
 
     fetchComparison()
+    return () => {
+      cancelled = true
+    }
   }, [token])
 
   if (loading) {
