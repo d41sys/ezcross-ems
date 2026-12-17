@@ -635,6 +635,7 @@
   html {
     font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
     scroll-behavior: smooth;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     background-color: var(--surface-50);
@@ -642,6 +643,7 @@
   }
 
   body {
+    overflow-x: clip;
     color: var(--text-primary);
     background-color: var(--surface-bg);
   }
@@ -836,7 +838,7 @@
 
   /* Visible vertical scrollbar for wizard panels; avoids horizontal scroll layers. */
   .scrollbar-y-visible {
-    overflow-x: hidden;
+    overflow-x: clip;
     overflow-y: scroll;
     scrollbar-gutter: stable;
     scrollbar-width: thin;

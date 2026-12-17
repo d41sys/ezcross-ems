@@ -29,11 +29,11 @@ const SelectTrigger = React.forwardRef<
     ref={ref}
     data-slot="select-trigger"
     className={cn(
-      'group flex h-7 w-full items-center justify-between rounded-md border border-(--border-default) bg-(--surface-bg) px-2.5 text-sm text-(--text-default) placeholder:text-(--text-muted) transition-[border-color,box-shadow]',
+      'group flex h-7 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-(--border-default) bg-(--surface-bg) px-2.5 text-sm text-(--text-default) placeholder:text-(--text-muted) transition-[border-color,box-shadow]',
       'focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20',
       'disabled:cursor-not-allowed disabled:opacity-50',
       'data-[state=open]:border-ring',
-      '[&>span]:line-clamp-1',
+      '[&>span]:min-w-0 [&>span]:truncate',
       className
     )}
     {...props}

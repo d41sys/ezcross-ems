@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react'
 import type { EChartsOption } from 'echarts'
 
 import { DashboardPageShell } from '@/components/layout'
+import { useChartTheme, withAlpha, type ChartTheme } from '@/hooks/use-chart-theme'
 import {
   NETWORK_FLEX_DESCRIPTION,
   NETWORK_FLEX_TITLE,
@@ -90,7 +91,7 @@ function closePolygonLoop(vertices: PqVertexRead[]): [number, number][] {
   return coords
 }
 
-function buildPqForOption(data: PqFeasibleOperatingRegionResponse): EChartsOption {
+function buildPqForOption(data: PqFeasibleOperatingRegionResponse, chartTheme: ChartTheme): EChartsOption {
   const cpCoords = closePolygonLoop(data.copper_plate_for.vertices)
   const netCoords = closePolygonLoop(data.network_aware_for.vertices)
 
@@ -135,9 +136,9 @@ function buildPqForOption(data: PqFeasibleOperatingRegionResponse): EChartsOptio
         data: cpCoords,
         symbol: 'circle',
         symbolSize: 4,
-        lineStyle: { width: 2, type: 'dashed', color: '#94a3b8' },
-        itemStyle: { color: '#94a3b8' },
-        areaStyle: { color: 'rgba(148, 163, 184, 0.12)' },
+        lineStyle: { width: 2, type: 'dashed', color: chartTheme.axisColor },
+        itemStyle: { color: chartTheme.axisColor },
+        areaStyle: { color: withAlpha(chartTheme.axisColor, 0.12) },
       },
       {
         name: 'Network-Aware LinDistFlow FOR',
@@ -145,15 +146,15 @@ function buildPqForOption(data: PqFeasibleOperatingRegionResponse): EChartsOptio
         data: netCoords,
         symbol: 'circle',
         symbolSize: 5,
-        lineStyle: { width: 2.5, color: '#0ea5e9' },
-        itemStyle: { color: '#0ea5e9' },
-        areaStyle: { color: 'rgba(14, 165, 233, 0.22)' },
+        lineStyle: { width: 2.5, color: chartTheme.accent },
+        itemStyle: { color: chartTheme.accent },
+        areaStyle: { color: withAlpha(chartTheme.accent, 0.2) },
       },
     ],
   }
 }
 
-function buildVoltageComparisonOption(data: NetworkAdmmOpfResponse): EChartsOption {
+function buildVoltageComparisonOption(data: NetworkAdmmOpfResponse, chartTheme: ChartTheme): EChartsOption {
   const nonSlackBuses = Object.keys(data.network_aware.bus_voltages_pu).filter(
     (busId) => busId !== 'B0_PCC' && busId !== 'B0',
   )
@@ -172,21 +173,21 @@ function buildVoltageComparisonOption(data: NetworkAdmmOpfResponse): EChartsOpti
       name: `${focusBus} Copper-Plate Baseline`,
       type: 'line',
       data: cpEnd.map((v) => Number(v.toFixed(4))),
-      lineStyle: { width: 2, type: 'dashed', color: '#ef4444' },
-      itemStyle: { color: '#ef4444' },
+      lineStyle: { width: 2, type: 'dashed', color: chartTheme.danger },
+      itemStyle: { color: chartTheme.danger },
       symbol: 'none',
     },
     {
       name: `${focusBus} Network-Aware ADMM`,
       type: 'line',
       data: netEnd.map((v) => Number(v.toFixed(4))),
-      lineStyle: { width: 2.5, color: '#10b981' },
-      itemStyle: { color: '#10b981' },
+      lineStyle: { width: 2.5, color: chartTheme.accent },
+      itemStyle: { color: chartTheme.accent },
       symbol: 'none',
       markLine: {
         silent: true,
         symbol: 'none',
-        lineStyle: { type: 'dotted', width: 1.5, color: '#f59e0b' },
+        lineStyle: { type: 'dotted', width: 1.5, color: chartTheme.warning },
         data: [
           { yAxis: 1.1, name: 'EN 50160 Upper (1.10 p.u.)' },
           { yAxis: 0.9, name: 'EN 50160 Lower (0.90 p.u.)' },
@@ -201,16 +202,16 @@ function buildVoltageComparisonOption(data: NetworkAdmmOpfResponse): EChartsOpti
         name: `${midBus} Copper-Plate Baseline`,
         type: 'line',
         data: cpMid.map((v) => Number(v.toFixed(4))),
-        lineStyle: { width: 1.5, type: 'dashed', color: '#f97316' },
-        itemStyle: { color: '#f97316' },
+        lineStyle: { width: 1.5, type: 'dashed', color: chartTheme.status.orange },
+        itemStyle: { color: chartTheme.status.orange },
         symbol: 'none',
       },
       {
         name: `${midBus} Network-Aware ADMM`,
         type: 'line',
         data: netMid.map((v) => Number(v.toFixed(4))),
-        lineStyle: { width: 2, color: '#0ea5e9' },
-        itemStyle: { color: '#0ea5e9' },
+        lineStyle: { width: 2, color: chartTheme.info },
+        itemStyle: { color: chartTheme.info },
         symbol: 'none',
       },
     )
@@ -232,7 +233,7 @@ function buildVoltageComparisonOption(data: NetworkAdmmOpfResponse): EChartsOpti
   }
 }
 
-function buildConvergenceOption(data: NetworkAdmmOpfResponse): EChartsOption {
+function buildConvergenceOption(data: NetworkAdmmOpfResponse, chartTheme: ChartTheme): EChartsOption {
   const iters = data.primal_residual_history.map((_, idx) => idx + 1)
   const clampLog = (val: number) => Math.max(1e-12, val)
 
@@ -259,16 +260,16 @@ function buildConvergenceOption(data: NetworkAdmmOpfResponse): EChartsOption {
         type: 'line',
         data: data.primal_residual_history.map(clampLog),
         symbol: 'none',
-        lineStyle: { width: 2, color: '#0ea5e9' },
-        itemStyle: { color: '#0ea5e9' },
+        lineStyle: { width: 2, color: chartTheme.accent },
+        itemStyle: { color: chartTheme.accent },
       },
       {
         name: 'Dual Residual ||s||_2',
         type: 'line',
         data: data.dual_residual_history.map(clampLog),
         symbol: 'none',
-        lineStyle: { width: 2, color: '#8b5cf6' },
-        itemStyle: { color: '#8b5cf6' },
+        lineStyle: { width: 2, color: chartTheme.info },
+        itemStyle: { color: chartTheme.info },
       },
     ],
   }
@@ -277,6 +278,7 @@ function buildConvergenceOption(data: NetworkAdmmOpfResponse): EChartsOption {
 export function NetworkFlexWorkbench() {
   const { data: session } = useSession()
   const token = session?.user?.accessToken
+  const chartTheme = useChartTheme()
 
   const [activeTab, setActiveTab] = useState<'pq-for' | 'admm-opf'>('pq-for')
   const [environments, setEnvironments] = useState<Environment[]>([])
@@ -459,16 +461,16 @@ export function NetworkFlexWorkbench() {
   }, [])
 
   const pqChartOption = useMemo(
-    () => (forResult ? buildPqForOption(forResult) : null),
-    [forResult],
+    () => (forResult ? buildPqForOption(forResult, chartTheme) : null),
+    [forResult, chartTheme],
   )
   const voltageChartOption = useMemo(
-    () => (admmResult ? buildVoltageComparisonOption(admmResult) : null),
-    [admmResult],
+    () => (admmResult ? buildVoltageComparisonOption(admmResult, chartTheme) : null),
+    [admmResult, chartTheme],
   )
   const convergenceChartOption = useMemo(
-    () => (admmResult ? buildConvergenceOption(admmResult) : null),
-    [admmResult],
+    () => (admmResult ? buildConvergenceOption(admmResult, chartTheme) : null),
+    [admmResult, chartTheme],
   )
 
   const activeDataSource =

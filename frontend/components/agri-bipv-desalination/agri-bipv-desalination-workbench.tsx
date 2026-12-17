@@ -365,7 +365,7 @@ export function AgriBipvDesalinationWorkbench() {
           type: 'bar',
           yAxisIndex: 1,
           data: preset.epex_price_eur_per_mwh.slice(0, steps),
-          itemStyle: { color: chartTheme.status.violet, opacity: 0.35 },
+          itemStyle: { color: chartTheme.node.grid, opacity: 0.25 },
         },
       ],
     }
@@ -711,7 +711,7 @@ export function AgriBipvDesalinationWorkbench() {
                     <SelectValue placeholder="Hydrate from environment" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">Sample scenario only (no DB)</SelectItem>
+                    <SelectItem value="none">Sample scenario</SelectItem>
                     {environments.map((env) => (
                       <SelectItem key={env.id} value={String(env.id)}>
                         {env.name} ({env.country})
@@ -766,62 +766,64 @@ export function AgriBipvDesalinationWorkbench() {
                 48-hour summer sample scenario with midday negative EPEX prices (-€35 to -€45/MWh) and bifacial tracker feathering.
               </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              <Field>
-                <FieldLabel>Crop Preset</FieldLabel>
-                <Select
-                  value={cropType}
-                  onValueChange={(val) => setCropType(val as AgrivoltaicsCropType)}
-                >
-                  <SelectTrigger aria-label="Crop preset">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="berries">Berries (shade tolerant)</SelectItem>
-                    <SelectItem value="lettuce">Lettuce (shade tolerant)</SelectItem>
-                    <SelectItem value="potato">Potato (moderate)</SelectItem>
-                    <SelectItem value="wheat">Wheat (sun loving)</SelectItem>
-                    <SelectItem value="maize">Maize (sun loving)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="agri-dc-kw">DC Capacity (kW)</FieldLabel>
-                <Input
-                  id="agri-dc-kw"
-                  type="number"
-                  min={50}
-                  max={50000}
-                  step={50}
-                  value={dcCapacityKw}
-                  onChange={(e) => setDcCapacityKw(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="agri-pitch">Row Pitch (m)</FieldLabel>
-                <Input
-                  id="agri-pitch"
-                  type="number"
-                  min={3}
-                  max={20}
-                  step={0.5}
-                  value={rowPitchM}
-                  onChange={(e) => setRowPitchM(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="agri-area">Land Area (ha)</FieldLabel>
-                <Input
-                  id="agri-area"
-                  type="number"
-                  min={0.5}
-                  max={100}
-                  step={0.5}
-                  value={landAreaHa}
-                  onChange={(e) => setLandAreaHa(e.target.value)}
-                />
-              </Field>
-              <div className="flex flex-col justify-between gap-2 pt-1">
+            <CardContent className="space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <Field>
+                  <FieldLabel>Crop Preset</FieldLabel>
+                  <Select
+                    value={cropType}
+                    onValueChange={(val) => setCropType(val as AgrivoltaicsCropType)}
+                  >
+                    <SelectTrigger aria-label="Crop preset">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="berries">Berries (shade tolerant)</SelectItem>
+                      <SelectItem value="lettuce">Lettuce (shade tolerant)</SelectItem>
+                      <SelectItem value="potato">Potato (moderate)</SelectItem>
+                      <SelectItem value="wheat">Wheat (sun loving)</SelectItem>
+                      <SelectItem value="maize">Maize (sun loving)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="agri-dc-kw">DC Capacity (kW)</FieldLabel>
+                  <Input
+                    id="agri-dc-kw"
+                    type="number"
+                    min={50}
+                    max={50000}
+                    step={50}
+                    value={dcCapacityKw}
+                    onChange={(e) => setDcCapacityKw(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="agri-pitch">Row Pitch (m)</FieldLabel>
+                  <Input
+                    id="agri-pitch"
+                    type="number"
+                    min={3}
+                    max={20}
+                    step={0.5}
+                    value={rowPitchM}
+                    onChange={(e) => setRowPitchM(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="agri-area">Land Area (ha)</FieldLabel>
+                  <Input
+                    id="agri-area"
+                    type="number"
+                    min={0.5}
+                    max={100}
+                    step={0.5}
+                    value={landAreaHa}
+                    onChange={(e) => setLandAreaHa(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--border-subtle) pt-3">
                 <Switch
                   label="Curtail at negative EPEX"
                   checked={allowNegCurtailment}

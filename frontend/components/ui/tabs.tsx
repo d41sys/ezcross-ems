@@ -86,7 +86,7 @@ const TabsList = React.forwardRef<
         'relative isolate flex h-auto bg-transparent p-0',
         vertical
           ? 'w-full flex-col items-stretch gap-0.5'
-          : 'w-full items-center justify-start gap-1 border-b border-(--border-subtle)',
+          : 'w-full flex-nowrap items-center justify-start gap-1 overflow-x-auto border-b border-(--border-subtle) [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
         className
       )}
       {...props}
@@ -128,7 +128,7 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
                 'w-full justify-start rounded-md text-left data-[state=active]:font-semibold data-[state=active]:text-(--accent-text)',
                 size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-sm'
               )
-            : cn('-mb-px justify-center', size === 'sm' ? 'px-2.5 pb-2.5 pt-2 text-xs' : 'px-3 pb-3 pt-2.5 text-sm'),
+            : cn('-mb-px shrink-0 justify-center', size === 'sm' ? 'px-2.5 pb-2.5 pt-2 text-xs' : 'px-3 pb-3 pt-2.5 text-sm'),
           className
         )}
         {...props}

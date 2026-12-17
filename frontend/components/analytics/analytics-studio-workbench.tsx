@@ -78,7 +78,6 @@ import {
   runConformalPriceForecast,
   runIpmvpMv,
   runOpenAdrDrEvent,
-  type AnalyticsModuleCatalogItem,
   type BatteryChemistry,
   type BatteryDegradationResponse,
   type CapacitySweepResponse,
@@ -120,9 +119,9 @@ export function AnalyticsStudioWorkbench() {
   const { data: session } = useSession()
   const token = session?.user?.accessToken
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
+  const workspacesSynced = useWorkspaceStore((state) => state.synced)
 
   const [activeTab, setActiveTab] = useState<AnalyticsTabId>('carbon')
-  const [catalog, setCatalog] = useState<AnalyticsModuleCatalogItem[]>([])
   const [simulations, setSimulations] = useState<SimulationRunLibraryRead[]>([])
 
   // ── P11 Carbon State ───────────────────────────────────────────────────────
@@ -198,14 +197,13 @@ export function AnalyticsStudioWorkbench() {
     let mounted = true
     void (async () => {
       try {
-        const res = await getAnalyticsCatalog({ token })
-        if (mounted) setCatalog(res.modules)
+        await getAnalyticsCatalog({ token })
       } catch {
-        // Non-blocking metadata load
+        // Non-blocking metadata warm-up
       }
     })()
 
-    if (activeWorkspaceId) {
+    if (activeWorkspaceId && workspacesSynced) {
       void (async () => {
         try {
           const sims = await getLibrarySimulations(token, activeWorkspaceId)
@@ -220,7 +218,7 @@ export function AnalyticsStudioWorkbench() {
     return () => {
       mounted = false
     }
-  }, [token, activeWorkspaceId])
+  }, [token, activeWorkspaceId, workspacesSynced])
 
   // ── Execution Handlers ─────────────────────────────────────────────────────
 
@@ -484,9 +482,8 @@ export function AnalyticsStudioWorkbench() {
       <PageHeader
         eyebrow="Research Analytics Studio"
         title="Unified EMS Analytics Workbench"
-        description="Run peer-reviewed pure calculation engines for GHG Scope 2 & 24/7 CFE accounting, ASTM rainflow battery degradation & LCOS, 2D PV×BESS capacity sweeps, conformal price intervals, IPMVP M&V, and OpenADR 3.0 DR settlement."
+        description="Run pure calculation engines for GHG Scope 2 & 24/7 CFE accounting, ASTM rainflow battery degradation & LCOS, 2D PV×BESS capacity sweeps, conformal price intervals, IPMVP M&V, and OpenADR 3.0 DR settlement."
         icon={<FlaskConical className="size-4" aria-hidden="true" />}
-        badge={<Badge variant="brand">{catalog.length || 6} Pure Engines Ready</Badge>}
       />
 
       <Tabs
@@ -494,38 +491,38 @@ export function AnalyticsStudioWorkbench() {
         onValueChange={handleTabChange}
         className="flex flex-col gap-4"
       >
-        <TabsList className="flex flex-wrap gap-1">
+        <TabsList>
           <TabsTrigger value="carbon">
             <Leaf className="mr-1.5 size-3.5" aria-hidden="true" />
-            Carbon (P11)
+            Carbon
           </TabsTrigger>
           <TabsTrigger value="degradation">
             <BatteryCharging className="mr-1.5 size-3.5" aria-hidden="true" />
-            Battery Degradation (P13)
+            Battery Degradation
           </TabsTrigger>
           <TabsTrigger value="sweep">
             <Grid3x3 className="mr-1.5 size-3.5" aria-hidden="true" />
-            Capacity Sweep (P15)
+            Capacity Sweep
           </TabsTrigger>
           <TabsTrigger value="conformal">
             <LineChart className="mr-1.5 size-3.5" aria-hidden="true" />
-            Price Forecasting (P16)
+            Price Forecasting
           </TabsTrigger>
           <TabsTrigger value="ipmvp">
             <Thermometer className="mr-1.5 size-3.5" aria-hidden="true" />
-            Weather M&amp;V (P17)
+            Weather M&amp;V
           </TabsTrigger>
           <TabsTrigger value="dr">
             <Zap className="mr-1.5 size-3.5" aria-hidden="true" />
-            DR Simulator (P19)
+            DR Simulator
           </TabsTrigger>
         </TabsList>
 
-        {/* ── TAB 1: P11 Carbon Accounting ───────────────────────────────── */}
+        {/* ── TAB 1: Carbon Accounting ──────────────────────────────────── */}
         <TabsContent value="carbon" className="flex flex-col gap-4">
           <Card>
             <CardHeader>
-              <CardTitle>Time-Resolved Carbon Accounting (P11)</CardTitle>
+              <CardTitle>Time-Resolved Carbon Accounting</CardTitle>
               <CardDescription>
                 GHG Protocol Scope 2 Dual Reporting (Location vs Market), EnergyTag 24/7 CFE hourly matching, and consequential MEF delta.
               </CardDescription>
@@ -557,7 +554,7 @@ export function AnalyticsStudioWorkbench() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={SYNTHETIC_SIM_VALUE}>Synthetic 24h Lab Profile</SelectItem>
+                    <SelectItem value={SYNTHETIC_SIM_VALUE}>Sample 24h District Profile</SelectItem>
                     {simulations.map((sim) => (
                       <SelectItem key={sim.id} value={String(sim.id)}>
                         Sim #{sim.id} — {sim.environment_name} ({sim.algorithm})
@@ -592,8 +589,8 @@ export function AnalyticsStudioWorkbench() {
                 />
               </Field>
 
-              <div className="flex items-end">
-                <Button onClick={() => void executeCarbon()} disabled={carbonLoading || !token} className="w-full">
+              <div className="flex items-end justify-start">
+                <Button onClick={() => void executeCarbon()} disabled={carbonLoading || !token}>
                   <Play className="mr-1.5 size-3.5" aria-hidden="true" />
                   {carbonLoading ? 'Computing…' : 'Run Carbon Audit'}
                 </Button>
@@ -662,7 +659,7 @@ export function AnalyticsStudioWorkbench() {
         <TabsContent value="degradation" className="flex flex-col gap-4">
           <Card>
             <CardHeader>
-              <CardTitle>Battery Degradation &amp; LCOS Wear Cost (P13)</CardTitle>
+              <CardTitle>Battery Degradation &amp; LCOS Wear Cost</CardTitle>
               <CardDescription>
                 ASTM E1049-85 4-point rainflow cycle counting, Arrhenius thermal aging, Miner cumulative fade, and discounted LCOS.
               </CardDescription>
@@ -818,7 +815,7 @@ export function AnalyticsStudioWorkbench() {
         <TabsContent value="sweep" className="flex flex-col gap-4">
           <Card>
             <CardHeader>
-              <CardTitle>2D PV × BESS Capacity Sweep &amp; Sensitivity Grid (P15)</CardTitle>
+              <CardTitle>2D PV × BESS Capacity Sweep &amp; Sensitivity Grid</CardTitle>
               <CardDescription>
                 Evaluates PV kWp × BESS kWh grid combinations against site demand and tariffs to pinpoint minimum annualized total cost and payback.
               </CardDescription>
@@ -1058,7 +1055,7 @@ export function AnalyticsStudioWorkbench() {
         <TabsContent value="conformal" className="flex flex-col gap-4">
           <Card>
             <CardHeader>
-              <CardTitle>Conformal Day-Ahead Price Forecasting &amp; BESS Risk Bands (P16)</CardTitle>
+              <CardTitle>Conformal Day-Ahead Price Forecasting &amp; BESS Risk Bands</CardTitle>
               <CardDescription>
                 Distribution-free prediction intervals (Split / ACI / Rolling Weighted) with conservative BESS arbitrage worst-case dominance guarantees.
               </CardDescription>
@@ -1198,7 +1195,7 @@ export function AnalyticsStudioWorkbench() {
         <TabsContent value="ipmvp" className="flex flex-col gap-4">
           <Card>
             <CardHeader>
-              <CardTitle>Weather-Normalised IPMVP Option C M&amp;V &amp; ISO 50001 EnPI (P17)</CardTitle>
+              <CardTitle>Weather-Normalised IPMVP Option C M&amp;V &amp; ISO 50001 EnPI</CardTitle>
               <CardDescription>
                 Change-point OLS weather regression (2P/3P/5P), ASHRAE Guideline 14 CV(RMSE)/NMBE/FSU validation, and CUSUM avoided-energy tracking.
               </CardDescription>
@@ -1343,7 +1340,7 @@ export function AnalyticsStudioWorkbench() {
         <TabsContent value="dr" className="flex flex-col gap-4">
           <Card>
             <CardHeader>
-              <CardTitle>OpenADR 3.0 DR Event Simulator &amp; High-X-of-Y CBL Settlement (P19)</CardTitle>
+              <CardTitle>OpenADR 3.0 DR Event Simulator &amp; High-X-of-Y CBL Settlement</CardTitle>
               <CardDescription>
                 Simulates OpenADR 3.0 Dynamic Operating Envelope (DOE) events, constructs High-X-of-Y Customer Baseline Load, and settles curtailment payouts.
               </CardDescription>

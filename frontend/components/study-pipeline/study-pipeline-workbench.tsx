@@ -337,7 +337,7 @@ export function StudyPipelineWorkbench() {
     return {
       tooltip: { trigger: 'axis' },
       legend: { top: 0, textStyle: { color: chartTheme.axisColor } },
-      grid: { left: 48, right: 20, top: 36, bottom: 32 },
+      grid: { left: 52, right: 20, top: 64, bottom: 32 },
       xAxis: {
         type: 'category',
         data: ts,
@@ -346,6 +346,7 @@ export function StudyPipelineWorkbench() {
       yAxis: {
         type: 'value',
         name: 'Net Load (kW)',
+        nameGap: 14,
         axisLabel: { color: chartTheme.axisColor, fontFamily: chartTheme.monoFont },
         splitLine: { lineStyle: { color: chartTheme.gridColor } },
       },
@@ -560,7 +561,6 @@ export function StudyPipelineWorkbench() {
     <DashboardPageShell
       header={
         <PageHeader
-          back={{ href: '/dashboard', label: 'Dashboard' }}
           title="End-to-End Study Pipeline"
           description={STUDY_PIPELINE_DESCRIPTION}
           actions={
@@ -578,7 +578,7 @@ export function StudyPipelineWorkbench() {
       {/* Run Configuration Bar */}
       <Card>
         <CardContent className="flex flex-wrap items-end gap-4 pt-5">
-          <div className="min-w-72 flex-1 space-y-1.5">
+          <div className="min-w-0 w-full flex-1 space-y-1.5 sm:min-w-72">
             <Text as="label" size="xs" weight="medium" tone="soft">
               Study Source (Database Environment or Labelled Sample)
             </Text>
@@ -685,9 +685,11 @@ export function StudyPipelineWorkbench() {
                     <Badge variant={stageBadgeVariant(stage.status)} size="xs">
                       Stage {stage.stage_number} · {stage.status.toUpperCase()}
                     </Badge>
-                    <Badge variant={dataSourceVariant(stage.data_source)} size="xs">
-                      {dataSourceLabel(stage.data_source)}
-                    </Badge>
+                    {!result.is_sample && (
+                      <Badge variant={dataSourceVariant(stage.data_source)} size="xs">
+                        {dataSourceLabel(stage.data_source)}
+                      </Badge>
+                    )}
                   </div>
                   <CardTitle className="text-xs font-semibold">{stage.label}</CardTitle>
                   <CardDescription className="text-xs leading-snug">

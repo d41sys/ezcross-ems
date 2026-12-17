@@ -357,17 +357,18 @@ export function buildCarbonChartOption(data: CarbonAccountingResponse): EChartsO
   return {
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
     legend: { top: 0 },
-    grid: { left: 56, right: 20, top: 36, bottom: 32 },
+    grid: { left: 56, right: 20, top: 44, bottom: 32 },
     xAxis: {
       type: 'category',
       data: ['Scope 2 Location', 'Scope 2 Market', 'Consequential MEF'],
     },
-    yAxis: { type: 'value', name: 'kg CO₂eq' },
+    yAxis: { type: 'value', name: 'kg CO₂eq', nameGap: 14 },
     series: [
       {
         name: 'Baseline',
         type: 'bar',
         barMaxWidth: 36,
+        itemStyle: { color: '#4e79a7', borderRadius: [4, 4, 0, 0] },
         data: [
           Number(s2.baseline.location_based.emissions_kg.toFixed(1)),
           Number(s2.baseline.market_based.emissions_kg.toFixed(1)),
@@ -378,6 +379,7 @@ export function buildCarbonChartOption(data: CarbonAccountingResponse): EChartsO
         name: 'Controlled EMS',
         type: 'bar',
         barMaxWidth: 36,
+        itemStyle: { color: '#0B6E3B', borderRadius: [4, 4, 0, 0] },
         data: [
           Number(s2.controlled.location_based.emissions_kg.toFixed(1)),
           Number(s2.controlled.market_based.emissions_kg.toFixed(1)),
@@ -477,9 +479,10 @@ export function buildCapacitySweepHeatmapOption(
   }
 
   const lowerIsBetter = metric === 'annualized_total_cost_eur' || metric === 'peak_import_kw'
+  // DESIGN.md locked palette: primary green -> PV gold -> load coral
   const colorRange = lowerIsBetter
-    ? ['#10b981', '#fbbf24', '#ef4444']
-    : ['#ef4444', '#fbbf24', '#10b981']
+    ? ['#0B6E3B', '#e0a912', '#e15759']
+    : ['#e15759', '#e0a912', '#0B6E3B']
 
   return {
     tooltip: { position: 'top' },

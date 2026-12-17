@@ -45,7 +45,7 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
       <TableStickyContext.Provider value={stickyHeader}>
         <table
           ref={ref}
-          className={cn("w-full caption-bottom text-xs", className)}
+          className={cn("w-full caption-bottom text-xs tabular-nums", className)}
           {...props}
         />
       </TableStickyContext.Provider>

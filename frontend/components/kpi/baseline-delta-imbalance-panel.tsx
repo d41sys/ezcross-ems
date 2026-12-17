@@ -18,6 +18,7 @@ import {
 
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { DashboardPageShell } from '@/components/layout'
+import { useChartTheme } from '@/hooks/use-chart-theme'
 import {
   Alert,
   AlertDescription,
@@ -137,6 +138,7 @@ function parseNumberSeries(raw: string): number[] | null {
 export function BaselineDeltaImbalancePanel() {
   const { data: session, status } = useSession()
   const token = session?.user?.accessToken
+  const chartTheme = useChartTheme()
 
   // Shared environment state
   const [environments, setEnvironments] = useState<Environment[]>([])
@@ -421,7 +423,7 @@ export function BaselineDeltaImbalancePanel() {
     const deviations = activeImbalance.intervals.map((row) => ({
       value: row.deviation_kw,
       itemStyle: {
-        color: row.deviation_kw > 0 ? '#ef4444' : '#22c55e',
+        color: row.deviation_kw > 0 ? chartTheme.danger : chartTheme.success,
       },
     }))
 
@@ -465,7 +467,7 @@ export function BaselineDeltaImbalancePanel() {
         },
       ],
     }
-  }, [activeImbalance])
+  }, [activeImbalance, chartTheme.danger, chartTheme.success])
 
   const gridProfileChartOption = useMemo<EChartsOption>(() => {
     const labels = Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}:00`)

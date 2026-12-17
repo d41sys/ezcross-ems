@@ -318,17 +318,17 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     const renderControl = () => {
       if (type === 'number' && stepper) {
         const sizeContainer =
-          inputSize === 'lg' ? 'h-11' : 'h-7'
+          inputSize === 'lg' ? 'h-11 p-[5px]' : 'h-7 p-[3px]'
         const buttonSize =
-          inputSize === 'lg' ? 'size-8' : 'size-6'
+          inputSize === 'lg' ? 'size-8' : 'size-5'
         const iconSize =
-          inputSize === 'sm' ? 'size-3.5' : inputSize === 'lg' ? 'size-4.5' : 'size-4'
+          inputSize === 'sm' ? 'size-3' : inputSize === 'lg' ? 'size-4.5' : 'size-3.5'
 
         return (
           <div
             data-slot="input-stepper"
             className={cn(
-              'inline-flex w-full items-center rounded-md border border-(--border-default) bg-(--surface-bg) p-[5px] gap-1 transition-[border-color,box-shadow]',
+              'inline-flex w-full items-center rounded-md border border-(--border-default) bg-(--surface-bg) gap-1 transition-[border-color,box-shadow]',
               'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20',
               isInvalid && INPUT_ERROR_CLASS,
               disabled && 'opacity-50 cursor-not-allowed',
@@ -563,12 +563,12 @@ function InputGroup({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 const inputGroupAddonVariants = cva(
-  "text-(--text-muted) flex h-auto cursor-text select-none items-center justify-center gap-2 py-1.5 text-sm font-medium group-data-[disabled=true]/input-group:opacity-50 [&>kbd]:rounded-[calc(var(--radius)-5px)] [&>svg:not([class*='size-'])]:size-4",
+  "text-(--text-muted) flex h-auto cursor-text select-none items-center justify-center gap-2 py-0 text-sm font-medium group-data-[disabled=true]/input-group:opacity-50 [&>kbd]:rounded-[3px] [&>svg:not([class*='size-'])]:size-4",
   {
     variants: {
       align: {
-        'inline-start': 'order-first pl-3',
-        'inline-end': 'order-last pr-3',
+        'inline-start': 'order-first pl-3 has-[>kbd]:pl-[3px] has-[>button]:pl-[3px]',
+        'inline-end': 'order-last pr-3 has-[>kbd]:pr-[3px] has-[>button]:pr-[3px]',
         'block-start': 'order-first w-full justify-start px-3 pt-3',
         'block-end': 'order-last w-full justify-start px-3 pb-3',
       },

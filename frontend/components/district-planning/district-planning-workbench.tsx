@@ -682,7 +682,7 @@ export function DistrictPlanningWorkbench() {
                   <SelectValue placeholder="Select database environment" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">No linked DB environment (direct inputs)</SelectItem>
+                  <SelectItem value="none">Direct inputs (no linked site)</SelectItem>
                   {environments.map((env) => (
                     <SelectItem key={env.id} value={String(env.id)}>
                       {env.name} ({env.country})
@@ -718,19 +718,21 @@ export function DistrictPlanningWorkbench() {
             <CardHeader
               action={
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setFinanceForm(SAMPLE_FINANCE_FORM)
-                      setFinanceIsSample(true)
-                      void executeProjectFinance(true)
-                    }}
-                    disabled={financeLoading}
-                  >
-                    Run labelled sample
-                  </Button>
+                  {financeResult && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setFinanceForm(SAMPLE_FINANCE_FORM)
+                        setFinanceIsSample(true)
+                        void executeProjectFinance(true)
+                      }}
+                      disabled={financeLoading}
+                    >
+                      Run labelled sample
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="sm"
@@ -742,9 +744,9 @@ export function DistrictPlanningWorkbench() {
                 </div>
               }
             >
-              <CardTitle>District Investment &amp; ADR 0003 Revenue Streams</CardTitle>
+              <CardTitle>District Investment &amp; FaaS Revenue Streams</CardTitle>
               <CardDescription>
-                Separates avoided retail energy cost from FaaS market revenue and compares directly against the no-FaaS baseline (O1 target: payback reduction ≤ −10%).
+                Separates avoided retail energy cost from FaaS market revenue and compares directly against the no-FaaS baseline (target payback reduction ≤ −10%).
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -920,7 +922,7 @@ export function DistrictPlanningWorkbench() {
             <EmptyState
               variant="dashed"
               title="No bankability evaluation yet"
-              description="Run the labelled sample district scenario or enter your site CAPEX/OPEX and ADR 0003 revenue streams."
+              description="Run the labelled sample district scenario or enter your site CAPEX/OPEX and FaaS revenue streams."
               action={
                 <Button
                   type="button"
@@ -943,7 +945,7 @@ export function DistrictPlanningWorkbench() {
                 </Badge>
                 <Badge variant={financeResult.revenue_streams.streams_separated ? 'success' : 'warning'}>
                   {financeResult.revenue_streams.streams_separated
-                    ? 'ADR 0003 streams separated'
+                    ? 'Energy vs FaaS streams separated'
                     : 'Bundled revenue'}
                 </Badge>
                 <Badge variant={financeResult.reconciliation.all_checks_passed ? 'success' : 'danger'}>
@@ -1014,7 +1016,7 @@ export function DistrictPlanningWorkbench() {
                 </Card>
                 <Card className="p-4">
                   <CardStat
-                    label="LCOE &amp; ADR 0003 Split"
+                    label="LCOE &amp; Revenue Split"
                     value={
                       financeResult.lcoe_and_sensitivity.lcoe_eur_per_mwh != null
                         ? `${formatNumber(financeResult.lcoe_and_sensitivity.lcoe_eur_per_mwh, 1)} EUR/MWh`

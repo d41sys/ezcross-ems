@@ -140,6 +140,8 @@ function createSafeLocalStorage(): StateStorage {
 export interface WorkspaceStore {
   activeWorkspaceId: number | null
   workspaces: Workspace[]
+  /** True once real workspaces have been synced from the API (prevents speculative fetches on synthetic default ID 1). */
+  synced: boolean
   setActiveWorkspace: (id: number) => void
   setWorkspaces: (workspaces: Workspace[]) => void
   getActiveWorkspace: () => Workspace | null
@@ -150,6 +152,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
     (set, get) => ({
       activeWorkspaceId: DEFAULT_WORKSPACE.id,
       workspaces: createDefaultWorkspaces(),
+      synced: false,
       setActiveWorkspace: (id) =>
         set((state) => {
           if (!isPositiveSafeInteger(id)) return state
@@ -162,7 +165,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
           if (!Array.isArray(workspaces)) return state
           const sanitized = sanitizeWorkspaces(workspaces)
           const nextActiveId = resolveActiveWorkspaceId(state.activeWorkspaceId, sanitized)
-          return { workspaces: sanitized, activeWorkspaceId: nextActiveId }
+          return { workspaces: sanitized, activeWorkspaceId: nextActiveId, synced: true }
         }),
       getActiveWorkspace: () => {
         const { activeWorkspaceId, workspaces } = get()

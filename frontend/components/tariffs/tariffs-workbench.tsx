@@ -531,7 +531,7 @@ export function TariffsWorkbench() {
               icon: <Zap className="size-3.5" />,
             },
             {
-              label: 'Demand charge',
+              label: 'Peak charge',
               value: selectedTariff ? formatEur(selectedTariff.demand_charge_eur_per_kw) : '—',
               unit: selectedTariff ? '/ kW' : undefined,
               icon: <BarChart3 className="size-3.5" />,

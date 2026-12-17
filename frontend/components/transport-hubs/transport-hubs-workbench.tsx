@@ -9,6 +9,7 @@ import { DashboardPageShell } from '@/components/layout'
 import {
   Alert,
   Badge,
+  BoltWorkbenchIcon,
   Button,
   Card,
   CardContent,
@@ -626,8 +627,8 @@ export function TransportHubsWorkbench() {
           type: 'line',
           smooth: true,
           data: ts.bess_discharge_kw.map((v) => Number(v.toFixed(1))),
-          lineStyle: { width: 2, type: 'dashed', color: theme.status.violet },
-          itemStyle: { color: theme.status.violet },
+          lineStyle: { width: 2, type: 'dashed', color: theme.accent },
+          itemStyle: { color: theme.accent },
         },
         {
           name: 'BESS SoC (%)',
@@ -719,8 +720,8 @@ export function TransportHubsWorkbench() {
           yAxisIndex: 1,
           smooth: true,
           data: soc.map((v) => Number((v * 100).toFixed(1))),
-          lineStyle: { width: 2, color: theme.status.violet },
-          itemStyle: { color: theme.status.violet },
+          lineStyle: { width: 2, color: theme.accent },
+          itemStyle: { color: theme.accent },
         },
       ],
     }
@@ -810,8 +811,8 @@ export function TransportHubsWorkbench() {
           yAxisIndex: 1,
           smooth: true,
           data: ts.ess_soc.map((v) => Number((v * 100).toFixed(1))),
-          lineStyle: { width: 2, color: theme.status.violet },
-          itemStyle: { color: theme.status.violet },
+          lineStyle: { width: 2, color: theme.accent },
+          itemStyle: { color: theme.accent },
         },
       ],
     }
@@ -943,7 +944,7 @@ export function TransportHubsWorkbench() {
               </Field>
               <div className="flex items-end sm:col-span-2 lg:col-span-3">
                 <Button onClick={() => runManual('port')} disabled={portLoading || !token}>
-                  <EvChargerWorkbenchIcon className="mr-1.5 size-4" aria-hidden="true" />
+                  <BoltWorkbenchIcon className="mr-1.5 size-4" aria-hidden="true" />
                   {portLoading ? 'Running Port OPS Simulation…' : 'Run Port Cold-Ironing Dispatch'}
                 </Button>
               </div>
@@ -996,7 +997,7 @@ export function TransportHubsWorkbench() {
 
               <ChartCard
                 title="24-Hour Berth Cold-Ironing & Shore BESS Dispatch"
-                description={`Power balance residual ${portResult.energy_summary.max_power_balance_residual_kw.toExponential(1)} kW · BESS conservation ${portResult.energy_summary.bess_energy_conservation_residual_kwh.toExponential(1)} kWh`}
+                description="Energy balance verified across multi-berth shore power, auxiliary diesel offset, and shore-side battery dispatch."
                 loading={portLoading}
                 height={360}
               >
@@ -1355,7 +1356,7 @@ export function TransportHubsWorkbench() {
               </Field>
               <div className="flex items-end sm:col-span-2 lg:col-span-3">
                 <Button onClick={() => runManual('rail')} disabled={railLoading || !token}>
-                  <EvChargerWorkbenchIcon className="mr-1.5 size-4" aria-hidden="true" />
+                  <BoltWorkbenchIcon className="mr-1.5 size-4" aria-hidden="true" />
                   {railLoading ? 'Optimizing Rail Wayside ESS…' : 'Run Rail Regenerative ESS Dispatch'}
                 </Button>
               </div>

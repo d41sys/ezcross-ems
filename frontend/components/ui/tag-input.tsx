@@ -107,7 +107,7 @@ export function TagInput({
 
       <div
         className={cn(
-          'flex min-h-10 flex-wrap items-center gap-1.5 rounded-md border border-(--border-default) bg-(--surface-bg) py-[5px] pl-[5px] pr-2.5',
+          'flex min-h-10 flex-wrap items-center gap-1.5 rounded-md border border-(--border-default) bg-(--surface-bg) p-[5px]',
           'cursor-text transition-[border-color,box-shadow] duration-150 hover:border-(--border-strong)',
           'focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20',
           error && 'border-(--danger-border) focus-within:border-(--danger-border) focus-within:ring-(--danger-solid)/20',

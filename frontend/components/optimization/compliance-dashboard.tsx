@@ -323,7 +323,7 @@ export function ComplianceDashboard({ simulationId }: ComplianceDashboardProps) 
             </CardHeader>
             <CardContent>
               {report.shap_summary.disclaimer && (
-                <Text size="sm" tone="soft" className="italic mb-4">
+                <Text size="sm" tone="soft" className="mb-4">
                   {report.shap_summary.disclaimer}
                 </Text>
               )}

@@ -65,13 +65,13 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
           variant="bare"
           size="bare"
           onClick={openCommandPalette}
-          className="inline-flex h-7 items-center gap-2 rounded-sm border border-(--border-default) bg-(--surface-bg) px-2 text-xs font-normal text-(--text-muted) transition-colors duration-150 hover:border-(--border-strong) hover:text-(--text-default)"
+          className="inline-flex h-7 items-center gap-2 rounded-sm border border-(--border-default) bg-(--surface-bg) pl-2 pr-2 sm:pr-[3px] text-xs font-normal text-(--text-muted) transition-colors duration-150 hover:border-(--border-strong) hover:text-(--text-default)"
           aria-label="Search routes and actions"
           title="Search (⌘K)"
         >
           <SearchWorkbenchIcon className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden md:inline">Search…</span>
-          <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
+          <Kbd className="hidden rounded-[3px] sm:inline-flex">⌘K</Kbd>
         </Button>
 
         <NotificationBell />

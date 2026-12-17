@@ -889,18 +889,11 @@ export function EvDepotWorkbench() {
         <TabsContent value="fleet" className="space-y-4">
           <Card rounded="xl" className="border-(--border-default) bg-(--surface-bg) shadow-none">
             <CardHeader>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <CardTitle>Depot Scheduling Configuration</CardTitle>
-                  <CardDescription>
-                    Compare an uncontrolled charge-on-arrival baseline against V1G smart charging
-                    and bidirectional V2G discharge.
-                  </CardDescription>
-                </div>
-                <Badge variant="warning" size="sm">
-                  Sample preset
-                </Badge>
-              </div>
+              <CardTitle>Depot Scheduling Configuration</CardTitle>
+              <CardDescription>
+                Compare an uncontrolled charge-on-arrival baseline against V1G smart charging
+                and bidirectional V2G discharge.
+              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -932,10 +925,10 @@ export function EvDepotWorkbench() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="price_v2g">
-                        Price-Aware Valley Fill / V2G (price_v2g)
+                        Price-Aware Valley Fill / V2G
                       </SelectItem>
-                      <SelectItem value="edf">Earliest Deadline First (edf)</SelectItem>
-                      <SelectItem value="llf">Least Laxity First (llf)</SelectItem>
+                      <SelectItem value="edf">Earliest Deadline First</SelectItem>
+                      <SelectItem value="llf">Least Laxity First</SelectItem>
                     </SelectContent>
                   </Select>
                   <FieldDescription>

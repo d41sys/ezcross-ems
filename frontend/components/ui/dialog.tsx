@@ -262,10 +262,10 @@ export function ConfirmDialog({
             aria-label={cancelLabel}
             disabled={confirmLoading}
             onClick={() => onOpenChange(false)}
-            className="h-8 rounded-[7px] px-3"
+            className="h-8 rounded-[7px] pl-3 pr-[5px]"
           >
             <Text as="span" size="xs">{cancelLabel}</Text>
-            <Kbd>Esc</Kbd>
+            <Kbd className="rounded-[3px]">Esc</Kbd>
           </Button>
           <Button
             type="button"
@@ -274,10 +274,10 @@ export function ConfirmDialog({
             aria-label={resolvedConfirmLabel}
             disabled={isConfirmDisabled}
             onClick={onConfirm}
-            className="h-8 rounded-[7px] px-3.5"
+            className="h-8 rounded-[7px] pl-3 pr-[5px]"
           >
             <Text as="span" size="xs">{confirmLoading ? 'Processing…' : resolvedConfirmLabel}</Text>
-            <KbdGroup>⌘ Enter</KbdGroup>
+            <KbdGroup className="[&_[data-slot=kbd]]:rounded-[3px]">⌘ Enter</KbdGroup>
           </Button>
         </DialogFooter>
       </DialogContent>

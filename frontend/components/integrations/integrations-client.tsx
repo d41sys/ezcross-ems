@@ -17,7 +17,6 @@ import {
   Badge,
   Button,
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -447,15 +446,8 @@ export function IntegrationsClient({ token }: IntegrationsClientProps) {
         {/* ── Personal Access Tokens ─────────────────────────────────────── */}
         <TabsContent value="tokens" className="mt-0">
           <Card as="section" aria-label="Personal Access Tokens">
-            <CardHeader>
-              <CardTitle>Personal Access Tokens</CardTitle>
-              <CardDescription>
-                Authenticate scripts, CI pipelines, and CLI clients using{' '}
-                <Text as="span" mono size="xs">
-                  Authorization: Bearer ezc_pat_…
-                </Text>
-              </CardDescription>
-              <CardAction>
+            <CardHeader
+              action={
                 <Button
                   type="button"
                   size="sm"
@@ -467,7 +459,15 @@ export function IntegrationsClient({ token }: IntegrationsClientProps) {
                   <Plus aria-hidden="true" />
                   New token
                 </Button>
-              </CardAction>
+              }
+            >
+              <CardTitle>Personal Access Tokens</CardTitle>
+              <CardDescription>
+                Authenticate scripts, CI pipelines, and CLI clients using{' '}
+                <Text as="span" mono size="xs">
+                  Authorization: Bearer ezc_pat_…
+                </Text>
+              </CardDescription>
             </CardHeader>
 
             <CardContent className="flex flex-col gap-4">
@@ -560,12 +560,8 @@ export function IntegrationsClient({ token }: IntegrationsClientProps) {
         {/* ── Outbound Webhooks ──────────────────────────────────────────── */}
         <TabsContent value="webhooks" className="mt-0">
           <Card as="section" aria-label="Outbound Webhooks">
-            <CardHeader>
-              <CardTitle>Outbound Webhooks</CardTitle>
-              <CardDescription>
-                Deliver HMAC-SHA256 signed JSON event payloads to external HTTPS endpoints.
-              </CardDescription>
-              <CardAction>
+            <CardHeader
+              action={
                 <Button
                   type="button"
                   size="sm"
@@ -577,7 +573,12 @@ export function IntegrationsClient({ token }: IntegrationsClientProps) {
                   <Plus aria-hidden="true" />
                   New webhook
                 </Button>
-              </CardAction>
+              }
+            >
+              <CardTitle>Outbound Webhooks</CardTitle>
+              <CardDescription>
+                Deliver HMAC-SHA256 signed JSON event payloads to external HTTPS endpoints.
+              </CardDescription>
             </CardHeader>
 
             <CardContent className="flex flex-col gap-4">

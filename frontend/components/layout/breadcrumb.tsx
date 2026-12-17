@@ -10,6 +10,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   dashboard: 'Dashboard',
   'baseline-delta': 'Baseline-Delta & Grid Limits',
   'analytics-studio': 'Analytics Studio',
+  alerts: 'Alerts',
   activity: 'Activity',
   environments: 'Environments',
   projects: 'Projects',

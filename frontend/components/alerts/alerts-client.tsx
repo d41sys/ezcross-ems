@@ -469,7 +469,7 @@ export function AlertsClient() {
                 <ShieldCheck className="size-3.5 text-(--accent-text)" aria-hidden="true" />
                 Active Rules
               </CardDescription>
-              <CardTitle className="font-mono text-2xl tabular-nums">
+              <CardTitle className="text-2xl tabular-nums">
                 {loading ? <Skeleton className="h-7 w-16" /> : `${activeRulesCount} / ${totalRulesCount}`}
               </CardTitle>
             </CardHeader>
@@ -486,7 +486,7 @@ export function AlertsClient() {
                 <Bell className="size-3.5 text-(--warning-foreground)" aria-hidden="true" />
                 Unread Alerts
               </CardDescription>
-              <CardTitle className="font-mono text-2xl tabular-nums">
+              <CardTitle className="text-2xl tabular-nums">
                 {loading ? <Skeleton className="h-7 w-12" /> : unreadAlertsCount}
               </CardTitle>
             </CardHeader>
@@ -503,7 +503,7 @@ export function AlertsClient() {
                 <Activity className="size-3.5 text-(--danger-foreground)" aria-hidden="true" />
                 Recently Triggered
               </CardDescription>
-              <CardTitle className="font-mono text-2xl tabular-nums">
+              <CardTitle className="text-2xl tabular-nums">
                 {loading ? <Skeleton className="h-7 w-12" /> : recentTriggered.length}
               </CardTitle>
             </CardHeader>
@@ -520,7 +520,7 @@ export function AlertsClient() {
                 <Database className="size-3.5 text-(--info-foreground)" aria-hidden="true" />
                 Datasets Tracked
               </CardDescription>
-              <CardTitle className="font-mono text-2xl tabular-nums">
+              <CardTitle className="text-2xl tabular-nums">
                 {loading ? <Skeleton className="h-7 w-12" /> : datasets.length}
               </CardTitle>
             </CardHeader>

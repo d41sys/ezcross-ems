@@ -194,7 +194,7 @@ export function EnvironmentTabs() {
           const name = resource ? resource.label : (tabs.find((open) => open.id === tab.environmentId)?.name ?? `Environment ${tab.environmentId}`)
           const current = tab.key === inView
           return (
-            <div key={tab.key} ref={current ? activeTabRef : undefined} className={cn(TAB, 'group min-w-[84px] max-w-28 flex-[0_1_auto] pr-0.5 sm:max-w-44', current ? TAB_CURRENT : TAB_IDLE)}>
+            <div key={tab.key} ref={current ? activeTabRef : undefined} className={cn(TAB, 'group min-w-[84px] max-w-28 flex-[0_1_auto] pr-[3px] sm:max-w-44', current ? TAB_CURRENT : TAB_IDLE)}>
               <Link
                 href={tab.path}
                 animation="none"
@@ -213,7 +213,7 @@ export function EnvironmentTabs() {
                 onClick={() => closeTab(tab, stripRef.current)}
                 aria-label={`Close ${name}`}
                 className={cn(
-                  'size-5 shrink-0 rounded text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3',
+                  'size-5 shrink-0 rounded-[3px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3',
                   !current && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
                 )}
               >

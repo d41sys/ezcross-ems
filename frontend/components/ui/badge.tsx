@@ -10,7 +10,7 @@ import { Spinner } from './spinner'
 import { Text, type TextSize } from './text'
 
 const badgeVariants = cva(
-  'inline-flex items-center border font-medium select-none transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+  'inline-flex items-center whitespace-nowrap border font-medium select-none transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
   {
     variants: {
       variant: {
