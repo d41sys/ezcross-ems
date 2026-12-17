@@ -250,7 +250,7 @@ const Badge = React.forwardRef<HTMLSpanElement, BadgeProps>(
           <span className="inline-flex shrink-0 items-center justify-center">{icon as React.ReactNode}</span>
         ) : null}
         {children != null && (
-          <Text as="span" size={badgeTextSize[resolvedSize]} className="font-inherit leading-none">
+          <Text as="span" size={badgeTextSize[resolvedSize]} className="inline-flex items-center gap-1.5 font-inherit leading-none">
             {children}
           </Text>
         )}

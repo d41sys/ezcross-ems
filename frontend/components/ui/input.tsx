@@ -200,7 +200,7 @@ function FieldError({
 const INNER_CONTROL_RADIUS = 'rounded-[calc(var(--radius-md)-6px)]'
 
 const inputVariants = cva(
-  'flex w-full rounded-md border border-(--border-default) bg-(--surface-bg) text-(--text-default) transition-[border-color,box-shadow] placeholder:text-(--text-muted) file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50',
+  'flex w-full rounded-md border border-(--border-default) bg-(--surface-bg) text-(--text-default) transition-[border-color,box-shadow] placeholder:text-(--text-muted) file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none',
   {
     variants: {
       inputSize: {

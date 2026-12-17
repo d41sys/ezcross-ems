@@ -26,29 +26,62 @@ export interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
 const TableStickyContext = React.createContext(false)
 
 const Table = React.forwardRef<HTMLTableElement, TableProps>(
-  ({ className, framed = false, stickyHeader: stickyHeaderProp = true, scrollable = true, maxHeightClassName = "max-h-[min(70dvh,40rem)]", ...props }, ref) => {
+  ({ className, framed = true, stickyHeader: stickyHeaderProp = true, scrollable = true, maxHeightClassName = "max-h-[min(70dvh,40rem)]", ...props }, ref) => {
     const stickyHeader = scrollable && stickyHeaderProp
+    const scrollerRef = React.useRef<HTMLDivElement>(null)
+    const [fade, setFade] = React.useState<{ left: boolean; right: boolean }>({ left: false, right: false })
+
+    const updateFade = React.useCallback(() => {
+      const el = scrollerRef.current
+      if (!el) return
+      const left = el.scrollLeft > 4
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
+      setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+    }, [])
+
+    React.useEffect(() => {
+      const el = scrollerRef.current
+      if (!el) return
+      updateFade()
+      if (typeof ResizeObserver === 'undefined') return
+      const observer = new ResizeObserver(updateFade)
+      observer.observe(el)
+      return () => observer.disconnect()
+    }, [updateFade])
+
     return (
     <div
-      data-slot="table-container"
-      data-sticky-header={stickyHeader || undefined}
+      data-slot="table-frame"
       className={cn(
-        "relative isolate w-full scrollbar-x-only",
-        // Rows scroll without a vertical bar; a table wider than its box shows the horizontal one.
-        scrollable ? "overflow-auto" : "overflow-x-auto overflow-y-hidden",
-        stickyHeader && cn("overscroll-contain", maxHeightClassName),
-        framed && "rounded-[9px] border border-(--border-subtle) bg-(--surface-bg)"
+        "relative w-full overflow-hidden",
+        framed && "rounded-[9px] border border-(--border-subtle) bg-(--surface-bg)",
       )}
     >
-      {/* Body-row hover: one box glides between rows (header, footer, selected rows and a lone empty-state row excluded). */}
-      <SlidingHighlight items="tbody > tr:not([data-state=selected]):not(:only-child)" className="bg-(--surface-hover)" />
-      <TableStickyContext.Provider value={stickyHeader}>
-        <table
-          ref={ref}
-          className={cn("w-full caption-bottom text-xs tabular-nums", className)}
-          {...props}
-        />
-      </TableStickyContext.Provider>
+      <div
+        ref={scrollerRef}
+        onScroll={updateFade}
+        data-slot="table-container"
+        data-sticky-header={stickyHeader || undefined}
+        className={cn(
+          "relative isolate w-full scrollbar-x-only",
+          // Rows scroll without a vertical bar; a table wider than its box shows faded edges.
+          scrollable ? "overflow-auto" : "overflow-x-auto overflow-y-hidden",
+          stickyHeader && cn("overscroll-contain", maxHeightClassName),
+          fade.left && fade.right && "[mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]",
+          fade.left && !fade.right && "[mask-image:linear-gradient(to_right,transparent,black_20px,black)]",
+          !fade.left && fade.right && "[mask-image:linear-gradient(to_right,black,black_calc(100%-20px),transparent)]",
+        )}
+      >
+        {/* Body-row hover: one box glides between rows (header, footer, selected rows and a lone empty-state row excluded). */}
+        <SlidingHighlight items="tbody > tr:not([data-state=selected]):not(:only-child)" className="bg-(--surface-hover)" />
+        <TableStickyContext.Provider value={stickyHeader}>
+          <table
+            ref={ref}
+            className={cn("w-full caption-bottom text-xs tabular-nums", className)}
+            {...props}
+          />
+        </TableStickyContext.Provider>
+      </div>
     </div>
     )
   }

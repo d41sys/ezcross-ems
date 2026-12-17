@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import type { EChartsOption } from 'echarts'
 import {
   Activity,
@@ -15,6 +16,7 @@ import {
   TrendingUp,
 } from '@/components/ui/solar-icons'
 import { EChartsBase } from '@/components/charts/echarts-base'
+import { DashboardPageShell } from '@/components/layout'
 import { RESOURCE_HREF } from '@/components/layout/resource-tabs'
 import {
   Alert,
@@ -26,7 +28,9 @@ import {
   CardHeader,
   CardTitle,
   ChartCard,
+  DatePicker,
   EmptyState,
+  FadeIn,
   Field,
   FieldLabel,
   Input,
@@ -37,6 +41,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SkeletonTable,
   Table,
   TableBody,
   TableCell,
@@ -44,6 +49,8 @@ import {
   TableHeader,
   TableRow,
   Text,
+  parseLocalDateString,
+  toLocalDateString,
   toast,
 } from '@/components/ui'
 import { useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
@@ -308,18 +315,18 @@ export function DayAheadPricePanel() {
   }, [series, safePage])
 
   const summary = series?.summary ?? null
+  const reduceMotion = useReducedMotion()
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="rounded-(--radius-xl) border border-(--border-default) bg-(--surface-bg) px-4 py-3.5 shadow-none">
+    <DashboardPageShell
+      header={
         <PageHeader
-          size="sm"
           title="Day-Ahead Market Prices"
           description="Fetch real EPEX / ENTSO-E day-ahead electricity spot prices per European bidding zone and import them as TARIFF datasets."
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
-                <Link href={RESOURCE_HREF.datasets}>
+              <Button asChild variant="outline" size="sm">
+                <Link href={RESOURCE_HREF.datasets} animation="none">
                   <ArrowLeft aria-hidden="true" />
                   Library datasets
                 </Link>
@@ -327,7 +334,6 @@ export function DayAheadPricePanel() {
               <Button
                 type="button"
                 size="sm"
-                className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
                 disabled={!token || saving || loading || !startDate || !endDate}
                 onClick={() => void handleSaveDataset()}
               >
@@ -356,7 +362,7 @@ export function DayAheadPricePanel() {
               value: summary ? `${formatEurMwh(summary.peak_spread_eur_mwh)}` : '—',
               sublabel: 'Arbitrage headroom',
               icon: <Activity />,
-              tone: 'violet',
+              tone: 'brand',
             },
             {
               label: 'Negative intervals',
@@ -367,9 +373,27 @@ export function DayAheadPricePanel() {
             },
           ]}
         />
-      </div>
-
-      <Card rounded="xl" className="border-(--border-default) bg-(--surface-bg) shadow-none">
+      }
+    >
+      <Card className="relative overflow-hidden">
+        <AnimatePresence>
+          {loading && (
+            <motion.div
+              aria-hidden="true"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: reduceMotion ? 0 : 0.16 }}
+              className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-(--border-subtle)"
+            >
+              <motion.div
+                className="h-full w-1/3 rounded-full bg-(--interactive-primary-bg)"
+                animate={reduceMotion ? undefined : { x: ['-100%', '400%'] }}
+                transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
         <CardHeader>
           <CardTitle>Feed query &amp; tariff export</CardTitle>
           <CardDescription>
@@ -381,7 +405,7 @@ export function DayAheadPricePanel() {
             <Field>
               <FieldLabel htmlFor="bidding-zone-select">Bidding zone</FieldLabel>
               <Select value={zone} onValueChange={setZone}>
-                <SelectTrigger id="bidding-zone-select" className="h-9">
+                <SelectTrigger id="bidding-zone-select">
                   <SelectValue placeholder="Select zone" />
                 </SelectTrigger>
                 <SelectContent>
@@ -396,23 +420,27 @@ export function DayAheadPricePanel() {
 
             <Field>
               <FieldLabel htmlFor="price-start-date">Start date (UTC)</FieldLabel>
-              <Input
+              <DatePicker
                 id="price-start-date"
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="h-9"
+                value={parseLocalDateString(startDate)}
+                onChange={(d) => {
+                  if (d) setStartDate(toLocalDateString(d))
+                }}
+                placeholder="Start date"
+                disabled={loading}
               />
             </Field>
 
             <Field>
               <FieldLabel htmlFor="price-end-date">End date (UTC)</FieldLabel>
-              <Input
+              <DatePicker
                 id="price-end-date"
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="h-9"
+                value={parseLocalDateString(endDate)}
+                onChange={(d) => {
+                  if (d) setEndDate(toLocalDateString(d))
+                }}
+                placeholder="End date"
+                disabled={loading}
               />
             </Field>
 
@@ -422,7 +450,7 @@ export function DayAheadPricePanel() {
                 value={String(resolution)}
                 onValueChange={(val) => setResolution(val === '60' ? 60 : 15)}
               >
-                <SelectTrigger id="price-resolution-select" className="h-9">
+                <SelectTrigger id="price-resolution-select">
                   <SelectValue placeholder="Resolution" />
                 </SelectTrigger>
                 <SelectContent>
@@ -440,7 +468,6 @@ export function DayAheadPricePanel() {
                 placeholder={`Day-Ahead ${zone} (${startDate})`}
                 value={datasetName}
                 onChange={(e) => setDatasetName(e.target.value)}
-                className="h-9"
               />
             </Field>
           </div>
@@ -471,11 +498,10 @@ export function DayAheadPricePanel() {
               <Button
                 type="button"
                 size="sm"
-                className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
                 disabled={!token || loading || !startDate || !endDate}
                 onClick={() => void fetchPrices()}
               >
-                <RefreshCw aria-hidden="true" className={loading ? 'animate-spin' : undefined} />
+                <RefreshCw aria-hidden="true" className={loading ? 'animate-spin motion-reduce:animate-none' : undefined} />
                 {loading ? 'Fetching prices…' : 'Fetch Prices'}
               </Button>
             </div>
@@ -503,8 +529,8 @@ export function DayAheadPricePanel() {
           title="Tariff dataset saved to library"
           description={`Stored ${savedResult.step_count.toLocaleString()} intervals (${savedResult.resolution_minutes}-min resolution) as "${savedResult.dataset.name}".`}
           action={
-            <Button asChild variant="outline" size="sm" className="gap-1.5">
-              <Link href={`${RESOURCE_HREF.datasets}?datasetId=${savedResult.dataset.id}`}>
+            <Button asChild variant="outline" size="sm">
+              <Link href={`${RESOURCE_HREF.datasets}?datasetId=${savedResult.dataset.id}`} animation="none">
                 <CheckCircle2 aria-hidden="true" className="size-3.5" />
                 Inspect in Datasets
               </Link>
@@ -529,7 +555,7 @@ export function DayAheadPricePanel() {
         {series && <EChartsBase option={chartOption} height={320} />}
       </ChartCard>
 
-      <Card rounded="xl" className="border-(--border-default) bg-(--surface-bg) shadow-none">
+      <Card>
         <CardHeader
           action={
             series && totalPages > 1 ? (
@@ -567,45 +593,49 @@ export function DayAheadPricePanel() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {series && visiblePoints.length > 0 ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Timestamp (UTC)</TableHead>
-                  <TableHead className="text-right">Price ({series.currency}/MWh)</TableHead>
-                  <TableHead className="text-right">Price ({series.currency}/kWh)</TableHead>
-                  <TableHead className="text-right">Signal</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visiblePoints.map((pt) => {
-                  const isNegative = pt.price_eur_mwh < 0
-                  return (
-                    <TableRow key={pt.timestamp}>
-                      <TableCell className="font-mono text-xs">{pt.timestamp}</TableCell>
-                      <TableCell className="text-right font-mono text-xs">
-                        {formatEurMwh(pt.price_eur_mwh)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs">
-                        {formatEurKwh(pt.price_eur_kwh)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {isNegative ? (
-                          <Badge variant="warning" size="sm">
-                            <ArrowDown aria-hidden="true" className="mr-1 size-3" />
-                            Negative
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline" size="sm">
-                            Positive
-                          </Badge>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
+          {loading ? (
+            <SkeletonTable rows={6} columns={4} />
+          ) : series && visiblePoints.length > 0 ? (
+            <FadeIn key={`${series.zone}-${series.start_date}-${series.end_date}-${safePage}`} y={6} duration={0.2}>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Timestamp (UTC)</TableHead>
+                    <TableHead numeric>Price ({series.currency}/MWh)</TableHead>
+                    <TableHead numeric>Price ({series.currency}/kWh)</TableHead>
+                    <TableHead numeric>Signal</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {visiblePoints.map((pt) => {
+                    const isNegative = pt.price_eur_mwh < 0
+                    return (
+                      <TableRow key={pt.timestamp}>
+                        <TableCell className="font-mono text-xs">{pt.timestamp}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">
+                          {formatEurMwh(pt.price_eur_mwh)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs">
+                          {formatEurKwh(pt.price_eur_kwh)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {isNegative ? (
+                            <Badge variant="warning" size="sm">
+                              <ArrowDown aria-hidden="true" className="size-3" />
+                              Negative
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" size="sm">
+                              Positive
+                            </Badge>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            </FadeIn>
           ) : (
             <EmptyState
               variant="dashed"
@@ -617,6 +647,6 @@ export function DayAheadPricePanel() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </DashboardPageShell>
   )
 }

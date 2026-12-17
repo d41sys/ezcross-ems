@@ -162,7 +162,7 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(
     const content = (
       <>
         {textAnimClass ? (
-          <span className={cn('inline-flex items-center gap-1', textAnimClass)}>{children}</span>
+          <span data-slot="link-label" className={cn('inline-flex items-center gap-1', textAnimClass)}>{children}</span>
         ) : (
           children
         )}

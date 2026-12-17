@@ -553,33 +553,36 @@ export function TariffsWorkbench() {
           </Alert>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-12">
+        <div className="grid items-start gap-6 lg:grid-cols-12">
           {/* Left column: Saved profiles & CSV import */}
-          <div className="space-y-6 lg:col-span-5">
-            <Tabs defaultValue="profiles">
-              <TabsList className="w-full">
-                <TabsTrigger value="profiles" className="flex-1">
-                  Saved Profiles ({tariffs.length})
-                </TabsTrigger>
-                <TabsTrigger value="csv-import" className="flex-1">
-                  CSV Price Strip
-                </TabsTrigger>
-              </TabsList>
+          <Card className="lg:col-span-5">
+            <CardContent className="p-5">
+              <Tabs defaultValue="profiles">
+                <TabsList className="w-full">
+                  <TabsTrigger value="profiles" className="flex-1">
+                    Saved Profiles ({tariffs.length})
+                  </TabsTrigger>
+                  <TabsTrigger value="csv-import" className="flex-1">
+                    CSV Price Strip
+                  </TabsTrigger>
+                </TabsList>
 
-              <TabsContent value="profiles" className="mt-4 space-y-3">
-                {tariffs.length === 0 ? (
-                  <EmptyState
-                    icon={<Euro className="size-6" />}
-                    title="No tariff profiles yet"
-                    description="Create a Time-of-Use or European capacity tariff, or import a dynamic CSV price strip."
-                    action={
-                      <Button size="sm" onClick={() => setCreateOpen(true)}>
-                        <Plus className="size-4" aria-hidden="true" />
-                        Create first tariff
-                      </Button>
-                    }
-                  />
-                ) : (
+                <TabsContent value="profiles" className="mt-4 space-y-3">
+                  {tariffs.length === 0 ? (
+                    <EmptyState
+                      variant="plain"
+                      size="compact"
+                      icon={<Euro className="size-5" />}
+                      title="No tariff profiles yet"
+                      description="Create a Time-of-Use or European capacity tariff, or import a dynamic CSV price strip."
+                      action={
+                        <Button size="sm" onClick={() => setCreateOpen(true)}>
+                          <Plus className="size-4" aria-hidden="true" />
+                          Create first tariff
+                        </Button>
+                      }
+                    />
+                  ) : (
                   tariffs.map((tariff) => {
                     const isSelected = tariff.id === selectedId
                     const stripCount =
@@ -628,6 +631,7 @@ export function TariffsWorkbench() {
                             <Button
                               variant="ghost"
                               size="icon"
+                              className="mr-7 shrink-0"
                               aria-label={`Delete ${tariff.name}`}
                               disabled={deletingId === tariff.id}
                               onClick={(event) => {
@@ -797,33 +801,35 @@ export function TariffsWorkbench() {
                 </Card>
               </TabsContent>
             </Tabs>
-          </div>
+            </CardContent>
+          </Card>
 
           {/* Right column: Baseline vs Controlled Billing Calculator */}
           <div className="space-y-6 lg:col-span-7">
             <Card>
-              <CardHeader>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                      <Calculator className="size-4" aria-hidden="true" />
-                      Baseline vs Controlled Billing Calculator
-                    </CardTitle>
-                    <CardDescription>
-                      Quantify energy arbitrage and peak-shaving capacity charge savings for the
-                      selected tariff profile.
-                    </CardDescription>
-                  </div>
-                  {selectedTariff && (
+              <CardHeader
+                action={
+                  selectedTariff ? (
                     <Badge variant="neutral">
                       {selectedTariff.name} · {TARIFF_TYPE_LABELS[selectedTariff.tariff_type]}
                     </Badge>
-                  )}
-                </div>
+                  ) : undefined
+                }
+              >
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Calculator className="size-4" aria-hidden="true" />
+                  Baseline vs Controlled Billing Calculator
+                </CardTitle>
+                <CardDescription>
+                  Quantify energy arbitrage and peak-shaving capacity charge savings for the
+                  selected tariff profile.
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {!selectedTariff ? (
                   <EmptyState
+                    variant="plain"
+                    size="compact"
                     icon={<Calculator className="size-5" />}
                     title="Select or create a tariff profile"
                     description="Choose a saved tariff on the left to evaluate baseline vs peak-shaved bills."
@@ -1118,7 +1124,7 @@ export function TariffsWorkbench() {
 
             <div className="grid gap-3 sm:grid-cols-3">
               <Field>
-                <FieldLabel htmlFor="create-demand-charge">Demand charge (EUR/kW)</FieldLabel>
+                <FieldLabel htmlFor="create-demand-charge" className="whitespace-nowrap">Demand (EUR/kW)</FieldLabel>
                 <Input
                   id="create-demand-charge"
                   type="number"
@@ -1129,7 +1135,7 @@ export function TariffsWorkbench() {
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="create-fixed-monthly">Fixed fee (EUR/mo)</FieldLabel>
+                <FieldLabel htmlFor="create-fixed-monthly" className="whitespace-nowrap">Fixed (EUR/mo)</FieldLabel>
                 <Input
                   id="create-fixed-monthly"
                   type="number"
@@ -1140,7 +1146,7 @@ export function TariffsWorkbench() {
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="create-feed-in">Feed-in (EUR/kWh)</FieldLabel>
+                <FieldLabel htmlFor="create-feed-in" className="whitespace-nowrap">Feed-in (EUR/kWh)</FieldLabel>
                 <Input
                   id="create-feed-in"
                   type="number"
@@ -1152,8 +1158,8 @@ export function TariffsWorkbench() {
             </div>
 
             {newType === 'tou_windows' && (
-              <div className="space-y-3 rounded-lg border border-(--border-subtle) p-3">
-                <div className="flex items-center justify-between">
+              <div className="space-y-3 rounded-lg border border-(--border-subtle) bg-(--surface-subtle)/40 p-3.5">
+                <div className="flex items-center justify-between gap-2">
                   <Text as="span" size="xs" weight="semibold" className="flex items-center gap-1.5">
                     <Clock className="size-3.5" aria-hidden="true" />
                     Time-of-Use Windows
@@ -1194,11 +1200,18 @@ export function TariffsWorkbench() {
                 </Field>
 
                 <div className="space-y-2">
+                  <div className="grid grid-cols-12 items-center gap-2 px-0.5 text-[11px] font-medium text-(--text-muted)">
+                    <span className="col-span-5">Label</span>
+                    <span className="col-span-2">Start (h)</span>
+                    <span className="col-span-2">End (h)</span>
+                    <span className="col-span-2">EUR/kWh</span>
+                    <span className="col-span-1" aria-hidden="true" />
+                  </div>
                   {newWindows.map((win, idx) => (
-                    <div key={idx} className="grid grid-cols-12 items-end gap-2">
-                      <div className="col-span-4">
-                        <FieldLabel>Label</FieldLabel>
+                    <div key={idx} className="grid grid-cols-12 items-center gap-2">
+                      <div className="col-span-5">
                         <Input
+                          aria-label={`Window ${idx + 1} label`}
                           value={win.label}
                           onChange={(e) =>
                             setNewWindows((prev) =>
@@ -1210,8 +1223,8 @@ export function TariffsWorkbench() {
                         />
                       </div>
                       <div className="col-span-2">
-                        <FieldLabel>Start</FieldLabel>
                         <Input
+                          aria-label={`Window ${idx + 1} start hour`}
                           type="number"
                           min={0}
                           max={23}
@@ -1226,8 +1239,8 @@ export function TariffsWorkbench() {
                         />
                       </div>
                       <div className="col-span-2">
-                        <FieldLabel>End</FieldLabel>
                         <Input
+                          aria-label={`Window ${idx + 1} end hour`}
                           type="number"
                           min={0}
                           max={24}
@@ -1241,9 +1254,9 @@ export function TariffsWorkbench() {
                           }
                         />
                       </div>
-                      <div className="col-span-3">
-                        <FieldLabel>EUR/kWh</FieldLabel>
+                      <div className="col-span-2">
                         <Input
+                          aria-label={`Window ${idx + 1} rate EUR per kWh`}
                           type="number"
                           step="0.01"
                           value={win.rate_eur_per_kwh}
@@ -1258,7 +1271,7 @@ export function TariffsWorkbench() {
                           }
                         />
                       </div>
-                      <div className="col-span-1">
+                      <div className="col-span-1 flex justify-end">
                         <Button
                           type="button"
                           variant="ghost"
@@ -1347,11 +1360,11 @@ export function TariffsWorkbench() {
               </div>
             )}
           </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>
+          <DialogFooter className="border-t border-(--border-subtle) pt-3">
+            <Button variant="outline" size="sm" onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={creating} onClick={() => void handleCreateTariff()}>
+            <Button size="sm" disabled={creating} onClick={() => void handleCreateTariff()}>
               {creating ? 'Saving…' : 'Save tariff'}
             </Button>
           </DialogFooter>

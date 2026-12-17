@@ -668,32 +668,35 @@ export function DistrictPlanningWorkbench() {
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <DashboardPageShell maxWidth="7xl" spacing="default">
-      <PageHeader
-        eyebrow="District Planning Workbench"
-        title="Bankability, Outage Resilience & LEC Energy Sharing"
-        description="Evaluate project finance bankability against a no-FaaS baseline, verify IEEE 1547 / EN 50549 islanding survivability and N-1 reserve margins, and audit EU RED II/III community sharing fairness."
-        icon={<CommunityEnvIcon className="size-4" aria-hidden="true" />}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-64">
-              <Select value={selectedEnvId} onValueChange={setSelectedEnvId}>
-                <SelectTrigger aria-label="Link database environment">
-                  <SelectValue placeholder="Select database environment" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Direct inputs (no linked site)</SelectItem>
-                  {environments.map((env) => (
-                    <SelectItem key={env.id} value={String(env.id)}>
-                      {env.name} ({env.country})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+    <DashboardPageShell
+      header={
+        <PageHeader
+          eyebrow="District Planning Workbench"
+          title="Bankability, Outage Resilience & LEC Energy Sharing"
+          description="Evaluate project finance bankability against a no-FaaS baseline, verify IEEE 1547 / EN 50549 islanding survivability and N-1 reserve margins, and audit EU RED II/III community sharing fairness."
+          icon={<CommunityEnvIcon className="size-4" aria-hidden="true" />}
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="w-64">
+                <Select value={selectedEnvId} onValueChange={setSelectedEnvId}>
+                  <SelectTrigger aria-label="Link database environment">
+                    <SelectValue placeholder="Select database environment" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Direct inputs (no linked site)</SelectItem>
+                    {environments.map((env) => (
+                      <SelectItem key={env.id} value={String(env.id)}>
+                        {env.name} ({env.country})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
-          </div>
-        }
-      />
+          }
+        />
+      }
+    >
 
       {envLoadError && (
         <Alert variant="warning">

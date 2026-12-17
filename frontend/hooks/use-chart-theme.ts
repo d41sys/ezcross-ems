@@ -63,8 +63,8 @@ const STATUS_TOKENS = {
   gray: '--status-gray',
 } as const
 
-/** Categorical series order (semantic for existing charts: PV, base load, exchange, battery, SoC, extra). */
-const SERIES_ORDER = ['indigo', 'emerald', 'yellow', 'cyan', 'violet', 'pink'] as const satisfies readonly ChartStatusKey[]
+/** Secondary categorical series order after DESIGN.md primary green (`theme.accent`). */
+const SERIES_ORDER = ['blue', 'yellow', 'red', 'emerald', 'cyan'] as const satisfies readonly ChartStatusKey[]
 
 type BaseKey = keyof typeof BASE_TOKENS
 type ChartNodeKey = keyof typeof NODE_TOKENS
@@ -131,7 +131,7 @@ const FALLBACK_STATUS: Record<ChartStatusKey, string> = {
 const FALLBACK_MONO = 'ui-monospace, monospace'
 
 function withSeries(theme: Omit<ChartTheme, 'series'>): ChartTheme {
-  return { ...theme, series: SERIES_ORDER.map((key) => theme.status[key]) }
+  return { ...theme, series: [theme.accent, ...SERIES_ORDER.map((key) => theme.status[key])] }
 }
 
 const FALLBACK: ChartTheme = Object.freeze({
@@ -139,7 +139,7 @@ const FALLBACK: ChartTheme = Object.freeze({
   isDark: false,
   node: Object.freeze({ ...FALLBACK_NODE }),
   status: Object.freeze({ ...FALLBACK_STATUS }),
-  series: Object.freeze(SERIES_ORDER.map((key) => FALLBACK_STATUS[key])),
+  series: Object.freeze([FALLBACK_BASE.accent, ...SERIES_ORDER.map((key) => FALLBACK_STATUS[key])]),
   monoFont: FALLBACK_MONO,
 })
 

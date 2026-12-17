@@ -397,11 +397,12 @@ export function buildBatterySohChartOption(data: BatteryDegradationResponse): EC
 
   return {
     tooltip: { trigger: 'axis' },
-    grid: { left: 54, right: 24, top: 28, bottom: 32 },
+    grid: { left: 54, right: 24, top: 36, bottom: 32 },
     xAxis: { type: 'category', data: years },
     yAxis: {
       type: 'value',
       name: 'SoH (%)',
+      nameGap: 14,
       min: Math.max(50, Math.floor(Math.min(...sohPct, eolPct) - 5)),
       max: 100,
     },
@@ -410,10 +411,13 @@ export function buildBatterySohChartOption(data: BatteryDegradationResponse): EC
         name: `SoH (${data.summary.chemistry})`,
         type: 'line',
         smooth: true,
-        areaStyle: { opacity: 0.14 },
+        lineStyle: { color: '#0B6E3B', width: 2 },
+        itemStyle: { color: '#0B6E3B' },
+        areaStyle: { color: 'rgba(11, 110, 59, 0.12)' },
         data: sohPct,
         markLine: {
           silent: true,
+          lineStyle: { color: '#e15759', type: 'dashed', width: 1.5 },
           data: [{ yAxis: eolPct, name: `EoL (${eolPct}%)` }],
         },
       },
@@ -432,14 +436,15 @@ export function buildRainflowHistogramOption(data: BatteryDegradationResponse): 
 
   return {
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    grid: { left: 50, right: 20, top: 24, bottom: 32 },
-    xAxis: { type: 'category', data: bins, name: 'DoD Band' },
-    yAxis: { type: 'value', name: 'Weighted Cycles' },
+    grid: { left: 54, right: 24, top: 36, bottom: 44 },
+    xAxis: { type: 'category', data: bins, name: 'DoD Band', nameLocation: 'middle', nameGap: 26 },
+    yAxis: { type: 'value', name: 'Weighted Cycles', nameGap: 14 },
     series: [
       {
         name: 'Rainflow Cycles',
         type: 'bar',
         barMaxWidth: 38,
+        itemStyle: { color: '#4e79a7', borderRadius: [4, 4, 0, 0] },
         data: counts.map((v) => Number(v.toFixed(2))),
       },
     ],
@@ -594,23 +599,25 @@ export function buildIpmvpCusumChartOption(data: IpmvpMvResponse): EChartsOption
   return {
     tooltip: { trigger: 'axis' },
     legend: { top: 0 },
-    grid: { left: 60, right: 60, top: 36, bottom: 32 },
+    grid: { left: 60, right: 60, top: 44, bottom: 32 },
     xAxis: { type: 'category', data: labels },
     yAxis: [
-      { type: 'value', name: 'Energy (kWh)' },
-      { type: 'value', name: 'CUSUM (kWh)' },
+      { type: 'value', name: 'Energy (kWh)', nameGap: 14 },
+      { type: 'value', name: 'CUSUM (kWh)', nameGap: 14 },
     ],
     series: [
       {
         name: 'Adjusted Baseline',
         type: 'bar',
         barMaxWidth: 22,
+        itemStyle: { color: '#4e79a7', borderRadius: [4, 4, 0, 0] },
         data: rep.adjusted_baseline_kwh.map((v) => Number(v.toFixed(1))),
       },
       {
         name: 'Reporting Energy',
         type: 'bar',
         barMaxWidth: 22,
+        itemStyle: { color: '#0B6E3B', borderRadius: [4, 4, 0, 0] },
         data: rep.reporting_energy_kwh.map((v) => Number(v.toFixed(1))),
       },
       {
@@ -618,7 +625,8 @@ export function buildIpmvpCusumChartOption(data: IpmvpMvResponse): EChartsOption
         type: 'line',
         yAxisIndex: 1,
         smooth: true,
-        lineStyle: { width: 2.5 },
+        lineStyle: { width: 2.5, color: '#e0a912' },
+        itemStyle: { color: '#e0a912' },
         data: rep.cusum_kwh.map((v) => Number(v.toFixed(1))),
       },
     ],
@@ -638,25 +646,27 @@ export function buildOpenAdrDrChartOption(
   return {
     tooltip: { trigger: 'axis' },
     legend: { top: 0 },
-    grid: { left: 56, right: 20, top: 36, bottom: 32 },
+    grid: { left: 56, right: 20, top: 44, bottom: 32 },
     xAxis: { type: 'category', data: labels },
-    yAxis: { type: 'value', name: 'Power (kW)' },
+    yAxis: { type: 'value', name: 'Power (kW)', nameGap: 14 },
     series: [
       {
         name: 'Adjusted High-X-of-Y CBL',
         type: 'line',
-        lineStyle: { width: 2, type: 'dashed' },
+        lineStyle: { width: 2, type: 'dashed', color: '#4e79a7' },
+        itemStyle: { color: '#4e79a7' },
         data: cblSeries,
       },
       {
         name: 'Metered Load',
         type: 'line',
-        areaStyle: { opacity: 0.14 },
-        lineStyle: { width: 2.5 },
+        lineStyle: { width: 2.5, color: '#0B6E3B' },
+        itemStyle: { color: '#0B6E3B' },
+        areaStyle: { color: 'rgba(11, 110, 59, 0.12)' },
         data: meteredLoadKw.map((v) => Number(v.toFixed(1))),
         markArea: {
           silent: true,
-          itemStyle: { opacity: 0.12 },
+          itemStyle: { color: 'rgba(224, 169, 18, 0.14)' },
           data: [
             [
               { xAxis: `T${data.mv_settlement.event_start_step}`, name: 'DR Event' },
@@ -669,7 +679,8 @@ export function buildOpenAdrDrChartOption(
         name: 'OpenADR DOE Limit',
         type: 'line',
         step: 'end',
-        lineStyle: { width: 2 },
+        lineStyle: { width: 2, color: '#e15759' },
+        itemStyle: { color: '#e15759' },
         data: doeLimit,
       },
     ],

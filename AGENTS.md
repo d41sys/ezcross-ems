@@ -30,7 +30,7 @@ Tests refuse to run against a non-`*_test` database. Prefix `unset DATABASE_URL 
 - Async/await for all DB operations (SQLAlchemy 2.0 + asyncpg)
 - Server Components default; `"use client"` only for state, effects, or browser APIs
 - Every dashboard page needs a colocated `loading.tsx`
-- All UI must use `@/components/ui` — no raw HTML buttons, cards, inputs; adapt imported UI kits to DS components before merging
+- All UI must use `@/components/ui` — no raw HTML buttons, cards, inputs, tables, or native `<input type="date">` widgets; follow `DESIGN.md` and `docs/DESIGN-RULES.md` (dot-grid canvas, framed rounded tables, faded scrolling, symmetric insets, DS chart palette, zero button hover underline)
 - All frontend API calls via `lib/api.ts` — never hardcode URLs or attach JWT manually
 - Demo credentials must stay in the login page: `demo@digires.eu` / `demo1234`
 - `packages/metalearn/` is MetaLearn research code owned by its authors: don't reformat it or change its behaviour without them; it is excluded from lint. Its datasets are not shipped in this repo

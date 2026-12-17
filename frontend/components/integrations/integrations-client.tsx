@@ -894,23 +894,33 @@ export function IntegrationsClient({ token }: IntegrationsClientProps) {
 
                 <Field>
                   <FieldLabel>Subscribed events</FieldLabel>
-                  <div className="flex flex-col gap-2 pt-1">
+                  <div className="flex flex-col gap-1.5 pt-1">
                     {WEBHOOK_EVENTS.map((eventName) => {
                       const meta = EVENT_LABELS[eventName]
+                      const checked = webhookEvents.includes(eventName)
                       return (
                         <label
                           key={eventName}
-                          className="flex cursor-pointer items-start gap-2.5 text-sm text-(--text-default)"
+                          className={`flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-sm transition-colors duration-150 ${
+                            checked
+                              ? 'border-(--interactive-selected-border) bg-(--interactive-selected-bg)'
+                              : 'border-(--border-subtle) bg-(--surface-bg) hover:bg-(--surface-hover)'
+                          }`}
                         >
                           <Checkbox
-                            className="mt-0.5"
-                            checked={webhookEvents.includes(eventName)}
+                            className="mt-0.5 shrink-0"
+                            checked={checked}
                             onCheckedChange={() => toggleWebhookEvent(eventName)}
                           />
-                          <div className="flex flex-col">
-                            <Text as="span" mono size="xs" weight="medium">
-                              {eventName}
-                            </Text>
+                          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Text as="span" size="xs" weight="semibold">
+                                {meta?.label ?? eventName}
+                              </Text>
+                              <Text as="span" mono size="2xs" tone="muted">
+                                {eventName}
+                              </Text>
+                            </div>
                             {meta && (
                               <Text as="span" size="xs" tone="muted">
                                 {meta.description}

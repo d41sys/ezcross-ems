@@ -30,7 +30,7 @@ describe('useChartTheme', () => {
     expect(result.current.textColor).toBe('rgb(17, 17, 17)')
     expect(result.current.gridColor).toBe('rgb(221, 221, 221)')
     expect(result.current.accent).toBe('rgb(11, 110, 59)')
-    expect(result.current.series[0]).toBe('rgb(99, 102, 241)')
+    expect(result.current.series[0]).toBe('rgb(11, 110, 59)')
 
     act(() => {
       document.documentElement.classList.add('dark')
@@ -40,7 +40,7 @@ describe('useChartTheme', () => {
     expect(result.current.textColor).toBe('rgb(238, 238, 238)')
     expect(result.current.gridColor).toBe('rgb(51, 51, 51)')
     expect(result.current.accent).toBe('rgb(23, 169, 87)')
-    expect(result.current.series[0]).toBe('rgb(129, 140, 248)')
+    expect(result.current.series[0]).toBe('rgb(23, 169, 87)')
   })
 
   it('keeps the same palette object when an unrelated class change resolves identical values', async () => {

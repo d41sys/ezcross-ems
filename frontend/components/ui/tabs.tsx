@@ -74,12 +74,43 @@ Tabs.displayName = TabsPrimitive.Root.displayName
 const TabsList = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.List>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>
->(({ className, children, ...props }, ref) => {
+>(({ className, children, onScroll, ...props }, ref) => {
   const { orientation } = React.useContext(TabsContext)
   const vertical = orientation === 'vertical'
+  const listRef = React.useRef<HTMLDivElement | null>(null)
+  const [fade, setFade] = React.useState<{ left: boolean; right: boolean }>({ left: false, right: false })
+
+  const updateFade = React.useCallback(() => {
+    if (vertical) return
+    const el = listRef.current
+    if (!el) return
+    const left = el.scrollLeft > 4
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
+    setFade((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+  }, [vertical])
+
+  React.useEffect(() => {
+    if (vertical) return
+    const el = listRef.current
+    if (!el) return
+    updateFade()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateFade)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [vertical, updateFade])
+
   return (
     <TabsPrimitive.List
-      ref={ref}
+      ref={(node) => {
+        listRef.current = node
+        if (typeof ref === 'function') ref(node)
+        else if (ref) ref.current = node
+      }}
+      onScroll={(e) => {
+        updateFade()
+        onScroll?.(e)
+      }}
       data-slot="tabs-list"
       data-orientation={orientation}
       className={cn(
@@ -87,6 +118,9 @@ const TabsList = React.forwardRef<
         vertical
           ? 'w-full flex-col items-stretch gap-0.5'
           : 'w-full flex-nowrap items-center justify-start gap-1 overflow-x-auto border-b border-(--border-subtle) [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        !vertical && fade.left && fade.right && '[mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]',
+        !vertical && fade.left && !fade.right && '[mask-image:linear-gradient(to_right,transparent,black_20px,black)]',
+        !vertical && !fade.left && fade.right && '[mask-image:linear-gradient(to_right,black,black_calc(100%-20px),transparent)]',
         className
       )}
       {...props}

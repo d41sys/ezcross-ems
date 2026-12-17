@@ -6,8 +6,10 @@ import {
   Alert,
   Button,
   ChartCard,
+  DatePicker,
+  Field,
+  FieldLabel,
   FileUpload,
-  Input,
   Progress,
   Select,
   SelectContent,
@@ -16,6 +18,8 @@ import {
   SelectValue,
   Spinner,
   Text,
+  parseLocalDateString,
+  toLocalDateString,
 } from '@/components/ui'
 import { EnergyTimeSeriesChart, inferSamplesPerDay } from '@/components/charts/energy-time-series-chart'
 import { forecastSeries } from '@/components/charts/forecast-series'
@@ -417,8 +421,26 @@ export function ForecastRunner({ forecastType, token, taskName, binding, dataset
         onChange={setHorizon}
       />
       <div className="grid grid-cols-2 gap-2">
-        <Input inputSize="sm" type="date" label="Scored from" value={testStart} onChange={(e) => setTestStart(e.target.value)} disabled={running} />
-        <Input inputSize="sm" type="date" label="Scored to" value={testEnd} onChange={(e) => setTestEnd(e.target.value)} disabled={running} />
+        <Field>
+          <FieldLabel htmlFor="forecast-scored-from">Scored from</FieldLabel>
+          <DatePicker
+            id="forecast-scored-from"
+            value={parseLocalDateString(testStart)}
+            onChange={(d) => setTestStart(d ? toLocalDateString(d) : '')}
+            placeholder="Start date"
+            disabled={running}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="forecast-scored-to">Scored to</FieldLabel>
+          <DatePicker
+            id="forecast-scored-to"
+            value={parseLocalDateString(testEnd)}
+            onChange={(d) => setTestEnd(d ? toLocalDateString(d) : '')}
+            placeholder="End date"
+            disabled={running}
+          />
+        </Field>
       </div>
       <Text size="xs" tone="muted" leading="relaxed" className="text-pretty">
         The model learns from the data before the scored window and is compared with what really happened in it. Without dates, the last days of the data are scored.

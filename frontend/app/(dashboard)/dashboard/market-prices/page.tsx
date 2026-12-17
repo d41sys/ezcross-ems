@@ -7,11 +7,5 @@ export const metadata: Metadata = {
 }
 
 export default function MarketPricesPage() {
-  return (
-    <div className="look-grid min-h-full bg-(--surface-canvas) p-2.5">
-      <div className="flex w-full flex-col gap-3">
-        <DayAheadPricePanel />
-      </div>
-    </div>
-  )
+  return <DayAheadPricePanel />
 }

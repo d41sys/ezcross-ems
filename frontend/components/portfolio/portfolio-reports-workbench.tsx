@@ -783,7 +783,7 @@ export function PortfolioReportsWorkbench() {
                       Research Reproducibility
                     </ToggleGroupItem>
                   </ToggleGroup>
-                  <Text variant="caption" tone="muted">
+                  <Text as="p" variant="caption" tone="muted" className="block pt-0.5">
                     {rolePreset === 'business'
                       ? 'Executive summary: baseline-delta cost savings, peak reduction, CO2 delta, asset fleet overview, and plain-language takeaways.'
                       : 'Reproducibility card: run IDs, algorithm parameters, full KPI delta matrix, per-step dispatch statistics, and provenance metadata.'}

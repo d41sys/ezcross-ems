@@ -6,11 +6,11 @@ export const DIGIRES_BRAND_PRIMARY = '#0B6E3B'
 
 const FALLBACK_SERIES: readonly string[] = [
   DIGIRES_BRAND_PRIMARY,
-  'rgb(99, 102, 241)',
-  'rgb(251, 191, 36)',
-  'rgb(6, 182, 212)',
-  'rgb(139, 92, 246)',
-  'rgb(236, 72, 153)',
+  '#4e79a7',
+  '#e0a912',
+  '#e15759',
+  '#59a14f',
+  '#b07aa1',
 ]
 
 const LIGHT_FALLBACK = {

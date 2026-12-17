@@ -77,7 +77,7 @@ function WorkspaceFrames({
         aria-hidden={hideWorkspace || undefined}
         inert={hideWorkspace}
         className={cn(
-          'relative isolate min-h-0 min-w-0 overflow-hidden rounded-xl border bg-(--surface-canvas) transition-[opacity,border-color,--side-w] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+          'relative isolate min-h-0 min-w-0 overflow-hidden rounded-xl border bg-(--surface-canvas) look-grid transition-[opacity,border-color,--side-w] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
           hideWorkspace
             ? 'pointer-events-none border-transparent opacity-0'
             : 'border-(--border-default) opacity-100',

@@ -132,8 +132,8 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
           roundedClassMap[rounded],
           elevationClassMap[resolvedElevation],
           surfaceClassMap[surface],
-          // Default border
-          'border-(--border-default)',
+          // Default border & direct CardStat padding guard (prevents 0px border collision when CardStat is placed directly inside Card)
+          'border-(--border-default) [&>[data-slot=card-stat]]:p-4',
           // Interactive styling
           isClickable &&
             'cursor-pointer hover:border-(--border-strong) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
