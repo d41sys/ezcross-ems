@@ -48,26 +48,15 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
 
   return (
     <Dialog open onOpenChange={(isOpen) => !isOpen && onClose()}>
-      <DialogContent
-        size="sm"
-        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
-      >
-        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
-          <span
-            aria-hidden="true"
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
-          >
-            <BookTemplate className="size-4" />
-          </span>
-          <DialogHeader className="gap-0.5 pr-0">
-            <DialogTitle className="text-base leading-tight">Edit template</DialogTitle>
-            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
-              Rename or recategorize this reusable canvas template.
-            </DialogDescription>
-          </DialogHeader>
-        </div>
+      <DialogContent size="sm">
+        <DialogHeader icon={<BookTemplate />}>
+          <DialogTitle>Edit template</DialogTitle>
+          <DialogDescription>
+            Rename or recategorize this reusable canvas template.
+          </DialogDescription>
+        </DialogHeader>
 
-        <DialogBody className="m-0 px-5 py-4">
+        <DialogBody>
           <Form
             id="edit-template-form"
             className="gap-3.5"
@@ -80,13 +69,13 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
             <Input
               id="edit-template-name"
               label="Template name"
+              inputSize="sm"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Template name"
               autoFocus
               required
               minLength={1}
-              className="h-8 rounded-[7px] text-xs"
             />
             <Field className="gap-1.5">
               <FieldLabel className="text-xs font-medium text-(--text-soft)">Group</FieldLabel>
@@ -99,7 +88,7 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
                   if (val) setCategory(val as 'building' | 'layout')
                 }}
                 aria-label="Template group"
-                className="h-8 w-full"
+                className="w-full"
               >
                 {CATEGORIES.map((cat) => (
                   <ToggleGroupItem key={cat.value} value={cat.value} className="text-xs">
@@ -111,11 +100,11 @@ export function EditTemplateDialog({ template, onClose, onSave }: EditTemplateDi
           </Form>
         </DialogBody>
 
-        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} className="h-8 rounded-[7px] px-3 text-xs">
+        <DialogFooter>
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="edit-template-form" size="sm" disabled={!name.trim()} className="h-8 rounded-[7px] px-3.5 text-xs">
+          <Button type="submit" form="edit-template-form" size="sm" disabled={!name.trim()}>
             Save
           </Button>
         </DialogFooter>

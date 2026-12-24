@@ -418,7 +418,7 @@ export function DispatchCalendar({
                       >
                         <span
                           className={cn(
-                            'text-[10px] font-medium leading-none',
+                            'text-[11px] font-medium leading-none',
                             selected ? 'text-(--interactive-primary-text)/80' : available ? 'text-(--text-muted)' : 'text-(--text-muted)/60',
                           )}
                         >
@@ -474,7 +474,7 @@ export function DispatchCalendar({
                 {/* Weekday header */}
                 <div className="grid grid-cols-7 gap-1 text-center">
                   {WEEKDAYS_MON_FIRST.map((wd) => (
-                    <span key={wd} className="py-1 text-[10px] font-medium text-(--text-muted)">
+                    <span key={wd} className="py-1 text-[11px] font-medium text-(--text-muted)">
                       {wd}
                     </span>
                   ))}
@@ -506,7 +506,7 @@ export function DispatchCalendar({
                           if (available) selectDay(idx)
                         }}
                         className={cn(
-                          'relative flex h-8 w-full flex-col items-center justify-center rounded-[7px] border text-xs tabular-nums transition-colors duration-150 disabled:opacity-100',
+                          'relative flex h-8 w-full flex-col items-center justify-center rounded-md border text-xs tabular-nums transition-colors duration-150 disabled:opacity-100',
                           selected
                             ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg) font-semibold text-(--interactive-primary-text)'
                             : available

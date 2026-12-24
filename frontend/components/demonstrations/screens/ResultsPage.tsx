@@ -282,7 +282,6 @@ export function ResultsPage({ token }: { token: string }) {
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-8 rounded-[7px]"
                   onClick={() => router.push(`/optimization/new?clone=${experiment.id}`)}
                 >
                   <Settings2 aria-hidden="true" />

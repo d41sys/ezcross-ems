@@ -186,7 +186,7 @@ function EnvironmentList({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search environments"
             aria-label="Search environments"
-            className="h-7 rounded-[7px] pl-8 text-xs"
+            className="h-7 rounded-md pl-8 text-xs"
           />
         </div>
       </div>
@@ -290,7 +290,7 @@ const SKELETON_STATS: PageHeaderStat[] = ['Total environments', 'Communities', '
 /** The route's loading state: the page with its cards still to come. */
 export function EnvironmentsSkeleton() {
   return (
-    <Page loading actions={<Skeleton className="h-8 w-36 shrink-0 rounded-[7px]" />} stats={SKELETON_STATS}>
+    <Page loading actions={<Skeleton className="h-7 w-36 shrink-0 rounded-md" />} stats={SKELETON_STATS}>
       <CardsSkeleton />
     </Page>
   )
@@ -331,7 +331,7 @@ export function EnvironmentsClient() {
     <>
       <Page
         actions={
-          <Button type="button" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setShowModal(true)}>
+          <Button type="button" size="sm" onClick={() => setShowModal(true)}>
             <PlusWorkbenchIcon aria-hidden="true" />
             New environment
           </Button>

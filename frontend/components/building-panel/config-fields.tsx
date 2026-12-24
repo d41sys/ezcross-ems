@@ -229,7 +229,7 @@ export function ProfileSourceField({
             }}
             disabled={datasets === null || applying || options.length === 0}
           >
-            <SelectTrigger id={`${id}-dataset`} aria-label={`${title} dataset`} className="h-8 rounded-[7px] text-xs">
+            <SelectTrigger id={`${id}-dataset`} aria-label={`${title} dataset`} className="text-xs">
               <SelectValue placeholder={datasets === null ? 'Loading…' : options.length ? 'Select a dataset' : `No ${NOUN[kind]} CSV datasets yet`} />
             </SelectTrigger>
             <SelectContent>

@@ -117,7 +117,6 @@ export function DatasetsClient({
               <Button
                 type="button"
                 size="sm"
-                className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
                 onClick={() => onUploadOpenChange(true)}
               >
                 <UploadCloud aria-hidden="true" />

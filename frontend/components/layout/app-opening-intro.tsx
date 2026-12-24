@@ -136,7 +136,7 @@ export function AppOpeningIntro({ onActiveChange, force = false }: AppOpeningInt
               <span className="text-lg font-semibold tracking-[-0.02em] text-(--text-default)">
                 ezcross
               </span>
-              <span className="rounded-[5px] border border-(--border-default) bg-(--surface-bg) px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.06em] text-(--text-muted)">
+              <span className="rounded-[6px] border border-(--border-default) bg-(--surface-bg) px-1.5 py-0.5 font-mono text-[11px] font-medium tracking-[0.06em] text-(--text-muted)">
                 EMS
               </span>
             </motion.div>

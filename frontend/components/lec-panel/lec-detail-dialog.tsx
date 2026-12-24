@@ -183,12 +183,11 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
       <Dialog open onOpenChange={(open) => !open && onClose()}>
         <DialogContent
           size="xl"
-          aria-roledescription="dialog"
-          className="h-[min(52rem,calc(100dvh-2rem))] max-w-6xl gap-0 overflow-hidden p-0"
+          className="h-[min(52rem,calc(100dvh-2rem))] max-w-6xl"
         >
           <DialogHeader className="border-b border-(--border-default) px-6 py-5 pr-14">
             <div className="flex min-w-0 items-center gap-2">
-              <DialogTitle className="truncate">{lec.name}</DialogTitle>
+              <DialogTitle className="truncate text-lg">{lec.name}</DialogTitle>
               <Badge variant="success" size="sm" className="shrink-0">
                 Energy community
               </Badge>
@@ -207,7 +206,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
               <TabsTrigger value="parameters">Parameters</TabsTrigger>
             </TabsList>
 
-            <DialogBody className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            <DialogBody className="px-6 py-5">
               <TabsContent value="buildings" className="m-0">
                 <div className="flex flex-col gap-4">
                   <div className="flex items-center justify-between gap-3">

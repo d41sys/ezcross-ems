@@ -141,28 +141,16 @@ export function SimulationsFormDialog({
         if (!isOpen && !loading) onClose()
       }}
     >
-      <DialogContent
-        ref={focusTrapRef}
-        size="md"
-        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
-      >
-        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
-          <span
-            aria-hidden="true"
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
-          >
-            <FlaskConical className="size-4" />
-          </span>
-          <DialogHeader className="gap-0.5 pr-0">
-            <DialogTitle className="text-base leading-tight">New experiment</DialogTitle>
-            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
-              Configure experiment parameters for energy system evaluation.
-            </DialogDescription>
-          </DialogHeader>
-        </div>
+      <DialogContent ref={focusTrapRef} size="md">
+        <DialogHeader icon={<FlaskConical />}>
+          <DialogTitle>New experiment</DialogTitle>
+          <DialogDescription>
+            Configure experiment parameters for energy system evaluation.
+          </DialogDescription>
+        </DialogHeader>
 
-        <form id="simulation-form" onSubmit={handleSubmit}>
-          <DialogBody className="m-0 flex flex-col gap-3.5 px-5 py-4">
+        <form id="simulation-form" onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <DialogBody className="flex flex-col gap-3.5">
             {scenarios.length > 0 && (
               <Field className="gap-1.5">
                 <FieldLabel htmlFor="simulation-scenario" className="text-xs font-medium text-(--text-soft)">
@@ -174,7 +162,7 @@ export function SimulationsFormDialog({
                     setScenarioId(value === '__auto__' ? '' : value)
                   }
                 >
-                  <SelectTrigger id="simulation-scenario" aria-label="Scenario" className="h-8 rounded-[7px] text-xs">
+                  <SelectTrigger id="simulation-scenario" aria-label="Scenario" className="text-xs">
                     <SelectValue placeholder="Auto-create scenario" />
                   </SelectTrigger>
                   <SelectContent>
@@ -189,12 +177,12 @@ export function SimulationsFormDialog({
               </Field>
             )}
 
-            <div className="grid grid-cols-2 gap-3 rounded-[10px] border border-(--border-subtle) bg-(--surface-bg) p-3.5">
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
               <Field className="gap-1.5">
                 <FieldLabel htmlFor="sim-pv-factor" className="text-xs font-medium text-(--text-soft)">
                   PV factor
                 </FieldLabel>
-                <InputGroup className="h-8 rounded-[7px]">
+                <InputGroup>
                   <InputGroupInput
                     id="sim-pv-factor"
                     type="number"
@@ -204,10 +192,10 @@ export function SimulationsFormDialog({
                     value={pvFactor}
                     onChange={(e) => setPvFactor(e.target.value)}
                     aria-label="PV factor"
-                    className="min-w-0 px-2.5 text-right font-mono text-xs tabular-nums"
+                    className="min-w-0 px-2.5 text-right text-xs tabular-nums"
                   />
                   <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
-                    <InputGroupText className="font-mono text-[11px] text-(--text-muted)">×</InputGroupText>
+                    <InputGroupText className="text-[11px] text-(--text-muted)">×</InputGroupText>
                   </InputGroupAddon>
                 </InputGroup>
               </Field>
@@ -216,7 +204,7 @@ export function SimulationsFormDialog({
                 <FieldLabel htmlFor="sim-bess-factor" className="text-xs font-medium text-(--text-soft)">
                   Battery factor
                 </FieldLabel>
-                <InputGroup className="h-8 rounded-[7px]">
+                <InputGroup>
                   <InputGroupInput
                     id="sim-bess-factor"
                     type="number"
@@ -226,10 +214,10 @@ export function SimulationsFormDialog({
                     value={bessFactor}
                     onChange={(e) => setBessFactor(e.target.value)}
                     aria-label="Battery factor"
-                    className="min-w-0 px-2.5 text-right font-mono text-xs tabular-nums"
+                    className="min-w-0 px-2.5 text-right text-xs tabular-nums"
                   />
                   <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
-                    <InputGroupText className="font-mono text-[11px] text-(--text-muted)">×</InputGroupText>
+                    <InputGroupText className="text-[11px] text-(--text-muted)">×</InputGroupText>
                   </InputGroupAddon>
                 </InputGroup>
               </Field>
@@ -238,7 +226,7 @@ export function SimulationsFormDialog({
                 <FieldLabel htmlFor="sim-horizon" className="text-xs font-medium text-(--text-soft)">
                   Horizon
                 </FieldLabel>
-                <InputGroup className="h-8 rounded-[7px]">
+                <InputGroup>
                   <InputGroupInput
                     id="sim-horizon"
                     type="number"
@@ -247,10 +235,10 @@ export function SimulationsFormDialog({
                     value={horizonHours}
                     onChange={(e) => setHorizonHours(e.target.value)}
                     aria-label="Horizon hours"
-                    className="min-w-0 px-2.5 text-right font-mono text-xs tabular-nums"
+                    className="min-w-0 px-2.5 text-right text-xs tabular-nums"
                   />
                   <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
-                    <InputGroupText className="font-mono text-[11px] text-(--text-muted)">h</InputGroupText>
+                    <InputGroupText className="text-[11px] text-(--text-muted)">h</InputGroupText>
                   </InputGroupAddon>
                 </InputGroup>
               </Field>
@@ -261,6 +249,7 @@ export function SimulationsFormDialog({
                 </FieldLabel>
                 <Input
                   id="sim-year"
+                  inputSize="sm"
                   type="number"
                   min={2000}
                   max={2100}
@@ -268,7 +257,7 @@ export function SimulationsFormDialog({
                   value={simYear}
                   onChange={(e) => setSimYear(e.target.value)}
                   aria-label="Year"
-                  className="h-8 rounded-[7px] font-mono text-xs tabular-nums"
+                  className="tabular-nums"
                 />
               </Field>
             </div>
@@ -280,14 +269,13 @@ export function SimulationsFormDialog({
             )}
           </DialogBody>
 
-          <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
+          <DialogFooter>
             <Button
               type="button"
               onClick={onClose}
               variant="outline"
               size="sm"
               disabled={loading}
-              className="h-8 rounded-[7px] px-3 text-xs"
             >
               Cancel
             </Button>
@@ -297,7 +285,6 @@ export function SimulationsFormDialog({
               variant="default"
               size="sm"
               aria-label="Run experiment"
-              className="h-8 gap-1.5 rounded-[7px] px-3.5 text-xs [&_svg]:size-3.5"
             >
               {loading ? (
                 'Queuing…'

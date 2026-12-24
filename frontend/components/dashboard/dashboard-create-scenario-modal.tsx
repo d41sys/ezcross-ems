@@ -268,7 +268,6 @@ function NumericField({
       </div>
       <InputGroup
         className={cn(
-          "h-8 rounded-[7px] border-(--border-default)",
           readOnly && "bg-(--surface-subtle)/70 text-(--text-muted)",
         )}
       >
@@ -375,63 +374,48 @@ export function DashboardCreateScenarioModal({
         if (!next) handleClose();
       }}
     >
-      <DialogContent
-        size="lg"
-        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
-      >
-        {/* Header + live parameter strip */}
-        <div className="flex shrink-0 flex-col gap-3 border-b border-(--border-subtle) px-5 pt-4 pb-3.5">
-          <div className="flex items-start gap-3 pr-8">
-            <span
-              aria-hidden="true"
-              className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+      <DialogContent size="lg">
+        <DialogHeader
+          icon={editing ? <SlidersHorizontal /> : <FlaskConical />}
+          below={
+            <div
+              aria-label="Live configuration summary"
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-(--border-subtle) bg-(--surface-subtle)/60 px-3 py-1.5 text-[11px] tabular-nums text-(--text-soft)"
             >
-              {editing ? (
-                <SlidersHorizontal className="size-4" />
-              ) : (
-                <FlaskConical className="size-4" />
-              )}
-            </span>
-            <DialogHeader className="gap-0.5 pr-0">
-              <div className="flex items-center gap-2">
-                <DialogTitle className="text-base leading-tight">
-                  {editing ? "Edit experiment" : "New experiment"}
-                </DialogTitle>
-                {editing ? (
-                  <Badge variant="neutral" size="xs">
-                    Editing
-                  </Badge>
-                ) : null}
-              </div>
-              <DialogDescription className="text-xs leading-normal text-(--text-muted)">
-                {editing
-                  ? "Adjust scenario, battery sizing, or grid constraints for this experiment."
-                  : "Configure the planning scenario, storage bounds, and grid contract."}
-              </DialogDescription>
-            </DialogHeader>
+              <span
+                aria-hidden="true"
+                className="size-1.5 shrink-0 rounded-full bg-(--interactive-primary-bg)"
+              />
+              <span>{draft.year}</span>
+              <span aria-hidden="true" className="text-(--border-strong)">·</span>
+              <span>PV ×{formatCompactNumber(draft.pvFactor, "1")}</span>
+              <span aria-hidden="true" className="text-(--border-strong)">·</span>
+              <span>BESS {formatCompactNumber(draft.batteryCapacity)} kWh</span>
+              <span aria-hidden="true" className="text-(--border-strong)">·</span>
+              <span>
+                SoC {Math.round(socMinPct)}–{Math.round(socMaxPct)}%
+              </span>
+              <span aria-hidden="true" className="text-(--border-strong)">·</span>
+              <span>Contract {formatCompactNumber(draft.powerContract)} kW</span>
+            </div>
+          }
+        >
+          <div className="flex items-center gap-2">
+            <DialogTitle>
+              {editing ? "Edit experiment" : "New experiment"}
+            </DialogTitle>
+            {editing ? (
+              <Badge variant="neutral" size="xs">
+                Editing
+              </Badge>
+            ) : null}
           </div>
-
-          <div
-            aria-label="Live configuration summary"
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/60 px-3 py-1.5 text-[11px] tabular-nums text-(--text-soft)"
-          >
-            <span
-              aria-hidden="true"
-              className="size-1.5 shrink-0 rounded-full bg-(--interactive-primary-bg)"
-            />
-            <span>{draft.year}</span>
-            <span aria-hidden="true" className="text-(--border-strong)">·</span>
-            <span>PV ×{formatCompactNumber(draft.pvFactor, "1")}</span>
-            <span aria-hidden="true" className="text-(--border-strong)">·</span>
-            <span>BESS {formatCompactNumber(draft.batteryCapacity)} kWh</span>
-            <span aria-hidden="true" className="text-(--border-strong)">·</span>
-            <span>
-              SoC {Math.round(socMinPct)}–{Math.round(socMaxPct)}%
-            </span>
-            <span aria-hidden="true" className="text-(--border-strong)">·</span>
-            <span>Contract {formatCompactNumber(draft.powerContract)} kW</span>
-          </div>
-        </div>
+          <DialogDescription>
+            {editing
+              ? "Adjust scenario, battery sizing, or grid constraints for this experiment."
+              : "Configure the planning scenario, storage bounds, and grid contract."}
+          </DialogDescription>
+        </DialogHeader>
 
         {/* Scrollable body */}
         <form
@@ -443,9 +427,9 @@ export function DashboardCreateScenarioModal({
             handleCreate();
           }}
         >
-        <DialogBody className="m-0 flex max-h-[calc(100dvh-15rem)] flex-col gap-3.5 px-5 py-4">
+        <DialogBody className="flex flex-col gap-3.5">
           {/* Card 1: Scenario & target */}
-          <section className="flex flex-col gap-3 rounded-[10px] border border-(--border-subtle) bg-(--surface-bg) p-3.5">
+          <section className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Target className="size-3.5 text-(--accent-text)" aria-hidden="true" />
@@ -468,10 +452,10 @@ export function DashboardCreateScenarioModal({
                   </FieldLabel>
                   <Input
                     id="simulation-description"
+                    inputSize="sm"
                     value={draft.description}
                     onChange={(event) => updateField("description", event.target.value)}
                     placeholder="Enter the experiment description"
-                    className="h-8 rounded-[7px] text-xs"
                   />
                 </Field>
               </div>
@@ -486,7 +470,7 @@ export function DashboardCreateScenarioModal({
                       <SelectTrigger
                         id="experiment-target"
                         aria-label="Experiment target"
-                        className="h-8 rounded-[7px] text-xs"
+                        className="text-xs"
                       >
                         <SelectValue placeholder="Choose a building or community" />
                       </SelectTrigger>
@@ -507,12 +491,12 @@ export function DashboardCreateScenarioModal({
                   Year
                 </FieldLabel>
                 <Select value={draft.year} onValueChange={(next) => updateField("year", next)}>
-                  <SelectTrigger id="simulation-year" aria-label="Year" className="h-8 rounded-[7px] font-mono text-xs tabular-nums">
+                  <SelectTrigger id="simulation-year" aria-label="Year" className="text-xs tabular-nums">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {YEAR_OPTIONS.map((option) => (
-                      <SelectItem key={option} value={option} className="font-mono text-xs tabular-nums">
+                      <SelectItem key={option} value={option} className="text-xs tabular-nums">
                         {option}
                       </SelectItem>
                     ))}
@@ -533,7 +517,7 @@ export function DashboardCreateScenarioModal({
                     if (next) updateField("isThermal", next);
                   }}
                   aria-label="Add thermal demand?"
-                  className="h-8 w-full"
+                  className="w-full"
                 >
                   {THERMAL_OPTIONS.map((option) => (
                     <ToggleGroupItem key={option} value={option} className="text-xs">
@@ -556,7 +540,7 @@ export function DashboardCreateScenarioModal({
                     if (next) updateField("retrofitPackage", next);
                   }}
                   aria-label="Retrofit package"
-                  className="h-8 w-full"
+                  className="w-full"
                 >
                   {RETROFIT_OPTIONS.map((option) => (
                     <ToggleGroupItem key={option} value={option} className="text-xs">
@@ -574,7 +558,7 @@ export function DashboardCreateScenarioModal({
                   <SelectTrigger
                     id="simulation-status"
                     aria-label="Experiment status"
-                    className="h-8 rounded-[7px] text-xs capitalize"
+                    className="text-xs capitalize"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -597,15 +581,16 @@ export function DashboardCreateScenarioModal({
                     >
                       Retrofit parameters
                     </FieldLabel>
-                    <span className="font-mono text-[11px] text-(--text-muted)">
+                    <span className="text-[11px] text-(--text-muted)">
                       REXT, RINT, UWIN, INFRATE
                     </span>
                   </div>
                   <Input
                     id="simulation-retrofitParameters"
+                    inputSize="sm"
                     value={draft.retrofitParameters}
                     onChange={(event) => updateField("retrofitParameters", event.target.value)}
-                    className="h-8 rounded-[7px] font-mono text-xs tabular-nums"
+                    className="tabular-nums"
                   />
                 </Field>
               </div>
@@ -613,7 +598,7 @@ export function DashboardCreateScenarioModal({
           </section>
 
           {/* Card 2: PV & Battery sizing */}
-          <section className="flex flex-col gap-3 rounded-[10px] border border-(--border-subtle) bg-(--surface-bg) p-3.5">
+          <section className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <BatteryCharging className="size-3.5 text-(--accent-text)" aria-hidden="true" />
@@ -621,7 +606,7 @@ export function DashboardCreateScenarioModal({
                   PV &amp; battery sizing
                 </Text>
               </div>
-              <span className="rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] tabular-nums text-(--text-muted)">
+              <span className="rounded-[6px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] tabular-nums text-(--text-muted)">
                 {usableKwh} kWh usable
               </span>
             </div>
@@ -632,7 +617,7 @@ export function DashboardCreateScenarioModal({
           </section>
 
           {/* Card 3: State of charge & grid */}
-          <section className="flex flex-col gap-3 rounded-[10px] border border-(--border-subtle) bg-(--surface-bg) p-3.5">
+          <section className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Zap className="size-3.5 text-(--accent-text)" aria-hidden="true" />
@@ -701,7 +686,7 @@ export function DashboardCreateScenarioModal({
                           <SelectTrigger
                             id="simulation-weatherStation"
                             aria-label="Weather station"
-                            className="h-8 rounded-[7px] text-xs"
+                            className="text-xs"
                           >
                             <SelectValue />
                           </SelectTrigger>
@@ -723,7 +708,7 @@ export function DashboardCreateScenarioModal({
         </DialogBody>
 
         {/* Footer */}
-        <DialogFooter className="flex-row items-center justify-between border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3 sm:justify-between">
+        <DialogFooter className="justify-between">
           <div>
             {!editing ? (
               <Button
@@ -734,7 +719,7 @@ export function DashboardCreateScenarioModal({
                   const base = initialDraft ?? DEFAULT_SIMULATION_DRAFT;
                   setDraft({ ...base, retrofitPackage: normalizeRetrofitPackage(base.retrofitPackage) });
                 }}
-                className="h-7 gap-1.5 rounded-[7px] px-2 text-xs text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
+                className="px-2 text-(--text-muted) hover:text-(--text-default)"
               >
                 <RotateCcw aria-hidden="true" />
                 Reset defaults
@@ -747,7 +732,6 @@ export function DashboardCreateScenarioModal({
               variant="outline"
               size="sm"
               onClick={handleClose}
-              className="h-8 rounded-[7px] px-3 text-xs"
             >
               Cancel
             </Button>
@@ -755,7 +739,6 @@ export function DashboardCreateScenarioModal({
               type="submit"
               size="sm"
               disabled={target ? target.value === "" : false}
-              className="h-8 gap-1.5 rounded-[7px] px-3.5 text-xs [&_svg]:size-3.5"
             >
               {editing ? null : <Plus aria-hidden="true" />}
               {editing ? "Save" : "Create"}

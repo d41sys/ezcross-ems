@@ -29,7 +29,7 @@ const buttonVariants = cva(
       size: {
         // 28px, the control height of DESIGN.md; only lg is taller.
         default: "h-7 px-2.5 rounded-md",
-        sm: "h-7 px-2.5 rounded-md text-xs",
+        sm: "h-7 gap-1.5 px-2.5 rounded-md text-xs [&_svg]:size-3.5",
         lg: "h-11 px-8 rounded-md text-base",
         icon: "size-7 rounded-md",
         "icon-sm": "size-7 rounded-md",

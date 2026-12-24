@@ -478,10 +478,10 @@ async function startServices() {
     const backend = path.join(ROOT, 'backend')
     // --no-sync: starting the app must not reinstall the developer's Python environment.
     // In dev mode, enable --reload so backend route changes take effect automatically.
-    const uvicornArgs = ['run', '--no-sync', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8010', '--http', 'h11']
+    const uvicornArgs = ['run', '--no-sync', 'python', '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8010', '--http', 'h11']
     if (DEV) uvicornArgs.push('--reload')
     start('Backend', 'uv', uvicornArgs, backend, {})
-    start('Worker', 'uv', ['run', '--no-sync', 'celery', '-A', 'app.tasks.celery_app', 'worker', '--loglevel=info', '--concurrency=2'], backend, {})
+    start('Worker', 'uv', ['run', '--no-sync', 'python', '-m', 'celery', '-A', 'app.tasks.celery_app', 'worker', '--loglevel=info', '--concurrency=2'], backend, {})
   }
   if (!(await isUp(WEB))) {
     const frontend = path.join(ROOT, 'frontend')
@@ -492,11 +492,14 @@ async function startServices() {
       if (REBUILD || !hasStandaloneBuild(frontend)) {
         showStatus('Building the app…')
         if (!(await build(frontend, env))) return
-        // The standalone server does not ship its own static files; every build needs them copied in.
-        for (const dir of [['.next', 'static'], ['public']]) {
-          fs.rmSync(path.join(standalone, ...dir), { recursive: true, force: true })
-          fs.cpSync(path.join(frontend, ...dir), path.join(standalone, ...dir), { recursive: true })
-        }
+      }
+      // The standalone server does not ship its own static files; always sync them in case
+      // `next build` was run outside Electron.
+      for (const dir of [['.next', 'static'], ['public']]) {
+        const src = path.join(frontend, ...dir)
+        if (!fs.existsSync(src)) continue
+        fs.rmSync(path.join(standalone, ...dir), { recursive: true, force: true })
+        fs.cpSync(src, path.join(standalone, ...dir), { recursive: true })
       }
       showStatus('Starting ezcross-ems…')
       start('Frontend', 'node', ['server.js'], standalone, {

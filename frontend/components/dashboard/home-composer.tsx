@@ -576,7 +576,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 >
                   <FileChipIcon className="size-3 text-(--accent-text)" aria-hidden="true" />
                   <span className="max-w-28 truncate font-medium">{file.name}</span>
-                  <span className="text-[10px] tabular-nums text-(--text-muted)">{formatBytes(file.size)}</span>
+                  <span className="text-[11px] tabular-nums text-(--text-muted)">{formatBytes(file.size)}</span>
                   <Button
                     type="button"
                     variant="bare"
@@ -609,7 +609,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                 />
                 <span>{selectedModel.shortLabel}</span>
                 {thinking !== 'off' ? (
-                  <span className="hidden text-[10px] font-normal capitalize text-(--accent-text) sm:inline">
+                  <span className="hidden text-[11px] font-normal capitalize text-(--accent-text) sm:inline">
                     · {thinking}
                   </span>
                 ) : null}
@@ -986,7 +986,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                         <span className="truncate text-xs font-medium text-(--text-default)">{preset.title}</span>
                         <span className="truncate text-[11px] text-(--text-muted)">{preset.subtitle}</span>
                         {preset.tags ? (
-                          <span className="mt-0.5 inline-flex text-[10px] font-medium text-(--accent-text)">{preset.tags}</span>
+                          <span className="mt-0.5 inline-flex text-[11px] font-medium text-(--accent-text)">{preset.tags}</span>
                         ) : null}
                       </span>
                       <ArrowRightWorkbenchIcon

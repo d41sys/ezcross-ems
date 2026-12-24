@@ -553,7 +553,7 @@ export function BuildingSimulationPanel({
           <div className="flex min-h-7 shrink-0 items-center justify-end gap-1.5">
             {targets.length > 1 && rows.length > 0 ? (
               <Select value={activeFilterKey} onValueChange={setFilterKey}>
-                <SelectTrigger aria-label="Filter experiments by target" className="h-7 w-fit min-w-44 rounded-[7px] text-xs">
+                <SelectTrigger aria-label="Filter experiments by target" className="w-fit min-w-44 text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -571,7 +571,6 @@ export function BuildingSimulationPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-7 rounded-[7px] px-2.5 text-xs"
                 disabled={selectedCompareRunIds.length < 2}
                 onClick={() => {
                   const params = new URLSearchParams()
@@ -588,7 +587,7 @@ export function BuildingSimulationPanel({
                 onClick={handleDeleteSelected}
                 variant="ghost"
                 size="sm"
-                className="h-7 gap-1.5 rounded-[7px] px-2.5 text-xs text-(--danger-foreground) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
+                className="text-(--danger-foreground) hover:bg-(--danger-surface) hover:text-(--danger-foreground)"
                 aria-label="Delete experiment"
               >
                 <Trash2 aria-hidden="true" />
@@ -600,7 +599,7 @@ export function BuildingSimulationPanel({
               onClick={openCreateModal}
               variant="outline"
               size="sm"
-              className="h-7 gap-1.5 rounded-[7px] border-(--border-default) bg-(--surface-bg) px-2.5 text-xs [&_svg]:size-3.5"
+              className="border-(--border-default) bg-(--surface-bg)"
               disabled={targets.length === 0}
             >
               <Plus aria-hidden="true" />
@@ -619,7 +618,6 @@ export function BuildingSimulationPanel({
                 }}
                 variant={isRunning ? 'destructive' : 'default'}
                 size="sm"
-                className="h-7 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
                 disabled={!isRunning && selection.scope === null}
               >
                 {isRunning ? (
@@ -641,7 +639,7 @@ export function BuildingSimulationPanel({
                 onClick={onClose}
                 variant="ghost"
                 size="icon-sm"
-                className="size-7 rounded-[7px] text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
+                className="text-(--text-muted) hover:text-(--text-default) [&_svg]:size-3.5"
                 aria-label="Close"
                 title="Close experiments"
               >
@@ -664,7 +662,7 @@ export function BuildingSimulationPanel({
 
         <div className="p-3.5">
           {visibleEntries.length === 0 ? (
-            <div className="rounded-[9px] border border-dashed border-(--border-subtle) py-6">
+            <div className="rounded-lg border border-dashed border-(--border-subtle) py-6">
               <EmptyState
                 size="compact"
                 icon={<Play />}
@@ -688,7 +686,7 @@ export function BuildingSimulationPanel({
               />
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="overflow-x-auto rounded-md border border-(--border-subtle) bg-(--surface-bg) [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <div className="flex min-w-[780px] flex-col">
                 <div
                   className={cn(
@@ -709,7 +707,7 @@ export function BuildingSimulationPanel({
                 </div>
                 <div className="max-h-[260px] overflow-y-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   <div className="relative isolate flex flex-col gap-0.5">
-                    <SlidingHighlight items="[data-sim-row]" className="rounded-[7px] bg-(--surface-hover)" />
+                    <SlidingHighlight items="[data-sim-row]" className="rounded-md bg-(--surface-hover)" />
                     {visibleEntries.map((entry) => {
                       const { row, run, target: view } = entry
                       const description = row?.description ?? `Removed experiment ${entry.rowId}`
@@ -741,7 +739,7 @@ export function BuildingSimulationPanel({
                               }
                             } : undefined}
                             className={cn(
-                              'group/sim-row grid w-full cursor-pointer items-center gap-1.5 rounded-[7px] px-2 py-2 text-left transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                              'group/sim-row grid w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-2 text-left transition-[background-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                               ROW_GRID,
                               'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-(--focus-ring)',
                               isRowRunning

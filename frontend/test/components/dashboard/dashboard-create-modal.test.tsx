@@ -94,4 +94,39 @@ describe('DashboardCreateScenarioModal', () => {
     expect(draft.socInit).toBe('50.00')
     expect(draft.weatherStation).toBe('Eindhoven Airport')
   })
+
+  it('submits the form on Enter and resets defaults back to initialDraft', () => {
+    const onCreate = vi.fn()
+    const initial = {
+      ...DEFAULT_SIMULATION_DRAFT,
+      description: 'Baseline campus run',
+      retrofitPackage: 'basic',
+    }
+    render(
+      <DashboardCreateScenarioModal
+        open
+        initialDraft={initial}
+        onClose={() => {}}
+        onCreate={onCreate}
+      />,
+    )
+
+    const descInput = screen.getByLabelText('Description') as HTMLInputElement
+    expect(descInput.value).toBe('Baseline campus run')
+
+    fireEvent.change(descInput, { target: { value: 'Temporary edit' } })
+    expect(descInput.value).toBe('Temporary edit')
+
+    fireEvent.click(screen.getByRole('button', { name: /reset defaults/i }))
+    expect(descInput.value).toBe('Baseline campus run')
+
+    const form = descInput.closest('form')
+    expect(form).not.toBeNull()
+    fireEvent.submit(form!)
+
+    expect(onCreate).toHaveBeenCalledOnce()
+    expect(onCreate.mock.calls[0][0].description).toBe('Baseline campus run')
+    // Lowercase "basic" normalized to canonical "Basic"
+    expect(onCreate.mock.calls[0][0].retrofitPackage).toBe('Basic')
+  })
 })

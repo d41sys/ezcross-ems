@@ -34,12 +34,12 @@ export const DefaultOpen: Story = {
             Update nominal voltage, transformer ratings, and grid connection limits for this feeder.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-3 py-2">
+        <DialogBody>
           <div className="rounded-lg border border-(--border-subtle) bg-(--surface-subtle) p-3">
             <div className="text-eyebrow text-(--text-muted)">Feeder 42 — North Sea Flex Lab</div>
             <div className="text-sm font-medium text-(--text-default)">Capacity: 1,250 kW · 10 kV Medium Voltage</div>
           </div>
-        </div>
+        </DialogBody>
         <DialogFooter>
           <DialogClose asChild>
             <Button variant="outline" size="sm">

@@ -39,13 +39,13 @@ function SuggestionList({
 }) {
   return (
     <div className="relative isolate flex max-h-[240px] flex-col gap-0.5 overflow-y-auto p-2">
-      <SlidingHighlight items="[data-suggestion-row]" className="rounded-[7px] bg-(--surface-subtle)" />
+      <SlidingHighlight items="[data-suggestion-row]" className="rounded-md bg-(--surface-subtle)" />
       {suggestions.slice(0, 5).map((suggestion) => (
         <Stack
           key={suggestion.id}
           data-suggestion-row=""
           gap={1}
-          className="group rounded-[7px] px-2.5 py-2"
+          className="group rounded-md px-2.5 py-2"
         >
           <div className="flex items-start gap-2">
             <div className="mt-0.5 shrink-0">{SEVERITY_ICON[suggestion.severity]}</div>

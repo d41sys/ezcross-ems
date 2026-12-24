@@ -733,7 +733,7 @@ export function BuildingDetailDialog({
           variant="outline"
           size="sm"
           disabled={availableToAdd.length === 0 || creatingType !== null}
-          className="h-7 shrink-0 gap-1.5 rounded-[7px] border-(--border-default) bg-(--surface-bg) px-2.5 text-xs [&_svg]:size-3.5"
+          className="shrink-0 border-(--border-default) bg-(--surface-bg)"
         >
           {creatingType ? <Spinner variant="ring" size="xs" ariaLabel="Adding asset" /> : <PlusWorkbenchIcon aria-hidden="true" />}
           Add asset
@@ -884,7 +884,7 @@ export function BuildingDetailDialog({
       <AccordionItem
         key={asset.id}
         value={String(asset.id)}
-        className={embedded ? 'overflow-hidden rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-default)' : undefined}
+        className={embedded ? 'overflow-hidden rounded-lg border border-(--border-subtle) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-default)' : undefined}
       >
         <AccordionTrigger
           action={removeButton}
@@ -896,7 +896,7 @@ export function BuildingDetailDialog({
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <span
               aria-hidden="true"
-              className="flex size-7 shrink-0 items-center justify-center rounded-[7px]"
+              className="flex size-7 shrink-0 items-center justify-center rounded-md"
               style={def.chipStyle}
             >
               <def.icon className="size-3.5" />
@@ -1159,7 +1159,7 @@ export function BuildingDetailDialog({
                   {assets.map(renderAssetItem)}
                 </Accordion>
               ) : (
-                <div className="rounded-[8px] border border-dashed border-(--border-subtle) px-3 py-3 text-center">
+                <div className="rounded-md border border-dashed border-(--border-subtle) px-3 py-3 text-center">
                   <Text size="xs" tone="muted">No energy assets installed.</Text>
                 </div>
               )}
@@ -1168,7 +1168,7 @@ export function BuildingDetailDialog({
             <Accordion variant="separated">
               <AccordionItem
                 value="building"
-                className="overflow-hidden rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-default)"
+                className="overflow-hidden rounded-lg border border-(--border-subtle) bg-(--surface-bg) transition-colors duration-150 hover:border-(--border-default)"
               >
                 <AccordionTrigger className="px-3 py-2.5 text-xs font-medium hover:bg-(--surface-subtle)/60 data-[state=open]:bg-(--surface-subtle)/60">
                   <span className="flex items-center gap-2">
@@ -1200,7 +1200,7 @@ export function BuildingDetailDialog({
             />
             {statusLine}
           </div>
-          <Button type="button" size="sm" className="h-7 shrink-0 rounded-[7px] px-3 text-xs" disabled={!dirty || nameInvalid || hasInvalidAssets || saving} onClick={() => void handleSave()}>
+          <Button type="button" size="sm" className="shrink-0" disabled={!dirty || nameInvalid || hasInvalidAssets || saving} onClick={() => void handleSave()}>
             {saving ? 'Saving…' : 'Save changes'}
           </Button>
         </div>
@@ -1229,10 +1229,7 @@ export function BuildingDetailDialog({
         <DialogContent
           ref={focusTrapRef}
           showCloseButton={false}
-          className={cn(
-            'h-[calc(100dvh-2.5rem)] max-h-[880px] w-[calc(100vw-2.5rem)] max-w-7xl',
-            'flex-col gap-0 overflow-hidden p-0'
-          )}
+          className="h-[calc(100dvh-2.5rem)] max-h-[880px] w-[calc(100vw-2.5rem)] max-w-7xl"
           onOpenAutoFocus={(event) => {
             event.preventDefault()
             closeRef.current?.focus()

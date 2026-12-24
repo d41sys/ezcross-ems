@@ -241,7 +241,7 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
                       aria-disabled={blocked || undefined}
                       data-testid={`run-toggle-${run.id}`}
                       onClick={() => !blocked && toggleRun(run.id)}
-                      className={cn('flex flex-col gap-1 rounded-[9px] p-3.5 shadow-none', blocked && 'cursor-not-allowed opacity-50')}
+                      className={cn('flex flex-col gap-1 rounded-lg p-3.5 shadow-none', blocked && 'cursor-not-allowed opacity-50')}
                     >
                       <div className="flex h-5 items-center">
                         {isSelected ? (

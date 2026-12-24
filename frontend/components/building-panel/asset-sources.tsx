@@ -162,7 +162,7 @@ export function AssetSourceField({
             }}
             disabled={datasets === null || busy || datasets.length === 0}
           >
-            <SelectTrigger id={`${id}-dataset`} aria-label={`${slot.title} dataset`} className="h-8 rounded-[7px] text-xs">
+            <SelectTrigger id={`${id}-dataset`} aria-label={`${slot.title} dataset`} className="text-xs">
               <SelectValue placeholder={datasets === null ? 'Loading…' : datasets.length ? 'Select a dataset' : 'No datasets yet'} />
             </SelectTrigger>
             <SelectContent>
@@ -213,7 +213,7 @@ export function AssetSourceField({
               }}
               disabled={forecastTasks === null || busy || tasks.length === 0}
             >
-              <SelectTrigger id={`${id}-forecast`} aria-label={`${slot.title} forecast`} className="h-8 min-w-0 rounded-[7px] text-xs">
+              <SelectTrigger id={`${id}-forecast`} aria-label={`${slot.title} forecast`} className="min-w-0 text-xs">
                 <SelectValue placeholder={forecastTasks === null ? 'Loading…' : tasks.length ? 'Attach an existing forecast' : 'No forecasts of this kind yet'} />
               </SelectTrigger>
               <SelectContent>

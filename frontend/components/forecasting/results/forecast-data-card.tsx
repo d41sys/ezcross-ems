@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -159,30 +160,32 @@ export function ForecastDataCard({ rows, fileName, className }: ForecastDataCard
         </CardContent>
       </Card>
 
-      <DialogContent size="2xl" className="h-[min(88dvh,56rem)] gap-4">
-        <DialogHeader>
+      <DialogContent size="2xl" className="h-[min(88dvh,56rem)]">
+        <DialogHeader icon={<Database />}>
           <DialogTitle>Forecasted data</DialogTitle>
           <DialogDescription>
             {shape} · {range}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex items-center justify-between gap-3">
-          <Text size="xs" tone="muted">
-            Showing {formatNumber(Math.min(visible, rows.length))} of {formatNumber(rows.length)}
-          </Text>
-          <Button type="button" variant="outline" size="sm" onClick={handleDownload}>
-            <Download aria-hidden="true" />
-            Download CSV
-          </Button>
-        </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <RowsTable rows={rows.slice(0, visible)} columns={columns} framed maxHeightClassName="max-h-none min-h-0 flex-1" />
-          {visible < rows.length && (
-            <Button type="button" variant="ghost" size="sm" className="self-center" onClick={() => setVisible((v) => v + PAGE)}>
-              Load {formatNumber(Math.min(PAGE, rows.length - visible))} more rows
+        <DialogBody className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <Text size="xs" tone="muted">
+              Showing {formatNumber(Math.min(visible, rows.length))} of {formatNumber(rows.length)}
+            </Text>
+            <Button type="button" variant="outline" size="sm" onClick={handleDownload}>
+              <Download aria-hidden="true" />
+              Download CSV
             </Button>
-          )}
-        </div>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-3">
+            <RowsTable rows={rows.slice(0, visible)} columns={columns} framed maxHeightClassName="max-h-none min-h-0 flex-1" />
+            {visible < rows.length && (
+              <Button type="button" variant="ghost" size="sm" className="self-center" onClick={() => setVisible((v) => v + PAGE)}>
+                Load {formatNumber(Math.min(PAGE, rows.length - visible))} more rows
+              </Button>
+            )}
+          </div>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   )

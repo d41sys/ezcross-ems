@@ -94,23 +94,15 @@ export function CreateLecDialog({
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !isPending && onClose()}>
-      <DialogContent className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none sm:max-w-md">
-        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
-          <span
-            aria-hidden="true"
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
-          >
-            <Users className="size-4" />
-          </span>
-          <DialogHeader className="gap-0.5 pr-0">
-            <DialogTitle className="text-base leading-tight">New energy community</DialogTitle>
-            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
-              Group buildings under a shared transformer and local energy tariff.
-            </DialogDescription>
-          </DialogHeader>
-        </div>
+      <DialogContent size="sm" className="sm:max-w-md">
+        <DialogHeader icon={<Users />}>
+          <DialogTitle>New energy community</DialogTitle>
+          <DialogDescription>
+            Group buildings under a shared transformer and local energy tariff.
+          </DialogDescription>
+        </DialogHeader>
 
-        <DialogBody className="m-0 px-5 py-4">
+        <DialogBody>
           <Form id="create-lec-form" onSubmit={handleSubmit} className="gap-3.5">
             {error && (
               <Alert variant="danger" size="compact">
@@ -121,17 +113,18 @@ export function CreateLecDialog({
             <Input
               id="lec-name"
               label="Community name"
+              inputSize="sm"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Campus LEC"
               required
               autoFocus
-              className="h-8 rounded-[7px] text-xs"
             />
 
             <Input
               id="transformer-capacity"
               label="Transformer capacity"
+              inputSize="sm"
               type="number"
               stepper
               value={capacity}
@@ -146,11 +139,11 @@ export function CreateLecDialog({
                 <FieldLegend variant="label" className="mb-0 text-xs font-medium text-(--text-soft)">
                   Member buildings
                 </FieldLegend>
-                <span className="rounded-[5px] bg-(--surface-subtle) px-2 py-0.5 font-mono text-[11px] tabular-nums text-(--text-muted)">
+                <span className="rounded-[6px] bg-(--surface-subtle) px-2 py-0.5 text-[11px] tabular-nums text-(--text-muted)">
                   {selectedBuildingIds.length} / {buildings.length} selected
                 </span>
               </div>
-              <div className="relative isolate flex max-h-[180px] flex-col gap-0.5 overflow-y-auto rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) p-1">
+              <div className="relative isolate flex max-h-[180px] flex-col gap-0.5 overflow-y-auto rounded-md border border-(--border-subtle) bg-(--surface-bg) p-1">
                 <SlidingHighlight items="[data-lec-building]" className="rounded-[6px] bg-(--surface-hover)" />
                 {buildings.length === 0 ? (
                   <EmptyState size="compact" icon={null} title="No buildings available" />
@@ -181,11 +174,11 @@ export function CreateLecDialog({
           </Form>
         </DialogBody>
 
-        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isPending} className="h-8 rounded-[7px] px-3 text-xs">
+        <DialogFooter>
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button type="submit" form="create-lec-form" size="sm" loading={isPending} className="h-8 min-w-20 rounded-[7px] px-3.5 text-xs" aria-live="polite">
+          <Button type="submit" form="create-lec-form" size="sm" loading={isPending} className="min-w-20" aria-live="polite">
             {isPending ? 'Creating…' : 'Create'}
           </Button>
         </DialogFooter>
