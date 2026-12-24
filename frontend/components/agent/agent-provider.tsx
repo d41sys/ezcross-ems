@@ -63,6 +63,8 @@ interface AgentContextValue {
   sendNextQueued: () => void
   /** Aborts the running turn; a no-op when the source cannot abort. */
   abort: () => Promise<void>
+  /** Opens the sign-in of the model's account; a no-op when the source has none. */
+  signInToModel: () => Promise<void>
   /** Sends answered open questions as one message; resolves false when nothing was sent. Rejects on transport failure. */
   answer: (pairs: readonly QuestionAnswer[]) => Promise<boolean>
   approvePlan: () => Promise<void>
@@ -427,6 +429,10 @@ export function AgentProvider({
     if (source.capabilities.abort) await source.abort()
   }, [source])
 
+  const signInToModel = useCallback(async () => {
+    await source.signInToModel?.()
+  }, [source])
+
   useEffect(() => {
     store.setQueuedCount(queue.length)
   }, [store, queue.length])
@@ -496,6 +502,7 @@ export function AgentProvider({
       queuePaused,
       sendNextQueued,
       abort,
+      signInToModel,
       answer,
       approvePlan,
       cancelRun,
@@ -535,6 +542,7 @@ export function AgentProvider({
       queuePaused,
       sendNextQueued,
       abort,
+      signInToModel,
       answer,
       approvePlan,
       cancelRun,

@@ -50,10 +50,22 @@ The agent panel talks to a small server in `harness/`, which needs [Bun](https:/
 
 ```bash
 cd harness && bun install
-EZC_SERVER_SECRET=... EZC_MODEL=omp/anthropic/claude-sonnet-5-6 bun packages/ezc-server/src/cli.ts
+EZC_SERVER_SECRET=... bun packages/ezc-server/src/cli.ts
 ```
 
-`omp/...` models use the Claude account that [omp](https://omp.sh) is signed in to on your computer, for your own local use. Your questions and the tool results go to Anthropic. A shared server needs an API key instead: `EZC_MODEL=anthropic/<model>` with `ANTHROPIC_API_KEY`. `EZC_MODEL=local/<model>` uses a model on your own machine.
+Then open the agent panel and choose **Continue with ChatGPT**. The agent runs on your ChatGPT plan through OpenAI's Codex, which is downloaded the first time (about 400 MB; needs Node.js). The login is kept in `~/.ezcross-agent/codex`, apart from a Codex you may already use.
+
+`EZC_MODEL` picks another model:
+
+| `EZC_MODEL` | Uses |
+|---|---|
+| `codex/default`, `codex/<model>` | Your ChatGPT plan (default) |
+| `anthropic/<model>`, `openai/<model>` | An API key in `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`; the choice for a shared server |
+| `local/<model>` | A model on your own machine |
+| `omp/<vendor>/<model>` | An account [omp](https://omp.sh) is signed in to |
+| `claude-code/default`, `claude-code/<model>` | Experimental: the Claude Code you installed and signed in to yourself |
+
+Except with `local/...`, your questions and the tool results go to the company behind the model. `codex`, `omp` and `claude-code` are for your own use on your own computer.
 
 ## Data
 

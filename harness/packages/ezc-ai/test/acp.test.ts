@@ -4,31 +4,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	type AssistantMessage,
-	createOmpAcpProvider,
-	createOmpModel,
+	claudeCodeAgent,
+	codexAgent,
+	createAcpModel,
+	createAcpProvider,
 	type Message,
-	type OmpAcpProvider,
+	ompAgent,
+	type AcpAgentProfile,
+	type AcpProvider,
 	type ToolCall,
 	type ToolResultMessage,
 	type UserMessage,
 } from "../src/index.ts";
 
-const FAKE = [process.execPath, new URL("./fixtures/fake-omp.ts", import.meta.url).pathname];
-const model = createOmpModel("anthropic/claude-test");
+const FAKE = [process.execPath, new URL("./fixtures/fake-acp-agent.ts", import.meta.url).pathname];
+const model = createAcpModel(ompAgent, "anthropic/claude-test");
 const tools = [{ name: "lookup", description: "Look a word up", parameters: { type: "object", properties: { word: { type: "string" } } } }];
 
 let dir: string;
-let provider: OmpAcpProvider;
+let provider: AcpProvider;
 
 beforeEach(() => {
-	dir = mkdtempSync(join(tmpdir(), "omp-test-"));
-	process.env.FAKE_OMP_LOG = join(dir, "log");
+	dir = mkdtempSync(join(tmpdir(), "acp-test-"));
+	process.env.FAKE_ACP_LOG = join(dir, "log");
 	process.env.EZC_SERVER_SECRET = "server-secret";
-	provider = createOmpAcpProvider({ command: FAKE });
+	provider = createAcpProvider(ompAgent, { command: FAKE });
 });
 afterEach(() => {
 	provider.close();
-	delete process.env.FAKE_OMP_LOG;
+	delete process.env.FAKE_ACP_LOG;
 	delete process.env.EZC_SERVER_SECRET;
 	rmSync(dir, { recursive: true, force: true });
 });
@@ -51,7 +55,7 @@ const ask = async (messages: Message[], signal?: AbortSignal): Promise<Assistant
 const text = (message: AssistantMessage) => message.content.map(part => (part.type === "text" ? part.text : "")).join("");
 const toolCall = (message: AssistantMessage): ToolCall => message.content.find(part => part.type === "toolCall") as ToolCall;
 
-describe("omp over ACP", () => {
+describe("ACP provider (omp)", () => {
 	it("streams a reply, reports usage and keeps one process for the conversation", async () => {
 		const stream = await provider.stream(model, { messages: [user("hi")], tools }, { sessionId: "a" });
 		const deltas: string[] = [];
@@ -69,7 +73,7 @@ describe("omp over ACP", () => {
 		await ask([user("hi")]);
 		const [start, session] = entries();
 		expect(start!.argv).toEqual(expect.arrayContaining(["--no-tools", "--offline", "--no-context-files"]));
-		expect(start!.secret).toBeNull();
+		expect(start!.env.EZC_SERVER_SECRET).toBeUndefined();
 		expect(session!.tools.map((tool: { name: string }) => tool.name)).toEqual(["lookup"]);
 		expect(session!.unauthorized).toBe(401);
 	});
@@ -91,6 +95,10 @@ describe("omp over ACP", () => {
 
 	it("keeps text that reaches us after the tool call in front of it", async () => {
 		expect(text(await ask([user("LATE")]))).toBe("before the call. ");
+	});
+
+	it("keeps two messages in a row apart", async () => {
+		expect(text(await ask([user("TWO-MESSAGES")]))).toBe("Checking first.\n\nDone.");
 	});
 
 	it("runs tool calls made at the same time one after the other", async () => {
@@ -130,7 +138,7 @@ describe("omp over ACP", () => {
 	});
 
 	it("says what to do when omp is not installed", async () => {
-		provider = createOmpAcpProvider({ command: ["no-such-omp"] });
+		provider = createAcpProvider(ompAgent, { command: ["no-such-omp"] });
 		expect((await ask([user("hi")])).errorMessage).toContain("Install omp");
 	});
 
@@ -158,7 +166,7 @@ describe("omp over ACP", () => {
 	});
 
 	it("stops an idle process", async () => {
-		provider = createOmpAcpProvider({ command: FAKE, idleMs: 20 });
+		provider = createAcpProvider(ompAgent, { command: FAKE, idleMs: 20 });
 		await ask([user("hi")]);
 		const { pid } = starts()[0]!;
 		// A real process has to end, so there is no clock to fake; the test's own timeout is the limit.
@@ -171,5 +179,85 @@ describe("omp over ACP", () => {
 		};
 		while (alive()) await Bun.sleep(5);
 		expect(provider.size()).toBe(0);
+	});
+});
+
+describe.each([
+	["codex", () => codexAgent(join(dir, "home")), "read-only"],
+	["claude-code", () => claudeCodeAgent, "default"],
+])("ACP provider (%s)", (kind, profile, mode) => {
+	let agent: AcpAgentProfile;
+	let onAuthRequired: number;
+
+	beforeEach(() => {
+		process.env.FAKE_ACP_KIND = kind;
+		process.env.CLAUDE_CODE_EXECUTABLE = "/usr/bin/true";
+		agent = profile();
+		onAuthRequired = 0;
+		provider = createAcpProvider(agent, { command: FAKE, onAuthRequired: () => onAuthRequired++ });
+	});
+	afterEach(() => {
+		for (const key of ["FAKE_ACP_KIND", "FAKE_ACP_LOGIN", "CLAUDE_CODE_EXECUTABLE", "OPENAI_API_KEY"]) delete process.env[key];
+	});
+	const signedIn = async () => {
+		if (kind === "codex") await provider.signIn(new AbortController().signal);
+	};
+
+	it("runs our tool through the harness, in a mode we set", async () => {
+		await signedIn();
+		const question = user("TOOL please");
+		const first = await ask([question]);
+		expect(toolCall(first)).toMatchObject({ name: "lookup", arguments: { word: "hello" } });
+		expect(text(await ask([question, first, result(toolCall(first), "4711")]))).toContain("4711");
+		expect(entries().find(entry => entry.option)!.option).toMatchObject({ configId: "mode", value: mode });
+	});
+
+	it("stops the agent when it reaches for a tool of its own", async () => {
+		await signedIn();
+		expect((await ask([user("OWN-TOOL")])).errorMessage).toContain("its own tool");
+		expect(provider.size()).toBe(0);
+	});
+
+	if (kind === "claude-code") {
+		it("offers no sign-in and takes no tools or settings from the user's installation", async () => {
+			await ask([user("hi")]);
+			expect(entries().find(entry => entry.meta)!.meta).toEqual({
+				systemPrompt: "Be brief.",
+				claudeCode: { options: { tools: [], settingSources: [], strictMcpConfig: true } },
+			});
+			await expect(provider.signIn(new AbortController().signal)).rejects.toThrow("no sign-in");
+		});
+		return;
+	}
+
+	it("asks for a sign-in, and works once it is done", async () => {
+		const refused = await ask([user("hi")]);
+		expect(refused.errorMessage).toContain("sign in with ChatGPT");
+		expect(onAuthRequired).toBe(1);
+		expect(agent.signIn!.isSignedIn()).toBe(false);
+
+		await provider.signIn(new AbortController().signal);
+		expect(entries().find(entry => entry.authenticate)!.authenticate).toEqual({ methodId: "chat-gpt" });
+		expect(agent.signIn!.isSignedIn()).toBe(true);
+		expect(text(await ask([user("hi")]))).toBe("Hello there");
+	});
+
+	it("reports a failed sign-in and ends one that was abandoned", async () => {
+		process.env.FAKE_ACP_LOGIN = "fail";
+		await expect(provider.signIn(new AbortController().signal)).rejects.toThrow("Sign-in did not complete");
+		process.env.FAKE_ACP_LOGIN = "hang";
+		const controller = new AbortController();
+		const pending = provider.signIn(controller.signal);
+		controller.abort();
+		await expect(pending).rejects.toThrow("stopped");
+	});
+
+	it("uses a home of its own and never a key from the environment", async () => {
+		process.env.OPENAI_API_KEY = "sk-not-for-codex";
+		await signedIn();
+		const { env } = starts()[0]!;
+		expect(env.CODEX_HOME).toBe(join(dir, "home"));
+		expect(env.OPENAI_API_KEY).toBeUndefined();
+		expect(JSON.parse(env.CODEX_CONFIG).features.shell_tool).toBe(false);
 	});
 });

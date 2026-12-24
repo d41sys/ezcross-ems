@@ -24,7 +24,7 @@
  * `connect(conversationId)` never loads history.
  */
 
-import { WIRE_PROTO, type ClientFrame } from '@/lib/agent/generated/ezc-wire.js'
+import { WIRE_PROTO, type ClientFrame, type SessionState } from '@/lib/agent/generated/ezc-wire.js'
 import { openAgentSocket, type OpenAgentSocketOptions } from '@/lib/api/agent'
 import { ApiError } from '@/lib/api/core'
 import type { AgentEntry, AgentFrame, AssistantContent, AssistantMessage, WireMessage } from './frames'
@@ -112,6 +112,17 @@ function createHostFrameMapper(): HostFrameMapper {
   const approvals = new Map<string, string>()
   /** `ask_user` question text → host question id and choices, in request order. */
   const asks = new Map<string, { id: string; choices: QuestionChoices }>()
+
+  let signIn = 'null'
+
+  /** The model's account state rides on every session status; only a change is news. */
+  const signInFrames = (state: SessionState | undefined): AgentFrame[] => {
+    const next = state?.signIn ?? null
+    const key = JSON.stringify(next)
+    if (key === signIn) return []
+    signIn = key
+    return [{ t: 'ems', kind: 'model-sign-in', signIn: next }]
+  }
 
   const questionsFrame = (): AgentFrame => {
     const questions = [...approvals.keys(), ...asks.keys()]
@@ -274,8 +285,11 @@ function createHostFrameMapper(): HostFrameMapper {
         case 'error':
           if (frame.code === 'prompt_failed') return failureFrames(frame.message, nextId('err'))
           return [{ t: 'event', event: { type: 'notice', level: 'error', message: frame.message } }]
-        // `welcome` only proves the protocol (the source checks it): the snapshot that follows carries the state.
-        // `state` is debounced and can trail the event stream, so it is not trusted for the working flag either.
+        // The snapshot after `welcome` carries the transcript and the working flag. `state` can trail the event
+        // stream, so neither is trusted for anything but the model's account.
+        case 'welcome':
+        case 'state':
+          return signInFrames(frame.state)
         // `bye` is connection control, handled by the source.
         default:
           return []
@@ -445,6 +459,7 @@ export function ezcWireSource(options: EzcWireSourceOptions): EzcWireSource {
       }
       attempt = 0
       setPhase('live')
+      out(mapper.map(frame))
       return
     }
     if (frame.t === 'snapshot') {
@@ -672,6 +687,10 @@ export function ezcWireSource(options: EzcWireSourceOptions): EzcWireSource {
 
     async cancelRun(_runId: number) {
       throw NOT_SUPPORTED('cancelRun')
+    },
+
+    async signInToModel() {
+      await sendOrThrow({ t: 'sign_in' })
     },
 
     async newConversation() {

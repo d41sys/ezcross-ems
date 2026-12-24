@@ -25,6 +25,7 @@ import type {
   SpecialistSnapshot,
   WireAgentEvent,
 } from './frames'
+import type { ModelSignInState } from './generated/ezc-wire.js'
 import type { QuestionChoices } from './questions'
 import {
   EMPTY_EDIT_HISTORY,
@@ -77,6 +78,8 @@ export interface AgentSnapshot {
   reasoningSummaries: ReadonlyMap<string, ReasoningSummary>
   /** Applied and undone agent edits for this conversation (oldest first). */
   editHistory: AgentEditHistory
+  /** Set while the model's account needs a sign-in; belongs to the connection, not to a conversation. */
+  modelSignIn: ModelSignInState | null
 }
 
 export const MAX_NOTICES = 50
@@ -120,6 +123,7 @@ export const INITIAL_SNAPSHOT: AgentSnapshot = Object.freeze({
   specialists: EMPTY_SPECIALISTS,
   reasoningSummaries: EMPTY_REASONING,
   editHistory: EMPTY_EDIT_HISTORY,
+  modelSignIn: null,
 })
 
 export interface AgentStoreOptions {
@@ -219,7 +223,7 @@ export class AgentStore {
 
   /** Drops all conversation state (phase kept), e.g. when switching threads. */
   reset(): void {
-    this.#next = { ...INITIAL_SNAPSHOT, phase: this.#next.phase }
+    this.#next = { ...INITIAL_SNAPSHOT, phase: this.#next.phase, modelSignIn: this.#next.modelSignIn }
     this.#commit()
   }
 
@@ -380,6 +384,9 @@ export class AgentStore {
           questions: frame.questions ? [...frame.questions] : null,
           questionChoices: frame.questions && frame.choices ? frame.choices : EMPTY_CHOICES,
         }
+        break
+      case 'model-sign-in':
+        this.#next = { ...s, modelSignIn: frame.signIn }
         break
       case 'run':
         this.#next = { ...s, run: frame.run }

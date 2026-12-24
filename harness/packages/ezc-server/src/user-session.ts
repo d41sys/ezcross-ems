@@ -12,6 +12,7 @@ import type { AgentMessage } from "@ezcross/ezc-core";
 import type { AgentSession, ApprovalDecision, ApprovalRequest, QuestionAnswer, QuestionRequest } from "@ezcross/ezc-harness";
 import type { ClientFrame, HostFrame, SessionState, WireMessage } from "@ezcross/ezc-wire";
 import { encodeFrame } from "@ezcross/ezc-wire";
+import type { ModelSignIn } from "./model-sign-in.ts";
 import { type MessageId, sessionEventToHostFrames, stamp } from "./session-events.ts";
 import type { RedeemedIdentity } from "./types.ts";
 
@@ -37,6 +38,7 @@ export interface BoundSocket {
 export class UserSession {
 	readonly identity: RedeemedIdentity;
 	readonly #createFresh: () => Promise<AgentSession>;
+	readonly #signIn: ModelSignIn | undefined;
 	readonly #sockets = new Map<string, BoundSocket>();
 	readonly #pending = new Map<string, PendingApproval>();
 	/** Approval-request frames not yet answered, in raise order; re-sent to sockets that attach later. */
@@ -51,10 +53,11 @@ export class UserSession {
 	/** Prompts and session switches queued or running. */
 	#queued = 0;
 
-	constructor(identity: RedeemedIdentity, session: AgentSession, createFresh: () => Promise<AgentSession>) {
+	constructor(identity: RedeemedIdentity, session: AgentSession, createFresh: () => Promise<AgentSession>, signIn?: ModelSignIn) {
 		this.identity = identity;
 		this.#session = session;
 		this.#createFresh = createFresh;
+		this.#signIn = signIn;
 		this.#unsubscribe = this.#subscribe(session);
 	}
 
@@ -188,6 +191,7 @@ export class UserSession {
 				provider: model.provider,
 				contextWindow: model.contextWindow,
 			},
+			...(this.#signIn?.state ? { signIn: this.#signIn.state } : {}),
 		};
 	}
 
@@ -258,6 +262,10 @@ export class UserSession {
 				return;
 			case "new_session":
 				this.#newSession(socketId);
+				return;
+			case "sign_in":
+				if (this.#signIn) void this.#signIn.start();
+				else this.send(socketId, { t: "error", message: "This model has no sign-in here", code: "sign_in_unavailable" });
 				return;
 			default: {
 				const _never: never = frame;

@@ -36,6 +36,7 @@ import { useAgent } from './agent-provider'
 import { AGENT_MOTION, AgentStatusGlyph, type AgentStatusTone } from './agent-primitives'
 import { AgentTranscript, FileDiffCard } from './agent-transcript'
 import { AgentsPanel } from './agents-panel'
+import { ModelSignInCard } from './model-sign-in-card'
 import { PlanReviewCard } from './plan-review-card'
 import { QuestionsCard } from './questions-card'
 import { RunProgressCard } from './run-progress-card'
@@ -168,6 +169,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     approvePlan,
     cancelRun,
     updateInput,
+    signInToModel,
     hasPendingApproval,
     pendingEditId,
     editError,
@@ -191,6 +193,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
   const reasoningSummaries = useAgentStore(s => s.reasoningSummaries)
   const activeTools = useAgentStore(s => s.activeTools)
   const working = useAgentStore(s => s.working)
+  const modelSignIn = useAgentStore(s => s.modelSignIn)
   const editHistory = useAgentEditHistory()
   const fieldOptions = useInputFieldOptions(cards, token)
   const [showThreads, setShowThreads] = useState(false)
@@ -673,6 +676,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
             />
           </div>
         )}
+        <ModelSignInCard signIn={modelSignIn} onSignIn={() => void signInToModel()} />
         <AgentComposer />
       </div>
 

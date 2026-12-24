@@ -2,7 +2,7 @@
   "wireProtocolVersion": 2,
   "typesSource": {
     "path": "harness/packages/ezc-wire/src/types.ts",
-    "sha256": "21f9afa23d630d6cdbf338db7970418cb3d55f7f296ffe6b4844728b8ff3bc76"
+    "sha256": "9e34925854c781b8381d56eae71495cb488589bb6f922962a76ef8c6dc4b3d18"
   },
   "coverage": {
     "clientFrameTypes": [
@@ -14,6 +14,7 @@
       "hello",
       "new_session",
       "prompt",
+      "sign_in",
       "steer"
     ],
     "hostFrameTypes": [
@@ -79,6 +80,15 @@
       "clientFrameCount": 7,
       "hostFrameCount": 24,
       "sha256": "93e557ac4b30d31f71f54db1ee62ca539acb9069d105070108b4e74645c09103"
+    },
+    {
+      "id": "05-model-sign-in",
+      "file": "05-model-sign-in.ndjson",
+      "description": "Model account sign-in: required, pending, a failed attempt, a second attempt, and done.",
+      "frameCount": 9,
+      "clientFrameCount": 3,
+      "hostFrameCount": 6,
+      "sha256": "625d27f35f35805969b8d286d7c463aa92f586fb8b18806d43d1cf125825a188"
     }
   ]
 }

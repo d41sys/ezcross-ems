@@ -548,6 +548,17 @@ function parseSessionState(value: unknown, path: string): SessionState {
 			contextWindow,
 		};
 	}
+	const signIn = own(value, "signIn");
+	if (signIn !== undefined) {
+		if (!isRecord(signIn)) throw new WireDecodeError("malformed", `${path}: signIn must be object`);
+		const account = own(signIn, "account");
+		const status = own(signIn, "status");
+		const error = own(signIn, "error");
+		if (!isString(account) || (status !== "required" && status !== "pending") || (error !== undefined && !isString(error))) {
+			throw new WireDecodeError("malformed", `${path}: signIn fields are invalid`);
+		}
+		state.signIn = { account, status, ...(error !== undefined ? { error } : {}) };
+	}
 	const contextUsage = own(value, "contextUsage");
 	if (contextUsage !== undefined) {
 		if (!isRecord(contextUsage)) {
@@ -899,6 +910,8 @@ function parseClientFrame(raw: Record<string, unknown>): ClientFrame {
 		}
 		case "new_session":
 			return { t: "new_session" };
+		case "sign_in":
+			return { t: "sign_in" };
 		default:
 			throw new WireDecodeError("unknown_frame", `unknown client frame t=${t}`, t);
 	}
@@ -918,7 +931,7 @@ const HOST_TAGS = new Set([
 	"bye",
 ]);
 
-const CLIENT_TAGS = new Set(["hello", "prompt", "approve", "deny", "answer", "abort", "steer", "followUp", "new_session"]);
+const CLIENT_TAGS = new Set(["hello", "prompt", "approve", "deny", "answer", "abort", "steer", "followUp", "new_session", "sign_in"]);
 
 /**
  * Encode a frame to a JSON string (no trailing newline).

@@ -41,7 +41,7 @@ export interface ServerConfig {
 	port: number;
 	backendUrl: string;
 	serverSecret: string;
-	/** `provider/modelId`, default `anthropic/claude-sonnet-4-5`; `omp/<vendor>/<id>` goes through a local `omp acp`. */
+	/** `provider/modelId`, default `codex/default`; `codex`, `claude-code` and `omp` are agents on this machine, reached over ACP. */
 	modelRef: string;
 	/** Accept ticket `dev` as a local smoke identity. */
 	devRedeem: boolean;

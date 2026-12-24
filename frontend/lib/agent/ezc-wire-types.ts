@@ -8,6 +8,7 @@ import type {
   HostFrame as WireHostFrame,
   ImageContent as HostImageBlock,
   QuestionOption as HostQuestionOption,
+  ModelSignInState,
   SessionState as HostSessionState,
   StopReason as HostStopReason,
   TextContent as HostTextBlock,
@@ -209,12 +210,19 @@ function parseActiveTool(value: unknown): HostActiveTool[] {
   ]
 }
 
+function parseSignIn(value: unknown): ModelSignInState | null {
+  if (!isRec(value) || !isStr(value.account) || (value.status !== 'required' && value.status !== 'pending')) return null
+  return { account: value.account, status: value.status, ...(isStr(value.error) ? { error: value.error } : {}) }
+}
+
 function parseState(value: unknown): HostSessionState | null {
   if (!isRec(value) || typeof value.isStreaming !== 'boolean') return null
+  const signIn = parseSignIn(value.signIn)
   return {
     isStreaming: value.isStreaming,
     queuedMessageCount: isNum(value.queuedMessageCount) ? value.queuedMessageCount : 0,
     ...(isStr(value.sessionId) ? { sessionId: value.sessionId } : {}),
+    ...(signIn ? { signIn } : {}),
   }
 }
 

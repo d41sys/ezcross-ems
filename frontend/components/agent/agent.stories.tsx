@@ -15,6 +15,7 @@ import { AgentComposer } from './agent-composer'
 import { AgentBlock, AgentStatusGlyph, type AgentStatusTone } from './agent-primitives'
 import { AgentThinking, AgentTurn } from './agent-transcript'
 import { FileDiffCard } from './file-diff-card'
+import { ModelSignInCard } from './model-sign-in-card'
 import { PlanReviewCard } from './plan-review-card'
 import { QuestionsCard } from './questions-card'
 import { RunProgressCard } from './run-progress-card'
@@ -79,6 +80,7 @@ const TONES: AgentStatusTone[] = ['done', 'active', 'pending', 'warning', 'faile
 /* ── Harness ────────────────────────────────────────────────────────── */
 
 interface SeedProps {
+  signIn?: boolean
   seeded?: AgentMessage[]
   plan?: AgentPlan
   /** Input cards seeded with the plan; defaults to the mixed-status fixture. */
@@ -125,6 +127,7 @@ function seedFrames(seed: SeedProps): AgentFrame[] {
     frames.push({ t: 'ems', kind: 'plan', plan: seed.plan })
   }
   if (seed.run) frames.push({ t: 'ems', kind: 'run', run: seed.run })
+  if (seed.signIn) frames.push({ t: 'ems', kind: 'model-sign-in', signIn: { account: 'ChatGPT', status: 'required' } })
   if (seed.questions) frames.push({ t: 'ems', kind: 'questions', questions: seed.questions })
   if (seed.pending) frames.push({ t: 'event', event: { type: 'agent_start' } })
 
@@ -529,6 +532,9 @@ export const Overview: Story = {
 /** Empty drawer: intro and suggested prompts above the composer. */
 export const DrawerEmpty: Story = { render: drawer() }
 
+/** First use: the model's account still needs a sign-in. */
+export const DrawerSignIn: Story = { render: drawer({ signIn: true }) }
+
 /** Expanded drawer (~720px) with the expand toggle pressed. */
 export const DrawerExpanded: Story = { render: drawer({ seeded: messages, expanded: true }) }
 
@@ -656,6 +662,23 @@ export const QuestionsCardStates: Story = {
     await expect(canvas.getAllByRole('tablist')).toHaveLength(5)
     await expect(canvas.getByRole('alert')).toHaveTextContent(/could not be sent/)
     await expect(canvas.getAllByText('Skipped').length).toBeGreaterThan(0)
+  },
+}
+
+/** The model's account needs a sign-in: to do, under way in the browser, and after a failed attempt. */
+export const ModelSignInStates: Story = {
+  decorators: [narrow],
+  render: () => (
+    <div className="flex flex-col gap-4">
+      <ModelSignInCard signIn={{ account: 'ChatGPT', status: 'required' }} onSignIn={() => {}} />
+      <ModelSignInCard signIn={{ account: 'ChatGPT', status: 'pending' }} onSignIn={() => {}} />
+      <ModelSignInCard signIn={{ account: 'ChatGPT', status: 'required', error: 'Sign-in did not complete' }} onSignIn={() => {}} />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(await canvas.findAllByRole('button', { name: 'Continue with ChatGPT' })).toHaveLength(2)
+    await expect(canvas.getByRole('alert')).toHaveTextContent(/did not complete/)
   },
 }
 

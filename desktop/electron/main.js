@@ -503,8 +503,8 @@ async function startServices() {
       ['src/cli.ts'],
       path.join(ROOT, 'harness', 'packages', 'ezc-server'),
       {
-        // Claude through the omp sign-in on this computer, so no API key is needed.
-        EZC_MODEL: process.env.EZC_MODEL || 'omp/anthropic/claude-sonnet-5-6',
+        // The user signs in with ChatGPT from the agent panel, so no API key is needed.
+        EZC_MODEL: process.env.EZC_MODEL || 'codex/default',
         EZC_BACKEND_URL: API,
         EZC_HOSTNAME: '127.0.0.1',
         EZC_PORT: String(AGENT_PORT),

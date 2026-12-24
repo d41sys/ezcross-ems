@@ -32,4 +32,6 @@ export interface AgentSource {
    * or the connection is not open. Sources without it are reset locally and reconnected.
    */
   newConversation?(): Promise<boolean>
+  /** Opens the sign-in of the model's account in the user's browser; progress arrives as frames. */
+  signInToModel?(): Promise<void>
 }

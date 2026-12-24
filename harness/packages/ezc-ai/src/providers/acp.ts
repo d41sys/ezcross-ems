@@ -1,17 +1,17 @@
 /**
- * `omp` provider: Claude (or any model omp is signed in to) through a local `omp acp` process.
+ * ACP provider: a model through an agent on this machine (omp, Codex, Claude Code; see `acp-agents.ts`).
  *
- * ACP (Agent Client Protocol) talks to a whole agent, not to a model, so omp runs its own loop. To keep
- * approval, Stop, claim check and audit in the harness, omp gets no tools of its own, only ours over MCP:
+ * ACP (Agent Client Protocol) talks to a whole agent, not to a model, so the agent runs its own loop. To keep
+ * approval, Stop, claim check and audit in the harness, it gets no tools of its own, only ours over MCP:
  * when it calls one, the current assistant message ends with that tool call, the harness loop decides and
- * runs it, and the result answers the MCP request still waiting in omp.
+ * runs it, and the result answers the MCP request still waiting in the agent.
  *
- * The harness transcript is the source of truth. Whenever the omp process and the transcript no longer line
+ * The harness transcript is the source of truth. Whenever the agent process and the transcript no longer line
  * up (Stop, a gate that ended the run, a restart, an idle process), the process is dropped and a new one gets
  * the conversation as text.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -29,44 +29,45 @@ import {
 	type Usage,
 } from "../types.ts";
 import { AssistantMessageEventStreamImpl } from "../utils/event-stream.ts";
+import { type AcpAgentProfile, type AcpLaunchContext, MCP_SERVER } from "./acp-agents.ts";
 
-export const OMP_PROVIDER = "omp";
-const OMP_API = "omp-acp";
-const MCP_SERVER = "ems";
-/** How omp names the tools of our MCP server. */
-const TOOL_PREFIX = `mcp__${MCP_SERVER}_`;
-const START_TIMEOUT_MS = 60_000;
+const ACP_API = "acp";
+/** The first start may have to download the agent. */
+const START_TIMEOUT_MS = 10 * 60_000;
 const IDLE_MS = 10 * 60_000;
 /** How long an MCP call waits for its `tool_call` update, which proves all text before it has arrived. */
 const ORDER_WAIT_MS = 1_000;
+/** JSON-RPC code ACP reserves for "sign in first". */
+const AUTH_REQUIRED = -32000;
 
-/**
- * `modelFallback: false`: otherwise omp answers a failed request with another vendor's model, and lab data goes
- * to a company the user did not choose. Magic keywords change the prompt behind the user's back.
- */
-const OMP_CONFIG = "retry:\n  modelFallback: false\nmagicKeywords:\n  enabled: false\n";
-
-export interface OmpAcpOptions {
-	/** Command that starts omp; tests pass a fake agent. */
-	command?: string[];
-	/** Stop an unused omp process after this long. */
+export interface AcpProviderOptions {
+	/** Replaces the profile's command; tests pass a fake agent. */
+	command?: readonly string[];
+	/** Stop an unused agent process after this long. */
 	idleMs?: number;
+	/** The agent refused a request because it has no valid account. */
+	onAuthRequired?: () => void;
 }
 
-export interface OmpAcpProvider {
+export interface AcpProvider {
 	stream: StreamFn;
-	/** Live omp processes. */
+	/**
+	 * Runs the profile's sign-in (it opens the user's browser) and resolves once the account is stored.
+	 * Aborting stops the agent, and with it the pending sign-in.
+	 */
+	signIn(signal: AbortSignal): Promise<void>;
+	/** Live agent processes that hold a conversation. */
 	size(): number;
 	close(): void;
 }
 
-/** Model entry for `omp/<vendor>/<id>`; limits are omp's to enforce. */
-export function createOmpModel(id: string): Model {
+/** Model entry for `<agent>/<id>`; limits are the agent's to enforce. */
+export function createAcpModel(agent: AcpAgentProfile, id: string): Model {
 	return {
 		id,
-		name: id,
-		api: OMP_API,
-		provider: OMP_PROVIDER,
+		name: id === "default" ? agent.name : id,
+		api: ACP_API,
+		provider: agent.id,
 		baseUrl: "",
 		reasoning: false,
 		input: ["text"],
@@ -76,26 +77,28 @@ export function createOmpModel(id: string): Model {
 	};
 }
 
+class AuthRequiredError extends Error {}
+
 type AgentItem =
 	| { type: "text" | "thinking"; text: string }
 	| { type: "tool"; call: ToolCall }
 	| { type: "end"; stopReason: string; usage: Usage }
-	| { type: "error"; message: string };
+	| { type: "error"; error: Error };
 
 interface RpcMessage {
 	id?: number | string;
 	method?: string;
 	params?: Record<string, unknown>;
 	result?: Record<string, unknown>;
-	error?: { message?: string };
+	error?: { code?: number; message?: string };
 }
 
 const textOf = (content: string | ReadonlyArray<{ type: string; text?: string }>): string =>
 	typeof content === "string" ? content : content.map(part => (part.type === "text" ? (part.text ?? "") : `[${part.type}]`)).join("\n");
 
 /**
- * omp expands `@path` in a prompt to the content of that file, even with every tool off, and runs a leading
- * `/command`. The full-width at sign reads the same to the model but names no file; the label takes the start.
+ * omp and Claude Code expand `@path` in a prompt to the content of that file, even with every tool off, and run
+ * a leading `/command`. The full-width at sign reads the same to the model but names no file; the label takes the start.
  */
 const safePrompt = (label: string, text: string): string => `${label}:\n${text.replaceAll("@", "＠")}`;
 
@@ -143,12 +146,13 @@ function toUsage(raw: unknown): Usage {
 	return usage;
 }
 
-function explain(message: string): string {
-	const cause = message.replace(/^Internal error: /, "");
-	return /\b401\b|api key|credential|log ?in|sign ?in/i.test(cause)
-		? `${cause} (omp may not be signed in: run "omp login" in a terminal, then send again)`
-		: cause;
-}
+const isAuthProblem = (error: Error): boolean =>
+	error instanceof AuthRequiredError || /\b401\b|api key|credential|log ?in|sign ?in/i.test(error.message);
+
+const explain = (error: Error, profile: AcpAgentProfile): string => {
+	const cause = error.message.replace(/^Internal error: /, "");
+	return isAuthProblem(error) ? `${cause} (${profile.name} may not be signed in: ${profile.signInHint})` : cause;
+};
 
 async function* readText(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
 	const reader = stream.getReader();
@@ -156,90 +160,93 @@ async function* readText(stream: ReadableStream<Uint8Array>): AsyncGenerator<str
 	for (let part = await reader.read(); !part.done; part = await reader.read()) yield decoder.decode(part.value, { stream: true });
 }
 
-/** One `omp acp` process holding one conversation. */
-class OmpAgent {
-	/** The tool call handed to the harness whose result omp is waiting for. */
+/** One agent process holding one conversation. */
+class AcpAgent {
+	/** The tool call handed to the harness whose result the agent is waiting for. */
 	awaiting: string | undefined;
 	busy = false;
 	closed = false;
 	idle: ReturnType<typeof setTimeout> | undefined;
+	readonly #profile: AcpAgentProfile;
+	readonly #launch: AcpLaunchContext;
 	readonly #process: Bun.Subprocess<"pipe", "pipe", "pipe">;
 	readonly #dir: string;
 	readonly #tools: readonly Tool[];
 	readonly #requests = new Map<number, { resolve: (result: Record<string, unknown>) => void; reject: (error: Error) => void }>();
-	readonly #toolNames = new Map<string, string>();
+	/** Announced calls that go to our MCP server. */
+	readonly #ourCalls = new Set<string>();
 	readonly #answers = new Map<string, (result: { content: unknown[]; isError: boolean }) => void>();
 	readonly #items: AgentItem[] = [];
 	#wake: (() => void) | undefined;
 	#nextId = 0;
 	#sessionId = "";
+	/** Id of the message the last text belongs to; unset after a prompt or a tool call. */
+	#textId: unknown;
 	#announced = 0;
 	#called = 0;
 	#onAnnounced = new Set<() => void>();
 	#stderr = "";
 
-	constructor(command: readonly string[], model: Model, context: Context) {
+	constructor(profile: AcpAgentProfile, command: readonly string[], model: Model, context: Context) {
+		this.#profile = profile;
 		this.#tools = context.tools ?? [];
-		this.#dir = mkdtempSync(join(tmpdir(), "ezc-omp-"));
-		const config = join(this.#dir, "omp.yml");
-		writeFileSync(config, OMP_CONFIG);
+		this.#dir = mkdtempSync(join(tmpdir(), "ezc-acp-"));
+		this.#launch = { model: model.id, system: (context.systemPrompt ?? []).join("\n\n"), dir: this.#dir };
 		const { EZC_SERVER_SECRET: _secret, ...env } = process.env;
 		try {
-			this.#process = Bun.spawn(
-				[
-					...command,
-					"acp",
-					// None of omp's own tools, and none of the user's extensions, memories, rules or context files.
-					"--no-tools",
-					"--no-lsp",
-					"--no-skills",
-					"--no-rules",
-					"--no-context-files",
-					"--no-session",
-					"--no-title",
-					"--offline",
-					// The harness asks the user; omp only has to confirm that the call is one of ours.
-					"--approval-mode",
-					"always-ask",
-					"--thinking",
-					"medium",
-					"--config",
-					config,
-					"--model",
-					model.id,
-					"--system-prompt",
-					(context.systemPrompt ?? []).join("\n\n"),
-				],
-				// No timeout: a tool call may wait for the user's approval for as long as it takes.
-				{ cwd: this.#dir, env: { ...env, OMP_MCP_TIMEOUT_MS: "0" }, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
-			);
+			const { args = [], env: changes } = profile.launch(this.#launch);
+			this.#process = Bun.spawn([...command, ...args], {
+				cwd: this.#dir,
+				env: { ...env, ...changes },
+				stdin: "pipe",
+				stdout: "pipe",
+				stderr: "pipe",
+			});
 		} catch (error) {
 			rmSync(this.#dir, { recursive: true, force: true });
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				throw new Error(`"${command[0]}" was not found. Install omp and sign in, or set EZC_MODEL to another model.`);
-			}
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`"${command[0]}" was not found. ${profile.install}`);
 			throw error;
 		}
 		void this.#readStdout();
 		void this.#readStderr();
-		void this.#process.exited.then(code => this.#fail(`omp stopped (exit code ${code}). ${this.#stderr.trim()}`.trim()));
+		void this.#process.exited.then(code => this.#fail(`${profile.name} stopped (exit code ${code}). ${this.#stderr.trim()}`.trim()));
 	}
 
 	async start(mcpUrl: string, mcpToken: string): Promise<void> {
-		const timer = setTimeout(() => this.#fail("omp did not start in time."), START_TIMEOUT_MS);
-		try {
-			await this.#request("initialize", {
-				protocolVersion: 1,
-				clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-				clientInfo: { name: "ezc-server", version: "0.1.0" },
-			});
+		await this.#inTime(async () => {
+			await this.#initialize();
+			const meta = this.#profile.sessionMeta?.(this.#launch);
 			const session = await this.#request("session/new", {
 				cwd: this.#dir,
 				mcpServers: [
 					{ type: "http", name: MCP_SERVER, url: mcpUrl, headers: [{ name: "Authorization", value: `Bearer ${mcpToken}` }] },
 				],
+				...(meta ? { _meta: meta } : {}),
 			});
 			this.#sessionId = String(session.sessionId);
+			const { mode } = this.#profile;
+			if (mode) await this.#request("session/set_config_option", { sessionId: this.#sessionId, configId: "mode", value: mode });
+		});
+	}
+
+	/** No time limit once the browser is open: the user may take as long as they need. */
+	async signIn(methodId: string): Promise<void> {
+		await this.#inTime(() => this.#initialize());
+		await this.#request("authenticate", { methodId });
+	}
+
+	async #initialize(): Promise<void> {
+		await this.#request("initialize", {
+			protocolVersion: 1,
+			clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+			clientInfo: { name: "ezc-server", version: "0.1.0" },
+		});
+	}
+
+	async #inTime(task: () => Promise<void>): Promise<void> {
+		const timer = setTimeout(() => this.#fail(`${this.#profile.name} did not start in time.`), START_TIMEOUT_MS);
+		try {
+			await task();
 		} finally {
 			clearTimeout(timer);
 		}
@@ -247,9 +254,10 @@ class OmpAgent {
 
 	prompt(text: string): void {
 		this.busy = true;
+		this.#textId = undefined;
 		this.#request("session/prompt", { sessionId: this.#sessionId, prompt: [{ type: "text", text }] }).then(
 			result => this.#push({ type: "end", stopReason: String(result.stopReason), usage: toUsage(result.usage) }),
-			(error: Error) => this.#push({ type: "error", message: error.message }),
+			(error: Error) => this.#push({ type: "error", error }),
 		);
 	}
 
@@ -301,17 +309,17 @@ class OmpAgent {
 		this.closed = true;
 		clearTimeout(this.idle);
 		this.#process.kill();
-		for (const { reject } of this.#requests.values()) reject(new Error("omp was stopped."));
+		for (const { reject } of this.#requests.values()) reject(this.#stopped());
 		this.#requests.clear();
 		for (const answer of this.#answers.values()) answer({ content: [{ type: "text", text: "The run was stopped." }], isError: true });
 		this.#answers.clear();
-		this.#push({ type: "error", message: "omp was stopped." });
+		this.#push({ type: "error", error: this.#stopped() });
 		rmSync(this.#dir, { recursive: true, force: true });
 	}
 
 	async #callTool(params: Record<string, unknown>): Promise<{ content: unknown[]; isError: boolean }> {
 		await this.#textBefore(++this.#called);
-		const id = `omp_${crypto.randomUUID()}`;
+		const id = `acp_${crypto.randomUUID()}`;
 		const { promise, resolve } = Promise.withResolvers<{ content: unknown[]; isError: boolean }>();
 		this.#answers.set(id, resolve);
 		this.#push({
@@ -343,8 +351,12 @@ class OmpAgent {
 
 	#fail(message: string): void {
 		if (this.closed) return;
-		this.#push({ type: "error", message });
+		this.#push({ type: "error", error: new Error(message) });
 		this.close();
+	}
+
+	#stopped(): Error {
+		return new Error(`${this.#profile.name} was stopped.`);
 	}
 
 	#send(message: Record<string, unknown>): void {
@@ -354,7 +366,7 @@ class OmpAgent {
 	}
 
 	#request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-		if (this.closed) return Promise.reject(new Error("omp was stopped."));
+		if (this.closed) return Promise.reject(this.#stopped());
 		const id = ++this.#nextId;
 		const { promise, resolve, reject } = Promise.withResolvers<Record<string, unknown>>();
 		this.#requests.set(id, { resolve, reject });
@@ -389,7 +401,10 @@ class OmpAgent {
 		if (message.method === undefined) {
 			const request = this.#requests.get(Number(message.id));
 			this.#requests.delete(Number(message.id));
-			if (message.error) request?.reject(new Error(message.error.message ?? "omp reported an error"));
+			if (message.error) {
+				const text = message.error.message ?? `${this.#profile.name} reported an error`;
+				request?.reject(message.error.code === AUTH_REQUIRED ? new AuthRequiredError(text) : new Error(text));
+			}
 			else request?.resolve(message.result ?? {});
 			return;
 		}
@@ -403,35 +418,40 @@ class OmpAgent {
 	#answerRequest(message: RpcMessage): Record<string, unknown> {
 		if (message.method !== "session/request_permission") return { error: { code: -32601, message: "Not supported" } };
 		const params = message.params as { toolCall?: { toolCallId?: string }; options?: Array<{ optionId: string; kind: string }> };
-		const ours = this.#toolNames.get(params.toolCall?.toolCallId ?? "")?.startsWith(TOOL_PREFIX);
+		const ours = this.#ourCalls.has(params.toolCall?.toolCallId ?? "");
 		const option = params.options?.find(candidate => candidate.kind === (ours ? "allow_once" : "reject_once"));
 		return { result: { outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" } } };
 	}
 
 	#onUpdate(update: Record<string, unknown>): void {
 		const content = update.content as { type?: string; text?: string } | undefined;
-		if (update.sessionUpdate === "agent_message_chunk" && content?.text) this.#push({ type: "text", text: content.text });
+		if (update.sessionUpdate === "agent_message_chunk" && content?.text) {
+			// Codex may send several messages in a row, each with its own id and nothing between them.
+			const separate = this.#textId !== undefined && this.#textId !== update.messageId;
+			this.#textId = update.messageId;
+			this.#push({ type: "text", text: separate ? `\n\n${content.text}` : content.text });
+		}
 		else if (update.sessionUpdate === "agent_thought_chunk" && content?.text) this.#push({ type: "thinking", text: content.text });
 		else if (update.sessionUpdate === "tool_call") {
-			const name = String(update.name ?? update.title);
-			if (!name.startsWith(TOOL_PREFIX)) {
-				// `--no-tools` failed us (a changed omp): never let it act on this machine.
-				this.#fail(`omp tried to use its own tool "${name}", which is not allowed.`);
+			if (!this.#profile.isOurTool(update)) {
+				// The lock-down failed us (a changed agent): never let it act on this machine.
+				this.#fail(`${this.#profile.name} tried to use its own tool "${String(update.name ?? update.title)}", which is not allowed.`);
 				return;
 			}
-			this.#toolNames.set(String(update.toolCallId), name);
+			this.#ourCalls.add(String(update.toolCallId));
+			this.#textId = undefined;
 			this.#announced++;
 			for (const check of this.#onAnnounced) check();
 		}
 	}
 }
 
-export function createOmpAcpProvider(options: OmpAcpOptions = {}): OmpAcpProvider {
-	const command = options.command ?? ["omp"];
+export function createAcpProvider(profile: AcpAgentProfile, options: AcpProviderOptions = {}): AcpProvider {
+	const command = options.command ?? profile.command;
 	const idleMs = options.idleMs ?? IDLE_MS;
-	const agents = new Map<string, OmpAgent>();
-	/** MCP bearer token → the omp process that owns it. */
-	const tokens = new Map<string, OmpAgent>();
+	const agents = new Map<string, AcpAgent>();
+	/** MCP bearer token → the agent process that owns it. */
+	const tokens = new Map<string, AcpAgent>();
 	let server: Bun.Server<undefined> | undefined;
 
 	const mcpUrl = (): string => {
@@ -449,14 +469,14 @@ export function createOmpAcpProvider(options: OmpAcpOptions = {}): OmpAcpProvide
 		return `http://127.0.0.1:${server.port}/mcp`;
 	};
 
-	const drop = (key: string, agent: OmpAgent): void => {
+	const drop = (key: string, agent: AcpAgent): void => {
 		agent.close();
 		for (const [token, owner] of tokens) if (owner === agent) tokens.delete(token);
 		if (agents.get(key) === agent) agents.delete(key);
 	};
 
 	/** The process to read the next message from, already prompted or answered. */
-	const advance = async (key: string, model: Model, context: Context, signal?: AbortSignal): Promise<OmpAgent> => {
+	const advance = async (key: string, model: Model, context: Context, signal?: AbortSignal): Promise<AcpAgent> => {
 		const { results, text } = unanswered(context.messages);
 		const current = agents.get(key);
 		if (current && !current.closed) {
@@ -472,7 +492,7 @@ export function createOmpAcpProvider(options: OmpAcpOptions = {}): OmpAcpProvide
 		}
 		if (current) drop(key, current);
 
-		const agent = new OmpAgent(command, model, context);
+		const agent = new AcpAgent(profile, command, model, context);
 		const token = crypto.randomUUID() + crypto.randomUUID();
 		agents.set(key, agent);
 		tokens.set(token, agent);
@@ -484,7 +504,7 @@ export function createOmpAcpProvider(options: OmpAcpOptions = {}): OmpAcpProvide
 			// A process that died says why in its queue; the request only knows that it was cut off.
 			const failure = agent.closed && !signal?.aborted ? await agent.next() : undefined;
 			drop(key, agent);
-			throw failure?.type === "error" ? new Error(failure.message) : error;
+			throw failure?.type === "error" ? failure.error : error;
 		} finally {
 			signal?.removeEventListener("abort", onAbort);
 		}
@@ -510,7 +530,7 @@ export function createOmpAcpProvider(options: OmpAcpOptions = {}): OmpAcpProvide
 			stopReason: "stop",
 			timestamp: startedAt,
 		};
-		let agent: OmpAgent | undefined;
+		let agent: AcpAgent | undefined;
 		const onAbort = () => {
 			if (agent) drop(key, agent);
 		};
@@ -534,7 +554,7 @@ export function createOmpAcpProvider(options: OmpAcpOptions = {}): OmpAcpProvide
 			out.push({ type: "start", partial: draft });
 			while (true) {
 				const item = await agent.next();
-				if (item.type === "error") throw new Error(item.message);
+				if (item.type === "error") throw item.error;
 				if (item.type === "end") {
 					agent.busy = false;
 					if (item.stopReason !== "end_turn" && item.stopReason !== "max_tokens") {
@@ -575,9 +595,11 @@ export function createOmpAcpProvider(options: OmpAcpOptions = {}): OmpAcpProvide
 			if (agent) drop(key, agent);
 			const aborted = signal?.aborted === true;
 			draft.stopReason = aborted ? "aborted" : "error";
-			// omp repeats a provider error as if the model had said it.
+			// An agent may repeat a provider error as if the model had said it.
 			if (!aborted) draft.content = [];
-			draft.errorMessage = aborted ? "Request was aborted" : explain(error instanceof Error ? error.message : String(error));
+			const cause = error instanceof Error ? error : new Error(String(error));
+			draft.errorMessage = aborted ? "Request was aborted" : explain(cause, profile);
+			if (!aborted && isAuthProblem(cause)) options.onAuthRequired?.();
 			draft.duration = Date.now() - startedAt;
 			out.push({ type: "error", reason: draft.stopReason, error: draft });
 		} finally {
@@ -592,6 +614,19 @@ export function createOmpAcpProvider(options: OmpAcpOptions = {}): OmpAcpProvide
 			const out = new AssistantMessageEventStreamImpl();
 			void run(model, context, streamOptions, out);
 			return out;
+		},
+		async signIn(signal) {
+			if (!profile.signIn) throw new Error(`${profile.name} has no sign-in of its own.`);
+			signal.throwIfAborted();
+			const agent = new AcpAgent(profile, command, createAcpModel(profile, "default"), { messages: [] });
+			const onAbort = () => agent.close();
+			signal.addEventListener("abort", onAbort, { once: true });
+			try {
+				await agent.signIn(profile.signIn.methodId);
+			} finally {
+				signal.removeEventListener("abort", onAbort);
+				agent.close();
+			}
 		},
 		size: () => agents.size,
 		close() {

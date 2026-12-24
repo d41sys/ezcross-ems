@@ -11,7 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ServerConfig } from "./types.ts";
 
-const DEFAULT_MODEL = "anthropic/claude-sonnet-4-5";
+const DEFAULT_MODEL = "codex/default";
 const DEFAULT_PORT = 8787;
 const DEFAULT_BACKEND_URL = "http://127.0.0.1:8000";
 

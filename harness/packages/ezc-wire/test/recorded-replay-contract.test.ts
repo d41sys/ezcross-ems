@@ -59,6 +59,7 @@ const ALL_CLIENT_FRAME_TAGS: Record<ClientFrame["t"], true> = {
 	followUp: true,
 	answer: true,
 	new_session: true,
+	sign_in: true,
 };
 
 const ALL_HOST_FRAME_TAGS: Record<HostFrame["t"], true> = {
