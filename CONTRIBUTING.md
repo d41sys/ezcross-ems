@@ -37,18 +37,17 @@ pnpm dev
 ## Branches & Workflow
 
 ```
-feature branch ──PR──▶ dev ──PR──▶ main ──▶ release PR ──▶ vX.Y.Z tag + GHCR images
+feature branch ──PR──▶ main ──▶ release PR ──▶ vX.Y.Z tag + GitHub release
 ```
 
 | Branch | Purpose | Rules |
 |--------|---------|-------|
-| `main` | Released, deployable | PR only, CI green, no force-push |
-| `dev` | Integration | required check `ci` (GitHub Actions), no force-push |
+| `main` | Integration, always deployable | PR only, `ci` green, no force-push |
 | `feat/<issue>-<slug>` | Feature | e.g. `feat/19-algorithm-guide` |
 | `fix/<issue>-<slug>` | Bug fix | e.g. `fix/73-forecast-accuracy-test` |
 | `chore/`, `ci/`, `docs/`, `refactor/` | Other work | same `<issue>-<slug>` form |
 
-Branch from `dev`. Every branch references a GitHub issue; merged branches are deleted automatically.
+Branch from `main`. Every branch references a GitHub issue; merged branches are deleted automatically.
 
 ## Code Style
 
@@ -97,9 +96,9 @@ cd frontend && pnpm test:e2e
 
 1. Pick or open an issue (use the Bug / Feature / Task form) on the [Roadmap project](https://github.com/users/d41sys/projects/4). State the result a reviewer should be able to observe.
 2. Before implementing changes that are hard to undo, agree on the plan in the issue. For example, settle units, time resolution, and whether old simulation results stay readable before changing their format. For UI changes where the intended interaction is unclear, align on a sketch or screenshot first.
-3. Branch from `dev`, write tests first, and implement. Open a PR into `dev` with `Closes #<issue>` and record how you verified the result using the PR template.
-4. Push the branch; GitHub Actions runs `.github/workflows/ci.yml` on the PR. Fix every failure; `dev` branch protection requires its `ci` check.
-5. Squash-merge feature and fix PRs. For branch synchronization (`main` → `dev`) and milestone promotion (`dev` → `main`), use a merge commit to preserve shared ancestry; squashing would leave the source commits outside the destination's history.
+3. Branch from `main`, write tests first, and implement. Open a PR into `main` with `Closes #<issue>` and record how you verified the result using the PR template.
+4. Push the branch; GitHub Actions runs `.github/workflows/ci.yml` on the PR. Fix every failure and merge only when `ci` is green; GitHub does not block the merge for you.
+5. Squash-merge every PR.
 
 In review, check the riskiest part of the change yourself even if CI and agent review pass. When the same mistake recurs, add a focused regression test or lint rule if it can catch the mistake reliably.
 
@@ -112,8 +111,8 @@ All CI/CD runs on GitHub Actions; nothing runs locally or from git hooks.
 
 | Workflow | When | What it does |
 |---------|------|--------------|
-| `ci.yml` | Every PR into `dev` or `main` | `backend`: `uv sync --frozen`, pip-audit (warn-only), ruff, mypy (blocking), Alembic, pytest + coverage with Postgres/Redis services. `frontend`: lint, typecheck, audit (warn-only), vitest, Storybook tests, build. `harness`: bun test, tsc. `graph`: import-cycle check, vulture (warn-only). `title`: Conventional Commits PR title. `ci` fails if any of them failed; `dev` requires `ci` |
-| `release.yml` | Every push to `main` | Release Please maintains the release PR; once it is merged, tags `vX.Y.Z`, publishes the GitHub release, and pushes backend/frontend images (`:<tag>`, `:<sha>`, `:latest`) to GHCR |
+| `ci.yml` | Every PR into `main` | `backend`: `uv sync --frozen`, pip-audit (warn-only), ruff, mypy (blocking), Alembic, pytest + coverage with Postgres/Redis services. `frontend`: lint, typecheck, audit (warn-only), vitest, Storybook tests, build. `harness`: bun test, tsc. `graph`: import-cycle check, vulture (warn-only). `title`: Conventional Commits PR title. `ci` fails if any of them failed |
+| `release.yml` | Every push to `main` | Release Please maintains the release PR; once it is merged, tags `vX.Y.Z` and publishes the GitHub release. No container images are built |
 | Dependabot | Weekly | Grouped minor/patch updates per ecosystem; majors separately |
 
 Quarantined tests are listed in the `pytest` step of `ci.yml` and tracked in #73. The stochastic `validation` suite (`pytest -m validation`) runs manually.
