@@ -7,6 +7,7 @@ import {
   Badge,
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -179,24 +180,21 @@ export function DatasetGridEditor({
       <DialogContent
         ref={focusTrapRef}
         size="2xl"
-        className="h-[calc(100dvh-2.5rem)] max-h-[880px] flex-col gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
+        className="h-[calc(100dvh-2.5rem)] max-h-[880px]"
       >
-        <DialogHeader className="shrink-0 gap-1.5 border-b border-(--border-subtle) p-6">
-          <Text variant="eyebrow" tone="muted">
-            Dataset
-          </Text>
-          <DialogTitle className="text-xl leading-snug">{name || dataset.name}</DialogTitle>
-          <Stack direction="row" align="center" gap={2}>
+        <DialogHeader icon={<FileSpreadsheet />}>
+          <div className="flex flex-wrap items-center gap-2">
+            <DialogTitle className="text-lg">{name || dataset.name}</DialogTitle>
             <Badge variant={CATEGORY_BADGE[category] ?? 'neutral'} size="sm">
               {CATEGORY_LABEL[category]}
             </Badge>
-            <Text mono variant="caption" tone="soft">
-              {dataset.file_type} · {formatBytes(dataset.file_size_bytes)}
-            </Text>
-          </Stack>
+          </div>
+          <Text mono variant="caption" tone="muted">
+            {dataset.file_type} · {formatBytes(dataset.file_size_bytes)}
+          </Text>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto p-6">
+        <DialogBody className="flex flex-col gap-8 p-6">
           <section
             aria-label="Metadata & settings"
             className={cn(
@@ -214,6 +212,7 @@ export function DatasetGridEditor({
                     id="edit-dataset-name"
                     label="Name"
                     aria-label="Dataset name"
+                    inputSize="sm"
                     value={name}
                     error={nameError ?? undefined}
                     onChange={(e) => {
@@ -221,7 +220,6 @@ export function DatasetGridEditor({
                       setNameError(null)
                     }}
                     placeholder="Dataset name"
-                    className="h-8 rounded-[7px] text-xs"
                   />
                   <Field className="gap-1.5">
                     <FieldLabel htmlFor="edit-dataset-category" className="text-xs font-medium text-(--text-soft)">Category</FieldLabel>
@@ -229,7 +227,7 @@ export function DatasetGridEditor({
                       <SelectTrigger
                         id="edit-dataset-category"
                         aria-label="Dataset category"
-                        className="h-8 rounded-[7px] px-2.5 text-xs"
+                        className="text-xs"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -373,19 +371,19 @@ export function DatasetGridEditor({
                 </Table>
             )}
           </section>
-        </div>
+        </DialogBody>
 
-        <DialogFooter className="flex-row shrink-0 items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
+        <DialogFooter>
           {savedFeedback && (
             <Text role="status" size="xs" tone="success" className="mr-auto">
               Metadata updated successfully.
             </Text>
           )}
-          <Button type="button" variant="outline" size="sm" onClick={onClose} className="h-8 rounded-[7px] px-3 text-xs">
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
             Close
           </Button>
           {!readOnly && (
-            <Button type="button" size="sm" onClick={() => void handleSave()} loading={saving} disabled={!dirty} className="h-8 rounded-[7px] px-3.5 text-xs">
+            <Button type="button" size="sm" onClick={() => void handleSave()} loading={saving} disabled={!dirty}>
               Save changes
             </Button>
           )}

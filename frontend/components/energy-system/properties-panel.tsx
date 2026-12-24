@@ -277,7 +277,7 @@ export function PropertiesPanel({
     <aside className={getEditorSidePanelClass({ expanded: isExpanded })}>
       <div className="sticky top-0 z-10 shrink-0 border-b border-(--border-subtle) bg-(--surface-bg)">
         <div className="flex items-center px-3.5 py-3">
-          <div className={cn('mr-2.5 flex size-7 shrink-0 items-center justify-center rounded-[7px]', KIND_COLOR[nodeKind], !state.enabled && 'opacity-40')}>
+          <div className={cn('mr-2.5 flex size-7 shrink-0 items-center justify-center rounded-md', KIND_COLOR[nodeKind], !state.enabled && 'opacity-40')}>
             {KIND_ICON[nodeKind]}
           </div>
           <div className="min-w-0 grow">
@@ -375,7 +375,7 @@ export function PropertiesPanel({
             value={state.description ?? `${KIND_LABEL[nodeKind]} parameters and operating assumptions for this component.`}
             onChange={(event: ChangeEvent<HTMLTextAreaElement>) => onChange(nodeId, { description: event.target.value })}
             placeholder="Add description..."
-            className="min-h-[48px] resize-none whitespace-pre-wrap rounded-[7px] border-transparent bg-(--surface-subtle) px-2.5 py-1.5 text-xs leading-[18px] text-(--text-soft) shadow-none"
+            className="min-h-[48px] resize-none whitespace-pre-wrap rounded-md border-transparent bg-(--surface-subtle) px-2.5 py-1.5 text-xs leading-[18px] text-(--text-soft) shadow-none"
             rows={2}
             aria-label="Node description"
           />

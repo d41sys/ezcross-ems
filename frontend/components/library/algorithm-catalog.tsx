@@ -99,7 +99,7 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
           title={title}
           description={description}
           actions={
-            <Button asChild size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
+            <Button asChild size="sm">
               <Link href={start.href}>
                 <Plus aria-hidden="true" />
                 {start.label}
@@ -147,14 +147,14 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
           aria-label="Loading algorithms"
         >
           <div className="mb-3 flex items-center gap-2">
-            <Skeleton className="size-7 rounded-[7px]" />
+            <Skeleton className="size-7 rounded-md" />
             <Skeleton className="h-4 w-40 rounded" />
           </div>
           <div className="grid gap-2.5 md:grid-cols-2">
-            <Skeleton className="h-20 w-full rounded-[9px]" />
-            <Skeleton className="h-20 w-full rounded-[9px]" />
-            <Skeleton className="h-20 w-full rounded-[9px]" />
-            <Skeleton className="h-20 w-full rounded-[9px]" />
+            <Skeleton className="h-20 w-full rounded-lg" />
+            <Skeleton className="h-20 w-full rounded-lg" />
+            <Skeleton className="h-20 w-full rounded-lg" />
+            <Skeleton className="h-20 w-full rounded-lg" />
           </div>
         </div>
       )}
@@ -181,7 +181,7 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
             <div className="flex min-w-0 items-center gap-2.5">
               <span
                 aria-hidden="true"
-                className="flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
               >
                 <ServiceIcon className="size-3.5" />
               </span>
@@ -191,7 +191,7 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
                     {engine.name}
                   </Text>
                   {algorithms !== null && (
-                    <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+                    <span className="rounded-[6px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
                       {algorithms.length}
                     </span>
                   )}
@@ -216,11 +216,11 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
                 {algorithms.map((algorithm) => (
                   <li
                     key={algorithm.id}
-                    className="flex items-start gap-3 rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) px-3.5 py-3 transition-[border-color,background-color] duration-150 hover:border-(--border-default) hover:bg-(--surface-subtle)/40"
+                    className="flex items-start gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) px-3.5 py-3 transition-colors duration-150 hover:border-(--border-default)"
                   >
                     <span
                       aria-hidden="true"
-                      className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-subtle) text-(--text-muted)"
+                      className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-subtle) text-(--text-muted)"
                     >
                       <ServiceIcon className="size-3.5" />
                     </span>
@@ -234,7 +234,7 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
                           size="xs"
                           mono
                           tone="muted"
-                          className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[10px]"
+                          className="rounded-[6px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px]"
                         >
                           {algorithm.id}
                         </Text>

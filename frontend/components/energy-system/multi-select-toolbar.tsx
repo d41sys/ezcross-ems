@@ -19,7 +19,7 @@ interface MultiSelectToolbarProps {
 
 export function MultiSelectToolbar({ count, onAction }: MultiSelectToolbarProps) {
   return (
-    <div className="pointer-events-auto flex items-center gap-2.5 rounded-[10px] border border-(--border-default) bg-(--surface-bg) px-3 py-1.5 shadow-none">
+    <div className="pointer-events-auto flex items-center gap-2.5 rounded-lg border border-(--border-default) bg-(--surface-bg) px-3 py-1.5 shadow-none">
       <Text as="span" size="xs" weight="medium" mono className="whitespace-nowrap text-(--text-default)">
         {count} selected
       </Text>

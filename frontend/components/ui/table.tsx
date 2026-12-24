@@ -54,7 +54,7 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
       data-slot="table-frame"
       className={cn(
         "relative w-full overflow-hidden",
-        framed && "rounded-[9px] border border-(--border-subtle) bg-(--surface-bg)",
+        framed && "rounded-md border border-(--border-subtle) bg-(--surface-bg)",
       )}
     >
       <div

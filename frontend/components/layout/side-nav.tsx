@@ -121,7 +121,7 @@ export function isCurrent(item: NavItem, pathname: string) {
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)'
 // Names stay in the page and are clipped by the row, so the rail and the list are one layout at two widths.
 const ROW = cn(
-  'flex h-8 shrink-0 items-center gap-2.5 overflow-hidden rounded-[7px] border border-transparent px-2 text-xs whitespace-nowrap transition-colors duration-150 [&_svg]:size-4 [&_svg]:shrink-0',
+  'flex h-8 shrink-0 items-center gap-2.5 overflow-hidden rounded-md border border-transparent px-2 text-xs whitespace-nowrap transition-colors duration-150 [&_svg]:size-4 [&_svg]:shrink-0',
   FOCUS,
 )
 const IDLE = 'text-(--text-soft) hover:text-(--text-default)'
@@ -157,13 +157,13 @@ export function SideNav() {
           aria-label={navCollapsed ? 'Open the left panel' : 'Close the left panel'}
           aria-expanded={!navCollapsed}
           className={cn(
-            'hidden size-7 shrink-0 rounded-[7px] text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default) lg:flex [&_svg]:size-3.5',
+            'hidden size-7 shrink-0 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default) lg:flex [&_svg]:size-3.5',
             !navCollapsed && 'order-last ml-auto',
           )}
         >
           {navCollapsed ? <SidebarOpenWorkbenchIcon aria-hidden="true" /> : <SidebarCloseWorkbenchIcon aria-hidden="true" />}
         </Button>
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-(--interactive-primary-bg) text-(--interactive-primary-text)">
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-(--interactive-primary-bg) text-(--interactive-primary-text)">
           <EnvironmentsIcon className="size-3.5" aria-hidden="true" />
         </span>
         {!navCollapsed && (
@@ -182,7 +182,7 @@ export function SideNav() {
       <nav aria-label="Environment navigation" className="relative isolate flex flex-col gap-0.5">
         <SlidingHighlight
           items="[data-slot=side-nav-item]:not([aria-current=page])"
-          className="rounded-[7px] bg-(--surface-hover)"
+          className="rounded-md bg-(--surface-hover)"
         />
         {environmentNav(environmentId).map((group, index) => (
           <Fragment key={group[0].label}>

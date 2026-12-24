@@ -44,26 +44,15 @@ export function RenameEnvironmentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && !isSaving && onClose()}>
-      <DialogContent
-        size="sm"
-        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
-      >
-        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
-          <span
-            aria-hidden="true"
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
-          >
-            <Pencil className="size-4" />
-          </span>
-          <DialogHeader className="gap-0.5 pr-0">
-            <DialogTitle className="text-base leading-tight">Rename environment</DialogTitle>
-            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
-              Update the display name for this site.
-            </DialogDescription>
-          </DialogHeader>
-        </div>
+      <DialogContent size="sm">
+        <DialogHeader icon={<Pencil />}>
+          <DialogTitle>Rename environment</DialogTitle>
+          <DialogDescription>
+            Update the display name for this site.
+          </DialogDescription>
+        </DialogHeader>
 
-        <DialogBody className="m-0 px-5 py-4">
+        <DialogBody>
           <Form
             id="rename-env-form"
             onSubmit={() => {
@@ -73,19 +62,19 @@ export function RenameEnvironmentDialog({
             <Input
               id="rename-env-name"
               label="Environment name"
+              inputSize="sm"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Environment name"
               autoFocus
               required
               minLength={1}
-              className="h-8 rounded-[7px] text-xs"
             />
           </Form>
         </DialogBody>
 
-        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSaving} className="h-8 rounded-[7px] px-3 text-xs">
+        <DialogFooter>
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={isSaving}>
             Cancel
           </Button>
           <Button
@@ -94,7 +83,6 @@ export function RenameEnvironmentDialog({
             size="sm"
             disabled={!canSave}
             loading={isSaving}
-            className="h-8 rounded-[7px] px-3.5 text-xs"
           >
             {isSaving ? 'Saving…' : 'Save'}
           </Button>

@@ -437,7 +437,7 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
               value={String(activeComparisonId ?? '')}
               onValueChange={(value) => setSelectedComparisonId(Number(value))}
             >
-              <SelectTrigger aria-label="Comparison" className="h-7 w-fit min-w-52 rounded-[7px] text-xs">
+              <SelectTrigger aria-label="Comparison" className="w-fit min-w-52 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

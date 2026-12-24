@@ -88,6 +88,7 @@ export function WorkspaceInvitesCard({
           <div className="flex-1">
             <Input
               label="Email address"
+              inputSize="sm"
               type="email"
               autoComplete="email"
               placeholder="name@example.com"
@@ -95,7 +96,6 @@ export function WorkspaceInvitesCard({
               onChange={(e: ChangeEvent<HTMLInputElement>) =>
                 setDraft((prev) => ({ ...prev, email: e.target.value }))
               }
-              className="h-8 rounded-[7px] text-xs"
             />
           </div>
           <div className="flex flex-col gap-1.5 sm:w-36">
@@ -108,7 +108,7 @@ export function WorkspaceInvitesCard({
               value={draft.role}
               onValueChange={(role) => setDraft((prev) => ({ ...prev, role: role as WorkspaceRole }))}
             >
-              <SelectTrigger id="invite-role-select" aria-label="Invite role" className="h-8 rounded-[7px] text-xs">
+              <SelectTrigger id="invite-role-select" aria-label="Invite role" className="text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -120,7 +120,7 @@ export function WorkspaceInvitesCard({
               </SelectContent>
             </Select>
           </div>
-          <Button type="submit" size="sm" className="h-8 shrink-0 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" disabled={!draft.email.trim() || sending}>
+          <Button type="submit" size="sm" className="shrink-0" disabled={!draft.email.trim() || sending}>
             <MailPlus aria-hidden="true" />
             Send invite
           </Button>

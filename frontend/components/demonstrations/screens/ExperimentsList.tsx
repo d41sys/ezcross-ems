@@ -117,7 +117,7 @@ export function ExperimentsList({ token }: { token: string }) {
   }
 
   const newRunAction = (
-    <Button asChild size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
+    <Button asChild size="sm">
       <Link href="/optimization/new" animation="none">
         <Plus aria-hidden="true" />
         New run
@@ -189,13 +189,14 @@ export function ExperimentsList({ token }: { token: string }) {
                   }}
                   placeholder="Search runs…"
                   aria-label="Search optimization runs"
-                  className="h-7 rounded-[7px] pl-8 text-xs"
+                  inputSize="sm"
+              className="pl-8"
                 />
               </div>
               <Button
                 variant="outline"
                 size="icon-sm"
-                className="size-7 rounded-[7px] border-(--border-default) bg-(--surface-bg) text-(--text-muted) hover:text-(--text-default)"
+                className="border-(--border-default) bg-(--surface-bg) text-(--text-muted) hover:text-(--text-default)"
                 aria-label="Refresh list"
                 title="Refresh list"
                 onClick={reload}
@@ -290,7 +291,7 @@ export function ExperimentsList({ token }: { token: string }) {
                   animate={{ opacity: 1, y: 0 }}
                   exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
                   transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                  className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[9px] border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-3.5 py-2.5"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-(--interactive-selected-border) bg-(--interactive-selected-bg) px-3.5 py-2.5"
                 >
                   <div className="flex items-center gap-2.5">
                     <Text as="span" size="xs" weight="semibold" className="whitespace-nowrap text-(--accent-text)">
@@ -310,7 +311,7 @@ export function ExperimentsList({ token }: { token: string }) {
                   </div>
 
                   {compareSel.length >= 2 ? (
-                    <Button asChild size="sm" className="h-7 rounded-[7px] px-3 text-xs">
+                    <Button asChild size="sm">
                       <Link href="/optimization/compare" animation="none">
                         Compare selected ({compareSel.length}) →
                       </Link>

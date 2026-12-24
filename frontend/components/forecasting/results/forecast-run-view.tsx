@@ -130,7 +130,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
             loading={!experiment && !run.error}
             actions={
               completed && results ? (
-                <Button type="button" variant="outline" size="sm" className="h-8 rounded-[7px]" onClick={() => void handleDownload()}>
+                <Button type="button" variant="outline" size="sm" onClick={() => void handleDownload()}>
                   <Download aria-hidden="true" />
                   Download CSV
                 </Button>

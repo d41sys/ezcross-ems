@@ -64,7 +64,7 @@ export function EnvLoadingBar() {
         className="pointer-events-none absolute top-14 left-[calc(var(--side-w,0px)+0.625rem)] flex flex-col gap-1.5 rounded-xl border border-(--border-subtle) bg-(--surface-bg) p-1.5"
       >
         {Array.from({ length: 5 }, (_, i) => (
-          <Skeleton key={i} className="size-7 rounded-[7px]" />
+          <Skeleton key={i} className="size-7 rounded-md" />
         ))}
       </div>
 
@@ -97,7 +97,7 @@ export function EnvLoadingBar() {
       {/* Floating bottom view-toggle silhouette */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] flex items-center gap-1 rounded-[9px] border border-(--border-subtle) bg-(--surface-bg) p-1"
+        className="pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] flex items-center gap-1 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-1"
       >
         <Skeleton className="size-6 rounded-[6px]" />
         <Skeleton className="size-6 rounded-[6px]" />

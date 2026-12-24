@@ -156,7 +156,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
           title="Forecasting workbench"
           description="Create, schedule, profile, and review typed forecasts for demand, generation, and price."
           actions={
-            <Button asChild size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
+            <Button asChild size="sm">
               <NextLink href="/forecasting/new">
                 <Plus aria-hidden="true" />
                 New forecast
@@ -228,7 +228,8 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
               }}
               placeholder="Search forecasts…"
               aria-label="Search forecasts"
-              className="h-7 rounded-[7px] pl-8 text-xs"
+              inputSize="sm"
+              className="pl-8"
             />
           </div>
         </div>
@@ -248,7 +249,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
               }
               action={
                 tasks.length === 0 ? (
-                  <Button asChild size="sm" className="h-7 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
+                  <Button asChild size="sm">
                     <NextLink href="/forecasting/new">
                       <Plus aria-hidden="true" />
                       Create forecast

@@ -81,31 +81,21 @@ export function CreateProjectEnvModal({ onClose, token: tokenProp }: CreateProje
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !loading) onClose() }}>
-      <DialogContent
-        size="md"
-        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
-      >
-        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
-          <span
-            aria-hidden="true"
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
-          >
-            <Layers className="size-4" />
-          </span>
-          <DialogHeader className="gap-0.5 pr-0">
-            <DialogTitle className="text-base leading-tight">New environment</DialogTitle>
-            <DialogDescription className="text-xs leading-normal text-(--text-muted) text-pretty">
-              A low-voltage grid for energy communities, buildings and assets.
-            </DialogDescription>
-          </DialogHeader>
-        </div>
+      <DialogContent size="md">
+        <DialogHeader icon={<Layers />}>
+          <DialogTitle>New environment</DialogTitle>
+          <DialogDescription className="text-pretty">
+            A low-voltage grid for energy communities, buildings and assets.
+          </DialogDescription>
+        </DialogHeader>
 
-        <DialogBody className="m-0 px-5 py-4">
+        <DialogBody>
           <Form id="create-env-form" onSubmit={handleSubmit} className="gap-4">
             <Input
               label="Name"
               aria-label="Environment name"
               aria-required="true"
+              inputSize="sm"
               value={name}
               onChange={(e) => { setName(e.target.value); if (nameError) setNameError('') }}
               error={nameError || undefined}
@@ -113,7 +103,6 @@ export function CreateProjectEnvModal({ onClose, token: tokenProp }: CreateProje
               autoComplete="off"
               autoFocus
               maxLength={200}
-              className="h-8 rounded-[7px] text-xs"
             />
             <Textarea
               label="Description"
@@ -124,17 +113,17 @@ export function CreateProjectEnvModal({ onClose, token: tokenProp }: CreateProje
               placeholder="e.g. 320 households with rooftop PV and a community battery"
               rows={3}
               maxLength={2000}
-              className="resize-none rounded-[7px] text-xs"
+              className="resize-none text-xs"
             />
             {submitError ? <Alert variant="danger" size="compact" description={submitError} /> : null}
           </Form>
         </DialogBody>
 
-        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
-          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={loading} className="h-8 rounded-[7px] px-3 text-xs">
+        <DialogFooter>
+          <Button type="button" variant="outline" size="sm" onClick={onClose} disabled={loading}>
             Cancel
           </Button>
-          <Button type="submit" form="create-env-form" size="sm" loading={loading} className="h-8 gap-1.5 rounded-[7px] px-3.5 text-xs [&_svg]:size-3.5">
+          <Button type="submit" form="create-env-form" size="sm" loading={loading}>
             {loading ? null : <Plus aria-hidden="true" />}
             Create environment
           </Button>

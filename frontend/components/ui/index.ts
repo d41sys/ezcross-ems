@@ -71,7 +71,7 @@ export {
   ConfirmDialog,
   type ConfirmDialogProps,
 } from './dialog'
-export type { DialogContentProps } from './dialog'
+export type { DialogContentProps, DialogHeaderProps } from './dialog'
 export { Alert, AlertTitle, AlertDescription } from './alert'
 export { EmptyState, type EmptyStateProps } from './empty-state'
 export {

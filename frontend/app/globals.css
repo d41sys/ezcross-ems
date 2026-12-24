@@ -977,17 +977,13 @@
   transform: none;
 }
 
-/* ── Card hover: transition hook only — background must not change on hover ── */
+/* ── Card hover: darken border only — background fill must not change on hover (DESIGN.md) ── */
 .card-hover {
-  transition: background-color 0.16s ease-out, border-color 0.16s ease-out;
+  transition: border-color 0.16s ease-out;
 }
 
 .card-hover:hover {
-  background-color: color-mix(in srgb, var(--surface-default) 92%, var(--interactive-ghost-hover));
-}
-
-.dark .card-hover:hover {
-  background-color: color-mix(in srgb, var(--surface-default) 92%, var(--interactive-ghost-hover));
+  border-color: var(--border-strong);
 }
 
 /* ── Once-inspired docs shell recipes ── */

@@ -72,7 +72,7 @@ import { cn } from "@/lib/utils";
 import { getLatestCompletedRunForRow } from "@/lib/simulation-runs";
 import { EnergyTimeSeriesLink } from './energy-time-series-link'
 
-const TOOLBAR_SELECT_CLASS = 'h-7 w-auto min-w-32 gap-2 rounded-[7px] text-xs'
+const TOOLBAR_SELECT_CLASS = 'w-auto min-w-32 gap-2 text-xs'
 
 interface SimKpis {
   self_consumption_rate?: number;
@@ -148,11 +148,11 @@ export function VisualizationLoadingSkeleton() {
     >
       <div className="flex shrink-0 items-center gap-2 rounded-xl border border-(--border-default) bg-(--surface-bg) px-3.5 py-2.5">
         <Skeleton className="h-4 w-28" />
-        <Skeleton className="ml-2 h-7 w-40 rounded-[7px]" />
-        <Skeleton className="h-7 w-20 rounded-[7px]" />
-        <Skeleton className="h-7 w-40 rounded-[7px]" />
-        <Skeleton className="ml-auto h-7 w-24 rounded-[7px]" />
-        <Skeleton className="h-7 w-18 rounded-[7px]" />
+        <Skeleton className="ml-2 h-7 w-40 rounded-md" />
+        <Skeleton className="h-7 w-20 rounded-md" />
+        <Skeleton className="h-7 w-40 rounded-md" />
+        <Skeleton className="ml-auto h-7 w-24 rounded-md" />
+        <Skeleton className="h-7 w-18 rounded-md" />
       </div>
       <div className="grid min-h-0 flex-1 grid-rows-2 gap-3">
         <SkeletonChart />
@@ -706,7 +706,7 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
           {run && <Badge status={run.status.toLowerCase()} size="xs" />}
         </div>
         {run?.status === 'COMPLETED' && token && (
-          <Button size="sm" variant="outline" className="h-7 gap-1.5 rounded-[7px] px-2.5 text-xs [&_svg]:size-3.5" onClick={() => {
+          <Button size="sm" variant="outline" onClick={() => {
             void downloadEnvironmentRun(envId, run.id, token).catch(() => setError('Failed to export this run.'))
           }}>
             <Download aria-hidden="true" />
@@ -1080,7 +1080,6 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
               type="button"
               variant={comparisonMode ? 'secondary' : 'outline'}
               size="sm"
-              className="h-7 rounded-[7px] px-2.5 text-xs"
               onClick={() => setComparisonMode((prev) => !prev)}
               aria-pressed={comparisonMode}
             >
@@ -1104,7 +1103,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
         <div className="ml-auto flex items-center gap-1.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 rounded-[7px] px-2.5 text-xs [&_svg]:size-3.5">
+              <Button type="button" variant="outline" size="sm">
                 <Download aria-hidden="true" />
                 Export
                 <ChevronDown aria-hidden="true" />
@@ -1123,7 +1122,6 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
             onClick={handlePlot}
             disabled={isPlotting || simulationOptions.length === 0}
             size="sm"
-            className="h-7 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5"
             loading={isPlotting}
           >
             {!isPlotting && <Play aria-hidden="true" />}

@@ -87,13 +87,13 @@ export function DatasetsPanel({ datasetId }: { datasetId?: string }) {
           description="Upload, preview, and manage measured time-series CSV files for forecasting and optimisation."
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <Button asChild variant="outline" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5">
+              <Button asChild variant="outline" size="sm">
                 <Link href="/dashboard/market-prices">
                   <Euro aria-hidden="true" />
                   Fetch Day-Ahead Prices
                 </Link>
               </Button>
-              <Button type="button" size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setUploadOpen(true)}>
+              <Button type="button" size="sm" onClick={() => setUploadOpen(true)}>
                 <UploadCloud aria-hidden="true" />
                 Upload dataset
               </Button>

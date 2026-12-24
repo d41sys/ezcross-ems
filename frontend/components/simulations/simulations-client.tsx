@@ -156,7 +156,7 @@ export function SimulationsClient({ envId, simulationId }: { envId: number; simu
             description="Evaluate PV and battery sizing across this environment's scenarios."
             back={simulationId === undefined ? undefined : { href: `/environments/${envId}/simulations`, label: 'All experiments' }}
             actions={
-              <Button size="sm" className="h-8 gap-1.5 rounded-[7px] px-3 text-xs [&_svg]:size-3.5" onClick={() => setShowModal(true)}>
+              <Button size="sm" onClick={() => setShowModal(true)}>
                 <Plus aria-hidden="true" />
                 New experiment
               </Button>

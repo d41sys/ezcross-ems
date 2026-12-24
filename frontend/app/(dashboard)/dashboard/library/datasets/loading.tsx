@@ -12,7 +12,7 @@ export default function DatasetsLoading() {
     >
       <div className="flex w-full flex-col gap-3">
         <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5">
-          <PageHeader title="Datasets" size="sm" loading actions={<Skeleton className="h-8 w-32 rounded-[7px]" />} stats={STATS} />
+          <PageHeader title="Datasets" size="sm" loading actions={<Skeleton className="h-7 w-32 rounded-md" />} stats={STATS} />
         </div>
         <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5">
           <SkeletonTable rows={5} columns={5} />

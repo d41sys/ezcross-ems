@@ -170,7 +170,7 @@ export function WorkspaceInventory({ token, onClose }: WorkspaceInventoryProps) 
       <header className="flex shrink-0 flex-col gap-2.5 border-b border-(--border-subtle) px-3.5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-md border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)">
               <InventoryWorkbenchIcon className="size-3.5" aria-hidden="true" />
             </span>
             <div className="flex min-w-0 items-baseline gap-2">

@@ -113,42 +113,31 @@ export function ScheduleCreateDialog({ open, token, onClose, onCreated }: Schedu
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        size="lg"
-        className="gap-0 overflow-hidden rounded-xl border-(--border-default) p-0 shadow-none"
-      >
-        <div className="flex shrink-0 items-start gap-3 border-b border-(--border-subtle) px-5 py-4 pr-12">
-          <span
-            aria-hidden="true"
-            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle) text-(--accent-text)"
-          >
-            <Calendar className="size-4" />
-          </span>
-          <DialogHeader className="gap-0.5 pr-0">
-            <DialogTitle className="text-base leading-tight">Create a schedule</DialogTitle>
-            <DialogDescription className="text-xs leading-normal text-(--text-muted)">
-              Define a recurring experiment run dispatched by the Celery beat worker.
-            </DialogDescription>
-          </DialogHeader>
-        </div>
+      <DialogContent size="lg">
+        <DialogHeader icon={<Calendar />}>
+          <DialogTitle>Create a schedule</DialogTitle>
+          <DialogDescription>
+            Define a recurring experiment run dispatched by the Celery beat worker.
+          </DialogDescription>
+        </DialogHeader>
 
-        <DialogBody className="m-0 flex flex-col gap-3.5 px-5 py-4">
+        <DialogBody className="flex flex-col gap-3.5">
           {formError && <Alert variant="danger" size="compact" description={formError} />}
 
           {/* Schedule Name */}
           <Input
             id="schedule-name"
             label="Name"
+            inputSize="sm"
             placeholder="Daily forecast"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            className="h-8 rounded-[7px] text-xs"
           />
 
           {/* Schedule type: option switch + the matching timing field */}
           <div className="flex flex-col gap-1.5">
             <FieldLabel id="schedule-type-label" className="text-xs font-medium text-(--text-soft)">Schedule type</FieldLabel>
-            <div className="flex flex-col gap-3 rounded-[10px] border border-(--border-subtle) bg-(--surface-bg) p-3.5">
+            <div className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
               <ToggleGroup
                 type="single"
                 size="sm"
@@ -156,7 +145,7 @@ export function ScheduleCreateDialog({ open, token, onClose, onCreated }: Schedu
                 value={scheduleMode}
                 onValueChange={(v) => v && setScheduleMode(v as 'interval' | 'cron')}
                 aria-label="Schedule type"
-                className="h-8 w-full"
+                className="w-full"
               >
                 <ToggleGroupItem value="interval" className="text-xs">
                   Interval
@@ -170,6 +159,7 @@ export function ScheduleCreateDialog({ open, token, onClose, onCreated }: Schedu
                 <Collapse open={scheduleMode === 'interval'} innerClassName="-m-1 p-1">
                   <Input
                     id="schedule-interval"
+                    inputSize="sm"
                     type="number"
                     stepper
                     min={60}
@@ -186,10 +176,11 @@ export function ScheduleCreateDialog({ open, token, onClose, onCreated }: Schedu
                   <Input
                     id="schedule-cron"
                     label="Cron expression"
+                    inputSize="sm"
                     value={newCron}
                     onChange={(e) => setNewCron(e.target.value)}
                     placeholder="0 6 * * *"
-                    className="h-8 rounded-[7px] font-mono text-xs"
+                    className="font-mono"
                     hint={
                       formatCron(newCron) ??
                       '5-field cron: minute hour day month weekday (e.g. 0 6 * * 1-5)'
@@ -208,14 +199,13 @@ export function ScheduleCreateDialog({ open, token, onClose, onCreated }: Schedu
           />
         </DialogBody>
 
-        <DialogFooter className="flex-row items-center justify-end gap-2 border-t border-(--border-subtle) bg-(--surface-subtle)/40 px-5 py-3">
+        <DialogFooter>
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => handleOpenChange(false)}
             disabled={submitting}
-            className="h-8 rounded-[7px] px-3 text-xs"
           >
             Cancel
           </Button>
@@ -224,7 +214,6 @@ export function ScheduleCreateDialog({ open, token, onClose, onCreated }: Schedu
             size="sm"
             loading={submitting}
             onClick={() => void handleCreate()}
-            className="h-8 rounded-[7px] px-3.5 text-xs"
           >
             Create schedule
           </Button>

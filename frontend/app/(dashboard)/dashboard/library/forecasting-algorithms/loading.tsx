@@ -12,13 +12,13 @@ export default function ForecastingAlgorithmsLoading() {
     >
       <div className="flex w-full flex-col gap-3">
         <div className="rounded-xl border border-(--border-default) bg-(--surface-bg) px-4 py-3.5">
-          <PageHeader title="Forecasting algorithms" size="sm" loading actions={<Skeleton className="h-8 w-28 rounded-[7px]" />} stats={STATS} />
+          <PageHeader title="Forecasting algorithms" size="sm" loading actions={<Skeleton className="h-7 w-28 rounded-md" />} stats={STATS} />
         </div>
         <div className="grid gap-2.5 rounded-xl border border-(--border-default) bg-(--surface-bg) p-3.5 md:grid-cols-2">
-          <Skeleton className="h-20 w-full rounded-[9px]" />
-          <Skeleton className="h-20 w-full rounded-[9px]" />
-          <Skeleton className="h-20 w-full rounded-[9px]" />
-          <Skeleton className="h-20 w-full rounded-[9px]" />
+          <Skeleton className="h-20 w-full rounded-lg" />
+          <Skeleton className="h-20 w-full rounded-lg" />
+          <Skeleton className="h-20 w-full rounded-lg" />
+          <Skeleton className="h-20 w-full rounded-lg" />
         </div>
       </div>
     </div>
