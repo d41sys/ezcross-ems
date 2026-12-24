@@ -208,7 +208,7 @@ export function QuestionsCard({ questions, choices, onSubmit, initialAnswers, in
                   Change blocked until answered. Allow or deny to continue.
                 </Alert>
               )}
-              <Text as="p" variant="body" className="leading-5">
+              <Text as="p" variant="body" className="break-words leading-5">
                 {question}
               </Text>
               {isApproval && (
@@ -296,10 +296,10 @@ function ReviewList({
               Q{i + 1}
             </Text>
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <Text as="span" variant="body" className="leading-5">
+              <Text as="span" variant="body" className="break-words leading-5">
                 {question}
               </Text>
-              <Text as="span" size="sm" tone={isAnswered(i) ? 'default' : 'muted'} className={cn('leading-5', !isAnswered(i) && 'italic')}>
+              <Text as="span" size="sm" tone={isAnswered(i) ? 'default' : 'muted'} className={cn('break-words leading-5', !isAnswered(i) && 'italic')}>
                 {isAnswered(i) ? answers[i]!.trim() : 'Skipped'}
               </Text>
             </span>

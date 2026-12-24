@@ -6,11 +6,11 @@ const withBundleAnalyzer = withBundleAnalyzerSetup({ enabled: process.env.ANALYZ
 const apiUrl = (process.env.API_URL ?? 'http://localhost:8000')
   .trim().replace(/\/+$/, '').replace(/(?:\/api\/v1)+$/, '')
 
-// ezc-server WebSocket (agent wire source); only allowed when the drawer is built to use it.
+// ezc-server WebSocket (agent wire source); not allowed when the drawer is built for the REST source.
 const ezcWireUrl =
-  process.env.NEXT_PUBLIC_EZC_WIRE_SOURCE === '1' || process.env.NEXT_PUBLIC_EZC_WIRE_SOURCE === 'true'
-    ? ` ${process.env.NEXT_PUBLIC_EZC_SERVER_URL || 'ws://127.0.0.1:8787'}`
-    : ''
+  process.env.NEXT_PUBLIC_EZC_WIRE_SOURCE === '0' || process.env.NEXT_PUBLIC_EZC_WIRE_SOURCE === 'false'
+    ? ''
+    : ` ${process.env.NEXT_PUBLIC_EZC_SERVER_URL || 'ws://127.0.0.1:8787'}`
 
 // Report-only CSP — tighten to enforced once violations are reviewed
 const cspReportOnly = [

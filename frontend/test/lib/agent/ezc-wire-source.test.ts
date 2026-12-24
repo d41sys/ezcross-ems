@@ -618,16 +618,9 @@ describe('connection lifecycle', () => {
 })
 
 describe('source selection flag', () => {
-  it('only "1" and "true" enable the wire source', () => {
-    expect(['1', 'true', 'TRUE', '0', 'false', '', undefined].map(v => isEzcWireSourceEnabled(v))).toEqual([
-      true,
-      true,
-      false,
-      false,
-      false,
-      false,
-      false,
-    ])
+  it('uses the wire source unless it is switched off', () => {
+    expect(['1', 'true', '', undefined].every(v => isEzcWireSourceEnabled(v))).toBe(true)
+    expect(['0', 'false'].some(v => isEzcWireSourceEnabled(v))).toBe(false)
   })
 })
 

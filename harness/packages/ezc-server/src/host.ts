@@ -10,8 +10,11 @@
 import {
 	AuthStorage,
 	createLocalModel,
+	createOmpAcpProvider,
+	createOmpModel,
 	getModel,
 	LOCAL_PROVIDER,
+	OMP_PROVIDER,
 	resolveLocalBaseUrl,
 	streamSimple,
 	type Model,
@@ -72,16 +75,12 @@ function resolveModel(config: ServerConfig): Model {
 	const { provider, modelId } = parseModelRef(config.modelRef);
 	// Local servers are not in the static catalog; build the entry from EZC_LOCAL_BASE_URL, as `ezc run` does.
 	if (provider === LOCAL_PROVIDER) return createLocalModel(modelId, resolveLocalBaseUrl());
+	if (provider === OMP_PROVIDER) return createOmpModel(modelId);
 	const model = getModel(provider as Provider, modelId);
 	if (!model) {
 		throw new Error(`Unknown model ${config.modelRef}`);
 	}
 	return model;
-}
-
-function resolveStreamFn(config: ServerConfig): StreamFn {
-	if (config.streamFn) return config.streamFn;
-	return (model, context, options) => streamSimple(model, context, options);
 }
 
 function buildSessionFactory(config: ServerConfig, auth: AuthStorage): SessionFactory {
@@ -136,7 +135,8 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 
 	const auth = new AuthStorage();
 	const model = resolveModel(config);
-	const streamFn = resolveStreamFn(config);
+	const omp = model.provider === OMP_PROVIDER ? createOmpAcpProvider() : undefined;
+	const streamFn: StreamFn = config.streamFn ?? omp?.stream ?? streamSimple;
 	const redeem: RedeemTicket =
 		config.redeemTicket ??
 		createRedeemTicket({
@@ -259,6 +259,7 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 			for (const timer of closeTimers) clearTimeout(timer);
 			closeTimers.clear();
 			hub.closeAll();
+			omp?.close();
 			server.stop(true);
 		},
 		sessionCount: () => hub.sessionCount(),

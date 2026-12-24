@@ -15,6 +15,12 @@ function main(): void {
 	const server = startServer(config);
 	console.log(`ezc-server listening on ${server.url} (port ${server.port})`);
 	console.log(`backend=${config.backendUrl} model=${config.modelRef} devRedeem=${config.devRedeem}`);
+	for (const signal of ["SIGINT", "SIGTERM"] as const) {
+		process.once(signal, () => {
+			server.stop();
+			process.exit(0);
+		});
+	}
 }
 
 main();

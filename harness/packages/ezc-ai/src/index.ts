@@ -26,3 +26,4 @@ export {
 	streamSimpleOpenAIChat,
 } from "./providers/openai-chat.ts";
 export * from "./local-models.ts";
+export * from "./providers/omp-acp.ts";

@@ -44,6 +44,17 @@ Demo login: `demo@digires.eu` / `demo1234`
 
 The browser uses `/api/v1` on the frontend's origin. If FastAPI is not on port 8000, set `API_URL` in the frontend environment before starting `pnpm dev` or running `pnpm build`. Direct API clients can keep calling FastAPI.
 
+### Agent
+
+The agent panel talks to a small server in `harness/`, which needs [Bun](https://bun.sh). The desktop app starts it for you after one `cd harness && bun install`. For the browser version, put the same random `EZC_SERVER_SECRET` in `backend/.env` and in this command:
+
+```bash
+cd harness && bun install
+EZC_SERVER_SECRET=... EZC_MODEL=omp/anthropic/claude-sonnet-5-6 bun packages/ezc-server/src/cli.ts
+```
+
+`omp/...` models use the Claude account that [omp](https://omp.sh) is signed in to on your computer, for your own local use. Your questions and the tool results go to Anthropic. A shared server needs an API key instead: `EZC_MODEL=anthropic/<model>` with `ANTHROPIC_API_KEY`. `EZC_MODEL=local/<model>` uses a model on your own machine.
+
 ## Data
 
 No measured datasets are included. Forecasting and MetaLearn runs need your own data: upload a CSV in the app, or copy MetaLearn datasets into `packages/metalearn/data/`. Tests that need those files are skipped when they are absent.

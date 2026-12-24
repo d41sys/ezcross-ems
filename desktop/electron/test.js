@@ -110,7 +110,8 @@ async function runSmokeTest() {
   const { _electron } = require(require.resolve('playwright', { paths: [frontend] }))
   const backendDir = fs.realpathSync(path.resolve(__dirname, '../../backend'))
 
-  assert(!(await portOpen(3210)) && !(await portOpen(8010)), 'Ports 3210 and 8010 must be free before the test')
+  const allFree = async () => !(await portOpen(3210)) && !(await portOpen(8010)) && !(await portOpen(8790, { host: '127.0.0.1' }))
+  assert(await allFree(), 'Ports 3210, 8010 and 8790 must be free before the test')
   const started = Date.now()
   const app = await _electron.launch({ executablePath: require('electron'), args: [__dirname] })
   let primaryError
@@ -121,6 +122,7 @@ async function runSmokeTest() {
     console.log(`window shows ${new URL(page.url()).pathname} after ${((Date.now() - started) / 1000).toFixed(1)} s`)
     const health = await fetch('http://localhost:8010/health', { signal: AbortSignal.timeout(5000) })
     assert.strictEqual(health.status, 200, `GET /health answered ${health.status}`)
+    await until(() => portOpen(8790, { host: '127.0.0.1' }), 'agent server listening', 30)
   } catch (error) {
     primaryError = error
     throw error
@@ -132,9 +134,9 @@ async function runSmokeTest() {
       if (!primaryError) throw closeError
     }
   }
-  await until(async () => !(await portOpen(3210)) && !(await portOpen(8010)), 'ports 3210 and 8010 free', 30)
+  await until(allFree, 'ports 3210, 8010 and 8790 free', 30)
   await until(() => workers({ backendDir }).length === 0, 'worker stopped', 30)
-  console.log('ok: window opened, backend healthy, ports free and worker stopped after quit')
+  console.log('ok: window opened, backend healthy, agent listening, ports free and worker stopped after quit')
 }
 
 if (require.main === module) {

@@ -1,5 +1,8 @@
 import type { StorybookConfig } from '@storybook/nextjs-vite';
 
+// Stories mock the Python agent's REST API, and must not connect to a running agent server.
+process.env.NEXT_PUBLIC_EZC_WIRE_SOURCE = "0";
+
 const config: StorybookConfig = {
   "stories": [
     "../components/**/*.stories.@(js|jsx|mjs|ts|tsx)",
