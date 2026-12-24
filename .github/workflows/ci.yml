@@ -1,9 +1,9 @@
 name: CI
 
-# Branch protection on dev requires the `ci` job.
+# The "Protect main" ruleset requires the `ci` job.
 on:
   pull_request:
-    branches: [main, dev]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:

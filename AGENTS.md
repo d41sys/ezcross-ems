@@ -38,7 +38,7 @@ Tests refuse to run against a non-`*_test` database. Prefix `unset DATABASE_URL 
 ## Workflow
 - Work is tracked in GitHub Issues + the [Roadmap project](https://github.com/users/d41sys/projects/4); branch `<type>/<issue>-<slug>` from `main`, PR into `main` with `Closes #N`. See `CONTRIBUTING.md`.
 - Conventional Commit messages and PR titles (checked on the PR). No `Co-Authored-By` trailers.
-- CI/CD runs on GitHub Actions only (`.github/workflows/ci.yml`, `release.yml`); merge a PR only when its `ci` check is green. No local CI or git hooks: push and read the PR checks.
+- CI/CD runs on GitHub Actions only (`.github/workflows/ci.yml`, `release.yml`); `main` requires the `ci` check. No local CI or git hooks: push and read the PR checks.
 - Domain language: `CONTEXT.md`; decisions: `docs/adr/`.
 
 ## Local-only tooling (gitignored)
