@@ -1,0 +1,9 @@
+{"t":"hello","proto":2,"name":"drawer","ticket":"tkt-sign-in"}
+{"t":"welcome","proto":2,"state":{"isStreaming":false,"queuedMessageCount":0,"sessionName":"drawer","sessionId":"user-1-s5","model":{"id":"default","name":"Codex","provider":"codex","contextWindow":200000},"signIn":{"account":"ChatGPT","status":"required"}},"sessionId":"user-1-s5"}
+{"t":"snapshot","sessionId":"user-1-s5","isStreaming":false,"messages":[],"activeTools":[]}
+{"t":"sign_in"}
+{"t":"state","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"user-1-s5","signIn":{"account":"ChatGPT","status":"pending"}}}
+{"t":"state","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"user-1-s5","signIn":{"account":"ChatGPT","status":"required","error":"Sign-in did not complete"}}}
+{"t":"sign_in"}
+{"t":"state","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"user-1-s5","signIn":{"account":"ChatGPT","status":"pending"}}}
+{"t":"state","state":{"isStreaming":false,"queuedMessageCount":0,"sessionId":"user-1-s5"}}

@@ -166,6 +166,7 @@ const clientFixtures: ClientFrame[] = [
 	{ t: "answer", id: "call_3", custom: "the one used last week" },
 	{ t: "abort" },
 	{ t: "new_session" },
+	{ t: "sign_in" },
 	{ t: "steer", text: "use TiDE" },
 	{ t: "followUp", text: "also export csv" },
 	{

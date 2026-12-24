@@ -7,6 +7,7 @@
  */
 
 import type { AgentConversation, AgentPlan, AgentRun, InputCard } from '@/types/agent'
+import type { ModelSignInState } from './generated/ezc-wire.js'
 import type { QuestionChoices } from './questions'
 
 /* ── Content blocks ─────────────────────────────────────────────────── */
@@ -152,6 +153,8 @@ export type EmsFrame =
       usage?: SpecialistUsage
       attempt?: number
     }
+  /** The model's account needs a sign-in; `null` once it has one. */
+  | { kind: 'model-sign-in'; signIn: ModelSignInState | null }
   | { kind: 'reasoning_summary'; messageId: string; summary: string; duration_s: number }
 
 /* ── Snapshot ───────────────────────────────────────────────────────── */

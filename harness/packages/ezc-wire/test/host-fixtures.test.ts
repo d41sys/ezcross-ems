@@ -239,6 +239,7 @@ const CLIENT_FRAMES: ClientFrame[] = [
 	{ t: "answer", id: "call-q2", custom: "Use the model from last week" },
 	{ t: "abort" },
 	{ t: "new_session" },
+	{ t: "sign_in" },
 ];
 
 const clientEncoded = `${CLIENT_FRAMES.map(frame => encodeFrame(frame)).join("\n")}\n`;

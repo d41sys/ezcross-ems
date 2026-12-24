@@ -19,6 +19,7 @@ import type {
 	QuestionAnswer,
 	QuestionRequest,
 } from "@ezcross/ezc-harness";
+import type { ModelSignIn } from "./model-sign-in.ts";
 import type { RedeemedIdentity, SessionFactory } from "./types.ts";
 import { UserSession } from "./user-session.ts";
 
@@ -29,6 +30,7 @@ export interface SessionHubOptions {
 	sessionFactory: SessionFactory;
 	tools?: EzcTool[];
 	extensions?: ExtensionFactory[];
+	signIn?: ModelSignIn;
 }
 
 export interface SessionPlan {
@@ -64,6 +66,11 @@ export class SessionHub {
 
 	get(userId: string): UserSession | undefined {
 		return this.#byUser.get(userId);
+	}
+
+	/** Sends every open tab the current session status. */
+	broadcastState(): void {
+		for (const session of this.#byUser.values()) session.broadcast({ t: "state", state: session.snapshotState() });
 	}
 
 	closeAll(): void {
@@ -136,7 +143,7 @@ export class SessionHub {
 		};
 
 		const session = await open(false);
-		userSession = new UserSession(identity, session, () => open(true));
+		userSession = new UserSession(identity, session, () => open(true), this.#options.signIn);
 		return userSession;
 	}
 

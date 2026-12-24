@@ -8,13 +8,13 @@
  */
 
 import {
+	acpAgentFor,
 	AuthStorage,
 	createLocalModel,
-	createOmpAcpProvider,
-	createOmpModel,
+	createAcpModel,
+	createAcpProvider,
 	getModel,
 	LOCAL_PROVIDER,
-	OMP_PROVIDER,
 	resolveLocalBaseUrl,
 	streamSimple,
 	type Model,
@@ -32,12 +32,16 @@ import {
 } from "@ezcross/ezc-wire";
 import { loadConfig, parseModelRef } from "./config.ts";
 import { createDefaultSessionFactory } from "./default-session.ts";
+import { ModelSignIn } from "./model-sign-in.ts";
 import { createRedeemTicket, TicketRedeemError } from "./redeem.ts";
 import { SessionHub } from "./session-hub.ts";
 import type { RedeemTicket, RunningServer, ServerConfig, SessionFactory } from "./types.ts";
 import type { UserSession } from "./user-session.ts";
 
 export const DEFAULT_MAX_PAYLOAD_LENGTH = 4 * 1024 * 1024;
+
+/** Hosts only this machine can reach. */
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 
 const textDecoder = new TextDecoder();
 
@@ -75,7 +79,8 @@ function resolveModel(config: ServerConfig): Model {
 	const { provider, modelId } = parseModelRef(config.modelRef);
 	// Local servers are not in the static catalog; build the entry from EZC_LOCAL_BASE_URL, as `ezc run` does.
 	if (provider === LOCAL_PROVIDER) return createLocalModel(modelId, resolveLocalBaseUrl());
-	if (provider === OMP_PROVIDER) return createOmpModel(modelId);
+	const agent = acpAgentFor(provider);
+	if (agent) return createAcpModel(agent, modelId);
 	const model = getModel(provider as Provider, modelId);
 	if (!model) {
 		throw new Error(`Unknown model ${config.modelRef}`);
@@ -135,8 +140,14 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 
 	const auth = new AuthStorage();
 	const model = resolveModel(config);
-	const omp = model.provider === OMP_PROVIDER ? createOmpAcpProvider() : undefined;
-	const streamFn: StreamFn = config.streamFn ?? omp?.stream ?? streamSimple;
+	const agent = acpAgentFor(model.provider);
+	const acp = agent && !config.streamFn ? createAcpProvider(agent, { onAuthRequired: () => signIn?.require() }) : undefined;
+	const hostname = config.hostname ?? "127.0.0.1";
+	const signIn: ModelSignIn | undefined =
+		acp && agent?.signIn && LOOPBACK.has(hostname)
+			? new ModelSignIn({ ...agent.signIn, signIn: signal => acp.signIn(signal), onChange: () => hub.broadcastState() })
+			: undefined;
+	const streamFn: StreamFn = config.streamFn ?? acp?.stream ?? streamSimple;
 	const redeem: RedeemTicket =
 		config.redeemTicket ??
 		createRedeemTicket({
@@ -154,6 +165,7 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 		sessionFactory: buildSessionFactory(config, auth),
 		tools: config.tools,
 		extensions: config.extensions,
+		signIn,
 	});
 
 	let socketSeq = 0;
@@ -171,7 +183,6 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 		}, 0);
 		closeTimers.add(timer);
 	};
-	const hostname = config.hostname ?? "127.0.0.1";
 
 	const server = Bun.serve<SocketData>({
 		port: config.port,
@@ -259,7 +270,8 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 			for (const timer of closeTimers) clearTimeout(timer);
 			closeTimers.clear();
 			hub.closeAll();
-			omp?.close();
+			signIn?.close();
+			acp?.close();
 			server.stop(true);
 		},
 		sessionCount: () => hub.sessionCount(),

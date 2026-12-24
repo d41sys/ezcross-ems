@@ -161,7 +161,7 @@ Frontend → POST /api/v1/agent/ws-ticket (JWT) → FastAPI stores 60s single-us
 
 The panel uses this path by default; a frontend built with `NEXT_PUBLIC_EZC_WIRE_SOURCE=0` keeps the Python agent, as the lab server does. The desktop app starts `ezc-server` itself on port 8790.
 
-With `EZC_MODEL=omp/<vendor>/<model>`, `ezc-server` gets its model from an `omp acp` process (Agent Client Protocol), one per conversation. omp runs without its own tools and sees only the EMS tools, so approvals, Stop and the session log stay in `ezc-server`.
+With `EZC_MODEL=codex/…`, `omp/…` or `claude-code/…`, `ezc-server` gets its model from an agent process on the same machine (Agent Client Protocol), one per conversation. `harness/packages/ezc-ai/src/providers/acp-agents.ts` holds each agent's command and lock-down: none gets its own tools, only the EMS tools, so approvals, Stop and the session log stay in `ezc-server`, and a call to anything else ends the run. Codex keeps its login in `~/.ezcross-agent/codex`, never in the user's `~/.codex`. When it has none, the session state carries `signIn` and the `sign_in` frame opens the ChatGPT page; this is offered only while the host listens on loopback.
 
 ## Auth & Deployment
 

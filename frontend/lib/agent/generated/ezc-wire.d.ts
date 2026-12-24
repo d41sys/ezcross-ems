@@ -133,6 +133,14 @@ export interface ContextUsage {
     contextWindow: number | null;
     percent: number | null;
 }
+/** The model's account needs the user: sign-in to do, or under way in their browser. */
+export interface ModelSignInState {
+    /** e.g. `ChatGPT`. */
+    account: string;
+    status: "required" | "pending";
+    /** Why the last attempt failed. */
+    error?: string;
+}
 /** Debounced footer / status snapshot broadcast by the host. */
 export interface SessionState {
     isStreaming: boolean;
@@ -145,6 +153,8 @@ export interface SessionState {
     thinkingLevel?: string;
     contextUsage?: ContextUsage;
     isAborting?: boolean;
+    /** Absent when the model needs no sign-in or already has one. */
+    signIn?: ModelSignInState;
 }
 /** How a prompt/run ended, as reported by an outcome frame. */
 export type RunOutcomeStatus = "completed" | "aborted" | "error" | "infeasible" | "not_better_than_baseline" | "ok";
@@ -328,6 +338,10 @@ export type ClientFrame =
 /** Start a fresh conversation file; rejected with `session_busy` while a run is active. */
  | {
     t: "new_session";
+}
+/** Open the model account's sign-in in the browser of the host machine; progress comes as `state` frames. */
+ | {
+    t: "sign_in";
 };
 export type WireFrame = HostFrame | ClientFrame;
 /**
@@ -339,7 +353,7 @@ export type WireFrame = HostFrame | ClientFrame;
  *   `<sessionId>:<index>` message ids; `question-request` / `question-end` host frames and the
  *   `answer` client frame (`ask_user`). Added to 2 without a bump: no release has shipped proto 2 yet,
  *   host and drawer deploy together, and a client that predates them skips the unknown frames and
- *   shows no question card.
+ *   shows no question card. `SessionState.signIn` and the `sign_in` client frame joined it the same way.
  */
 export declare const WIRE_PROTO = 2;
 /** Parameter key used for intent tracing on tool args (omp INTENT_FIELD). */

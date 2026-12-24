@@ -1,20 +1,29 @@
 /**
- * Stand-in for `omp acp`: speaks the same protocol and does what the prompt says, so tests need no model.
- * Every argv and prompt it gets is appended to $FAKE_OMP_LOG.
+ * Stand-in for an ACP agent: speaks the protocol and does what the prompt says, so tests need no model.
+ * $FAKE_ACP_KIND picks how it announces tool calls. Every start, session and prompt is appended to $FAKE_ACP_LOG.
  */
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 
-const log = (entry: unknown) => appendFileSync(process.env.FAKE_OMP_LOG!, `${JSON.stringify(entry)}\n`);
-log({ argv: process.argv.slice(2), pid: process.pid, secret: process.env.EZC_SERVER_SECRET ?? null });
+const log = (entry: unknown) => appendFileSync(process.env.FAKE_ACP_LOG!, `${JSON.stringify(entry)}\n`);
+log({ argv: process.argv.slice(2), pid: process.pid, env: process.env });
 
 type Json = Record<string, any>;
+const kind = process.env.FAKE_ACP_KIND ?? "omp";
+const loginFile = process.env.CODEX_HOME && `${process.env.CODEX_HOME}/auth.json`;
 let mcp: Json;
 let lastId = 100;
 let calls = 0;
 const permissions = new Map<number, (result: Json) => void>();
 const send = (message: Json) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const update = (body: Json) => send({ method: "session/update", params: { sessionId: "s1", update: body } });
-const say = (text: string) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+const say = (text: string, messageId = "m1") => update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
+
+/** The `tool_call` fields each real agent sends for a tool of our server. */
+const announcement = (name: string, args: Json): Json => {
+	if (kind === "codex") return { title: `ems: ${name}`, rawInput: { server: "ems", tool: name, arguments: args }, _meta: { is_mcp_tool_call: true } };
+	if (kind === "claude-code") return { title: `ems: ${name}`, _meta: { claudeCode: { toolName: `mcp__ems__${name}` } } };
+	return { name: `mcp__ems_${name}` };
+};
 
 async function rpc(method: string, params: Json): Promise<Json> {
 	const headers = { "content-type": "application/json", ...Object.fromEntries(mcp.headers.map((h: Json) => [h.name, h.value])) };
@@ -24,7 +33,7 @@ async function rpc(method: string, params: Json): Promise<Json> {
 
 async function callTool(name: string, args: Json, announceLate = false): Promise<string> {
 	const toolCallId = `t${++calls}`;
-	const announce = () => update({ sessionUpdate: "tool_call", toolCallId, name: `mcp__ems_${name}`, status: "pending" });
+	const announce = () => update({ sessionUpdate: "tool_call", toolCallId, ...announcement(name, args), status: "pending" });
 	if (announceLate) {
 		const pending = rpc("tools/call", { name, arguments: args });
 		await Bun.sleep(50);
@@ -50,8 +59,14 @@ async function onPrompt(id: number, text: string): Promise<void> {
 	if (text.includes("FAIL")) {
 		say("404 not found");
 		send({ id, error: { code: -32603, message: "Internal error: Provider request failed: 404 not found" } });
+	} else if (text.includes("TWO-MESSAGES")) {
+		say("Checking");
+		say(" first.");
+		say("Done.", "m2");
+		end();
 	} else if (text.includes("OWN-TOOL")) {
-		update({ sessionUpdate: "tool_call", toolCallId: "bash1", name: "bash", status: "pending" });
+		const own = kind === "codex" ? { title: "Editing files", kind: "edit" } : { name: "bash" };
+		update({ sessionUpdate: "tool_call", toolCallId: "own1", ...own, status: "pending" });
 	} else if (text.includes("HANG")) {
 		say("thinking about it");
 	} else if (text.includes("CRASH")) {
@@ -83,10 +98,23 @@ for await (const chunk of process.stdin) {
 	for (const line of lines) {
 		const message = JSON.parse(line) as Json;
 		if (message.method === "initialize") send({ id: message.id, result: { protocolVersion: 1 } });
-		else if (message.method === "session/new") {
+		else if (message.method === "authenticate") {
+			log({ authenticate: message.params });
+			if (process.env.FAKE_ACP_LOGIN === "hang") continue;
+			if (process.env.FAKE_ACP_LOGIN === "fail") send({ id: message.id, error: { code: -32000, message: "Sign-in did not complete" } });
+			else {
+				writeFileSync(loginFile!, "{}");
+				send({ id: message.id, result: {} });
+			}
+		} else if (message.method === "session/set_config_option") {
+			log({ option: message.params });
+			send({ id: message.id, result: {} });
+		} else if (message.method === "session/new" && kind === "codex" && !existsSync(loginFile!)) {
+			send({ id: message.id, error: { code: -32000, message: "Authentication required" } });
+		} else if (message.method === "session/new") {
 			mcp = message.params.mcpServers[0];
 			await rpc("initialize", { protocolVersion: "2025-11-25" });
-			log({ tools: (await rpc("tools/list", {})).result.tools, unauthorized: (await fetch(mcp.url, { method: "POST" })).status });
+			log({ meta: message.params._meta, tools: (await rpc("tools/list", {})).result.tools, unauthorized: (await fetch(mcp.url, { method: "POST" })).status });
 			send({ id: message.id, result: { sessionId: "s1" } });
 		} else if (message.method === "session/prompt") {
 			const text = message.params.prompt[0].text as string;
