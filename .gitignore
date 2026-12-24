@@ -77,6 +77,7 @@ backend/model-artifacts/
 
 # RL model checkpoints (SAC, PPO, QMIX training artifacts)
 backend/models/
+/models/
 
 # Real MILP fixture CSVs — large measured data, not committed (README.md is tracked)
 backend/fixtures/real_milp/*.csv
@@ -142,3 +143,6 @@ backend/data_with_avg_weather_openmeteo.csv
 .hallmark/
 .gemini/
 frontend/AGENTS.md
+/.overnight/
+/docs/AI_HANDOFF.md
+/docs/ai-memory/
