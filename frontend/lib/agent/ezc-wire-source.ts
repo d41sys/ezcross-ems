@@ -322,12 +322,12 @@ export interface EzcWireSource extends AgentSource {
 }
 
 /**
- * `NEXT_PUBLIC_EZC_WIRE_SOURCE=1` (or `true`) selects this source in the agent
- * provider; anything else keeps the REST source. The default argument is the
- * literal env access Next.js inlines into the client bundle.
+ * The agent provider uses this source unless `NEXT_PUBLIC_EZC_WIRE_SOURCE` is `0`
+ * (or `false`), which keeps the REST source. The default argument is the literal
+ * env access Next.js inlines into the client bundle.
  */
 export function isEzcWireSourceEnabled(flag: string | undefined = process.env.NEXT_PUBLIC_EZC_WIRE_SOURCE): boolean {
-  return flag === '1' || flag === 'true'
+  return flag !== '0' && flag !== 'false'
 }
 
 const WIRE_RECONNECT_BASE_MS = 1_000

@@ -1,8 +1,9 @@
 // Desktop window (ADR 0012): Electron showing the same web interface as the browser version.
-// shortcut: builds and starts the frontend, `uvicorn` and the Celery worker from this checkout and
+// shortcut: builds and starts the frontend, `uvicorn`, the Celery worker and the agent server from this checkout and
 // expects PostgreSQL and Redis to be running; replace with the packaged supervisor once #229 is decided.
 // EZCROSS_DESKTOP_DEV=1 runs `next dev` instead of a production build.
 const { spawn } = require('child_process')
+const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
 
@@ -14,6 +15,8 @@ const ROOT = path.resolve(__dirname, '../..')
 const WEB = 'http://localhost:3210'
 const WEB_URL = new URL(WEB)
 const API = 'http://localhost:8010'
+const AGENT_PORT = 8790
+const AGENT = `http://127.0.0.1:${AGENT_PORT}`
 const START_TIMEOUT_MS = 180_000
 const DEV = process.env.EZCROSS_DESKTOP_DEV === '1'
 const REBUILD = process.env.EZCROSS_DESKTOP_REBUILD === '1'
@@ -304,7 +307,9 @@ function fail(message) {
   }
 }
 
-function start(name, command, args, cwd, env) {
+// The app works without an optional service, so losing one is logged instead of ending the app.
+function start(name, command, args, cwd, env, { optional = false } = {}) {
+  const lost = optional ? (message) => logDiag('warn', 'optional_service_stopped', { message }) : fail
   const child = spawn(command, args, {
     cwd,
     env: { ...process.env, ...env },
@@ -316,12 +321,12 @@ function start(name, command, args, cwd, env) {
   children.add(child)
   child.on('error', (error) => {
     children.delete(child)
-    fail(`${name}: ${error.message}`)
+    lost(`${name}: ${error.message}`)
   })
   child.on('exit', (code, signal) => {
     children.delete(child)
     const detail = code !== null ? `exit code ${code}` : `signal ${signal}`
-    fail(`${name} stopped (${detail}). See the terminal output.`)
+    lost(`${name} stopped (${detail}). See the terminal output.`)
   })
   return child
 }
@@ -472,7 +477,15 @@ function hasStandaloneBuild(frontend) {
   )
 }
 
+// The backend and the agent server prove themselves to each other with this. It is kept in a file so that a
+// service reused after a crash still knows it.
+function agentSecret(file) {
+  if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(32).toString('hex'), { mode: 0o600 })
+  return fs.readFileSync(file, 'utf8').trim()
+}
+
 async function startServices() {
+  const secret = { EZC_SERVER_SECRET: agentSecret(path.join(electron.app.getPath('userData'), 'agent-secret')) }
   // A service left running by an earlier crash is reused instead of started twice.
   if (!(await isUp(`${API}/health`))) {
     const backend = path.join(ROOT, 'backend')
@@ -480,12 +493,29 @@ async function startServices() {
     // In dev mode, enable --reload so backend route changes take effect automatically.
     const uvicornArgs = ['run', '--no-sync', 'python', '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8010', '--http', 'h11']
     if (DEV) uvicornArgs.push('--reload')
-    start('Backend', 'uv', uvicornArgs, backend, {})
+    start('Backend', 'uv', uvicornArgs, backend, secret)
     start('Worker', 'uv', ['run', '--no-sync', 'python', '-m', 'celery', '-A', 'app.tasks.celery_app', 'worker', '--loglevel=info', '--concurrency=2'], backend, {})
+  }
+  if (!(await isUp(AGENT))) {
+    start(
+      'Agent',
+      'bun',
+      ['src/cli.ts'],
+      path.join(ROOT, 'harness', 'packages', 'ezc-server'),
+      {
+        // Claude through the omp sign-in on this computer, so no API key is needed.
+        EZC_MODEL: process.env.EZC_MODEL || 'omp/anthropic/claude-sonnet-5-6',
+        EZC_BACKEND_URL: API,
+        EZC_HOSTNAME: '127.0.0.1',
+        EZC_PORT: String(AGENT_PORT),
+        ...secret,
+      },
+      { optional: true },
+    )
   }
   if (!(await isUp(WEB))) {
     const frontend = path.join(ROOT, 'frontend')
-    const env = { AUTH_URL: WEB, NEXTAUTH_URL: WEB, API_URL: API }
+    const env = { AUTH_URL: WEB, NEXTAUTH_URL: WEB, API_URL: API, NEXT_PUBLIC_EZC_SERVER_URL: `ws://127.0.0.1:${AGENT_PORT}` }
     if (DEV) start('Frontend', 'pnpm', ['exec', 'next', 'dev', '--hostname', '127.0.0.1', '-p', '3210'], frontend, env)
     else {
       const standalone = path.join(frontend, '.next', 'standalone')

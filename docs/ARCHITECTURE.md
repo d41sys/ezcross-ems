@@ -159,6 +159,10 @@ Frontend → POST /api/v1/agent/ws-ticket (JWT) → FastAPI stores 60s single-us
   → Bidirectional `ezc-wire` frames (`prompt`, `approve`, `abort`, streaming events)
 ```
 
+The panel uses this path by default; a frontend built with `NEXT_PUBLIC_EZC_WIRE_SOURCE=0` keeps the Python agent, as the lab server does. The desktop app starts `ezc-server` itself on port 8790.
+
+With `EZC_MODEL=omp/<vendor>/<model>`, `ezc-server` gets its model from an `omp acp` process (Agent Client Protocol), one per conversation. omp runs without its own tools and sees only the EMS tools, so approvals, Stop and the session log stay in `ezc-server`.
+
 ## Auth & Deployment
 
 1. `POST /api/v1/auth/register` hashes credentials with `bcrypt` and stores the user.

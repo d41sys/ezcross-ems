@@ -109,7 +109,7 @@ function lastFailedTurn(store: AgentStore): { id: string; reason: QueuePauseReas
 
 export interface AgentProviderProps {
   children: ReactNode
-  /** Injectable transport; defaults to {@link restSource}, or {@link ezcWireSource} when `NEXT_PUBLIC_EZC_WIRE_SOURCE=1`. */
+  /** Injectable transport; defaults to {@link ezcWireSource}, or {@link restSource} when `NEXT_PUBLIC_EZC_WIRE_SOURCE=0`. */
   source?: AgentSource
   /** Injectable store (pre-seeded in stories/tests). */
   store?: AgentStore

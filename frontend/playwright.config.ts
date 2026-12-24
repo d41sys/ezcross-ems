@@ -20,6 +20,8 @@ export default defineConfig({
   ],
   webServer: {
     command: 'pnpm dev',
+    // e2e/agent.spec.ts covers the Python agent.
+    env: { NEXT_PUBLIC_EZC_WIRE_SOURCE: '0' },
     url: baseURL,
     reuseExistingServer: !process.env.CI || Boolean(process.env.E2E_BASE_URL),
   },

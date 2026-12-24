@@ -19,6 +19,7 @@ vi.mock('@/lib/api/agent', () => ({
 }))
 
 beforeEach(() => {
+  vi.stubEnv('NEXT_PUBLIC_EZC_WIRE_SOURCE', '0')
   vi.clearAllMocks()
   session.user.accessToken = 'token'
 })
