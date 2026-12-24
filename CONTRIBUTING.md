@@ -112,7 +112,7 @@ All CI/CD runs on GitHub Actions; nothing runs locally or from git hooks.
 | Workflow | When | What it does |
 |---------|------|--------------|
 | `ci.yml` | Every PR into `main` | `backend`: `uv sync --frozen`, pip-audit (warn-only), ruff, mypy (blocking), Alembic, pytest + coverage with Postgres/Redis services. `frontend`: lint, typecheck, audit (warn-only), vitest, Storybook tests, build. `harness`: bun test, tsc. `graph`: import-cycle check, vulture (warn-only). `title`: Conventional Commits PR title. `ci` fails if any of them failed |
-| `release.yml` | Every push to `main` | Release Please maintains the release PR and starts `ci.yml` on it; once it is merged, tags `vX.Y.Z` and publishes the GitHub release. No container images are built |
+| `release.yml` | Every push to `main` | Release Please maintains the release PR. GitHub holds CI on that PR until a maintainer clicks "Approve workflows to run"; once it is merged, tags `vX.Y.Z` and publishes the GitHub release. No container images are built |
 | Dependabot | Weekly | Grouped minor/patch updates per ecosystem; majors separately |
 
 Quarantined tests are listed in the `pytest` step of `ci.yml` and tracked in #73. The stochastic `validation` suite (`pytest -m validation`) runs manually.
