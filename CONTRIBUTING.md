@@ -88,6 +88,8 @@ cd frontend && pnpm test:e2e
 scripts/smoke.sh
 ```
 
+`scripts/smoke.sh` leaves its frontend build in `frontend/.next`, and that build calls the throwaway backend. Run `pnpm build` again before `pnpm start`.
+
 `pnpm typecheck` checks app/browser code and jsdom unit tests as separate TypeScript projects. Keep Vitest browser declarations out of `tsconfig.unit.json`: browser and jest-dom text matchers accept different arguments. Upgrade Vitest, its browser provider, and coverage together, using a Storybook addon version that supports that Vitest major.
 
 ### Test-Driven Development (TDD)

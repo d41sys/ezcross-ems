@@ -5,7 +5,7 @@
 #   scripts/smoke.sh                 build, start everything, run every flow, stop everything
 #   scripts/smoke.sh -g forecast     only the flows whose name matches (any Playwright option works)
 #   scripts/smoke.sh --serve         start the app and leave it open until Ctrl+C
-#   SMOKE_BUILD=0 scripts/smoke.sh   reuse the frontend build of the previous run
+#   SMOKE_BUILD=0 scripts/smoke.sh   reuse the frontend build of the previous run, if it was made for the same ports
 #
 # Everything is thrown away at the end: own containers, own ports, own upload and model folders.
 # Needs Docker, uv, pnpm, Bun and the installs from README.md.
@@ -98,9 +98,15 @@ echo "Migrations and demo data…"
 (cd "$ROOT/backend" && uv run --no-sync python -m app.seed_demo) >"$LOGS/seed.log" 2>&1 ||
   { tail -20 "$LOGS/seed.log" >&2; exit 1; }
 
-if [[ "${SMOKE_BUILD:-1}" != 0 || ! -f "$ROOT/frontend/.next/BUILD_ID" ]]; then
+# A build keeps the addresses it was made with. Any other build in .next would send the flows, and what they write,
+# to the backend it was made for, so only a build that this script made for these addresses is used again.
+BUILT_FOR="$ROOT/frontend/.next/smoke-build"
+this_build() { echo "$(cat "$ROOT/frontend/.next/BUILD_ID" 2>/dev/null) $API_URL $NEXT_PUBLIC_EZC_SERVER_URL"; }
+if [[ "${SMOKE_BUILD:-1}" != 0 || "$(cat "$BUILT_FOR" 2>/dev/null)" != "$(this_build)" ]]; then
   echo "Frontend build…"
+  rm -f "$BUILT_FOR"
   (cd "$ROOT/frontend" && pnpm build) >"$LOGS/build.log" 2>&1 || { tail -30 "$LOGS/build.log" >&2; exit 1; }
+  this_build >"$BUILT_FOR"
   # The desktop app starts any standalone build it finds; this one points at the throwaway backend.
   rm -rf "$ROOT/frontend/.next/standalone"
 fi

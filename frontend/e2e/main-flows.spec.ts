@@ -215,6 +215,8 @@ async function drag(page: Page, node: Locator): Promise<string> {
   return position()
 }
 
+// These flows leave sites, users and a schedule behind, so they only run on the throwaway stack.
+test.skip(!process.env.SMOKE_PG_CONTAINER, 'run with scripts/smoke.sh')
 test.use({ actionTimeout: 20_000, viewport: { width: 1440, height: 900 } })
 
 // Runs again after every failed flow, because Playwright then starts a new worker.
@@ -610,7 +612,6 @@ async function approveForecast(page: Page, taskId: number): Promise<void> {
 }
 
 test('Workspace: the link in an invite lets the second person join', async ({ page }) => {
-  test.skip(!process.env.SMOKE_PG_CONTAINER, 'needs the database of scripts/smoke.sh to read the link')
   const email = `second-${Date.now()}@example.com`
   await call('/auth/register', { method: 'POST', body: { email, password: PASSWORD, name: 'Second Planner' }, as: '' })
   await page.goto('/workspaces')
@@ -639,7 +640,6 @@ function inviteToken(email: string): string {
 }
 
 test('Workspace: a member sees the sites of the workspace and nobody else does', async () => {
-  test.skip(!process.env.SMOKE_PG_CONTAINER, 'needs the database of scripts/smoke.sh to read the link')
   const [workspace] = await call<Named[]>('/workspaces')
   const people = await Promise.all(
     ['member', 'stranger'].map(async (role) => {
