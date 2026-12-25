@@ -7,7 +7,7 @@
  */
 
 import type { AgentConversation, AgentPlan, AgentRun, InputCard } from '@/types/agent'
-import type { ModelSignInState } from './generated/ezc-wire.js'
+import type { ModelOption, ModelSignInState } from './generated/ezc-wire.js'
 import type { QuestionChoices } from './questions'
 
 /* ── Content blocks ─────────────────────────────────────────────────── */
@@ -155,9 +155,21 @@ export type EmsFrame =
     }
   /** The model's account needs a sign-in; `null` once it has one. */
   | { kind: 'model-sign-in'; signIn: ModelSignInState | null }
+  | { kind: 'model'; model: AgentModel | null }
   | { kind: 'reasoning_summary'; messageId: string; summary: string; duration_s: number }
 
 /* ── Snapshot ───────────────────────────────────────────────────────── */
+
+/** The model that answers the next prompt, and what else could. */
+export interface AgentModel {
+  id: string
+  name: string
+  provider: string
+  /** Id of the reasoning level in use, one of the option's `levels`. */
+  level?: string
+  /** Empty while the list is unknown and when the host has one fixed model. */
+  options: readonly ModelOption[]
+}
 
 export interface ActiveTool {
   toolCallId: string

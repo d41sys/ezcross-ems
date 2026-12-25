@@ -166,6 +166,8 @@ describe('ezc-wire fixture parity', () => {
     void source.newConversation()
     await vi.advanceTimersByTimeAsync(0)
     await source.signInToModel?.()
+    await source.setModel?.('gpt-6-sol')
+    await source.setModel?.('gpt-6-sol', 'high')
     expect(socket.sentFrames()).toEqual(ndjson('client-frames.ndjson').map(line => JSON.parse(line)))
   })
 

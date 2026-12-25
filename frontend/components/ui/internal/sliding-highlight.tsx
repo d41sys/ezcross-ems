@@ -44,6 +44,9 @@ function offsetWithin(el: HTMLElement, container: HTMLElement) {
  * `relative isolate`: the box sits at `z-index: -1` inside that stacking context, so it paints
  * above the container background but under every row (and under row backgrounds such as a
  * selected state). Rows must not paint their own hover background.
+ *
+ * A list nested in another one that has its own box marks its container `data-highlight-scope`,
+ * so the outer box leaves those rows alone.
  */
 export function SlidingHighlight({ active, items, inset, className }: SlidingHighlightProps) {
   const ref = React.useRef<HTMLSpanElement>(null)
@@ -69,7 +72,8 @@ export function SlidingHighlight({ active, items, inset, className }: SlidingHig
     const current = () => {
       if (active) {
         const el = container.querySelector<HTMLElement>(active)
-        if (el) return el
+        const scope = el?.closest('[data-highlight-scope]')
+        if (el && (!scope || scope.contains(container))) return el
       }
       if (pointerItem?.isConnected) return pointerItem
       if (focusItem?.isConnected) return focusItem

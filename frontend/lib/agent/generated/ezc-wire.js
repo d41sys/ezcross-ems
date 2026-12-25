@@ -20,7 +20,8 @@
  *   `<sessionId>:<index>` message ids; `question-request` / `question-end` host frames and the
  *   `answer` client frame (`ask_user`). Added to 2 without a bump: no release has shipped proto 2 yet,
  *   host and drawer deploy together, and a client that predates them skips the unknown frames and
- *   shows no question card. `SessionState.signIn` and the `sign_in` client frame joined it the same way.
+ *   shows no question card. `SessionState.signIn` with `sign_in`, and `SessionState.models` with `set_model`,
+ *   joined it the same way.
  */
 export const WIRE_PROTO = 2;
 /** Parameter key used for intent tracing on tool args (omp INTENT_FIELD). */

@@ -12,6 +12,7 @@ import type { AgentMessage } from "@ezcross/ezc-core";
 import type { AgentSession, ApprovalDecision, ApprovalRequest, QuestionAnswer, QuestionRequest } from "@ezcross/ezc-harness";
 import type { ClientFrame, HostFrame, SessionState, WireMessage } from "@ezcross/ezc-wire";
 import { encodeFrame } from "@ezcross/ezc-wire";
+import type { ModelChoice } from "./model-choice.ts";
 import type { ModelSignIn } from "./model-sign-in.ts";
 import { type MessageId, sessionEventToHostFrames, stamp } from "./session-events.ts";
 import type { RedeemedIdentity } from "./types.ts";
@@ -39,6 +40,9 @@ export class UserSession {
 	readonly identity: RedeemedIdentity;
 	readonly #createFresh: () => Promise<AgentSession>;
 	readonly #signIn: ModelSignIn | undefined;
+	readonly #choice: ModelChoice | undefined;
+	/** Reasoning level of the current run; a pick made meanwhile waits for the next prompt. */
+	level: string | undefined;
 	readonly #sockets = new Map<string, BoundSocket>();
 	readonly #pending = new Map<string, PendingApproval>();
 	/** Approval-request frames not yet answered, in raise order; re-sent to sockets that attach later. */
@@ -53,11 +57,18 @@ export class UserSession {
 	/** Prompts and session switches queued or running. */
 	#queued = 0;
 
-	constructor(identity: RedeemedIdentity, session: AgentSession, createFresh: () => Promise<AgentSession>, signIn?: ModelSignIn) {
+	constructor(
+		identity: RedeemedIdentity,
+		session: AgentSession,
+		createFresh: () => Promise<AgentSession>,
+		signIn?: ModelSignIn,
+		choice?: ModelChoice,
+	) {
 		this.identity = identity;
 		this.#session = session;
 		this.#createFresh = createFresh;
 		this.#signIn = signIn;
+		this.#choice = choice;
 		this.#unsubscribe = this.#subscribe(session);
 	}
 
@@ -181,16 +192,20 @@ export class UserSession {
 
 	snapshotState(): SessionState {
 		const model = this.#session.model;
+		const models = this.#choice?.models;
+		const picked = this.#choice?.current;
 		return {
 			isStreaming: this.#session.agent.state.isStreaming,
 			queuedMessageCount: this.#session.agent.hasQueuedMessages() ? 1 : 0,
 			sessionId: this.#session.sessionId,
 			model: {
-				id: model.id,
-				name: model.name,
+				id: picked?.id ?? model.id,
+				name: models?.find(option => option.id === picked?.id)?.name ?? model.name,
 				provider: model.provider,
 				contextWindow: model.contextWindow,
 			},
+			...(picked?.level ? { thinkingLevel: picked.level } : {}),
+			...(models ? { models } : {}),
 			...(this.#signIn?.state ? { signIn: this.#signIn.state } : {}),
 		};
 	}
@@ -267,6 +282,10 @@ export class UserSession {
 				if (this.#signIn) void this.#signIn.start();
 				else this.send(socketId, { t: "error", message: "This model has no sign-in here", code: "sign_in_unavailable" });
 				return;
+			case "set_model":
+				if (this.#choice?.pick(frame.id, frame.level)) this.broadcast({ t: "state", state: this.snapshotState() });
+				else this.send(socketId, { t: "error", message: "This model or reasoning level is not available", code: "model_unknown" });
+				return;
 			default: {
 				const _never: never = frame;
 				void _never;
@@ -315,6 +334,10 @@ export class UserSession {
 	#enqueuePrompt(socketId: string, text: string): void {
 		this.#enqueue(async () => {
 			try {
+				const picked = this.#choice?.current;
+				const { model } = this.#session;
+				if (picked && picked.id !== model.id) this.#session.setModel({ ...model, id: picked.id });
+				this.level = picked?.level;
 				await this.#session.prompt(text);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);

@@ -34,4 +34,6 @@ export interface AgentSource {
   newConversation?(): Promise<boolean>
   /** Opens the sign-in of the model's account in the user's browser; progress arrives as frames. */
   signInToModel?(): Promise<void>
+  /** Picks the model, and optionally its reasoning level, for the next prompts; the result arrives as a frame. */
+  setModel?(id: string, level?: string): Promise<void>
 }

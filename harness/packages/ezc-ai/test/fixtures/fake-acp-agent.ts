@@ -2,7 +2,7 @@
  * Stand-in for an ACP agent: speaks the protocol and does what the prompt says, so tests need no model.
  * $FAKE_ACP_KIND picks how it announces tool calls. Every start, session and prompt is appended to $FAKE_ACP_LOG.
  */
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
 const log = (entry: unknown) => appendFileSync(process.env.FAKE_ACP_LOG!, `${JSON.stringify(entry)}\n`);
 log({ argv: process.argv.slice(2), pid: process.pid, env: process.env });
@@ -17,6 +17,26 @@ const permissions = new Map<number, (result: Json) => void>();
 const send = (message: Json) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const update = (body: Json) => send({ method: "session/update", params: { sessionId: "s1", update: body } });
 const say = (text: string, messageId = "m1") => update({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
+
+/** Model `big` has reasoning levels, `small` has none; Claude Code lists its models in a group. */
+const settings: Json = { mode: "auto", model: "big", effort: "low" };
+const configOptions = (): Json[] => {
+	const models = [{ value: "big", name: "Big", description: "Thinks" }, { value: "small", name: "Small" }];
+	const levels = ["low", "xhigh", "ultra"].map(value => ({ value, name: value }));
+	return [
+		{ type: "select", id: "mode", category: "mode", currentValue: settings.mode, options: [{ value: "auto", name: "Auto" }] },
+		{
+			type: "select",
+			id: "model",
+			category: "model",
+			currentValue: settings.model,
+			options: kind === "claude-code" ? [{ group: "all", name: "All", options: models }] : models,
+		},
+		...(settings.model === "big"
+			? [{ type: "select", id: "effort", category: "thought_level", currentValue: settings.effort, options: levels }]
+			: []),
+	];
+};
 
 /** The `tool_call` fields each real agent sends for a tool of our server. */
 const announcement = (name: string, args: Json): Json => {
@@ -108,14 +128,17 @@ for await (const chunk of process.stdin) {
 			}
 		} else if (message.method === "session/set_config_option") {
 			log({ option: message.params });
-			send({ id: message.id, result: {} });
+			settings[message.params.configId] = message.params.value;
+			send({ id: message.id, result: { configOptions: configOptions() } });
 		} else if (message.method === "session/new" && kind === "codex" && !existsSync(loginFile!)) {
 			send({ id: message.id, error: { code: -32000, message: "Authentication required" } });
+		} else if (message.method === "session/new" && kind === "codex" && !readFileSync(JSON.parse(process.env.CODEX_CONFIG!).model_instructions_file, "utf8")) {
+			send({ id: message.id, error: { code: -32603, message: "model instructions file is empty" } });
 		} else if (message.method === "session/new") {
 			mcp = message.params.mcpServers[0];
 			await rpc("initialize", { protocolVersion: "2025-11-25" });
 			log({ meta: message.params._meta, tools: (await rpc("tools/list", {})).result.tools, unauthorized: (await fetch(mcp.url, { method: "POST" })).status });
-			send({ id: message.id, result: { sessionId: "s1" } });
+			send({ id: message.id, result: { sessionId: "s1", configOptions: configOptions() } });
 		} else if (message.method === "session/prompt") {
 			const text = message.params.prompt[0].text as string;
 			log({ prompt: text });

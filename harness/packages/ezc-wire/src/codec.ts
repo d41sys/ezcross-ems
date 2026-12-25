@@ -19,6 +19,7 @@ import {
 	type HostFrame,
 	type ImageContent,
 	type QuestionOption,
+	type ReasoningLevel,
 	type SessionState,
 	type StopReason,
 	type WireFrame,
@@ -488,6 +489,17 @@ function parseAgentEvent(value: unknown, path: string): AgentEvent {
 	}
 }
 
+/** The part `ModelOption` and `ReasoningLevel` share. */
+function parseChoice(value: unknown, path: string): ReasoningLevel {
+	const id = isRecord(value) ? own(value, "id") : undefined;
+	const name = isRecord(value) ? own(value, "name") : undefined;
+	const description = isRecord(value) ? own(value, "description") : undefined;
+	if (!isString(id) || !isString(name) || (description !== undefined && !isString(description))) {
+		throw new WireDecodeError("malformed", `${path} requires id, name and an optional description`);
+	}
+	return { id, name, ...(description !== undefined ? { description } : {}) };
+}
+
 function parseSessionState(value: unknown, path: string): SessionState {
 	if (!isRecord(value)) {
 		throw new WireDecodeError("malformed", `${path}: state must be object`);
@@ -547,6 +559,16 @@ function parseSessionState(value: unknown, path: string): SessionState {
 			provider,
 			contextWindow,
 		};
+	}
+	const models = own(value, "models");
+	if (models !== undefined) {
+		if (!Array.isArray(models)) throw new WireDecodeError("malformed", `${path}: models must be array`);
+		state.models = models.map((model, index) => {
+			const at = `${path}: models[${index}]`;
+			const levels = isRecord(model) ? own(model, "levels") : undefined;
+			if (!Array.isArray(levels)) throw new WireDecodeError("malformed", `${at} requires levels`);
+			return { ...parseChoice(model, at), levels: levels.map(level => parseChoice(level, `${at}.levels`)) };
+		});
 	}
 	const signIn = own(value, "signIn");
 	if (signIn !== undefined) {
@@ -912,6 +934,13 @@ function parseClientFrame(raw: Record<string, unknown>): ClientFrame {
 			return { t: "new_session" };
 		case "sign_in":
 			return { t: "sign_in" };
+		case "set_model": {
+			const id = own(raw, "id");
+			const level = own(raw, "level");
+			if (!isString(id)) throw new WireDecodeError("malformed", "set_model requires id string");
+			if (level !== undefined && !isString(level)) throw new WireDecodeError("malformed", "set_model.level must be string");
+			return { t: "set_model", id, ...(level !== undefined ? { level } : {}) };
+		}
 		default:
 			throw new WireDecodeError("unknown_frame", `unknown client frame t=${t}`, t);
 	}
@@ -931,7 +960,7 @@ const HOST_TAGS = new Set([
 	"bye",
 ]);
 
-const CLIENT_TAGS = new Set(["hello", "prompt", "approve", "deny", "answer", "abort", "steer", "followUp", "new_session", "sign_in"]);
+const CLIENT_TAGS = new Set(["hello", "prompt", "approve", "deny", "answer", "abort", "steer", "followUp", "new_session", "sign_in", "set_model"]);
 
 /**
  * Encode a frame to a JSON string (no trailing newline).

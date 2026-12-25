@@ -19,6 +19,7 @@ import type {
   ActiveTool,
   AgentEntry,
   AgentFrame,
+  AgentModel,
   AssistantMessage,
   EmsFrame,
   NoticeLevel,
@@ -80,6 +81,8 @@ export interface AgentSnapshot {
   editHistory: AgentEditHistory
   /** Set while the model's account needs a sign-in; belongs to the connection, not to a conversation. */
   modelSignIn: ModelSignInState | null
+  /** Belongs to the connection too; `null` before it is known. */
+  model: AgentModel | null
 }
 
 export const MAX_NOTICES = 50
@@ -124,6 +127,7 @@ export const INITIAL_SNAPSHOT: AgentSnapshot = Object.freeze({
   reasoningSummaries: EMPTY_REASONING,
   editHistory: EMPTY_EDIT_HISTORY,
   modelSignIn: null,
+  model: null,
 })
 
 export interface AgentStoreOptions {
@@ -223,7 +227,8 @@ export class AgentStore {
 
   /** Drops all conversation state (phase kept), e.g. when switching threads. */
   reset(): void {
-    this.#next = { ...INITIAL_SNAPSHOT, phase: this.#next.phase, modelSignIn: this.#next.modelSignIn }
+    const { phase, modelSignIn, model } = this.#next
+    this.#next = { ...INITIAL_SNAPSHOT, phase, modelSignIn, model }
     this.#commit()
   }
 
@@ -387,6 +392,9 @@ export class AgentStore {
         break
       case 'model-sign-in':
         this.#next = { ...s, modelSignIn: frame.signIn }
+        break
+      case 'model':
+        this.#next = { ...s, model: frame.model }
         break
       case 'run':
         this.#next = { ...s, run: frame.run }

@@ -12,6 +12,8 @@ import { ActivityClient } from './activity-client'
 import { ActivityTimeline } from './activity-feed'
 import { BuildingSimulationPanel, type SimulationScope } from './building-workspace'
 import { CreateProjectEnvModal } from './create-project-env-modal'
+import { codexModel } from '@/components/agent/__fixtures__/model'
+import { AgentStore } from '@/lib/agent/store'
 import { DashboardClient } from './dashboard-client'
 import { DashboardCreateScenarioModal, DEFAULT_SIMULATION_DRAFT } from './dashboard-create-scenario-modal'
 import { DashboardRunSimulationModal, type RunSimulationConfig } from './dashboard-run-simulation-modal'
@@ -298,6 +300,24 @@ export const HomePromptLongText: Story = {
     // Bounded: twelve lines do not make a twelve-line bar.
     await expect(grown.height).toBeLessThan(rest.height + 160)
     await expect(grown.width).toBe(rest.width)
+  },
+}
+
+const modelStore = new AgentStore()
+modelStore.applyFrameForTest({ t: 'ems', kind: 'model', model: codexModel })
+
+/** Home's model picker lists what the connected agent offers. */
+export const HomeModelPicker: Story = {
+  render: () => (
+    <AgentProvider store={modelStore}>
+      <DashboardPage>
+        <DashboardClient />
+      </DashboardPage>
+    </AgentProvider>
+  ),
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await within(canvasElement).findByRole('button', { name: 'Model: 6 Sol, Medium reasoning' }))
+    await expect(await within(document.body).findByRole('menuitemradio', { name: /6 Sol/ })).toHaveAttribute('aria-checked', 'true')
   },
 }
 

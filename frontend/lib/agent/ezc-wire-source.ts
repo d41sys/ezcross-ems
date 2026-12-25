@@ -27,7 +27,7 @@
 import { WIRE_PROTO, type ClientFrame, type SessionState } from '@/lib/agent/generated/ezc-wire.js'
 import { openAgentSocket, type OpenAgentSocketOptions } from '@/lib/api/agent'
 import { ApiError } from '@/lib/api/core'
-import type { AgentEntry, AgentFrame, AssistantContent, AssistantMessage, WireMessage } from './frames'
+import type { AgentEntry, AgentFrame, AgentModel, AssistantContent, AssistantMessage, WireMessage } from './frames'
 import {
   parseHostFrame,
   type HostAgentEvent,
@@ -114,14 +114,24 @@ function createHostFrameMapper(): HostFrameMapper {
   const asks = new Map<string, { id: string; choices: QuestionChoices }>()
 
   let signIn = 'null'
+  let model = 'null'
 
-  /** The model's account state rides on every session status; only a change is news. */
-  const signInFrames = (state: SessionState | undefined): AgentFrame[] => {
-    const next = state?.signIn ?? null
-    const key = JSON.stringify(next)
-    if (key === signIn) return []
-    signIn = key
-    return [{ t: 'ems', kind: 'model-sign-in', signIn: next }]
+  /** The model and its account ride on every session status; only a change is news. */
+  const modelFrames = (state: SessionState | undefined): AgentFrame[] => {
+    const frames: AgentFrame[] = []
+    const nextSignIn = state?.signIn ?? null
+    if (signIn !== (signIn = JSON.stringify(nextSignIn))) frames.push({ t: 'ems', kind: 'model-sign-in', signIn: nextSignIn })
+    const nextModel: AgentModel | null = state?.model
+      ? {
+          id: state.model.id,
+          name: state.model.name,
+          provider: state.model.provider,
+          ...(state.thinkingLevel ? { level: state.thinkingLevel } : {}),
+          options: state.models ?? [],
+        }
+      : null
+    if (model !== (model = JSON.stringify(nextModel))) frames.push({ t: 'ems', kind: 'model', model: nextModel })
+    return frames
   }
 
   const questionsFrame = (): AgentFrame => {
@@ -289,7 +299,7 @@ function createHostFrameMapper(): HostFrameMapper {
         // stream, so neither is trusted for anything but the model's account.
         case 'welcome':
         case 'state':
-          return signInFrames(frame.state)
+          return modelFrames(frame.state)
         // `bye` is connection control, handled by the source.
         default:
           return []
@@ -691,6 +701,10 @@ export function ezcWireSource(options: EzcWireSourceOptions): EzcWireSource {
 
     async signInToModel() {
       await sendOrThrow({ t: 'sign_in' })
+    },
+
+    async setModel(id, level) {
+      await sendOrThrow({ t: 'set_model', id, ...(level ? { level } : {}) })
     },
 
     async newConversation() {

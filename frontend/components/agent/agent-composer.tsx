@@ -15,6 +15,7 @@ import {
   Text,
   Textarea,
 } from '@/components/ui'
+import { AgentModelPicker } from './agent-model-picker'
 import { useAgent } from './agent-provider'
 
 /** Starter prompts: the empty drawer lists them, the composer offers them as examples. */
@@ -26,9 +27,10 @@ export const AGENT_PROMPT_SUGGESTIONS = [
 
 /**
  * Codex-style composer: one rounded field with an auto-growing prompt and a
- * footer row — quiet secondary controls and key hints on the left, a round
- * send button on the right. Enter sends, Shift+Enter inserts a newline; Enter
- * never sends mid-IME-composition. While the agent works, Enter queues a
+ * footer row — quiet secondary controls on the left (key hints when there is
+ * room), the model and a round send button on the right. Enter sends,
+ * Shift+Enter inserts a newline; Enter never sends mid-IME-composition.
+ * While the agent works, Enter queues a
  * follow-up (sent after `agent_end`) and the send button becomes Stop when the
  * source can abort.
  */
@@ -108,7 +110,7 @@ export function AgentComposer() {
           e.preventDefault()
           void submit()
         }}
-        className="flex flex-col rounded-(--radius-sm) border border-(--border-default) bg-(--surface-bg)"
+        className="@container flex flex-col rounded-(--radius-sm) border border-(--border-default) bg-(--surface-bg)"
       >
         <Textarea
           ref={inputRef}
@@ -164,7 +166,7 @@ export function AgentComposer() {
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <Text as="div" variant="caption" aria-hidden="true" className="flex min-w-0 items-center gap-1 whitespace-nowrap">
+          <Text as="div" variant="caption" aria-hidden="true" className="hidden items-center gap-1 whitespace-nowrap @lg:flex">
             <Kbd>
               <CornerDownLeft />
             </Kbd>
@@ -176,14 +178,12 @@ export function AgentComposer() {
             new line
           </Text>
 
+          <div className="ml-auto flex min-w-0">
+            <AgentModelPicker side="top" className="h-7" />
+          </div>
+
           {canStop ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              aria-label="Stop"
-              onClick={() => void abort()}
-              className="ml-auto shrink-0"
-            >
+            <Button type="button" size="icon-sm" aria-label="Stop" onClick={() => void abort()} className="shrink-0">
               <Square aria-hidden="true" className="size-2.5! fill-current" strokeWidth={0} />
             </Button>
           ) : working || hasPendingApproval ? (
@@ -194,7 +194,7 @@ export function AgentComposer() {
               aria-label="Send message"
               aria-description={hasPendingApproval ? 'Answer the pending approval request first' : 'Waiting for the agent'}
               title={hasPendingApproval ? 'Answer the pending approval request first' : 'Waiting for the agent'}
-              className="ml-auto shrink-0"
+              className="shrink-0"
             >
               <ArrowUp aria-hidden="true" />
             </Button>
@@ -206,7 +206,8 @@ export function AgentComposer() {
               disabled={!draft.trim()}
               aria-label="Send message"
               aria-keyshortcuts="Enter"
-              className="ml-auto shrink-0"
+              title="Enter sends, Shift+Enter starts a new line"
+              className="shrink-0"
             >
               {!pending && <ArrowUp aria-hidden="true" />}
             </Button>

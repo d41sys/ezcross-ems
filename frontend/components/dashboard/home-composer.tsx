@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent }
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 
 import { AGENT_PROMPT_SUGGESTIONS } from '@/components/agent/agent-composer'
+import { AgentModelPicker } from '@/components/agent/agent-model-picker'
 import { useAgent } from '@/components/agent/agent-provider'
 import {
   AgentWorkbenchIcon,
@@ -37,46 +38,15 @@ import {
   MicrogridEnvIcon,
   PeakBatteryIcon,
   PlusWorkbenchIcon,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  ProviderMark,
-  SlidingHighlight,
   Text,
   Textarea,
-  ToggleGroup,
-  UsageMeterIcon,
   useFilePicker,
-  type ModelProvider,
   type WorkbenchIcon,
 } from '@/components/ui'
 import type { Experiment } from '@/lib/api'
 import { shouldSubmitOnEnter } from '@/lib/agent/composer'
 
 export type ComposerMode = 'viewing' | 'ask' | 'create'
-export type ThinkingMode = 'off' | 'standard' | 'deep'
-
-interface AgentModelOption {
-  id: string
-  provider: ModelProvider
-  label: string
-  shortLabel: string
-  note: string
-  contextWindow: number
-}
-
-const AGENT_MODELS: readonly AgentModelOption[] = [
-  { id: 'claude-sonnet-4-5', provider: 'anthropic', label: 'Claude Sonnet 4.5', shortLabel: 'Sonnet 4.5', note: 'Fast · Balanced', contextWindow: 200_000 },
-  { id: 'claude-opus-4-5', provider: 'anthropic', label: 'Claude Opus 4.5', shortLabel: 'Opus 4.5', note: 'Deep engineering', contextWindow: 200_000 },
-  { id: 'gpt-5', provider: 'openai', label: 'GPT-5', shortLabel: 'GPT-5', note: 'Multi-step planning', contextWindow: 256_000 },
-  { id: 'local-ollama', provider: 'ollama', label: 'Local Ollama', shortLabel: 'Ollama', note: 'Private lab model', contextWindow: 64_000 },
-]
-
-const THINKING_MODES: readonly { id: ThinkingMode; label: string; hint: string }[] = [
-  { id: 'off', label: 'Off', hint: 'Fastest direct answer' },
-  { id: 'standard', label: 'Standard', hint: 'Balanced reasoning' },
-  { id: 'deep', label: 'Deep', hint: 'Extended multi-step analysis' },
-]
 
 interface PromptCard {
   id: string
@@ -159,9 +129,9 @@ export interface HomeComposerProps {
 /**
  * Home AI composer — 3-zone Spotlight architecture:
  *  1. Top Context & Engine strip: unified scope pill ("Viewing …" / "Ask anything" / "Create new environment")
- *     + removable attachment chips on the left, compact Model & Thinking pill on the right.
+ *     + removable attachment chips on the left, the agent's model picker on the right.
  *  2. Breathable auto-expanding prompt canvas with drag-and-drop file support.
- *  3. Perimeter action rail: Attach, Mic, Examples on the left; Usage % meter + Send anchor on the right.
+ *  3. Perimeter action rail: Attach, Mic, Examples on the left; Send anchor on the right.
  *  Submitting shifts layout attention directly into the Full-View AI Agent chat panel with live Model Reasoning.
  *  When docked in Split side-panel mode, collapses into a quiet 1-line strip so attention stays on the right panel.
  */
@@ -178,17 +148,13 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
   const composingRef = useRef(false)
 
   const [mode, setMode] = useState<ComposerMode>('viewing')
-  const [modelId, setModelId] = useState<string>(AGENT_MODELS[0].id)
-  const [thinking, setThinking] = useState<ThinkingMode>('standard')
   const [attachments, setAttachments] = useState<File[]>([])
   const [draggingFile, setDraggingFile] = useState(false)
   const [listening, setListening] = useState(false)
   const [voiceNote, setVoiceNote] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
-  const [sentCount, setSentCount] = useState(0)
 
   const empty = !draft.trim() && attachments.length === 0
-  const selectedModel = AGENT_MODELS.find((m) => m.id === modelId) ?? AGENT_MODELS[0]
   const effectiveMode: ComposerMode = mode === 'viewing' && !context ? 'viewing' : mode
   const contextAware = effectiveMode !== 'ask' && Boolean(context)
 
@@ -398,25 +364,15 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
       setAttachments([])
       if (pending) {
         enqueue(payload)
-        setSentCount((c) => c + 1)
         return
       }
-      if (await send(payload)) {
-        setSentCount((c) => c + 1)
-        return
-      }
+      if (await send(payload)) return
     } catch {
       // Falls through: the text goes back and the row says it was not sent.
     }
     setDraft(rawText)
     setFailed(true)
   }
-
-  const draftTokens = Math.max(0, Math.ceil((draft.trim().length + attachments.reduce((s, f) => s + f.name.length * 4, 0)) / 4))
-  const contextOverhead = contextAware && context ? 1_450 : 320
-  const thinkingOverhead = thinking === 'deep' ? 4_000 : thinking === 'standard' ? 1_200 : 0
-  const estimatedTotalTokens = draftTokens + contextOverhead + thinkingOverhead + sentCount * 850
-  const usagePct = Math.min(100, Math.max(1, Math.round((estimatedTotalTokens / selectedModel.contextWindow) * 100)))
 
   const placeholder =
     effectiveMode === 'create'
@@ -473,7 +429,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
           >
 
         {/* ── ZONE 1: Top Context & Engine Strip ─────────────────────────────────── */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pt-2 pb-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-2 pb-1">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" aria-live="polite">
             {failed ? (
               <Text as="p" variant="caption" tone="danger" role="alert" truncate className="px-1">
@@ -535,7 +491,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                           <span className="truncate text-[11px] text-(--text-muted)">Include active site &amp; run telemetry</span>
                         </span>
                       </span>
-                      {effectiveMode === 'viewing' ? <CheckWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" /> : null}
+                      {effectiveMode === 'viewing' ? <CheckWorkbenchIcon className="text-(--accent-text)!" aria-hidden="true" /> : null}
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuItem onSelect={() => selectMode('ask')} className="justify-between gap-2.5 py-1.5">
@@ -546,7 +502,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                         <span className="truncate text-[11px] text-(--text-muted)">General EMS question, no run context</span>
                       </span>
                     </span>
-                    {effectiveMode === 'ask' ? <CheckWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" /> : null}
+                    {effectiveMode === 'ask' ? <CheckWorkbenchIcon className="text-(--accent-text)!" aria-hidden="true" /> : null}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={() => selectMode('create')} className="justify-between gap-2.5 py-1.5">
@@ -557,7 +513,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                         <span className="truncate text-[11px] text-(--text-muted)">Guided setup for a new site or LEC</span>
                       </span>
                     </span>
-                    {effectiveMode === 'create' ? <CheckWorkbenchIcon className="size-3.5 shrink-0 text-(--accent-text)" aria-hidden="true" /> : null}
+                    {effectiveMode === 'create' ? <CheckWorkbenchIcon className="text-(--accent-text)!" aria-hidden="true" /> : null}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -592,104 +548,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             </AnimatePresence>
           </div>
 
-          {/* Model & Thinking selector pill anchored in top-right perimeter */}
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="bare"
-                size="bare"
-                aria-label="Model and thinking settings"
-                title={`${selectedModel.label} · Thinking: ${thinking}`}
-                className="group inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-(--border-subtle) bg-(--surface-subtle) px-2.5 text-xs font-medium text-(--text-soft) transition-colors duration-150 hover:border-(--border-default) hover:text-(--text-default)"
-              >
-                <ProviderMark
-                  provider={selectedModel.provider}
-                  className={`size-3 ${thinking !== 'off' ? 'text-(--accent-text)' : 'text-(--text-muted)'}`}
-                />
-                <span>{selectedModel.shortLabel}</span>
-                {thinking !== 'off' ? (
-                  <span className="hidden text-[11px] font-normal capitalize text-(--accent-text) sm:inline">
-                    · {thinking}
-                  </span>
-                ) : null}
-                <ChevronDownIcon
-                  aria-hidden="true"
-                  className="size-3 text-(--text-muted) transition-transform duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] group-data-[state=open]:rotate-180"
-                />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" sideOffset={6} className="w-72 p-2.5 shadow-none">
-              <div className="flex flex-col gap-2.5">
-                <div className="flex flex-col gap-1">
-                  <Text as="p" variant="caption" weight="medium" className="px-1.5">
-                    Model
-                  </Text>
-                  <div className="relative isolate flex flex-col gap-px">
-                    <SlidingHighlight
-                      items="[data-slot=model-option]"
-                      className="rounded-[6px] bg-(--surface-subtle)"
-                    />
-                    {AGENT_MODELS.map((model) => {
-                      const selected = model.id === modelId
-                      return (
-                        <Button
-                          key={model.id}
-                          type="button"
-                          variant="bare"
-                          size="bare"
-                          data-slot="model-option"
-                          onClick={() => setModelId(model.id)}
-                          className={`flex h-auto w-full items-center justify-between rounded-[6px] border px-2 py-1.5 text-left transition-colors duration-150 ${
-                            selected
-                              ? 'border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
-                              : 'border-transparent text-(--text-default)'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <span
-                              className={`flex size-6 shrink-0 items-center justify-center rounded-[5px] border ${
-                                selected
-                                  ? 'border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)'
-                                  : 'border-(--border-subtle) bg-(--surface-subtle) text-(--text-muted)'
-                              }`}
-                            >
-                              <ProviderMark provider={model.provider} className="size-3.5" />
-                            </span>
-                            <span className="flex flex-col">
-                              <span className="text-xs font-medium">{model.label}</span>
-                              <span className="text-[11px] text-(--text-muted)">{model.note}</span>
-                            </span>
-                          </span>
-                          {selected ? <CheckWorkbenchIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
-                        </Button>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-1.5 border-t border-(--border-subtle) pt-2.5">
-                  <div className="flex items-center justify-between px-0.5">
-                    <Text as="p" variant="caption" weight="medium">
-                      Thinking mode
-                    </Text>
-                    <span className="text-[11px] text-(--text-muted)">
-                      {THINKING_MODES.find((t) => t.id === thinking)?.hint}
-                    </span>
-                  </div>
-                  <ToggleGroup
-                    size="sm"
-                    equalWidth
-                    className="w-full"
-                    aria-label="Thinking mode"
-                    value={thinking}
-                    onChange={(next) => setThinking(next)}
-                    options={THINKING_MODES.map((item) => ({ value: item.id, label: item.label }))}
-                  />
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
+          <AgentModelPicker className="h-6 rounded-full border border-(--border-subtle) bg-(--surface-subtle) hover:border-(--border-default)" />
         </div>
 
         {/* ── ZONE 2: Primary Prompt Canvas ──────────────────────────────────────── */}
@@ -753,7 +612,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
         {filePicker.input}
 
         {/* ── ZONE 3: Bottom Perimeter Action Rail ───────────────────────────────── */}
-        <div className="flex items-center justify-between gap-2 px-2.5 pt-0.5 pb-2">
+        <div className="flex items-center justify-between gap-2 px-2 pt-0.5 pb-2">
           {/* Left: calm input-modifier tools */}
           <div className="flex items-center gap-0.5">
             <Button
@@ -841,69 +700,18 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             </DropdownMenu>
           </div>
 
-          {/* Right: live Usage meter + primary Send anchor */}
-          <div className="flex items-center gap-1.5">
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label="Usage check"
-                  title="Check context & token usage"
-                  className="h-7 gap-1 rounded-lg px-2 text-[11px] font-medium tabular-nums text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
-                >
-                  <UsageMeterIcon aria-hidden="true" className="size-3.5" />
-                  <span>{usagePct}%</span>
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" sideOffset={6} className="w-64 p-3 shadow-none">
-                <div className="flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between">
-                    <Text as="p" size="xs" weight="semibold">
-                      Usage check
-                    </Text>
-                    <Badge variant="brand" size="xs">
-                      {usagePct}% window
-                    </Badge>
-                  </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-(--surface-subtle)">
-                    <div
-                      className="h-full rounded-full bg-(--interactive-primary-bg) transition-[width] duration-200"
-                      style={{ width: `${usagePct}%` }}
-                    />
-                  </div>
-                  <dl className="grid grid-cols-[1fr_auto] gap-y-1.5 border-t border-(--border-subtle) pt-2 text-xs">
-                    <dt className="text-(--text-muted)">Model</dt>
-                    <dd className="font-medium text-(--text-default)">{selectedModel.shortLabel}</dd>
-                    <dt className="text-(--text-muted)">Thinking</dt>
-                    <dd className="font-medium capitalize text-(--text-default)">{thinking}</dd>
-                    <dt className="text-(--text-muted)">Context aware</dt>
-                    <dd className="font-medium text-(--accent-text)">{contextAware ? 'On' : 'Off'}</dd>
-                    <dt className="text-(--text-muted)">Draft estimate</dt>
-                    <dd className="font-medium tabular-nums text-(--text-default)">~{draftTokens} tok</dd>
-                    <dt className="text-(--text-muted)">Session total</dt>
-                    <dd className="font-medium tabular-nums text-(--text-default)">
-                      {(estimatedTotalTokens / 1000).toFixed(1)}k / {Math.round(selectedModel.contextWindow / 1000)}k
-                    </dd>
-                  </dl>
-                </div>
-              </PopoverContent>
-            </Popover>
-
-            <Button
-              type="submit"
-              size="icon-sm"
-              variant={empty || isOpen ? 'secondary' : 'default'}
-              className="size-7 shrink-0 rounded-lg"
-              aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
-              aria-keyshortcuts="Enter"
-              title="Enter sends, Shift+Enter starts a new line"
-              disabled={empty}
-            >
-              <ArrowUpWorkbenchIcon aria-hidden="true" className="size-3.5" />
-            </Button>
-          </div>
+          <Button
+            type="submit"
+            size="icon-sm"
+            variant={empty || isOpen ? 'secondary' : 'default'}
+            className="size-7 shrink-0 rounded-lg"
+            aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
+            aria-keyshortcuts="Enter"
+            title="Enter sends, Shift+Enter starts a new line"
+            disabled={empty}
+          >
+            <ArrowUpWorkbenchIcon aria-hidden="true" className="size-3.5" />
+          </Button>
         </div>
       </form>
 
@@ -1030,10 +838,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
 
             {/* Quiet keyboard & context status footer */}
             <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) pt-2 text-[11px] text-(--text-muted)">
-              <span>
-                {selectedModel.shortLabel} · Thinking: <strong className="font-medium capitalize text-(--text-soft)">{thinking}</strong> ·{' '}
-                {contextAware ? 'Context aware' : 'No context'}
-              </span>
+              <span>{contextAware ? 'Context aware' : 'No context'}</span>
               <span className="hidden items-center gap-2 sm:inline-flex">
                 <span className="inline-flex items-center gap-1">
                   <Kbd>↵</Kbd>

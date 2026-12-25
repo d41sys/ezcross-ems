@@ -32,6 +32,7 @@ import {
 } from "@ezcross/ezc-wire";
 import { loadConfig, parseModelRef } from "./config.ts";
 import { createDefaultSessionFactory } from "./default-session.ts";
+import { ModelCatalog } from "./model-choice.ts";
 import { ModelSignIn } from "./model-sign-in.ts";
 import { createRedeemTicket, TicketRedeemError } from "./redeem.ts";
 import { SessionHub } from "./session-hub.ts";
@@ -143,9 +144,18 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 	const agent = acpAgentFor(model.provider);
 	const acp = agent && !config.streamFn ? createAcpProvider(agent, { onAuthRequired: () => signIn?.require() }) : undefined;
 	const hostname = config.hostname ?? "127.0.0.1";
+	const catalog = acp && agent?.offersModels ? new ModelCatalog(() => acp.listModels(model), () => hub.broadcastState()) : undefined;
 	const signIn: ModelSignIn | undefined =
 		acp && agent?.signIn && LOOPBACK.has(hostname)
-			? new ModelSignIn({ ...agent.signIn, signIn: signal => acp.signIn(signal), onChange: () => hub.broadcastState() })
+			? new ModelSignIn({
+					...agent.signIn,
+					signIn: signal => acp.signIn(signal),
+					onChange: () => {
+						if (signIn?.state) catalog?.clear();
+						else void catalog?.load();
+						hub.broadcastState();
+					},
+				})
 			: undefined;
 	const streamFn: StreamFn = config.streamFn ?? acp?.stream ?? streamSimple;
 	const redeem: RedeemTicket =
@@ -166,6 +176,7 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 		tools: config.tools,
 		extensions: config.extensions,
 		signIn,
+		catalog,
 	});
 
 	let socketSeq = 0;
@@ -235,7 +246,9 @@ export function startServer(options: StartServerOptions = {}): RunningServer {
 				}
 
 				if (ws.data.phase === "hello") {
-					await handleHello(ws as unknown as Ws, frame, redeem, hub, model, scheduleClose, () => stopped);
+					await handleHello(ws as unknown as Ws, frame, redeem, hub, scheduleClose, () => stopped);
+					// Only once somebody is there: it starts the agent.
+					if (ws.data.userId && !signIn?.state) void catalog?.load();
 					return;
 				}
 
@@ -284,7 +297,6 @@ async function handleHello(
 	frame: ClientFrame,
 	redeem: RedeemTicket,
 	hub: SessionHub,
-	model: Model,
 	scheduleClose: ScheduleClose,
 	isStopped: () => boolean,
 ): Promise<void> {
@@ -353,16 +365,7 @@ async function handleHello(
 		t: "welcome",
 		proto: WIRE_PROTO,
 		sessionId: userSession.session.sessionId,
-		state: {
-			...userSession.snapshotState(),
-			sessionName: frame.name,
-			model: {
-				id: model.id,
-				name: model.name,
-				provider: model.provider,
-				contextWindow: model.contextWindow,
-			},
-		},
+		state: { ...userSession.snapshotState(), sessionName: frame.name },
 	});
 	userSession.replay(ws.data.id);
 }

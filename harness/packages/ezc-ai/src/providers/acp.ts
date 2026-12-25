@@ -29,6 +29,7 @@ import {
 	type Usage,
 } from "../types.ts";
 import { AssistantMessageEventStreamImpl } from "../utils/event-stream.ts";
+import { record } from "../utils/record.ts";
 import { type AcpAgentProfile, type AcpLaunchContext, MCP_SERVER } from "./acp-agents.ts";
 
 const ACP_API = "acp";
@@ -56,9 +57,28 @@ export interface AcpProvider {
 	 * Aborting stops the agent, and with it the pending sign-in.
 	 */
 	signIn(signal: AbortSignal): Promise<void>;
+	/** Asks the agent which models the account may use. Starts a process for it and sends no prompt. */
+	listModels(model: Model): Promise<AcpModelList>;
 	/** Live agent processes that hold a conversation. */
 	size(): number;
 	close(): void;
+}
+
+export interface AcpChoice {
+	id: string;
+	name: string;
+	description?: string;
+}
+
+export interface AcpModelOption extends AcpChoice {
+	/** Reasoning levels this model supports; empty when it has no such setting. */
+	levels: AcpChoice[];
+}
+
+export interface AcpModelList {
+	models: AcpModelOption[];
+	/** What the agent uses unless told otherwise. */
+	current: { id: string; level?: string };
 }
 
 /** Model entry for `<agent>/<id>`; limits are the agent's to enforce. */
@@ -78,6 +98,31 @@ export function createAcpModel(agent: AcpAgentProfile, id: string): Model {
 }
 
 class AuthRequiredError extends Error {}
+
+/** A setting the agent offers for its session; ACP calls the reasoning level `thought_level`. */
+interface ConfigOption {
+	id: string;
+	category: string;
+	currentValue: string;
+	choices: AcpChoice[];
+}
+
+/** Reads `configOptions`, whose choices may come in named groups; entries it cannot use are skipped. */
+function parseConfigOptions(raw: unknown): ConfigOption[] {
+	if (!Array.isArray(raw)) return [];
+	return raw.flatMap(option => {
+		const { id, category, currentValue, options } = record(option);
+		if (typeof id !== "string" || typeof category !== "string" || typeof currentValue !== "string" || !Array.isArray(options)) return [];
+		const choices = options
+			.flatMap(entry => record(entry).options ?? [entry])
+			.flatMap((entry): AcpChoice[] => {
+				const { value, name, description } = record(entry);
+				if (typeof value !== "string" || typeof name !== "string") return [];
+				return [{ id: value, name, ...(typeof description === "string" && description ? { description } : {}) }];
+			});
+		return [{ id, category, currentValue, choices }];
+	});
+}
 
 type AgentItem =
 	| { type: "text" | "thinking"; text: string }
@@ -166,6 +211,9 @@ class AcpAgent {
 	awaiting: string | undefined;
 	busy = false;
 	closed = false;
+	readonly model: string;
+	/** Reasoning level asked for; unset leaves it to the agent. */
+	readonly level: string | undefined;
 	idle: ReturnType<typeof setTimeout> | undefined;
 	readonly #profile: AcpAgentProfile;
 	readonly #launch: AcpLaunchContext;
@@ -180,6 +228,7 @@ class AcpAgent {
 	#wake: (() => void) | undefined;
 	#nextId = 0;
 	#sessionId = "";
+	#options: ConfigOption[] = [];
 	/** Id of the message the last text belongs to; unset after a prompt or a tool call. */
 	#textId: unknown;
 	#announced = 0;
@@ -187,8 +236,10 @@ class AcpAgent {
 	#onAnnounced = new Set<() => void>();
 	#stderr = "";
 
-	constructor(profile: AcpAgentProfile, command: readonly string[], model: Model, context: Context) {
+	constructor(profile: AcpAgentProfile, command: readonly string[], model: Model, context: Context, level?: string) {
 		this.#profile = profile;
+		this.model = model.id;
+		this.level = level;
 		this.#tools = context.tools ?? [];
 		this.#dir = mkdtempSync(join(tmpdir(), "ezc-acp-"));
 		this.#launch = { model: model.id, system: (context.systemPrompt ?? []).join("\n\n"), dir: this.#dir };
@@ -224,9 +275,46 @@ class AcpAgent {
 				...(meta ? { _meta: meta } : {}),
 			});
 			this.#sessionId = String(session.sessionId);
+			this.#options = parseConfigOptions(session.configOptions);
 			const { mode } = this.#profile;
 			if (mode) await this.#request("session/set_config_option", { sessionId: this.#sessionId, configId: "mode", value: mode });
+			await this.#choose("model", this.model);
+			if (this.level) await this.#choose("thought_level", this.level);
 		});
+	}
+
+	/** Levels depend on the model, so each one is selected in turn. The session is thrown away afterwards. */
+	async listModels(): Promise<AcpModelList> {
+		const hidden = this.#profile.hiddenLevels ?? [];
+		const levels = () =>
+			(this.#option("thought_level")?.choices ?? [])
+				.filter(choice => !hidden.includes(choice.id))
+				.map(choice => (choice.id === "xhigh" ? { ...choice, name: "Extra high" } : choice));
+		const model = this.#option("model");
+		const level = this.#option("thought_level")?.currentValue;
+		const current = {
+			id: model?.currentValue ?? this.model,
+			...(levels().some(choice => choice.id === level) ? { level } : {}),
+		};
+		const models: AcpModelOption[] = [];
+		for (const choice of model?.choices ?? []) {
+			await this.#choose("model", choice.id);
+			models.push({ ...choice, levels: levels() });
+		}
+		return { models, current };
+	}
+
+	#option(category: string): ConfigOption | undefined {
+		return this.#options.find(option => option.category === category);
+	}
+
+	/** Sets a session option; a value the agent does not offer is left alone. */
+	async #choose(category: string, value: string): Promise<void> {
+		const option = this.#option(category);
+		if (!option || option.currentValue === value || !option.choices.some(choice => choice.id === value)) return;
+		const result = await this.#request("session/set_config_option", { sessionId: this.#sessionId, configId: option.id, value });
+		// Another model may offer other levels.
+		this.#options = parseConfigOptions(result.configOptions);
 	}
 
 	/** No time limit once the browser is open: the user may take as long as they need. */
@@ -475,24 +563,9 @@ export function createAcpProvider(profile: AcpAgentProfile, options: AcpProvider
 		if (agents.get(key) === agent) agents.delete(key);
 	};
 
-	/** The process to read the next message from, already prompted or answered. */
-	const advance = async (key: string, model: Model, context: Context, signal?: AbortSignal): Promise<AcpAgent> => {
-		const { results, text } = unanswered(context.messages);
-		const current = agents.get(key);
-		if (current && !current.closed) {
-			const result = results.find(candidate => candidate.toolCallId === current.awaiting);
-			if (current.awaiting !== undefined && result) {
-				current.answer(result, text);
-				return current;
-			}
-			if (!current.busy && results.length === 0 && text) {
-				current.prompt(safePrompt("User message", text));
-				return current;
-			}
-		}
-		if (current) drop(key, current);
-
-		const agent = new AcpAgent(profile, command, model, context);
+	/** A started process, registered under `key`. */
+	const launch = async (key: string, model: Model, context: Context, level?: string, signal?: AbortSignal): Promise<AcpAgent> => {
+		const agent = new AcpAgent(profile, command, model, context, level);
 		const token = crypto.randomUUID() + crypto.randomUUID();
 		agents.set(key, agent);
 		tokens.set(token, agent);
@@ -500,6 +573,7 @@ export function createAcpProvider(profile: AcpAgentProfile, options: AcpProvider
 		signal?.addEventListener("abort", onAbort, { once: true });
 		try {
 			await agent.start(mcpUrl(), token);
+			return agent;
 		} catch (error) {
 			// A process that died says why in its queue; the request only knows that it was cut off.
 			const failure = agent.closed && !signal?.aborted ? await agent.next() : undefined;
@@ -508,6 +582,27 @@ export function createAcpProvider(profile: AcpAgentProfile, options: AcpProvider
 		} finally {
 			signal?.removeEventListener("abort", onAbort);
 		}
+	};
+
+	/** The process to read the next message from, already prompted or answered. */
+	const advance = async (key: string, model: Model, context: Context, level?: string, signal?: AbortSignal): Promise<AcpAgent> => {
+		const { results, text } = unanswered(context.messages);
+		const current = agents.get(key);
+		if (current && !current.closed) {
+			const result = results.find(candidate => candidate.toolCallId === current.awaiting);
+			if (current.awaiting !== undefined && result) {
+				current.answer(result, text);
+				return current;
+			}
+			// Another model or level gets a new process, which reads the conversation as text.
+			if (!current.busy && results.length === 0 && text && current.model === model.id && current.level === level) {
+				current.prompt(safePrompt("User message", text));
+				return current;
+			}
+		}
+		if (current) drop(key, current);
+
+		const agent = await launch(key, model, context, level, signal);
 		agent.prompt(
 			context.messages.length > 1
 				? safePrompt("The conversation so far. Continue it from the last entry", renderTranscript(context.messages))
@@ -549,7 +644,7 @@ export function createAcpProvider(profile: AcpAgentProfile, options: AcpProvider
 		signal?.addEventListener("abort", onAbort, { once: true });
 		try {
 			signal?.throwIfAborted();
-			agent = await advance(key, model, context, signal);
+			agent = await advance(key, model, context, streamOptions.reasoning, signal);
 			clearTimeout(agent.idle);
 			out.push({ type: "start", partial: draft });
 			while (true) {
@@ -626,6 +721,21 @@ export function createAcpProvider(profile: AcpAgentProfile, options: AcpProvider
 			} finally {
 				signal.removeEventListener("abort", onAbort);
 				agent.close();
+			}
+		},
+		async listModels(model) {
+			const key = "model list";
+			try {
+				// Codex refuses a session without instructions.
+				const agent = await launch(key, model, { systemPrompt: ["Wait for instructions."], messages: [] });
+				try {
+					return await agent.listModels();
+				} finally {
+					drop(key, agent);
+				}
+			} catch (error) {
+				if (error instanceof Error && isAuthProblem(error)) options.onAuthRequired?.();
+				throw error;
 			}
 		},
 		size: () => agents.size,

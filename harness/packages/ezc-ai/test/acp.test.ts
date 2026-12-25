@@ -212,6 +212,39 @@ describe.each([
 		expect(entries().find(entry => entry.option)!.option).toMatchObject({ configId: "mode", value: mode });
 	});
 
+	it("lists the models with the levels each one has, and leaves no process behind", async () => {
+		await signedIn();
+		const list = await provider.listModels(createAcpModel(agent, "default"));
+		const extra = kind === "codex" ? [] : [{ id: "ultra", name: "ultra" }];
+		expect(list).toEqual({
+			current: { id: "big", level: "low" },
+			models: [
+				{ id: "big", name: "Big", description: "Thinks", levels: [{ id: "low", name: "low" }, { id: "xhigh", name: "Extra high" }, ...extra] },
+				{ id: "small", name: "Small", levels: [] },
+			],
+		});
+		expect(prompts()).toEqual([]);
+		expect(provider.size()).toBe(0);
+	});
+
+	it("moves the conversation to another model and level, and ignores a value the agent does not have", async () => {
+		await signedIn();
+		const send = async (messages: Message[], id: string, reasoning?: string) =>
+			(await provider.stream(createAcpModel(agent, id), { systemPrompt: ["Be brief."], messages, tools }, { sessionId: "a", reasoning })).result();
+		const options = () => entries().flatMap(entry => (entry.option && entry.option.configId !== "mode" ? [entry.option.value] : []));
+		const runs = starts().length;
+
+		const first = await send([user("one")], "default");
+		expect(options()).toEqual([]);
+		const second = await send([user("one"), first, user("two")], "big", "xhigh");
+		expect(options()).toEqual(["xhigh"]);
+		expect(prompts().at(-1)).toContain("one");
+		const third = await send([user("one"), first, user("two"), second, user("three")], "big", "xhigh");
+		expect(starts()).toHaveLength(runs + 2);
+		await send([user("one"), first, user("two"), second, user("three"), third, user("four")], "gone", "gone");
+		expect(options()).toEqual(["xhigh"]);
+	});
+
 	it("stops the agent when it reaches for a tool of its own", async () => {
 		await signedIn();
 		expect((await ask([user("OWN-TOOL")])).errorMessage).toContain("its own tool");

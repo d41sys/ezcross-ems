@@ -8,3 +8,5 @@
 {"t":"abort"}
 {"t":"new_session"}
 {"t":"sign_in"}
+{"t":"set_model","id":"gpt-6-sol"}
+{"t":"set_model","id":"gpt-6-sol","level":"high"}

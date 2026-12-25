@@ -9,6 +9,7 @@ Layers — backend: `api/v1/endpoints/` → `services/` → `repositories/` → 
 ## Commands
 ```bash
 cd frontend && pnpm dev | build | lint | typecheck | test | test:e2e
+cd frontend && pnpm exec vitest run --project storybook --maxWorkers 1 <file>.stories.tsx -t "<Story Name>"   # one component in a real browser, no app or Storybook server (--project unit <file> for its unit test)
 cd backend && uv sync --extra dev --extra rl          # install (uv.lock)
 cd backend && uv run uvicorn app.main:app --reload --port 8000 --http h11
 cd backend && uv run alembic upgrade head

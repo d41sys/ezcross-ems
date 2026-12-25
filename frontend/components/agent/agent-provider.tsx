@@ -20,6 +20,7 @@ import {
 } from '@/lib/agent/edit-history'
 import { ezcWireSource, isEzcWireSourceEnabled } from '@/lib/agent/ezc-wire-source'
 import { restSource } from '@/lib/agent/rest-source'
+import type { AgentModel } from '@/lib/agent/frames'
 import type { QuestionAnswer } from '@/lib/agent/questions'
 import type { AgentSource } from '@/lib/agent/source'
 import { AgentStore } from '@/lib/agent/store'
@@ -65,6 +66,10 @@ interface AgentContextValue {
   abort: () => Promise<void>
   /** Opens the sign-in of the model's account; a no-op when the source has none. */
   signInToModel: () => Promise<void>
+  /** The model that answers the next message, with the ones to pick from; `null` before it is known. */
+  model: AgentModel | null
+  /** Picks a model, and optionally its reasoning level; a no-op when the source has no choice. */
+  setModel: (id: string, level?: string) => Promise<void>
   /** Sends answered open questions as one message; resolves false when nothing was sent. Rejects on transport failure. */
   answer: (pairs: readonly QuestionAnswer[]) => Promise<boolean>
   approvePlan: () => Promise<void>
@@ -183,6 +188,7 @@ export function AgentProvider({
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
   const [lockPending, setLockPending] = useState(false)
   const [working, setWorking] = useState(() => store.getSnapshot().working)
+  const [model, setModelState] = useState(() => store.getSnapshot().model)
   const [hasPendingApproval, setHasPendingApproval] = useState(() =>
     hasPendingApprovals(store.getSnapshot().questions),
   )
@@ -232,6 +238,7 @@ export function AgentProvider({
     return store.subscribe(() => {
       const snap = store.getSnapshot()
       setWorking(snap.working)
+      setModelState(snap.model)
       setHasPendingApproval(hasPendingApprovals(snap.questions))
       if (snap.editHistory.length === 0) setEditError(null)
     })
@@ -433,6 +440,13 @@ export function AgentProvider({
     await source.signInToModel?.()
   }, [source])
 
+  const setModel = useCallback(
+    async (id: string, level?: string) => {
+      await source.setModel?.(id, level)
+    },
+    [source],
+  )
+
   useEffect(() => {
     store.setQueuedCount(queue.length)
   }, [store, queue.length])
@@ -503,6 +517,8 @@ export function AgentProvider({
       sendNextQueued,
       abort,
       signInToModel,
+      model,
+      setModel,
       answer,
       approvePlan,
       cancelRun,
@@ -543,6 +559,8 @@ export function AgentProvider({
       sendNextQueued,
       abort,
       signInToModel,
+      model,
+      setModel,
       answer,
       approvePlan,
       cancelRun,
