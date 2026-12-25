@@ -255,8 +255,10 @@ export function CompareView({ token }: { token: string }) {
                         opacity: on ? 1 : 0.55,
                       }}
                     />
-                    <span className="truncate">{run.name}</span>
-                    <span className="shrink-0">· EXP-{run.id}</span>
+                    <span className="flex min-w-0">
+                      <span className="truncate">{run.name}</span>
+                      <span className="shrink-0 whitespace-pre"> · EXP-{run.id}</span>
+                    </span>
                   </Button>
                 )
               })}
@@ -307,10 +309,7 @@ export function CompareView({ token }: { token: string }) {
                 {selected.map((r, idx) => {
                   const isBaseline = baselineIndex >= 0 && idx === baselineIndex
                   return (
-                    <TableHead
-                      key={r.id}
-                      numeric
-                    >
+                    <TableHead key={r.id} numeric className="py-2">
                       <div className="flex flex-col items-end gap-1">
                         <span className="flex items-center gap-1.5">
                           <span
@@ -318,7 +317,10 @@ export function CompareView({ token }: { token: string }) {
                             className="size-2 shrink-0 rounded-full"
                             style={{ background: seriesColor(r.id, compareSel) }}
                           />
-                          {r.name} · EXP-{r.id}
+                          <span className="flex">
+                            <span className="max-w-64 truncate max-sm:max-w-28" title={r.name}>{r.name}</span>
+                            <span className="whitespace-pre"> · EXP-{r.id}</span>
+                          </span>
                         </span>
                         {selected.length >= 2 && (
                           isBaseline ? (
