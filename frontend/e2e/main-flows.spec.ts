@@ -453,11 +453,20 @@ test('Run a site: every solver offered gives its own result, an unknown one is r
   expect(unknown, 'a run with an unknown solver').toBe('refused')
 })
 
-test('Demo site: Plot runs the site and replaces the sample preview', async ({ page }) => {
-  await page.goto('/environments/1/visualization')
+test('Monitoring: Plot runs the experiment on the profiles of the building', async ({ page }) => {
+  const site = await createSite('Smoke plot', { demand: yearCsv(2025, () => 123), pv: yearCsv(2025, () => 7) })
+  // As on the demo site, nothing says which building the experiment is for; there is only one.
+  const row = { ...simulationRow(site), scopeKind: undefined, scopeId: undefined }
+  await call(`/environments/${site.envId}`, { method: 'PATCH', body: { metadata: { simulation_rows: [row] } } })
+  await page.goto(`/environments/${site.envId}/visualization`)
   await page.getByRole('button', { name: 'Plot', exact: true }).click()
-  await expect(page.getByText('Experiment failed').or(page.getByText('Stored runs'))).toBeVisible({ timeout: 90_000 })
-  await expect(page.getByRole('alert').filter({ hasText: 'Experiment failed' })).toHaveText([])
+  const latest = async () => (await call<Run[]>(`/environments/${site.envId}/runs`)).at(0)
+  await expect.poll(async () => (await latest())?.status, { timeout: 90_000 }).toMatch(/completed|failed/i)
+  const run = await call<Run>(`/environments/${site.envId}/runs/${(await latest())!.id}`)
+  expect(run.error_message).toBeNull()
+  // Not the sample profile that some machines have on disk.
+  expect(new Set(run.result_summary!['1'].series.demand)).toEqual(new Set([123]))
+  await expect(page.getByText('Sample preview data')).toHaveCount(0)
 })
 
 test('Simulations page: New experiment creates a simulation that finishes', async ({ page }) => {
