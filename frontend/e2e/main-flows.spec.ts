@@ -219,12 +219,14 @@ test.use({ actionTimeout: 20_000, viewport: { width: 1440, height: 900 } })
 
 // Runs again after every failed flow, because Playwright then starts a new worker.
 test.beforeAll(async ({ browser }, testInfo) => {
+  test.setTimeout(120_000)
   const file = sessionFile(testInfo.project.outputDir)
   if (!existsSync(file)) {
     const context = await browser.newContext({ baseURL: testInfo.project.use.baseURL, storageState: undefined })
     const page = await context.newPage()
     await signIn(page)
-    await expect(page).toHaveURL(/\/dashboard/)
+    // The first page of a cold stack is slow.
+    await expect(page).toHaveURL(/\/dashboard/, { timeout: 60_000 })
     await context.storageState({ path: file })
     await context.close()
   }
@@ -568,11 +570,10 @@ test('Assistant: it answers from the app, and a denied action does not run', asy
   await input.press('Enter')
   await expect(agent.getByRole('log')).toContainText('smoke-assistant-deny', { timeout: 60_000 })
 
-  await agent.getByRole('button', { name: 'New conversation' }).click()
   await input.fill(`Run forecast task ${taskId}`)
   await input.press('Enter')
   await agent.getByRole('button', { name: 'Deny run_forecast' }).click()
-  await expect(agent.getByRole('log')).toContainText('declined', { timeout: 60_000 })
+  await expect(agent.getByRole('log')).toContainText(toolResult(taskId, 'The user declined'), { timeout: 60_000 })
   expect(await taskRunIds(taskId)).toEqual([])
 })
 
@@ -588,9 +589,16 @@ test('Assistant: a forecast set up on the Forecasting page runs too', async ({ p
   const taskId = await createForecastTask('smoke-assistant-page')
   await approveForecast(page, taskId)
   const log = page.getByRole('dialog', { name: 'AI Agent' }).getByRole('log')
-  await expect(log).toContainText('Tool result', { timeout: 60_000 })
-  expect(await log.innerText()).not.toContain('"outcome":"blocked"')
+  await expect(log).toContainText(toolResult(taskId), { timeout: 60_000 })
+  const [result] = toolResult(taskId).exec(await log.innerText())!
+  expect(result).not.toContain('"outcome":"blocked"')
+  await expect.poll(async () => (await taskRunIds(taskId)).length).toBe(1)
 })
+
+/** What the agent got back for this task; the log also holds the conversations of earlier flows. */
+function toolResult(taskId: number, text = ''): RegExp {
+  return new RegExp(`task_id=${taskId}(?!\\d)[^]*Tool result: ${text}[^]*`)
+}
 
 async function approveForecast(page: Page, taskId: number): Promise<void> {
   await page.goto('/dashboard')
