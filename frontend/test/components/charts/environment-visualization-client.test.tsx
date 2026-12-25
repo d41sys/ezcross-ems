@@ -7,6 +7,7 @@ import {
   createEnvironmentRun,
   getEnvironment,
   getEnvironmentRun,
+  getRunBatteryFlows,
   getScenarios,
   listEnvironmentRuns,
   type Environment,
@@ -30,6 +31,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listEnvironmentRuns: vi.fn(),
   createEnvironmentRun: vi.fn(),
   getEnvironmentRun: vi.fn(),
+  getRunBatteryFlows: vi.fn(),
 }))
 
 const environment: Environment = {
@@ -238,6 +240,48 @@ describe('EnvironmentVisualizationClient', () => {
     expect(await screen.findByText('Hourly dispatch · 2025 · 30 kWh battery · battery reset every day')).toBeInTheDocument()
     expect(screen.getByText('Hourly dispatch · 2025 · 15 kWh battery')).toBeInTheDocument()
     expect(screen.getAllByText('Battery reset every day')).toHaveLength(1)
+  })
+
+  it('splits the net battery line by direction on request and keeps it when the run cannot be split', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([completedTwoScenarioRun()])
+    vi.mocked(getRunBatteryFlows).mockImplementation(async (_token, _envId, _runId, simulationId) =>
+      simulationId === 'row-1'
+        ? {
+            flows: {
+              pv_to_battery: [0, 0, 2, 0],
+              grid_to_battery: [0, 0, 0, 0],
+              battery_to_demand: [0, 0, 0, 1],
+              battery_to_grid: [0, 0, 0, 0],
+            },
+            reason: null,
+            failed_hours: 0,
+          }
+        : { flows: null, reason: 'power_balance', failed_hours: 1200 },
+    )
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    const netLines = () => screen.queryAllByRole('button', { name: 'Toggle Battery visibility' })
+    const split = await screen.findByRole('button', { name: 'Battery flows for Baseline' })
+    expect(netLines()).toHaveLength(2)
+    expect(getRunBatteryFlows).not.toHaveBeenCalled()
+
+    fireEvent.click(split)
+    expect(await screen.findByRole('button', { name: 'Toggle PV → battery visibility' })).toHaveTextContent('2.0 kWh')
+    expect(screen.getByRole('button', { name: 'Toggle Grid → battery visibility' })).toHaveTextContent('0 kWh')
+    expect(screen.getByText(/split by convention, not measured/)).toBeInTheDocument()
+    expect(netLines()).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Battery flows for High BESS' }))
+    expect(await screen.findByText(/Shown as one net line.*1,200 hours/)).toBeInTheDocument()
+    expect(netLines()).toHaveLength(1)
+
+    fireEvent.click(split)
+    expect(netLines()).toHaveLength(2)
   })
 
   it('renders an inline CTA linking to the environment when no experiments exist', async () => {

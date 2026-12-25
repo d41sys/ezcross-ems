@@ -46,7 +46,15 @@ interface HourlyRunConfig {
   socUnit: 'fraction' | 'kwh'
 }
 
+/** Which stored result an hourly run was read from. */
+export interface HourlyRunSource {
+  environmentId: number
+  runId: number
+  simulationId: string
+}
+
 export interface HourlyRun {
+  source: HourlyRunSource
   series: TroefSeries
   config: HourlyRunConfig
   /** The inputs that were the demo site's sample files ("demand and PV"); null when none were. */
@@ -123,6 +131,7 @@ export function extractHourlyRun(
   ].filter(Boolean)
 
   return {
+    source: { environmentId: run.environment_id, runId: run.id, simulationId: rowId },
     series: result.series,
     sampleInputs: sampleInputs.length > 0 ? sampleInputs.join(' and ') : null,
     withoutPvFile: result.inputs?.pv?.source === 'none',

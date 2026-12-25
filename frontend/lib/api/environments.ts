@@ -399,6 +399,29 @@ export function getEnvironmentRun(token: string, envId: number, runId: number): 
   return apiFetch<EnvironmentRun>(`/environments/${envId}/runs/${runId}`, { token, cache: 'no-store' })
 }
 
+/** Hourly battery power (kW) by direction. Split by convention in the backend, not measured. */
+export interface BatteryFlowSeries {
+  pv_to_battery: number[]
+  grid_to_battery: number[]
+  battery_to_demand: number[]
+  battery_to_grid: number[]
+}
+
+export interface BatteryFlows {
+  flows: BatteryFlowSeries | null
+  /** The check the run did not pass, when it cannot be split. */
+  reason: 'community' | 'incomplete' | 'power_balance' | 'battery_energy' | 'both_directions' | null
+  /** Hours that did not pass that check. */
+  failed_hours: number
+}
+
+export function getRunBatteryFlows(token: string, envId: number, runId: number, simulationId: string): Promise<BatteryFlows> {
+  return apiFetch<BatteryFlows>(
+    `/environments/${envId}/runs/${runId}/battery-flows?simulation_id=${encodeURIComponent(simulationId)}`,
+    { token, cache: 'no-store' },
+  )
+}
+
 export function listEnvironmentRuns(token: string, envId: number): Promise<EnvironmentRun[]> {
   return apiFetch<EnvironmentRun[]>(`/environments/${envId}/runs`, { token, cache: 'no-store' })
 }

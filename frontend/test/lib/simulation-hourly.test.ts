@@ -73,6 +73,7 @@ describe('extractHourlyRun', () => {
     const current = { id: 'sim-1', year: '2026', socMin: '5', socMax: '95' }
 
     expect(extractHourlyRun(run, 'sim-1', current)).toEqual({
+      source: { environmentId: 7, runId: 1, simulationId: 'sim-1' },
       series: HOURLY_SERIES,
       config: { year: 2024, batteryCapacityKwh: 200, socMinPct: 20, socMaxPct: 90, socUnit: 'fraction' },
       sampleInputs: null,

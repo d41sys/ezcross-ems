@@ -10,7 +10,7 @@ import {
   type EnergyTimeSeriesReferenceLine,
   type EnergyTimeSeriesSeries,
 } from '@/components/charts/energy-time-series-chart'
-import { BarChart3, ChevronDown, Download, Gauge, Play } from '@/components/ui/solar-icons';
+import { BarChart3, BatteryCharging, ChevronDown, Download, Gauge, Play } from '@/components/ui/solar-icons';
 
 import {
   ApiError,
@@ -21,6 +21,8 @@ import {
   getEnvironmentRun,
   listEnvironmentRuns,
   getScenarios,
+  type BatteryFlows,
+  type BatteryFlowSeries,
   type Environment,
   type EnvironmentRun,
   type EnvironmentRunKpis,
@@ -37,6 +39,7 @@ import {
   type HourlyRun,
 } from "@/lib/simulation-hourly";
 import { formatNumber } from '@/lib/formatters'
+import { useBatteryFlows } from "@/hooks/use-battery-flows";
 import { useEnvironmentRun } from "@/hooks/use-environment-run";
 import type { SimulationRow } from "@/types/environment-metadata";
 import { useHeaderState } from "@/components/layout/header-state";
@@ -312,8 +315,35 @@ function buildFallbackQuarterHourlyLabels(data: ChartDatum[]): string[] {
   })
 }
 
-/** Hourly TROEF series; grid and battery are one net line each (+ import / + charging), SoC in % of the run's battery. */
-function buildHourlySeries({ series: s, config }: HourlyRun): EnergyTimeSeriesSeries[] {
+const BATTERY_FLOW_LINES: Array<{ id: keyof BatteryFlowSeries; label: string; color: string }> = [
+  { id: 'pv_to_battery', label: 'PV → battery', color: 'var(--series-cat-2)' },
+  { id: 'grid_to_battery', label: 'Grid → battery', color: 'var(--series-cat-4)' },
+  { id: 'battery_to_demand', label: 'Battery → load', color: 'var(--series-battery)' },
+  { id: 'battery_to_grid', label: 'Battery → grid', color: 'var(--series-cat-9)' },
+]
+
+/** Why a run keeps its one net battery line. */
+function describeUnsplitFlows({ reason, failed_hours: count }: BatteryFlows): string {
+  const hours = `${formatNumber(count)} ${count === 1 ? 'hour' : 'hours'}`
+  switch (reason) {
+    case 'community':
+      return 'A community run stores its batteries as one sum, so their flows cannot be split.'
+    case 'power_balance':
+      return `Power in and out does not add up in ${hours}. Either the contracted power cut the grid exchange, or an older calculation made this run.`
+    case 'battery_energy':
+      return `The battery level does not follow its charging and discharging in ${hours}. An older calculation made this run; run the experiment again to split it.`
+    case 'both_directions':
+      return `The battery charged and discharged at the same time in ${hours}, so its flows cannot be split.`
+    default:
+      return 'This run did not store everything the split needs.'
+  }
+}
+
+/**
+ * Hourly TROEF series; grid and battery are one net line each (+ import / + charging), SoC in % of the run's battery.
+ * With `flows`, four lines by direction replace the net battery line.
+ */
+function buildHourlySeries({ series: s, config }: HourlyRun, flows: BatteryFlowSeries | null): EnergyTimeSeriesSeries[] {
   const socPercent =
     config.socUnit === 'kwh'
       ? s.soc.map((kwh) => (config.batteryCapacityKwh > 0 ? +((kwh / config.batteryCapacityKwh) * 100).toFixed(1) : Number.NaN))
@@ -330,15 +360,24 @@ function buildHourlySeries({ series: s, config }: HourlyRun): EnergyTimeSeriesSe
       color: 'var(--series-grid)',
       step: 'end',
     },
-    {
-      id: 'battery',
-      label: 'Battery',
-      unit: 'kW',
-      axis: 'power',
-      values: s.battery_charge.map((value, index) => +(value - (s.battery_discharge[index] ?? 0)).toFixed(3)),
-      color: 'var(--series-battery)',
-      step: 'end',
-    },
+    ...(flows
+      ? BATTERY_FLOW_LINES.map((line): EnergyTimeSeriesSeries => ({
+          ...line,
+          unit: 'kW',
+          axis: 'power',
+          values: flows[line.id],
+          step: 'end',
+          energyTotal: true,
+        }))
+      : [{
+          id: 'battery',
+          label: 'Battery',
+          unit: 'kW',
+          axis: 'power',
+          values: s.battery_charge.map((value, index) => +(value - (s.battery_discharge[index] ?? 0)).toFixed(3)),
+          color: 'var(--series-battery)',
+          step: 'end',
+        } satisfies EnergyTimeSeriesSeries]),
     { id: 'soc', label: 'SoC', unit: '%', axis: 'state', values: socPercent, color: 'var(--series-soc)', step: 'end' },
   ]
 }
@@ -577,7 +616,14 @@ function VisualizationChartCard({
     [year, sampleCount, data],
   )
   const startDate = useMemo(() => (year != null ? new Date(year, 0, 1) : undefined), [year])
-  const series = useMemo(() => (hourly ? buildHourlySeries(hourly) : data ? buildFallbackSeries(data) : []), [hourly, data])
+  const canSplitBattery = hourly != null && hourly.config.batteryCapacityKwh > 0
+  const [flowsOn, setFlowsOn] = useState(false)
+  const batteryFlows = useBatteryFlows(hourly?.source ?? null, flowsOn)
+  const flows = batteryFlows.data?.flows ?? null
+  const series = useMemo(
+    () => (hourly ? buildHourlySeries(hourly, flows) : data ? buildFallbackSeries(data) : []),
+    [hourly, flows, data],
+  )
   const referenceLines = useMemo(() => (hourly ? buildSocReferenceLines(hourly) : undefined), [hourly])
 
   return (
@@ -590,7 +636,7 @@ function VisualizationChartCard({
       }
       height="fill"
       actions={
-        isSampleSeries || hasSampleDataBadge || stats.length > 0 ? (
+        isSampleSeries || hasSampleDataBadge || canSplitBattery || stats.length > 0 ? (
           <div className="flex items-center gap-2">
             {isSampleSeries && (
               <Badge variant="warning" size="sm">
@@ -601,6 +647,19 @@ function VisualizationChartCard({
               <Badge variant="warning" size="sm">
                 Sample data
               </Badge>
+            )}
+            {canSplitBattery && (
+              <Button
+                variant={flowsOn ? 'secondary' : 'outline'}
+                size="sm"
+                aria-pressed={flowsOn}
+                aria-label={`Battery flows for ${label}`}
+                loading={batteryFlows.loading}
+                onClick={() => setFlowsOn((on) => !on)}
+              >
+                {!batteryFlows.loading && <BatteryCharging aria-hidden="true" />}
+                Battery flows
+              </Button>
             )}
             {stats.length > 0 && (
               <Sheet>
@@ -640,16 +699,33 @@ function VisualizationChartCard({
       }
     >
       {(hourly || data) && (
-        <EnergyTimeSeriesChart
-          // Stored runs use hourly samples; monthly previews stay in one window.
-          labels={labels}
-          series={series}
-          referenceLines={referenceLines}
-          height="100%"
-          samplesPerDay={hourly ? 24 : undefined}
-          startDate={startDate}
-          className="h-full min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
-        />
+        <div className="flex h-full min-h-0 flex-col gap-2">
+          <EnergyTimeSeriesChart
+            // Stored runs use hourly samples; monthly previews stay in one window.
+            labels={labels}
+            series={series}
+            referenceLines={referenceLines}
+            height="100%"
+            samplesPerDay={hourly ? 24 : undefined}
+            startDate={startDate}
+            className="min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
+          />
+          {flowsOn && batteryFlows.data && (
+            <Text as="p" size="xs" tone="muted" role="status" className="shrink-0 px-1">
+              {flows
+                ? 'Battery flows are split by convention, not measured: PV serves the load first, then the battery, then the grid. The battery serves the load first.'
+                : `Shown as one net line. ${describeUnsplitFlows(batteryFlows.data)}`}
+            </Text>
+          )}
+          {flowsOn && batteryFlows.failed && (
+            <Alert
+              variant="danger"
+              description="The battery flows could not be loaded."
+              action={<Button size="sm" variant="outline" onClick={batteryFlows.retry}>Retry</Button>}
+              className="shrink-0"
+            />
+          )}
+        </div>
       )}
     </ChartCard>
   );

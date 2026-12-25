@@ -10,6 +10,7 @@ import { EChartsBase } from '@/components/charts/echarts-base'
 import { useEnergyTimeSeriesLink, type ChartCursor, type EnergyTimeSeriesView, type KeyedZoom } from './energy-time-series-link'
 import { readDataZoomWindow } from '@/lib/visualization-utils'
 import { buildVisualizationChartOption } from '@/lib/visualization-chart-options'
+import { formatEnergy } from '@/lib/formatters'
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import { cn } from '@/lib/utils'
 
@@ -37,6 +38,11 @@ export interface EnergyTimeSeriesSeries {
    * bound) instead of a line — e.g. a P10–P90 forecast interval. `fillOpacity` is the band opacity.
    */
   lower?: number[]
+  /**
+   * Power series only: while nothing is hovered, the legend shows the energy over the shown day or year
+   * ("0 kWh" when there was none) instead of a dash. Needs `samplesPerDay`.
+   */
+  energyTotal?: boolean
 }
 
 /** Horizontal reference line (e.g. SoC limits) drawn across the plot on one axis. */
@@ -709,11 +715,16 @@ export function EnergyTimeSeriesChart({
           if (value < lo) lo = value
           if (value > hi) hi = value
         }
+        const values = item.values.slice(windowFrom, windowTo)
         return {
           ...item,
           color,
           negativeColor: item.negativeColor ? resolveTokenColor(item.negativeColor) : undefined,
-          values: item.values.slice(windowFrom, windowTo),
+          values,
+          /** Energy over the shown window, as number and unit. */
+          total: item.energyTotal && samplesPerDay
+            ? formatEnergy((values.reduce((sum, kw) => sum + kw, 0) * 24) / samplesPerDay).split(' ')
+            : null,
           lower: item.lower?.slice(windowFrom, windowTo),
           format,
           textColor: readableTextColor(color, isDark),
@@ -721,7 +732,7 @@ export function EnergyTimeSeriesChart({
           valueChars: Math.max(format(lo).length, format(hi).length, 3),
         }
       }),
-    [isDark, series, windowFrom, windowTo],
+    [isDark, samplesPerDay, series, windowFrom, windowTo],
   )
   const hoverStateRef = useRef({
     hoverIndex,
@@ -1247,8 +1258,17 @@ export function EnergyTimeSeriesChart({
                   {item.label}
                 </span>
                 {/* Number cell stays sized to the series' widest value so hovering never reflows the row;
-                    idle dash hugs the label on the left rather than floating across empty width. */}
-                <span className="ml-0.5 inline-flex items-baseline tabular-nums">
+                    idle dash hugs the label on the left rather than floating across empty width. An energy total
+                    shares the cell, so the item is as wide as the wider of the two. */}
+                <span className="ml-0.5 inline-grid items-baseline tabular-nums">
+                {item.total ? (
+                  <span aria-hidden={!idle} className={cn('text-left [grid-area:1/1]', !idle && 'invisible')}>
+                    <span className="text-sm font-semibold leading-none" style={{ color: item.textColor }}>{item.total[0]}</span>
+                    {' '}
+                    <span className="text-[11px] font-medium text-(--text-muted)">{item.total[1]}</span>
+                  </span>
+                ) : null}
+                <span className="inline-flex items-baseline [grid-area:1/1]">
                   <span className="inline-grid text-sm font-semibold leading-none" style={{ width: `${item.lower ? item.valueChars * 2 + 3 : item.valueChars}ch` }}>
                     <span aria-hidden={idle} className={cn('text-right [grid-area:1/1]', idle && 'invisible')}>
                       {/* The number stays mounted after the pointer leaves so the next hover rolls from it. */}
@@ -1265,12 +1285,13 @@ export function EnergyTimeSeriesChart({
                         />
                       ) : null}
                     </span>
-                    {idle ? <span className="text-left text-xs font-normal text-(--text-muted) [grid-area:1/1]">—</span> : null}
+                    {idle && !item.total ? <span className="text-left text-xs font-normal text-(--text-muted) [grid-area:1/1]">—</span> : null}
                   </span>
                   {' '}
                   <span aria-hidden={idle} className={cn('ml-0.5 text-[11px] font-medium text-(--text-muted)', idle && 'invisible')}>
                     {item.unit}
                   </span>
+                </span>
                 </span>
               </Button>
             )
