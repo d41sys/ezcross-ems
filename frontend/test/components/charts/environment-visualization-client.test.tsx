@@ -14,6 +14,7 @@ import {
   type EnvironmentRun,
 } from '@/lib/api'
 import type * as ApiModule from '@/lib/api'
+import type { TroefSeries } from '@/lib/visualization-utils'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -277,11 +278,46 @@ describe('EnvironmentVisualizationClient', () => {
     expect(netLines()).toHaveLength(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Battery flows for High BESS' }))
-    expect(await screen.findByText(/Shown as one net line.*1,200 hours/)).toBeInTheDocument()
+    expect(await screen.findByText(/Not split by direction.*1,200 hours/)).toBeInTheDocument()
     expect(netLines()).toHaveLength(1)
 
     fireEvent.click(split)
     expect(netLines()).toHaveLength(2)
+  })
+
+  it.each([
+    ['soc', 'SoC'],
+    ['pv', 'PV generation'],
+    ['grid_import', 'Grid'],
+    ['grid_export', 'Grid'],
+    ['battery_charge', 'Battery'],
+    ['battery_discharge', 'Battery'],
+  ] as const)('draws the other lines and says why there is no split when a run did not store %s', async (missing, line) => {
+    const stored = completedTwoScenarioRun()
+    const series: TroefSeries = makeTroefSeries()
+    delete series[missing]
+    stored.selected_simulation_ids = ['row-1']
+    stored.result_summary = {
+      'row-1': { kpis: { sc: 0.72, ss: 0.3, bess: 0.45, fp: 0.25, cap: 15, cost: 20000 }, series, hidden_fields: {} },
+    } as EnvironmentRun['result_summary']
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([stored])
+    vi.mocked(getRunBatteryFlows).mockResolvedValue({ flows: null, reason: 'incomplete', failed_hours: 0 })
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Battery flows for Baseline' }))
+    expect(await screen.findByText(/Not split by direction.*missing from this run/)).toBeInTheDocument()
+    const chart = within(screen.getAllByLabelText('Chart series filter')[0])
+    const drawn = chart.getAllByRole('button').map((button) => button.getAttribute('aria-label'))
+    expect(drawn).toEqual(
+      ['PV generation', 'Base load', 'Grid', 'Battery', 'SoC']
+        .filter((label) => label !== line)
+        .map((label) => `Toggle ${label} visibility`),
+    )
   })
 
   it('renders an inline CTA linking to the environment when no experiments exist', async () => {

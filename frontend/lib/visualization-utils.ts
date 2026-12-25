@@ -27,16 +27,19 @@ export type ChartLegendSelection = Record<string, boolean>
 /** Number of hours in each calendar month for a non-leap year (total = 8 760). */
 export const MONTH_HOURS = [744, 672, 744, 720, 744, 720, 744, 744, 720, 744, 720, 744] as const
 
-/** Shape of the TROEF hourly time-series from EnvironmentRun.result_summary. */
+/**
+ * Hourly series of one simulation in EnvironmentRun.result_summary. This is stored JSON, so a run can lack
+ * any of them.
+ */
 export interface TroefSeries {
-  demand: number[]
-  pv: number[]
-  grid_import: number[]
-  grid_export: number[]
-  battery_charge: number[]
-  battery_discharge: number[]
-  soc: number[]
-  net_load: number[]
+  demand?: number[]
+  pv?: number[]
+  grid_import?: number[]
+  grid_export?: number[]
+  battery_charge?: number[]
+  battery_discharge?: number[]
+  soc?: number[]
+  net_load?: number[]
 }
 
 /** Monthly aggregated datum consumed by the ECharts visualisation card. */
@@ -89,7 +92,7 @@ function sliceAvg(arr: readonly number[] | null | undefined, start: number, end:
  * Shorter arrays (e.g. preview data) are handled gracefully — missing hours are
  * treated as 0 by the slice/avg logic.
  */
-export function hourlyToMonthlyChartData(series: Partial<TroefSeries> | null | undefined): MonthlyChartDatum[] {
+export function hourlyToMonthlyChartData(series: TroefSeries | null | undefined): MonthlyChartDatum[] {
   let offset = 0
   return VIZ_MONTHS.map((month, i) => {
     const hours = MONTH_HOURS[i]

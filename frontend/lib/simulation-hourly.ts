@@ -55,7 +55,8 @@ export interface HourlyRunSource {
 
 export interface HourlyRun {
   source: HourlyRunSource
-  series: TroefSeries
+  /** Always has demand: a result without it is not an hourly run. */
+  series: TroefSeries & { demand: number[] }
   config: HourlyRunConfig
   /** The inputs that were the demo site's sample files ("demand and PV"); null when none were. */
   sampleInputs: string | null
@@ -80,7 +81,8 @@ export function extractHourlyRun(
   fallbackRow?: Record<string, unknown> | null,
 ): HourlyRun | null {
   const result = extractTroefSimResult(run.result_summary, rowId)
-  if (!result || !Array.isArray(result.series.demand) || result.series.demand.length === 0) {
+  const demand = result?.series.demand
+  if (!result || !Array.isArray(demand) || demand.length === 0) {
     return null
   }
 
@@ -132,7 +134,7 @@ export function extractHourlyRun(
 
   return {
     source: { environmentId: run.environment_id, runId: run.id, simulationId: rowId },
-    series: result.series,
+    series: { ...result.series, demand },
     sampleInputs: sampleInputs.length > 0 ? sampleInputs.join(' and ') : null,
     withoutPvFile: result.inputs?.pv?.source === 'none',
     batteryResetDaily: batteryWasResetDaily(result),

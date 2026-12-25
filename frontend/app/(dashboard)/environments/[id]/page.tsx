@@ -463,12 +463,12 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   )
   const plannerLiveSnapshot = useMemo((): PlannerLiveSnapshot => ({
     hasCompletedRun: latestCompletedRun != null,
-    pvGenerationKw: latestCompletedRun?.series?.pv.at(-1) ?? null,
+    pvGenerationKw: latestCompletedRun?.series?.pv?.at(-1) ?? null,
     batterySocPct:
-      latestCompletedRun?.series?.soc.at(-1) != null
+      latestCompletedRun?.series?.soc?.at(-1) != null
         ? Number(((latestCompletedRun.series.soc.at(-1) ?? 0) * 100).toFixed(1))
         : null,
-    buildingDemandKw: latestCompletedRun?.series?.demand.at(-1) ?? null,
+    buildingDemandKw: latestCompletedRun?.series?.demand?.at(-1) ?? null,
   }), [latestCompletedRun])
 
   const diagramResults = useMemo(

@@ -326,7 +326,7 @@ const BATTERY_FLOW_LINES: Array<{ id: keyof BatteryFlowSeries; label: string; co
   { id: 'battery_to_grid', label: 'Battery → grid', color: 'var(--series-cat-9)' },
 ]
 
-/** Why a run keeps its one net battery line. */
+/** Why a run's battery flows are not split. */
 function describeUnsplitFlows({ reason, failed_hours: count }: BatteryFlows): string {
   const hours = `${formatNumber(count)} ${count === 1 ? 'hour' : 'hours'}`
   switch (reason) {
@@ -339,20 +339,24 @@ function describeUnsplitFlows({ reason, failed_hours: count }: BatteryFlows): st
     case 'both_directions':
       return `The battery charged and discharged at the same time in ${hours}, so its flows cannot be split.`
     default:
-      return 'This run did not store everything the split needs.'
+      return 'Hours or settings that the split needs are missing from this run or cannot be used.'
   }
+}
+
+function netSeries(plus: number[] | undefined, minus: number[] | undefined): number[] | undefined {
+  return plus && minus ? plus.map((value, index) => +(value - (minus[index] ?? 0)).toFixed(3)) : undefined
 }
 
 /**
  * Hourly TROEF series; grid and battery are one net line each (+ import / + charging), SoC in % of the run's battery.
- * With `flows`, four lines by direction replace the net battery line.
+ * With `flows`, four lines by direction replace the net battery line. A line whose hours were not stored is left out.
  */
 function buildHourlySeries({ series: s, config }: HourlyRun, flows: BatteryFlowSeries | null): EnergyTimeSeriesSeries[] {
   const socPercent =
     config.socUnit === 'kwh'
-      ? s.soc.map((kwh) => (config.batteryCapacityKwh > 0 ? +((kwh / config.batteryCapacityKwh) * 100).toFixed(1) : Number.NaN))
-      : s.soc.map((fraction) => +(fraction * 100).toFixed(1))
-  return [
+      ? s.soc?.map((kwh) => (config.batteryCapacityKwh > 0 ? +((kwh / config.batteryCapacityKwh) * 100).toFixed(1) : Number.NaN))
+      : s.soc?.map((fraction) => +(fraction * 100).toFixed(1))
+  const lines: Array<Omit<EnergyTimeSeriesSeries, 'values'> & { values?: number[] }> = [
     { id: 'pv', label: 'PV generation', unit: 'kW', axis: 'power', values: s.pv, color: 'var(--series-pv)', step: 'end' },
     { id: 'load', label: 'Base load', unit: 'kW', axis: 'power', values: s.demand, color: 'var(--series-load)', step: 'end' },
     {
@@ -360,35 +364,37 @@ function buildHourlySeries({ series: s, config }: HourlyRun, flows: BatteryFlowS
       label: 'Grid',
       unit: 'kW',
       axis: 'power',
-      values: s.grid_import.map((value, index) => value - (s.grid_export[index] ?? 0)),
+      values: netSeries(s.grid_import, s.grid_export),
       color: 'var(--series-grid)',
       step: 'end',
     },
     ...(flows
-      ? BATTERY_FLOW_LINES.map((line): EnergyTimeSeriesSeries => ({
+      ? BATTERY_FLOW_LINES.map((line) => ({
           ...line,
           unit: 'kW',
-          axis: 'power',
+          axis: 'power' as const,
           values: flows[line.id],
-          step: 'end',
+          step: 'end' as const,
           energyTotal: true,
         }))
       : [{
           id: 'battery',
           label: 'Battery',
           unit: 'kW',
-          axis: 'power',
-          values: s.battery_charge.map((value, index) => +(value - (s.battery_discharge[index] ?? 0)).toFixed(3)),
+          axis: 'power' as const,
+          values: netSeries(s.battery_charge, s.battery_discharge),
           color: 'var(--series-battery)',
-          step: 'end',
-        } satisfies EnergyTimeSeriesSeries]),
+          step: 'end' as const,
+        }]),
     { id: 'soc', label: 'SoC', unit: '%', axis: 'state', values: socPercent, color: 'var(--series-soc)', step: 'end' },
   ]
+  return lines.filter((line): line is EnergyTimeSeriesSeries => line.values != null)
 }
 
-/** SoC band of the run on the state axis. */
-function buildSocReferenceLines({ config }: HourlyRun): EnergyTimeSeriesReferenceLine[] {
+/** SoC band of the run on the state axis; none without a SoC line to read it against. */
+function buildSocReferenceLines({ series, config }: HourlyRun): EnergyTimeSeriesReferenceLine[] {
   const lines: EnergyTimeSeriesReferenceLine[] = []
+  if (!series.soc) return lines
   if (config.socMinPct != null) lines.push({ axis: 'state', value: config.socMinPct, label: `SoC min ${formatNumber(config.socMinPct, 0)}%` })
   if (config.socMaxPct != null) lines.push({ axis: 'state', value: config.socMaxPct, label: `SoC max ${formatNumber(config.socMaxPct, 0)}%` })
   return lines
@@ -720,7 +726,7 @@ function VisualizationChartCard({
             <Text as="p" size="xs" tone="muted" role="status" className="shrink-0 px-3">
               {flows
                 ? 'Battery flows are split by convention, not measured: PV serves the load first, then the battery, then the grid. The battery serves the load first. Totals cover the day or year shown.'
-                : `Shown as one net line. ${describeUnsplitFlows(batteryFlows.data)}`}
+                : `Not split by direction. ${describeUnsplitFlows(batteryFlows.data)}`}
             </Text>
           )}
           {flowsOn && batteryFlows.failed && (
