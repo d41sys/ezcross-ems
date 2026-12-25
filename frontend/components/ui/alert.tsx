@@ -97,32 +97,36 @@ const Alert = React.forwardRef<HTMLDivElement, AlertProps>(
           <IconComponent className="shrink-0" aria-hidden="true" />
         )}
 
-        <div className="min-w-0 flex-1">
-          {title && (
-            <div className="font-semibold leading-5 text-(--text-default) mb-0.5">
-              {title}
-            </div>
-          )}
-          {description && (
-            <div className="leading-relaxed">
-              {description}
-            </div>
-          )}
-          {children}
-        </div>
-
-        {action && (
-          // Actions read as text in the alert colour: no border or fill, a touch bolder on hover.
-          <div
-            data-slot="alert-action"
-            className={cn(
-              '[&_[data-slot=button]]:h-auto [&_[data-slot=button]]:border-0 [&_[data-slot=button]]:bg-transparent [&_[data-slot=button]]:px-1 [&_[data-slot=button]]:py-0.5 [&_[data-slot=button]]:font-medium [&_[data-slot=button]]:text-current [&_[data-slot=button]]:shadow-none [&_[data-slot=button]]:transition-[text-shadow]',
-              '[&_[data-slot=button]:hover]:bg-transparent [&_[data-slot=button]:hover]:[text-shadow:0_0_0.5px_currentColor] [&_[data-slot=button]:hover]:text-current [&_[data-slot=button]:active]:scale-100'
+        {/* The words keep a readable width: with no room beside them, the action goes under them. */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+          <div className="min-w-0 flex-[1_1_14rem]">
+            {title && (
+              <div className="font-semibold leading-5 text-(--text-default) mb-0.5">
+                {title}
+              </div>
             )}
-          >
-            {action}
+            {description && (
+              <div className="leading-relaxed">
+                {description}
+              </div>
+            )}
+            {children}
           </div>
-        )}
+
+          {action && (
+            // Actions read as text in the alert colour: no border or fill, a touch bolder on hover.
+            <div
+              data-slot="alert-action"
+              className={cn(
+                'max-w-full',
+                '[&_[data-slot=button]]:h-auto [&_[data-slot=button]]:border-0 [&_[data-slot=button]]:bg-transparent [&_[data-slot=button]]:px-1 [&_[data-slot=button]]:py-0.5 [&_[data-slot=button]]:font-medium [&_[data-slot=button]]:text-current [&_[data-slot=button]]:shadow-none [&_[data-slot=button]]:transition-[text-shadow]',
+                '[&_[data-slot=button]:hover]:bg-transparent [&_[data-slot=button]:hover]:[text-shadow:0_0_0.5px_currentColor] [&_[data-slot=button]:hover]:text-current [&_[data-slot=button]:active]:scale-100'
+              )}
+            >
+              {action}
+            </div>
+          )}
+        </div>
 
         {dismissible && (
           <Button
