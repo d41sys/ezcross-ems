@@ -470,17 +470,18 @@ test('Monitoring: Plot runs the experiment on the profiles of the building', asy
 })
 
 test('Simulations page: New experiment creates a simulation that finishes', async ({ page }) => {
-  const { envId } = await createSite('Smoke simulation', { demand: yearCsv(2025, () => 123), pv: yearCsv(2025, () => 7) })
+  const { envId } = await createSite('Smoke simulation')
   await page.goto(`/environments/${envId}/simulations`)
   await page.getByRole('button', { name: 'New experiment' }).first().click()
   const dialog = page.getByRole('dialog', { name: 'New experiment' })
+  await dialog.getByLabel('Name').fill('Double PV')
+  await dialog.getByRole('combobox', { name: 'Building' }).click()
+  await page.getByRole('option', { name: 'Smoke simulation building' }).click()
   await dialog.getByRole('button', { name: 'Run experiment' }).click()
-  await expect(dialog.getByRole('alert').or(page.getByRole('table'))).toBeVisible()
-  await expect(dialog.getByRole('alert')).toHaveText([])
-  await expect(async () => {
-    await page.reload()
-    await expect(page.getByRole('cell', { name: 'Completed' })).toBeVisible({ timeout: 5_000 })
-  }).toPass({ timeout: 120_000 })
+  // The page follows the run by itself, without a reload.
+  const row = page.getByRole('row').filter({ hasText: 'Double PV' })
+  await expect(row).toContainText('Smoke simulation building')
+  await expect(row.getByRole('cell', { name: 'Completed' })).toBeVisible({ timeout: 120_000 })
 })
 
 test('Simulations page: View results shows the KPIs stored with that simulation', async ({ page }) => {

@@ -39,6 +39,7 @@ import { formatDate, formatDuration, formatPercent } from '@/lib/formatters'
 export interface SimulationRecord {
   id: number
   name: string
+  buildingName?: string | null
   status: string
   algorithm?: string | null
   pvFactor?: number | null
@@ -125,7 +126,7 @@ export function SimulationsTable({
       if (status !== 'ALL' && s.status.toUpperCase() !== status) return false
       if (algorithm !== 'ALL' && s.algorithm !== algorithm) return false
       if (!query) return true
-      return s.name.toLowerCase().includes(query) || (s.algorithm?.toLowerCase().includes(query) ?? false)
+      return [s.name, s.buildingName, s.algorithm].some((text) => text?.toLowerCase().includes(query))
     })
   }, [simulations, search, status, algorithm])
 
@@ -267,6 +268,7 @@ export function SimulationsTable({
               <TableRow key={sim.id}>
                 <TableCell className="max-w-72">
                   <Text size="sm" weight="medium" truncate>{sim.name}</Text>
+                  {sim.buildingName && <Text size="xs" tone="muted" truncate>{sim.buildingName}</Text>}
                   {sim.errorMessage && (
                     <Text size="xs" tone="danger" truncate title={sim.errorMessage}>
                       {sim.errorMessage}
@@ -306,7 +308,7 @@ export function SimulationsTable({
               <CardHeader action={<Badge status={sim.status} size="sm" />}>
                 <CardTitle className="truncate">{sim.name}</CardTitle>
                 <Text mono size="xs" tone="muted">
-                  {[sim.algorithm, formatDate(sim.createdAt)].filter(Boolean).join(' · ')}
+                  {[sim.buildingName, sim.algorithm, formatDate(sim.createdAt)].filter(Boolean).join(' · ')}
                 </Text>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">

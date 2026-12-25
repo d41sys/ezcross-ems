@@ -8,6 +8,8 @@
 
 ### Bug Fixes
 
+* **simulations:** create an experiment from an environment's Simulations page again. The form asks for a name, a building and the grid limit, the list follows the run until it ends, and a refused request leaves nothing behind. New endpoints: `POST` and `GET /environments/{id}/simulations`.
+* **environments:** delete a building, an energy community or an environment that has simulations; its simulations go with it. Before, the request failed.
 * **api:** apply the scopes of personal access tokens. A token without the `write` scope gets 403 on every request that is not a read, including calculations sent with POST. Managing access tokens, changing the password and opening an assistant connection need a signed-in session.
 * **runs:** apply a row's PV factor once in building runs, so battery, import and export follow the PV series saved with the run. Earlier runs with a PV factor other than 1 keep their saved numbers; run them again to correct them.
 * **agent:** keep provider stores and default transports in lazy state, with transport-owned conversation IDs and post-commit auth synchronization, avoiding render-time ref access under the upgraded React hooks lint rules.

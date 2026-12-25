@@ -1,10 +1,9 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FlaskConical, PlayCircle } from '@/components/ui/solar-icons'
 import {
   Alert,
-  AlertDescription,
   Button,
   Dialog,
   DialogBody,
@@ -13,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  EmptyState,
   Field,
   FieldLabel,
   Input,
@@ -20,119 +20,109 @@ import {
   InputGroupAddon,
   InputGroupInput,
   InputGroupText,
+  Link,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui'
-import { apiFetch, type Scenario } from '@/lib/api'
+import { createBuildingSimulation, getBuildings, type Building } from '@/lib/api'
 import { useFocusTrap } from '@/hooks/use-focus-trap'
-
-interface Strategy {
-  id: number
-  scenario_id: number
-  algorithm_type: string
-  scope: string
-}
-
-interface Simulation {
-  id: number
-  strategy_id: number
-  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'
-  pv_factor: number
-  bess_factor: number
-  horizon_hours: number
-  sim_year: number | null
-  kpis: Record<string, number> | null
-  error_message: string | null
-  created_at: string
-}
 
 export interface SimulationsFormDialogProps {
   envId: number
-  scenarios: Scenario[]
   token: string
   onClose: () => void
   onCreated: () => void
 }
 
-export function SimulationsFormDialog({
-  envId,
-  scenarios,
-  token,
-  onClose,
-  onCreated,
-}: SimulationsFormDialogProps) {
-  const [scenarioId, setScenarioId] = useState<string>('')
+interface NumberFieldProps {
+  id: string
+  label: string
+  unit: string
+  min: number
+  max?: number
+  step?: number
+  value: string
+  onChange: (value: string) => void
+}
+
+function NumberField({ id, label, unit, onChange, ...input }: NumberFieldProps) {
+  return (
+    <Field className="gap-1.5">
+      <FieldLabel htmlFor={id} className="text-xs font-medium text-(--text-soft)">
+        {label}
+      </FieldLabel>
+      <InputGroup>
+        <InputGroupInput
+          {...input}
+          id={id}
+          type="number"
+          required
+          onChange={(e) => onChange(e.target.value)}
+          className="min-w-0 px-2.5 text-right text-xs tabular-nums"
+        />
+        <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
+          <InputGroupText className="text-[11px] text-(--text-muted)">{unit}</InputGroupText>
+        </InputGroupAddon>
+      </InputGroup>
+    </Field>
+  )
+}
+
+export function SimulationsFormDialog({ envId, token, onClose, onCreated }: SimulationsFormDialogProps) {
+  const [buildings, setBuildings] = useState<Building[] | null>(null)
+  const [buildingsError, setBuildingsError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [name, setName] = useState('')
+  const [buildingId, setBuildingId] = useState('')
   const [pvFactor, setPvFactor] = useState('1.0')
   const [bessFactor, setBessFactor] = useState('1.0')
   const [horizonHours, setHorizonHours] = useState('24')
-  const [simYear, setSimYear] = useState('')
+  const [gridLimit, setGridLimit] = useState('100')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const focusTrapRef = useFocusTrap(true)
 
-  async function getOrCreateScenario(): Promise<number> {
-    if (scenarioId) return Number(scenarioId)
-    const sc = await apiFetch<{ id: number }>(
-      `/environments/${envId}/scenarios`,
-      {
-        method: 'POST',
-        token,
-        body: JSON.stringify({
-          name: 'Default',
-          strategy: 'SELF_CONSUMPTION',
-        }),
-      },
-    )
-    return sc.id
-  }
+  useEffect(() => {
+    let cancelled = false
+    getBuildings(token, envId)
+      .then((list) => {
+        if (cancelled) return
+        setBuildings(list)
+        setBuildingsError('')
+        if (list.length === 1) setBuildingId(String(list[0].id))
+      })
+      .catch((err) => {
+        if (!cancelled) setBuildingsError(err instanceof Error ? err.message : 'Please try again.')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [envId, token, attempt])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError('')
     setLoading(true)
-
     try {
-      const scId = await getOrCreateScenario()
-
-      const strategy = await apiFetch<Strategy>(
-        `/scenarios/${scId}/strategies`,
-        {
-          method: 'POST',
-          token,
-          body: JSON.stringify({
-            algorithm_type: 'RULE_BASED',
-            scope: 'BUILDING',
-            parameters: {
-              pv_factor: Number(pvFactor),
-              bess_factor: Number(bessFactor),
-            },
-          }),
-        },
-      )
-
-      await apiFetch<Simulation>(
-        `/strategies/${strategy.id}/simulations`,
-        {
-          method: 'POST',
-          token,
-          body: JSON.stringify({
-            horizon_hours: Number(horizonHours),
-            sim_year: simYear ? Number(simYear) : null,
-            pv_factor: Number(pvFactor),
-            bess_factor: Number(bessFactor),
-          }),
-        },
-      )
-
+      await createBuildingSimulation(token, envId, {
+        name: name.trim(),
+        building_id: Number(buildingId),
+        pv_factor: Number(pvFactor),
+        bess_factor: Number(bessFactor),
+        horizon_hours: Number(horizonHours),
+        power_contract_kw: Number(gridLimit),
+      })
       onCreated()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create experiment.')
       setLoading(false)
     }
   }
+
+  const noBuildings = buildings?.length === 0
 
   return (
     <Dialog
@@ -145,156 +135,109 @@ export function SimulationsFormDialog({
         <DialogHeader icon={<FlaskConical />}>
           <DialogTitle>New experiment</DialogTitle>
           <DialogDescription>
-            Configure experiment parameters for energy system evaluation.
+            Rule-based dispatch of one building. Demand and solar are estimated from its type, floor area and panels;
+            uploaded profiles are not used.
           </DialogDescription>
         </DialogHeader>
 
         <form id="simulation-form" onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <DialogBody className="flex flex-col gap-3.5">
-            {scenarios.length > 0 && (
-              <Field className="gap-1.5">
-                <FieldLabel htmlFor="simulation-scenario" className="text-xs font-medium text-(--text-soft)">
-                  Scenario (optional)
-                </FieldLabel>
-                <Select
-                  value={scenarioId || '__auto__'}
-                  onValueChange={(value) =>
-                    setScenarioId(value === '__auto__' ? '' : value)
-                  }
-                >
-                  <SelectTrigger id="simulation-scenario" aria-label="Scenario" className="text-xs">
-                    <SelectValue placeholder="Auto-create scenario" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__auto__" className="text-xs">Auto-create scenario</SelectItem>
-                    {scenarios.map((s) => (
-                      <SelectItem key={s.id} value={String(s.id)} className="text-xs">
-                        {s.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
-
-            <div className="grid grid-cols-2 gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
-              <Field className="gap-1.5">
-                <FieldLabel htmlFor="sim-pv-factor" className="text-xs font-medium text-(--text-soft)">
-                  PV factor
-                </FieldLabel>
-                <InputGroup>
-                  <InputGroupInput
-                    id="sim-pv-factor"
-                    type="number"
-                    min={0.1}
-                    max={10}
-                    step={0.1}
-                    value={pvFactor}
-                    onChange={(e) => setPvFactor(e.target.value)}
-                    aria-label="PV factor"
-                    className="min-w-0 px-2.5 text-right text-xs tabular-nums"
+            {noBuildings ? (
+              <EmptyState
+                size="compact"
+                icon={<FlaskConical />}
+                title="No buildings yet"
+                description="An experiment needs a building. Add one to this environment first."
+                action={
+                  <Button asChild size="sm">
+                    <Link href={`/environments/${envId}`} animation="none">Open environment</Link>
+                  </Button>
+                }
+              />
+            ) : (
+              <>
+                {buildingsError && (
+                  <Alert
+                    variant="danger"
+                    size="compact"
+                    title="Buildings could not be loaded"
+                    description={buildingsError}
+                    action={
+                      <Button type="button" size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>
+                        Try again
+                      </Button>
+                    }
                   />
-                  <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
-                    <InputGroupText className="text-[11px] text-(--text-muted)">×</InputGroupText>
-                  </InputGroupAddon>
-                </InputGroup>
-              </Field>
+                )}
 
-              <Field className="gap-1.5">
-                <FieldLabel htmlFor="sim-bess-factor" className="text-xs font-medium text-(--text-soft)">
-                  Battery factor
-                </FieldLabel>
-                <InputGroup>
-                  <InputGroupInput
-                    id="sim-bess-factor"
-                    type="number"
-                    min={0.1}
-                    max={10}
-                    step={0.1}
-                    value={bessFactor}
-                    onChange={(e) => setBessFactor(e.target.value)}
-                    aria-label="Battery factor"
-                    className="min-w-0 px-2.5 text-right text-xs tabular-nums"
+                <Field className="gap-1.5">
+                  <FieldLabel htmlFor="simulation-name" className="text-xs font-medium text-(--text-soft)">
+                    Name
+                  </FieldLabel>
+                  <Input
+                    id="simulation-name"
+                    inputSize="sm"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Office with double PV"
+                    maxLength={200}
+                    required
+                    autoFocus
                   />
-                  <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
-                    <InputGroupText className="text-[11px] text-(--text-muted)">×</InputGroupText>
-                  </InputGroupAddon>
-                </InputGroup>
-              </Field>
+                </Field>
 
-              <Field className="gap-1.5">
-                <FieldLabel htmlFor="sim-horizon" className="text-xs font-medium text-(--text-soft)">
-                  Horizon
-                </FieldLabel>
-                <InputGroup>
-                  <InputGroupInput
-                    id="sim-horizon"
-                    type="number"
-                    min={1}
-                    max={8760}
-                    value={horizonHours}
-                    onChange={(e) => setHorizonHours(e.target.value)}
-                    aria-label="Horizon hours"
-                    className="min-w-0 px-2.5 text-right text-xs tabular-nums"
-                  />
-                  <InputGroupAddon align="inline-end" className="pr-2.5 pl-0.5">
-                    <InputGroupText className="text-[11px] text-(--text-muted)">h</InputGroupText>
-                  </InputGroupAddon>
-                </InputGroup>
-              </Field>
+                <Field className="gap-1.5">
+                  <FieldLabel htmlFor="simulation-building" className="text-xs font-medium text-(--text-soft)">
+                    Building
+                  </FieldLabel>
+                  <Select value={buildingId} onValueChange={setBuildingId} disabled={!buildings}>
+                    <SelectTrigger id="simulation-building" className="text-xs">
+                      <SelectValue placeholder={buildings || buildingsError ? 'Choose a building' : 'Loading buildings…'} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {buildings?.map((building) => (
+                        <SelectItem key={building.id} value={String(building.id)} className="text-xs">
+                          {building.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
 
-              <Field className="gap-1.5">
-                <FieldLabel htmlFor="sim-year" className="text-xs font-medium text-(--text-soft)">
-                  Year (optional)
-                </FieldLabel>
-                <Input
-                  id="sim-year"
-                  inputSize="sm"
-                  type="number"
-                  min={2000}
-                  max={2100}
-                  placeholder="e.g. 2023"
-                  value={simYear}
-                  onChange={(e) => setSimYear(e.target.value)}
-                  aria-label="Year"
-                  className="tabular-nums"
-                />
-              </Field>
-            </div>
+                <div className="grid grid-cols-2 gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
+                  <NumberField id="sim-pv-factor" label="PV factor" unit="×" min={0.1} max={10} step={0.1} value={pvFactor} onChange={setPvFactor} />
+                  <NumberField id="sim-bess-factor" label="Battery factor" unit="×" min={0.1} max={10} step={0.1} value={bessFactor} onChange={setBessFactor} />
+                  <NumberField id="sim-horizon" label="Horizon" unit="h" min={1} max={8760} value={horizonHours} onChange={setHorizonHours} />
+                  <NumberField id="sim-grid-limit" label="Grid limit" unit="kW" min={1} value={gridLimit} onChange={setGridLimit} />
+                </div>
 
-            {error && (
-              <Alert variant="danger" size="compact" role="alert">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
+                {error && <Alert variant="danger" size="compact" description={error} />}
+              </>
             )}
           </DialogBody>
 
           <DialogFooter>
-            <Button
-              type="button"
-              onClick={onClose}
-              variant="outline"
-              size="sm"
-              disabled={loading}
-            >
+            <Button type="button" onClick={onClose} variant="outline" size="sm" disabled={loading}>
               Cancel
             </Button>
-            <Button
-              type="submit"
-              loading={loading}
-              variant="default"
-              size="sm"
-              aria-label="Run experiment"
-            >
-              {loading ? (
-                'Queuing…'
-              ) : (
-                <>
-                  <PlayCircle data-icon="inline-start" aria-hidden="true" />
-                  Run experiment
-                </>
-              )}
-            </Button>
+            {!noBuildings && (
+              <Button
+                type="submit"
+                loading={loading}
+                size="sm"
+                disabled={!name.trim() || !buildingId}
+                aria-label="Run experiment"
+              >
+                {loading ? (
+                  'Queuing…'
+                ) : (
+                  <>
+                    <PlayCircle data-icon="inline-start" aria-hidden="true" />
+                    Run experiment
+                  </>
+                )}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

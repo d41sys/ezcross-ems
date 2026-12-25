@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type * as LibApi from '@/lib/api'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
@@ -9,6 +11,7 @@ import { SimulationsTab } from '@/components/library/simulations-tab'
 import { DatasetsTab } from '@/components/library/datasets-tab'
 import { LibraryClient } from '@/components/library/library-client'
 import * as api from '@/lib/api'
+import type { SimulationResponse } from '@/lib/api/generated/contract'
 
 let mockActiveWorkspaceId: number | null = 1
 
@@ -31,6 +34,8 @@ vi.mock('@/lib/api', async () => {
     getLibraryReferences: vi.fn(),
     createLibraryReference: vi.fn(),
     deleteLibraryReference: vi.fn(),
+    getBuildings: vi.fn(),
+    createBuildingSimulation: vi.fn(),
     apiFetch: vi.fn(),
   }
 })
@@ -112,21 +117,49 @@ describe('SimulationsTable', () => {
 })
 
 describe('SimulationsFormDialog', () => {
-  it('renders form controls with labels and units', () => {
-    render(
-      <SimulationsFormDialog
-        envId={5}
-        scenarios={[{ id: 10, name: 'Scenario A', environment_id: 5, created_at: '', updated_at: '' }]}
-        token="test-token"
-        onClose={vi.fn()}
-        onCreated={vi.fn()}
-      />,
-    )
+  const openDialog = () => {
+    const onCreated = vi.fn()
+    render(<SimulationsFormDialog envId={5} token="test-token" onClose={vi.fn()} onCreated={onCreated} />)
+    return onCreated
+  }
 
-    expect(screen.getByText('New experiment')).toBeTruthy()
-    expect(screen.getByLabelText('PV factor')).toBeTruthy()
-    expect(screen.getByLabelText('Battery factor')).toBeTruthy()
-    expect(screen.getByLabelText('Horizon hours')).toBeTruthy()
+  it('sends what the server asks for', async () => {
+    vi.mocked(api.getBuildings).mockResolvedValue([{ id: 7, name: 'Campus hall' } as api.Building])
+    vi.mocked(api.createBuildingSimulation).mockResolvedValue({ id: 1 } as SimulationResponse)
+    const onCreated = openDialog()
+
+    // The only building is chosen already.
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Building' })).toHaveTextContent('Campus hall'))
+    const run = screen.getByRole('button', { name: 'Run experiment' })
+    expect(run).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: ' Double PV ' } })
+    fireEvent.change(screen.getByLabelText('PV factor'), { target: { value: '2' } })
+    fireEvent.click(run)
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+
+    const [, envId, body] = vi.mocked(api.createBuildingSimulation).mock.calls[0]
+    expect(envId).toBe(5)
+    expect(body).toEqual({
+      name: 'Double PV',
+      building_id: 7,
+      pv_factor: 2,
+      bess_factor: 1,
+      horizon_hours: 24,
+      power_contract_kw: 100,
+    })
+    // The schema the server exports, not a shape written by hand.
+    const spec = JSON.parse(readFileSync(resolve(process.cwd(), '../spec/openapi-core.json'), 'utf8'))
+    const schema = spec.components.schemas.BuildingSimulationCreate
+    expect(Object.keys(body)).toEqual(expect.arrayContaining(schema.required))
+    expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(Object.keys(body)))
+  })
+
+  it('points to the environment when it has no building', async () => {
+    vi.mocked(api.getBuildings).mockResolvedValue([])
+    openDialog()
+
+    expect(await screen.findByRole('link', { name: 'Open environment' })).toHaveAttribute('href', '/environments/5')
+    expect(screen.queryByRole('button', { name: 'Run experiment' })).toBeNull()
   })
 })
 

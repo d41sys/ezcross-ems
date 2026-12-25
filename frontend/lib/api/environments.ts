@@ -1,4 +1,9 @@
 import { apiFetch } from '@/lib/api/core'
+import type {
+  BuildingSimulationCreate,
+  EnvironmentSimulationResponse,
+  SimulationResponse,
+} from '@/lib/api/generated/contract'
 import type { EnvironmentMetadata } from '@/lib/environment-metadata'
 
 export interface Environment {
@@ -295,6 +300,26 @@ export interface Simulation {
   created_at: string
   updated_at: string
   scenario_id: number
+}
+
+export function listEnvironmentSimulations(
+  token: string,
+  envId: number,
+): Promise<EnvironmentSimulationResponse[]> {
+  return apiFetch<EnvironmentSimulationResponse[]>(`/environments/${envId}/simulations`, { token, cache: 'no-store' })
+}
+
+/** Creates a simulation of one building and queues it. */
+export function createBuildingSimulation(
+  token: string,
+  envId: number,
+  data: BuildingSimulationCreate,
+): Promise<SimulationResponse> {
+  return apiFetch<SimulationResponse>(`/environments/${envId}/simulations`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  })
 }
 
 export interface Scenario {
