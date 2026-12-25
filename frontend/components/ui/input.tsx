@@ -51,11 +51,19 @@ function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-/** Id shared by a Field's label and its control, so a label without `htmlFor` still names the control. */
-const FieldIdContext = React.createContext<string | undefined>(undefined)
+/** How a control tells the `Field` around it that it is there. */
+const FieldRegisterContext = React.createContext<((id: string) => () => void) | null>(null)
+/** The control that the Field's label names: the first one in it. */
+const FieldControlContext = React.createContext<string | undefined>(undefined)
 
-/** The id a control inside a `Field` takes when its caller gives none. */
-export const useFieldId = () => React.useContext(FieldIdContext)
+/** The id of a control: the given one, else its own. Inside a `Field`, the label of the field finds it by this id. */
+export function useFieldControl(id?: string) {
+  const generatedId = React.useId()
+  const controlId = id ?? generatedId
+  const register = React.useContext(FieldRegisterContext)
+  React.useEffect(() => register?.(controlId), [register, controlId])
+  return { id: controlId, inField: register !== null }
+}
 
 const fieldVariants = cva(
   // min-w-0: in a grid, a long value in the control must not widen the column past the card.
@@ -81,15 +89,22 @@ function Field({
   orientation = "vertical",
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
+  const [controls, setControls] = React.useState<readonly string[]>([])
+  const register = React.useCallback((id: string) => {
+    setControls((current) => [...current, id])
+    return () => setControls((current) => current.filter((item) => item !== id))
+  }, [])
   return (
-    <FieldIdContext.Provider value={React.useId()}>
-      <div
-        data-slot="field"
-        role="group"
-        className={cn(fieldVariants({ orientation }), className)}
-        {...props}
-      />
-    </FieldIdContext.Provider>
+    <FieldRegisterContext.Provider value={register}>
+      <FieldControlContext.Provider value={controls[0]}>
+        <div
+          data-slot="field"
+          role="group"
+          className={cn(fieldVariants({ orientation }), className)}
+          {...props}
+        />
+      </FieldControlContext.Provider>
+    </FieldRegisterContext.Provider>
   )
 }
 
@@ -107,11 +122,11 @@ const FieldLabel = React.forwardRef<
   React.ElementRef<typeof LabelPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root>
 >(({ className, htmlFor, ...props }, ref) => {
-  const fieldId = useFieldId()
+  const controlId = React.useContext(FieldControlContext)
   return (
     <LabelPrimitive.Root
       ref={ref}
-      htmlFor={htmlFor ?? fieldId}
+      htmlFor={htmlFor ?? controlId}
       data-slot="field-label"
       className={cn(
         "text-sm font-medium leading-none text-(--text-default) peer-disabled:cursor-not-allowed peer-disabled:opacity-50 select-none",
@@ -274,9 +289,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     },
     ref
   ) => {
-    const generatedId = React.useId()
-    const fieldId = useFieldId()
-    const inputId = id ?? fieldId ?? generatedId
+    const { id: inputId } = useFieldControl(id)
     const errorId = error ? `${inputId}-error` : undefined
     const hintId = hint ? `${inputId}-hint` : undefined
     const describedBy = [hintId, errorId].filter(Boolean).join(' ')

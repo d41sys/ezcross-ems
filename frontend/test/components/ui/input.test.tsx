@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
-import { Input } from '@/components/ui/input'
+import { Field, FieldLabel, Input } from '@/components/ui/input'
 
 describe('Input', () => {
   it('renders input element', () => {
@@ -14,6 +14,19 @@ describe('Input', () => {
     const label = screen.getByText('Email address')
     expect(label.tagName).toBe('LABEL')
     expect(label).toHaveAttribute('for', 'email')
+  })
+
+  it('keeps two inputs of one field apart and lets the label name the first', () => {
+    render(
+      <Field>
+        <FieldLabel>Range</FieldLabel>
+        <Input aria-label="From" />
+        <Input aria-label="To" />
+      </Field>,
+    )
+    const [from, to] = screen.getAllByRole('textbox')
+    expect(from.id).not.toBe(to.id)
+    expect(screen.getByText('Range')).toHaveAttribute('for', from.id)
   })
 
   it('does not render label when not provided', () => {
