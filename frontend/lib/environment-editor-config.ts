@@ -57,6 +57,46 @@ function assetTypeToNodeId(assetType: string): string | null {
   return map[assetType] ?? null
 }
 
+/** A building and the years it has a stored demand profile for. */
+export interface BuildingDemandYears {
+  name: string
+  years: number[]
+}
+
+/** Newest year that every building with demand data has; null when they share none. */
+export function newestSharedDemandYear(buildings: BuildingDemandYears[]): number | null {
+  const [first, ...rest] = buildings.filter((building) => building.years.length > 0)
+  if (!first) return null
+  const shared = first.years.filter((year) => rest.every((building) => building.years.includes(year)))
+  return shared.length > 0 ? Math.max(...shared) : null
+}
+
+/**
+ * What a community run of `year` does with missing demand: buildings that have other years stop it,
+ * buildings without any demand data get a sample load.
+ */
+export function describeCommunityDemand(
+  buildings: BuildingDemandYears[],
+  year: string,
+): { blocker: string | null; sample: string | null } {
+  const withData = buildings.filter((building) => building.years.length > 0)
+  const withoutYear = withData.filter((building) => !building.years.includes(Number(year)))
+  const withoutData = buildings.filter((building) => building.years.length === 0).map((building) => building.name)
+  const listYears = (list: BuildingDemandYears[]) =>
+    list.map((building) => `${building.name} (has ${building.years.join(', ')})`).join(', ')
+
+  let blocker: string | null = null
+  if (withData.length > 0 && newestSharedDemandYear(buildings) == null) {
+    blocker = `No year has demand data for every building: ${listYears(withData)}. The run stops until they share a year.`
+  } else if (withoutYear.length > 0) {
+    blocker = `No ${year} demand data for ${listYears(withoutYear)}. The run would stop; choose another year or upload ${year}.`
+  }
+  return {
+    blocker,
+    sample: withoutData.length > 0 ? `No demand data for ${withoutData.join(', ')}. The run uses a sample load instead.` : null,
+  }
+}
+
 export function buildSimulationDraftDefaults(
   environment: Environment,
   config: SystemConfig,

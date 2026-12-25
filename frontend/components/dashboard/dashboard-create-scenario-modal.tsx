@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/solar-icons";
 import {
   Accordion,
+  Alert,
   Badge,
   Button,
   Dialog,
@@ -23,6 +24,7 @@ import {
   DialogTitle,
   Field,
   FieldLabel,
+  FieldSet,
   Input,
   InputGroup,
   InputGroupAddon,
@@ -37,6 +39,11 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@/components/ui";
+import {
+  describeCommunityDemand,
+  newestSharedDemandYear,
+  type BuildingDemandYears,
+} from "@/lib/environment-editor-config";
 import { cn } from "@/lib/utils";
 import type { SimulationDraft } from "@/types/environment-metadata";
 
@@ -46,8 +53,16 @@ export interface ExperimentTargetField {
   options: { value: string; label: string }[];
   /** Fixed once the experiment exists: its saved runs belong to this target. */
   locked?: boolean;
+  /** The target is a community, whose run reads only the year of the experiment. */
+  community?: boolean;
+  /** Years with demand data of the target's buildings; undefined when they are not looked up. */
+  demand?: TargetDemand;
   onChange: (value: string) => void;
 }
+
+export type TargetDemand =
+  | { status: "loading" | "failed" }
+  | { status: "ready"; buildings: BuildingDemandYears[] };
 
 interface DashboardCreateScenarioModalProps {
   open: boolean;
@@ -268,6 +283,7 @@ function NumericField({
       </div>
       <InputGroup
         className={cn(
+          "has-[input:disabled]:cursor-not-allowed has-[input:disabled]:opacity-50",
           readOnly && "bg-(--surface-subtle)/70 text-(--text-muted)",
         )}
       >
@@ -307,6 +323,8 @@ export function DashboardCreateScenarioModal({
     const base = initialDraft ?? DEFAULT_SIMULATION_DRAFT;
     return { ...base, retrofitPackage: normalizeRetrofitPackage(base.retrofitPackage) };
   });
+  /** The user chose a year, so the suggested one no longer applies. */
+  const [yearChosen, setYearChosen] = useState(false);
   // Reset the draft when the modal opens or a new initialDraft arrives ("adjust state in render").
   const [prevOpen, setPrevOpen] = useState(open);
   const [prevInitialDraft, setPrevInitialDraft] = useState(initialDraft);
@@ -314,10 +332,31 @@ export function DashboardCreateScenarioModal({
     setPrevOpen(open);
     setPrevInitialDraft(initialDraft);
     if (open) {
-      const base = initialDraft ?? DEFAULT_SIMULATION_DRAFT;
-      setDraft({ ...base, retrofitPackage: normalizeRetrofitPackage(base.retrofitPackage) });
+      resetDraft();
     }
   }
+
+  function resetDraft() {
+    const base = initialDraft ?? DEFAULT_SIMULATION_DRAFT;
+    setDraft({ ...base, retrofitPackage: normalizeRetrofitPackage(base.retrofitPackage) });
+    setYearChosen(false);
+  }
+
+  const community = target?.community ?? false;
+  const demand = target?.demand;
+  const demandBuildings = demand?.status === "ready" ? demand.buildings : [];
+  const storedYears = demandBuildings.flatMap((building) => building.years);
+  const suggestsYear = community && !editing && !yearChosen;
+  const loadingYear = suggestsYear && demand?.status === "loading";
+  const suggestedYear = suggestsYear
+    ? newestSharedDemandYear(demandBuildings) ?? (storedYears.length > 0 ? Math.max(...storedYears) : null)
+    : null;
+  const year = suggestedYear != null ? String(suggestedYear) : draft.year;
+  const yearOptions = [...new Set([...YEAR_OPTIONS, ...storedYears.map(String), year])].sort(
+    (a, b) => Number(b) - Number(a),
+  );
+  const communityDemand =
+    community && demand?.status === "ready" ? describeCommunityDemand(demand.buildings, year) : null;
 
   function handleClose() {
     if (onClose) {
@@ -330,7 +369,7 @@ export function DashboardCreateScenarioModal({
   }
 
   function handleCreate() {
-    onCreate?.(draft);
+    onCreate?.({ ...draft, year });
     setDraft(DEFAULT_SIMULATION_DRAFT);
     handleClose();
   }
@@ -386,17 +425,23 @@ export function DashboardCreateScenarioModal({
                 aria-hidden="true"
                 className="size-1.5 shrink-0 rounded-full bg-(--interactive-primary-bg)"
               />
-              <span>{draft.year}</span>
+              <span>{loadingYear ? "…" : year}</span>
               <span aria-hidden="true" className="text-(--border-strong)">·</span>
-              <span>PV ×{formatCompactNumber(draft.pvFactor, "1")}</span>
-              <span aria-hidden="true" className="text-(--border-strong)">·</span>
-              <span>BESS {formatCompactNumber(draft.batteryCapacity)} kWh</span>
-              <span aria-hidden="true" className="text-(--border-strong)">·</span>
-              <span>
-                SoC {Math.round(socMinPct)}–{Math.round(socMaxPct)}%
-              </span>
-              <span aria-hidden="true" className="text-(--border-strong)">·</span>
-              <span>Contract {formatCompactNumber(draft.powerContract)} kW</span>
+              {community ? (
+                <span>PV, batteries and limits from the community</span>
+              ) : (
+                <>
+                  <span>PV ×{formatCompactNumber(draft.pvFactor, "1")}</span>
+                  <span aria-hidden="true" className="text-(--border-strong)">·</span>
+                  <span>BESS {formatCompactNumber(draft.batteryCapacity)} kWh</span>
+                  <span aria-hidden="true" className="text-(--border-strong)">·</span>
+                  <span>
+                    SoC {Math.round(socMinPct)}–{Math.round(socMaxPct)}%
+                  </span>
+                  <span aria-hidden="true" className="text-(--border-strong)">·</span>
+                  <span>Contract {formatCompactNumber(draft.powerContract)} kW</span>
+                </>
+              )}
             </div>
           }
         >
@@ -490,12 +535,21 @@ export function DashboardCreateScenarioModal({
                 <FieldLabel htmlFor="simulation-year" className="text-xs font-medium text-(--text-soft)">
                   Year
                 </FieldLabel>
-                <Select value={draft.year} onValueChange={(next) => updateField("year", next)}>
+                <Select
+                  value={loadingYear ? "" : year}
+                  disabled={loadingYear}
+                  onValueChange={(next) => {
+                    // Radix reports "" while the value is cleared for loading.
+                    if (!next) return;
+                    updateField("year", next);
+                    setYearChosen(true);
+                  }}
+                >
                   <SelectTrigger id="simulation-year" aria-label="Year" className="text-xs tabular-nums">
-                    <SelectValue />
+                    <SelectValue placeholder="Checking data…" />
                   </SelectTrigger>
                   <SelectContent>
-                    {YEAR_OPTIONS.map((option) => (
+                    {yearOptions.map((option) => (
                       <SelectItem key={option} value={option} className="text-xs tabular-nums">
                         {option}
                       </SelectItem>
@@ -512,6 +566,7 @@ export function DashboardCreateScenarioModal({
                   type="single"
                   size="sm"
                   equalWidth
+                  disabled={community}
                   value={draft.isThermal}
                   onValueChange={(next) => {
                     if (next) updateField("isThermal", next);
@@ -535,6 +590,7 @@ export function DashboardCreateScenarioModal({
                   type="single"
                   size="sm"
                   equalWidth
+                  disabled={community}
                   value={draft.retrofitPackage}
                   onValueChange={(next) => {
                     if (next) updateField("retrofitPackage", next);
@@ -572,6 +628,22 @@ export function DashboardCreateScenarioModal({
                 </Select>
               </Field>
 
+              {communityDemand?.blocker ? (
+                <Alert variant="warning" size="compact" role="status" className="sm:col-span-2" description={communityDemand.blocker} />
+              ) : null}
+              {communityDemand?.sample ? (
+                <Alert variant="info" size="compact" role="status" className="sm:col-span-2" description={communityDemand.sample} />
+              ) : null}
+              {community && demand?.status === "failed" ? (
+                <Alert
+                  variant="warning"
+                  size="compact"
+                  role="status"
+                  className="sm:col-span-2"
+                  description={`The years with demand data could not be loaded. Check that every building has data for ${year}.`}
+                />
+              ) : null}
+
               <div className={cn("sm:col-span-2 transition-opacity duration-150", isBasecase && "opacity-75 focus-within:opacity-100")}>
                 <Field className="gap-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -588,6 +660,7 @@ export function DashboardCreateScenarioModal({
                   <Input
                     id="simulation-retrofitParameters"
                     inputSize="sm"
+                    disabled={community}
                     value={draft.retrofitParameters}
                     onChange={(event) => updateField("retrofitParameters", event.target.value)}
                     className="tabular-nums"
@@ -597,6 +670,16 @@ export function DashboardCreateScenarioModal({
             </div>
           </section>
 
+          {community ? (
+            <Alert
+              variant="neutral"
+              size="compact"
+              title="Not used by a community run"
+              description="PV factor, battery size, SoC, power contract and retrofit. The run takes each building’s own PV and battery, and the community’s transformer limit."
+            />
+          ) : null}
+
+          <FieldSet disabled={community} className="min-w-0 gap-3.5">
           {/* Card 2: PV & Battery sizing */}
           <section className="flex flex-col gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
             <div className="flex items-center justify-between gap-2">
@@ -656,9 +739,10 @@ export function DashboardCreateScenarioModal({
               {SOC_AND_GRID_KEYS.map(renderNumericParam)}
             </div>
           </section>
+          </FieldSet>
 
           {/* Section 4: Advanced options */}
-          <Accordion
+          {community ? null : <Accordion
             variant="separated"
             items={[
               {
@@ -704,7 +788,7 @@ export function DashboardCreateScenarioModal({
                 ),
               },
             ]}
-          />
+          />}
         </DialogBody>
 
         {/* Footer */}
@@ -715,10 +799,7 @@ export function DashboardCreateScenarioModal({
                 type="button"
                 variant="ghost"
                 size="sm"
-                onClick={() => {
-                  const base = initialDraft ?? DEFAULT_SIMULATION_DRAFT;
-                  setDraft({ ...base, retrofitPackage: normalizeRetrofitPackage(base.retrofitPackage) });
-                }}
+                onClick={resetDraft}
                 className="px-2 text-(--text-muted) hover:text-(--text-default)"
               >
                 <RotateCcw aria-hidden="true" />
@@ -738,7 +819,7 @@ export function DashboardCreateScenarioModal({
             <Button
               type="submit"
               size="sm"
-              disabled={target ? target.value === "" : false}
+              disabled={(target ? target.value === "" : false) || loadingYear}
             >
               {editing ? null : <Plus aria-hidden="true" />}
               {editing ? "Save" : "Create"}

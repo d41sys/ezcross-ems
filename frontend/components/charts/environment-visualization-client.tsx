@@ -36,6 +36,7 @@ import {
 import {
   extractHourlyRun,
   hourlyLabels,
+  type DataUsedItem,
   type HourlyRun,
 } from "@/lib/simulation-hourly";
 import { formatNumber } from '@/lib/formatters'
@@ -590,6 +591,25 @@ function ComparisonDeltaStrip({
   )
 }
 
+/** What a community run was calculated with, so that sample or estimated data is never taken for the user's own. */
+function DataUsed({ items }: { items: DataUsedItem[] }) {
+  return (
+    <section aria-label="Data used" className="max-h-24 shrink-0 overflow-y-auto border-t border-(--border-subtle) px-3 pt-2 text-xs">
+      <Text as="h4" size="xs" weight="semibold">Data used</Text>
+      <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        {items.map((item) => (
+          <div key={item.label} className="flex min-w-0 gap-1.5">
+            <dt className="shrink-0 text-(--text-muted)">{item.label}</dt>
+            <dd className={cn('min-w-0 tabular-nums text-pretty wrap-anywhere', item.caution ? 'text-(--warning-foreground)' : 'text-(--text-default)')}>
+              {item.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
 function VisualizationChartCard({
   data,
   hourly,
@@ -737,6 +757,7 @@ function VisualizationChartCard({
               className="shrink-0"
             />
           )}
+          {hourly?.dataUsed && <DataUsed items={hourly.dataUsed} />}
         </div>
       )}
     </ChartCard>

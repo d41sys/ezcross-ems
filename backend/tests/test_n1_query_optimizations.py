@@ -347,11 +347,11 @@ async def test_lec_profile_from_database_executes_constant_sql_queries(
     lec_8, b_ids_8 = await _seed_lec(8)
 
     with count_sql_queries() as queries_n2:
-        profile_2 = await _profile_from_database(
+        profile_2, _ = await _profile_from_database(
             db, environment_id=env.id, lec_id=lec_2.id, year=2024
         )
     with count_sql_queries() as queries_n8:
-        profile_8 = await _profile_from_database(
+        profile_8, sources_8 = await _profile_from_database(
             db, environment_id=env.id, lec_id=lec_8.id, year=2024
         )
 
@@ -359,9 +359,11 @@ async def test_lec_profile_from_database_executes_constant_sql_queries(
     assert profile_8.building_ids == b_ids_8
     assert len(profile_8.demand_by_bus) == 8
     assert len(profile_8.pv_by_bus) == 8
-    # Exact 5 queries: env + lec building IDs + bulk buildings + bulk timeseries + bulk assets.
-    assert len(queries_n2) == len(queries_n8) == 5, (
-        f"Expected constant 5 SQL queries: N=2 ran {len(queries_n2)}, "
+    assert [source["pv"] for source in sources_8] == ["stored", "estimated"] * 4
+    # Exact 6 queries: env + lec building IDs + bulk buildings + bulk timeseries
+    # + stored years (half of the PV is missing) + bulk assets.
+    assert len(queries_n2) == len(queries_n8) == 6, (
+        f"Expected constant 6 SQL queries: N=2 ran {len(queries_n2)}, "
         f"N=8 ran {len(queries_n8)}"
     )
 

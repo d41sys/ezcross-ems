@@ -8,6 +8,7 @@ Higher-priority scopes overwrite lower-priority entries with the same key.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, TypedDict
 
 from fastapi import HTTPException, status
@@ -398,6 +399,28 @@ class ConfigService:
         """Return all params at this exact (scope, scope_id) as a flat key→value map."""
         rows = await ConfigService.list_params(db, scope=scope, scope_id=scope_id)
         return {row.key: row.value_json for row in rows}
+
+    @staticmethod
+    async def get_scope_maps(
+        db: AsyncSession,
+        *,
+        scope: str,
+        scope_ids: Sequence[int],
+    ) -> dict[int, dict[str, Any]]:
+        """Return ``get_scope_map`` for several scope ids with one query."""
+        maps: dict[int, dict[str, Any]] = {scope_id: {} for scope_id in scope_ids}
+        if not maps:
+            return maps
+        result = await db.execute(
+            select(ConfigParameter).where(
+                ConfigParameter.scope == scope,
+                ConfigParameter.scope_id.in_(list(maps)),
+            )
+        )
+        for row in result.scalars().all():
+            if row.scope_id is not None:
+                maps[row.scope_id][row.key] = row.value_json
+        return maps
 
     @staticmethod
     async def list_params(

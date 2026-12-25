@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react'
 import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { addBuildingToLec, getLecs, type Asset, type Environment } from '@/lib/api'
+import { getBuildingProfiles } from '@/lib/api/comparisons'
 import { BuildingEnvIcon, ConfirmDialog, EmptyState, useFilePicker, useToast } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import {
@@ -444,6 +445,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     setShowSimulationPanel((open) => !open)
     setView((current) => (current === 'network' ? 'diagram' : current))
   }), [activeLecId, buildings.length, requestEditorAction, scopeOptions, selectedNodeId, showSimulationPanel])
+
+  const loadProfiles = useCallback((buildingId: number) => getBuildingProfiles(token, buildingId), [token])
 
   const handleLecCreated = useCallback(async () => {
     if (!token) return
@@ -886,6 +889,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                         onRunSimulations={handleRunSimulations}
                         onHeightChange={setSimulationPanelHeight}
                         onSelectedRowChange={setSelectedSimulationRowId}
+                        loadProfiles={loadProfiles}
                         onClose={() => {
                           setShowSimulationPanel(false)
                           setSelectedNodeId(null)

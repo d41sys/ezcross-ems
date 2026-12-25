@@ -195,6 +195,24 @@ async def get_assets_by_buildings(
     return list(result.scalars().all())
 
 
+async def get_unassigned_assets(
+    db: AsyncSession,
+    environment_id: int,
+    asset_type: AssetType,
+) -> list[Asset]:
+    """List the assets of one type that belong to the environment but to no building."""
+    result = await db.execute(
+        select(Asset)
+        .where(
+            Asset.environment_id == environment_id,
+            Asset.building_id.is_(None),
+            Asset.asset_type == asset_type,
+        )
+        .order_by(Asset.id.asc())
+    )
+    return list(result.scalars().all())
+
+
 async def get_assets_by_ids(
     db: AsyncSession,
     asset_ids: Sequence[int],

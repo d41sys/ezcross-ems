@@ -4,13 +4,17 @@
  */
 
 import type { EnvironmentRun } from '@/lib/api'
-import { batteryWasResetDaily, extractTroefSimResult, type TroefSeries } from '@/lib/visualization-utils'
+import { formatNumber } from '@/lib/formatters'
+import { batteryWasResetDaily, extractTroefSimResult, isCommunityResult, type TroefSeries } from '@/lib/visualization-utils'
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const HOUR_MS = 3_600_000
 
 /** Year TROEF simulates when a simulation row has none (backend `map_metadata_to_runtime_input`). */
 export const DEFAULT_SIMULATION_YEAR = 2025
+
+/** Year community runs always used before they read the year of the experiment. */
+const OLD_COMMUNITY_YEAR = 2024
 
 /**
  * Labels ("Jan 01 00:00") for `hours` hourly samples from midnight on 1 January of `year`. TROEF runs
@@ -53,6 +57,13 @@ export interface HourlyRunSource {
   simulationId: string
 }
 
+/** One line of what a community run was calculated with; `caution` marks data that is not the user's own. */
+export interface DataUsedItem {
+  label: string
+  value: string
+  caution?: boolean
+}
+
 export interface HourlyRun {
   source: HourlyRunSource
   /** Always has demand: a result without it is not an hourly run. */
@@ -64,10 +75,63 @@ export interface HourlyRun {
   withoutPvFile: boolean
   /** The run used the older calculation that reset the battery every day. */
   batteryResetDaily: boolean
+  /** What a community run was calculated with; null for a building run. */
+  dataUsed: DataUsedItem[] | null
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+/** `hidden_fields.data_used` of a community run (backend `execute_lec_run`) as lines to show. */
+function describeDataUsed(stored: unknown, year: number): DataUsedItem[] {
+  const items: DataUsedItem[] = [{ label: 'Year', value: String(year) }]
+  if (!isPlainObject(stored)) {
+    items.push({
+      label: 'Demand',
+      value: `not recorded by this older run; buildings without ${year} data used a sample load`,
+      caution: true,
+    })
+    return items
+  }
+
+  const buildings = Array.isArray(stored.buildings) ? stored.buildings.filter(isPlainObject) : []
+  const names = (key: string, value: string) =>
+    buildings
+      .filter((building) => building[key] === value)
+      .map((building) => {
+        const otherYears = key === 'pv' && Array.isArray(building.pv_other_years) ? building.pv_other_years : []
+        return otherYears.length > 0 ? `${building.name} (stored PV is for ${otherYears.join(', ')})` : String(building.name)
+      })
+      .join(', ')
+  if (buildings.length > 0) {
+    const sampleLoad = names('demand', 'sample')
+    const estimatedPv = names('pv', 'estimated')
+    const withoutPv = names('pv', 'none')
+    if (names('demand', 'stored')) items.push({ label: 'Uploaded demand', value: names('demand', 'stored') })
+    if (sampleLoad) items.push({ label: 'Sample load', value: sampleLoad, caution: true })
+    if (names('pv', 'stored')) items.push({ label: 'Uploaded PV', value: names('pv', 'stored') })
+    if (estimatedPv) items.push({ label: 'Estimated PV', value: estimatedPv, caution: true })
+    if (withoutPv) items.push({ label: 'No PV', value: withoutPv })
+  }
+
+  const groupLimit = finiteNumber(stored.group_limit_kw)
+  if (groupLimit != null) items.push({ label: 'Group limit', value: `${formatNumber(groupLimit, 0)} kW` })
+  const buildingLimit = finiteNumber(stored.building_limit_kw)
+  items.push({
+    label: 'Building limits and batteries',
+    value:
+      stored.network === 'saved'
+        ? 'from the saved network table'
+        : `${buildingLimit != null ? `${formatNumber(buildingLimit, 0)} kW each (default)` : 'default'}, batteries from the buildings`,
+  })
+  const notCounted = Array.isArray(stored.batteries_not_counted) ? stored.batteries_not_counted.join(', ') : ''
+  if (notCounted) items.push({ label: 'Battery not counted', value: `${notCounted} (in no building)`, caution: true })
+  return items
 }
 
 /**
@@ -111,8 +175,10 @@ export function extractHourlyRun(
   const scale = read('batteryScale')
   const capacity = read('batteryCapacity')
   const kpiCap = result.kpis.cap
+  // A community run takes its batteries, SoC limits and data from the community, not from the experiment row.
+  const community = isCommunityResult(result)
   const rowCap =
-    scale != null && capacity != null && scale >= 0 && capacity >= 0
+    !community && scale != null && capacity != null && scale >= 0 && capacity >= 0
       ? scale * capacity
       : 0
   const rawCapacity =
@@ -127,6 +193,18 @@ export function extractHourlyRun(
       ? 'kwh'
       : 'fraction'
 
+  const hidden = hiddenFields ?? {}
+  const storedYear = isPlainObject(hidden.data_used)
+    ? finiteNumber(hidden.data_used.year)
+    : finiteNumber(run.input_metadata_snapshot?.sim_year)
+  const year = Math.trunc(
+    (community ? (storedYear ?? OLD_COMMUNITY_YEAR) : read('year')) ?? DEFAULT_SIMULATION_YEAR,
+  )
+  const usedPercent = (key: string): number | null => {
+    const fraction = finiteNumber(hidden[key])
+    return fraction == null ? null : +(fraction * 100).toFixed(2)
+  }
+
   const sampleInputs = [
     result.inputs?.demand?.source === 'sample' ? 'demand' : null,
     result.inputs?.pv?.source === 'sample' ? 'PV' : null,
@@ -138,12 +216,13 @@ export function extractHourlyRun(
     sampleInputs: sampleInputs.length > 0 ? sampleInputs.join(' and ') : null,
     withoutPvFile: result.inputs?.pv?.source === 'none',
     batteryResetDaily: batteryWasResetDaily(result),
+    dataUsed: community ? describeDataUsed(hidden.data_used, year) : null,
     config: {
-      year: Math.trunc(read('year') ?? DEFAULT_SIMULATION_YEAR),
+      year,
       // The run's own installed capacity first; the row's scale × capacity is what the backend multiplies.
       batteryCapacityKwh,
-      socMinPct: percent('socMin'),
-      socMaxPct: percent('socMax'),
+      socMinPct: community ? usedPercent('soc_min') : percent('socMin'),
+      socMaxPct: community ? usedPercent('soc_max') : percent('socMax'),
       socUnit,
     },
   }

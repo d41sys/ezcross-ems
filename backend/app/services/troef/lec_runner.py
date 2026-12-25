@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.asset import Asset
 from app.models.enums import AssetType, ProfileKind
 from app.models.environment_run import EnvironmentRun
+from app.models.lec import LEC
 from app.repositories import asset as asset_repo
 from app.repositories import building as building_repo
 from app.repositories import building_timeseries as timeseries_repo
@@ -28,9 +29,23 @@ from app.services.calculations.troef_lec_solver import (
     LECTopologyRow,
     solve_lec_dispatch,
 )
+from app.services.config_service import ConfigService
 
 TROEF_LEC_ALGORITHM = "TROEF LEC Model"
 _DEFAULT_HORIZON = 8760
+# What the battery form shows for a setting that is stored nowhere
+# (BESS_INSPECTOR_DEFAULTS in building-detail-dialog.tsx). Percentages are 0-100.
+_DEFAULT_STORAGE_KWH = 40.0
+_BATTERY_DEFAULTS = {
+    "cycle_limit_per_day": 1.0,
+    "battery_use": 100.0,
+    "initial_soc": 50.0,
+    "soc_max": 95.0,
+    "soc_min": 10.0,
+    "ramp_rate_kw": 0.0,
+    "charge_efficiency": 95.0,
+    "discharge_efficiency": 95.0,
+}
 _MIN_SIM_YEAR = 1900
 _MAX_SIM_YEAR = 2200
 
@@ -231,6 +246,131 @@ def _topology_from_map(
     return rows
 
 
+def _battery_fields(asset: Asset, params: dict[str, Any]) -> dict[str, float]:
+    """Topology fields of one battery: stored settings, asset columns, form defaults."""
+
+    def read(key: str, default: float) -> float:
+        return _require_non_negative(
+            params.get(f"assets.{key}"), default, field_name=key
+        )
+
+    def percent(key: str, default: float) -> float:
+        value = read(key, default)
+        if value > 100.0:
+            raise ValueError(f"{key} must be at most 100 %, got {value:g} %")
+        # The solver reads anything up to 1 as a fraction, so 1 % has to be 0.01.
+        return value / 100.0
+
+    efficiency = (
+        asset.efficiency * 100.0
+        if asset.efficiency is not None
+        else _BATTERY_DEFAULTS["charge_efficiency"]
+    )
+    soc_min = percent("soc_min", _BATTERY_DEFAULTS["soc_min"])
+    soc_max = percent("soc_max", _BATTERY_DEFAULTS["soc_max"])
+    soc_ini = percent("initial_soc", _BATTERY_DEFAULTS["initial_soc"])
+    if not soc_min <= soc_ini <= soc_max:
+        raise ValueError(
+            f"initial SoC {soc_ini:.0%} must be between SoC min {soc_min:.0%} "
+            f"and SoC max {soc_max:.0%}"
+        )
+    eff_ch = percent("charge_efficiency", efficiency)
+    eff_dis = percent("discharge_efficiency", efficiency)
+    if eff_ch <= 0.0 or eff_dis <= 0.0:
+        raise ValueError("charge and discharge efficiency must be above 0 %")
+    return {
+        "soc_ini_pct": soc_ini,
+        "soc_max_pct": soc_max,
+        "soc_min_pct": soc_min,
+        "pess_limit_kw": read("battery_rate", asset.capacity_kw),
+        "battery_capacity_kwh": read(
+            "storage_kwh",
+            asset.storage_kwh
+            if asset.storage_kwh is not None
+            else _DEFAULT_STORAGE_KWH,
+        ),
+        "e_cycle": read("cycle_limit_per_day", _BATTERY_DEFAULTS["cycle_limit_per_day"])
+        * percent("battery_use", _BATTERY_DEFAULTS["battery_use"]),
+        "pess_ramp_kw": read("ramp_rate_kw", _BATTERY_DEFAULTS["ramp_rate_kw"]),
+        "eff_ch_pct": eff_ch,
+        "eff_dis_pct": eff_dis,
+    }
+
+
+_NO_BATTERY: dict[str, float] = {
+    "soc_ini_pct": 0.0,
+    "soc_max_pct": 0.0,
+    "soc_min_pct": 0.0,
+    "pess_limit_kw": 0.0,
+    "battery_capacity_kwh": 0.0,
+    "e_cycle": 0.0,
+    "pess_ramp_kw": 0.0,
+    "eff_ch_pct": 1.0,
+    "eff_dis_pct": 1.0,
+}
+
+
+async def _topology_from_database(
+    db: AsyncSession,
+    *,
+    lec: LEC,
+    profile: LECProfile,
+) -> tuple[list[LECTopologyRow], list[str]]:
+    """Build one row per building, in profile order, for a community without a table.
+
+    Also returns the names of the site's batteries that belong to no building and are
+    therefore not part of the run.
+    """
+    lec_params = await ConfigService.get_scope_map(db, scope="lec", scope_id=lec.id)
+    group_limit_kw = _as_float(
+        lec_params.get("lec.transformer_kw"), 0.0, field_name="lec.transformer_kw"
+    )
+    if group_limit_kw <= 0.0:
+        group_limit_kw = lec.transformer_capacity_kw
+
+    batteries: dict[int, list[Asset]] = {}
+    for asset in await asset_repo.get_assets_by_buildings(
+        db, profile.building_ids, environment_id=lec.environment_id
+    ):
+        if asset.asset_type == AssetType.BATTERY and asset.building_id is not None:
+            batteries.setdefault(asset.building_id, []).append(asset)
+    names = dict(zip(profile.building_ids, profile.building_names, strict=True))
+    crowded = [names[bid] for bid in names if len(batteries.get(bid, [])) > 1]
+    if crowded:
+        raise ValueError(
+            "A community run takes one battery per building. More than one in: "
+            f"{', '.join(crowded)}. Merge them into one battery."
+        )
+
+    params = await ConfigService.get_scope_maps(
+        db, scope="asset", scope_ids=[assets[0].id for assets in batteries.values()]
+    )
+    rows: list[LECTopologyRow] = []
+    for index, (building_id, name) in enumerate(names.items()):
+        fields = _NO_BATTERY
+        if building_id in batteries:
+            asset = batteries[building_id][0]
+            try:
+                fields = _battery_fields(asset, params[asset.id])
+            except ValueError as exc:
+                raise ValueError(
+                    f"Battery '{asset.name}' of building '{name}': {exc}"
+                ) from exc
+        rows.append(
+            LECTopologyRow(
+                bus=index + 1,
+                name=name,
+                ps_limit_kw=group_limit_kw,
+                ph_limit_kw=group_limit_kw,
+                **fields,
+            )
+        )
+    unassigned = await asset_repo.get_unassigned_assets(
+        db, lec.environment_id, AssetType.BATTERY
+    )
+    return rows, [asset.name for asset in unassigned]
+
+
 def _profile_from_metadata(metadata: dict[str, Any]) -> LECProfile | None:
     raw_profile = metadata.get("lec_profile")
     if raw_profile is None:
@@ -330,7 +470,11 @@ async def _profile_from_database(
     environment_id: int,
     lec_id: int,
     year: int,
-) -> LECProfile:
+) -> tuple[LECProfile, list[dict[str, Any]]]:
+    """Load the hourly profiles of a community's buildings for one year.
+
+    The second value says, per building, where its demand and PV came from.
+    """
     environment = await environment_repo.get_environment(db, environment_id)
     if environment is None:
         raise ValueError(f"Environment {environment_id} not found")
@@ -364,6 +508,23 @@ async def _profile_from_database(
         kinds=(ProfileKind.DEMAND, ProfileKind.PV),
     )
 
+    stored_years: dict[tuple[int, ProfileKind], list[int]] = {}
+    if len(ts_map) < 2 * len(present_ids):
+        stored_years = await timeseries_repo.get_buildings_profile_years(
+            db, building_ids=present_ids
+        )
+    without_year = [
+        f"{b.name} (has {', '.join(map(str, years))})"
+        for b in ordered_buildings
+        if (b.id, ProfileKind.DEMAND) not in ts_map
+        and (years := stored_years.get((b.id, ProfileKind.DEMAND)))
+    ]
+    if without_year:
+        raise ValueError(
+            f"No demand profile for {year} in: {', '.join(without_year)}. "
+            f"Upload {year} for every building or choose another year."
+        )
+
     missing_pv_ids = [
         b.id for b in ordered_buildings if (b.id, ProfileKind.PV) not in ts_map
     ]
@@ -375,6 +536,7 @@ async def _profile_from_database(
                 assets_by_building.setdefault(asset.building_id, []).append(asset)
 
     profiles: list[LECBuildingProfileInput] = []
+    sources: list[dict[str, Any]] = []
     for building in ordered_buildings:
         demand_ts = ts_map.get((building.id, ProfileKind.DEMAND))
         pv_ts = ts_map.get((building.id, ProfileKind.PV))
@@ -411,6 +573,7 @@ async def _profile_from_database(
                 field_name=f"building[{building.id}].pv",
                 non_negative=True,
             )
+            pv_source = "stored"
         else:
             assets = assets_by_building.get(building.id, [])
             pv_capacity = sum(
@@ -431,7 +594,22 @@ async def _profile_from_database(
                 if pv_capacity > 0.0
                 else [0.0] * _DEFAULT_HORIZON
             )
+            pv_source = "estimated" if pv_capacity > 0.0 else "none"
 
+        sources.append(
+            {
+                "id": building.id,
+                "name": building.name,
+                "demand": "stored" if demand_ts is not None else "sample",
+                "pv": pv_source,
+                # Set when PV is stored, but not for the simulated year.
+                "pv_other_years": (
+                    []
+                    if pv_ts is not None
+                    else stored_years.get((building.id, ProfileKind.PV), [])
+                ),
+            }
+        )
         profiles.append(
             LECBuildingProfileInput(
                 building_id=building.id,
@@ -441,7 +619,52 @@ async def _profile_from_database(
             )
         )
 
-    return build_lec_profile(profiles, horizon_hours=_DEFAULT_HORIZON)
+    return build_lec_profile(profiles, horizon_hours=_DEFAULT_HORIZON), sources
+
+
+def _community_soc(
+    dispatch: LECDispatchResult, topology: list[LECTopologyRow]
+) -> tuple[list[float], float | None, float | None]:
+    """State of charge of all batteries together, with its limits, as fractions.
+
+    Each battery counts by its capacity. Without a battery the limits are None.
+    """
+    capacities = dispatch.battery_capacity_kwh_by_bus
+    # Buses beyond the table have no battery.
+    batteries = [
+        (row, capacity, dispatch.soc_by_bus[idx])
+        for idx, (row, capacity) in enumerate(zip(topology, capacities, strict=False))
+        if capacity > 0.0
+    ]
+    total = math.fsum(capacity for _, capacity, _ in batteries)
+    if total <= 0.0:
+        return [0.0] * len(dispatch.ps_imp), None, None
+    soc = [
+        round(
+            math.fsum(capacity * by_hour[hour] for _, capacity, by_hour in batteries)
+            / total
+            / 100.0,
+            6,
+        )
+        for hour in range(len(dispatch.ps_imp))
+    ]
+    soc_min = math.fsum(
+        capacity * _pct_to_fraction(row.soc_min_pct) for row, capacity, _ in batteries
+    )
+    soc_max = math.fsum(
+        capacity * _pct_to_fraction(row.soc_max_pct) for row, capacity, _ in batteries
+    )
+    return soc, round(soc_min / total, 6), round(soc_max / total, 6)
+
+
+def _simulated_year(value: Any, default: int, *, field_name: str) -> int:
+    year = _as_int(value, default, field_name=field_name)
+    if not (_MIN_SIM_YEAR <= year <= _MAX_SIM_YEAR):
+        raise ValueError(
+            f"Field '{field_name}' must be in [{_MIN_SIM_YEAR}, {_MAX_SIM_YEAR}], "
+            f"got {year}"
+        )
+    return year
 
 
 def _serialise_lec_series(result: LECDispatchResult) -> dict[str, Any]:
@@ -495,24 +718,22 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
     row_by_id = {
         str(row.get("id")): row for row in simulation_rows if row.get("id") is not None
     }
-    default_year = _as_int(metadata.get("sim_year"), 2024, field_name="sim_year")
-    if not (_MIN_SIM_YEAR <= default_year <= _MAX_SIM_YEAR):
-        raise ValueError(
-            f"Field 'sim_year' must be in [{_MIN_SIM_YEAR}, {_MAX_SIM_YEAR}], "
-            f"got {default_year}"
-        )
-
-    profile = _profile_from_metadata(metadata) or await _profile_from_database(
-        db,
-        environment_id=run.environment_id,
-        lec_id=lec.id,
-        year=default_year,
+    default_year = _simulated_year(
+        metadata.get("sim_year"), 2024, field_name="sim_year"
     )
 
     raw_topologies = metadata.get("topologies")
     if raw_topologies is not None and not isinstance(raw_topologies, dict):
         raise ValueError("LEC run metadata topologies must be a mapping")
-    topologies = raw_topologies or _as_record(lec.topologies)
+    topologies = _as_record(raw_topologies)
+    if not any(topologies.values()):
+        topologies = _as_record(lec.topologies)
+
+    sent_profile = _profile_from_metadata(metadata)
+    # Rows built from the assets need the buildings, which a sent profile only claims.
+    builds_topology = sent_profile is None and not any(topologies.values())
+    stored: dict[int, tuple[LECProfile, list[dict[str, Any]]]] = {}
+    built: tuple[list[LECTopologyRow], list[str]] | None = None
     result_summary: dict[str, Any] = {}
 
     for row_id in selected_ids:
@@ -520,10 +741,30 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
         if row is None:
             continue
 
+        year = _simulated_year(row.get("year"), default_year, field_name="year")
+        sources: list[dict[str, Any]] = []
+        if sent_profile is not None:
+            profile = sent_profile
+        else:
+            if year not in stored:
+                stored[year] = await _profile_from_database(
+                    db,
+                    environment_id=run.environment_id,
+                    lec_id=lec.id,
+                    year=year,
+                )
+            profile, sources = stored[year]
+
         topology_name = _str_any(row, ("network", "topology"), "Group")
-        topology = _topology_from_map(topologies, topology_name)
-        if not topology:
-            raise ValueError(f"Topology '{topology_name}' has no rows")
+        batteries_not_counted: list[str] = []
+        if builds_topology:
+            if built is None:
+                built = await _topology_from_database(db, lec=lec, profile=profile)
+            topology, batteries_not_counted = built
+        else:
+            topology = _topology_from_map(topologies, topology_name)
+            if not topology:
+                raise ValueError(f"Topology '{topology_name}' has no rows")
 
         dispatch = solve_lec_dispatch(
             profile,
@@ -558,7 +799,7 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
             ),
         )
         kpis = compute_lec_kpis(dispatch)
-        bus_count = max(1, len(dispatch.soc_by_bus))
+        soc, soc_min, soc_max = _community_soc(dispatch, topology)
         result_summary[row_id] = {
             "kpis": kpis,
             "series": {
@@ -568,17 +809,7 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
                 "grid_export": dispatch.ps_exp,
                 "battery_charge": dispatch.lec_pess_ch_sum,
                 "battery_discharge": dispatch.lec_pess_dis_sum,
-                "soc": [
-                    round(
-                        sum(
-                            bus[hour] if hour < len(bus) else 0.0
-                            for bus in dispatch.soc_by_bus
-                        )
-                        / bus_count,
-                        4,
-                    )
-                    for hour in range(len(dispatch.ps_imp))
-                ],
+                "soc": soc,
                 "net_load": [
                     round(imp - exp, 4)
                     for imp, exp in zip(dispatch.ps_imp, dispatch.ps_exp, strict=False)
@@ -589,6 +820,21 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
                 "topology": topology_name,
                 "building_ids": profile.building_ids,
                 "parameters": row,
+                # Community results without a unit hold SoC as 0-100.
+                "soc_unit": "fraction",
+                "soc_min": soc_min,
+                "soc_max": soc_max,
+                "data_used": {
+                    "year": year,
+                    # Empty when the request brought its own profiles.
+                    "buildings": sources,
+                    "network": "default" if builds_topology else "saved",
+                    "group_limit_kw": dispatch.ps_limit_kw,
+                    "building_limit_kw": (
+                        topology[0].ph_limit_kw if builds_topology else None
+                    ),
+                    "batteries_not_counted": batteries_not_counted,
+                },
             },
         }
 
