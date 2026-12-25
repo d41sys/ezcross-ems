@@ -70,6 +70,7 @@ import {
 } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { getLatestCompletedRunForRow } from "@/lib/simulation-runs";
+import { BATTERY_RESET_EXPLANATION } from "@/lib/visualization-utils";
 import { EnergyTimeSeriesLink } from './energy-time-series-link'
 
 const TOOLBAR_SELECT_CLASS = 'w-auto min-w-32 gap-2 text-xs'
@@ -565,6 +566,7 @@ function VisualizationChartCard({
   const inputNotes = [
     sampleInputs ? ` · sample ${sampleInputs}` : '',
     hourly?.withoutPvFile ? ' · no PV file, counted as 0' : '',
+    hourly?.batteryResetDaily ? ' · battery reset every day' : '',
   ].join('')
   const isSampleKpis = realKpis == null
   const stats = realKpis || data ? buildRunKpiStats(selectedKpis, kpis, realKpis) : []
@@ -739,6 +741,9 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
       {run?.status === 'FAILED' && <Alert variant="danger" title="Experiment failed" description={run.error_message ?? undefined} />}
       {run && run.status !== 'COMPLETED' && run.status !== 'FAILED' && (
         <Alert variant="info" role="status" description="Results will appear automatically when the run finishes." />
+      )}
+      {run?.selected_simulation_ids.some((rowId) => extractHourlyRun(run, rowId)?.batteryResetDaily) && (
+        <Alert variant="warning" title="Battery reset every day" description={BATTERY_RESET_EXPLANATION} />
       )}
       {run?.status === 'COMPLETED' && (
         <EnergyTimeSeriesLink key={run.id}>
@@ -1163,6 +1168,9 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
             title="Sample preview data"
             description="Showing estimated preview profiles and KPIs until you run Plot on this environment."
           />
+        )}
+        {(primaryHourly?.batteryResetDaily || (comparing && secondaryHourly?.batteryResetDaily)) && (
+          <Alert variant="warning" title="Battery reset every day" description={BATTERY_RESET_EXPLANATION} />
         )}
 
         {primaryOption ? (

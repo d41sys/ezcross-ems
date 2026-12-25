@@ -149,11 +149,13 @@ const resultSummary: TroefRunResultSummary = {
   'sim-1': {
     kpis: { sc: 0.742, ss: 0.386, bess: 0.611, fp: 0.284, cap: 200, cost: 18_420.55 },
     series: troefSeries(120, 200, 100),
+    soc_start: 0.5,
     hidden_fields: {},
   },
   'sim-2': {
     kpis: { sc: 0.668, ss: 0.521, bess: 0.547, fp: 0.412, cap: 400, cost: 15_987.1 },
     series: troefSeries(180, 400, 150),
+    soc_start: 0.5,
     hidden_fields: {},
   },
 }

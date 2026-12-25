@@ -22,9 +22,10 @@ import {
   Text,
   type LegendItem,
 } from '@/components/ui'
-import { listEnvironmentRuns, type EnvironmentRun, type TroefRunResultSummary } from '@/lib/api'
+import { listEnvironmentRuns, type EnvironmentRun } from '@/lib/api'
 import { formatDate } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
+import { BATTERY_RESET_EXPLANATION, batteryWasResetDaily, extractTroefSimResult } from '@/lib/visualization-utils'
 
 const MAX_COMPARE = 3
 /** Run colours in selection order; DOM legends use the token, the canvas its resolved value. */
@@ -68,8 +69,7 @@ interface RunSeries {
 
 /** First simulation's result of a TROEF run (runs store one summary per simulation). */
 function firstResult(run: EnvironmentRun) {
-  const bySimId = (run.result_summary as unknown as TroefRunResultSummary) ?? {}
-  return Object.values(bySimId)[0]
+  return extractTroefSimResult(run.result_summary, Object.keys(run.result_summary ?? {})[0] ?? '')
 }
 
 function hourlyToMonthly(hourly: number[]): number[] {
@@ -151,6 +151,13 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
       return [...current, runId]
     })
   }
+
+  const batteryResetRuns = selectedRuns
+    .filter((run) => {
+      const result = firstResult(run)
+      return result != null && batteryWasResetDaily(result)
+    })
+    .map((run) => `Run #${run.id}`)
 
   const runLegend: LegendItem[] = selectedRuns.map((run, index) => ({ label: `Run #${run.id}`, color: RUN_TOKENS[index] }))
 
@@ -276,7 +283,14 @@ export function EnvironmentCompareClient({ envId }: EnvironmentCompareClientProp
                   </Text>
                 )}
               </div>
-              <div className="p-3.5">
+              <div className="flex flex-col gap-3 p-3.5">
+                {batteryResetRuns.length > 0 && (
+                  <Alert
+                    variant="warning"
+                    title={`Battery reset every day: ${batteryResetRuns.join(', ')}`}
+                    description={BATTERY_RESET_EXPLANATION}
+                  />
+                )}
                 <ComparisonKpiTable
                   data-testid="kpi-table"
                   columns={selectedRuns.map((run, index) => ({ id: run.id, label: `Run #${run.id}`, color: RUN_TOKENS[index] }))}

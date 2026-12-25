@@ -103,11 +103,13 @@ function completedTwoScenarioRun(): EnvironmentRun {
       'row-1': {
         kpis: { sc: 0.72, ss: 0.30, bess: 0.45, fp: 0.25, cap: 15, cost: 20000 },
         series: makeTroefSeries(),
+        soc_start: 0.5,
         hidden_fields: {},
       },
       'row-2': {
         kpis: { sc: 0.80, ss: 0.27, bess: 0.60, fp: 0.25, cap: 30, cost: 24500 },
         series: makeTroefSeries(),
+        soc_start: 0.5,
         hidden_fields: {},
       },
     },
@@ -220,6 +222,22 @@ describe('EnvironmentVisualizationClient', () => {
     expect(await screen.findByText('Hourly dispatch · 2025 · 30 kWh battery · sample demand and PV')).toBeInTheDocument()
     expect(screen.getByText('Hourly dispatch · 2025 · 15 kWh battery · no PV file, counted as 0')).toBeInTheDocument()
     expect(screen.getAllByText('Sample data')).toHaveLength(1)
+  })
+
+  it('names the stored result that comes from the calculation that reset the battery every day', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    const oldRun = completedTwoScenarioRun()
+    delete (oldRun.result_summary as Record<string, Record<string, unknown>>)['row-2'].soc_start
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([oldRun])
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    expect(await screen.findByText('Hourly dispatch · 2025 · 30 kWh battery · battery reset every day')).toBeInTheDocument()
+    expect(screen.getByText('Hourly dispatch · 2025 · 15 kWh battery')).toBeInTheDocument()
+    expect(screen.getAllByText('Battery reset every day')).toHaveLength(1)
   })
 
   it('renders an inline CTA linking to the environment when no experiments exist', async () => {

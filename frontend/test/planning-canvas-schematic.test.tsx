@@ -732,6 +732,7 @@ describe('mapRunResultsToDiagram', () => {
         net_load: [10, 15, 5, 20],
         soc: [0.5, 0.65],
       },
+      batteryResetDaily: false,
       comparable: true,
     }
 

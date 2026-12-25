@@ -1,5 +1,6 @@
 import type { EnvironmentRun, EnvironmentRunKpis } from '@/lib/api'
 import {
+  batteryWasResetDaily,
   extractTroefSimResult,
   type TroefSeries,
 } from '@/lib/visualization-utils'
@@ -22,6 +23,8 @@ export interface SimulationRowRunEntry {
   runError: string | null
   kpis: EnvironmentRunKpis | null
   series: TroefSeries | null
+  /** The run used the older calculation that reset the battery every day. */
+  batteryResetDaily: boolean
   comparable: boolean
 }
 
@@ -135,6 +138,7 @@ function extractRunEntry(run: EnvironmentRun, rowId: string): SimulationRowRunEn
     runError: typeof run.error_message === 'string' ? run.error_message : null,
     kpis,
     series: troef?.series ?? null,
+    batteryResetDaily: troef != null && batteryWasResetDaily(troef),
     comparable: normalizedStatus === 'COMPLETED' && kpis != null,
   }
 }

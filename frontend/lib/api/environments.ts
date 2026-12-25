@@ -348,6 +348,7 @@ export interface TroefRunResultSummary {
       soc: number[]
       net_load: number[]
     }
+    soc_start?: number
     hidden_fields: Record<string, unknown>
   }
 }

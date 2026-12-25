@@ -77,7 +77,20 @@ describe('extractHourlyRun', () => {
       config: { year: 2024, batteryCapacityKwh: 200, socMinPct: 20, socMaxPct: 90, socUnit: 'fraction' },
       sampleInputs: null,
       withoutPvFile: false,
+      batteryResetDaily: false,
     })
+  })
+
+  it('tells results of the older calculation, which reset the battery every day, from the others', () => {
+    const series = { ...HOURLY_SERIES, battery_discharge: [1, 0] }
+    const wasReset = (result: Partial<TroefSimResult>) =>
+      extractHourlyRun(hourlyRun({ series, ...result }), 'sim-1')?.batteryResetDaily
+
+    expect(wasReset({})).toBe(true)
+    expect(wasReset({ soc_start: 0 })).toBe(false)
+    expect(wasReset({ hidden_fields: { algorithm: 'ai_dispatch' } })).toBe(false)
+    expect(wasReset({ lec_series: {} } as Partial<TroefSimResult>)).toBe(false)
+    expect(wasReset({ series: HOURLY_SERIES })).toBe(false)
   })
 
   it('falls back to the current row and reads fractional SoC limits as percent', () => {

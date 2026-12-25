@@ -136,6 +136,29 @@ export interface TroefSimResult {
   hidden_fields: Record<string, unknown>
   /** Absent on runs stored before the backend recorded it. */
   inputs?: { demand: TroefRunInput; pv: TroefRunInput }
+  /** SoC (0–1) a rule-based run started the year with; see `batteryWasResetDaily`. */
+  soc_start?: number
+}
+
+export const BATTERY_RESET_EXPLANATION =
+  'An older calculation put the battery back to a fixed charge every day, so costs and KPIs can look better than they are. Run the experiment again for correct results.'
+
+/**
+ * Whether a stored result comes from the older rule-based calculation, which put the battery back to a fixed
+ * charge every midnight. Results that carry the charge over have `soc_start`; AI dispatch and community runs
+ * never reset it, and without any battery flow the reset changed nothing.
+ */
+export function batteryWasResetDaily(result: TroefSimResult): boolean {
+  if (
+    typeof result.soc_start === 'number' ||
+    result.hidden_fields?.algorithm === 'ai_dispatch' ||
+    Object.hasOwn(result, 'lec_series')
+  ) {
+    return false
+  }
+  return [result.series.battery_charge, result.series.battery_discharge].some(
+    (flow) => Array.isArray(flow) && flow.some((kw) => kw > 0),
+  )
 }
 
 /**

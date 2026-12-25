@@ -4,7 +4,7 @@
  */
 
 import type { EnvironmentRun } from '@/lib/api'
-import { extractTroefSimResult, type TroefSeries } from '@/lib/visualization-utils'
+import { batteryWasResetDaily, extractTroefSimResult, type TroefSeries } from '@/lib/visualization-utils'
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const HOUR_MS = 3_600_000
@@ -53,6 +53,8 @@ export interface HourlyRun {
   sampleInputs: string | null
   /** The site had no PV file, so the run counted PV as zero. */
   withoutPvFile: boolean
+  /** The run used the older calculation that reset the battery every day. */
+  batteryResetDaily: boolean
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -124,6 +126,7 @@ export function extractHourlyRun(
     series: result.series,
     sampleInputs: sampleInputs.length > 0 ? sampleInputs.join(' and ') : null,
     withoutPvFile: result.inputs?.pv?.source === 'none',
+    batteryResetDaily: batteryWasResetDaily(result),
     config: {
       year: Math.trunc(read('year') ?? DEFAULT_SIMULATION_YEAR),
       // The run's own installed capacity first; the row's scale × capacity is what the backend multiplies.
