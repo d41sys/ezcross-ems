@@ -148,6 +148,13 @@ describe('CompareView', () => {
     })
   })
 
+  it('says the runs could not be loaded instead of that there are none', () => {
+    mockUseDemoRuns.mockReturnValue({ runs: [], loading: false, error: 'offline', refresh: vi.fn() })
+    render(<CompareView token="test-token" />)
+    expect(screen.getByText('Runs could not be loaded')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
   it('renders an empty-state CTA linking to /optimization/new when there are no completed runs', () => {
     useExperimentsV2.setState({ compareSel: [] })
     mockUseDemoRuns.mockReturnValue({

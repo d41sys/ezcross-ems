@@ -91,7 +91,10 @@ export function useDemoRuns(token: string) {
   const load = useCallback(() => {
     if (!token) return
     getExperiments(token)
-      .then((rows) => setExperiments(rows))
+      .then((rows) => {
+        setExperiments(rows)
+        setError(null)
+      })
       .catch(() => setError('Failed to load experiments.'))
       .finally(() => setLoading(false))
   }, [token])
