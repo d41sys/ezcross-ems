@@ -257,16 +257,23 @@ function luminance([r, g, b]: [number, number, number]): number {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
 }
 
+/** Luminance of the card a chart sits on in the dark theme (#171717). */
+const DARK_CARD_LUMINANCE = 0.0086
+
 /**
- * Text colour for a series on a light surface: the series hue, darkened just enough to reach 4.5:1
- * contrast against white (bright yellow/orange numbers are otherwise unreadable). Dark theme keeps the hue.
+ * Text colour for a series: its hue, darkened on the light surface or lightened on the dark one just
+ * enough to reach 4.5:1 contrast (bright yellow on white and deep red on black are otherwise unreadable).
  */
 function readableTextColor(color: string, isDark: boolean): string {
   const rgb = parseHex(color)
-  if (!rgb || isDark) return color
+  if (!rgb) return color
+  const target = isDark ? 255 : 0
   for (let k = 0; k <= 20; k++) {
-    const mixed = rgb.map((c) => Math.round(c * (1 - k * 0.05))) as [number, number, number]
-    if (1.05 / (luminance(mixed) + 0.05) >= 4.5) return `rgb(${mixed.join(', ')})`
+    const mixed = rgb.map((c) => Math.round(c + (target - c) * k * 0.05)) as [number, number, number]
+    const contrast = isDark
+      ? (luminance(mixed) + 0.05) / (DARK_CARD_LUMINANCE + 0.05)
+      : 1.05 / (luminance(mixed) + 0.05)
+    if (contrast >= 4.5) return `rgb(${mixed.join(', ')})`
   }
   return color
 }
@@ -1221,8 +1228,9 @@ export function EnergyTimeSeriesChart({
       {hasData ? (
         // Each item is one line: dot, coloured name, then the coloured number + unit. Names cap at 22 characters
         // (full name on hover) and the number slot is sized from the series' own extremes, so hovering never
-        // reflows the row. When the items don't fit (narrow cards) they wrap onto a second line.
-        <div className={cn('flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 px-1 pt-2', legendRule && 'border-t border-(--border-subtle)')} aria-label="Chart series filter">
+        // reflows the row. When the items don't fit (narrow cards) they wrap onto a second line. On a phone every item
+        // would take a line of its own and squeeze the plot, so there they stay on one line that scrolls sideways.
+        <div className={cn('flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 px-1 pt-2 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', legendRule && 'border-t border-(--border-subtle)')} aria-label="Chart series filter">
           {resolvedSeries.map((item) => {
             const isVisible = !hiddenSeries.has(item.id)
             const shownIndex = hoverIndex ?? lastHoverIndex

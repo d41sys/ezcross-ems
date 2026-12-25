@@ -33,8 +33,9 @@ export function WaterfallRow({
   offset?: boolean
 }) {
   return (
-    <div className="flex items-center gap-3">
-      <Text size="sm" tone="soft" truncate className="w-52 shrink-0">
+    // On a phone the label takes the first line, so the bar and its value have room under it.
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <Text size="sm" tone="soft" truncate className="w-full shrink-0 sm:w-52">
         {label}
       </Text>
       <div aria-hidden className="relative h-5 min-w-0 flex-1 rounded-xs bg-(--surface-subtle)">

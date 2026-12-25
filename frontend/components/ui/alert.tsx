@@ -116,7 +116,6 @@ const Alert = React.forwardRef<HTMLDivElement, AlertProps>(
           <div
             data-slot="alert-action"
             className={cn(
-              'shrink-0',
               '[&_[data-slot=button]]:h-auto [&_[data-slot=button]]:border-0 [&_[data-slot=button]]:bg-transparent [&_[data-slot=button]]:px-1 [&_[data-slot=button]]:py-0.5 [&_[data-slot=button]]:font-medium [&_[data-slot=button]]:text-current [&_[data-slot=button]]:shadow-none [&_[data-slot=button]]:transition-[text-shadow]',
               '[&_[data-slot=button]:hover]:bg-transparent [&_[data-slot=button]:hover]:[text-shadow:0_0_0.5px_currentColor] [&_[data-slot=button]:hover]:text-current [&_[data-slot=button]:active]:scale-100'
             )}
