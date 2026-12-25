@@ -1,15 +1,17 @@
 """Integration tests for the environment run orchestration service.
 
-Uses the real database but mocks CSV loading so the test stays fast and
-hermetically isolated from the filesystem.
+Uses the real database and stores the site's CSV files in a temporary folder.
 """
 
 from __future__ import annotations
 
+import io
 from copy import deepcopy
+from pathlib import Path
 
 import numpy as np
 import pytest
+from fastapi import UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
@@ -22,6 +24,7 @@ from app.repositories import building as building_repo
 from app.repositories import building_timeseries as timeseries_repo
 from app.repositories import environment as environment_repo
 from app.repositories import environment_run as run_repo
+from app.services import environment_file_storage
 from app.services.environment_run_runner import run_environment_run
 from tests.conftest import TestSession
 
@@ -69,18 +72,6 @@ _METADATA = {
         "nodeStates": {},
         "nodePositions": {},
     },
-    "asset_files": {
-        "electricity_demand_csv": {
-            "name": "demand.csv",
-            "path": "/fake/demand.csv",
-            "kind": "demand",
-        },
-        "pv_generation_csv": {
-            "name": "pv.csv",
-            "path": "/fake/pv.csv",
-            "kind": "production",
-        },
-    },
     "simulation_rows": [_SIMULATION_ROW_1],
 }
 
@@ -115,18 +106,23 @@ async def _create_test_user() -> int:
         return int(user.id)
 
 
-def _mock_csv_loader(path: str) -> np.ndarray:
-    """Return flat profile regardless of path."""
-    if "demand" in path:
-        return _DEMAND.copy()
-    return _PV.copy()
+@pytest.fixture(autouse=True)
+def _private_storage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(environment_file_storage, "_STORAGE_ROOT", tmp_path)
 
 
-def _mock_ai_csv_loader(path: str) -> np.ndarray:
-    """Return a PV-rich daytime profile for AI dispatch tests."""
-    if "demand" in path:
-        return _DEMAND.copy()
-    return _PV_DAYTIME.copy()
+async def _upload_site_files(
+    db: AsyncSession, env: Environment, pv: np.ndarray
+) -> None:
+    """Store the site's demand and *pv* the way the upload endpoints do."""
+    for category, values in (("demand", _DEMAND), ("production", pv)):
+        content = "\n".join(["value", *(str(value) for value in values)]).encode()
+        await environment_file_storage.store_environment_input_file(
+            environment_id=env.id,
+            category=category,
+            upload=UploadFile(io.BytesIO(content), filename=f"{category}.csv"),
+            db=db,
+        )
 
 
 @pytest.mark.asyncio
@@ -141,6 +137,7 @@ async def test_run_completes_and_persists_kpis() -> None:
             country="NL",
             metadata=_METADATA,
         )
+        await _upload_site_files(db, env, _PV)
 
         run = await run_repo.create_environment_run(
             db,
@@ -150,7 +147,7 @@ async def test_run_completes_and_persists_kpis() -> None:
             input_metadata_snapshot=_METADATA,
         )
 
-        await run_environment_run(run.id, db, csv_loader=_mock_csv_loader)
+        await run_environment_run(run.id, db)
 
         refreshed = await run_repo.get_environment_run(db, run.id)
         assert refreshed is not None
@@ -158,7 +155,7 @@ async def test_run_completes_and_persists_kpis() -> None:
         assert refreshed.result_summary is not None
 
         # Result summary is now TROEF format:
-        # { [simId]: { kpis, series, hidden_fields } }
+        # { [simId]: { kpis, series, hidden_fields, inputs } }
         assert "row-1" in refreshed.result_summary
         row_result = refreshed.result_summary["row-1"]
         assert "kpis" in row_result, "Missing kpis block"
@@ -202,7 +199,7 @@ async def test_run_marked_failed_on_bad_metadata() -> None:
             input_metadata_snapshot={},
         )
 
-        await run_environment_run(run.id, db, csv_loader=_mock_csv_loader)
+        await run_environment_run(run.id, db)
 
         refreshed = await run_repo.get_environment_run(db, run.id)
         assert refreshed is not None
@@ -234,6 +231,7 @@ async def test_ai_dispatch_run_completes_with_troef_payload_shape() -> None:
             country="NL",
             metadata=metadata,
         )
+        await _upload_site_files(db, env, _PV_DAYTIME)
 
         run = await run_repo.create_environment_run(
             db,
@@ -243,7 +241,7 @@ async def test_ai_dispatch_run_completes_with_troef_payload_shape() -> None:
             input_metadata_snapshot=metadata,
         )
 
-        await run_environment_run(run.id, db, csv_loader=_mock_ai_csv_loader)
+        await run_environment_run(run.id, db)
 
         refreshed = await run_repo.get_environment_run(db, run.id)
         assert refreshed is not None
@@ -251,7 +249,7 @@ async def test_ai_dispatch_run_completes_with_troef_payload_shape() -> None:
         assert refreshed.result_summary is not None
 
         row_result = refreshed.result_summary["row-1"]
-        assert set(row_result) == {"kpis", "series", "hidden_fields"}
+        assert set(row_result) == {"kpis", "series", "hidden_fields", "inputs"}
         for kpi_key in ("sc", "ss", "bess", "fp", "cap", "cost"):
             assert kpi_key in row_result["kpis"]
         for series_key in (
@@ -290,6 +288,7 @@ async def test_ai_dispatch_respects_environment_power_contract() -> None:
             country="NL",
             metadata=metadata,
         )
+        await _upload_site_files(db, env, _PV_DAYTIME)
 
         run = await run_repo.create_environment_run(
             db,
@@ -299,7 +298,7 @@ async def test_ai_dispatch_respects_environment_power_contract() -> None:
             input_metadata_snapshot=metadata,
         )
 
-        await run_environment_run(run.id, db, csv_loader=_mock_ai_csv_loader)
+        await run_environment_run(run.id, db)
 
         refreshed = await run_repo.get_environment_run(db, run.id)
         assert refreshed is not None
@@ -380,8 +379,9 @@ async def _run_scoped(
         selected_simulation_ids=["row-1"],
         input_metadata_snapshot=metadata,
     )
-    # The mock loader serves 3.0/1.0 flat profiles: any leak into the run is visible.
-    await run_environment_run(run.id, db, csv_loader=_mock_csv_loader)
+    # The site's own files hold 3.0/1.0: any leak into the scoped run is visible.
+    await _upload_site_files(db, env, _PV)
+    await run_environment_run(run.id, db)
     refreshed = await run_repo.get_environment_run(db, run.id)
     assert refreshed is not None
     return refreshed
@@ -550,7 +550,7 @@ async def test_scoped_run_loads_each_year_profile_once(
             selected_simulation_ids=["row-1", "row-2"],
             input_metadata_snapshot=metadata,
         )
-        await run_environment_run(run.id, db, csv_loader=_mock_csv_loader)
+        await run_environment_run(run.id, db)
 
         refreshed = await run_repo.get_environment_run(db, run.id)
         assert refreshed is not None

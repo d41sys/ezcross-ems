@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 import xarray as xr
 from ezcross_engine import Building, District
 from ezcross_engine.data import EnergyProfile
 from ezcross_engine.results import AlgorithmMetadata, OptimisationStatus, Solution
 
 from app.api.v1.endpoints.experiments import _rows_to_csv
+from app.services import environment_file_storage
 from app.services.experiment_runner import (
     _resolve_day_ahead_price_profile,
     _serialize_multi_level_data,
@@ -29,34 +30,33 @@ def test_resolve_day_ahead_price_profile_none_when_unconfigured() -> None:
     assert _resolve_day_ahead_price_profile(env) is None
 
 
-def test_resolve_day_ahead_price_profile_from_csv() -> None:
-    with tempfile.NamedTemporaryFile(suffix=".csv", mode="w+", delete=False) as f:
-        f.write("timestamp,day_ahead_price\n")
-        for i in range(96):
-            f.write(
-                f"2026-01-01 {i // 4:02d}:{(i % 4) * 15:02d}:00,{0.10 + i * 0.001}\n"
-            )
-        f.flush()
-        f_path = f.name
+def test_resolve_day_ahead_price_profile_from_stored_csv_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(environment_file_storage, "_STORAGE_ROOT", tmp_path)
+    stored = tmp_path / "7" / "7_day_ahead_price.csv"
+    stored.parent.mkdir()
+    stored.write_text(
+        "timestamp,day_ahead_price\n"
+        + "".join(
+            f"2026-01-01 {i // 4:02d}:{(i % 4) * 15:02d}:00,{0.10 + i * 0.001}\n"
+            for i in range(96)
+        )
+    )
 
-    env = MagicMock()
-    env.metadata_ = {
-        "asset_files": {
-            "day_ahead_price_csv": {
-                "fileName": "wholesale.csv",
-                "filePath": f_path,
-            }
-        }
-    }
+    # A path in the metadata is not enough: only the environment's own upload counts.
+    env = MagicMock(id=7)
+    entry = {"fileName": "wholesale.csv", "filePath": str(stored), "path": str(stored)}
+    env.metadata_ = {"asset_files": {"day_ahead_price_csv": entry}}
+    assert _resolve_day_ahead_price_profile(env) is None
 
+    env.metadata_ = {"uploaded_files": [{**entry, "category": "price"}]}
     result = _resolve_day_ahead_price_profile(env)
     assert result is not None
     prices, cadence = result
     assert len(prices) == 96
     assert cadence == 15  # 96 rows detected as 15-minute resolution
     assert abs(prices[0] - 0.10) < 1e-4
-
-    Path(f_path).unlink(missing_ok=True)
 
 
 def test_serialize_multi_level_data() -> None:

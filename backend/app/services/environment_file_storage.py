@@ -4,6 +4,7 @@ import csv
 import io
 import os
 import tempfile
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from tempfile import gettempdir
@@ -12,14 +13,19 @@ from typing import Literal
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.environment import Environment
 from app.repositories.environment import get_environment, update_environment
 from app.services.csv_parser import parse_demand_csv, parse_pv_generation_csv
 
-StoredUploadKind = Literal["demand", "production", "building-parameter"]
+StoredUploadKind = Literal["demand", "production", "building-parameter", "price"]
 
-_VALID_CATEGORIES: frozenset[str] = frozenset(
-    {"demand", "production", "building-parameter"}
-)
+# Each environment keeps one file per category, always under the same name.
+_STORED_SUFFIXES: dict[StoredUploadKind, str] = {
+    "demand": "demand",
+    "production": "production",
+    "building-parameter": "building_parameters",
+    "price": "day_ahead_price",
+}
 _MAX_FILE_SIZE = 50 * 1024 * 1024
 _READ_CHUNK_SIZE = 64 * 1024
 _MAX_FILENAME_LENGTH = 255
@@ -40,7 +46,7 @@ def _validate_environment_id(environment_id: object) -> int:
 
 
 def _validate_category(category: object) -> StoredUploadKind:
-    if not isinstance(category, str) or category not in _VALID_CATEGORIES:
+    if not isinstance(category, str) or category not in _STORED_SUFFIXES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported upload category: {category!r}.",
@@ -115,10 +121,14 @@ def _sanitize_filename(raw_name: str | None, fallback: str) -> str:
     return candidate
 
 
-def _validate_building_parameter_csv(content: bytes) -> None:
-    """Validate that building-parameter uploads are non-empty, well-formed CSV."""
+def _stored_filename(environment_id: int, category: StoredUploadKind) -> str:
+    return f"{environment_id}_{_STORED_SUFFIXES[category]}.csv"
+
+
+def _validate_table_csv(content: bytes, label: str) -> None:
+    """Validate that an upload is a non-empty, well-formed CSV with a header row."""
     if b"\x00" in content:
-        raise ValueError("Building parameter CSV contains NUL bytes.")
+        raise ValueError(f"{label} CSV contains NUL bytes.")
 
     try:
         text = content.decode("utf-8-sig")
@@ -127,7 +137,7 @@ def _validate_building_parameter_csv(content: bytes) -> None:
 
     text = text.lstrip("\ufeff")
     if not text.strip():
-        raise ValueError("Building parameter CSV is empty.")
+        raise ValueError(f"{label} CSV is empty.")
 
     first_line = next((line for line in text.splitlines() if line.strip()), "")
     delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
@@ -135,16 +145,14 @@ def _validate_building_parameter_csv(content: bytes) -> None:
     try:
         rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
     except csv.Error as exc:
-        raise ValueError(f"Invalid building parameter CSV: {exc}") from exc
+        raise ValueError(f"Invalid {label.lower()} CSV: {exc}") from exc
 
     if not rows or not any(cell.strip() for cell in rows[0]):
-        raise ValueError("Building parameter CSV must have a non-empty header row.")
+        raise ValueError(f"{label} CSV must have a non-empty header row.")
 
     data_rows = [row for row in rows[1:] if any(cell.strip() for cell in row)]
     if not data_rows:
-        raise ValueError(
-            "Building parameter CSV must contain at least one non-empty data row."
-        )
+        raise ValueError(f"{label} CSV must contain at least one non-empty data row.")
 
 
 def _reject_symlink(path: Path, label: str) -> None:
@@ -268,19 +276,19 @@ async def store_environment_input_file(
     try:
         if validated_category == "demand":
             parse_demand_csv(content)
-            filename = f"{validated_env_id}_demand.csv"
         elif validated_category == "production":
             parse_pv_generation_csv(content)
-            filename = f"{validated_env_id}_production.csv"
+        elif validated_category == "price":
+            _validate_table_csv(content, "Price")
         else:
-            _validate_building_parameter_csv(content)
-            filename = f"{validated_env_id}_building_parameters.csv"
+            _validate_table_csv(content, "Building parameter")
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
 
+    filename = _stored_filename(validated_env_id, validated_category)
     target_path = _write_file_atomically(
         environment_id=validated_env_id,
         filename=filename,
@@ -322,3 +330,57 @@ async def store_environment_input_file(
         await update_environment(db, environment, metadata=metadata)
 
     return file_metadata
+
+
+@dataclass(frozen=True, slots=True)
+class StoredInputFile:
+    """An uploaded file: the name the user gave it, and its bytes."""
+
+    name: str
+    content: bytes
+
+
+def read_environment_input_file(
+    environment: Environment, category: StoredUploadKind
+) -> StoredInputFile | None:
+    """Read the file uploaded for *environment*, or None when there is no upload record.
+
+    The location follows from the environment id and the category alone. Metadata is
+    written by clients, so a path found in it is never opened.
+    """
+    metadata = environment.metadata_
+    records = metadata.get("uploaded_files") if isinstance(metadata, dict) else None
+    if not isinstance(records, list):
+        return None
+    record = next(
+        (
+            entry
+            for entry in reversed(records)
+            if isinstance(entry, dict) and entry.get("category") == category
+        ),
+        None,
+    )
+    if record is None:
+        return None
+
+    stored_name = _stored_filename(environment.id, category)
+    raw_name = record.get("fileName")
+    name = _sanitize_filename(
+        raw_name if isinstance(raw_name, str) else None, stored_name
+    )
+    nofollow = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        dir_fd = os.open(
+            _STORAGE_ROOT / str(environment.id),
+            nofollow | getattr(os, "O_DIRECTORY", 0),
+        )
+        try:
+            file_fd = os.open(stored_name, nofollow, dir_fd=dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        raise ValueError(
+            f"The uploaded file {name} is no longer on the server; upload it again"
+        ) from None
+    with os.fdopen(file_fd, "rb") as handle:
+        return StoredInputFile(name=name, content=handle.read())

@@ -547,6 +547,7 @@ function VisualizationChartCard({
   realKpis,
   selectedKpis,
   label,
+  showSampleBadge = true,
 }: {
   /** Monthly estimates are only available in the unpinned preview. */
   data: ChartDatum[] | null;
@@ -555,8 +556,12 @@ function VisualizationChartCard({
   realKpis: EnvironmentRunKpis | null;
   selectedKpis: string[];
   label: string;
+  /** False when a chart above already carries the "Sample data" badge. */
+  showSampleBadge?: boolean;
 }) {
   const isSampleSeries = hourly == null && data != null
+  const sampleInputs = hourly?.sampleInputs ?? null
+  const hasSampleDataBadge = sampleInputs != null && showSampleBadge
   const isSampleKpis = realKpis == null
   const stats = realKpis || data ? buildRunKpiStats(selectedKpis, kpis, realKpis) : []
   const year = hourly?.config.year
@@ -574,16 +579,21 @@ function VisualizationChartCard({
       title={label}
       description={
         hourly
-          ? `Hourly dispatch · ${year} · ${formatNumber(hourly.config.batteryCapacityKwh, 0)} kWh battery`
+          ? `Hourly dispatch · ${year} · ${formatNumber(hourly.config.batteryCapacityKwh, 0)} kWh battery${sampleInputs ? ` · sample ${sampleInputs}` : ''}`
           : data ? 'Monthly preview — run Plot for hourly results' : 'No hourly dispatch was stored'
       }
       height="fill"
       actions={
-        isSampleSeries || stats.length > 0 ? (
+        isSampleSeries || hasSampleDataBadge || stats.length > 0 ? (
           <div className="flex items-center gap-2">
             {isSampleSeries && (
               <Badge variant="warning" size="sm">
                 Sample preview
+              </Badge>
+            )}
+            {hasSampleDataBadge && (
+              <Badge variant="warning" size="sm">
+                Sample data
               </Badge>
             )}
             {stats.length > 0 && (
@@ -604,6 +614,7 @@ function VisualizationChartCard({
                     </div>
                     <SheetDescription>
                       {label} · {realKpis ? 'stored run results' : 'estimate until the first run completes'}
+                      {realKpis && sampleInputs ? ` from sample ${sampleInputs}` : ''}
                     </SheetDescription>
                   </SheetHeader>
                   <Card className="overflow-hidden">
@@ -727,7 +738,7 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
       )}
       {run?.status === 'COMPLETED' && (
         <EnergyTimeSeriesLink key={run.id}>
-          {run.selected_simulation_ids.map((rowId) => {
+          {run.selected_simulation_ids.map((rowId, index) => {
             const row = rows.find((entry) => entry.id === rowId)
             const hourly = extractHourlyRun(run, rowId)
             const kpis = getLatestCompletedRunForRow([run], rowId)?.kpis ?? null
@@ -740,6 +751,7 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
                   kpis={null}
                   realKpis={kpis}
                   selectedKpis={selectedKpis}
+                  showSampleBadge={index === 0}
                 />
               </div>
             )
@@ -1179,6 +1191,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
                     realKpis={secondaryRealKpis}
                     selectedKpis={storedRunConfig.selectedKpis}
                     label={secondaryOption.label}
+                    showSampleBadge={!primaryHourly?.sampleInputs}
                   />
                 )}
               </EnergyTimeSeriesLink>

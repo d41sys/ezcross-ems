@@ -201,6 +201,27 @@ describe('EnvironmentVisualizationClient', () => {
     expect(await screen.findByText('Stored run')).toBeInTheDocument()
   })
 
+  it('marks stored results that were calculated from the sample files', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    const sampleRun = completedTwoScenarioRun()
+    const results = sampleRun.result_summary as Record<string, Record<string, unknown>>
+    results['row-1'].inputs = { demand: { source: 'upload', file: 'mine.csv' }, pv: { source: 'none' } }
+    results['row-2'].inputs = {
+      demand: { source: 'sample', file: 'demand_kw.csv' },
+      pv: { source: 'sample', file: 'pv_kw.csv' },
+    }
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([sampleRun])
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    expect(await screen.findByText('Hourly dispatch · 2025 · 30 kWh battery · sample demand and PV')).toBeInTheDocument()
+    expect(screen.getByText('Hourly dispatch · 2025 · 15 kWh battery')).toBeInTheDocument()
+    expect(screen.getAllByText('Sample data')).toHaveLength(1)
+  })
+
   it('renders an inline CTA linking to the environment when no experiments exist', async () => {
     vi.mocked(getEnvironment).mockResolvedValue({
       ...environment,

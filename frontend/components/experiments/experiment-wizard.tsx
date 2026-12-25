@@ -442,12 +442,9 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
 
   const selectedEnvMetadata = selectedEnv?.metadata ?? asyncEnvMetadata
 
-  const hasPriceCsv = useMemo(() => {
-    const entry = selectedEnvMetadata?.asset_files?.day_ahead_price_csv
-    if (!entry) return false
-    const p = typeof entry === 'object' && 'path' in entry && typeof entry.path === 'string' ? entry.path : undefined
-    return Boolean(entry.filePath || entry.fileName || p)
-  }, [selectedEnvMetadata])
+  // The backend reads prices only from the environment's own upload.
+  const uploadedFiles = selectedEnvMetadata?.uploaded_files
+  const hasPriceCsv = Array.isArray(uploadedFiles) && uploadedFiles.some((file) => file?.category === 'price')
 
   const availableModels = forecastModels
 

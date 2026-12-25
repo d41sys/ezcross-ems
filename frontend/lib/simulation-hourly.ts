@@ -49,6 +49,8 @@ interface HourlyRunConfig {
 export interface HourlyRun {
   series: TroefSeries
   config: HourlyRunConfig
+  /** The inputs that were the demo site's sample files ("demand and PV"); null when none were. */
+  sampleInputs: string | null
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -111,8 +113,14 @@ export function extractHourlyRun(
       ? 'kwh'
       : 'fraction'
 
+  const sampleInputs = [
+    result.inputs?.demand?.source === 'sample' ? 'demand' : null,
+    result.inputs?.pv?.source === 'sample' ? 'PV' : null,
+  ].filter(Boolean)
+
   return {
     series: result.series,
+    sampleInputs: sampleInputs.length > 0 ? sampleInputs.join(' and ') : null,
     config: {
       year: Math.trunc(read('year') ?? DEFAULT_SIMULATION_YEAR),
       // The run's own installed capacity first; the row's scale × capacity is what the backend multiplies.

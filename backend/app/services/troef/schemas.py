@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -27,21 +26,6 @@ def _reject_bool_int(value: Any, field_name: str) -> Any:
         if not math.isfinite(value) or not value.is_integer():
             raise ValueError(f"{field_name} must be a finite integer, got {value!r}")
     return value
-
-
-def _validate_safe_csv_path(value: Any, field_name: str) -> str:
-    if not isinstance(value, str):
-        raise ValueError(f"{field_name} must be a string")
-    stripped = value.strip()
-    if not stripped:
-        raise ValueError(f"{field_name} must not be empty")
-    if "\x00" in stripped:
-        raise ValueError(f"{field_name} must not contain null bytes")
-    if ".." in Path(stripped).parts:
-        raise ValueError(
-            f"{field_name} must not contain parent-directory traversal ('..')"
-        )
-    return stripped
 
 
 class TroefBuildingRuntimeInput(BaseModel):
@@ -69,11 +53,6 @@ class TroefBuildingRuntimeInput(BaseModel):
     bat_lim_rate: float = Field(ge=0.0)
     bat_ch_eff: float = Field(gt=0.0, le=1.0)
     bat_disch_eff: float = Field(gt=0.0, le=1.0)
-
-    # CSV file paths (uploaded or default)
-    demand_csv_path: str
-    pv_csv_path: str
-    price_csv_path: str
 
     # Dormant TROEF fields preserved for future use
     hidden_fields: dict[str, Any] = Field(default_factory=dict)
@@ -119,11 +98,6 @@ class TroefBuildingRuntimeInput(BaseModel):
         if not math.isfinite(value):
             raise ValueError(f"{info.field_name} must be finite, got {value!r}")
         return value
-
-    @field_validator("demand_csv_path", "pv_csv_path", "price_csv_path", mode="before")
-    @classmethod
-    def _validate_csv_paths(cls, value: Any, info: Any) -> str:
-        return _validate_safe_csv_path(value, info.field_name)
 
     @model_validator(mode="after")
     def _validate_soc_bounds(self) -> TroefBuildingRuntimeInput:

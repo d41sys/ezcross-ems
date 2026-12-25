@@ -7,7 +7,6 @@ from io import BytesIO
 from types import SimpleNamespace
 from typing import Any, cast
 
-import numpy as np
 import pytest
 from fastapi import HTTPException, UploadFile
 from httpx import AsyncClient
@@ -538,10 +537,6 @@ async def _create_env_and_building(
     return env, building
 
 
-def _unused_csv_loader(path: str) -> np.ndarray:
-    raise AssertionError(f"Scoped building run must not invoke CSV loader ({path})")
-
-
 @pytest.mark.asyncio
 async def test_multi_year_scoped_run_executes_single_building_timeseries_select() -> (
     None
@@ -603,7 +598,7 @@ async def test_multi_year_scoped_run_executes_single_building_timeseries_select(
             test_engine.sync_engine, "before_cursor_execute", _count_ts_selects
         )
         try:
-            await run_environment_run(run.id, db, csv_loader=_unused_csv_loader)
+            await run_environment_run(run.id, db)
         finally:
             event.remove(
                 test_engine.sync_engine, "before_cursor_execute", _count_ts_selects
@@ -671,7 +666,7 @@ async def test_multi_year_scoped_run_reports_exact_missing_profile_error() -> No
             test_engine.sync_engine, "before_cursor_execute", _count_ts_selects
         )
         try:
-            await run_environment_run(run.id, db, csv_loader=_unused_csv_loader)
+            await run_environment_run(run.id, db)
         finally:
             event.remove(
                 test_engine.sync_engine, "before_cursor_execute", _count_ts_selects

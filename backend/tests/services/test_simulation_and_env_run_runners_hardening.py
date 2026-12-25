@@ -1001,7 +1001,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             "row-1",
             row,
             metadata,
-            lambda _p: np.ones(24),
+            (np.ones(24), np.ones(24)),
         )
 
     # Non-finite profile rejected
@@ -1013,7 +1013,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             "row-1",
             row,
             metadata,
-            lambda p: bad_demand if "demand" in p else np.ones(8760),
+            (bad_demand, np.ones(8760)),
         )
 
     # Zero battery efficiency raises ValueError (no ZeroDivisionError); the
@@ -1025,7 +1025,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             "row-1",
             bad_eff_row,
             metadata,
-            lambda _p: np.ones(8760),
+            (np.ones(8760), np.ones(8760)),
         )
 
     # The runner still refuses zero efficiency from a mapper that let it through.
@@ -1041,7 +1041,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
                 "row-1",
                 row,
                 metadata,
-                lambda _p: np.ones(8760),
+                (np.ones(8760), np.ones(8760)),
             )
 
     # Non-KpiResult raises TypeError (not AssertionError)
@@ -1052,7 +1052,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
                 "row-1",
                 row,
                 metadata,
-                lambda _p: np.ones(8760),
+                (np.ones(8760), np.ones(8760)),
             )
 
 
@@ -1084,7 +1084,6 @@ def test_solve_single_row_applies_pv_factor_once() -> None:
             "row-1",
             row,
             {"simulation_rows": [row]},
-            lambda _p: np.ones(8760),
             (demand, pv_profile),
         )
 
@@ -1126,7 +1125,12 @@ def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
     # The TROEF building-input mapper owns the finite check on powerContract.
     with pytest.raises(ValueError, match="powerContract' must be finite"):
         env_mod._solve_single_row_ai(
-            1, "row-ai", row, {"simulation_rows": [row]}, lambda _p: np.ones(24)
+            1,
+            "row-ai",
+            row,
+            {"simulation_rows": [row]},
+            (np.ones(24), np.ones(24)),
+            None,
         )
 
     # The runner still refuses a non-finite contract the mapper let through.
@@ -1145,7 +1149,8 @@ def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
                 "row-ai",
                 finite_row,
                 {"simulation_rows": [finite_row]},
-                lambda _p: np.ones(24),
+                (np.ones(24), np.ones(24)),
+                None,
             )
 
     valid_row = {**row, "powerContract": "10.0"}
@@ -1155,7 +1160,8 @@ def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
             "row-ai",
             valid_row,
             {"simulation_rows": [valid_row]},
-            lambda _p: np.array([], dtype=float),
+            (np.array([], dtype=float), np.array([], dtype=float)),
+            None,
         )
 
 
@@ -1276,6 +1282,11 @@ async def test_run_environment_run_fails_when_no_selected_rows_match_and_no_alia
             env_mod.run_repo,
             "update_environment_run_status",
             AsyncMock(side_effect=_record_status),
+        ),
+        patch.object(
+            env_mod.environment_repo,
+            "get_environment",
+            AsyncMock(return_value=SimpleNamespace(id=1, metadata_=None)),
         ),
     ):
         await env_mod.run_environment_run(13, MagicMock())

@@ -123,11 +123,19 @@ interface TroefKpis {
   cost: number
 }
 
+/** Where one input profile of a run came from; `file` is the name of the uploaded or sample file. */
+interface TroefRunInput {
+  source: 'upload' | 'sample' | 'building' | 'none'
+  file?: string
+}
+
 /** Full per-simulation result block from a TROEF run. */
 export interface TroefSimResult {
   kpis: TroefKpis
   series: TroefSeries
   hidden_fields: Record<string, unknown>
+  /** Absent on runs stored before the backend recorded it. */
+  inputs?: { demand: TroefRunInput; pv: TroefRunInput }
 }
 
 /**
