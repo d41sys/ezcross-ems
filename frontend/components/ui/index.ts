@@ -224,6 +224,7 @@ export { Timeline, type TimelineItem, type TimelineItemState, type TimelineProps
 export { FadeIn, type FadeInProps, StaggerList, type StaggerListProps, StaggerItem, staggerItem, PageScrollArea } from './fade-in'
 export { CountFx, type CountFxProps } from './count-fx'
 export { SlidingHighlight, type SlidingHighlightProps } from './internal/sliding-highlight'
+export { MENU_HIGHLIGHT, MENU_ITEM, MENU_LABEL, MENU_LIST, MENU_SEPARATOR, OVERLAY_PANEL } from './internal/overlay-classes'
 export {
   AgentWorkbenchIcon,
   ArchiveWorkbenchIcon,

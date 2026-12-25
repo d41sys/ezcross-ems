@@ -104,7 +104,7 @@ const Alert = React.forwardRef<HTMLDivElement, AlertProps>(
             </div>
           )}
           {description && (
-            <div className="leading-relaxed opacity-95">
+            <div className="leading-relaxed">
               {description}
             </div>
           )}
@@ -164,7 +164,7 @@ const AlertDescription = React.forwardRef<
   <div
     ref={ref}
     data-slot="alert-description"
-    className={cn('text-sm opacity-95 [&_p]:leading-relaxed', className)}
+    className={cn('text-sm [&_p]:leading-relaxed', className)}
     {...props}
   />
 ))

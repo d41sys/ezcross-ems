@@ -51,8 +51,15 @@ function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/** Id shared by a Field's label and its control, so a label without `htmlFor` still names the control. */
+const FieldIdContext = React.createContext<string | undefined>(undefined)
+
+/** The id a control inside a `Field` takes when its caller gives none. */
+export const useFieldId = () => React.useContext(FieldIdContext)
+
 const fieldVariants = cva(
-  "group/field data-[invalid=true]:text-(--danger-foreground) flex w-full gap-2",
+  // min-w-0: in a grid, a long value in the control must not widen the column past the card.
+  "group/field data-[invalid=true]:text-(--danger-foreground) flex w-full min-w-0 gap-2",
   {
     variants: {
       orientation: {
@@ -75,12 +82,14 @@ function Field({
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
   return (
-    <div
-      data-slot="field"
-      role="group"
-      className={cn(fieldVariants({ orientation }), className)}
-      {...props}
-    />
+    <FieldIdContext.Provider value={React.useId()}>
+      <div
+        data-slot="field"
+        role="group"
+        className={cn(fieldVariants({ orientation }), className)}
+        {...props}
+      />
+    </FieldIdContext.Provider>
   )
 }
 
@@ -97,10 +106,12 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
 const FieldLabel = React.forwardRef<
   React.ElementRef<typeof LabelPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root>
->(({ className, ...props }, ref) => {
+>(({ className, htmlFor, ...props }, ref) => {
+  const fieldId = useFieldId()
   return (
     <LabelPrimitive.Root
       ref={ref}
+      htmlFor={htmlFor ?? fieldId}
       data-slot="field-label"
       className={cn(
         "text-sm font-medium leading-none text-(--text-default) peer-disabled:cursor-not-allowed peer-disabled:opacity-50 select-none",
@@ -197,7 +208,9 @@ function FieldError({
  * Buttons inside a field (stepper, password toggle, InputGroupButton) sit ~6px inside the
  * field's `--radius-md` edge; their hover/active box keeps the corners concentric.
  */
-const INNER_CONTROL_RADIUS = 'rounded-[calc(var(--radius-md)-6px)]'
+const INNER_CONTROL_RADIUS = 'rounded-[calc(var(--radius-md)-4px)]'
+/** The 44px field insets its buttons 6px (1px border + 5px), so their corner is tighter. */
+const INNER_CONTROL_RADIUS_LG = 'rounded-[calc(var(--radius-md)-6px)]'
 
 const inputVariants = cva(
   'flex w-full rounded-md border border-(--border-default) bg-(--surface-bg) text-(--text-default) transition-[border-color,box-shadow] placeholder:text-(--text-muted) file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none',
@@ -262,12 +275,14 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     ref
   ) => {
     const generatedId = React.useId()
-    const inputId = id ?? generatedId
+    const fieldId = useFieldId()
+    const inputId = id ?? fieldId ?? generatedId
     const errorId = error ? `${inputId}-error` : undefined
     const hintId = hint ? `${inputId}-hint` : undefined
     const describedBy = [hintId, errorId].filter(Boolean).join(' ')
     const ariaInvalid = props['aria-invalid']
     const isInvalid = ariaInvalid === true || ariaInvalid === 'true' || Boolean(error)
+    const innerRadius = inputSize === 'lg' ? INNER_CONTROL_RADIUS_LG : INNER_CONTROL_RADIUS
 
     const [showPassword, setShowPassword] = React.useState(false)
 
@@ -310,7 +325,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     const baseInputClasses = cn(
       inputVariants({ inputSize }),
       isInvalid && INPUT_ERROR_CLASS,
-      type === 'password' && revealToggle && 'pr-10',
+      type === 'password' && revealToggle && (inputSize === 'lg' ? 'pr-11' : 'pr-8'),
       className
     )
 
@@ -346,7 +361,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
               onClick={() => handleStep(-stepNum)}
               className={cn(
                 buttonSize,
-                INNER_CONTROL_RADIUS,
+                innerRadius,
                 'p-0 text-(--text-muted) hover:text-(--text-default) shrink-0'
               )}
             >
@@ -391,7 +406,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
               onClick={() => handleStep(stepNum)}
               className={cn(
                 buttonSize,
-                INNER_CONTROL_RADIUS,
+                innerRadius,
                 'p-0 text-(--text-muted) hover:text-(--text-default) shrink-0'
               )}
             >
@@ -426,9 +441,13 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
               aria-label={showPassword ? 'Hide password' : 'Show password'}
               onClick={() => setShowPassword((prev) => !prev)}
               disabled={disabled}
-              className={cn('absolute right-1 top-1/2 -translate-y-1/2 size-7 p-0 text-(--text-muted) hover:text-(--text-default) focus-visible:ring-1', INNER_CONTROL_RADIUS)}
+              className={cn(
+                'absolute p-0 text-(--text-muted) hover:text-(--text-default) focus-visible:ring-1 focus-visible:ring-offset-0',
+                inputSize === 'lg' ? 'top-1.5 right-1.5 size-8' : 'top-1 right-1 size-5',
+                innerRadius
+              )}
             >
-              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
             </Button>
           </div>
         )

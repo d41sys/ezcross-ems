@@ -12,6 +12,9 @@ export interface SlidingHighlightProps {
   /**
    * Pointer-driven lists (table rows, plain buttons): selector of the items. The item under
    * the pointer, or holding keyboard focus, is active.
+   *
+   * With `active` as well, the box rests on the active item, moves to the hovered or focused one and
+   * returns; it carries `data-resting` while it rests, so `className` can give the two states their colours.
    */
   items?: string
   /** Shrink the box inside each item (px), e.g. to keep a tab's underline uncovered. */
@@ -70,13 +73,13 @@ export function SlidingHighlight({ active, items, inset, className }: SlidingHig
     let focusItem: HTMLElement | null = null
 
     const current = () => {
+      if (pointerItem?.isConnected) return pointerItem
+      if (focusItem?.isConnected) return focusItem
       if (active) {
         const el = container.querySelector<HTMLElement>(active)
         const scope = el?.closest('[data-highlight-scope]')
         if (el && (!scope || scope.contains(container))) return el
       }
-      if (pointerItem?.isConnected) return pointerItem
-      if (focusItem?.isConnected) return focusItem
       return null
     }
 
@@ -125,7 +128,7 @@ export function SlidingHighlight({ active, items, inset, className }: SlidingHig
       hideTimer = undefined
       // First placement (and resizes) jump into position; later moves glide on the GPU compositor.
       box.style.transitionProperty =
-        reduceMotion ? 'none' : shown && (slide || item !== lastItem) ? 'transform, width, height, opacity' : 'opacity'
+        reduceMotion ? 'none' : shown && (slide || item !== lastItem) ? 'transform, width, height, opacity, background-color' : 'opacity'
       box.style.transitionDuration = reduceMotion ? '0ms' : '160ms'
       box.style.transitionTimingFunction = 'cubic-bezier(0.2, 0, 0, 1)'
       box.style.willChange = 'transform, opacity'
@@ -134,6 +137,7 @@ export function SlidingHighlight({ active, items, inset, className }: SlidingHig
       box.style.height = `${item.offsetHeight - top - bottom}px`
       box.style.opacity = '1'
       box.dataset.variant = item.dataset.variant ?? ''
+      box.toggleAttribute('data-resting', active !== undefined && item.matches(active))
       shown = true
       lastItem = item
       watch()

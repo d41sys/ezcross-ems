@@ -228,14 +228,15 @@ export interface CardHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
 
 const CardHeader = React.forwardRef<HTMLDivElement, CardHeaderProps>(
   ({ className, action, children, ...props }, ref) => (
+    // Narrow cards: the action drops below the title instead of squeezing it into a one-word column.
     <div
       ref={ref}
       data-slot="card-header"
-      className={cn('flex items-start justify-between gap-4 p-5', className)}
+      className={cn('flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-5', className)}
       {...props}
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-1">{children}</div>
-      {action && <div className="ml-auto shrink-0">{action}</div>}
+      <div className="flex min-w-0 flex-[1_1_14rem] flex-col gap-1">{children}</div>
+      {action && <div className="max-w-full [&>div:not([data-slot=toggle-group])]:flex-wrap">{action}</div>}
     </div>
   ),
 )
