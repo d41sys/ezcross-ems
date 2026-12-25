@@ -181,8 +181,9 @@ export interface EnvironmentMetadata {
     electricity_demand_csv?: StoredUpload
     pv_generation_csv?: StoredUpload
     building_parameter_csv?: StoredUpload
-    day_ahead_price_csv?: StoredUpload
   }
+  /** Files stored on the server for this environment; written by the backend on upload. */
+  uploaded_files?: Array<StoredUpload & { category: string }>
   simulation_rows?: SimulationRow[]
   visualization_run?: StoredVisualizationRunState
   troef_results?: {

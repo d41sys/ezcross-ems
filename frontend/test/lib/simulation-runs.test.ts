@@ -125,7 +125,7 @@ describe('simulation run indexing', () => {
 
     expect(latestCompleted?.runId).toBe(202)
     expect(latestCompleted?.kpis?.SC).toBe(0.72)
-    expect(latestCompleted?.series?.pv.at(-1)).toBe(6)
+    expect(latestCompleted?.series?.pv?.at(-1)).toBe(6)
   })
 
   it('maps row status to Draft, Queued, Running, Completed, or Failed', () => {

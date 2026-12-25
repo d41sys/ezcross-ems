@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import io
 import json
 import logging
 import tempfile
@@ -23,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.building import Building
 from app.models.enums import AssetType, ExperimentStatus, ProfileKind
+from app.models.environment import Environment
 from app.models.experiment import Experiment
 from app.repositories.asset import get_assets_by_building
 from app.repositories.building import (
@@ -42,6 +44,7 @@ from app.repositories.experiment_repository import (
 from app.repositories.lec import get_lec
 from app.services.alert_rule_service import AlertRuleService
 from app.services.config_service import ConfigService
+from app.services.environment_file_storage import read_environment_input_file
 from app.services.library_service import UPLOAD_DIR
 
 logger = logging.getLogger(__name__)
@@ -167,47 +170,21 @@ def _build_forecast(
 
 
 def _resolve_day_ahead_price_profile(
-    environment: Any,
+    environment: Environment,
 ) -> tuple[tuple[float, ...], int] | None:
-    """Read wholesale day-ahead price CSV from environment asset files.
+    """Read the wholesale day-ahead price CSV uploaded for the environment.
 
-    Returns (price_values, cadence_minutes) or None if not configured.
+    Returns (price_values, cadence_minutes) or None if there is no such upload.
     """
-    meta = (
-        getattr(environment, "metadata_", None)
-        or getattr(environment, "metadata", None)
-        or {}
-    )
-    asset_files = meta.get("asset_files") or {}
-    price_info = asset_files.get("day_ahead_price_csv")
-    if not price_info or not isinstance(price_info, dict):
-        return None
-
-    raw_path = price_info.get("path") or price_info.get("filePath")
-    if not raw_path:
-        return None
-
-    p = Path(raw_path)
-    if not p.is_absolute():
-        p = Path(UPLOAD_DIR) / raw_path
-    if not p.exists():
-        for candidate in (
-            Path(raw_path),
-            Path("backend") / raw_path,
-            Path("..") / raw_path,
-        ):
-            if candidate.exists():
-                p = candidate
-                break
-
-    if not p.exists():
+    stored = read_environment_input_file(environment, "price")
+    if stored is None:
         return None
 
     try:
         import numpy as np
         import pandas as pd
 
-        df = pd.read_csv(p)
+        df = pd.read_csv(io.BytesIO(stored.content))
         price_col = None
         for col in (
             "price",
@@ -232,7 +209,7 @@ def _resolve_day_ahead_price_profile(
         cadence_minutes = 15 if len(vals) >= 96 and len(vals) % 96 == 0 else 60
         return vals, cadence_minutes
     except Exception as exc:
-        logger.warning("Failed to parse day_ahead_price_csv at %s: %s", p, exc)
+        logger.warning("Failed to parse the price file %s: %s", stored.name, exc)
         return None
 
 

@@ -45,7 +45,6 @@ from app.services.optimization.schemas import (
     TariffSchedule,
 )
 from app.services.troef.building_inputs import (
-    map_metadata_to_runtime,
     map_metadata_to_runtime_input,
 )
 from app.services.troef.schemas import TroefBuildingRuntimeInput
@@ -136,9 +135,6 @@ def _valid_troef_runtime_kwargs(**overrides: object) -> dict[str, object]:
         "bat_lim_rate": 5.0,
         "bat_ch_eff": 0.95,
         "bat_disch_eff": 0.95,
-        "demand_csv_path": "/uploads/env/1/demand.csv",
-        "pv_csv_path": "/uploads/env/1/pv.csv",
-        "price_csv_path": "/uploads/env/1/price.csv",
         "hidden_fields": {},
     }
     data.update(overrides)
@@ -502,13 +498,9 @@ def test_troef_schema_accepts_fraction_and_percentage_soc_conventions() -> None:
         {"bat_ch_eff": 1.5},
         {"bat_disch_eff": -0.9},
         {"bat_disch_eff": math.nan},
-        {"demand_csv_path": ""},
-        {"demand_csv_path": "../../etc/passwd"},
-        {"pv_csv_path": "/uploads/bad\x00.csv"},
-        {"price_csv_path": "   "},
     ],
 )
-def test_troef_schema_rejects_invalid_bounds_non_finite_bool_and_traversal(
+def test_troef_schema_rejects_invalid_bounds_non_finite_and_bool(
     overrides: dict[str, object],
 ) -> None:
     with pytest.raises(ValidationError):
@@ -533,20 +525,13 @@ def test_map_metadata_to_runtime_input_happy_path_and_blank_defaults() -> None:
             "socMax": "90.0",
             "socLast": "50.0",
         },
-        metadata={
-            "building_info": {"weatherAddress": "Eindhoven"},
-            "asset_files": {
-                "electricity_demand_csv": {"path": "/uploads/env/7/demand.csv"},
-                "pv_generation_csv": {"path": "   "},
-            },
-        },
+        metadata={"building_info": {"weatherAddress": "Eindhoven"}},
     )
     assert result.environment_id == 7
     assert result.pv_factor == 0.0
     assert result.bat_ch_eff == pytest.approx(0.92)
     assert result.bat_disch_eff == pytest.approx(0.90)
-    assert result.demand_csv_path == "/uploads/env/7/demand.csv"
-    assert result.pv_csv_path.endswith("pv_kw.csv")
+    assert result.hidden_fields["weather_station"] == "Eindhoven"
 
 
 @pytest.mark.parametrize(
@@ -574,47 +559,12 @@ def test_map_metadata_to_runtime_input_rejects_malformed_row_values(
         )
 
 
-def test_map_metadata_mappers_reject_path_traversal_and_bad_containers() -> None:
-    with pytest.raises(ValueError, match="parent-directory traversal"):
-        map_metadata_to_runtime_input(
-            environment_id=1,
-            simulation_row={"id": "r1"},
-            metadata={
-                "asset_files": {
-                    "electricity_demand_csv": {"path": "/uploads/../../etc/passwd"}
-                }
-            },
-        )
-
+def test_map_metadata_to_runtime_input_rejects_bad_containers() -> None:
     with pytest.raises(ValueError, match="mapping"):
         map_metadata_to_runtime_input(
             environment_id=1,
             simulation_row={"id": "r1"},
             metadata={"building_info": ["not", "a", "dict"]},
-        )
-
-    with pytest.raises(ValueError, match="parent-directory traversal"):
-        map_metadata_to_runtime(
-            metadata={
-                "simulation_rows": [{"id": "row-1"}],
-                "asset_files": {"pv_generation_csv": {"filePath": "../secrets/pv.csv"}},
-            },
-            simulation_row_id="row-1",
-            environment_id=1,
-        )
-
-    with pytest.raises(ValueError, match="finite"):
-        map_metadata_to_runtime(
-            metadata={"simulation_rows": [{"id": "row-1", "batSocInit": float("nan")}]},
-            simulation_row_id="row-1",
-            environment_id=1,
-        )
-
-    with pytest.raises(ValueError, match="list"):
-        map_metadata_to_runtime(
-            metadata={"simulation_rows": "invalid"},
-            simulation_row_id="row-1",
-            environment_id=1,
         )
 
 

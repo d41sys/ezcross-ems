@@ -1,4 +1,5 @@
 import type {
+  BatteryFlows,
   Building,
   BuildingProfileSummary,
   ComparisonDispatch,
@@ -149,11 +150,13 @@ const resultSummary: TroefRunResultSummary = {
   'sim-1': {
     kpis: { sc: 0.742, ss: 0.386, bess: 0.611, fp: 0.284, cap: 200, cost: 18_420.55 },
     series: troefSeries(120, 200, 100),
+    soc_start: 0.5,
     hidden_fields: {},
   },
   'sim-2': {
     kpis: { sc: 0.668, ss: 0.521, bess: 0.547, fp: 0.412, cap: 400, cost: 15_987.1 },
     series: troefSeries(180, 400, 150),
+    soc_start: 0.5,
     hidden_fields: {},
   },
 }
@@ -314,6 +317,18 @@ const failedComparison: ComparisonSummary = {
   error_message: 'MILP solver exceeded 600 s time limit',
 }
 
+/** What the backend makes of these runs: their batteries only store surplus PV and only serve the load. */
+function batteryFlows(url: string): BatteryFlows {
+  const simulationId = new URL(url, 'http://storybook').searchParams.get('simulation_id') ?? ''
+  const { battery_charge, battery_discharge } = resultSummary[simulationId].series
+  const none = battery_charge.map(() => 0)
+  return {
+    flows: { pv_to_battery: battery_charge, grid_to_battery: none, battery_to_demand: battery_discharge, battery_to_grid: none },
+    reason: null,
+    failed_hours: 0,
+  }
+}
+
 /** Same simulation rows, but nothing has run yet: the visualization page falls back to its monthly preview. */
 export const PREVIEW_ENV_ID = 8
 
@@ -326,6 +341,7 @@ export const PREVIEW_ENV_ID = 8
 export const overviewMockApi: MockApi = {
   [`/environments/${ENV_ID}/buildings`]: buildings,
   [`/environments/${ENV_ID}/scenarios`]: scenarios,
+  [`/environments/${ENV_ID}/runs/103/battery-flows`]: batteryFlows,
   [`/environments/${ENV_ID}/runs/102`]: environmentRuns[1],
   [`/environments/${ENV_ID}/runs`]: environmentRuns,
   [`/environments/${PREVIEW_ENV_ID}/scenarios`]: [],

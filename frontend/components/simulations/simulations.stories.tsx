@@ -1,13 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
+import { MOCK_PENDING } from '../../.storybook/harness'
 import { SimulationsClient } from './simulations-client'
 import { SimulationsTable, type SimulationRecord } from './simulations-table'
 import { SimulationsFormDialog } from './simulations-form-dialog'
-import {
-  ENV_ID,
-  scenarios,
-  simulationsMockApi,
-} from './__fixtures__/simulations'
+import { ENV_ID, simulationsMockApi } from './__fixtures__/simulations'
 import { Card, CardContent, CardHeader, CardTitle, Text } from '@/components/ui'
 
 const SAMPLE_RECORDS: SimulationRecord[] = [
@@ -135,7 +132,7 @@ export const Overview: Story = {
         <div>
           <Text variant="eyebrow">03 / Configuration Form Anatomy</Text>
           <Text size="sm" tone="soft" className="mt-0.5">
-            Parametric inputs with numeric units (x factor, h horizon), scenario picker, and modal footer.
+            Parametric inputs with numeric units (× factor, h horizon, kW grid limit), building picker, and modal footer.
           </Text>
         </div>
         <Card className="p-6 max-w-xl">
@@ -144,8 +141,8 @@ export const Overview: Story = {
           </CardHeader>
           <CardContent className="space-y-4 text-sm text-(--text-soft)">
             <Text size="sm">
-              The dialog allows configuring PV factor, battery capacity multiplier, horizon hours,
-              and target evaluation year against any active environment scenario.
+              The dialog asks for a name and a building, and sets the PV factor, battery factor, horizon
+              and grid limit of the run.
             </Text>
           </CardContent>
         </Card>
@@ -185,7 +182,6 @@ export const CreateSimulationDialog: Story = {
   render: () => (
     <SimulationsFormDialog
       envId={ENV_ID}
-      scenarios={scenarios}
       token="storybook-token"
       onClose={fn()}
       onCreated={fn()}
@@ -195,12 +191,17 @@ export const CreateSimulationDialog: Story = {
 
 const submitDialog: NonNullable<Story['play']> = async ({ canvasElement }) => {
   const body = within(canvasElement.ownerDocument.body)
-  await userEvent.click(await body.findByRole('button', { name: /run experiment/i }))
+  await userEvent.type(await body.findByRole('textbox', { name: 'Name' }), 'Double PV')
+  await userEvent.click(await body.findByRole('combobox', { name: 'Building' }))
+  await userEvent.click(await body.findByRole('option', { name: 'Uppsala campus hall' }))
+  await userEvent.click(body.getByRole('button', { name: /run experiment/i }))
 }
 
 export const CreateSimulationQueuing: Story = {
   name: 'New Experiment: Queuing',
-  parameters: { apiPending: true },
+  parameters: {
+    mockApi: { ...simulationsMockApi, [`/environments/${ENV_ID}/simulations`]: MOCK_PENDING },
+  },
   render: CreateSimulationDialog.render,
   play: async (context) => {
     await submitDialog(context)
@@ -209,27 +210,28 @@ export const CreateSimulationQueuing: Story = {
   },
 }
 
-/** No scenarios yet: the dialog auto-creates a default scenario, then the strategy call fails. */
 export const CreateSimulationServerError: Story = {
   name: 'New Experiment: Server Error',
   parameters: {
     mockApi: {
-      '/strategies': { status: 500, body: { detail: 'Strategy service unavailable' } },
+      ...simulationsMockApi,
+      [`/environments/${ENV_ID}/simulations`]: {
+        status: 503,
+        body: { detail: 'The simulation could not be queued. Try again in a moment.' },
+      },
     },
   },
-  render: () => (
-    <SimulationsFormDialog
-      envId={ENV_ID}
-      scenarios={[]}
-      token="storybook-token"
-      onClose={fn()}
-      onCreated={fn()}
-    />
-  ),
+  render: CreateSimulationDialog.render,
   play: async (context) => {
     await submitDialog(context)
     const body = within(context.canvasElement.ownerDocument.body)
     // The API's `detail` is shown as the reason.
-    await expect(await body.findByRole('alert')).toHaveTextContent('Strategy service unavailable')
+    await expect(await body.findByRole('alert')).toHaveTextContent('could not be queued')
   },
+}
+
+export const CreateSimulationNoBuildings: Story = {
+  name: 'New Experiment: No Buildings',
+  parameters: { mockApi: { [`/environments/${ENV_ID}/buildings`]: [] } },
+  render: CreateSimulationDialog.render,
 }

@@ -259,7 +259,6 @@ interface AssetFiles {
   electricity_demand_csv?: StoredUpload
   pv_generation_csv?: StoredUpload
   building_parameter_csv?: StoredUpload
-  day_ahead_price_csv?: StoredUpload
 }
 
 interface VisualizationRun {

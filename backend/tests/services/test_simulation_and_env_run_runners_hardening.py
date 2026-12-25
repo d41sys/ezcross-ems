@@ -810,7 +810,7 @@ def test_env_runner_scope_and_id_coercion_rejects_booleans_and_non_positive() ->
         )
 
 
-def test_default_csv_loader_sanitizes_inf_nan_empty_and_preserves_numeric_and_timestamps(
+def test_read_hourly_csv_sanitizes_inf_nan_empty_and_preserves_numeric_and_timestamps(
     tmp_path: Path,
 ) -> None:
     _, env_mod, _ = _load_runners()
@@ -818,14 +818,14 @@ def test_default_csv_loader_sanitizes_inf_nan_empty_and_preserves_numeric_and_ti
     # Single-column clean numeric CSV must NOT be misinterpreted as epoch timestamps
     clean_path = tmp_path / "clean.csv"
     clean_path.write_text("kw\n1.0\n2.0\n3.0\n4.0\n", encoding="utf-8")
-    clean_loaded = env_mod._default_csv_loader(str(clean_path))
+    clean_loaded = env_mod._read_hourly_csv(clean_path.read_bytes())
     assert clean_loaded.shape == (8760,)
     assert list(clean_loaded[:5]) == [1.0, 2.0, 3.0, 4.0, 0.0]
 
     # CSV with inf, -inf, NaN, and short length
     csv_path = tmp_path / "dirty.csv"
     csv_path.write_text("value\n1.5\ninf\n-inf\nnan\n2.5\n", encoding="utf-8")
-    loaded = env_mod._default_csv_loader(str(csv_path))
+    loaded = env_mod._read_hourly_csv(csv_path.read_bytes())
     assert loaded.shape == (8760,)
     assert np.all(np.isfinite(loaded))
     assert list(loaded[:6]) == [1.5, 0.0, 0.0, 0.0, 2.5, 0.0]
@@ -840,14 +840,14 @@ def test_default_csv_loader_sanitizes_inf_nan_empty_and_preserves_numeric_and_ti
         "2025-01-01 01:30:00,8.0\n",
         encoding="utf-8",
     )
-    ts_loaded = env_mod._default_csv_loader(str(ts_path))
+    ts_loaded = env_mod._read_hourly_csv(ts_path.read_bytes())
     assert ts_loaded.shape == (8760,)
     assert list(ts_loaded[:3]) == [3.0, 7.0, 0.0]
 
     # Empty CSV
     empty_path = tmp_path / "empty.csv"
     empty_path.write_text("value\n", encoding="utf-8")
-    empty_loaded = env_mod._default_csv_loader(str(empty_path))
+    empty_loaded = env_mod._read_hourly_csv(empty_path.read_bytes())
     assert empty_loaded.shape == (8760,)
     assert float(np.sum(empty_loaded)) == 0.0
 
@@ -864,29 +864,23 @@ def test_normalise_fraction_and_price_series_guards() -> None:
         with pytest.raises(ValueError):
             env_mod._normalise_fraction(bad)
 
-    # Empty price series returns flat default without NaN or RuntimeWarning
-    meta = {"asset_files": {"day_ahead_price_csv": {"path": "/fake/prices.csv"}}}
-    empty_prices = env_mod._price_series_from_metadata(
-        meta, lambda _p: np.array([], dtype=float), 24
-    )
-    assert empty_prices.shape == (24,)
-    assert np.allclose(empty_prices, env_mod.DEFAULT_IMPORT_PRICE_EUR_KWH)
+    # No price file, or an empty one, gives the flat default without NaN or RuntimeWarning
+    for missing in (None, np.array([], dtype=float)):
+        flat_prices = env_mod._import_price_series(missing, 24)
+        assert flat_prices.shape == (24,)
+        assert np.allclose(flat_prices, env_mod.DEFAULT_IMPORT_PRICE_EUR_KWH)
 
     # Non-finite price series raises ValueError
     with pytest.raises(ValueError, match="non-finite"):
-        env_mod._price_series_from_metadata(
-            meta, lambda _p: np.array([100.0, float("nan")]), 2
-        )
+        env_mod._import_price_series(np.array([100.0, float("nan")]), 2)
 
     # EUR/MWh (>10) converted cleanly to EUR/kWh
-    mwh_prices = env_mod._price_series_from_metadata(
-        meta, lambda _p: np.array([200.0, 300.0]), 2
-    )
+    mwh_prices = env_mod._import_price_series(np.array([200.0, 300.0]), 2)
     assert np.allclose(mwh_prices, [0.2, 0.3])
 
     # Invalid horizon rejected
     with pytest.raises(ValueError, match="horizon"):
-        env_mod._price_series_from_metadata({}, lambda _p: np.zeros(1), 0)
+        env_mod._import_price_series(None, 0)
 
 
 def test_build_engine_battery_guards_division_by_zero_and_invalid_soc() -> None:
@@ -910,9 +904,6 @@ def test_build_engine_battery_guards_division_by_zero_and_invalid_soc() -> None:
             "bat_lim_rate": 5.0,
             "bat_ch_eff": 0.95,
             "bat_disch_eff": 0.95,
-            "demand_csv_path": "/fake/d.csv",
-            "pv_csv_path": "/fake/p.csv",
-            "price_csv_path": "/fake/pr.csv",
             "hidden_fields": {},
         }
         base.update(overrides)
@@ -1001,7 +992,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             "row-1",
             row,
             metadata,
-            lambda _p: np.ones(24),
+            (np.ones(24), np.ones(24)),
         )
 
     # Non-finite profile rejected
@@ -1013,7 +1004,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             "row-1",
             row,
             metadata,
-            lambda p: bad_demand if "demand" in p else np.ones(8760),
+            (bad_demand, np.ones(8760)),
         )
 
     # Zero battery efficiency raises ValueError (no ZeroDivisionError); the
@@ -1025,7 +1016,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             "row-1",
             bad_eff_row,
             metadata,
-            lambda _p: np.ones(8760),
+            (np.ones(8760), np.ones(8760)),
         )
 
     # The runner still refuses zero efficiency from a mapper that let it through.
@@ -1041,7 +1032,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
                 "row-1",
                 row,
                 metadata,
-                lambda _p: np.ones(8760),
+                (np.ones(8760), np.ones(8760)),
             )
 
     # Non-KpiResult raises TypeError (not AssertionError)
@@ -1052,7 +1043,7 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
                 "row-1",
                 row,
                 metadata,
-                lambda _p: np.ones(8760),
+                (np.ones(8760), np.ones(8760)),
             )
 
 
@@ -1084,7 +1075,6 @@ def test_solve_single_row_applies_pv_factor_once() -> None:
             "row-1",
             row,
             {"simulation_rows": [row]},
-            lambda _p: np.ones(8760),
             (demand, pv_profile),
         )
 
@@ -1094,6 +1084,8 @@ def test_solve_single_row_applies_pv_factor_once() -> None:
     for name, values in doubled["series"].items():
         np.testing.assert_array_equal(series[name], values, err_msg=name)
     assert scaled["kpis"] == doubled["kpis"]
+    # Tells a run that carries the battery's charge over midnight from an older one.
+    assert scaled["soc_start"] == 0.5
     assert series["battery_charge"].max() > 0.0
     assert series["grid_export"].max() > 0.0
     # Six stored series, each rounded to 2 decimals.
@@ -1126,7 +1118,12 @@ def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
     # The TROEF building-input mapper owns the finite check on powerContract.
     with pytest.raises(ValueError, match="powerContract' must be finite"):
         env_mod._solve_single_row_ai(
-            1, "row-ai", row, {"simulation_rows": [row]}, lambda _p: np.ones(24)
+            1,
+            "row-ai",
+            row,
+            {"simulation_rows": [row]},
+            (np.ones(24), np.ones(24)),
+            None,
         )
 
     # The runner still refuses a non-finite contract the mapper let through.
@@ -1145,7 +1142,8 @@ def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
                 "row-ai",
                 finite_row,
                 {"simulation_rows": [finite_row]},
-                lambda _p: np.ones(24),
+                (np.ones(24), np.ones(24)),
+                None,
             )
 
     valid_row = {**row, "powerContract": "10.0"}
@@ -1155,7 +1153,8 @@ def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
             "row-ai",
             valid_row,
             {"simulation_rows": [valid_row]},
-            lambda _p: np.array([], dtype=float),
+            (np.array([], dtype=float), np.array([], dtype=float)),
+            None,
         )
 
 
@@ -1276,6 +1275,11 @@ async def test_run_environment_run_fails_when_no_selected_rows_match_and_no_alia
             env_mod.run_repo,
             "update_environment_run_status",
             AsyncMock(side_effect=_record_status),
+        ),
+        patch.object(
+            env_mod.environment_repo,
+            "get_environment",
+            AsyncMock(return_value=SimpleNamespace(id=1, metadata_=None)),
         ),
     ):
         await env_mod.run_environment_run(13, MagicMock())

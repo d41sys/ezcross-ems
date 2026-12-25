@@ -106,6 +106,69 @@ async def test_pat_lifecycle_authenticates_real_endpoint_and_revokes(
     assert after_revoke.status_code == 401
 
 
+async def test_pat_scope_limits_methods_and_account_routes(
+    client: AsyncClient,
+) -> None:
+    _, jwt_token = await _register_user(client, "pat-scope@example.com")
+    session = {"Authorization": f"Bearer {jwt_token}"}
+
+    async def mint(scopes: list[str]) -> tuple[int, dict[str, str]]:
+        resp = await client.post(
+            "/api/v1/integrations/tokens",
+            headers=session,
+            json={"name": "-".join(scopes), "scopes": scopes},
+        )
+        assert resp.status_code == 201, resp.text
+        body = resp.json()
+        return int(body["id"]), {"Authorization": f"Bearer {body['token']}"}
+
+    read_id, read_only = await mint(["read"])
+    _, read_write = await mint(["read", "write"])
+    environments = "/api/v1/environments"
+    created = await client.post(environments, headers=session, json={"name": "Site"})
+    assert created.status_code == 201, created.text
+    site = f"{environments}/{created.json()['id']}"
+
+    # A read token reads, and changes nothing with any method.
+    assert (await client.get(environments, headers=read_only)).status_code == 200
+    for method, path in (
+        ("POST", environments),
+        ("PATCH", site),
+        ("DELETE", site),
+        ("PATCH", "/api/v1/auth/me"),
+    ):
+        resp = await client.request(
+            method, path, headers=read_only, json={"name": "Renamed"}
+        )
+        assert resp.status_code == 403, (method, path, resp.text)
+        assert "write" in resp.json()["detail"]
+    assert (await client.get(site, headers=session)).json()["name"] == "Site"
+
+    # Tokens, the password and new sessions stay with the signed-in user.
+    for headers in (read_only, read_write):
+        for method, path, body in (
+            ("GET", "/api/v1/integrations/tokens", None),
+            ("POST", "/api/v1/integrations/tokens", {"name": "x", "scopes": ["read"]}),
+            ("DELETE", f"/api/v1/integrations/tokens/{read_id}", None),
+            (
+                "POST",
+                "/api/v1/auth/change-password",
+                {"current_password": "password123", "new_password": "password456"},
+            ),
+            ("POST", "/api/v1/agent/ws-ticket", None),
+        ):
+            resp = await client.request(method, path, headers=headers, json=body)
+            assert resp.status_code == 403, (method, path, resp.text)
+    listed = await client.get("/api/v1/integrations/tokens", headers=session)
+    assert [(t["name"], t["revoked_at"]) for t in listed.json()] == [
+        ("read-write", None),
+        ("read", None),
+    ]
+
+    # A write token still changes resources.
+    assert (await client.delete(site, headers=read_write)).status_code == 204
+
+
 async def test_expired_pat_returns_401(client: AsyncClient) -> None:
     _, jwt_token = await _register_user(client, "pat-expired@example.com")
     create_resp = await client.post(

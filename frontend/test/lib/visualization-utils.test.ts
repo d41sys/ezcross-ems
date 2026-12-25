@@ -100,10 +100,7 @@ describe('hourlyToMonthlyChartData', () => {
   it('uses MONTH_HOURS boundaries so each month covers the correct slice', () => {
     // Give each month a unique value equal to its 1-based index.
     const series = emptySeries()
-    series.pv = []
-    MONTH_HOURS.forEach((hours, i) => {
-      series.pv.push(...fill(hours, i + 1))
-    })
+    series.pv = MONTH_HOURS.flatMap((hours, i) => fill(hours, i + 1))
     // Fill other channels with zeros so they don't pollute assertions.
     const zeros = fill(8760, 0)
     series.demand = zeros

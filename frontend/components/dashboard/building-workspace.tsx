@@ -34,6 +34,7 @@ import { cn } from '@/lib/utils'
 import type { EnvironmentRun } from '@/lib/api'
 import type { SimulationRow } from '@/types/environment-metadata'
 import { buildSimulationRowRunIndex, type SimulationRowRunEntry } from '@/lib/simulation-runs'
+import { BATTERY_RESET_EXPLANATION } from '@/lib/visualization-utils'
 
 export type { SimulationRow } from '@/types/environment-metadata'
 
@@ -813,8 +814,13 @@ export function BuildingSimulationPanel({
                             <Text as="span" size="xs" mono weight="medium" className="justify-self-end text-right tabular-nums text-(--text-default)">
                               {formatNumber(run?.kpis?.Cost)}
                             </Text>
-                            <div title={run?.runError ?? undefined}>
+                            <div title={run?.runError ?? undefined} className="flex flex-col items-start gap-0.5">
                               <Badge status={run ? run.latestStatus : isRowRunning ? 'Running' : 'Draft'} size="xs" />
+                              {run?.batteryResetDaily ? (
+                                <Text as="span" size="xs" className="block text-[11px] leading-none text-(--warning-foreground)" title={BATTERY_RESET_EXPLANATION}>
+                                  Battery reset
+                                </Text>
+                              ) : null}
                             </div>
                             <Text as="span" size="xs" mono tone="soft" truncate>
                               {run?.algorithm ?? '—'}
@@ -889,6 +895,9 @@ export function BuildingSimulationPanel({
                             <div className="px-2">
                               {run?.runError ? (
                                 <Alert variant="danger" size="compact" className="mb-2.5" description={`Run ${run.runId} failed: ${run.runError}`} />
+                              ) : null}
+                              {run?.batteryResetDaily ? (
+                                <Alert variant="warning" size="compact" className="mb-2.5" description={BATTERY_RESET_EXPLANATION} />
                               ) : null}
                               {row ? renderConfiguration(row) : null}
                             </div>

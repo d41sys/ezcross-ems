@@ -961,6 +961,91 @@
         "title": "AssetType",
         "type": "string"
       },
+      "BatteryFlowSeries": {
+        "description": "Hourly battery power [kW] by direction, split by convention and not measured.",
+        "properties": {
+          "battery_to_demand": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Battery To Demand",
+            "type": "array"
+          },
+          "battery_to_grid": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Battery To Grid",
+            "type": "array"
+          },
+          "grid_to_battery": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Grid To Battery",
+            "type": "array"
+          },
+          "pv_to_battery": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Pv To Battery",
+            "type": "array"
+          }
+        },
+        "required": [
+          "battery_to_demand",
+          "battery_to_grid",
+          "grid_to_battery",
+          "pv_to_battery"
+        ],
+        "title": "BatteryFlowSeries",
+        "type": "object"
+      },
+      "BatteryFlowsResponse": {
+        "description": "The split of one simulation's battery power, or why the run cannot be split.",
+        "properties": {
+          "failed_hours": {
+            "title": "Failed Hours",
+            "type": "integer"
+          },
+          "flows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatteryFlowSeries"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "community",
+                  "incomplete",
+                  "power_balance",
+                  "battery_energy",
+                  "both_directions"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "failed_hours",
+          "flows",
+          "reason"
+        ],
+        "title": "BatteryFlowsResponse",
+        "type": "object"
+      },
       "Body_upload_dataset_api_v1_datasets_post": {
         "properties": {
           "category": {
@@ -1322,6 +1407,61 @@
           "num_floors"
         ],
         "title": "BuildingResponse",
+        "type": "object"
+      },
+      "BuildingSimulationCreate": {
+        "description": "A named rule-based simulation of one building.",
+        "properties": {
+          "bess_factor": {
+            "default": 1.0,
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "title": "Bess Factor",
+            "type": "number"
+          },
+          "building_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Building Id",
+            "type": "integer"
+          },
+          "horizon_hours": {
+            "default": 24,
+            "maximum": 8760.0,
+            "minimum": 1.0,
+            "title": "Horizon Hours",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "power_contract_kw": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Contract Kw"
+          },
+          "pv_factor": {
+            "default": 1.0,
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "title": "Pv Factor",
+            "type": "number"
+          }
+        },
+        "required": [
+          "building_id",
+          "name"
+        ],
+        "title": "BuildingSimulationCreate",
         "type": "object"
       },
       "ColumnQualityRead": {
@@ -3076,6 +3216,189 @@
           "updated_at"
         ],
         "title": "EnvironmentRunResponse",
+        "type": "object"
+      },
+      "EnvironmentSimulationResponse": {
+        "properties": {
+          "algorithm_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Algorithm Used"
+          },
+          "bess_factor": {
+            "title": "Bess Factor",
+            "type": "number"
+          },
+          "building_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building Id"
+          },
+          "building_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building Name"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "horizon_hours": {
+            "title": "Horizon Hours",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kpis": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kpis"
+          },
+          "lec_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lec Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "power_contract_kw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Contract Kw"
+          },
+          "pv_factor": {
+            "title": "Pv Factor",
+            "type": "number"
+          },
+          "sim_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim Year"
+          },
+          "solve_time_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solve Time S"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SimulationStatus"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "algorithm_used",
+          "bess_factor",
+          "building_id",
+          "building_name",
+          "completed_at",
+          "created_at",
+          "error_message",
+          "horizon_hours",
+          "id",
+          "kpis",
+          "lec_id",
+          "name",
+          "power_contract_kw",
+          "pv_factor",
+          "sim_year",
+          "solve_time_s",
+          "started_at",
+          "status",
+          "strategy_id"
+        ],
+        "title": "EnvironmentSimulationResponse",
         "type": "object"
       },
       "EnvironmentUpdate": {
@@ -10354,6 +10677,73 @@
         ]
       }
     },
+    "/api/v1/environments/{environment_id}/runs/{run_id}/battery-flows": {
+      "get": {
+        "description": "Split one simulation's battery power into PV, grid and demand directions.",
+        "operationId": "get_environment_run_battery_flows_api_v1_environments__environment_id__runs__run_id__battery_flows_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "title": "Environment Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "simulation_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Simulation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatteryFlowsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Environment Run Battery Flows",
+        "tags": [
+          "environments"
+        ]
+      }
+    },
     "/api/v1/environments/{environment_id}/runs/{run_id}/export": {
       "get": {
         "description": "Export a completed environment run as an Excel file.",
@@ -10417,6 +10807,114 @@
         "summary": "Export Environment Run",
         "tags": [
           "environments"
+        ]
+      }
+    },
+    "/api/v1/environments/{environment_id}/simulations": {
+      "get": {
+        "description": "Return the simulations of an environment, newest first, without hourly series.",
+        "operationId": "list_environment_simulations_api_v1_environments__environment_id__simulations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "title": "Environment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EnvironmentSimulationResponse"
+                  },
+                  "title": "Response List Environment Simulations Api V1 Environments  Environment Id  Simulations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Environment Simulations",
+        "tags": [
+          "simulations"
+        ]
+      },
+      "post": {
+        "description": "Create a rule-based simulation of one building and enqueue it.",
+        "operationId": "create_building_simulation_api_v1_environments__environment_id__simulations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "title": "Environment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildingSimulationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Building Simulation",
+        "tags": [
+          "simulations"
         ]
       }
     },

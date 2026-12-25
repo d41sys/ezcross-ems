@@ -23,7 +23,11 @@ from app.schemas.environment import (
     EnvironmentResponse,
     EnvironmentUpdate,
 )
-from app.schemas.environment_run import EnvironmentRunCreate, EnvironmentRunResponse
+from app.schemas.environment_run import (
+    BatteryFlowsResponse,
+    EnvironmentRunCreate,
+    EnvironmentRunResponse,
+)
 from app.services.environment_endpoint_service import (
     EnvironmentEndpointService,
     get_environment_endpoint_service,
@@ -210,6 +214,23 @@ async def get_environment_run_endpoint(
         environment_id, run_id, current_user.id
     )
     return EnvironmentRunResponse.model_validate(environment_run)
+
+
+@router.get(
+    "/{environment_id}/runs/{run_id}/battery-flows",
+    response_model=BatteryFlowsResponse,
+)
+async def get_environment_run_battery_flows(
+    environment_id: int,
+    run_id: int,
+    simulation_id: str = Query(min_length=1),
+    service: EnvironmentEndpointService = Depends(get_environment_endpoint_service),
+    current_user: User = Depends(get_current_user),
+) -> BatteryFlowsResponse:
+    """Split one simulation's battery power into PV, grid and demand directions."""
+    return await service.get_run_battery_flows(
+        environment_id, run_id, current_user.id, simulation_id
+    )
 
 
 @router.get(

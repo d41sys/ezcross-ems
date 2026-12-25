@@ -200,6 +200,8 @@ export interface ConfirmDialogProps {
   confirmLabel?: string
   cancelLabel?: string
   confirmLoading?: boolean
+  /** Keeps the confirm button off while the consequence is still being worked out. */
+  confirmDisabled?: boolean
   onConfirm: () => void
   confirmWord?: string
   variant?: 'destructive' | 'default'
@@ -217,6 +219,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel = 'Cancel',
   confirmLoading = false,
+  confirmDisabled = false,
   onConfirm,
   confirmWord,
   variant = 'destructive',
@@ -230,7 +233,7 @@ export function ConfirmDialog({
   }
   const isDestructive = variant === 'destructive'
   const resolvedConfirmLabel = confirmLabel ?? (isDestructive ? 'Delete' : 'Confirm')
-  const isConfirmDisabled = confirmLoading || (confirmWord ? typedWord.trim() !== confirmWord : false)
+  const isConfirmDisabled = confirmLoading || confirmDisabled || (confirmWord ? typedWord.trim() !== confirmWord : false)
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {

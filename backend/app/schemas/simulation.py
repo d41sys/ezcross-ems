@@ -4,17 +4,27 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.models.enums import SimulationStatus
-from app.schemas._validators import STRICT_REQUEST_CONFIG
+from app.schemas._validators import STRICT_REQUEST_CONFIG, NonBlankStr
 
 
-class SimulationCreate(BaseModel):
+class SimulationParameters(BaseModel):
     model_config = STRICT_REQUEST_CONFIG
 
     horizon_hours: int = Field(default=24, ge=1, le=8760)
-    sim_year: int | None = Field(default=None, ge=2000, le=2100)
     pv_factor: float = Field(default=1.0, ge=0.1, le=10.0)
     bess_factor: float = Field(default=1.0, ge=0.1, le=10.0)
     power_contract_kw: float | None = Field(default=None, gt=0.0)
+
+
+class SimulationCreate(SimulationParameters):
+    sim_year: int | None = Field(default=None, ge=2000, le=2100)
+
+
+class BuildingSimulationCreate(SimulationParameters):
+    """A named rule-based simulation of one building."""
+
+    name: NonBlankStr = Field(min_length=1, max_length=200)
+    building_id: int = Field(gt=0)
 
 
 class SimulationResponse(BaseModel):
@@ -35,6 +45,13 @@ class SimulationResponse(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
+
+
+class EnvironmentSimulationResponse(SimulationResponse):
+    name: str
+    building_id: int | None
+    building_name: str | None
+    lec_id: int | None
 
 
 class SimulationDetail(SimulationResponse):

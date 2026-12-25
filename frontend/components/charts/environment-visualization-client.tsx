@@ -10,7 +10,7 @@ import {
   type EnergyTimeSeriesReferenceLine,
   type EnergyTimeSeriesSeries,
 } from '@/components/charts/energy-time-series-chart'
-import { BarChart3, ChevronDown, Download, Gauge, Play } from '@/components/ui/solar-icons';
+import { BarChart3, BatteryCharging, ChevronDown, Download, Gauge, Play } from '@/components/ui/solar-icons';
 
 import {
   ApiError,
@@ -21,6 +21,8 @@ import {
   getEnvironmentRun,
   listEnvironmentRuns,
   getScenarios,
+  type BatteryFlows,
+  type BatteryFlowSeries,
   type Environment,
   type EnvironmentRun,
   type EnvironmentRunKpis,
@@ -37,6 +39,7 @@ import {
   type HourlyRun,
 } from "@/lib/simulation-hourly";
 import { formatNumber } from '@/lib/formatters'
+import { useBatteryFlows } from "@/hooks/use-battery-flows";
 import { useEnvironmentRun } from "@/hooks/use-environment-run";
 import type { SimulationRow } from "@/types/environment-metadata";
 import { useHeaderState } from "@/components/layout/header-state";
@@ -70,9 +73,14 @@ import {
 } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { getLatestCompletedRunForRow } from "@/lib/simulation-runs";
+import { BATTERY_RESET_EXPLANATION } from "@/lib/visualization-utils";
 import { EnergyTimeSeriesLink } from './energy-time-series-link'
 
 const TOOLBAR_SELECT_CLASS = 'w-auto min-w-32 gap-2 text-xs'
+
+/** Least height of a chart card in `--chart-min`: the battery flows add legend lines, which must not squeeze the plot. */
+const CHART_MIN_CLASS =
+  '[--chart-min:20rem] has-[[data-battery-flows]]:[--chart-min:28rem] max-sm:has-[[data-battery-flows]]:[--chart-min:48rem]'
 
 interface SimKpis {
   self_consumption_rate?: number;
@@ -311,13 +319,44 @@ function buildFallbackQuarterHourlyLabels(data: ChartDatum[]): string[] {
   })
 }
 
-/** Hourly TROEF series; grid and battery are one net line each (+ import / + charging), SoC in % of the run's battery. */
-function buildHourlySeries({ series: s, config }: HourlyRun): EnergyTimeSeriesSeries[] {
+const BATTERY_FLOW_LINES: Array<{ id: keyof BatteryFlowSeries; label: string; color: string }> = [
+  { id: 'pv_to_battery', label: 'PV → battery', color: 'var(--series-cat-2)' },
+  { id: 'grid_to_battery', label: 'Grid → battery', color: 'var(--series-cat-4)' },
+  { id: 'battery_to_demand', label: 'Battery → load', color: 'var(--series-battery)' },
+  { id: 'battery_to_grid', label: 'Battery → grid', color: 'var(--series-cat-9)' },
+]
+
+/** Why a run's battery flows are not split. */
+function describeUnsplitFlows({ reason, failed_hours: count }: BatteryFlows): string {
+  const hours = `${formatNumber(count)} ${count === 1 ? 'hour' : 'hours'}`
+  switch (reason) {
+    case 'community':
+      return 'A community run stores its batteries as one sum, so their flows cannot be split.'
+    case 'power_balance':
+      return `Power in and out does not add up in ${hours}. Either the contracted power cut the grid exchange, or an older calculation made this run.`
+    case 'battery_energy':
+      return `The battery level does not follow its charging and discharging in ${hours}. An older calculation made this run; run the experiment again to split it.`
+    case 'both_directions':
+      return `The battery charged and discharged at the same time in ${hours}, so its flows cannot be split.`
+    default:
+      return 'Hours or settings that the split needs are missing from this run or cannot be used.'
+  }
+}
+
+function netSeries(plus: number[] | undefined, minus: number[] | undefined): number[] | undefined {
+  return plus && minus ? plus.map((value, index) => +(value - (minus[index] ?? 0)).toFixed(3)) : undefined
+}
+
+/**
+ * Hourly TROEF series; grid and battery are one net line each (+ import / + charging), SoC in % of the run's battery.
+ * With `flows`, four lines by direction replace the net battery line. A line whose hours were not stored is left out.
+ */
+function buildHourlySeries({ series: s, config }: HourlyRun, flows: BatteryFlowSeries | null): EnergyTimeSeriesSeries[] {
   const socPercent =
     config.socUnit === 'kwh'
-      ? s.soc.map((kwh) => (config.batteryCapacityKwh > 0 ? +((kwh / config.batteryCapacityKwh) * 100).toFixed(1) : Number.NaN))
-      : s.soc.map((fraction) => +(fraction * 100).toFixed(1))
-  return [
+      ? s.soc?.map((kwh) => (config.batteryCapacityKwh > 0 ? +((kwh / config.batteryCapacityKwh) * 100).toFixed(1) : Number.NaN))
+      : s.soc?.map((fraction) => +(fraction * 100).toFixed(1))
+  const lines: Array<Omit<EnergyTimeSeriesSeries, 'values'> & { values?: number[] }> = [
     { id: 'pv', label: 'PV generation', unit: 'kW', axis: 'power', values: s.pv, color: 'var(--series-pv)', step: 'end' },
     { id: 'load', label: 'Base load', unit: 'kW', axis: 'power', values: s.demand, color: 'var(--series-load)', step: 'end' },
     {
@@ -325,26 +364,37 @@ function buildHourlySeries({ series: s, config }: HourlyRun): EnergyTimeSeriesSe
       label: 'Grid',
       unit: 'kW',
       axis: 'power',
-      values: s.grid_import.map((value, index) => value - (s.grid_export[index] ?? 0)),
+      values: netSeries(s.grid_import, s.grid_export),
       color: 'var(--series-grid)',
       step: 'end',
     },
-    {
-      id: 'battery',
-      label: 'Battery',
-      unit: 'kW',
-      axis: 'power',
-      values: s.battery_charge.map((value, index) => +(value - (s.battery_discharge[index] ?? 0)).toFixed(3)),
-      color: 'var(--series-battery)',
-      step: 'end',
-    },
+    ...(flows
+      ? BATTERY_FLOW_LINES.map((line) => ({
+          ...line,
+          unit: 'kW',
+          axis: 'power' as const,
+          values: flows[line.id],
+          step: 'end' as const,
+          energyTotal: true,
+        }))
+      : [{
+          id: 'battery',
+          label: 'Battery',
+          unit: 'kW',
+          axis: 'power' as const,
+          values: netSeries(s.battery_charge, s.battery_discharge),
+          color: 'var(--series-battery)',
+          step: 'end' as const,
+        }]),
     { id: 'soc', label: 'SoC', unit: '%', axis: 'state', values: socPercent, color: 'var(--series-soc)', step: 'end' },
   ]
+  return lines.filter((line): line is EnergyTimeSeriesSeries => line.values != null)
 }
 
-/** SoC band of the run on the state axis. */
-function buildSocReferenceLines({ config }: HourlyRun): EnergyTimeSeriesReferenceLine[] {
+/** SoC band of the run on the state axis; none without a SoC line to read it against. */
+function buildSocReferenceLines({ series, config }: HourlyRun): EnergyTimeSeriesReferenceLine[] {
   const lines: EnergyTimeSeriesReferenceLine[] = []
+  if (!series.soc) return lines
   if (config.socMinPct != null) lines.push({ axis: 'state', value: config.socMinPct, label: `SoC min ${formatNumber(config.socMinPct, 0)}%` })
   if (config.socMaxPct != null) lines.push({ axis: 'state', value: config.socMaxPct, label: `SoC max ${formatNumber(config.socMaxPct, 0)}%` })
   return lines
@@ -547,6 +597,7 @@ function VisualizationChartCard({
   realKpis,
   selectedKpis,
   label,
+  showSampleBadge = true,
 }: {
   /** Monthly estimates are only available in the unpinned preview. */
   data: ChartDatum[] | null;
@@ -555,8 +606,17 @@ function VisualizationChartCard({
   realKpis: EnvironmentRunKpis | null;
   selectedKpis: string[];
   label: string;
+  /** False when a chart above already carries the "Sample data" badge. */
+  showSampleBadge?: boolean;
 }) {
   const isSampleSeries = hourly == null && data != null
+  const sampleInputs = hourly?.sampleInputs ?? null
+  const hasSampleDataBadge = sampleInputs != null && showSampleBadge
+  const inputNotes = [
+    sampleInputs ? ` · sample ${sampleInputs}` : '',
+    hourly?.withoutPvFile ? ' · no PV file, counted as 0' : '',
+    hourly?.batteryResetDaily ? ' · battery reset every day' : '',
+  ].join('')
   const isSampleKpis = realKpis == null
   const stats = realKpis || data ? buildRunKpiStats(selectedKpis, kpis, realKpis) : []
   const year = hourly?.config.year
@@ -566,7 +626,14 @@ function VisualizationChartCard({
     [year, sampleCount, data],
   )
   const startDate = useMemo(() => (year != null ? new Date(year, 0, 1) : undefined), [year])
-  const series = useMemo(() => (hourly ? buildHourlySeries(hourly) : data ? buildFallbackSeries(data) : []), [hourly, data])
+  const canSplitBattery = hourly != null && hourly.config.batteryCapacityKwh > 0
+  const [flowsOn, setFlowsOn] = useState(false)
+  const batteryFlows = useBatteryFlows(hourly?.source ?? null, flowsOn)
+  const flows = batteryFlows.data?.flows ?? null
+  const series = useMemo(
+    () => (hourly ? buildHourlySeries(hourly, flows) : data ? buildFallbackSeries(data) : []),
+    [hourly, flows, data],
+  )
   const referenceLines = useMemo(() => (hourly ? buildSocReferenceLines(hourly) : undefined), [hourly])
 
   return (
@@ -574,17 +641,37 @@ function VisualizationChartCard({
       title={label}
       description={
         hourly
-          ? `Hourly dispatch · ${year} · ${formatNumber(hourly.config.batteryCapacityKwh, 0)} kWh battery`
+          ? `Hourly dispatch · ${year} · ${formatNumber(hourly.config.batteryCapacityKwh, 0)} kWh battery${inputNotes}`
           : data ? 'Monthly preview — run Plot for hourly results' : 'No hourly dispatch was stored'
       }
       height="fill"
       actions={
-        isSampleSeries || stats.length > 0 ? (
+        isSampleSeries || hasSampleDataBadge || canSplitBattery || stats.length > 0 ? (
           <div className="flex items-center gap-2">
             {isSampleSeries && (
               <Badge variant="warning" size="sm">
                 Sample preview
               </Badge>
+            )}
+            {hasSampleDataBadge && (
+              <Badge variant="warning" size="sm">
+                Sample data
+              </Badge>
+            )}
+            {canSplitBattery && (
+              <Button
+                variant={flowsOn ? 'secondary' : 'outline'}
+                size="sm"
+                aria-pressed={flowsOn}
+                aria-label={`Battery flows for ${label}`}
+                // The outline variant has a border: keep its room, so that switching moves nothing.
+                className={cn(flowsOn && 'border border-transparent')}
+                loading={batteryFlows.loading}
+                onClick={() => setFlowsOn((on) => !on)}
+              >
+                {!batteryFlows.loading && <BatteryCharging aria-hidden="true" />}
+                Battery flows
+              </Button>
             )}
             {stats.length > 0 && (
               <Sheet>
@@ -604,6 +691,7 @@ function VisualizationChartCard({
                     </div>
                     <SheetDescription>
                       {label} · {realKpis ? 'stored run results' : 'estimate until the first run completes'}
+                      {realKpis ? inputNotes : ''}
                     </SheetDescription>
                   </SheetHeader>
                   <Card className="overflow-hidden">
@@ -623,16 +711,33 @@ function VisualizationChartCard({
       }
     >
       {(hourly || data) && (
-        <EnergyTimeSeriesChart
-          // Stored runs use hourly samples; monthly previews stay in one window.
-          labels={labels}
-          series={series}
-          referenceLines={referenceLines}
-          height="100%"
-          samplesPerDay={hourly ? 24 : undefined}
-          startDate={startDate}
-          className="h-full min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
-        />
+        <div className="flex h-full min-h-0 flex-col gap-2" data-battery-flows={(flowsOn && batteryFlows.data != null) || undefined}>
+          <EnergyTimeSeriesChart
+            // Stored runs use hourly samples; monthly previews stay in one window.
+            labels={labels}
+            series={series}
+            referenceLines={referenceLines}
+            height="100%"
+            samplesPerDay={hourly ? 24 : undefined}
+            startDate={startDate}
+            className="min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
+          />
+          {flowsOn && batteryFlows.data && (
+            <Text as="p" size="xs" tone="muted" role="status" className="shrink-0 px-3">
+              {flows
+                ? 'Battery flows are split by convention, not measured: PV serves the load first, then the battery, then the grid. The battery serves the load first. Totals cover the day or year shown.'
+                : `Not split by direction. ${describeUnsplitFlows(batteryFlows.data)}`}
+            </Text>
+          )}
+          {flowsOn && batteryFlows.failed && (
+            <Alert
+              variant="danger"
+              description="The battery flows could not be loaded."
+              action={<Button size="sm" variant="outline" onClick={batteryFlows.retry}>Retry</Button>}
+              className="shrink-0"
+            />
+          )}
+        </div>
       )}
     </ChartCard>
   );
@@ -725,14 +830,17 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
       {run && run.status !== 'COMPLETED' && run.status !== 'FAILED' && (
         <Alert variant="info" role="status" description="Results will appear automatically when the run finishes." />
       )}
+      {run?.selected_simulation_ids.some((rowId) => extractHourlyRun(run, rowId)?.batteryResetDaily) && (
+        <Alert variant="warning" title="Battery reset every day" description={BATTERY_RESET_EXPLANATION} />
+      )}
       {run?.status === 'COMPLETED' && (
         <EnergyTimeSeriesLink key={run.id}>
-          {run.selected_simulation_ids.map((rowId) => {
+          {run.selected_simulation_ids.map((rowId, index) => {
             const row = rows.find((entry) => entry.id === rowId)
             const hourly = extractHourlyRun(run, rowId)
             const kpis = getLatestCompletedRunForRow([run], rowId)?.kpis ?? null
             return (
-              <div key={rowId} className={cn('shrink-0', hourly && 'h-[min(34rem,65vh)]')}>
+              <div key={rowId} className={cn('shrink-0', CHART_MIN_CLASS, hourly && 'h-[max(min(34rem,65vh),var(--chart-min))]')}>
                 <VisualizationChartCard
                   label={row?.description || `Experiment ${rowId}`}
                   hourly={hourly}
@@ -740,6 +848,7 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
                   kpis={null}
                   realKpis={kpis}
                   selectedKpis={selectedKpis}
+                  showSampleBadge={index === 0}
                 />
               </div>
             )
@@ -1082,6 +1191,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
               size="sm"
               onClick={() => setComparisonMode((prev) => !prev)}
               aria-pressed={comparisonMode}
+              className={cn(comparisonMode && 'border border-transparent')}
             >
               Compare
             </Button>
@@ -1148,6 +1258,9 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
             description="Showing estimated preview profiles and KPIs until you run Plot on this environment."
           />
         )}
+        {(primaryHourly?.batteryResetDaily || (comparing && secondaryHourly?.batteryResetDaily)) && (
+          <Alert variant="warning" title="Battery reset every day" description={BATTERY_RESET_EXPLANATION} />
+        )}
 
         {primaryOption ? (
           <>
@@ -1161,7 +1274,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
                 secondaryRealKpis={secondaryRealKpis}
               />
             )}
-            <div className={cn('grid flex-1 gap-3', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
+            <div className={cn('grid flex-1 gap-3', CHART_MIN_CLASS, comparing ? 'grid-rows-[repeat(2,minmax(var(--chart-min),1fr))]' : 'grid-rows-[minmax(var(--chart-min),1fr)]')}>
               <EnergyTimeSeriesLink key={envId}>
                 <VisualizationChartCard
                   data={primaryData}
@@ -1179,6 +1292,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
                     realKpis={secondaryRealKpis}
                     selectedKpis={storedRunConfig.selectedKpis}
                     label={secondaryOption.label}
+                    showSampleBadge={!primaryHourly?.sampleInputs}
                   />
                 )}
               </EnergyTimeSeriesLink>

@@ -1,4 +1,9 @@
 import { apiFetch } from '@/lib/api/core'
+import type {
+  BuildingSimulationCreate,
+  EnvironmentSimulationResponse,
+  SimulationResponse,
+} from '@/lib/api/generated/contract'
 import type { EnvironmentMetadata } from '@/lib/environment-metadata'
 
 export interface Environment {
@@ -297,6 +302,26 @@ export interface Simulation {
   scenario_id: number
 }
 
+export function listEnvironmentSimulations(
+  token: string,
+  envId: number,
+): Promise<EnvironmentSimulationResponse[]> {
+  return apiFetch<EnvironmentSimulationResponse[]>(`/environments/${envId}/simulations`, { token, cache: 'no-store' })
+}
+
+/** Creates a simulation of one building and queues it. */
+export function createBuildingSimulation(
+  token: string,
+  envId: number,
+  data: BuildingSimulationCreate,
+): Promise<SimulationResponse> {
+  return apiFetch<SimulationResponse>(`/environments/${envId}/simulations`, {
+    method: 'POST',
+    token,
+    body: JSON.stringify(data),
+  })
+}
+
 export interface Scenario {
   id: number
   name: string
@@ -348,6 +373,7 @@ export interface TroefRunResultSummary {
       soc: number[]
       net_load: number[]
     }
+    soc_start?: number
     hidden_fields: Record<string, unknown>
   }
 }
@@ -396,6 +422,29 @@ export function createEnvironmentRun(
 
 export function getEnvironmentRun(token: string, envId: number, runId: number): Promise<EnvironmentRun> {
   return apiFetch<EnvironmentRun>(`/environments/${envId}/runs/${runId}`, { token, cache: 'no-store' })
+}
+
+/** Hourly battery power (kW) by direction. Split by convention in the backend, not measured. */
+export interface BatteryFlowSeries {
+  pv_to_battery: number[]
+  grid_to_battery: number[]
+  battery_to_demand: number[]
+  battery_to_grid: number[]
+}
+
+export interface BatteryFlows {
+  flows: BatteryFlowSeries | null
+  /** The check the run did not pass, when it cannot be split. */
+  reason: 'community' | 'incomplete' | 'power_balance' | 'battery_energy' | 'both_directions' | null
+  /** Hours that did not pass that check. */
+  failed_hours: number
+}
+
+export function getRunBatteryFlows(token: string, envId: number, runId: number, simulationId: string): Promise<BatteryFlows> {
+  return apiFetch<BatteryFlows>(
+    `/environments/${envId}/runs/${runId}/battery-flows?simulation_id=${encodeURIComponent(simulationId)}`,
+    { token, cache: 'no-store' },
+  )
 }
 
 export function listEnvironmentRuns(token: string, envId: number): Promise<EnvironmentRun[]> {

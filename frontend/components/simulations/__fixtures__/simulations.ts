@@ -1,62 +1,76 @@
-import type { Scenario } from '@/lib/api'
+import type { Building } from '@/lib/api'
+import type { EnvironmentSimulationResponse, SimulationStatus } from '@/lib/api/generated/contract'
 
-/** Deterministic simulation fixtures for environment #5 (mixed NL / SE / BE scenarios). */
+/** Deterministic simulation fixtures for environment #5 (mixed NL / SE / BE sites). */
 
 export const ENV_ID = 5
 
-export const scenarios: Scenario[] = [
-  { id: 10, name: 'NL — Amsterdam-Noord baseline', environment_id: ENV_ID, created_at: '2026-05-02T08:00:00Z', updated_at: '2026-05-02T08:00:00Z' },
-  { id: 11, name: 'SE — Uppsala heat pumps + 1 MWh BESS', environment_id: ENV_ID, created_at: '2026-05-10T08:00:00Z', updated_at: '2026-05-10T08:00:00Z' },
-  { id: 12, name: 'BE — Gent-Zuid PV 450 kWp', environment_id: ENV_ID, created_at: '2026-05-18T08:00:00Z', updated_at: '2026-05-18T08:00:00Z' },
-]
+const building = (id: number, name: string, building_type: string, floor_area_m2: number): Building => ({
+  id,
+  name,
+  building_type,
+  floor_area_m2,
+  num_floors: 1,
+  construction_year: null,
+  height_m: null,
+  latitude: null,
+  longitude: null,
+  is_energy_hub: false,
+  connected_to_network: false,
+  heating_demand_kwh_m2_yr: null,
+  cooling_demand_kwh_m2_yr: null,
+  electricity_demand_kwh_m2_yr: null,
+  environment_id: ENV_ID,
+})
 
-const strategiesByScenario: Record<number, { id: number; scenario_id: number; algorithm_type: string; scope: string }[]> = {
-  10: [{ id: 101, scenario_id: 10, algorithm_type: 'RULE_BASED', scope: 'BUILDING' }],
-  11: [{ id: 111, scenario_id: 11, algorithm_type: 'MILP', scope: 'LEC' }],
-  12: [{ id: 121, scenario_id: 12, algorithm_type: 'MILP', scope: 'BUILDING' }],
-}
+const buildings = [
+  building(1, 'Buikslotermeer school', 'EDUCATION', 2400),
+  building(2, 'Uppsala campus hall', 'OFFICE', 5200),
+  building(3, 'Gent-Zuid depot', 'INDUSTRIAL', 3100),
+]
 
 const sim = (
   id: number,
-  strategy_id: number,
-  status: 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED',
+  name: string,
+  building_name: string,
+  status: SimulationStatus,
   pv_factor: number,
   bess_factor: number,
   day: number,
   kpis: Record<string, number> | null,
-) => ({
+): EnvironmentSimulationResponse => ({
   id,
-  strategy_id,
+  name,
+  building_id: buildings.find((item) => item.name === building_name)?.id ?? null,
+  building_name,
+  lec_id: null,
+  strategy_id: id,
   status,
+  algorithm_used: status === 'COMPLETED' ? 'rule_based' : null,
   pv_factor,
   bess_factor,
+  power_contract_kw: 100,
   horizon_hours: 168,
-  sim_year: 2025,
+  sim_year: null,
   kpis,
+  solve_time_s: status === 'COMPLETED' ? 0.4 : null,
   error_message: status === 'FAILED' ? 'Solver infeasible: grid limit 630 kW violated at hour 18' : null,
+  started_at: null,
+  completed_at: null,
   created_at: `2026-06-${String(day).padStart(2, '0')}T09:00:00Z`,
 })
 
-const simulationsByStrategy: Record<number, ReturnType<typeof sim>[]> = {
-  101: [
-    sim(1001, 101, 'COMPLETED', 1, 1, 3, { self_consumption_pct: 71.2, self_sufficiency_pct: 43.8 }),
-    sim(1002, 101, 'COMPLETED', 1.5, 1, 5, { self_consumption_pct: 66.4, self_sufficiency_pct: 52.1 }),
-  ],
-  111: [
-    sim(1101, 111, 'COMPLETED', 1, 2, 8, { self_consumption_pct: 85.3, self_sufficiency_pct: 61.2 }),
-    sim(1102, 111, 'RUNNING', 1.2, 2, 14, null),
-  ],
-  121: [
-    sim(1201, 121, 'FAILED', 2, 0.5, 11, null),
-    sim(1202, 121, 'PENDING', 1.5, 1.5, 15, null),
-  ],
-}
+const simulations = [
+  sim(1202, 'Gent-Zuid PV 450 kWp', 'Gent-Zuid depot', 'PENDING', 1.5, 1.5, 15, null),
+  sim(1102, 'Uppsala heat pumps + 1 MWh BESS', 'Uppsala campus hall', 'RUNNING', 1.2, 2, 14, null),
+  sim(1201, 'Gent-Zuid PV 900 kWp', 'Gent-Zuid depot', 'FAILED', 2, 0.5, 11, null),
+  sim(1101, 'Uppsala 1 MWh BESS', 'Uppsala campus hall', 'COMPLETED', 1, 2, 8, { self_consumption_pct: 85.3, self_sufficiency_pct: 61.2 }),
+  sim(1002, 'Amsterdam-Noord more PV', 'Buikslotermeer school', 'COMPLETED', 1.5, 1, 5, { self_consumption_pct: 66.4, self_sufficiency_pct: 52.1 }),
+  sim(1001, 'Amsterdam-Noord baseline', 'Buikslotermeer school', 'COMPLETED', 1, 1, 3, { self_consumption_pct: 71.2, self_sufficiency_pct: 43.8 }),
+]
 
-const idAfter = (url: string, segment: string) => Number(url.split(`/${segment}/`)[1]?.split('/')[0])
-
-/** mockApi map for the list: key order matters (first substring match wins). */
+/** mockApi map for the page and its dialog. */
 export const simulationsMockApi = {
-  [`/environments/${ENV_ID}/scenarios`]: scenarios,
-  '/simulations': (url: string) => simulationsByStrategy[idAfter(url, 'strategies')] ?? [],
-  '/strategies': (url: string) => strategiesByScenario[idAfter(url, 'scenarios')] ?? [],
+  [`/environments/${ENV_ID}/simulations`]: simulations,
+  [`/environments/${ENV_ID}/buildings`]: buildings,
 }

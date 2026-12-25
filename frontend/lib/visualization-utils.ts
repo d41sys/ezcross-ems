@@ -27,16 +27,19 @@ export type ChartLegendSelection = Record<string, boolean>
 /** Number of hours in each calendar month for a non-leap year (total = 8 760). */
 export const MONTH_HOURS = [744, 672, 744, 720, 744, 720, 744, 744, 720, 744, 720, 744] as const
 
-/** Shape of the TROEF hourly time-series from EnvironmentRun.result_summary. */
+/**
+ * Hourly series of one simulation in EnvironmentRun.result_summary. This is stored JSON, so a run can lack
+ * any of them.
+ */
 export interface TroefSeries {
-  demand: number[]
-  pv: number[]
-  grid_import: number[]
-  grid_export: number[]
-  battery_charge: number[]
-  battery_discharge: number[]
-  soc: number[]
-  net_load: number[]
+  demand?: number[]
+  pv?: number[]
+  grid_import?: number[]
+  grid_export?: number[]
+  battery_charge?: number[]
+  battery_discharge?: number[]
+  soc?: number[]
+  net_load?: number[]
 }
 
 /** Monthly aggregated datum consumed by the ECharts visualisation card. */
@@ -89,7 +92,7 @@ function sliceAvg(arr: readonly number[] | null | undefined, start: number, end:
  * Shorter arrays (e.g. preview data) are handled gracefully — missing hours are
  * treated as 0 by the slice/avg logic.
  */
-export function hourlyToMonthlyChartData(series: Partial<TroefSeries> | null | undefined): MonthlyChartDatum[] {
+export function hourlyToMonthlyChartData(series: TroefSeries | null | undefined): MonthlyChartDatum[] {
   let offset = 0
   return VIZ_MONTHS.map((month, i) => {
     const hours = MONTH_HOURS[i]
@@ -123,11 +126,42 @@ interface TroefKpis {
   cost: number
 }
 
+/** Where one input profile of a run came from; `file` is the name of the uploaded or sample file. */
+interface TroefRunInput {
+  source: 'upload' | 'sample' | 'building' | 'none'
+  file?: string
+}
+
 /** Full per-simulation result block from a TROEF run. */
 export interface TroefSimResult {
   kpis: TroefKpis
   series: TroefSeries
   hidden_fields: Record<string, unknown>
+  /** Absent on runs stored before the backend recorded it. */
+  inputs?: { demand: TroefRunInput; pv: TroefRunInput }
+  /** SoC (0–1) a rule-based run started the year with; see `batteryWasResetDaily`. */
+  soc_start?: number
+}
+
+export const BATTERY_RESET_EXPLANATION =
+  'An older calculation put the battery back to a fixed charge every day, so costs and KPIs can look better than they are. Run the experiment again for correct results.'
+
+/**
+ * Whether a stored result comes from the older rule-based calculation, which put the battery back to a fixed
+ * charge every midnight. Results that carry the charge over have `soc_start`; AI dispatch and community runs
+ * never reset it, and without any battery flow the reset changed nothing.
+ */
+export function batteryWasResetDaily(result: TroefSimResult): boolean {
+  if (
+    typeof result.soc_start === 'number' ||
+    result.hidden_fields?.algorithm === 'ai_dispatch' ||
+    Object.hasOwn(result, 'lec_series')
+  ) {
+    return false
+  }
+  return [result.series.battery_charge, result.series.battery_discharge].some(
+    (flow) => Array.isArray(flow) && flow.some((kw) => kw > 0),
+  )
 }
 
 /**

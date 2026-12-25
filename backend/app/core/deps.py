@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Final
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,6 +24,7 @@ from app.models.workspace import Workspace, WorkspaceMember
 bearer: Final[HTTPBearer] = HTTPBearer()
 optional_bearer: Final[HTTPBearer] = HTTPBearer(auto_error=False)
 _BEARER_AUTH_HEADERS: Final[dict[str, str]] = {"WWW-Authenticate": "Bearer"}
+_READ_METHODS: Final[frozenset[str]] = frozenset({"GET", "HEAD", "OPTIONS"})
 _WORKSPACE_ADMIN_ROLES: Final[frozenset[WorkspaceRole]] = frozenset(
     {WorkspaceRole.OWNER, WorkspaceRole.ADMIN}
 )
@@ -38,6 +39,7 @@ def _parse_user_id(raw_subject: str | None) -> int | None:
 
 
 async def _resolve_authenticated_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None,
     db: AsyncSession,
 ) -> User:
@@ -107,6 +109,11 @@ async def _resolve_authenticated_user(
             .values(last_used_at=now)
         )
         await db.commit()
+        if request.method not in _READ_METHODS and "write" not in pat.scopes:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This access token is read-only; the request needs the write scope",
+            )
         return pat_user
 
     raw_user_id = verify_token(token)
@@ -129,14 +136,34 @@ async def _resolve_authenticated_user(
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(bearer),
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Resolve and return the authenticated user from the Bearer JWT."""
-    return await _resolve_authenticated_user(credentials, db)
+    """Return the user of a login session or a personal access token.
+
+    An access token without the ``write`` scope is refused on methods that write.
+    """
+    return await _resolve_authenticated_user(request, credentials, db)
+
+
+async def get_session_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer),
+    current_user: User = Depends(get_current_user),
+) -> User:
+    """Return the user of a login session; personal access tokens are refused."""
+    if credentials is not None and credentials.credentials.strip().startswith(
+        PAT_PREFIX
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access tokens cannot be used here; sign in with your account",
+        )
+    return current_user
 
 
 async def get_optional_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(optional_bearer),
     db: AsyncSession = Depends(get_db),
 ) -> User | None:
@@ -146,7 +173,7 @@ async def get_optional_current_user(
     """
     if credentials is None:
         return None
-    return await _resolve_authenticated_user(credentials, db)
+    return await _resolve_authenticated_user(request, credentials, db)
 
 
 async def require_admin(
@@ -220,6 +247,7 @@ __all__ = [
     "bearer",
     "optional_bearer",
     "get_current_user",
+    "get_session_user",
     "get_optional_current_user",
     "require_admin",
     "get_current_workspace",

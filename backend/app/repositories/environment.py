@@ -82,9 +82,16 @@ async def get_environment(
     *,
     user_id: int | None = None,
     workspace_id: int | None = None,
+    for_update: bool = False,
 ) -> Environment | None:
-    """Fetch an environment by ID, optionally scoped by owner or workspace."""
+    """Fetch an environment by ID, optionally scoped by owner or workspace.
+
+    With ``for_update`` the row stays locked until the transaction ends, and an instance
+    that the session already holds is refreshed to what the lock protects.
+    """
     stmt = select(Environment).where(Environment.id == environment_id)
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     if user_id is not None:
         stmt = stmt.where(Environment.user_id == user_id)
     if workspace_id is not None:

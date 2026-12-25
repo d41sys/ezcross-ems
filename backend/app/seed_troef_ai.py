@@ -9,10 +9,10 @@ Run:
 from __future__ import annotations
 
 import asyncio
-import shutil
 from pathlib import Path
 from typing import Any
 
+from fastapi import UploadFile
 from sqlalchemy import delete, select, update
 
 from app.core.database import AsyncSessionLocal
@@ -35,6 +35,7 @@ from app.repositories.building_timeseries import upsert_building_timeseries
 from app.repositories.environment_run import create_environment_run
 from app.services.config_service import ConfigService
 from app.services.csv_parser import parse_demand_csv, parse_pv_generation_csv
+from app.services.environment_file_storage import store_environment_input_file
 from app.services.environment_run_runner import run_environment_run
 
 _DEMO_EMAIL = "demo@digires.eu"
@@ -47,10 +48,6 @@ _DATA_DIR = _ROOT / "TROEF_DT_Platform" / "data"
 _DEMAND_CSV = _DATA_DIR / "ori_data" / "2_demand.csv"
 _PV_CSV = _DATA_DIR / "ori_data" / "2_production.csv"
 _PRICE_CSV = _DATA_DIR / "Day_ahead_price_2021.csv"
-_RUNTIME_DATA_DIR = _ROOT / "uploads" / "seed" / "ai_dispatch"
-_RUNTIME_DEMAND_CSV = _RUNTIME_DATA_DIR / _DEMAND_CSV.name
-_RUNTIME_PV_CSV = _RUNTIME_DATA_DIR / _PV_CSV.name
-_RUNTIME_PRICE_CSV = _RUNTIME_DATA_DIR / _PRICE_CSV.name
 _BUILDING_NAME = "AI Building"
 _BATTERY_CAPACITY_KWH = 200.0
 _BATTERY_POWER_KW = 100.0
@@ -97,24 +94,6 @@ def _metadata() -> dict[str, Any]:
             "hasBoiler": False,
             "nodeStates": {},
             "nodePositions": {},
-        },
-        "asset_files": {
-            "electricity_demand_csv": {
-                "name": _RUNTIME_DEMAND_CSV.name,
-                "path": str(_RUNTIME_DEMAND_CSV),
-                "kind": "demand",
-            },
-            "pv_generation_csv": {
-                "name": _RUNTIME_PV_CSV.name,
-                "path": str(_RUNTIME_PV_CSV),
-                "kind": "production",
-            },
-            "day_ahead_price_csv": {
-                "name": _RUNTIME_PRICE_CSV.name,
-                "path": str(_RUNTIME_PRICE_CSV),
-                "kind": "price",
-                "unit": "EUR/MWh",
-            },
         },
         "simulation_rows": [
             {
@@ -299,14 +278,14 @@ async def _clear_battery_parameters(db: Any, *, asset: Asset) -> None:
     await db.commit()
 
 
-def _prepare_runtime_data() -> None:
-    _RUNTIME_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    for source, target in (
-        (_DEMAND_CSV, _RUNTIME_DEMAND_CSV),
-        (_PV_CSV, _RUNTIME_PV_CSV),
-        (_PRICE_CSV, _RUNTIME_PRICE_CSV),
-    ):
-        shutil.copyfile(source, target)
+async def _upload_prices(db: Any, env: Environment) -> None:
+    with _PRICE_CSV.open("rb") as prices:
+        await store_environment_input_file(
+            environment_id=env.id,
+            category="price",
+            upload=UploadFile(prices, filename=_PRICE_CSV.name),
+            db=db,
+        )
 
 
 async def seed_and_run() -> None:
@@ -315,7 +294,6 @@ async def seed_and_run() -> None:
             raise FileNotFoundError(path)
 
     user = await _upsert_demo_user()
-    _prepare_runtime_data()
     metadata = _metadata()
 
     async with AsyncSessionLocal() as db:
@@ -384,10 +362,18 @@ async def seed_and_run() -> None:
         building_info = dict(patched_metadata.get("building_info", {}))
         building_info["groupBuildingId"] = str(building.id)
         patched_metadata["building_info"] = building_info
+        # The run reads the profiles stored for this building.
+        patched_metadata["scope"] = {
+            "kind": "building",
+            "id": building.id,
+            "name": building.name,
+            "buildingIds": [building.id],
+        }
         env.metadata_ = patched_metadata
         await db.commit()
+        await _upload_prices(db, env)
         await db.refresh(env)
-        metadata = patched_metadata
+        metadata = dict(env.metadata_ or {})
         await db.execute(
             update(EnvironmentRun)
             .where(EnvironmentRun.environment_id == env.id)

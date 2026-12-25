@@ -7,12 +7,14 @@ import {
   createEnvironmentRun,
   getEnvironment,
   getEnvironmentRun,
+  getRunBatteryFlows,
   getScenarios,
   listEnvironmentRuns,
   type Environment,
   type EnvironmentRun,
 } from '@/lib/api'
 import type * as ApiModule from '@/lib/api'
+import type { TroefSeries } from '@/lib/visualization-utils'
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -30,6 +32,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listEnvironmentRuns: vi.fn(),
   createEnvironmentRun: vi.fn(),
   getEnvironmentRun: vi.fn(),
+  getRunBatteryFlows: vi.fn(),
 }))
 
 const environment: Environment = {
@@ -103,11 +106,13 @@ function completedTwoScenarioRun(): EnvironmentRun {
       'row-1': {
         kpis: { sc: 0.72, ss: 0.30, bess: 0.45, fp: 0.25, cap: 15, cost: 20000 },
         series: makeTroefSeries(),
+        soc_start: 0.5,
         hidden_fields: {},
       },
       'row-2': {
         kpis: { sc: 0.80, ss: 0.27, bess: 0.60, fp: 0.25, cap: 30, cost: 24500 },
         series: makeTroefSeries(),
+        soc_start: 0.5,
         hidden_fields: {},
       },
     },
@@ -199,6 +204,120 @@ describe('EnvironmentVisualizationClient', () => {
     // KPI sheet should display Stored run badge
     fireEvent.click(screen.getByRole('button', { name: 'Run KPIs for Baseline' }))
     expect(await screen.findByText('Stored run')).toBeInTheDocument()
+  })
+
+  it('says which stored results used sample files or had no PV file', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    const sampleRun = completedTwoScenarioRun()
+    const results = sampleRun.result_summary as Record<string, Record<string, unknown>>
+    results['row-1'].inputs = { demand: { source: 'upload', file: 'mine.csv' }, pv: { source: 'none' } }
+    results['row-2'].inputs = {
+      demand: { source: 'sample', file: 'demand_kw.csv' },
+      pv: { source: 'sample', file: 'pv_kw.csv' },
+    }
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([sampleRun])
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    expect(await screen.findByText('Hourly dispatch · 2025 · 30 kWh battery · sample demand and PV')).toBeInTheDocument()
+    expect(screen.getByText('Hourly dispatch · 2025 · 15 kWh battery · no PV file, counted as 0')).toBeInTheDocument()
+    expect(screen.getAllByText('Sample data')).toHaveLength(1)
+  })
+
+  it('names the stored result that comes from the calculation that reset the battery every day', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    const oldRun = completedTwoScenarioRun()
+    delete (oldRun.result_summary as Record<string, Record<string, unknown>>)['row-2'].soc_start
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([oldRun])
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    expect(await screen.findByText('Hourly dispatch · 2025 · 30 kWh battery · battery reset every day')).toBeInTheDocument()
+    expect(screen.getByText('Hourly dispatch · 2025 · 15 kWh battery')).toBeInTheDocument()
+    expect(screen.getAllByText('Battery reset every day')).toHaveLength(1)
+  })
+
+  it('splits the net battery line by direction on request and keeps it when the run cannot be split', async () => {
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([completedTwoScenarioRun()])
+    vi.mocked(getRunBatteryFlows).mockImplementation(async (_token, _envId, _runId, simulationId) =>
+      simulationId === 'row-1'
+        ? {
+            flows: {
+              pv_to_battery: [0, 0, 2, 0],
+              grid_to_battery: [0, 0, 0, 0],
+              battery_to_demand: [0, 0, 0, 1],
+              battery_to_grid: [0, 0, 0, 0],
+            },
+            reason: null,
+            failed_hours: 0,
+          }
+        : { flows: null, reason: 'power_balance', failed_hours: 1200 },
+    )
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    const netLines = () => screen.queryAllByRole('button', { name: 'Toggle Battery visibility' })
+    const split = await screen.findByRole('button', { name: 'Battery flows for Baseline' })
+    expect(netLines()).toHaveLength(2)
+    expect(getRunBatteryFlows).not.toHaveBeenCalled()
+
+    fireEvent.click(split)
+    expect(await screen.findByRole('button', { name: 'Toggle PV → battery visibility' })).toHaveTextContent('2.0 kWh')
+    expect(screen.getByRole('button', { name: 'Toggle Grid → battery visibility' })).toHaveTextContent('0 kWh')
+    expect(screen.getByText(/split by convention, not measured/)).toBeInTheDocument()
+    expect(netLines()).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Battery flows for High BESS' }))
+    expect(await screen.findByText(/Not split by direction.*1,200 hours/)).toBeInTheDocument()
+    expect(netLines()).toHaveLength(1)
+
+    fireEvent.click(split)
+    expect(netLines()).toHaveLength(2)
+  })
+
+  it.each([
+    ['soc', 'SoC'],
+    ['pv', 'PV generation'],
+    ['grid_import', 'Grid'],
+    ['grid_export', 'Grid'],
+    ['battery_charge', 'Battery'],
+    ['battery_discharge', 'Battery'],
+  ] as const)('draws the other lines and says why there is no split when a run did not store %s', async (missing, line) => {
+    const stored = completedTwoScenarioRun()
+    const series: TroefSeries = makeTroefSeries()
+    delete series[missing]
+    stored.selected_simulation_ids = ['row-1']
+    stored.result_summary = {
+      'row-1': { kpis: { sc: 0.72, ss: 0.3, bess: 0.45, fp: 0.25, cap: 15, cost: 20000 }, series, hidden_fields: {} },
+    } as EnvironmentRun['result_summary']
+    vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
+    vi.mocked(listEnvironmentRuns).mockResolvedValue([stored])
+    vi.mocked(getRunBatteryFlows).mockResolvedValue({ flows: null, reason: 'incomplete', failed_hours: 0 })
+    render(
+      <HeaderStateProvider>
+        <EnvironmentVisualizationClient id="3" />
+      </HeaderStateProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Battery flows for Baseline' }))
+    expect(await screen.findByText(/Not split by direction.*missing from this run/)).toBeInTheDocument()
+    const chart = within(screen.getAllByLabelText('Chart series filter')[0])
+    const drawn = chart.getAllByRole('button').map((button) => button.getAttribute('aria-label'))
+    expect(drawn).toEqual(
+      ['PV generation', 'Base load', 'Grid', 'Battery', 'SoC']
+        .filter((label) => label !== line)
+        .map((label) => `Toggle ${label} visibility`),
+    )
   })
 
   it('renders an inline CTA linking to the environment when no experiments exist', async () => {

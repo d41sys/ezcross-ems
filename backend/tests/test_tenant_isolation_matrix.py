@@ -598,6 +598,12 @@ async def test_environment_and_run_export_isolation(client: AsyncClient) -> None
                 f"/api/v1/environments/{t.env_a}/runs/{t.run_a}",
             ),
             RequestSpec(
+                "GET environment run battery flows",
+                "GET",
+                f"/api/v1/environments/{t.env_a}/runs/{t.run_a}/battery-flows"
+                "?simulation_id=1",
+            ),
+            RequestSpec(
                 "GET environment run export",
                 "GET",
                 f"/api/v1/environments/{t.env_a}/runs/{t.run_a}/export",
@@ -1103,6 +1109,23 @@ async def test_simulation_isolation_across_core_xai_compliance_and_rules(
         client,
         t.intruder_headers,
         [
+            RequestSpec(
+                "GET environment simulations",
+                "GET",
+                f"/api/v1/environments/{t.env_a}/simulations",
+            ),
+            RequestSpec(
+                "POST environment simulation",
+                "POST",
+                f"/api/v1/environments/{t.env_a}/simulations",
+                json={"name": "Injected", "building_id": t.bldg_a},
+            ),
+            RequestSpec(
+                "POST own environment simulation of a foreign building",
+                "POST",
+                f"/api/v1/environments/{t.env_b}/simulations",
+                json={"name": "Injected", "building_id": t.bldg_a},
+            ),
             RequestSpec(
                 "GET strategy simulations",
                 "GET",

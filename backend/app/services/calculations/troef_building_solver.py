@@ -2,7 +2,8 @@
 
 Implements a greedy daily dispatch that faithfully reproduces the TROEF
 building model behaviour:
-- 24-hour horizon, solved day-by-day across the full year
+- 24-hour horizon, solved day-by-day across the full year; the battery starts each
+  day with the charge the day before left in it
 - Battery charges during PV surplus, discharges during demand deficit
 - Import/export are capped at sim_power_contract
 - Battery operation is bounded by capacity, rate limit, SoC bounds, and
@@ -161,7 +162,7 @@ class SolverParams:
     bat_cycle: int  # max daily cycle count
     soc_max: float  # fraction 0..1
     soc_min: float  # fraction 0..1
-    soc_last: float  # desired end-of-day SoC fraction
+    soc_last: float  # SoC fraction the battery starts with
     sim_power_use: float  # fraction of battery capacity usable (0..1)
     sim_power_contract: float  # kW — grid connection limit
     bat_cap: float  # base battery capacity [kWh] before factor
@@ -251,6 +252,7 @@ def solve_day(
     demand: np.ndarray,
     pv: np.ndarray,
     params: SolverParams,
+    soc_start: float | None = None,
 ) -> DailyDispatchResult:
     """Solve one 24-hour day using a greedy rule-based dispatch.
 
@@ -258,6 +260,7 @@ def solve_day(
         demand: Hourly demand profile [kW], length 24.
         pv: Hourly PV generation profile [kW], length 24, before pv_factor.
         params: SolverParams instance.
+        soc_start: SoC fraction before the first hour; ``params.soc_last`` when omitted.
 
     Returns:
         DailyDispatchResult with hourly arrays of length 24.
@@ -287,9 +290,11 @@ def solve_day(
     p_imp = np.zeros(horizon, dtype=np.float64)
     p_exp = np.zeros(horizon, dtype=np.float64)
 
-    # TROEF defaults initial SoC to 0.5, clamped to valid [soc_min, soc_max]
-    soc_current = _clean_zero(
-        max(validated_params.soc_min, min(validated_params.soc_max, 0.5))
+    if soc_start is None:
+        soc_start = validated_params.soc_last
+    soc_current = _coerce_finite_float(soc_start, "soc_start", allow_negative=False)
+    soc_current = max(
+        validated_params.soc_min, min(validated_params.soc_max, soc_current)
     )
 
     # Daily cycle budget [kWh]: sum(b_ch + b_dis) / cap_b <= bat_cycle * sim_power_use
@@ -407,11 +412,15 @@ def solve_year(
         )
 
     results: list[DailyDispatchResult] = []
+    soc_start: float | None = None
     for day in range(365):
         start = day * 24
         end = start + 24
-        result = solve_day(demand_arr[start:end], pv_arr[start:end], validated_params)
+        result = solve_day(
+            demand_arr[start:end], pv_arr[start:end], validated_params, soc_start
+        )
         results.append(result)
+        soc_start = float(result.SOC[-1])
     return results
 
 

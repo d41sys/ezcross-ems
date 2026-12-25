@@ -4,7 +4,7 @@
  */
 
 import type { EnvironmentRun } from '@/lib/api'
-import { extractTroefSimResult, type TroefSeries } from '@/lib/visualization-utils'
+import { batteryWasResetDaily, extractTroefSimResult, type TroefSeries } from '@/lib/visualization-utils'
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const HOUR_MS = 3_600_000
@@ -46,9 +46,24 @@ interface HourlyRunConfig {
   socUnit: 'fraction' | 'kwh'
 }
 
+/** Which stored result an hourly run was read from. */
+export interface HourlyRunSource {
+  environmentId: number
+  runId: number
+  simulationId: string
+}
+
 export interface HourlyRun {
-  series: TroefSeries
+  source: HourlyRunSource
+  /** Always has demand: a result without it is not an hourly run. */
+  series: TroefSeries & { demand: number[] }
   config: HourlyRunConfig
+  /** The inputs that were the demo site's sample files ("demand and PV"); null when none were. */
+  sampleInputs: string | null
+  /** The site had no PV file, so the run counted PV as zero. */
+  withoutPvFile: boolean
+  /** The run used the older calculation that reset the battery every day. */
+  batteryResetDaily: boolean
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -66,7 +81,8 @@ export function extractHourlyRun(
   fallbackRow?: Record<string, unknown> | null,
 ): HourlyRun | null {
   const result = extractTroefSimResult(run.result_summary, rowId)
-  if (!result || !Array.isArray(result.series.demand) || result.series.demand.length === 0) {
+  const demand = result?.series.demand
+  if (!result || !Array.isArray(demand) || demand.length === 0) {
     return null
   }
 
@@ -111,8 +127,17 @@ export function extractHourlyRun(
       ? 'kwh'
       : 'fraction'
 
+  const sampleInputs = [
+    result.inputs?.demand?.source === 'sample' ? 'demand' : null,
+    result.inputs?.pv?.source === 'sample' ? 'PV' : null,
+  ].filter(Boolean)
+
   return {
-    series: result.series,
+    source: { environmentId: run.environment_id, runId: run.id, simulationId: rowId },
+    series: { ...result.series, demand },
+    sampleInputs: sampleInputs.length > 0 ? sampleInputs.join(' and ') : null,
+    withoutPvFile: result.inputs?.pv?.source === 'none',
+    batteryResetDaily: batteryWasResetDaily(result),
     config: {
       year: Math.trunc(read('year') ?? DEFAULT_SIMULATION_YEAR),
       // The run's own installed capacity first; the row's scale × capacity is what the backend multiplies.

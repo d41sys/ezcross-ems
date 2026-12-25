@@ -15,9 +15,9 @@ All external I/O is async; pure calculation helpers are synchronous.
 from __future__ import annotations
 
 import copy
+import io
 import logging
 import math
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -36,20 +36,26 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import ProfileKind, SimulationStatus
+from app.models.environment import Environment
 from app.models.environment_run import EnvironmentRun
 from app.repositories import building as building_repo
 from app.repositories import building_timeseries as timeseries_repo
+from app.repositories import environment as environment_repo
 from app.repositories import environment_run as run_repo
+from app.repositories import user as user_repo
 from app.services.calculations.troef_building_kpis import KpiResult, compute_kpis
 from app.services.calculations.troef_building_solver import SolverParams, solve_year
+from app.services.environment_file_storage import read_environment_input_file
 from app.services.troef.building_inputs import map_metadata_to_runtime_input
 from app.services.troef.lec_runner import TROEF_LEC_ALGORITHM, execute_lec_run
 from app.services.troef.schemas import TroefBuildingRuntimeInput
+from app.services.troef.site_profiles import (
+    DEMO_ACCOUNT_EMAIL,
+    SiteProfile,
+    load_site_profiles,
+)
 
 logger = logging.getLogger(__name__)
-
-# Type alias for an injectable CSV loader (path → 8760-length numpy array).
-CsvLoader = Callable[[str], np.ndarray]
 
 AI_DISPATCH_ALGORITHMS = {"ai_dispatch", "ai dispatch"}
 DEFAULT_IMPORT_PRICE_EUR_KWH = 0.25
@@ -149,8 +155,8 @@ def _round_series_2(arr: np.ndarray, name: str) -> list[float]:
     return [round(float(v), 2) for v in arr]
 
 
-def _default_csv_loader(path: str) -> np.ndarray:
-    """Load a single-column hourly CSV and return an 8760 float array.
+def _read_hourly_csv(content: bytes) -> np.ndarray:
+    """Read a single-column hourly CSV into an 8760 float array.
 
     Expects the file to have one numeric column (kWh or kW per hour).
     Timestamped sub-hourly files are resampled to hourly means, then padded
@@ -158,7 +164,7 @@ def _default_csv_loader(path: str) -> np.ndarray:
     """
     import pandas as pd
 
-    df = pd.read_csv(path, header=0)
+    df = pd.read_csv(io.BytesIO(content), header=0)
     if df.empty or len(df.columns) == 0:
         return np.zeros(_HOURS_PER_YEAR, dtype=float)
 
@@ -198,26 +204,17 @@ def _is_ai_dispatch_algorithm(algorithm: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 
-async def run_environment_run(
-    run_id: int,
-    db: AsyncSession,
-    *,
-    csv_loader: CsvLoader | None = None,
-) -> None:
+async def run_environment_run(run_id: int, db: AsyncSession) -> None:
     """Execute a TROEF environment run end-to-end and persist results.
 
     Args:
         run_id: Primary key of the EnvironmentRun to execute.
         db: Async SQLAlchemy session.
-        csv_loader: Optional injectable loader for CSV profiles. Defaults to
-            _default_csv_loader (reads from disk). Inject a mock in tests.
 
     The run's status field transitions:  PENDING → RUNNING → COMPLETED / FAILED.
     Results are written to result_summary as a JSON-serialisable dict keyed by
     simulation row id.
     """
-    loader = csv_loader or _default_csv_loader
-
     run = await run_repo.get_environment_run(db, run_id)
     if run is None:
         raise ValueError(f"EnvironmentRun {run_id} not found")
@@ -227,7 +224,7 @@ async def run_environment_run(
     )
 
     try:
-        result_summary = await _execute_run(run, db, loader)
+        result_summary = await _execute_run(run, db)
         await run_repo.update_environment_run_results(
             db,
             run,
@@ -376,9 +373,17 @@ async def _load_scoped_profiles(
     return _validate_profile_pair(building_id, year, demand_ts, pv_ts)
 
 
-async def _execute_run(
-    run: EnvironmentRun, db: AsyncSession, loader: CsvLoader
-) -> dict[str, Any]:
+async def _load_site_profiles(
+    db: AsyncSession, environment: Environment
+) -> tuple[SiteProfile, SiteProfile]:
+    owner = await user_repo.get_user_by_id(db, environment.user_id)
+    return load_site_profiles(
+        environment,
+        is_demo_account=owner is not None and owner.email == DEMO_ACCOUNT_EMAIL,
+    )
+
+
+async def _execute_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, Any]:
     """Run the solver for each selected simulation row and collect KPIs."""
     raw_metadata: Any = run.input_metadata_snapshot
     if raw_metadata is not None and not isinstance(raw_metadata, dict):
@@ -432,6 +437,13 @@ async def _execute_run(
                 f" environment {run.environment_id}"
             )
 
+    environment = await environment_repo.get_environment(db, run.environment_id)
+    if environment is None:
+        raise ValueError(f"Environment {run.environment_id} not found")
+    is_ai_dispatch = _is_ai_dispatch_algorithm(run.algorithm)
+    price_values = _load_uploaded_prices(environment) if is_ai_dispatch else None
+    site_profiles: tuple[SiteProfile, SiteProfile] | None = None
+
     by_simulation_id: dict[str, Any] = {}
     profiles_by_year: dict[int, tuple[np.ndarray, np.ndarray]] = {}
     resolved_years: dict[str, int] = {}
@@ -479,40 +491,37 @@ async def _execute_run(
             continue
 
         row_copy = copy.deepcopy(row)
-        profiles: tuple[np.ndarray, np.ndarray] | None = None
         if building_id is not None:
             year = resolved_years[row_id]
             if year not in profiles_by_year:
                 profiles_by_year[year] = await _load_scoped_profiles(
                     db, building_id, year
                 )
-            cached_demand, cached_pv = profiles_by_year[year]
-            profiles = (cached_demand.copy(), cached_pv.copy())
-
-        if _is_ai_dispatch_algorithm(run.algorithm):
-            kpi_dict = _solve_single_row_ai(
-                run.environment_id,
-                row_id,
-                row_copy,
-                metadata,
-                loader,
-                profiles,
+            demand, pv = (
+                SiteProfile(values, "building") for values in profiles_by_year[year]
             )
         else:
-            kpi_dict = _solve_single_row(
-                run.environment_id,
-                row_id,
-                row_copy,
-                metadata,
-                loader,
-                profiles,
+            if site_profiles is None:
+                site_profiles = await _load_site_profiles(db, environment)
+            demand, pv = site_profiles
+
+        # The solvers validate and copy the arrays, so rows can share them.
+        profiles = (demand.values, pv.values)
+        if is_ai_dispatch:
+            row_result = _solve_single_row_ai(
+                run.environment_id, row_id, row_copy, metadata, profiles, price_values
             )
-        by_simulation_id[row_id] = kpi_dict
+        else:
+            row_result = _solve_single_row(
+                run.environment_id, row_id, row_copy, metadata, profiles
+            )
+        row_result["inputs"] = {"demand": demand.describe(), "pv": pv.describe()}
+        by_simulation_id[row_id] = row_result
 
     if not by_simulation_id:
         raise ValueError("No selected simulation rows matched the metadata snapshot")
 
-    # TROEF format: { [simId]: { kpis, series, hidden_fields } }
+    # TROEF format: { [simId]: { kpis, series, hidden_fields, inputs } }
     # (frontend extractTroefSimResult expects this shape)
     return by_simulation_id
 
@@ -522,8 +531,7 @@ def _solve_single_row(
     row_id: str,
     row: dict[str, Any],
     metadata: dict[str, Any],
-    loader: CsvLoader,
-    profiles: tuple[np.ndarray, np.ndarray] | None = None,
+    profiles: tuple[np.ndarray, np.ndarray],
 ) -> dict[str, Any]:
     """Map metadata to runtime params, solve the year, and return KPI dict."""
     runtime = map_metadata_to_runtime_input(
@@ -553,6 +561,7 @@ def _solve_single_row(
     sim_power_use = _normalise_fraction(runtime.sim_power_use, name="sim_power_use")
     if soc_min > soc_max:
         raise ValueError(f"soc_min ({soc_min}) must be <= soc_max ({soc_max})")
+    soc_start = max(soc_min, min(soc_max, soc_last))
 
     bat_cap_kwh = bat_cap * bat_factor
     if bat_cap_kwh > 0.0 and bat_lim_rate > 0.0:
@@ -561,14 +570,7 @@ def _solve_single_row(
                 "Battery charge/discharge efficiencies must be > 0 when battery is active"
             )
 
-    raw_demand, raw_pv = (
-        profiles
-        if profiles is not None
-        else (
-            loader(runtime.demand_csv_path),
-            loader(runtime.pv_csv_path),
-        )
-    )
+    raw_demand, raw_pv = profiles
     demand = _validate_profile_array(
         raw_demand, "demand", expected_length=_HOURS_PER_YEAR
     )
@@ -581,7 +583,7 @@ def _solve_single_row(
         bat_cycle=runtime.bat_cycle,
         soc_max=soc_max,
         soc_min=soc_min,
-        soc_last=soc_last,
+        soc_last=soc_start,
         sim_power_use=sim_power_use,
         sim_power_contract=sim_power_contract,
         bat_cap=bat_cap,
@@ -624,9 +626,12 @@ def _solve_single_row(
             "grid_export": _round_series_2(p_exp, "grid_export"),
             "battery_charge": _round_series_2(b_ch, "battery_charge"),
             "battery_discharge": _round_series_2(b_dis, "battery_discharge"),
-            "soc": _round_series_2(soc, "soc"),
+            # A fraction: two decimals would be steps of 1% of the battery.
+            "soc": [round(float(v), 4) for v in soc],
             "net_load": _round_series_2(net, "net_load"),
         },
+        # Runs stored without it refilled the battery to a fixed level every midnight.
+        "soc_start": round(soc_start, 4),
         "hidden_fields": {},
     }
 
@@ -688,27 +693,17 @@ def _build_engine_battery(runtime: TroefBuildingRuntimeInput) -> Battery | None:
     )
 
 
-def _metadata_file_path(metadata: dict[str, Any], key: str) -> str | None:
-    asset_files = metadata.get("asset_files")
-    if not isinstance(asset_files, dict):
-        return None
-    file_info = asset_files.get(key)
-    if not isinstance(file_info, dict):
-        return None
-    path = file_info.get("path") or file_info.get("filePath")
-    return path if isinstance(path, str) and path else None
+def _load_uploaded_prices(environment: Environment) -> np.ndarray | None:
+    """Hourly prices of the environment's own price file, if it has one."""
+    stored = read_environment_input_file(environment, "price")
+    return _read_hourly_csv(stored.content) if stored is not None else None
 
 
-def _price_series_from_metadata(
-    metadata: dict[str, Any],
-    loader: CsvLoader,
-    horizon: int,
-) -> np.ndarray:
+def _import_price_series(price_values: np.ndarray | None, horizon: int) -> np.ndarray:
     validated_horizon = _require_positive_int(horizon, "horizon")
-    price_path = _metadata_file_path(metadata, "day_ahead_price_csv")
-    if price_path is None:
+    if price_values is None:
         return np.full(validated_horizon, DEFAULT_IMPORT_PRICE_EUR_KWH, dtype=float)
-    raw_loaded = np.asarray(loader(price_path), dtype=float).reshape(-1)
+    raw_loaded = np.asarray(price_values, dtype=float).reshape(-1)
     if raw_loaded.size == 0:
         return np.full(validated_horizon, DEFAULT_IMPORT_PRICE_EUR_KWH, dtype=float)
     if not bool(np.all(np.isfinite(raw_loaded))):
@@ -729,8 +724,8 @@ def _solve_single_row_ai(
     row_id: str,
     row: dict[str, Any],
     metadata: dict[str, Any],
-    loader: CsvLoader,
-    profiles: tuple[np.ndarray, np.ndarray] | None = None,
+    profiles: tuple[np.ndarray, np.ndarray],
+    price_values: np.ndarray | None,
 ) -> dict[str, Any]:
     """Run ezcross-engine AI dispatch for one environment simulation row."""
     runtime = map_metadata_to_runtime_input(
@@ -746,20 +741,13 @@ def _solve_single_row_ai(
     bat_cap = _require_finite_float(runtime.bat_cap, "bat_cap", min_value=0.0)
     bat_factor = _require_finite_float(runtime.bat_factor, "bat_factor", min_value=0.0)
 
-    raw_demand, raw_pv = (
-        profiles
-        if profiles is not None
-        else (
-            loader(runtime.demand_csv_path),
-            loader(runtime.pv_csv_path),
-        )
-    )
+    raw_demand, raw_pv = profiles
     demand = _validate_profile_array(raw_demand, "demand")
     horizon = len(demand)
     pv_raw = _validate_profile_array(raw_pv, "pv", expected_length=horizon)
     pv = pv_raw * pv_factor
 
-    import_prices = _price_series_from_metadata(metadata, loader, horizon)
+    import_prices = _import_price_series(price_values, horizon)
     export_prices = np.full(horizon, DEFAULT_EXPORT_PRICE_EUR_KWH, dtype=float)
     battery = _build_engine_battery(runtime)
 

@@ -859,8 +859,10 @@ class TestTroefBuildingSolverHardening:
         res = solve_day(demand, pv, params)
         assert res.P_imp.tolist() == [0.0, 0.0, 0.0, 0.0]
         assert res.P_exp.tolist() == [0.0, 0.0, 0.0, 0.0]
-        assert res.SOC.tolist() == [0.6, 0.6, 0.6, 0.6]
+        assert res.SOC.tolist() == [0.7, 0.7, 0.7, 0.7]
         _assert_no_neg_zero_and_json_safe(res)
+        below_window = _valid_solver_params(soc_min=0.6, soc_max=0.9, soc_last=0.2)
+        assert solve_day(demand, pv, below_window).SOC.tolist() == [0.6] * 4
 
         # Also accepts plain Python lists
         res_list = solve_day([1.0, 2.0], [3.0, 0.0], _valid_solver_params())  # type: ignore[arg-type]
@@ -877,6 +879,29 @@ class TestTroefBuildingSolverHardening:
         assert np.array_equal(demand, demand_copy)
         assert np.array_equal(pv, pv_copy)
         _assert_no_neg_zero_and_json_safe(year_res[0])
+
+    def test_solve_year_carries_the_battery_charge_across_midnight(self) -> None:
+        # 2 kW of demand; PV gives a 3 kW surplus for one hour, on the first day only.
+        demand = np.full(8760, 2.0)
+        pv = np.zeros(8760)
+        pv[22] = 5.0
+        params = _valid_solver_params(soc_min=0.1, soc_max=0.9, soc_last=0.1)
+
+        dark = solve_year(demand, np.zeros(8760), params)
+        assert sum(day.B_dis_est.sum() for day in dark) == 0.0
+
+        days = solve_year(demand, pv, params)
+        charged = np.concatenate([day.B_ch_est for day in days])
+        discharged = np.concatenate([day.B_dis_est for day in days])
+        soc = np.concatenate([day.SOC for day in days])
+        capacity = params.bat_cap * params.bat_factor
+        flow = charged * params.bat_ch_eff - discharged / params.bat_disch_eff
+        assert np.diff(soc, prepend=0.1) == pytest.approx(flow / capacity, abs=1e-9)
+        # The second day only gives back what the first one stored.
+        assert days[1].B_dis_est.sum() > 0.0
+        assert discharged.sum() == pytest.approx(
+            charged.sum() * params.bat_ch_eff * params.bat_disch_eff
+        )
 
     def test_solve_day_and_year_reject_invalid_inputs(self) -> None:
         params = _valid_solver_params()
