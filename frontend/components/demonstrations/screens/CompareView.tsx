@@ -353,7 +353,8 @@ export function CompareView({ token }: { token: string }) {
                 const baselineVal = baselineIndex >= 0 ? vals[baselineIndex] : null
                 return (
                   <TableRow key={m.key}>
-                    <TableCell>{m.label}</TableCell>
+                    {/* On a phone the name wraps, so the first run is in view without scrolling. */}
+                    <TableCell className="max-sm:max-w-28 max-sm:whitespace-normal">{m.label}</TableCell>
                     {selected.map((r, i) => {
                       const v = vals[i]
                       const isBest = v != null && best != null && v === best
