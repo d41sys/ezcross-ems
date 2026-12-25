@@ -562,6 +562,10 @@ function VisualizationChartCard({
   const isSampleSeries = hourly == null && data != null
   const sampleInputs = hourly?.sampleInputs ?? null
   const hasSampleDataBadge = sampleInputs != null && showSampleBadge
+  const inputNotes = [
+    sampleInputs ? ` · sample ${sampleInputs}` : '',
+    hourly?.withoutPvFile ? ' · no PV file, counted as 0' : '',
+  ].join('')
   const isSampleKpis = realKpis == null
   const stats = realKpis || data ? buildRunKpiStats(selectedKpis, kpis, realKpis) : []
   const year = hourly?.config.year
@@ -579,7 +583,7 @@ function VisualizationChartCard({
       title={label}
       description={
         hourly
-          ? `Hourly dispatch · ${year} · ${formatNumber(hourly.config.batteryCapacityKwh, 0)} kWh battery${sampleInputs ? ` · sample ${sampleInputs}` : ''}`
+          ? `Hourly dispatch · ${year} · ${formatNumber(hourly.config.batteryCapacityKwh, 0)} kWh battery${inputNotes}`
           : data ? 'Monthly preview — run Plot for hourly results' : 'No hourly dispatch was stored'
       }
       height="fill"
@@ -614,7 +618,7 @@ function VisualizationChartCard({
                     </div>
                     <SheetDescription>
                       {label} · {realKpis ? 'stored run results' : 'estimate until the first run completes'}
-                      {realKpis && sampleInputs ? ` from sample ${sampleInputs}` : ''}
+                      {realKpis ? inputNotes : ''}
                     </SheetDescription>
                   </SheetHeader>
                   <Card className="overflow-hidden">

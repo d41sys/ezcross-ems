@@ -201,7 +201,7 @@ describe('EnvironmentVisualizationClient', () => {
     expect(await screen.findByText('Stored run')).toBeInTheDocument()
   })
 
-  it('marks stored results that were calculated from the sample files', async () => {
+  it('says which stored results used sample files or had no PV file', async () => {
     vi.mocked(getEnvironment).mockResolvedValue(twoScenarioEnvironment)
     const sampleRun = completedTwoScenarioRun()
     const results = sampleRun.result_summary as Record<string, Record<string, unknown>>
@@ -218,7 +218,7 @@ describe('EnvironmentVisualizationClient', () => {
     )
 
     expect(await screen.findByText('Hourly dispatch · 2025 · 30 kWh battery · sample demand and PV')).toBeInTheDocument()
-    expect(screen.getByText('Hourly dispatch · 2025 · 15 kWh battery')).toBeInTheDocument()
+    expect(screen.getByText('Hourly dispatch · 2025 · 15 kWh battery · no PV file, counted as 0')).toBeInTheDocument()
     expect(screen.getAllByText('Sample data')).toHaveLength(1)
   })
 

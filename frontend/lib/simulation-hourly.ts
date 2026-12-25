@@ -51,6 +51,8 @@ export interface HourlyRun {
   config: HourlyRunConfig
   /** The inputs that were the demo site's sample files ("demand and PV"); null when none were. */
   sampleInputs: string | null
+  /** The site had no PV file, so the run counted PV as zero. */
+  withoutPvFile: boolean
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -121,6 +123,7 @@ export function extractHourlyRun(
   return {
     series: result.series,
     sampleInputs: sampleInputs.length > 0 ? sampleInputs.join(' and ') : null,
+    withoutPvFile: result.inputs?.pv?.source === 'none',
     config: {
       year: Math.trunc(read('year') ?? DEFAULT_SIMULATION_YEAR),
       // The run's own installed capacity first; the row's scale × capacity is what the backend multiplies.

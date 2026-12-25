@@ -76,6 +76,7 @@ describe('extractHourlyRun', () => {
       series: HOURLY_SERIES,
       config: { year: 2024, batteryCapacityKwh: 200, socMinPct: 20, socMaxPct: 90, socUnit: 'fraction' },
       sampleInputs: null,
+      withoutPvFile: false,
     })
   })
 
