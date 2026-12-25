@@ -675,7 +675,7 @@ export function DashboardCreateScenarioModal({
               variant="neutral"
               size="compact"
               title="Not used by a community run"
-              description="PV factor, battery size, SoC, power contract and retrofit. The run takes each building’s own PV and battery, and the community’s transformer limit."
+              description="PV factor, battery size, SoC, power contract, thermal demand and retrofit. The run takes each building’s own PV and battery, and the community’s transformer limit."
             />
           ) : null}
 
