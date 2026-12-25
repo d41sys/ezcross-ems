@@ -45,6 +45,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   computePqFeasibleOperatingRegion,
   createSampleDutchLvAdmmRequest,
@@ -307,7 +308,7 @@ export function NetworkFlexWorkbench() {
         if (!cancelled) setEnvironments(envs)
       })
       .catch(() => {
-        // Non-fatal: workbench can still run using labelled Sample preset
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

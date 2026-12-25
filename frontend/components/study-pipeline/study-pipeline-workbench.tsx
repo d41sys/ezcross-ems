@@ -42,6 +42,7 @@ import {
   Text,
   type BadgeVariant,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import {
   getEnvironments,
@@ -211,7 +212,7 @@ export function StudyPipelineWorkbench() {
         if (!cancelled) setEnvironments(envs)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

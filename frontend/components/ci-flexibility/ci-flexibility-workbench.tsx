@@ -46,6 +46,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme, withAlpha, type ChartTheme } from '@/hooks/use-chart-theme'
 import {
   evaluateChillerTes,
@@ -241,7 +242,7 @@ export function CiFlexibilityWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

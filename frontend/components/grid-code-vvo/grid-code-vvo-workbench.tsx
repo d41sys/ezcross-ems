@@ -42,6 +42,7 @@ import {
   Text,
   TransformerWorkbenchIcon,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   buildSampleGridCodeRequest,
   buildSampleOltcVvoRequest,
@@ -137,7 +138,7 @@ export function GridCodeVvoWorkbench() {
         if (!cancelled) setEnvironments(envs)
       })
       .catch(() => {
-        // Environment list is optional; sample presets remain runnable.
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

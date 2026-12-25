@@ -41,6 +41,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   DEFAULT_FRONTIER_RADII_KWH,
   SAMPLE_DRO_BRP_PRESET,
@@ -116,7 +117,7 @@ export function DroDispatchWorkbench() {
         if (alive) setEnvironments(list)
       })
       .catch(() => {
-        if (alive) setEnvironments([])
+        if (alive) showEnvironmentsFailed()
       })
     return () => {
       alive = false

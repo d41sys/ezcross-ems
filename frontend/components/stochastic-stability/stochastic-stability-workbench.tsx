@@ -41,6 +41,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
 import { getEnvironments, type Environment } from '@/lib/api/environments'
 import {
@@ -431,7 +432,7 @@ export function StochasticStabilityWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

@@ -48,6 +48,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   DHN_SAMPLE_PRESETS,
   SECTOR_SAMPLE_PRESETS,
@@ -211,7 +212,7 @@ export function MultiEnergyWorkbench() {
         if (active) setEnvironments(list)
       })
       .catch(() => {
-        if (active) setEnvironments([])
+        if (active) showEnvironmentsFailed()
       })
     return () => {
       active = false

@@ -41,6 +41,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
 import {
   getEnvironments,
@@ -235,7 +236,7 @@ export function TransportHubsWorkbench() {
         if (!cancelled) setEnvironments(envs)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

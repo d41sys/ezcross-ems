@@ -47,6 +47,7 @@ import {
   Text,
   WarningWorkbenchIcon,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   buildStudyManifest,
   createSampleIntradayRedispatchRequest,
@@ -139,7 +140,7 @@ export function RollingHorizonWorkbench() {
         if (!cancelled) setEnvironments(envs)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

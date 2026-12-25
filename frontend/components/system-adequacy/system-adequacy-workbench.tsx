@@ -41,6 +41,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import {
   computeElccSynergy,
@@ -161,7 +162,7 @@ export function SystemAdequacyWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        // Non-blocking: presets remain fully functional without DB environments
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

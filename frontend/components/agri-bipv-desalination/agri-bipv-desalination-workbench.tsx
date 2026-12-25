@@ -42,6 +42,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import {
   buildAgrivoltaicsPreset,
@@ -159,7 +160,7 @@ export function AgriBipvDesalinationWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true
