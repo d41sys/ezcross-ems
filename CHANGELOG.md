@@ -16,6 +16,40 @@
 * **agent:** preserve warning and failure outcomes for tool envelopes without a data payload after the Zod update.
 * **deps:** align the Vitest runner, V8 coverage and Playwright browser provider at 5.0.5 to satisfy their exact peer dependencies.
 
+## [1.3.0](https://github.com/d41sys/ezcross-ems/compare/v1.2.0...v1.3.0) (2026-12-25)
+
+
+### Features
+
+* **agent:** choose the assistant's model and reasoning level ([#530](https://github.com/d41sys/ezcross-ems/issues/530)) ([eb32a77](https://github.com/d41sys/ezcross-ems/commit/eb32a77c113832cf11765bbe4d7c45ba0f3306f3))
+* **agent:** use Codex with ChatGPT sign-in, and Claude Code, over ACP ([#520](https://github.com/d41sys/ezcross-ems/issues/520)) ([95925b1](https://github.com/d41sys/ezcross-ems/commit/95925b12170ae4c7ab838e3b8e08dba8fe3c414c))
+* **environments:** mark results that reset the battery every day ([728d8f1](https://github.com/d41sys/ezcross-ems/commit/728d8f152297744746c7694b191ff085e528d1fc))
+* **environments:** split a run's battery power by direction ([1a0e458](https://github.com/d41sys/ezcross-ems/commit/1a0e4582d750e91671244d76fd2e0e84172f7043))
+* **monitoring:** show where the battery's power comes from and goes ([58c2039](https://github.com/d41sys/ezcross-ems/commit/58c203922b872e7fed6a9e18535f5f16c04d0f94))
+* run the Bun agent by default, with Claude over ACP ([#518](https://github.com/d41sys/ezcross-ems/issues/518)) ([9441f1d](https://github.com/d41sys/ezcross-ems/commit/9441f1d6321a0d2d6a9a9cd2900ef3af4ebc4642))
+* **simulations:** create and list the simulations of an environment in one request ([632168e](https://github.com/d41sys/ezcross-ems/commit/632168ebbffbe5235f9b885e52087aad92c0e92b))
+
+
+### Bug Fixes
+
+* **api:** apply the scopes of personal access tokens ([7b0b8a2](https://github.com/d41sys/ezcross-ems/commit/7b0b8a27a673fefa0e8c1918ee778731eb085f2d))
+* **editor:** ask before deleting a building, community or environment ([da7b494](https://github.com/d41sys/ezcross-ems/commit/da7b494feca7cfc30a5b892f80b53bdbb0889550))
+* **environments:** carry the battery's charge from one day to the next ([0c9d7b9](https://github.com/d41sys/ezcross-ems/commit/0c9d7b9ae4d1d176c9c86cd518f1c8089e0a27ae))
+* **environments:** keep every file when several are uploaded at once ([4ddadfd](https://github.com/d41sys/ezcross-ems/commit/4ddadfd4342b4e056f47325d0806b57ad0638b5d))
+* **environments:** refuse non-finite numbers in the battery flows response ([2b3c2e9](https://github.com/d41sys/ezcross-ems/commit/2b3c2e9798bcd4592e84aff8ced5e7a01c635509))
+* **environments:** run a site on the files uploaded for it ([77004ff](https://github.com/d41sys/ezcross-ems/commit/77004ff50d27bad7d7d3b8e20197fa0b344073aa))
+* **monitoring:** keep the chart when a stored result lacks a series ([e7660f6](https://github.com/d41sys/ezcross-ems/commit/e7660f62fffc8dd5789ebb338f1c858af5a7be42))
+* **monitoring:** keep the plot readable when battery flows add legend lines ([dc7744a](https://github.com/d41sys/ezcross-ems/commit/dc7744a7e8286b9262537c1b237b6d4abcf1d3d3))
+* **monitoring:** say when a run had no PV file ([47b079a](https://github.com/d41sys/ezcross-ems/commit/47b079a6fd6c6d5bf440464dd8eeb5e3e5b95f48))
+* **runs:** apply the PV factor once in building runs ([52d0553](https://github.com/d41sys/ezcross-ems/commit/52d05537bd7752151efbd63436ba302db33cb97a))
+* **runs:** apply the PV factor once in building runs ([9548174](https://github.com/d41sys/ezcross-ems/commit/9548174dccf4c283ec743c1cea72d7cdf1bc2e2c))
+* **simulations:** create an experiment from the Simulations page again ([0f0bb59](https://github.com/d41sys/ezcross-ems/commit/0f0bb5933400f1182c3388c731c0387f65aba81d))
+* **simulations:** create an experiment from the Simulations page again ([14b1c09](https://github.com/d41sys/ezcross-ems/commit/14b1c09d1159c53443682799c0e90a0ac129244a))
+* **simulations:** leave nothing behind when a simulation cannot be queued ([7ad641d](https://github.com/d41sys/ezcross-ems/commit/7ad641d6c9f6154fbf924071b7f726ef43db8f05))
+* **simulations:** say in the form that the grid limit caps the supply ([d946951](https://github.com/d41sys/ezcross-ems/commit/d9469518fdd736e1e848ce833114016d8560b061))
+* **simulations:** show the new experiment when it is created from the view of a single one ([623119a](https://github.com/d41sys/ezcross-ems/commit/623119a235b7089035eb0a740081dd93cb4817b5))
+* **smoke:** never reuse a frontend build made for another backend ([14c8ae4](https://github.com/d41sys/ezcross-ems/commit/14c8ae4d98a574797250e323df39695ce66fba0f))
+
 ## [1.2.0](https://github.com/d41sys/ezcross-ems/compare/v1.1.0...v1.2.0) (2026-12-24)
 
 
