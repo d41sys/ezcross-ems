@@ -576,7 +576,7 @@ def _solve_single_row(
     pv = pv_raw * pv_factor
 
     params = SolverParams(
-        pv_factor=pv_factor,
+        pv_factor=1.0,  # pv is already scaled
         bat_factor=bat_factor,
         bat_cycle=runtime.bat_cycle,
         soc_max=soc_max,

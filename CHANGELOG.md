@@ -8,6 +8,7 @@
 
 ### Bug Fixes
 
+* **runs:** apply a row's PV factor once in building runs, so battery, import and export follow the PV series saved with the run. Earlier runs with a PV factor other than 1 keep their saved numbers; run them again to correct them.
 * **agent:** keep provider stores and default transports in lazy state, with transport-owned conversation IDs and post-commit auth synchronization, avoiding render-time ref access under the upgraded React hooks lint rules.
 * **agent:** preserve warning and failure outcomes for tool envelopes without a data payload after the Zod update.
 * **deps:** align the Vitest runner, V8 coverage and Playwright browser provider at 5.0.5 to satisfy their exact peer dependencies.

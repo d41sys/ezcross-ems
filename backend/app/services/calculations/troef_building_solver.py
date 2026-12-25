@@ -391,7 +391,7 @@ def solve_year(
 
     Args:
         demand: Hourly demand for the year [kW], length 8760.
-        pv: Hourly PV generation for the year [kW], length 8760.
+        pv: Hourly PV generation for the year [kW], length 8760, before pv_factor.
         params: SolverParams instance.
 
     Returns:
@@ -429,7 +429,7 @@ class TroefSolverInput:
     """
 
     demand: list[float]  # kWh per hour
-    pv: list[float]  # kWh per hour, before pv_factor (already scaled by caller)
+    pv: list[float]  # kWh per hour, already scaled by the caller
     prices_import: list[float]  # €/kWh
     prices_export: list[float]  # €/kWh
     bat_cap: float  # kWh installed capacity
