@@ -846,6 +846,11 @@ async def test_profile_from_database_preserves_equator_latitude_and_validates_se
             return_value={(1, profile_kind_cls.DEMAND): demand_ts},
         ),
         patch(
+            "app.services.troef.lec_runner.timeseries_repo.get_buildings_profile_years",
+            new_callable=AsyncMock,
+            return_value={(1, profile_kind_cls.DEMAND): [2024]},
+        ),
+        patch(
             "app.services.troef.lec_runner.asset_repo.get_assets_by_buildings",
             new_callable=AsyncMock,
             return_value=[pv_asset],
@@ -855,7 +860,7 @@ async def test_profile_from_database_preserves_equator_latitude_and_validates_se
             side_effect=_fake_forecast_pv,
         ),
     ):
-        profile = await lec_runner._profile_from_database(
+        profile, _ = await lec_runner._profile_from_database(
             fake_db, environment_id=1, lec_id=2, year=2024
         )
 
@@ -898,6 +903,11 @@ async def test_profile_from_database_preserves_equator_latitude_and_validates_se
                     values=[float("nan")] * 10
                 )
             },
+        ),
+        patch(
+            "app.services.troef.lec_runner.timeseries_repo.get_buildings_profile_years",
+            new_callable=AsyncMock,
+            return_value={(1, profile_kind_cls.DEMAND): [2024]},
         ),
         patch(
             "app.services.troef.lec_runner.asset_repo.get_assets_by_buildings",

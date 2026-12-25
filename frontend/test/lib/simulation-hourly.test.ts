@@ -79,7 +79,56 @@ describe('extractHourlyRun', () => {
       sampleInputs: null,
       withoutPvFile: false,
       batteryResetDaily: false,
+      dataUsed: null,
     })
+  })
+
+  it('reads a community run from its own result, not from the experiment row', () => {
+    const run = hourlyRun(
+      {
+        lec_series: {},
+        hidden_fields: {
+          soc_unit: 'fraction',
+          soc_min: 0.1,
+          soc_max: 0.95,
+          data_used: {
+            year: 2025,
+            network: 'default',
+            group_limit_kw: 500,
+            building_limit_kw: 500,
+            batteries_not_counted: ['Spare'],
+            buildings: [
+              { name: 'A', demand: 'stored', pv: 'none', pv_other_years: [2024] },
+              { name: 'B', demand: 'sample', pv: 'estimated', pv_other_years: [] },
+            ],
+          },
+        },
+      } as Partial<TroefSimResult>,
+      [{ id: 'sim-1', year: '2021', socMin: '20', socMax: '90', batteryScale: '1', batteryCapacity: '200' }],
+    )
+
+    const hourly = extractHourlyRun(run, 'sim-1')
+    expect(hourly?.config).toMatchObject({ year: 2025, socMinPct: 10, socMaxPct: 95 })
+    expect(hourly?.series.soc).toEqual([0.5, 0.5])
+    expect(hourly?.dataUsed).toEqual(
+      expect.arrayContaining([
+        { label: 'Sample load', value: 'B', caution: true },
+        { label: 'Estimated PV', value: 'B', caution: true },
+        { label: 'No PV', value: 'A (stored PV is for 2024)' },
+        { label: 'Battery not counted', value: 'Spare (in no building)', caution: true },
+      ]),
+    )
+  })
+
+  it('reads the SoC of an older community run as percent and its year as 2024', () => {
+    const run = hourlyRun(
+      { lec_series: {}, series: { ...HOURLY_SERIES, soc: [50, 90] } } as Partial<TroefSimResult>,
+      [{ id: 'sim-1', year: '2021', socMin: '20', socMax: '90' }],
+    )
+
+    const hourly = extractHourlyRun(run, 'sim-1')
+    expect(hourly?.series.soc).toEqual([0.5, 0.9])
+    expect(hourly?.config).toMatchObject({ year: 2024, socMinPct: null, socMaxPct: null })
   })
 
   it('tells results of the older calculation, which reset the battery every day, from the others', () => {
