@@ -543,6 +543,47 @@ export const DrawerSignIn: Story = { render: drawer({ signIn: true }) }
 /** Expanded drawer (~720px) with the expand toggle pressed. */
 export const DrawerExpanded: Story = { render: drawer({ seeded: messages, expanded: true }) }
 
+const connect = fn(() => () => {})
+
+/** Full view keeps the past conversations beside the chat; docked, the list closes on a pick. */
+export const DrawerFullViewConversations: Story = {
+  render: function FullViewConversations() {
+    const [store] = useState(() => createSeededStore({ seeded: messages }))
+    const [source] = useState(() => ({ ...fixtureSource([]), connect }))
+    return (
+      <AgentProvider store={store} source={source} initialOpen initialConversationId={conversation.id}>
+        <AgentDrawer />
+      </AgentProvider>
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const history = () => canvas.getByRole('button', { name: 'Conversation history' })
+    const list = () => canvas.queryByRole('region', { name: 'Conversation history' })
+    const pick = async (index: number) => {
+      const { id, title } = pastConversations[index]
+      connect.mockClear()
+      await userEvent.click(await canvas.findByRole('button', { name: new RegExp(`^${title}`) }))
+      await waitFor(() => expect(connect).toHaveBeenCalledWith(id, expect.anything()))
+    }
+
+    await userEvent.click(await canvas.findByRole('button', { name: 'Open full view' }))
+    await waitFor(() => expect(list()).toBeVisible())
+    await pick(0)
+    await expect(list()).toBeVisible()
+    await userEvent.click(history())
+    await expect(list()).toBeNull()
+    await userEvent.click(history())
+    await expect(list()).toBeVisible()
+
+    await userEvent.click(canvas.getByRole('button', { name: 'Dock as side panel' }))
+    await expect(history()).toHaveAttribute('aria-expanded', 'false')
+    await userEvent.click(history())
+    await pick(1)
+    await expect(history()).toHaveAttribute('aria-expanded', 'false')
+  },
+}
+
 export const DrawerConversation: Story = { render: drawer({ seeded: messages }) }
 
 /** Plan proposed and awaiting approval. */
