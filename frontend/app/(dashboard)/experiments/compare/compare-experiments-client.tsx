@@ -210,10 +210,12 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
               <Link
                 key={exp.id}
                 href={`/experiments/${exp.id}/results`}
-                className="rounded-md no-underline transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                title={exp.name || undefined}
+                className="max-w-full rounded-md no-underline transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                <Badge variant="info" size="sm">
-                  <Text as="span" mono>#{exp.id}</Text> · {exp.name || exp.algorithmIds.join(',')}
+                <Badge variant="info" size="sm" className="max-w-full [&>span]:min-w-0">
+                  <Text as="span" mono>#{exp.id}</Text>
+                  <span className="truncate leading-normal">· {exp.name || exp.algorithmIds.join(',')}</span>
                 </Badge>
               </Link>
             ))}

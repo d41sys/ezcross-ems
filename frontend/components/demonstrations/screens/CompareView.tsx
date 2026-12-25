@@ -235,7 +235,8 @@ export function CompareView({ token }: { token: string }) {
                       if (compareSel.length <= 1 && compareSel.includes(run.id)) return
                       toggleCompare(run.id)
                     }}
-                    className={cn(!on && 'border-transparent bg-(--surface-subtle) text-(--text-soft)')}
+                    title={run.name}
+                    className={cn('max-w-full', !on && 'border-transparent bg-(--surface-subtle) text-(--text-soft)')}
                     style={
                       on
                         ? {
@@ -254,7 +255,8 @@ export function CompareView({ token }: { token: string }) {
                         opacity: on ? 1 : 0.55,
                       }}
                     />
-                    {run.name} · EXP-{run.id}
+                    <span className="truncate">{run.name}</span>
+                    <span className="shrink-0">· EXP-{run.id}</span>
                   </Button>
                 )
               })}
