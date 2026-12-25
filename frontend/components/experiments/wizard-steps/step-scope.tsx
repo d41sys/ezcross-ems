@@ -39,6 +39,7 @@ const SCOPES: { id: OptimizationScope; label: string; description: string; icon:
 export function StepScope({ value, onChange, lecId, onLecChange, environmentId, token }: StepScopeProps) {
   const [lecOptions, setLecOptions] = useState<LEC[]>([])
   const [isLecLoading, setIsLecLoading] = useState(false)
+  const [lecsFailed, setLecsFailed] = useState(false)
   const requestKey = environmentId && token ? `${environmentId}:${token}` : ''
   const [prevRequestKey, setPrevRequestKey] = useState('')
   if (prevRequestKey !== requestKey) {
@@ -56,10 +57,14 @@ export function StepScope({ value, onChange, lecId, onLecChange, environmentId, 
     let active = true
     getLecs(token, environmentId)
       .then((lecs) => {
-        if (active) setLecOptions(lecs)
+        if (!active) return
+        setLecOptions(lecs)
+        setLecsFailed(false)
       })
       .catch(() => {
-        if (active) setLecOptions([])
+        if (!active) return
+        setLecOptions([])
+        setLecsFailed(true)
       })
       .finally(() => {
         if (active) setIsLecLoading(false)
@@ -120,7 +125,11 @@ export function StepScope({ value, onChange, lecId, onLecChange, environmentId, 
             <EmptyState
               size="compact"
               icon={<Network />}
-              title="No local energy communities found in this environment"
+              title={
+                lecsFailed
+                  ? 'Local energy communities could not be loaded'
+                  : 'No local energy communities found in this environment'
+              }
             />
           ) : (
             <div className="flex flex-col gap-2">

@@ -537,7 +537,7 @@ export function SetupPage({ token }: { token: string }) {
                       Loading environments…
                     </Text>
                   ) : (
-                    <EmptyState size="compact" icon={<Globe className="size-4" />} title="No environments found." />
+                    <EmptyState size="compact" icon={<Globe className="size-4" />} title={loadError ? 'Environments could not be loaded' : 'No environments found.'} />
                   )
                 ) : (
                   <StructureTree tree={tree} selId={selId} onSelect={selectNode} />

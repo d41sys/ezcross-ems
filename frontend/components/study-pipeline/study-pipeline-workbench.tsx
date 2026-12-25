@@ -578,7 +578,7 @@ export function StudyPipelineWorkbench() {
       {/* Run Configuration Bar */}
       <Card>
         <CardContent className="flex flex-wrap items-end gap-4 pt-5">
-          <div className="min-w-0 w-full flex-1 space-y-1.5 sm:min-w-72">
+          <div className="min-w-0 grow basis-full space-y-1.5 sm:min-w-72 sm:basis-0">
             <Text as="label" size="xs" weight="medium" tone="soft">
               Study Source (Database Environment or Labelled Sample)
             </Text>

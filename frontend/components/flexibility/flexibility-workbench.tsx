@@ -669,8 +669,12 @@ export function FlexibilityWorkbench() {
                 <EmptyState
                   size="compact"
                   icon={<Activity aria-hidden="true" />}
-                  title="No DER assets in this environment"
-                  description="Add batteries, solar PV, EV chargers, heat pumps, or CHP units to inspect per-asset flexibility contributions."
+                  title={result ? 'No DER assets in this environment' : 'Run a computation to see what each asset contributes'}
+                  description={
+                    result
+                      ? 'Add batteries, solar PV, EV chargers, heat pumps, or CHP units to inspect per-asset flexibility contributions.'
+                      : undefined
+                  }
                 />
               )}
             </CardContent>

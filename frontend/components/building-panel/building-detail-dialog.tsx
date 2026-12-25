@@ -400,6 +400,8 @@ export function BuildingDetailDialog({
   const [initialLoading, setInitialLoading] = useState(true)
   const [datasets, setDatasets] = useState<Dataset[] | null>(null)
   const [forecastTasks, setForecastTasks] = useState<ForecastTask[] | null>(null)
+  /** Lists that failed to load: they stay `null`, because "none" would be wrong. */
+  const [failedSources, setFailedSources] = useState({ datasets: false, tasks: false })
   /** Stored profile summaries; scoped experiments read the selected run year. */
   const [storedProfiles, setStoredProfiles] = useState<BuildingProfileSummary[] | null>(null)
   const [profileSlots, setProfileSlots] = useState<Record<BuildingProfileKind, ProfileSlot>>({ demand: IDLE_PROFILE, pv: IDLE_PROFILE })
@@ -512,26 +514,27 @@ export function BuildingDetailDialog({
     }
   }, [token, building.id, embedded])
 
-  // Profile sources: workspace datasets and the building's stored profiles (empty lists when unavailable).
+  // Profile sources: workspace datasets and the building's stored profiles.
   useEffect(() => {
     let canceled = false
     getDatasets(token)
       .then((rows) => !canceled && setDatasets(rows))
-      .catch(() => !canceled && setDatasets([]))
+      .catch(() => !canceled && setFailedSources((failed) => ({ ...failed, datasets: true })))
     getBuildingProfiles(token, building.id)
       .then((rows) => !canceled && setStoredProfiles(rows))
-      .catch(() => !canceled && setStoredProfiles([]))
+      // Left `null`: the profile then says nothing about what is stored.
+      .catch((error: unknown) => console.error('Stored profiles could not be loaded', error))
     return () => {
       canceled = true
     }
   }, [token, building.id])
 
-  // Forecasts an asset can be linked to (an empty list when unavailable).
+  // Forecasts an asset can be linked to.
   useEffect(() => {
     let canceled = false
     listForecastTasks(undefined, token)
       .then((rows) => !canceled && setForecastTasks(rows))
-      .catch(() => !canceled && setForecastTasks([]))
+      .catch(() => !canceled && setFailedSources((failed) => ({ ...failed, tasks: true })))
     return () => {
       canceled = true
     }
@@ -774,6 +777,7 @@ export function BuildingDetailDialog({
         title={kind === 'pv' ? 'PV generation profile' : 'Demand profile'}
         kind={kind}
         datasets={datasets}
+        datasetsFailed={failedSources.datasets}
         stored={storedProfiles}
         applied={slot.applied}
         applying={slot.applying}
@@ -788,7 +792,9 @@ export function BuildingDetailDialog({
             context={building.name}
             binding={`building:${building.id}:${kind}`}
             datasets={datasets}
+            datasetsFailed={failedSources.datasets}
             tasks={forecastTasks}
+            tasksFailed={failedSources.tasks}
             onTaskSaved={saveForecastTask}
             onDatasetCreated={(dataset) => setDatasets((prev) => [...(prev ?? []), dataset])}
             onImport={(file) => void applyProfile(kind, { file })}
@@ -815,7 +821,9 @@ export function BuildingDetailDialog({
             binding={`building:${building.id}:asset:${asset.id}`}
             value={draft[sourceSlot.key]}
             datasets={datasets}
+            datasetsFailed={failedSources.datasets}
             forecastTasks={forecastTasks}
+            tasksFailed={failedSources.tasks}
             onAttach={(ref) => attachSource(asset, sourceSlot.key, ref)}
             onDatasetCreated={(dataset) => setDatasets((prev) => [...(prev ?? []), dataset])}
             onForecastSaved={saveForecastTask}

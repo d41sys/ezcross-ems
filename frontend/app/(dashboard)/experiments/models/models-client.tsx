@@ -12,6 +12,7 @@ export function ModelsClient() {
   const [latestExperiment, setLatestExperiment] = useState<Experiment | null>(null)
   const [loadedForToken, setLoadedForToken] = useState<string | null>(null)
   const token = session?.user?.accessToken
+  const [loadFailed, setLoadFailed] = useState(false)
   const experimentLoading = sessionStatus === 'loading' || Boolean(token && loadedForToken !== token)
 
   useEffect(() => {
@@ -23,11 +24,13 @@ export function ModelsClient() {
         if (!active) return
         const latest = [...experiments].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null
         setLatestExperiment(latest)
+        setLoadFailed(false)
         setLoadedForToken(token)
       })
       .catch(() => {
         if (!active) return
         setLatestExperiment(null)
+        setLoadFailed(true)
         setLoadedForToken(token)
       })
     return () => {
@@ -50,7 +53,7 @@ export function ModelsClient() {
           title="Forecast accuracy over time"
           description="Daily SMAPE and MAE for the latest forecasting run"
           loading={experimentLoading}
-          empty="Run a forecasting experiment to view real accuracy trends."
+          empty={loadFailed ? 'Your experiments could not be loaded' : 'Run a forecasting experiment to view real accuracy trends.'}
           height={384}
         />
       )}

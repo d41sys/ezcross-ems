@@ -107,8 +107,8 @@ export function AlgorithmCatalog({ service, title, description, start }: Algorit
             </Button>
           }
           stats={[
-            { label: 'Active engines', value: loading ? '–' : (shown?.length ?? 0), sublabel: 'Connected solvers & runners', icon: <Cpu />, tone: 'blue' },
-            { label: 'Available algorithms', value: loading ? '–' : totalAlgorithms, sublabel: 'Ready for new runs', icon: <Sparkles />, tone: 'success' },
+            { label: 'Active engines', value: shown?.length ?? '–', sublabel: 'Connected solvers & runners', icon: <Cpu />, tone: 'blue' },
+            { label: 'Available algorithms', value: shown ? totalAlgorithms : '–', sublabel: 'Ready for new runs', icon: <Sparkles />, tone: 'success' },
             { label: 'Service', value: serviceLabel, sublabel: 'Catalog scope', icon: <Layers />, tone: 'violet' },
           ]}
         />

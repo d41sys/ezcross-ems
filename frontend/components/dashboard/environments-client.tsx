@@ -322,6 +322,8 @@ export function EnvironmentsClient() {
   }, [token])
 
   const loading = status === 'loading' || (token !== undefined && environments === null && error === null)
+  // Unknown while loading, and still unknown when that failed: 0 would be a wrong count.
+  const known = environments !== null
   const list = environments ?? []
   const communityCount = list.filter((env) => env.environment_type === 'LEC').length
   const buildingCount = list.filter((env) => env.environment_type === 'BUILDING').length
@@ -337,10 +339,10 @@ export function EnvironmentsClient() {
           </Button>
         }
         stats={[
-          { label: 'Total environments', value: loading ? '–' : list.length, sublabel: 'In this workspace', icon: <EnvironmentsIcon />, tone: 'blue' },
-          { label: 'Communities', value: loading ? '–' : communityCount, sublabel: 'Multi-building LECs', icon: <CommunityEnvIcon />, tone: 'violet' },
-          { label: 'Buildings', value: loading ? '–' : buildingCount, sublabel: 'Single-site models', icon: <BuildingEnvIcon />, tone: 'warning' },
-          { label: 'Published', value: loading ? '–' : publishedCount, sublabel: 'Ready for experiments', icon: <CheckWorkbenchIcon />, tone: 'success' },
+          { label: 'Total environments', value: known ? list.length : '–', sublabel: 'In this workspace', icon: <EnvironmentsIcon />, tone: 'blue' },
+          { label: 'Communities', value: known ? communityCount : '–', sublabel: 'Multi-building LECs', icon: <CommunityEnvIcon />, tone: 'violet' },
+          { label: 'Buildings', value: known ? buildingCount : '–', sublabel: 'Single-site models', icon: <BuildingEnvIcon />, tone: 'warning' },
+          { label: 'Published', value: known ? publishedCount : '–', sublabel: 'Ready for experiments', icon: <CheckWorkbenchIcon />, tone: 'success' },
         ]}
       >
         {error ? <Alert variant="danger" description={`Failed to load environments: ${error}`} /> : null}
