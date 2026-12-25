@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { record } from "../utils/record.ts";
 
 export const MCP_SERVER = "ems";
 
@@ -32,6 +33,10 @@ export interface AcpAgentProfile {
 	sessionMeta?(context: AcpLaunchContext): Record<string, unknown>;
 	/** Session mode to set explicitly, so the user's own default never applies. */
 	mode?: string;
+	/** The user may pick from the agent's own model list in the app. */
+	offersModels?: boolean;
+	/** Reasoning levels not offered, because they rely on abilities switched off here. */
+	hiddenLevels?: readonly string[];
 	/** Whether an announced tool call goes to our MCP server. */
 	isOurTool(update: Record<string, unknown>): boolean;
 	/** What to do when the command does not exist. */
@@ -44,9 +49,6 @@ export interface AcpAgentProfile {
 
 /** `default` leaves the choice to the agent. */
 const chosen = (model: string): string | undefined => (model === "default" ? undefined : model);
-
-const record = (value: unknown): Record<string, unknown> =>
-	value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 
 /**
  * `modelFallback: false`: otherwise omp answers a failed request with another vendor's model, and lab data goes
@@ -174,6 +176,9 @@ export function codexAgent(home: string = join(homedir(), ".ezcross-agent", "cod
 		},
 		sessionMeta: () => ({ codex: { ephemeral: true }, mcpStartupAwaitTimeoutMs: 10_000 }),
 		mode: "read-only",
+		offersModels: true,
+		// "ultra" hands work to sub-agents and "persistent" keeps going on its own.
+		hiddenLevels: ["ultra", "persistent"],
 		isOurTool: update => record(update._meta).is_mcp_tool_call === true && record(update.rawInput).server === MCP_SERVER,
 		install: "Reinstall the agent server (bun install in harness/).",
 		signInHint: "sign in with ChatGPT, then send again",
@@ -197,6 +202,7 @@ export const claudeCodeAgent: AcpAgentProfile = {
 	}),
 	// The user's settings may default to a mode that skips asking.
 	mode: "default",
+	offersModels: true,
 	isOurTool: update => String(record(record(update._meta).claudeCode).toolName).startsWith(`mcp__${MCP_SERVER}__`),
 	install: "Reinstall the agent server (bun install in harness/).",
 	signInHint: 'run "claude" in a terminal and sign in, then send again',

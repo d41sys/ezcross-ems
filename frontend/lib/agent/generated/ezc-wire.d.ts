@@ -141,6 +141,20 @@ export interface ModelSignInState {
     /** Why the last attempt failed. */
     error?: string;
 }
+/** A reasoning level a model supports. */
+export interface ReasoningLevel {
+    id: string;
+    name: string;
+    description?: string;
+}
+/** A model the user may pick with `set_model`. */
+export interface ModelOption {
+    id: string;
+    name: string;
+    description?: string;
+    /** Empty when the model has no such setting. */
+    levels: ReasoningLevel[];
+}
 /** Debounced footer / status snapshot broadcast by the host. */
 export interface SessionState {
     isStreaming: boolean;
@@ -150,7 +164,10 @@ export interface SessionState {
     /** Host cwd — display only. */
     cwd?: string;
     model?: WireModel;
+    /** Id of the reasoning level in use; absent leaves it to the model. */
     thinkingLevel?: string;
+    /** Models to pick from; absent while unknown and when the host has one fixed model. */
+    models?: ModelOption[];
     contextUsage?: ContextUsage;
     isAborting?: boolean;
     /** Absent when the model needs no sign-in or already has one. */
@@ -342,6 +359,12 @@ export type ClientFrame =
 /** Open the model account's sign-in in the browser of the host machine; progress comes as `state` frames. */
  | {
     t: "sign_in";
+}
+/** Pick a model of `SessionState.models`, from the next prompt on. Without `level` the current one is kept if the model has it. */
+ | {
+    t: "set_model";
+    id: string;
+    level?: string;
 };
 export type WireFrame = HostFrame | ClientFrame;
 /**
@@ -353,7 +376,8 @@ export type WireFrame = HostFrame | ClientFrame;
  *   `<sessionId>:<index>` message ids; `question-request` / `question-end` host frames and the
  *   `answer` client frame (`ask_user`). Added to 2 without a bump: no release has shipped proto 2 yet,
  *   host and drawer deploy together, and a client that predates them skips the unknown frames and
- *   shows no question card. `SessionState.signIn` and the `sign_in` client frame joined it the same way.
+ *   shows no question card. `SessionState.signIn` with `sign_in`, and `SessionState.models` with `set_model`,
+ *   joined it the same way.
  */
 export declare const WIRE_PROTO = 2;
 /** Parameter key used for intent tracing on tool args (omp INTENT_FIELD). */

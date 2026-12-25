@@ -76,6 +76,8 @@ const agent = vi.hoisted(() => ({
   pending: false,
   enqueue: vi.fn(),
   newConversation: vi.fn(),
+  setModel: vi.fn(),
+  model: { id: 'big', name: 'Big', provider: 'codex', options: [{ id: 'big', name: 'Big', levels: [] }] },
 }))
 
 // echarts needs a canvas; the chart is only asked what it was given.
@@ -295,17 +297,11 @@ describe('DashboardClient', () => {
       expect(agent.send).not.toHaveBeenCalled()
     })
 
-    it('exposes model/thinking settings, usage check, attach, and mic controls inside the composer', async () => {
-      const user = userEvent.setup()
+    it('exposes the model picker, attach, and mic controls inside the composer', async () => {
       render(<DashboardClient />)
       await field()
 
-      await user.click(screen.getByRole('button', { name: 'Model and thinking settings' }))
-      expect(await screen.findByText('Thinking mode')).toBeInTheDocument()
-      await user.click(screen.getByRole('radio', { name: 'Deep' }))
-
-      await user.click(screen.getByRole('button', { name: 'Usage check' }))
-      expect(await screen.findByText('Usage check')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Model: Big' })).toBeInTheDocument()
       expect(screen.getByLabelText('Attach file')).toBeInTheDocument()
       expect(screen.getByLabelText('Voice input')).toBeInTheDocument()
     })

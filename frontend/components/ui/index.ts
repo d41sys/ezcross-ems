@@ -99,6 +99,7 @@ export {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuScrollArea,
   DropdownMenuGroup,
   DropdownMenuPortal,
   DropdownMenuSub,

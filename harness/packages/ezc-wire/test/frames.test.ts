@@ -167,6 +167,8 @@ const clientFixtures: ClientFrame[] = [
 	{ t: "abort" },
 	{ t: "new_session" },
 	{ t: "sign_in" },
+	{ t: "set_model", id: "gpt-6", level: "high" },
+	{ t: "set_model", id: "gpt-6" },
 	{ t: "steer", text: "use TiDE" },
 	{ t: "followUp", text: "also export csv" },
 	{

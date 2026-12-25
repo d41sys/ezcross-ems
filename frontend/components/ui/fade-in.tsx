@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion'
 import { cn } from '@/lib/utils'
+import { useScrollFade } from './internal/use-scroll-fade'
 
 export interface FadeInProps extends Omit<HTMLMotionProps<'div'>, 'children'> {
   children: React.ReactNode
@@ -140,39 +141,14 @@ StaggerItem.displayName = 'StaggerItem'
  * Key it by route so each page starts at the top; a new page shows at once.
  */
 export function PageScrollArea({ children }: { children: React.ReactNode }) {
-  const scrollRef = React.useRef<HTMLDivElement>(null)
-  const [fade, setFade] = React.useState<{ top: boolean; bottom: boolean }>({ top: false, bottom: false })
-
-  const updateFade = React.useCallback(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const top = el.scrollTop > 4
-    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 4
-    setFade((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }))
-  }, [])
-
-  React.useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    updateFade()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(updateFade)
-    observer.observe(el)
-    if (el.firstElementChild) observer.observe(el.firstElementChild)
-    return () => observer.disconnect()
-  }, [updateFade])
+  const { ref, onScroll, className } = useScrollFade<HTMLDivElement>()
 
   return (
     <div
-      ref={scrollRef}
-      onScroll={updateFade}
+      ref={ref}
+      onScroll={onScroll}
       data-testid="dashboard-route-content"
-      className={cn(
-        'h-full min-h-0 overflow-y-auto rounded-[inherit]',
-        fade.top && fade.bottom && '[mask-image:linear-gradient(to_bottom,transparent,black_20px,black_calc(100%-20px),transparent)]',
-        fade.top && !fade.bottom && '[mask-image:linear-gradient(to_bottom,transparent,black_20px,black)]',
-        !fade.top && fade.bottom && '[mask-image:linear-gradient(to_bottom,black,black_calc(100%-20px),transparent)]',
-      )}
+      className={cn('h-full min-h-0 overflow-y-auto rounded-[inherit]', className)}
     >
       <div className="flow-root h-full">{children}</div>
     </div>

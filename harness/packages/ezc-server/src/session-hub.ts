@@ -8,7 +8,7 @@
  */
 
 import { existsSync, readdirSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Model, StreamFn } from "@ezcross/ezc-ai";
 import type {
 	AgentSession,
@@ -19,6 +19,7 @@ import type {
 	QuestionAnswer,
 	QuestionRequest,
 } from "@ezcross/ezc-harness";
+import { type ModelCatalog, ModelChoice } from "./model-choice.ts";
 import type { ModelSignIn } from "./model-sign-in.ts";
 import type { RedeemedIdentity, SessionFactory } from "./types.ts";
 import { UserSession } from "./user-session.ts";
@@ -31,6 +32,8 @@ export interface SessionHubOptions {
 	tools?: EzcTool[];
 	extensions?: ExtensionFactory[];
 	signIn?: ModelSignIn;
+	/** Models the user may pick from; unset when the host has one fixed model. */
+	catalog?: ModelCatalog;
 }
 
 export interface SessionPlan {
@@ -127,6 +130,7 @@ export class SessionHub {
 
 	async #create(identity: RedeemedIdentity): Promise<UserSession> {
 		let userSession!: UserSession;
+		const { sessionDir, streamFn, signIn, catalog } = this.#options;
 		const open = (fresh: boolean): Promise<AgentSession> => {
 			const approver = (request: ApprovalRequest, signal?: AbortSignal): Promise<ApprovalDecision> =>
 				userSession.approver(request, signal);
@@ -135,15 +139,19 @@ export class SessionHub {
 			return this.#options.sessionFactory({
 				identity,
 				model: this.#options.model,
-				streamFn: this.#options.streamFn,
+				streamFn: catalog
+					? (model, context, options) => streamFn(model, context, { ...options, reasoning: userSession.level })
+					: streamFn,
 				approver,
 				asker,
-				...SessionHub.planSession(this.#options.sessionDir, identity.userId, fresh),
+				...SessionHub.planSession(sessionDir, identity.userId, fresh),
 			});
 		};
 
 		const session = await open(false);
-		userSession = new UserSession(identity, session, () => open(true), this.#options.signIn);
+		const userDir = dirname(SessionHub.planSession(sessionDir, identity.userId, false).sessionFile);
+		const choice = catalog && new ModelChoice(catalog, join(userDir, "model.json"));
+		userSession = new UserSession(identity, session, () => open(true), signIn, choice);
 		return userSession;
 	}
 

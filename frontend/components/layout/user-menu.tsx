@@ -141,7 +141,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
               <DropdownMenuItem key={item.id} aria-current={item.id === activeWorkspaceId ? 'true' : undefined} onSelect={() => setActiveWorkspace(item.id)}>
                 <WorkspaceAvatar name={item.name} size="sm" />
                 <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                {item.id === activeWorkspaceId && <CheckWorkbenchIcon className="text-(--accent-text)" aria-hidden="true" />}
+                {item.id === activeWorkspaceId && <CheckWorkbenchIcon className="text-(--accent-text)!" aria-hidden="true" />}
               </DropdownMenuItem>
             ))}
           </DropdownMenuSubContent>

@@ -6,6 +6,7 @@ import { Check, ChevronRight } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
 import { Text } from './text'
 import { SlidingHighlight } from './internal/sliding-highlight'
+import { useScrollFade } from './internal/use-scroll-fade'
 import {
   OVERLAY_PANEL,
   OVERLAY_ANIMATION,
@@ -93,6 +94,25 @@ const DropdownMenuContent = React.forwardRef<
   </DropdownMenuPrimitive.Portal>
 ))
 DropdownMenuContent.displayName = DropdownMenuPrimitive.Content.displayName
+
+/** Long part of a menu: its rows scroll with faded edges while the rest of the menu stays put. */
+const DropdownMenuScrollArea = ({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) => {
+  const { ref, onScroll, className: fade } = useScrollFade<HTMLDivElement>()
+  return (
+    <div
+      ref={ref}
+      onScroll={onScroll}
+      data-slot="dropdown-scroll-area"
+      data-highlight-scope=""
+      className={cn('relative isolate min-h-0 overflow-y-auto rounded-[6px]', fade, className)}
+      {...props}
+    >
+      <SlidingHighlight active={MENU_ACTIVE} className={MENU_HIGHLIGHT} />
+      <div className="flex flex-col gap-px">{children}</div>
+    </div>
+  )
+}
+DropdownMenuScrollArea.displayName = 'DropdownMenuScrollArea'
 
 export interface DropdownMenuItemProps
   extends React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Item> {
@@ -201,6 +221,7 @@ export {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuShortcut,
+  DropdownMenuScrollArea,
   DropdownMenuGroup,
   DropdownMenuPortal,
   DropdownMenuSub,

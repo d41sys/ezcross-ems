@@ -2,7 +2,7 @@
   "wireProtocolVersion": 2,
   "typesSource": {
     "path": "harness/packages/ezc-wire/src/types.ts",
-    "sha256": "9e34925854c781b8381d56eae71495cb488589bb6f922962a76ef8c6dc4b3d18"
+    "sha256": "8808e743cb8ab7919172821c4367f70f94fcf1ba47562c1065d6939316c9d900"
   },
   "coverage": {
     "clientFrameTypes": [
@@ -14,6 +14,7 @@
       "hello",
       "new_session",
       "prompt",
+      "set_model",
       "sign_in",
       "steer"
     ],
@@ -84,11 +85,11 @@
     {
       "id": "05-model-sign-in",
       "file": "05-model-sign-in.ndjson",
-      "description": "Model account sign-in: required, pending, a failed attempt, a second attempt, and done.",
-      "frameCount": 9,
-      "clientFrameCount": 3,
-      "hostFrameCount": 6,
-      "sha256": "625d27f35f35805969b8d286d7c463aa92f586fb8b18806d43d1cf125825a188"
+      "description": "Model account sign-in: required, pending, a failed attempt, a second attempt, and done. Then the model list arrives and another reasoning level is picked.",
+      "frameCount": 12,
+      "clientFrameCount": 4,
+      "hostFrameCount": 8,
+      "sha256": "3fbc3f9981837ee33dca689ee1a62508c5a7d4243408254c8ddd848db3a6d50b"
     }
   ]
 }

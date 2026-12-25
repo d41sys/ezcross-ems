@@ -8,7 +8,9 @@ import type {
   HostFrame as WireHostFrame,
   ImageContent as HostImageBlock,
   QuestionOption as HostQuestionOption,
+  ModelOption,
   ModelSignInState,
+  ReasoningLevel,
   SessionState as HostSessionState,
   StopReason as HostStopReason,
   TextContent as HostTextBlock,
@@ -215,13 +217,31 @@ function parseSignIn(value: unknown): ModelSignInState | null {
   return { account: value.account, status: value.status, ...(isStr(value.error) ? { error: value.error } : {}) }
 }
 
+function parseChoice(value: unknown): ReasoningLevel[] {
+  if (!isRec(value) || !isStr(value.id) || !isStr(value.name)) return []
+  return [{ id: value.id, name: value.name, ...(isStr(value.description) ? { description: value.description } : {}) }]
+}
+
+function parseModels(value: unknown): ModelOption[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(model =>
+    parseChoice(model).map(choice => ({ ...choice, levels: Array.isArray(model.levels) ? model.levels.flatMap(parseChoice) : [] })),
+  )
+}
+
 function parseState(value: unknown): HostSessionState | null {
   if (!isRec(value) || typeof value.isStreaming !== 'boolean') return null
   const signIn = parseSignIn(value.signIn)
+  const { model } = value
   return {
     isStreaming: value.isStreaming,
     queuedMessageCount: isNum(value.queuedMessageCount) ? value.queuedMessageCount : 0,
     ...(isStr(value.sessionId) ? { sessionId: value.sessionId } : {}),
+    ...(isRec(model) && isStr(model.id) && isStr(model.name) && isStr(model.provider)
+      ? { model: { id: model.id, name: model.name, provider: model.provider, contextWindow: isNum(model.contextWindow) ? model.contextWindow : 0 } }
+      : {}),
+    ...(isStr(value.thinkingLevel) ? { thinkingLevel: value.thinkingLevel } : {}),
+    models: parseModels(value.models),
     ...(signIn ? { signIn } : {}),
   }
 }

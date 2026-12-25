@@ -240,6 +240,8 @@ const CLIENT_FRAMES: ClientFrame[] = [
 	{ t: "abort" },
 	{ t: "new_session" },
 	{ t: "sign_in" },
+	{ t: "set_model", id: "gpt-6-sol" },
+	{ t: "set_model", id: "gpt-6-sol", level: "high" },
 ];
 
 const clientEncoded = `${CLIENT_FRAMES.map(frame => encodeFrame(frame)).join("\n")}\n`;

@@ -3,7 +3,8 @@ import type { Decorator, Meta, StoryObj } from '@storybook/nextjs-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { SlidersHorizontal } from '@/components/ui/solar-icons'
 import { Button, CodeBlock, Text } from '@/components/ui'
-import type { AgentFrame } from '@/lib/agent/frames'
+import { codexModel } from './__fixtures__/model'
+import type { AgentFrame, AgentModel } from '@/lib/agent/frames'
 import { agentMessageToWire } from '@/lib/agent/rest-source'
 import { AgentStore } from '@/lib/agent/store'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
@@ -80,6 +81,7 @@ const TONES: AgentStatusTone[] = ['done', 'active', 'pending', 'warning', 'faile
 /* ── Harness ────────────────────────────────────────────────────────── */
 
 interface SeedProps {
+  model?: AgentModel
   signIn?: boolean
   seeded?: AgentMessage[]
   plan?: AgentPlan
@@ -127,6 +129,7 @@ function seedFrames(seed: SeedProps): AgentFrame[] {
     frames.push({ t: 'ems', kind: 'plan', plan: seed.plan })
   }
   if (seed.run) frames.push({ t: 'ems', kind: 'run', run: seed.run })
+  if (seed.model) frames.push({ t: 'ems', kind: 'model', model: seed.model })
   if (seed.signIn) frames.push({ t: 'ems', kind: 'model-sign-in', signIn: { account: 'ChatGPT', status: 'required' } })
   if (seed.questions) frames.push({ t: 'ems', kind: 'questions', questions: seed.questions })
   if (seed.pending) frames.push({ t: 'event', event: { type: 'agent_start' } })
@@ -709,6 +712,56 @@ export const ThoughtRowToggle: Story = {
     const toggle = within(canvasElement).getByRole('button', { name: /thought for 12s/i })
     await userEvent.click(toggle)
     await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  },
+}
+
+/** The model menu lists what the host offers, with the reasoning levels of the model in use. */
+export const ComposerModelOpen: Story = {
+  decorators: [narrow],
+  parameters: { mockApi: composerApi },
+  render: () => <Composer model={codexModel} />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Model: 6 Sol, Medium reasoning' }))
+    const body = within(document.body)
+    await expect(await body.findByRole('menuitemradio', { name: /6 Sol/ })).toHaveAttribute('aria-checked', 'true')
+    await userEvent.click(body.getByRole('menuitem', { name: /Reasoning/ }))
+    await expect(await body.findByRole('menuitemradio', { name: /Extra high/ })).toBeInTheDocument()
+  },
+}
+
+const setModel = fn(async () => {})
+
+/** A level is picked with the mouse from the submenu; the menu closes and the host is told. */
+export const ComposerReasoningPicked: Story = {
+  decorators: [narrow],
+  render: function ReasoningPicked() {
+    const [store] = useState(() => createSeededStore({ model: codexModel }))
+    const [source] = useState(() => ({ ...fixtureSource([]), setModel }))
+    return (
+      <AgentProvider store={store} source={source}>
+        <AgentComposer />
+      </AgentProvider>
+    )
+  },
+  play: async ({ canvasElement }) => {
+    setModel.mockClear()
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /^Model/ }))
+    const body = within(document.body)
+    await userEvent.click(await body.findByRole('menuitem', { name: /^Reasoning/ }))
+    await userEvent.click(await body.findByRole('menuitemradio', { name: /^Extra high/ }))
+    await waitFor(() => expect(setModel).toHaveBeenCalledWith('gpt-6-sol', 'xhigh'))
+    await waitFor(() => expect(body.queryByRole('menu')).toBeNull())
+  },
+}
+
+/** Without a list (not signed in, still loading, one fixed model) the model is only named. */
+export const ComposerModelFixed: Story = {
+  decorators: [narrow],
+  parameters: { mockApi: composerApi },
+  render: () => <Composer model={{ id: 'default', name: 'Codex', provider: 'codex', options: [] }} />,
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Codex')).toBeInTheDocument()
+    await expect(within(canvasElement).queryByRole('button', { name: /Model/ })).toBeNull()
   },
 }
 
