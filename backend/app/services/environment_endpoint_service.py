@@ -29,13 +29,15 @@ from app.schemas.environment import (
     EnvironmentFileUploadResponse,
     EnvironmentUpdate,
 )
-from app.schemas.environment_run import EnvironmentRunCreate
+from app.schemas.environment_run import BatteryFlowsResponse, EnvironmentRunCreate
 from app.services import environment_run_runner
+from app.services.calculations.battery_flows import split_battery_flows
 from app.services.calculations.outdoor_temperature import generate_temperature_profile
 from app.services.environment_file_storage import (
     StoredUploadKind,
     store_environment_input_file,
 )
+from app.services.troef.building_inputs import map_metadata_to_runtime_input
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +159,51 @@ def build_environment_run_workbook_bytes(result_summary: dict[str, Any]) -> io.B
     wb.save(buf)
     buf.seek(0)
     return buf
+
+
+def build_run_battery_flows(
+    run: EnvironmentRun, simulation_id: str
+) -> BatteryFlowsResponse | None:
+    """Split the battery power of one stored simulation; None when it has no result."""
+    result = (run.result_summary or {}).get(simulation_id)
+    if not isinstance(result, dict) or not isinstance(result.get("series"), dict):
+        return None
+    if "lec_series" in result:
+        # Several batteries, stored as one sum and without their capacities.
+        return BatteryFlowsResponse(flows=None, reason="community", failed_hours=0)
+
+    metadata = run.input_metadata_snapshot or {}
+    rows = metadata.get("simulation_rows")
+    row = next(
+        (
+            row
+            for row in (rows if isinstance(rows, list) else [])
+            if isinstance(row, dict) and str(row.get("id")) == simulation_id
+        ),
+        None,
+    )
+    if row is None:
+        return BatteryFlowsResponse(flows=None, reason="incomplete", failed_hours=0)
+    try:
+        runtime = map_metadata_to_runtime_input(
+            environment_id=run.environment_id, simulation_row=row, metadata=metadata
+        )
+    except ValueError:
+        # Settings an older version accepted.
+        return BatteryFlowsResponse(flows=None, reason="incomplete", failed_hours=0)
+    hidden_fields = result.get("hidden_fields") or {}
+    return BatteryFlowsResponse.model_validate(
+        split_battery_flows(
+            result["series"],
+            capacity_kwh=runtime.bat_cap * runtime.bat_factor,
+            charge_efficiency=runtime.bat_ch_eff,
+            discharge_efficiency=runtime.bat_disch_eff,
+            soc_unit=(
+                "kwh" if hidden_fields.get("algorithm") == "ai_dispatch" else "fraction"
+            ),
+            soc_start=result.get("soc_start"),
+        )
+    )
 
 
 class EnvironmentEndpointService:
@@ -347,6 +394,22 @@ class EnvironmentEndpointService:
         user_id: int,
     ) -> EnvironmentRun:
         return await self._get_owned_run_or_404(environment_id, run_id, user_id)
+
+    async def get_run_battery_flows(
+        self,
+        environment_id: int,
+        run_id: int,
+        user_id: int,
+        simulation_id: str,
+    ) -> BatteryFlowsResponse:
+        run = await self._get_owned_run_or_404(environment_id, run_id, user_id)
+        flows = build_run_battery_flows(run, simulation_id)
+        if flows is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="The run has no result for this simulation",
+            )
+        return flows
 
     async def export_environment_run_xlsx(
         self,

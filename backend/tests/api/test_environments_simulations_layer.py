@@ -86,6 +86,10 @@ def test_router_routes_contract_preserved() -> None:
         ("/environments/{environment_id}/runs", ("POST",)),
         ("/environments/{environment_id}/runs", ("GET",)),
         ("/environments/{environment_id}/runs/{run_id}", ("GET",)),
+        (
+            "/environments/{environment_id}/runs/{run_id}/battery-flows",
+            ("GET",),
+        ),
         ("/environments/{environment_id}/runs/{run_id}/export", ("GET",)),
     }
     assert env_routes == expected_env_routes

@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: d90830e6f7c86a5e7e0237c512ee5d99e08bf23929f915093bd1f82fce09d012
+// Contract SHA-256: ab2e62c133c02b65366d734c90cbf2d4b42688a88bca80cfbdc100977b850780
 
-export const OPENAPI_CONTRACT_SHA256 = 'd90830e6f7c86a5e7e0237c512ee5d99e08bf23929f915093bd1f82fce09d012' as const
+export const OPENAPI_CONTRACT_SHA256 = 'ab2e62c133c02b65366d734c90cbf2d4b42688a88bca80cfbdc100977b850780' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -140,6 +140,19 @@ export interface AssetResponse {
 }
 
 export type AssetType = 'SOLAR_PV' | 'BATTERY' | 'EV_CHARGER' | 'HEAT_PUMP' | 'CHP' | 'BOILER' | 'SOLAR_THERMAL'
+
+export interface BatteryFlowSeries {
+  battery_to_demand: number[]
+  battery_to_grid: number[]
+  grid_to_battery: number[]
+  pv_to_battery: number[]
+}
+
+export interface BatteryFlowsResponse {
+  failed_hours: number
+  flows: BatteryFlowSeries | null
+  reason: 'community' | 'incomplete' | 'power_balance' | 'battery_energy' | 'both_directions' | null
+}
 
 export interface Body_upload_dataset_api_v1_datasets_post {
   category?: DatasetCategory
@@ -1897,6 +1910,25 @@ export interface ApiOperations {
       422: HTTPValidationError
     }
   }
+  get_environment_run_battery_flows_api_v1_environments__environment_id__runs__run_id__battery_flows_get: {
+    path: '/api/v1/environments/{environment_id}/runs/{run_id}/battery-flows'
+    method: 'get'
+    parameters: {
+      path: {
+        environment_id: number
+        run_id: number
+      }
+      query: {
+        simulation_id: string
+      }
+      header: never
+    }
+    requestBody: never
+    responses: {
+      200: BatteryFlowsResponse
+      422: HTTPValidationError
+    }
+  }
   get_environment_run_endpoint_api_v1_environments__environment_id__runs__run_id__get: {
     path: '/api/v1/environments/{environment_id}/runs/{run_id}'
     method: 'get'
@@ -2951,6 +2983,9 @@ export interface ApiPaths {
   }
   '/api/v1/environments/{environment_id}/runs/{run_id}': {
     get: ApiOperations['get_environment_run_endpoint_api_v1_environments__environment_id__runs__run_id__get']
+  }
+  '/api/v1/environments/{environment_id}/runs/{run_id}/battery-flows': {
+    get: ApiOperations['get_environment_run_battery_flows_api_v1_environments__environment_id__runs__run_id__battery_flows_get']
   }
   '/api/v1/environments/{environment_id}/runs/{run_id}/export': {
     get: ApiOperations['export_environment_run_api_v1_environments__environment_id__runs__run_id__export_get']

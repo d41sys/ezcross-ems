@@ -961,6 +961,91 @@
         "title": "AssetType",
         "type": "string"
       },
+      "BatteryFlowSeries": {
+        "description": "Hourly battery power [kW] by direction, split by convention and not measured.",
+        "properties": {
+          "battery_to_demand": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Battery To Demand",
+            "type": "array"
+          },
+          "battery_to_grid": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Battery To Grid",
+            "type": "array"
+          },
+          "grid_to_battery": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Grid To Battery",
+            "type": "array"
+          },
+          "pv_to_battery": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Pv To Battery",
+            "type": "array"
+          }
+        },
+        "required": [
+          "battery_to_demand",
+          "battery_to_grid",
+          "grid_to_battery",
+          "pv_to_battery"
+        ],
+        "title": "BatteryFlowSeries",
+        "type": "object"
+      },
+      "BatteryFlowsResponse": {
+        "description": "The split of one simulation's battery power, or why the run cannot be split.",
+        "properties": {
+          "failed_hours": {
+            "title": "Failed Hours",
+            "type": "integer"
+          },
+          "flows": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatteryFlowSeries"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "community",
+                  "incomplete",
+                  "power_balance",
+                  "battery_energy",
+                  "both_directions"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "failed_hours",
+          "flows",
+          "reason"
+        ],
+        "title": "BatteryFlowsResponse",
+        "type": "object"
+      },
       "Body_upload_dataset_api_v1_datasets_post": {
         "properties": {
           "category": {
@@ -10349,6 +10434,73 @@
           }
         ],
         "summary": "Get Environment Run Endpoint",
+        "tags": [
+          "environments"
+        ]
+      }
+    },
+    "/api/v1/environments/{environment_id}/runs/{run_id}/battery-flows": {
+      "get": {
+        "description": "Split one simulation's battery power into PV, grid and demand directions.",
+        "operationId": "get_environment_run_battery_flows_api_v1_environments__environment_id__runs__run_id__battery_flows_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "title": "Environment Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "simulation_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Simulation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatteryFlowsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Environment Run Battery Flows",
         "tags": [
           "environments"
         ]

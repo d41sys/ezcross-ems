@@ -598,6 +598,12 @@ async def test_environment_and_run_export_isolation(client: AsyncClient) -> None
                 f"/api/v1/environments/{t.env_a}/runs/{t.run_a}",
             ),
             RequestSpec(
+                "GET environment run battery flows",
+                "GET",
+                f"/api/v1/environments/{t.env_a}/runs/{t.run_a}/battery-flows"
+                "?simulation_id=1",
+            ),
+            RequestSpec(
                 "GET environment run export",
                 "GET",
                 f"/api/v1/environments/{t.env_a}/runs/{t.run_a}/export",
