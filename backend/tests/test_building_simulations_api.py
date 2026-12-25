@@ -11,7 +11,7 @@ from kombu.exceptions import OperationalError  # type: ignore[import-untyped]
 from app.services.simulation_runner import run_simulation
 from tests.conftest import TestSession
 
-_DELAY = "app.tasks.simulation_task.run_simulation_task.delay"
+_ENQUEUE = "app.tasks.simulation_task.run_simulation_task.apply_async"
 
 
 async def _create_building(
@@ -32,14 +32,15 @@ async def test_simulation_of_a_building_is_queued_listed_and_runs(
     building_id = await _create_building(client, auth_headers, environment_id)
     url = f"/api/v1/environments/{environment_id}/simulations"
 
-    with patch(_DELAY) as delay:
+    with patch(_ENQUEUE) as enqueue:
         created = await client.post(
             url,
             headers=auth_headers,
             json={"name": " Double PV ", "building_id": building_id, "pv_factor": 2},
         )
     assert created.status_code == 201, created.text
-    delay.assert_called_once_with(created.json()["id"])
+    enqueue.assert_called_once()
+    assert enqueue.call_args.args == ((created.json()["id"],),)
 
     async with TestSession() as session:
         await run_simulation(created.json()["id"], session)
@@ -72,7 +73,7 @@ async def test_refused_simulation_leaves_nothing_behind(
     building_id = await _create_building(client, auth_headers, environment_id)
     base = f"/api/v1/environments/{environment_id}"
 
-    with patch(_DELAY, side_effect=queue_error):
+    with patch(_ENQUEUE, side_effect=queue_error):
         response = await client.post(
             f"{base}/simulations",
             headers=auth_headers,
@@ -89,7 +90,7 @@ async def test_building_and_environment_with_a_simulation_can_be_deleted(
     client: AsyncClient, auth_headers: dict[str, str], environment_id: int, target: str
 ) -> None:
     building_id = await _create_building(client, auth_headers, environment_id)
-    with patch(_DELAY):
+    with patch(_ENQUEUE):
         created = await client.post(
             f"/api/v1/environments/{environment_id}/simulations",
             headers=auth_headers,

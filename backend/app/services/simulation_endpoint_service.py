@@ -146,7 +146,9 @@ class SimulationEndpointService:
         )
         task = simulation_task_module.run_simulation_task
         try:
-            task.delay(sim.id)
+            # The run reports through its own row. Asking for a Celery result as well would
+            # subscribe to the result store, whose failure is not an OperationalError.
+            task.apply_async((sim.id,), ignore_result=True)
         except task.OperationalError as exc:
             logger.error("Failed to enqueue simulation %d: %s", sim.id, exc)
             await scenario_repo.delete_scenario(self._db, scenario)

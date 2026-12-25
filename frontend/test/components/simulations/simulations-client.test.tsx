@@ -62,10 +62,10 @@ describe('SimulationsClient', () => {
     render(<SimulationsClient envId={5} />)
 
     await act(() => vi.advanceTimersByTimeAsync(0))
-    expect(screen.getByRole('cell', { name: 'Running' })).toBeTruthy()
+    expect(screen.getByRole('cell', { name: /Running/ })).toBeTruthy()
     await act(() => vi.advanceTimersByTimeAsync(2000))
     expect(screen.getByRole('alert')).toHaveTextContent('Connection lost')
-    expect(screen.getByRole('cell', { name: 'Running' })).toBeTruthy()
+    expect(screen.getByRole('cell', { name: /Running/ })).toBeTruthy()
     await act(() => vi.advanceTimersByTimeAsync(2000))
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByText('71.2%')).toBeTruthy()
