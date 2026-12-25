@@ -11,7 +11,7 @@ from typing import Any, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, get_session_user
 from app.models.user import User
 from app.schemas.agent import (
     AgentToolDefinitionResponse,
@@ -308,7 +308,7 @@ async def cancel_run_endpoint(
 )
 async def issue_ws_ticket_endpoint(
     ws_service: AgentWsTicketService = Depends(get_agent_ws_ticket_service),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_session_user),
 ) -> WsTicketResponse:
     """Issue a single-use, 60s ticket the browser redeems via ezc-server hello."""
     try:

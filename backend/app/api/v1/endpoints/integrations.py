@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, get_session_user
 from app.models.integration import PersonalAccessToken, WebhookSubscription
 from app.models.user import User
 from app.schemas.integrations import (
@@ -63,7 +63,7 @@ def _to_webhook_read(sub: WebhookSubscription) -> WebhookRead:
 
 @router.get("/tokens", response_model=list[PatRead])
 async def list_personal_access_tokens(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_session_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[PatRead]:
     """List personal access tokens owned by the authenticated user."""
@@ -78,7 +78,7 @@ async def list_personal_access_tokens(
 )
 async def create_personal_access_token(
     payload: PatCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_session_user),
     db: AsyncSession = Depends(get_db),
 ) -> PatCreatedResponse:
     """Create a new personal access token and return the raw token once."""
@@ -102,7 +102,7 @@ async def create_personal_access_token(
 @router.delete("/tokens/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_personal_access_token(
     token_id: Annotated[int, Path(ge=1)],
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_session_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Revoke an owned personal access token."""

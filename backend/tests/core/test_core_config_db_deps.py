@@ -8,7 +8,7 @@ from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError
@@ -612,6 +612,9 @@ def _scalar_result(value: Any) -> MagicMock:
     return result
 
 
+_GET = Request({"type": "http", "method": "GET", "headers": []})
+
+
 def _make_db_mock(*results: Any) -> AsyncMock:
     db = AsyncMock()
     db.execute = AsyncMock(side_effect=[_scalar_result(r) for r in results])
@@ -626,7 +629,7 @@ async def test_get_current_user_success(monkeypatch: pytest.MonkeyPatch) -> None
     )
 
     creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="tok")
-    resolved = await deps.get_current_user(credentials=creds, db=db)
+    resolved = await deps.get_current_user(request=_GET, credentials=creds, db=db)
     assert cast(object, resolved) is user
     db.execute.assert_awaited_once()
 
@@ -637,19 +640,19 @@ async def test_get_current_user_rejects_missing_or_wrong_scheme_or_blank_token()
     db = AsyncMock()
 
     with pytest.raises(HTTPException) as missing_exc:
-        await deps.get_current_user(credentials=cast(Any, None), db=db)
+        await deps.get_current_user(request=_GET, credentials=cast(Any, None), db=db)
     assert missing_exc.value.status_code == 401
     assert missing_exc.value.headers == {"WWW-Authenticate": "Bearer"}
 
     basic_creds = HTTPAuthorizationCredentials(scheme="Basic", credentials="abc")
     with pytest.raises(HTTPException) as scheme_exc:
-        await deps.get_current_user(credentials=basic_creds, db=db)
+        await deps.get_current_user(request=_GET, credentials=basic_creds, db=db)
     assert scheme_exc.value.status_code == 401
     assert "scheme" in str(scheme_exc.value.detail).lower()
 
     blank_creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="   ")
     with pytest.raises(HTTPException) as blank_exc:
-        await deps.get_current_user(credentials=blank_creds, db=db)
+        await deps.get_current_user(request=_GET, credentials=blank_creds, db=db)
     assert blank_exc.value.status_code == 401
     db.execute.assert_not_awaited()
 
@@ -666,7 +669,7 @@ async def test_get_current_user_rejects_invalid_token_subjects_without_db_hit(
     creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="valid-jwt")
 
     with pytest.raises(HTTPException) as exc_info:
-        await deps.get_current_user(credentials=creds, db=db)
+        await deps.get_current_user(request=_GET, credentials=creds, db=db)
 
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "Invalid token"
@@ -681,7 +684,7 @@ async def test_get_current_user_rejects_unknown_user(
     creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="valid-jwt")
 
     with pytest.raises(HTTPException) as exc_info:
-        await deps.get_current_user(credentials=creds, db=db)
+        await deps.get_current_user(request=_GET, credentials=creds, db=db)
 
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "User not found"
@@ -691,7 +694,10 @@ async def test_get_optional_current_user_handles_none_valid_and_invalid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db = AsyncMock()
-    assert await deps.get_optional_current_user(credentials=None, db=db) is None
+    assert (
+        await deps.get_optional_current_user(request=_GET, credentials=None, db=db)
+        is None
+    )
     db.execute.assert_not_awaited()
 
     user: Any = SimpleNamespace(id=7, role=Role.OPERATOR)
@@ -704,14 +710,16 @@ async def test_get_optional_current_user_handles_none_valid_and_invalid(
     assert (
         cast(
             object,
-            await deps.get_optional_current_user(credentials=valid_creds, db=valid_db),
+            await deps.get_optional_current_user(
+                request=_GET, credentials=valid_creds, db=valid_db
+            ),
         )
         is user
     )
 
     bad_creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="bad")
     with pytest.raises(HTTPException) as exc_info:
-        await deps.get_optional_current_user(credentials=bad_creds, db=db)
+        await deps.get_optional_current_user(request=_GET, credentials=bad_creds, db=db)
     assert exc_info.value.status_code == 401
 
 

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, status
 from starlette.requests import Request
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, get_session_user
 from app.core.rate_limit import limiter as limiter
 from app.core.rate_limit import rate_limit
 from app.models.user import User
@@ -62,6 +62,6 @@ async def change_password(
     request: Request,
     payload: ChangePasswordRequest,
     service: AuthService = Depends(get_auth_service),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_session_user),
 ) -> None:
     await service.change_password(current_user, payload)
