@@ -13,7 +13,7 @@ test('login with valid credentials redirects to dashboard', async ({ page }) => 
   await page.goto('/auth/register')
   await page.getByLabel(/full name/i).fill('E2E Login Test')
   await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
+  await page.getByLabel('Password', { exact: true }).fill(password)
   await page.getByRole('button', { name: /create account/i }).click()
   // After registration, should land on dashboard
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 15000 })
@@ -22,7 +22,7 @@ test('login with valid credentials redirects to dashboard', async ({ page }) => 
   // Navigate directly to login page and log in with credentials
   await page.goto('/auth/login')
   await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
+  await page.getByLabel('Password', { exact: true }).fill(password)
   await page.getByRole('button', { name: /sign in/i }).click()
   await expect(page).toHaveURL(/\/dashboard/, { timeout: 10000 })
 })
@@ -30,7 +30,7 @@ test('login with valid credentials redirects to dashboard', async ({ page }) => 
 test('login with invalid credentials shows error', async ({ page }) => {
   await page.goto('/auth/login')
   await page.getByLabel(/email/i).fill('wrong@example.com')
-  await page.getByLabel(/password/i).fill('wrongpassword')
+  await page.getByLabel('Password', { exact: true }).fill('wrongpassword')
   await page.getByRole('button', { name: /sign in/i }).click()
-  await expect(page.getByText(/invalid|incorrect|error/i)).toBeVisible({ timeout: 5000 })
+  await expect(page.getByText(/don.t match an account/i)).toBeVisible({ timeout: 5000 })
 })
