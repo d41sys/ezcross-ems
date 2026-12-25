@@ -4,7 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { SlidersHorizontal } from '@/components/ui/solar-icons'
 import { Button, CodeBlock, Text } from '@/components/ui'
 import { codexModel } from './__fixtures__/model'
-import type { AgentFrame, AgentModel } from '@/lib/agent/frames'
+import type { AgentFrame, AgentContextUsage, AgentModel } from '@/lib/agent/frames'
 import { agentMessageToWire } from '@/lib/agent/rest-source'
 import { AgentStore } from '@/lib/agent/store'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
@@ -82,6 +82,7 @@ const TONES: AgentStatusTone[] = ['done', 'active', 'pending', 'warning', 'faile
 
 interface SeedProps {
   model?: AgentModel
+  context?: AgentContextUsage
   signIn?: boolean
   seeded?: AgentMessage[]
   plan?: AgentPlan
@@ -130,6 +131,7 @@ function seedFrames(seed: SeedProps): AgentFrame[] {
   }
   if (seed.run) frames.push({ t: 'ems', kind: 'run', run: seed.run })
   if (seed.model) frames.push({ t: 'ems', kind: 'model', model: seed.model })
+  if (seed.context) frames.push({ t: 'ems', kind: 'context', usage: seed.context })
   if (seed.signIn) frames.push({ t: 'ems', kind: 'model-sign-in', signIn: { account: 'ChatGPT', status: 'required' } })
   if (seed.questions) frames.push({ t: 'ems', kind: 'questions', questions: seed.questions })
   if (seed.pending) frames.push({ t: 'event', event: { type: 'agent_start' } })
@@ -328,7 +330,7 @@ const composerApi = {
 export const Overview: Story = {
   render: () => (
     <div className="flex flex-col gap-10 p-8">
-      <Section title="Composer" description="One field with a quiet frame (no hover or focus ring): examples menu, key hints and a round send button. Enter sends; the send button locks while the agent answers.">
+      <Section title="Composer" description="One field with a quiet frame (no hover or focus ring): model and effort on the left, context and Send on the right. Enter sends; the send button locks while the agent answers.">
         <div className={GRID}>
           <State label="Empty">
             <Composer />
@@ -342,7 +344,7 @@ export const Overview: Story = {
         </div>
       </Section>
 
-      <Section title="Transcript" description="Right-aligned user bubbles, unboxed assistant prose, error turns and the working line (breathing dot + shimmering label) while the agent thinks.">
+      <Section title="Transcript" description="Right-aligned user bubbles, unboxed assistant prose, error turns and the working line (shimmering label with the seconds so far) until the answer starts.">
         <div className={GRID}>
           <State label="Turns + working line">
             <div className="flex flex-col gap-4">
@@ -715,26 +717,24 @@ export const ThoughtRowToggle: Story = {
   },
 }
 
-/** The model menu lists what the host offers, with the reasoning levels of the model in use. */
+/** The model menu lists what the host offers. */
 export const ComposerModelOpen: Story = {
   decorators: [narrow],
   parameters: { mockApi: composerApi },
   render: () => <Composer model={codexModel} />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Model: 6 Sol, Medium reasoning' }))
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Model: 6 Sol' }))
     const body = within(document.body)
     await expect(await body.findByRole('menuitemradio', { name: /6 Sol/ })).toHaveAttribute('aria-checked', 'true')
-    await userEvent.click(body.getByRole('menuitem', { name: /Reasoning/ }))
-    await expect(await body.findByRole('menuitemradio', { name: /Extra high/ })).toBeInTheDocument()
   },
 }
 
 const setModel = fn(async () => {})
 
-/** A level is picked with the mouse from the submenu; the menu closes and the host is told. */
-export const ComposerReasoningPicked: Story = {
+/** An effort is picked from its own menu; the menu closes and the host is told. */
+export const ComposerEffortPicked: Story = {
   decorators: [narrow],
-  render: function ReasoningPicked() {
+  render: function EffortPicked() {
     const [store] = useState(() => createSeededStore({ model: codexModel }))
     const [source] = useState(() => ({ ...fixtureSource([]), setModel }))
     return (
@@ -745,9 +745,8 @@ export const ComposerReasoningPicked: Story = {
   },
   play: async ({ canvasElement }) => {
     setModel.mockClear()
-    await userEvent.click(within(canvasElement).getByRole('button', { name: /^Model/ }))
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /^Effort/ }))
     const body = within(document.body)
-    await userEvent.click(await body.findByRole('menuitem', { name: /^Reasoning/ }))
     await userEvent.click(await body.findByRole('menuitemradio', { name: /^Extra high/ }))
     await waitFor(() => expect(setModel).toHaveBeenCalledWith('gpt-6-sol', 'xhigh'))
     await waitFor(() => expect(body.queryByRole('menu')).toBeNull())
@@ -765,15 +764,22 @@ export const ComposerModelFixed: Story = {
   },
 }
 
-/** The examples menu lists the starter prompts. */
-export const ComposerExamplesOpen: Story = {
+/** The ring opens the count the agent reported for this conversation. */
+export const ComposerContextOpen: Story = {
   decorators: [narrow],
   parameters: { mockApi: composerApi },
-  render: () => <Composer />,
+  render: () => <Composer model={codexModel} context={{ tokens: 48_200, contextWindow: 272_000 }} />,
   play: async ({ canvasElement }) => {
-    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Example prompts' }))
-    await expect(await within(document.body).findByRole('menuitem', { name: /compare milp/i })).toBeInTheDocument()
+    await userEvent.click(within(canvasElement).getByRole('button', { name: 'Context: 18% used' }))
+    await expect(await within(document.body).findByText('48,200 of 272,000 tokens')).toBeVisible()
   },
+}
+
+/** Nearly full: the ring and its text turn red. */
+export const ComposerContextNearlyFull: Story = {
+  decorators: [narrow],
+  parameters: { mockApi: composerApi },
+  render: () => <Composer model={codexModel} context={{ tokens: 252_000, contextWindow: 272_000 }} />,
 }
 
 const send: Story['play'] = async ({ canvasElement }) => {

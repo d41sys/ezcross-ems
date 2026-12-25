@@ -10,7 +10,7 @@
 import type { ToolCall } from "@ezcross/ezc-ai";
 import type { AgentMessage } from "@ezcross/ezc-core";
 import type { AgentSession, ApprovalDecision, ApprovalRequest, QuestionAnswer, QuestionRequest } from "@ezcross/ezc-harness";
-import type { ClientFrame, HostFrame, SessionState, WireMessage } from "@ezcross/ezc-wire";
+import type { ClientFrame, ContextUsage, HostFrame, SessionState, WireMessage } from "@ezcross/ezc-wire";
 import { encodeFrame } from "@ezcross/ezc-wire";
 import type { ModelChoice } from "./model-choice.ts";
 import type { ModelSignIn } from "./model-sign-in.ts";
@@ -89,6 +89,9 @@ export class UserSession {
 				if (frame.t === "question-request") this.#questionFrames.set(frame.id, frame);
 				else if (frame.t === "question-end") this.#questionFrames.delete(frame.id);
 				this.broadcast(frame);
+			}
+			if (event.type === "message_end" && event.message.role === "assistant" && this.#contextUsage()) {
+				this.broadcast({ t: "state", state: this.snapshotState() });
 			}
 			if (event.type === "tool_approval_resolved") {
 				this.#pending.delete(event.toolCallId);
@@ -190,8 +193,24 @@ export class UserSession {
 		}
 	}
 
+	/** From the last answer that carried a count; unknown again once another model is picked, whose window may differ. */
+	#contextUsage(): ContextUsage | undefined {
+		const { contextWindow } = this.#session.model;
+		const picked = this.#choice?.current;
+		for (const message of this.#session.messages.toReversed()) {
+			if (message.role !== "assistant") continue;
+			const { context, totalTokens } = message.usage;
+			if (!context && !(contextWindow > 0 && totalTokens > 0)) continue;
+			if (picked && picked.id !== message.model) return undefined;
+			const { used, size } = context ?? { used: totalTokens, size: contextWindow };
+			return { tokens: used, contextWindow: size, percent: (used / size) * 100 };
+		}
+		return undefined;
+	}
+
 	snapshotState(): SessionState {
 		const model = this.#session.model;
+		const contextUsage = this.#contextUsage();
 		const models = this.#choice?.models;
 		const picked = this.#choice?.current;
 		return {
@@ -206,6 +225,7 @@ export class UserSession {
 			},
 			...(picked?.level ? { thinkingLevel: picked.level } : {}),
 			...(models ? { models } : {}),
+			...(contextUsage ? { contextUsage } : {}),
 			...(this.#signIn?.state ? { signIn: this.#signIn.state } : {}),
 		};
 	}
@@ -384,6 +404,7 @@ export class UserSession {
 		this.#session = next;
 		this.#unsubscribe = this.#subscribe(next);
 		this.broadcast(this.snapshotFrame());
+		this.broadcast({ t: "state", state: this.snapshotState() });
 	}
 
 	dispose(): void {

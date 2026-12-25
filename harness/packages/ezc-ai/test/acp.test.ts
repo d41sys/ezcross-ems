@@ -69,6 +69,13 @@ describe("ACP provider (omp)", () => {
 		expect(prompts()).toEqual(["User message:\nhi", "User message:\nagain"]);
 	});
 
+	it("passes on how full the conversation is, and keeps quiet when the agent does not say", async () => {
+		const first = await ask([user("hi")]);
+		expect(first.usage.context).toBeUndefined();
+		const second = await ask([user("hi"), first, user("CONTEXT")]);
+		expect(second.usage).toMatchObject({ totalTokens: 17, context: { used: 48_200, size: 272_000 } });
+	});
+
 	it("gives omp our tools only, no server secret, and refuses other callers", async () => {
 		await ask([user("hi")]);
 		const [start, session] = entries();

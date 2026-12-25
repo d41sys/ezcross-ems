@@ -11,7 +11,7 @@
  * Splitting tokens into React nodes would break that invariant and re-render
  * every fence on each streamed token.
  */
-import { Marked, type Token } from 'marked'
+import { Marked, Renderer, type Token } from 'marked'
 import { memo, useMemo, useState, type ReactNode } from 'react'
 import { Text } from '@/components/ui'
 import { STREAM_CARET } from '@/lib/agent/heal-markdown'
@@ -80,6 +80,10 @@ const md = new Marked({
   gfm: true,
   breaks: true,
   renderer: {
+    // The frame scrolls, so the table itself keeps its row layout and full width.
+    table(token) {
+      return `<div data-slot="markdown-table">${Renderer.prototype.table.call(this, token)}</div>`
+    },
     // Raw HTML (block + inline) is escaped, never emitted.
     html({ text }) {
       return escapeHtml(unescapeHtml(text))
@@ -187,9 +191,10 @@ const MARKDOWN_CLASS = cn(
   '[&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-(--border-default) [&_blockquote]:pl-3 [&_blockquote]:text-(--text-muted)',
   '[&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-(--surface-subtle) [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:text-[0.9em]',
   '[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-(--border-default) [&_pre]:bg-(--surface-subtle) [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs',
-  '[&_table]:my-2 [&_table]:block [&_table]:overflow-x-auto [&_table]:border-collapse [&_table]:text-xs',
-  '[&_th]:border [&_th]:border-(--border-default) [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold',
-  '[&_td]:border [&_td]:border-(--border-default) [&_td]:px-2 [&_td]:py-1',
+  '[&_[data-slot=markdown-table]]:my-3 [&_[data-slot=markdown-table]]:overflow-x-auto [&_[data-slot=markdown-table]]:rounded-md [&_[data-slot=markdown-table]]:border [&_[data-slot=markdown-table]]:border-(--border-default)',
+  '[&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_table]:tabular-nums',
+  '[&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-medium [&_th]:text-(--text-muted)',
+  '[&_td]:border-t [&_td]:border-(--border-subtle) [&_td]:px-3 [&_td]:py-1.5',
   '[&_hr]:my-3 [&_hr]:border-(--border-default)',
 )
 

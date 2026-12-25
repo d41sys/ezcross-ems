@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AcpModelList, StreamFn } from "@ezcross/ezc-ai";
+import { type AcpModelList, AssistantMessageEventStreamImpl, type StreamFn } from "@ezcross/ezc-ai";
 import { AgentSession } from "@ezcross/ezc-harness";
 import type { ClientFrame, HostFrame } from "@ezcross/ezc-wire";
 import { ModelCatalog, ModelChoice } from "../src/model-choice.ts";
@@ -69,6 +69,54 @@ describe("ModelCatalog", () => {
 		await Promise.all([catalog.load(), catalog.load()]);
 		await catalog.load();
 		expect([calls, changes]).toEqual([2, 1]);
+	});
+});
+
+describe("context usage", () => {
+	it("tells every tab after an answer, and forgets it for another model or a new conversation", async () => {
+		const script = scriptedStream([{ text: "one" }]);
+		const streamFn: StreamFn = async (model, context, options) => {
+			const message = await (await script(model, context, options)).result();
+			const out = new AssistantMessageEventStreamImpl();
+			const done = { ...message, model: model.id, usage: { ...message.usage, context: { used: 50, size: 200 } } };
+			out.push({ type: "start", partial: { ...done, content: [] } });
+			out.push({ type: "done", reason: "stop", message: done });
+			return out;
+		};
+		const hub = new SessionHub({
+			sessionDir: tempDir(),
+			model: TEST_MODEL,
+			streamFn,
+			catalog: await loaded(),
+			sessionFactory: ctx =>
+				AgentSession.create({ model: ctx.model, streamFn: ctx.streamFn, tools: [], extensions: [], sessionFile: ctx.sessionFile, sessionId: ctx.sessionId }),
+		});
+		const user = await hub.getOrCreate({ userId: "1", email: "u@test.local", token: "t" });
+		const states: Array<Extract<HostFrame, { t: "state" }>> = [];
+		const { promise: told, resolve: tell } = Promise.withResolvers<unknown>();
+		user.attach({
+			id: "a",
+			send: data => {
+				const frame = JSON.parse(data) as HostFrame;
+				if (frame.t !== "state") return;
+				states.push(frame);
+				tell(frame.state.contextUsage);
+			},
+		});
+		expect(user.snapshotState().contextUsage).toBeUndefined();
+
+		user.dispatch("a", { t: "prompt", text: "one" });
+		expect(await told).toEqual({ tokens: 50, contextWindow: 200, percent: 25 });
+
+		user.dispatch("a", { t: "set_model", id: "mid" });
+		expect(states.at(-1)!.state.contextUsage).toBeUndefined();
+		user.dispatch("a", { t: "set_model", id: "big" });
+		expect(states.at(-1)!.state.contextUsage).toMatchObject({ tokens: 50 });
+
+		// Refused while the run is still wrapping up.
+		for (const { session } = user; user.session === session; await Bun.sleep(5)) user.dispatch("a", { t: "new_session" });
+		expect(states.at(-1)!.state.contextUsage).toBeUndefined();
+		hub.closeAll();
 	});
 });
 
