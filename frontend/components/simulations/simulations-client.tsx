@@ -151,8 +151,9 @@ export function SimulationsClient({ envId, simulationId }: { envId: number; simu
             onClose={() => setShowModal(false)}
             onCreated={() => {
               setShowModal(false)
-              if (simulationId === undefined) reload()
-              else router.push(`/environments/${envId}/simulations`)
+              reload()
+              // The new experiment is not in the view of a single one.
+              if (simulationId !== undefined) router.push(`/environments/${envId}/simulations`)
             }}
           />
         )}
