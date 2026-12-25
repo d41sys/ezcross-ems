@@ -91,7 +91,7 @@ function SuggestionList({
   )
 }
 
-/** The open suggestions for the site: one button on the canvas that opens the list beside it. */
+/** The open suggestions for the site: one button on the canvas that opens the list beside it, or above the toolbar it sits in on a phone. */
 export function SuggestionPanel({ suggestions, onApply, onDismiss, closeSignal }: SuggestionPanelProps) {
   const [open, setOpen] = useState(false)
 
@@ -105,7 +105,7 @@ export function SuggestionPanel({ suggestions, onApply, onDismiss, closeSignal }
   const warningCount = suggestions.filter((s) => s.severity === 'warning').length
 
   return (
-    <div className="pointer-events-auto relative flex items-end">
+    <div className="pointer-events-auto relative flex items-end max-sm:static">
       <Button
         variant="outline"
         size="sm"
@@ -123,10 +123,10 @@ export function SuggestionPanel({ suggestions, onApply, onDismiss, closeSignal }
         )}
       </Button>
 
-      {/* Opens to the right using GPU-only opacity + transform (no width thrash / text re-wrap). Closed, it is inert. */}
+      {/* Uses GPU-only opacity + transform (no width thrash / text re-wrap). Closed, it is inert. */}
       <div
         inert={!open}
-        className="absolute bottom-0 left-[calc(100%+0.5rem)] w-72 origin-bottom-left overflow-hidden rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none will-change-[opacity,transform] motion-reduce:transition-none!"
+        className="absolute bottom-0 left-[calc(100%+0.5rem)] w-72 origin-bottom-left overflow-hidden max-sm:bottom-[calc(100%+0.5rem)] max-sm:left-0 max-sm:w-[min(18rem,calc(100vw-6.75rem))] rounded-xl border border-(--border-default) bg-(--surface-bg) shadow-none will-change-[opacity,transform] motion-reduce:transition-none!"
         style={{
           transformOrigin: '0 100%',
           opacity: open ? 1 : 0,
