@@ -59,6 +59,8 @@ function CalendarDayButton({
         "relative flex size-9 items-center justify-center rounded-md text-sm text-numeric font-normal transition-colors select-none active:scale-100",
         // Hover is the calendar's sliding box (rendered in Root), not a per-day fill.
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+        // Outside month; before the selected styles, which win over it
+        modifiers.outside && "text-(--text-muted)",
         // Today styling: ring
         modifiers.today && "ring-1 ring-(--interactive-primary-bg) font-semibold",
         // Single selected day: primary bg
@@ -70,8 +72,6 @@ function CalendarDayButton({
         // Range middle
         modifiers.range_middle &&
           "bg-(--surface-subtle) text-(--text-default) rounded-none",
-        // Outside month
-        modifiers.outside && "text-(--text-muted)",
         // Disabled
         modifiers.disabled && "opacity-30 cursor-not-allowed pointer-events-none",
         className
