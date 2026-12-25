@@ -288,6 +288,10 @@ async def store_environment_input_file(
             detail=str(exc),
         ) from exc
 
+    # Uploads for one environment take turns from here to the commit: they share one list
+    # of records, and that list decides which files a run reads.
+    environment = await get_environment(db, validated_env_id, for_update=True)
+
     filename = _stored_filename(validated_env_id, validated_category)
     target_path = _write_file_atomically(
         environment_id=validated_env_id,
@@ -306,7 +310,6 @@ async def store_environment_input_file(
 
     # Track in environment.metadata_.uploaded_files using fresh copies so
     # SQLAlchemy JSONB change tracking always detects the update.
-    environment = await get_environment(db, validated_env_id)
     if environment:
         metadata: dict[str, object] = (
             dict(environment.metadata_)

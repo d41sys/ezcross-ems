@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 from pathlib import Path
@@ -122,6 +123,41 @@ async def test_run_uses_the_files_uploaded_for_the_site(
         "demand": {"source": "upload", "file": "my-demand.csv"},
         "pv": {"source": "upload", "file": "my-pv.csv"},
     }
+
+
+async def test_files_uploaded_at_the_same_time_are_all_kept(
+    client: AsyncClient,
+) -> None:
+    headers, env = await create_site(client, "parallel@example.com")
+
+    for attempt in range(5):
+        # The building parameters are a third writer of the same record list.
+        await asyncio.gather(
+            upload(client, headers, env["id"], "demand", year_csv(100 + attempt)),
+            upload(client, headers, env["id"], "pv", year_csv(1 + attempt)),
+            upload(client, headers, env["id"], "building-parameters", b"a,b\n1,2\n"),
+        )
+        listed = await client.get(
+            f"/api/v1/environments/{env['id']}/files", headers=headers
+        )
+        assert sorted(entry["category"] for entry in listed.json()["files"]) == [
+            "building-parameter",
+            "demand",
+            "production",
+        ]
+        # Start the next round without records, as on a new site.
+        if attempt < 4:
+            await client.patch(
+                f"/api/v1/environments/{env['id']}",
+                json={"metadata": {"round": attempt}},
+                headers=headers,
+            )
+
+    run = await run_site(client, headers, env["id"])
+    assert run["status"] == "COMPLETED", run["error_message"]
+    series = run["result_summary"]["1"]["series"]
+    assert series["demand"] == [104] * HOURS
+    assert series["pv"] == [5] * HOURS
 
 
 @pytest.mark.parametrize("key", ["path", "filePath"])

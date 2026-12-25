@@ -455,6 +455,10 @@ class TestEnvironmentFileStorageHardening:
     async def test_refuses_non_directory_root_and_directory_target_and_cleans_tmp(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.setattr(
+            environment_file_storage, "get_environment", AsyncMock(return_value=None)
+        )
+
         # Non-directory storage root
         file_root = tmp_path / "file-root"
         file_root.write_text("not a dir", encoding="utf-8")
