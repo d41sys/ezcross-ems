@@ -128,7 +128,7 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
               aria-label="Forecast name"
               autoFocus
               defaultValue={wb.taskName}
-              className="h-9 w-72 max-w-full text-base font-semibold focus-visible:ring-inset"
+              className="w-72 max-w-full text-base font-semibold focus-visible:ring-inset"
               onBlur={(e) => commitRename(e.currentTarget.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') commitRename(e.currentTarget.value)

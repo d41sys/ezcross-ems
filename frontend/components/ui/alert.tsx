@@ -132,7 +132,7 @@ const Alert = React.forwardRef<HTMLDivElement, AlertProps>(
             size="icon"
             onClick={handleDismiss}
             aria-label="Dismiss notification"
-            className="ml-auto size-6 shrink-0 rounded-full text-current opacity-70 hover:bg-current/10 hover:opacity-100"
+            className="-mr-0.5 ml-auto size-6 shrink-0 rounded-full text-current opacity-70 hover:bg-current/10 hover:opacity-100"
           >
             <X className="size-3.5" aria-hidden="true" />
           </Button>

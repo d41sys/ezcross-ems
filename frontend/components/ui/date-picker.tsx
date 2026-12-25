@@ -71,7 +71,7 @@ function CalendarDayButton({
         modifiers.range_middle &&
           "bg-(--surface-subtle) text-(--text-default) rounded-none",
         // Outside month
-        modifiers.outside && "text-(--text-muted) opacity-40",
+        modifiers.outside && "text-(--text-muted)",
         // Disabled
         modifiers.disabled && "opacity-30 cursor-not-allowed pointer-events-none",
         className
@@ -173,7 +173,7 @@ function Calendar({
         range_middle: cn("rounded-none", defaultClassNames.range_middle),
         range_end: cn("rounded-r-md", defaultClassNames.range_end),
         today: cn(defaultClassNames.today),
-        outside: cn("text-(--text-muted) opacity-40", defaultClassNames.outside),
+        outside: cn("text-(--text-muted)", defaultClassNames.outside),
         disabled: cn("text-(--text-muted) opacity-30 cursor-not-allowed", defaultClassNames.disabled),
         hidden: cn("invisible", defaultClassNames.hidden),
         ...classNames,
