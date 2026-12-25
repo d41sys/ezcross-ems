@@ -309,7 +309,7 @@ export function PropertiesPanel({
                   setDraftLabel(nodeLabel)
                   setIsRenaming(true)
                 }}
-                className="h-7 w-full min-w-0 justify-start rounded-[6px] px-1 text-left text-sm font-semibold text-(--text-default) hover:bg-(--surface-subtle)"
+                className="h-7 w-full min-w-0 justify-start rounded-[6px] px-1 text-left text-sm font-semibold text-(--text-default) hover:bg-(--surface-subtle) active:scale-100"
                 aria-label={`Rename ${nodeLabel}`}
               >
                 <span className="truncate">{nodeLabel}</span>

@@ -98,7 +98,7 @@ export function LECFilterPanel({
 
           {/* List */}
           <div className="relative isolate flex flex-col gap-0 max-h-[280px] overflow-y-auto p-1">
-            {/* Follows the pointer and the community hovered on the map (`data-highlighted`). */}
+            {/* Rests on the selected row; follows the pointer and the community hovered on the map (`data-highlighted`). */}
             <SlidingHighlight
               active="[data-lec-row][data-highlighted]"
               items="[data-lec-row]"
@@ -106,16 +106,18 @@ export function LECFilterPanel({
             />
             <Button
               data-lec-row=""
+              data-highlighted={hoveredLecId === null && activeLecId === null ? '' : undefined}
+              aria-pressed={activeLecId === null}
               variant="ghost"
               size="sm"
               onClick={() => onSelectLec(null)}
               onMouseEnter={() => onHoverLec(null)}
               onMouseLeave={() => onHoverLec(null)}
               className={cn(
-                'h-auto w-full justify-between rounded-token-md px-2.5 py-1.5',
+                'h-auto w-full justify-between rounded-token-md px-2.5 py-1.5 hover:bg-transparent active:scale-100',
                 activeLecId === null
-                  ? 'bg-(--surface-subtle) text-(--text-default)'
-                  : 'font-normal text-(--text-soft) hover:bg-transparent hover:text-(--text-default)',
+                  ? 'text-(--text-default)'
+                  : 'font-normal text-(--text-soft) hover:text-(--text-default)',
               )}
             >
               <Text size="sm" weight="medium">All buildings</Text>
@@ -133,15 +135,13 @@ export function LECFilterPanel({
                   key={lec.id}
                   variant="ghost"
                   data-lec-row=""
-                  data-highlighted={isHovered && !isActive ? '' : undefined}
+                  data-highlighted={(hoveredLecId ?? activeLecId) === lec.id ? '' : undefined}
+                  aria-pressed={isActive}
                   size="sm"
                   onClick={() => onSelectLec(isActive ? null : lec.id)}
                   onMouseEnter={() => onHoverLec(lec.id)}
                   onMouseLeave={() => onHoverLec(null)}
-                  className={cn(
-                    'group h-auto w-full items-start justify-start gap-2 rounded-token-md px-2.5 py-1.5 font-normal',
-                    isActive ? 'bg-(--surface-subtle)' : 'hover:bg-transparent',
-                  )}
+                  className="group h-auto w-full items-start justify-start gap-2 rounded-token-md px-2.5 py-1.5 font-normal hover:bg-transparent active:scale-100"
                 >
                   {/* Color dot */}
                   <div
