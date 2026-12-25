@@ -313,9 +313,11 @@ export function StrategyPanel({
                       return (
                         <FieldLabel
                           key={l.id}
+                          htmlFor={`strategy-lec-${idStr}`}
                           className="flex items-center gap-2 text-sm text-(--text-soft)"
                         >
                           <Checkbox
+                            id={`strategy-lec-${idStr}`}
                             checked={checked}
                             onCheckedChange={(checked) =>
                               update({

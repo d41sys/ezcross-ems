@@ -608,7 +608,7 @@ export function SystemAdequacyWorkbench() {
         onValueChange={(value) => setActiveTab(value as StudioTab)}
         className="flex flex-col gap-5"
       >
-        <TabsList className="flex flex-wrap">
+        <TabsList>
           <TabsTrigger value="elcc">ERAA ELCC Synergy</TabsTrigger>
           <TabsTrigger value="ldes">Multi-Week LDES Dunkelflaute</TabsTrigger>
           <TabsTrigger value="wind">IEC 61400 Wind Yield</TabsTrigger>
