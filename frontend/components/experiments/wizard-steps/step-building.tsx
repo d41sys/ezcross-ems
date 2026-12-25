@@ -281,6 +281,7 @@ export function StepBuilding({
   const [buildings, setBuildings] = useState<Building[]>([])
   const [assets, setAssets] = useState<Asset[]>([])
   const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
   const [expandedId, setExpandedId] = useState<number | null>(null)
 
   useEffect(() => {
@@ -291,6 +292,11 @@ export function StepBuilding({
       .then(([blds, asts]) => {
         setBuildings(blds)
         setAssets(asts)
+        setFailed(false)
+      })
+      .catch(() => {
+        setBuildings([])
+        setFailed(true)
       })
       .finally(() => setLoading(false))
   }, [environmentId, token])
@@ -369,7 +375,11 @@ export function StepBuilding({
           <EmptyState
             size="compact"
             icon={<Building2 />}
-            title="No buildings found in this environment. Add buildings in the environment editor first."
+            title={
+              failed
+                ? 'The buildings of this environment could not be loaded. Go back a step and try again.'
+                : 'No buildings found in this environment. Add buildings in the environment editor first.'
+            }
           />
         ) : (
           <div className="flex flex-col gap-2">

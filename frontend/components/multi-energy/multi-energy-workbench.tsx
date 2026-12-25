@@ -47,6 +47,7 @@ import {
   TabsList,
   TabsTrigger,
   Text,
+  toast,
 } from '@/components/ui'
 import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
@@ -232,7 +233,11 @@ export function MultiEnergyWorkbench() {
         }
       })
       .catch(() => {
-        if (active) setBuildings([])
+        if (!active) return
+        setBuildings([])
+        toast.error('The buildings of this environment could not be loaded', {
+          description: 'Enter the floor area by hand, or reload the page to try again.',
+        })
       })
     return () => {
       active = false

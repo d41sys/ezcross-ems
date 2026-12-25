@@ -337,17 +337,28 @@ export function SetupPage({ token }: { token: string }) {
   useEffect(() => {
     if (env == null) return
     let alive = true
+    const failed = () => {
+      if (alive) setLoadError('Failed to load the buildings and assets of this environment. Reload the page to try again.')
+    }
     getBuildings(token, env.id)
       .then(async (rows) => {
         if (!alive) return
         setBuildings(rows)
+        setLoadError(null)
         const groups = await Promise.all(
-          rows.map(async (b) => [b.id, await getBuildingAssets(token, b.id).catch(() => [])] as const),
+          rows.map(async (b) => {
+            const assets = await getBuildingAssets(token, b.id).catch(() => {
+              failed()
+              return []
+            })
+            return [b.id, assets] as const
+          }),
         )
         if (alive) setAssetsByBuilding(Object.fromEntries(groups))
       })
       .catch(() => {
         if (alive) setBuildings([])
+        failed()
       })
     return () => {
       alive = false

@@ -32,6 +32,7 @@ import {
 } from '@/components/analytics/analytics-presets'
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { DashboardPageShell } from '@/components/layout'
+import { showOnlySamples } from '@/components/layout/environments-failed'
 import {
   Alert,
   Badge,
@@ -210,7 +211,10 @@ export function AnalyticsStudioWorkbench() {
             setSimulations(sims.filter((s) => s.status.toUpperCase() === 'COMPLETED'))
           }
         } catch {
-          if (mounted) setSimulations([])
+          if (mounted) {
+            setSimulations([])
+            showOnlySamples('simulations')
+          }
         }
       })()
     }

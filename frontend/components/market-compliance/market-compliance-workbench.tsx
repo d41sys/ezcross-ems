@@ -6,6 +6,7 @@ import type { EChartsOption } from 'echarts'
 
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { DashboardPageShell } from '@/components/layout/dashboard-page-shell'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   Alert,
   AlertDescription,
@@ -251,7 +252,7 @@ export function MarketComplianceWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        // Non-blocking: workbench remains usable with labelled sample presets
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true
