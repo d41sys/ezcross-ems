@@ -82,6 +82,8 @@ class EnvironmentRunResponse(BaseModel):
 class BatteryFlowSeries(BaseModel):
     """Hourly battery power [kW] by direction, split by convention and not measured."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     pv_to_battery: list[float]
     grid_to_battery: list[float]
     battery_to_demand: list[float]
@@ -90,6 +92,8 @@ class BatteryFlowSeries(BaseModel):
 
 class BatteryFlowsResponse(BaseModel):
     """The split of one simulation's battery power, or why the run cannot be split."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     flows: BatteryFlowSeries | None
     reason: (
