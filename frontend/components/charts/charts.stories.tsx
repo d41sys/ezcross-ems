@@ -377,6 +377,10 @@ export const VisualizationDayAndYear: Story = {
     await expect(compare).toHaveAttribute('aria-pressed', 'false')
     await userEvent.click(hourly.getByRole('radio', { name: 'Year' }))
     await expect(hourly.queryByRole('button', { name: 'Next day' })).not.toBeInTheDocument()
+
+    await userEvent.click(hourly.getByRole('button', { name: /^Battery flows for/ }))
+    await expect(await hourly.findByRole('button', { name: 'Toggle Grid → battery visibility' })).toHaveTextContent('0 kWh')
+    await expect(hourly.queryByRole('button', { name: 'Toggle Battery visibility' })).not.toBeInTheDocument()
   },
 }
 

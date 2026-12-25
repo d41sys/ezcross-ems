@@ -1261,37 +1261,37 @@ export function EnergyTimeSeriesChart({
                     idle dash hugs the label on the left rather than floating across empty width. An energy total
                     shares the cell, so the item is as wide as the wider of the two. */}
                 <span className="ml-0.5 inline-grid items-baseline tabular-nums">
-                {item.total ? (
-                  <span aria-hidden={!idle} className={cn('text-left [grid-area:1/1]', !idle && 'invisible')}>
-                    <span className="text-sm font-semibold leading-none" style={{ color: item.textColor }}>{item.total[0]}</span>
-                    {' '}
-                    <span className="text-[11px] font-medium text-(--text-muted)">{item.total[1]}</span>
-                  </span>
-                ) : null}
-                <span className="inline-flex items-baseline [grid-area:1/1]">
-                  <span className="inline-grid text-sm font-semibold leading-none" style={{ width: `${item.lower ? item.valueChars * 2 + 3 : item.valueChars}ch` }}>
-                    <span aria-hidden={idle} className={cn('text-right [grid-area:1/1]', idle && 'invisible')}>
-                      {/* The number stays mounted after the pointer leaves so the next hover rolls from it. */}
-                      {hasValue && item.lower ? (
-                        <span style={{ color: item.textColor }}>
-                          {item.format(shownLower as number)} – {item.format(shownValue as number)}
-                        </span>
-                      ) : hasValue ? (
-                        <AnimatedNumber
-                          value={shownValue}
-                          format={item.format}
-                          springOptions={LEGEND_SPRING}
-                          style={{ color: item.textColor }}
-                        />
-                      ) : null}
+                  {item.total ? (
+                    <span aria-hidden={!idle} className={cn('text-left [grid-area:1/1]', !idle && 'invisible')}>
+                      <span className="text-sm font-semibold leading-none" style={{ color: item.textColor }}>{item.total[0]}</span>
+                      {' '}
+                      <span className="text-[11px] font-medium text-(--text-muted)">{item.total[1]}</span>
                     </span>
-                    {idle && !item.total ? <span className="text-left text-xs font-normal text-(--text-muted) [grid-area:1/1]">—</span> : null}
+                  ) : null}
+                  <span className="inline-flex items-baseline [grid-area:1/1]">
+                    <span className="inline-grid text-sm font-semibold leading-none" style={{ width: `${item.lower ? item.valueChars * 2 + 3 : item.valueChars}ch` }}>
+                      <span aria-hidden={idle} className={cn('text-right [grid-area:1/1]', idle && 'invisible')}>
+                        {/* The number stays mounted after the pointer leaves so the next hover rolls from it. */}
+                        {hasValue && item.lower ? (
+                          <span style={{ color: item.textColor }}>
+                            {item.format(shownLower as number)} – {item.format(shownValue as number)}
+                          </span>
+                        ) : hasValue ? (
+                          <AnimatedNumber
+                            value={shownValue}
+                            format={item.format}
+                            springOptions={LEGEND_SPRING}
+                            style={{ color: item.textColor }}
+                          />
+                        ) : null}
+                      </span>
+                      {idle && !item.total ? <span className="text-left text-xs font-normal text-(--text-muted) [grid-area:1/1]">—</span> : null}
+                    </span>
+                    {' '}
+                    <span aria-hidden={idle} className={cn('ml-0.5 text-[11px] font-medium text-(--text-muted)', idle && 'invisible')}>
+                      {item.unit}
+                    </span>
                   </span>
-                  {' '}
-                  <span aria-hidden={idle} className={cn('ml-0.5 text-[11px] font-medium text-(--text-muted)', idle && 'invisible')}>
-                    {item.unit}
-                  </span>
-                </span>
                 </span>
               </Button>
             )

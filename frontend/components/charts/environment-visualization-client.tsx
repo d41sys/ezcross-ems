@@ -78,6 +78,10 @@ import { EnergyTimeSeriesLink } from './energy-time-series-link'
 
 const TOOLBAR_SELECT_CLASS = 'w-auto min-w-32 gap-2 text-xs'
 
+/** Least height of a chart card in `--chart-min`: the battery flows add legend lines, which must not squeeze the plot. */
+const CHART_MIN_CLASS =
+  '[--chart-min:20rem] has-[[data-battery-flows]]:[--chart-min:28rem] max-sm:has-[[data-battery-flows]]:[--chart-min:48rem]'
+
 interface SimKpis {
   self_consumption_rate?: number;
   self_sufficiency_rate?: number;
@@ -654,6 +658,8 @@ function VisualizationChartCard({
                 size="sm"
                 aria-pressed={flowsOn}
                 aria-label={`Battery flows for ${label}`}
+                // The outline variant has a border: keep its room, so that switching moves nothing.
+                className={cn(flowsOn && 'border border-transparent')}
                 loading={batteryFlows.loading}
                 onClick={() => setFlowsOn((on) => !on)}
               >
@@ -699,7 +705,7 @@ function VisualizationChartCard({
       }
     >
       {(hourly || data) && (
-        <div className="flex h-full min-h-0 flex-col gap-2">
+        <div className="flex h-full min-h-0 flex-col gap-2" data-battery-flows={(flowsOn && batteryFlows.data != null) || undefined}>
           <EnergyTimeSeriesChart
             // Stored runs use hourly samples; monthly previews stay in one window.
             labels={labels}
@@ -711,9 +717,9 @@ function VisualizationChartCard({
             className="min-h-0 flex-1 rounded-token-lg border-0 bg-transparent p-0"
           />
           {flowsOn && batteryFlows.data && (
-            <Text as="p" size="xs" tone="muted" role="status" className="shrink-0 px-1">
+            <Text as="p" size="xs" tone="muted" role="status" className="shrink-0 px-3">
               {flows
-                ? 'Battery flows are split by convention, not measured: PV serves the load first, then the battery, then the grid. The battery serves the load first.'
+                ? 'Battery flows are split by convention, not measured: PV serves the load first, then the battery, then the grid. The battery serves the load first. Totals cover the day or year shown.'
                 : `Shown as one net line. ${describeUnsplitFlows(batteryFlows.data)}`}
             </Text>
           )}
@@ -828,7 +834,7 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
             const hourly = extractHourlyRun(run, rowId)
             const kpis = getLatestCompletedRunForRow([run], rowId)?.kpis ?? null
             return (
-              <div key={rowId} className={cn('shrink-0', hourly && 'h-[min(34rem,65vh)]')}>
+              <div key={rowId} className={cn('shrink-0', CHART_MIN_CLASS, hourly && 'h-[max(min(34rem,65vh),var(--chart-min))]')}>
                 <VisualizationChartCard
                   label={row?.description || `Experiment ${rowId}`}
                   hourly={hourly}
@@ -1179,6 +1185,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
               size="sm"
               onClick={() => setComparisonMode((prev) => !prev)}
               aria-pressed={comparisonMode}
+              className={cn(comparisonMode && 'border border-transparent')}
             >
               Compare
             </Button>
@@ -1261,7 +1268,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
                 secondaryRealKpis={secondaryRealKpis}
               />
             )}
-            <div className={cn('grid flex-1 gap-3', comparing ? 'grid-rows-[repeat(2,minmax(20rem,1fr))]' : 'grid-rows-[minmax(20rem,1fr)]')}>
+            <div className={cn('grid flex-1 gap-3', CHART_MIN_CLASS, comparing ? 'grid-rows-[repeat(2,minmax(var(--chart-min),1fr))]' : 'grid-rows-[minmax(var(--chart-min),1fr)]')}>
               <EnergyTimeSeriesLink key={envId}>
                 <VisualizationChartCard
                   data={primaryData}
