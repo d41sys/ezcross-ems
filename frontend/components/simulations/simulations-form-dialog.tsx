@@ -136,7 +136,7 @@ export function SimulationsFormDialog({ envId, token, onClose, onCreated }: Simu
           <DialogTitle>New experiment</DialogTitle>
           <DialogDescription>
             Rule-based dispatch of one building. Demand and solar are estimated from its type, floor area and panels;
-            uploaded profiles are not used.
+            uploaded profiles are not used. Demand above the grid limit is not supplied.
           </DialogDescription>
         </DialogHeader>
 
