@@ -131,6 +131,31 @@ async def get_buildings_timeseries_batch(
     return {(row.building_id, row.kind): row for row in result.scalars().all()}
 
 
+async def get_buildings_profile_years(
+    db: AsyncSession,
+    *,
+    building_ids: Sequence[int],
+) -> dict[tuple[int, ProfileKind], list[int]]:
+    """Years each building has a stored profile for, per kind, without the values."""
+    unique_ids = list(dict.fromkeys(bid for bid in building_ids if bid > 0))
+    if not unique_ids:
+        return {}
+
+    result = await db.execute(
+        select(
+            BuildingTimeSeries.building_id,
+            BuildingTimeSeries.kind,
+            BuildingTimeSeries.year,
+        )
+        .where(BuildingTimeSeries.building_id.in_(unique_ids))
+        .order_by(BuildingTimeSeries.year)
+    )
+    years: dict[tuple[int, ProfileKind], list[int]] = {}
+    for building_id, kind, year in result.all():
+        years.setdefault((building_id, kind), []).append(year)
+    return years
+
+
 async def list_building_timeseries(
     db: AsyncSession,
     *,

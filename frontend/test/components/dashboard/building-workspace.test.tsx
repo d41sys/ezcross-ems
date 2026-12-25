@@ -735,6 +735,34 @@ describe('Experiment targets', () => {
     expect(onScopeChange).toHaveBeenCalledWith(OTHER_BUILDING_SCOPE)
   })
 
+  it('fills in the newest year all buildings of a community have demand for', async () => {
+    const onRowsChange = vi.fn()
+    const years: Record<number, number[]> = { 7: [2024, 2027], 8: [2024] }
+    const loadProfiles = async (id: number) => years[id].map((year) => ({ kind: 'demand' as const, year, row_count: 8760 }))
+    renderPanel({ scope: COMMUNITY_SCOPE, onRowsChange, loadProfiles })
+
+    fireEvent.click(screen.getByRole('button', { name: 'New experiment' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('button', { name: 'Create' })).toBeDisabled()
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: 'Year' })).toHaveTextContent('2024'))
+    expect(within(dialog).getByRole('textbox', { name: /pv factor/i })).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }))
+
+    expect(onRowsChange.mock.calls.at(-1)?.[0]).toContainEqual(expect.objectContaining({ year: '2024', scopeId: 7 }))
+  })
+
+  it('says which buildings stop a community run when they share no year', async () => {
+    const years: Record<number, number[]> = { 7: [2025], 8: [2024] }
+    renderPanel({
+      scope: COMMUNITY_SCOPE,
+      loadProfiles: async (id) => years[id].map((year) => ({ kind: 'demand' as const, year, row_count: 8760 })),
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'New experiment' }))
+
+    expect(await screen.findByText(/No year has demand data for every building: Block A \(has 2025\), Block B \(has 2024\)/)).toBeInTheDocument()
+  })
+
   it('shows each run with the target it executed on, independent of the experiment', () => {
     renderPanel({
       initialRows: [rowOf('1', 'own building', { scopeKind: 'building', scopeId: 7 })],

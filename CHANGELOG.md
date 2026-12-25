@@ -8,6 +8,7 @@
 
 ### Bug Fixes
 
+* **communities:** run an experiment for an energy community made in the app. The run uses the year of the experiment, each building's own battery and the community's transformer limit, unless a network table is saved. It stops and names a building whose demand is stored for other years only, or that has more than one battery. The form fills in the newest year all buildings share, and the result lists the data it used. State of charge no longer shows above 100%, also in earlier community runs.
 * **simulations:** create an experiment from an environment's Simulations page again. The form asks for a name, a building and the grid limit, the list follows the run until it ends, and a refused request leaves nothing behind. New endpoints: `POST` and `GET /environments/{id}/simulations`.
 * **environments:** delete a building, an energy community or an environment that has simulations; its simulations go with it. Before, the request failed. The site editor asks first and says how many experiments are lost.
 * **api:** apply the scopes of personal access tokens. A token without the `write` scope gets 403 on every request that is not a read, including calculations sent with POST. Managing access tokens, changing the password and opening an assistant connection need a signed-in session.

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Building2, ChevronRight, Network, Pencil, Play, Plus, Sparkles, Square, Trash2, X } from '@/components/ui/solar-icons'
 
-import { DashboardCreateScenarioModal, type SimulationDraft } from './dashboard-create-scenario-modal'
+import { DashboardCreateScenarioModal, type SimulationDraft, type TargetDemand } from './dashboard-create-scenario-modal'
 import {
   COMMUNITY_ALGORITHM,
   DEFAULT_BUILDING_ALGORITHM,
@@ -32,6 +32,7 @@ import {
 import { formatDateTime } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type { EnvironmentRun } from '@/lib/api'
+import type { BuildingProfileSummary } from '@/lib/api/comparisons'
 import type { SimulationRow } from '@/types/environment-metadata'
 import { buildSimulationRowRunIndex, type SimulationRowRunEntry } from '@/lib/simulation-runs'
 import { BATTERY_RESET_EXPLANATION } from '@/lib/visualization-utils'
@@ -121,6 +122,36 @@ function resolveSelectionTarget(
   return { scope: [...scopes.values()][0], blocker: null }
 }
 
+/** Years with stored demand of the target's buildings, read again each time the form opens or its target changes. */
+function useTargetDemand(
+  target: SimulationScope | undefined,
+  targets: SimulationScope[],
+  loadProfiles: ((buildingId: number) => Promise<BuildingProfileSummary[]>) | undefined,
+): TargetDemand | undefined {
+  const [loaded, setLoaded] = useState<{ target: SimulationScope; demand: TargetDemand } | null>(null)
+
+  useEffect(() => {
+    if (!target || !loadProfiles) return
+    let active = true
+    Promise.all(
+      target.buildingIds.map(async (id) => ({
+        name: targets.find((option) => option.kind === 'building' && option.id === id)?.name ?? `building ${id}`,
+        years: (await loadProfiles(id)).filter((profile) => profile.kind === 'demand').map((profile) => profile.year),
+      })),
+    ).then(
+      (buildings) => active && setLoaded({ target, demand: { status: 'ready', buildings } }),
+      () => active && setLoaded({ target, demand: { status: 'failed' } }),
+    )
+    return () => {
+      active = false
+      setLoaded(null)
+    }
+  }, [target, targets, loadProfiles])
+
+  if (!target || !loadProfiles) return undefined
+  return loaded?.target === target ? loaded.demand : { status: 'loading' }
+}
+
 function stampScope(row: SimulationRow, scope: SimulationScope): SimulationRow {
   return { ...row, scopeKind: scope.kind, scopeId: scope.id, scopeName: scope.name }
 }
@@ -188,6 +219,8 @@ interface BuildingSimulationPanelProps {
   ) => Promise<void>
   onHeightChange?: (height: number) => void
   onSelectedRowChange?: (rowId: string | null) => void
+  /** Stored profiles of a building; the form uses them to offer years that have data. */
+  loadProfiles?: (buildingId: number) => Promise<BuildingProfileSummary[]>
 }
 
 const emptyEnvironmentRuns: EnvironmentRun[] = []
@@ -206,6 +239,7 @@ export function BuildingSimulationPanel({
   onRunSimulations,
   onHeightChange,
   onSelectedRowChange,
+  loadProfiles,
 }: BuildingSimulationPanelProps) {
   const router = useRouter()
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -231,6 +265,8 @@ export function BuildingSimulationPanel({
     () => (scopeOptions.length > 0 ? scopeOptions : scope ? [scope] : noScopes),
     [scopeOptions, scope],
   )
+  const createTarget = targets.find((option) => scopeKey(option) === createTargetKey)
+  const createTargetDemand = useTargetDemand(showCreateModal ? createTarget : undefined, targets, loadProfiles)
   const rowViews = useMemo(
     () => new Map(rows.map((row) => [row.id, describeRowTarget(row, targets)] as const)),
     [rows, targets],
@@ -362,7 +398,7 @@ export function BuildingSimulationPanel({
   }
 
   function handleCreateSimulation(simulation: SimulationDraft) {
-    const target = targets.find((option) => scopeKey(option) === createTargetKey)
+    const target = createTarget
 
     if (editingRowId !== null) {
       const nextRows = rows.map((row) =>
@@ -460,7 +496,14 @@ export function BuildingSimulationPanel({
     return formatted === '—' ? 'No run yet' : formatted
   }
 
-  function renderConfiguration(row: SimulationRow) {
+  function renderConfiguration(row: SimulationRow, community: boolean) {
+    if (community) {
+      return (
+        <Text size="xs" tone="soft" className="mb-2.5 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/50 px-3.5 py-2.5">
+          Year {row.year}. PV and batteries come from the buildings, the limit from the community’s transformer.
+        </Text>
+      )
+    }
     return (
       <div className="mb-2.5 grid gap-3 rounded-[8px] border border-(--border-subtle) bg-(--surface-subtle)/50 px-3.5 py-2.5 text-xs md:grid-cols-2">
         <div>
@@ -770,7 +813,9 @@ export function BuildingSimulationPanel({
                               </Text>
                               {row ? (
                                 <Text as="div" size="xs" mono tone="muted" className="mt-0.5 text-[11px]" truncate>
-                                  PV {row.pvFactor} · BESS {row.batteryCapacity} kWh · {row.powerContract} kW
+                                  {view.kind === 'community'
+                                    ? `Year ${row.year}`
+                                    : `PV ${row.pvFactor} · BESS ${row.batteryCapacity} kWh · ${row.powerContract} kW`}
                                 </Text>
                               ) : (
                                 <Text as="div" size="xs" tone="muted" className="mt-0.5 text-[11px]">
@@ -899,7 +944,7 @@ export function BuildingSimulationPanel({
                               {run?.batteryResetDaily ? (
                                 <Alert variant="warning" size="compact" className="mb-2.5" description={BATTERY_RESET_EXPLANATION} />
                               ) : null}
-                              {row ? renderConfiguration(row) : null}
+                              {row ? renderConfiguration(row, view.kind === 'community') : null}
                             </div>
                           </Collapse>
                         </div>
@@ -923,6 +968,8 @@ export function BuildingSimulationPanel({
                 value: createTargetKey,
                 options: targets.map((option) => ({ value: scopeKey(option), label: scopeLabel(option) })),
                 locked: editingLocked,
+                community: createTarget?.kind === 'community',
+                demand: createTargetDemand,
                 onChange: setCreateTargetKey,
               }
             : undefined
