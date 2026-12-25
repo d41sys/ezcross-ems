@@ -303,6 +303,27 @@ test('Site editor: moving a building and leaving at once keeps the move', async 
   expect(await node.evaluate((element) => (element as HTMLElement).style.transform), 'the move was lost').toBe(moved)
 })
 
+test('Site editor: deleting a building asks first and says how many experiments are lost', async ({ page }) => {
+  const { envId, buildingId } = await createSite('Smoke delete')
+  await call(`/environments/${envId}/simulations`, { method: 'POST', body: { name: 'Kept', building_id: buildingId } })
+  const node = await openDiagram(page, envId, 'Smoke delete building')
+  const dialog = page.getByRole('dialog', { name: 'Delete building?' })
+  await node.click()
+  await page.keyboard.press('Backspace')
+  await expect(dialog).toContainText('1 experiment is deleted')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(node).toBeVisible()
+  expect((await send(`/buildings/${buildingId}`)).status, 'Cancel deleted the building').toBe(200)
+
+  await node.click()
+  await page.keyboard.press('Delete')
+  await dialog.getByRole('button', { name: 'Delete building' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(node).toBeHidden()
+  expect(await call<unknown[]>(`/environments/${envId}/simulations`)).toEqual([])
+})
+
 test('Site files: an uploaded file is still listed after a building is moved', async ({ page }) => {
   const { envId } = await createSite('Smoke files')
   const node = await openDiagram(page, envId, 'Smoke files building')

@@ -47,7 +47,7 @@ async def test_simulation_of_a_building_is_queued_listed_and_runs(
 
     [listed] = (await client.get(url, headers=auth_headers)).json()
     assert listed["name"] == "Double PV"
-    assert listed["building_name"] == "Hall"
+    assert (listed["building_id"], listed["building_name"]) == (building_id, "Hall")
     assert listed["pv_factor"] == 2
     assert listed["status"] == "COMPLETED"
     assert listed["algorithm_used"] == "rule_based"

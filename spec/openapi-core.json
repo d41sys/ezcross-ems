@@ -1455,19 +1455,6 @@
             "minimum": 0.1,
             "title": "Pv Factor",
             "type": "number"
-          },
-          "sim_year": {
-            "anyOf": [
-              {
-                "maximum": 2100.0,
-                "minimum": 2000.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sim Year"
           }
         },
         "required": [
@@ -3248,6 +3235,17 @@
             "title": "Bess Factor",
             "type": "number"
           },
+          "building_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building Id"
+          },
           "building_name": {
             "anyOf": [
               {
@@ -3306,6 +3304,17 @@
               }
             ],
             "title": "Kpis"
+          },
+          "lec_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lec Id"
           },
           "name": {
             "title": "Name",
@@ -3371,6 +3380,7 @@
         "required": [
           "algorithm_used",
           "bess_factor",
+          "building_id",
           "building_name",
           "completed_at",
           "created_at",
@@ -3378,6 +3388,7 @@
           "horizon_hours",
           "id",
           "kpis",
+          "lec_id",
           "name",
           "power_contract_kw",
           "pv_factor",

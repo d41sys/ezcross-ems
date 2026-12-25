@@ -43,7 +43,7 @@ interface NumberFieldProps {
   unit: string
   min: number
   max?: number
-  step?: number
+  step?: 'any'
   value: string
   onChange: (value: string) => void
 }
@@ -205,10 +205,10 @@ export function SimulationsFormDialog({ envId, token, onClose, onCreated }: Simu
                 </Field>
 
                 <div className="grid grid-cols-2 gap-3 rounded-lg border border-(--border-subtle) bg-(--surface-bg) p-3.5">
-                  <NumberField id="sim-pv-factor" label="PV factor" unit="×" min={0.1} max={10} step={0.1} value={pvFactor} onChange={setPvFactor} />
-                  <NumberField id="sim-bess-factor" label="Battery factor" unit="×" min={0.1} max={10} step={0.1} value={bessFactor} onChange={setBessFactor} />
+                  <NumberField id="sim-pv-factor" label="PV factor" unit="×" min={0.1} max={10} step="any" value={pvFactor} onChange={setPvFactor} />
+                  <NumberField id="sim-bess-factor" label="Battery factor" unit="×" min={0.1} max={10} step="any" value={bessFactor} onChange={setBessFactor} />
                   <NumberField id="sim-horizon" label="Horizon" unit="h" min={1} max={8760} value={horizonHours} onChange={setHorizonHours} />
-                  <NumberField id="sim-grid-limit" label="Grid limit" unit="kW" min={1} value={gridLimit} onChange={setGridLimit} />
+                  <NumberField id="sim-grid-limit" label="Grid limit" unit="kW" min={0.1} step="any" value={gridLimit} onChange={setGridLimit} />
                 </div>
 
                 {error && <Alert variant="danger" size="compact" description={error} />}

@@ -34,6 +34,7 @@ import { CanvasViewToggle, type CanvasView } from '@/components/energy-system/ca
 import { SiteSummary } from '@/components/energy-system/site-panels'
 import { NetworkTreeView } from '@/components/energy-system/network-tree-view'
 import { CreateLecDialog } from '@/components/energy-system/create-lec-dialog'
+import { DeleteTargetDialog, type DeleteTarget } from '@/components/energy-system/delete-target-dialog'
 import { calculateDistance, formatDistance } from '@/lib/spatial-utils'
 import { generateSuggestions, type Suggestion } from '@/lib/spatial-suggestions'
 import { connectInChain, arrangeInGrid, distributeEvenly } from '@/lib/bulk-operations'
@@ -117,6 +118,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const [chosenView, setView] = useState<CanvasView | null>(null)
   const [showCreateLecDialog, setShowCreateLecDialog] = useState(false)
   const [nodeMenu, setNodeMenu] = useState<NodeMenuState | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
   const reduceMotion = useReducedMotion()
   const [simulationPanelHeight, setSimulationPanelHeight] = useState(216)
   const [panelCloseSignal, setPanelCloseSignal] = useState(0)
@@ -271,6 +273,22 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
     [mutations],
   )
 
+  /** Buildings and communities take stored experiments with them, so those are asked about first. */
+  const requestDeleteNode = useCallback(
+    (nodeId: string) => {
+      const building = buildings.find((item) => `building-${item.id}` === nodeId)
+      const lec = lecs.find((item) => `lec-${item.id}` === nodeId)
+      if (building) setDeleteTarget({ kind: 'building', id: building.id, name: building.name })
+      else if (lec) setDeleteTarget({ kind: 'community', id: lec.id, name: lec.name })
+      else {
+        void handleDeleteNode(nodeId)
+        return
+      }
+      setNodeMenu(null)
+    },
+    [buildings, handleDeleteNode, lecs],
+  )
+
   // ── Templates ─────────────────────────────────────────────────────────────
   const templates = useSpatialTemplates({
     token,
@@ -344,7 +362,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
       setNodeMenu(null)
       setSelectedNodeId(null)
     }),
-    onDelete: (id) => void handleDeleteNode(id),
+    onDelete: requestDeleteNode,
     onUndo: handleSchematicUndo,
     onRedo: handleSchematicRedo,
   })
@@ -608,7 +626,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           disabledRenaming={mutations.isRenaming}
           onImportMetadata={metadataPicker.open}
           onExportMetadata={mutations.handleExportMetadata}
-          onDelete={() => void mutations.handleDeleteEnvironment()}
+          onDelete={() => setDeleteTarget({ kind: 'environment', id: env.id, name: env.name })}
         />
 
           {showNetworkView ? (
@@ -780,7 +798,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                       .then((updated) => setLecs((current) => current.map((lec) => lec.id === updated.id ? updated : lec)))
                       .catch((error: unknown) => onError(error instanceof Error ? error.message : 'Could not add building to community'))
                   } : undefined}
-                  onDelete={() => void handleDeleteNode(nodeMenu.nodeId)}
+                  onDelete={() => requestDeleteNode(nodeMenu.nodeId)}
                 />
               )}
 
@@ -991,6 +1009,18 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           action?.()
         }}
       />
+
+      {deleteTarget && (
+        <DeleteTargetDialog
+          envId={env.id}
+          token={token}
+          target={deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onConfirm={() => deleteTarget.kind === 'environment'
+            ? mutations.handleDeleteEnvironment()
+            : handleDeleteNode(`${deleteTarget.kind === 'building' ? 'building' : 'lec'}-${deleteTarget.id}`)}
+        />
+      )}
 
       <RenameEnvironmentDialog
         open={mutations.renameOpen}

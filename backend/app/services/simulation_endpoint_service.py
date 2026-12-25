@@ -173,9 +173,11 @@ class SimulationEndpointService:
             EnvironmentSimulationResponse(
                 **SimulationResponse.model_validate(sim).model_dump(),
                 name=name,
+                building_id=strategy.building_id,
                 building_name=building_name,
+                lec_id=strategy.lec_id,
             )
-            for sim, name, building_name in rows
+            for sim, strategy, name, building_name in rows
         ]
 
     async def create_simulation(

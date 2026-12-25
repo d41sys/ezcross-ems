@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: ac927b67a9232e6adf20cdea0eb9bda28e4ee8b9cafacac0bed8b5b72209e397
+// Contract SHA-256: db09f5b72adfdf294c8d0d4859f2baf868e4e4540137b91959b8aed5b18958bd
 
-export const OPENAPI_CONTRACT_SHA256 = 'ac927b67a9232e6adf20cdea0eb9bda28e4ee8b9cafacac0bed8b5b72209e397' as const
+export const OPENAPI_CONTRACT_SHA256 = 'db09f5b72adfdf294c8d0d4859f2baf868e4e4540137b91959b8aed5b18958bd' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -215,7 +215,6 @@ export interface BuildingSimulationCreate {
   name: string
   power_contract_kw?: number | null
   pv_factor?: number
-  sim_year?: number | null
 }
 
 export interface ColumnQualityRead {
@@ -506,6 +505,7 @@ export interface EnvironmentRunResponse {
 export interface EnvironmentSimulationResponse {
   algorithm_used: string | null
   bess_factor: number
+  building_id: number | null
   building_name: string | null
   completed_at: string | null
   created_at: string
@@ -513,6 +513,7 @@ export interface EnvironmentSimulationResponse {
   horizon_hours: number
   id: number
   kpis: Record<string, unknown> | null
+  lec_id: number | null
   name: string
   power_contract_kw: number | null
   pv_factor: number

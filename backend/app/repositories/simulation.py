@@ -83,10 +83,10 @@ async def create_building_simulation(
 
 async def list_environment_simulations(
     db: AsyncSession, environment_id: int
-) -> list[tuple[Simulation, str, str | None]]:
-    """The newest ``MAX_LIMIT`` simulations with scenario and building name, without hourly series."""
+) -> list[tuple[Simulation, Strategy, str, str | None]]:
+    """The newest ``MAX_LIMIT`` simulations with strategy, scenario name and building name, without hourly series."""
     result = await db.execute(
-        select(Simulation, Scenario.name, Building.name)
+        select(Simulation, Strategy, Scenario.name, Building.name)
         .join(Strategy, Simulation.strategy_id == Strategy.id)
         .join(Scenario, Strategy.scenario_id == Scenario.id)
         .outerjoin(Building, Strategy.building_id == Building.id)
@@ -95,7 +95,7 @@ async def list_environment_simulations(
         .order_by(Simulation.created_at.desc(), Simulation.id.desc())
         .limit(MAX_LIMIT)
     )
-    return [(sim, name, building_name) for sim, name, building_name in result.all()]
+    return [row._tuple() for row in result.all()]
 
 
 async def get_simulation(

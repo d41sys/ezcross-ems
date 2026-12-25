@@ -22,7 +22,9 @@ vi.mock('@/lib/api', async () => ({
 const simulation = (status: SimulationStatus, kpis: Record<string, number> | null = null): EnvironmentSimulationResponse => ({
   id: 30,
   name: 'Amsterdam baseline',
+  building_id: 7,
   building_name: 'Campus hall',
+  lec_id: null,
   strategy_id: 20,
   status,
   algorithm_used: null,
@@ -42,7 +44,9 @@ const simulation = (status: SimulationStatus, kpis: Record<string, number> | nul
 const COMPLETED = simulation('COMPLETED', { self_consumption_pct: 71.2, self_sufficiency_pct: 43.8, total_cost_eur: 12.5 })
 
 describe('SimulationsClient', () => {
-  beforeEach(() => vi.mocked(listEnvironmentSimulations).mockReset())
+  beforeEach(() => {
+    vi.mocked(listEnvironmentSimulations).mockReset()
+  })
   afterEach(() => vi.useRealTimers())
 
   it('shows the self-consumption and self-sufficiency the run stored as percentages', async () => {

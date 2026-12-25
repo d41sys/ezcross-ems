@@ -41,7 +41,9 @@ const sim = (
 ): EnvironmentSimulationResponse => ({
   id,
   name,
+  building_id: buildings.find((item) => item.name === building_name)?.id ?? null,
   building_name,
+  lec_id: null,
   strategy_id: id,
   status,
   algorithm_used: status === 'COMPLETED' ? 'rule_based' : null,

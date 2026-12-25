@@ -332,7 +332,8 @@ export function buildGridCanvasNodes({
     return {
       id: `building-${building.id}`,
       type: 'buildingNode',
-      deletable: true,
+      // The editor deletes it after asking; the canvas must not drop it on Backspace by itself.
+      deletable: false,
       selectable: true,
       draggable: true,
       position: positions[`building-${building.id}`],
@@ -579,6 +580,7 @@ function _buildNodes(
     nodes.push({
       id: nodeId,
       type: 'lecNode',
+      deletable: false,
       position: positions[nodeId] ?? { x: 360 + index * 150, y: 390 },
       selected: selectedNodeId === nodeId,
       data: {
