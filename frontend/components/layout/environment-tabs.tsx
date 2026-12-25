@@ -163,10 +163,10 @@ export function EnvironmentTabs() {
         aria-current={onHome ? 'page' : undefined}
         aria-label="Home"
         title="Home"
-        className={cn(TAB, FOCUS, 'shrink-0 gap-1.5 px-2.5 [&_svg]:size-3.5', onHome ? TAB_CURRENT : TAB_IDLE)}
+        className={cn(TAB, FOCUS, 'shrink-0 gap-1.5 px-2.5 max-sm:px-1.5 [&_svg]:size-3.5', onHome ? TAB_CURRENT : TAB_IDLE)}
       >
         <HomeWorkbenchIcon aria-hidden="true" className={cn(onHome && 'text-(--accent-text)')} />
-        <span>Home</span>
+        <span className="max-sm:hidden">Home</span>
       </Link>
       {hasTabs && <span aria-hidden="true" className="h-4 shrink-0 border-l border-(--border-default)" />}
 
