@@ -83,6 +83,9 @@ cd frontend && pnpm test -- --run
 
 # E2E
 cd frontend && pnpm test:e2e
+
+# Main user flows on a real, throwaway stack (Docker, Bun); ends with a table of what works
+scripts/smoke.sh
 ```
 
 `pnpm typecheck` checks app/browser code and jsdom unit tests as separate TypeScript projects. Keep Vitest browser declarations out of `tsconfig.unit.json`: browser and jest-dom text matchers accept different arguments. Upgrade Vitest, its browser provider, and coverage together, using a Storybook addon version that supports that Vitest major.
