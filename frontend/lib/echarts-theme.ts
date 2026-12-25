@@ -115,6 +115,10 @@ export function buildDigiresTheme(theme?: Partial<ChartTheme> | null) {
       textStyle: { fontSize: 12, color: softColor },
       inactiveColor: gridColor,
       itemGap: 16,
+      pageIconColor: softColor,
+      pageIconInactiveColor: gridColor,
+      pageIconSize: 10,
+      pageTextStyle: monoLabel,
     },
     tooltip: {
       backgroundColor: tooltipBg,

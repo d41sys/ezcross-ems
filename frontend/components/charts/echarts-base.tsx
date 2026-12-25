@@ -18,6 +18,21 @@ interface EChartsBaseProps {
   onChartReady?: (chart: echarts.ECharts) => void
 }
 
+/**
+ * A legend that needs a second line would cover the axis labels or the plot, whose room is fixed.
+ * Legends therefore stay on one line and page sideways, unless the caller names a `type`.
+ */
+function onePageLegend(option: EChartsOption): EChartsOption {
+  const { legend } = option
+  if (!legend) return option
+  return {
+    ...option,
+    legend: Array.isArray(legend)
+      ? legend.map((item) => ({ type: 'scroll' as const, ...item }))
+      : { type: 'scroll' as const, ...legend },
+  }
+}
+
 export function EChartsBase({
   option,
   height = 300,
@@ -60,7 +75,7 @@ export function EChartsBase({
 
     const chart = echarts.init(container, registerDigiresTheme(chartTheme), { renderer: 'canvas' })
     chartRef.current = chart
-    chart.setOption(optionRef.current, { notMerge: true, lazyUpdate: false })
+    chart.setOption(onePageLegend(optionRef.current), { notMerge: true, lazyUpdate: false })
 
     // Stable event wrappers — read from ref so handlers are always current
     // even if the caller recreates the onEvents object on every render.
@@ -95,7 +110,7 @@ export function EChartsBase({
     if (!chart) return
     // replaceMerge updates matching series IDs smoothly via animationDurationUpdate
     // while cleanly dropping removed series/axes instead of wiping & redrawing from 0.
-    chart.setOption(option, {
+    chart.setOption(onePageLegend(option), {
       replaceMerge: ['series', 'xAxis', 'yAxis', 'dataZoom'],
       lazyUpdate: true,
     })

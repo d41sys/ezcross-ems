@@ -81,10 +81,11 @@ const TOOLBAR_SELECT_CLASS = 'w-auto min-w-32 gap-2 text-xs'
 
 /**
  * Least height of a chart card in `--chart-min`: the battery flows add legend lines, which must not squeeze the plot.
+ * On a phone the title, the day controls and the legend each take several lines, so the card is taller there.
  * `--data-used` is the room the "Data used" part of a community run takes on top of that.
  */
 const CHART_MIN_CLASS =
-  '[--chart-min:20rem] has-[[data-battery-flows]]:[--chart-min:28rem] max-sm:has-[[data-battery-flows]]:[--chart-min:48rem] [--data-used:0rem] has-[[data-data-used]]:[--data-used:6.5rem]'
+  '[--chart-min:20rem] max-sm:[--chart-min:40rem] has-[[data-battery-flows]]:[--chart-min:28rem] max-sm:has-[[data-battery-flows]]:[--chart-min:50rem] [--data-used:0rem] has-[[data-data-used]]:[--data-used:6.5rem]'
 
 interface SimKpis {
   self_consumption_rate?: number;
@@ -556,15 +557,15 @@ function ComparisonDeltaStrip({
       className="shrink-0 border-(--border-default) bg-(--surface-bg) px-3.5 py-2.5 shadow-none"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Text as="span" size="xs" weight="semibold">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Text as="span" size="xs" weight="semibold" className="max-w-full truncate" title={secondaryLabel}>
             {secondaryLabel}
           </Text>
-          <Text as="span" size="xs" tone="muted">
+          <Text as="span" size="xs" tone="muted" className="max-w-full truncate" title={primaryLabel}>
             vs {primaryLabel}
           </Text>
-          <Badge variant="neutral" size="xs">
-            Baseline: {primaryLabel}
+          <Badge variant="neutral" size="xs" className="max-w-full [&>span]:min-w-0" title={primaryLabel}>
+            <span className="truncate leading-normal">Baseline: {primaryLabel}</span>
           </Badge>
         </div>
         <Badge variant={isSampleEstimate ? 'warning' : 'success'} size="sm">

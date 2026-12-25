@@ -142,13 +142,11 @@ export function DayNavigator({ day, dayCount, onDayChange, view, onViewChange, d
     const offset = Math.round((date.getTime() - startDate.getTime()) / DAY_MS)
     onDayChange(Math.min(dayCount - 1, Math.max(0, offset)))
   }
-  // Every control on this line shares the Day / Year switch's 40px box.
-  const stepClass = 'size-10 rounded-[var(--radius-sm)] p-0 text-(--text-soft) hover:text-(--text-default)'
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
       {view === 'day' ? (
         <div className="flex items-center gap-0.5">
-          <Button type="button" variant="ghost" size="icon" className={stepClass} aria-label="Previous day" disabled={day <= 0} onClick={() => onDayChange(day - 1)}>
+          <Button type="button" variant="ghost" size="icon" aria-label="Previous day" disabled={day <= 0} onClick={() => onDayChange(day - 1)}>
             <ChevronLeft className="size-4" aria-hidden="true" />
           </Button>
           {selectedDate ? (
@@ -166,12 +164,13 @@ export function DayNavigator({ day, dayCount, onDayChange, view, onViewChange, d
           ) : (
             <span className="min-w-20 px-1 text-center text-xs font-medium tabular-nums text-(--text-default)">{dayTitle}</span>
           )}
-          <Button type="button" variant="ghost" size="icon" className={stepClass} aria-label="Next day" disabled={day >= dayCount - 1} onClick={() => onDayChange(day + 1)}>
+          <Button type="button" variant="ghost" size="icon" aria-label="Next day" disabled={day >= dayCount - 1} onClick={() => onDayChange(day + 1)}>
             <ChevronRight className="size-4" aria-hidden="true" />
           </Button>
         </div>
       ) : null}
       <ToggleGroup
+        size="sm"
         aria-label="Chart range"
         value={view}
         onChange={onViewChange}
