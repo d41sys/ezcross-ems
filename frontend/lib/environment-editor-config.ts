@@ -2,7 +2,7 @@ import type { Asset, Building, Environment } from '@/lib/api'
 import { extractStoredCanvasState, type BuildingInfoState, type StoredCanvasState } from '@/lib/environment-metadata'
 import type { SystemConfig } from '@/components/energy-system/energy-system-flow'
 import type { NodeState } from '@/components/energy-system/types'
-import type { SimulationDraft } from '@/components/dashboard/dashboard-create-scenario-modal'
+import type { SimulationDraft } from '@/types/environment-metadata'
 
 const SECONDS_PER_YEAR_HOURS = 8760
 

@@ -79,9 +79,12 @@ import { EnergyTimeSeriesLink } from './energy-time-series-link'
 
 const TOOLBAR_SELECT_CLASS = 'w-auto min-w-32 gap-2 text-xs'
 
-/** Least height of a chart card in `--chart-min`: the battery flows add legend lines, which must not squeeze the plot. */
+/**
+ * Least height of a chart card in `--chart-min`: the battery flows add legend lines, which must not squeeze the plot.
+ * `--data-used` is the room the "Data used" part of a community run takes on top of that.
+ */
 const CHART_MIN_CLASS =
-  '[--chart-min:20rem] has-[[data-battery-flows]]:[--chart-min:28rem] max-sm:has-[[data-battery-flows]]:[--chart-min:48rem]'
+  '[--chart-min:20rem] has-[[data-battery-flows]]:[--chart-min:28rem] max-sm:has-[[data-battery-flows]]:[--chart-min:48rem] [--data-used:0rem] has-[[data-data-used]]:[--data-used:6.5rem]'
 
 interface SimKpis {
   self_consumption_rate?: number;
@@ -594,7 +597,7 @@ function ComparisonDeltaStrip({
 /** What a community run was calculated with, so that sample or estimated data is never taken for the user's own. */
 function DataUsed({ items }: { items: DataUsedItem[] }) {
   return (
-    <section aria-label="Data used" className="max-h-24 shrink-0 overflow-y-auto border-t border-(--border-subtle) px-3 pt-2 text-xs">
+    <section aria-label="Data used" data-data-used="" className="max-h-24 shrink-0 overflow-y-auto border-t border-(--border-subtle) px-3 pt-2 text-xs">
       <Text as="h4" size="xs" weight="semibold">Data used</Text>
       <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
         {items.map((item) => (
@@ -861,7 +864,7 @@ function SavedEnvironmentRun({ envId, runId }: { envId: number; runId: number })
             const hourly = extractHourlyRun(run, rowId)
             const kpis = getLatestCompletedRunForRow([run], rowId)?.kpis ?? null
             return (
-              <div key={rowId} className={cn('shrink-0', CHART_MIN_CLASS, hourly && 'h-[max(min(34rem,65vh),var(--chart-min))]')}>
+              <div key={rowId} className={cn('shrink-0', CHART_MIN_CLASS, hourly && 'h-[calc(max(min(34rem,65vh),var(--chart-min))+var(--data-used))]')}>
                 <VisualizationChartCard
                   label={row?.description || `Experiment ${rowId}`}
                   hourly={hourly}
@@ -1295,7 +1298,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
                 secondaryRealKpis={secondaryRealKpis}
               />
             )}
-            <div className={cn('grid flex-1 gap-3', CHART_MIN_CLASS, comparing ? 'grid-rows-[repeat(2,minmax(var(--chart-min),1fr))]' : 'grid-rows-[minmax(var(--chart-min),1fr)]')}>
+            <div className={cn('grid flex-1 gap-3', CHART_MIN_CLASS, comparing ? 'grid-rows-[repeat(2,minmax(calc(var(--chart-min)+var(--data-used)),1fr))]' : 'grid-rows-[minmax(calc(var(--chart-min)+var(--data-used)),1fr)]')}>
               <EnergyTimeSeriesLink key={envId}>
                 <VisualizationChartCard
                   data={primaryData}
