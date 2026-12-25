@@ -410,7 +410,7 @@ export function FlexibilityWorkbench() {
               </div>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-(--border-subtle) pt-4">
-                <Text variant="caption" tone="soft">
+                <Text variant="caption" tone="soft" className="min-w-0 wrap-anywhere">
                   {result
                     ? `Evaluated ${result.flexibility_region.asset_count} assets across ${result.flexibility_region.building_count} buildings in ${result.environment_name}.`
                     : 'Real building and DER asset capacities are loaded directly from the selected environment.'}

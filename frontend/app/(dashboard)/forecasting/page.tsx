@@ -46,7 +46,7 @@ export default function ForecastingPage() {
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
-        <ForecastingOverview initialTasks={tasks} token={token} />
+        <ForecastingOverview initialTasks={tasks} token={token} loadFailed={error !== null} />
       </div>
     </div>
   )

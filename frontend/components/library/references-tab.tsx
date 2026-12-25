@@ -342,6 +342,7 @@ function CreateReferenceDialog({
 export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
   const [references, setReferences] = useState<ReferenceRead[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [search, setSearch] = useState('')
   const [refType, setRefType] = useState<ReferenceType | 'ALL'>('ALL')
   const [view, setView] = useState<'table' | 'grid'>('table')
@@ -354,10 +355,12 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
     let cancelled = false
     getLibraryReferences(token, workspaceId)
       .then((result) => {
-        if (!cancelled) setReferences(result)
+        if (cancelled) return
+        setReferences(result)
+        setLoadFailed(false)
       })
       .catch(() => {
-        if (!cancelled) setReferences([])
+        if (!cancelled) setLoadFailed(true)
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -488,6 +491,8 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
             ))}
           </div>
         )
+      ) : loadFailed && references.length === 0 ? (
+        <Alert variant="danger" description="Failed to load references." />
       ) : references.length === 0 ? (
         <EmptyState
           variant="dashed"
@@ -619,26 +624,28 @@ export function ReferencesTab({ token, workspaceId }: ReferencesTabProps) {
 
               return (
                 <Card key={ref.id} as="div" role="listitem">
-                  <CardHeader className="flex flex-row items-start justify-between gap-2 pb-2">
-                    <div className="min-w-0 flex-1">
-                      <CardTitle className="truncate text-sm font-medium">
-                        {ref.name}
-                      </CardTitle>
-                      {(ref.authors || ref.year) && (
-                        <Text size="xs" tone="muted" className="mt-0.5 truncate">
-                          {ref.authors}
-                          {ref.authors && ref.year ? ' · ' : null}
-                          {ref.year ? (
-                            <Text as="span" mono>
-                              {ref.year}
-                            </Text>
-                          ) : null}
-                        </Text>
-                      )}
-                    </div>
-                    <Badge variant={REF_VARIANT[ref.ref_type]} size="sm" icon={REF_ICON[ref.ref_type]}>
-                      {REF_LABEL[ref.ref_type]}
-                    </Badge>
+                  <CardHeader
+                    className="pb-2"
+                    action={
+                      <Badge variant={REF_VARIANT[ref.ref_type]} size="sm" icon={REF_ICON[ref.ref_type]}>
+                        {REF_LABEL[ref.ref_type]}
+                      </Badge>
+                    }
+                  >
+                    <CardTitle className="truncate text-sm font-medium">
+                      {ref.name}
+                    </CardTitle>
+                    {(ref.authors || ref.year) && (
+                      <Text size="xs" tone="muted" className="mt-0.5 truncate">
+                        {ref.authors}
+                        {ref.authors && ref.year ? ' · ' : null}
+                        {ref.year ? (
+                          <Text as="span" mono>
+                            {ref.year}
+                          </Text>
+                        ) : null}
+                      </Text>
+                    )}
                   </CardHeader>
 
                   <CardContent className="pt-2 flex flex-col gap-3">

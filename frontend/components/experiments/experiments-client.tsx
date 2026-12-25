@@ -41,6 +41,8 @@ export function ExperimentsClient({ token }: ExperimentsClientProps) {
   const [environments, setEnvironments] = useState<{ id: number; name: string; metadata?: EnvironmentMetadata | null }[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Nothing loaded is not the same as nothing there: the counts and "No experiments yet" stay out.
+  const [loadFailed, setLoadFailed] = useState(false)
   const searchParams = useSearchParams()
   const [wizardOpen, setWizardOpen] = useState(() => {
     if (typeof window === 'undefined') return false
@@ -61,7 +63,9 @@ export function ExperimentsClient({ token }: ExperimentsClientProps) {
         setEnvironments(envs.map(e => ({ id: e.id, name: e.name, metadata: e.metadata })))
       })
       .catch(() => {
-        if (!cancelled) setError('Failed to load experiments.')
+        if (cancelled) return
+        setError('Failed to load experiments.')
+        setLoadFailed(true)
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -77,6 +81,7 @@ export function ExperimentsClient({ token }: ExperimentsClientProps) {
     [experiments],
   )
   const optimisationCount = experiments.length - forecastingCount
+  const known = !loading && !loadFailed
 
   function handleEdit(experiment: Experiment) {
     setEditingExperiment(experiment)
@@ -114,10 +119,10 @@ export function ExperimentsClient({ token }: ExperimentsClientProps) {
             </Button>
           }
           stats={[
-            { label: 'Total experiments', value: loading ? '–' : experiments.length, sublabel: `${forecastingCount} forecasting · ${optimisationCount} optimisation`, icon: <FlaskConical />, tone: 'blue' },
-            { label: 'Completed', value: loading ? '–' : statusCounts.completed, sublabel: 'Results available', icon: <CheckCircle2 />, tone: 'success' },
-            { label: 'In progress', value: loading ? '–' : statusCounts.running + statusCounts.queued, sublabel: `${statusCounts.running} running · ${statusCounts.queued} queued`, icon: <Loader2 />, tone: 'warning' },
-            { label: 'Failed', value: loading ? '–' : statusCounts.failed, sublabel: 'Need a re-run', icon: <AlertCircle />, tone: 'danger' },
+            { label: 'Total experiments', value: known ? experiments.length : '–', sublabel: known ? `${forecastingCount} forecasting · ${optimisationCount} optimisation` : 'Forecasting and optimisation', icon: <FlaskConical />, tone: 'blue' },
+            { label: 'Completed', value: known ? statusCounts.completed : '–', sublabel: 'Results available', icon: <CheckCircle2 />, tone: 'success' },
+            { label: 'In progress', value: known ? statusCounts.running + statusCounts.queued : '–', sublabel: known ? `${statusCounts.running} running · ${statusCounts.queued} queued` : 'Running and queued', icon: <Loader2 />, tone: 'warning' },
+            { label: 'Failed', value: known ? statusCounts.failed : '–', sublabel: 'Need a re-run', icon: <AlertCircle />, tone: 'danger' },
           ]}
         />
       }
@@ -127,7 +132,7 @@ export function ExperimentsClient({ token }: ExperimentsClientProps) {
         <div aria-label="Loading experiments">
           <SkeletonTable rows={6} columns={4} />
         </div>
-      ) : (
+      ) : loadFailed ? null : (
         <ExperimentList
           experiments={experiments}
           onOpen={() => {}}

@@ -465,28 +465,28 @@ export function AlertsClient() {
             stats={[
               {
                 label: 'Active Rules',
-                value: loading ? '–' : `${activeRulesCount} / ${totalRulesCount}`,
+                value: loading || error ? '–' : `${activeRulesCount} / ${totalRulesCount}`,
                 sublabel: 'Enabled rules evaluating incoming telemetry & runs',
                 icon: <ShieldCheck />,
                 tone: 'success',
               },
               {
                 label: 'Unread Alerts',
-                value: loading ? '–' : unreadAlertsCount,
+                value: loading || error ? '–' : unreadAlertsCount,
                 sublabel: 'Unread alert notifications waiting in your inbox',
                 icon: <Bell />,
                 tone: 'warning',
               },
               {
                 label: 'Recently Triggered',
-                value: loading ? '–' : recentTriggered.length,
+                value: loading || error ? '–' : recentTriggered.length,
                 sublabel: 'Latest alert events emitted across workspaces',
                 icon: <Activity />,
                 tone: 'danger',
               },
               {
                 label: 'Datasets Tracked',
-                value: loading ? '–' : datasets.length,
+                value: loading || error ? '–' : datasets.length,
                 sublabel: `${Object.keys(qualityByDataset).length} scored with continuous quality metrics`,
                 icon: <Database />,
                 tone: 'blue',
@@ -499,14 +499,14 @@ export function AlertsClient() {
                 <Bell className="size-3.5" aria-hidden="true" />
                 Alert Rules
                 <Badge variant="neutral" size="xs" mono>
-                  {rules.length}
+                  {error ? '–' : rules.length}
                 </Badge>
               </TabsTrigger>
               <TabsTrigger value="quality" className="gap-1.5">
                 <Database className="size-3.5" aria-hidden="true" />
                 Dataset Data Quality
                 <Badge variant="neutral" size="xs" mono>
-                  {datasets.length}
+                  {error ? '–' : datasets.length}
                 </Badge>
               </TabsTrigger>
             </TabsList>
@@ -523,7 +523,7 @@ export function AlertsClient() {
                   <Skeleton key={i} className="h-14 w-full rounded-lg" />
                 ))}
               </div>
-            ) : rules.length === 0 ? (
+            ) : rules.length === 0 ? error === null && (
               <Card>
                 <CardContent className="p-5">
                   <EmptyState
@@ -688,7 +688,7 @@ export function AlertsClient() {
                   <Skeleton key={i} className="h-24 w-full rounded-lg" />
                 ))}
               </div>
-            ) : datasets.length === 0 ? (
+            ) : datasets.length === 0 ? error === null && (
               <EmptyState
                 icon={<Database className="size-5" aria-hidden="true" />}
                 title="No datasets uploaded yet"

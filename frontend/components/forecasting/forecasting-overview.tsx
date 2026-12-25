@@ -59,6 +59,8 @@ type ScheduledTask = ForecastTask & {
 interface ForecastingOverviewProps {
   initialTasks: ForecastTask[]
   token: string
+  /** The list could not be read: say so instead of counting nothing and offering a first forecast. */
+  loadFailed?: boolean
 }
 
 /** First run in the schedule's own zone (the next column names it), not the browser's. */
@@ -71,7 +73,7 @@ function formatInZone(iso: string, timeZone: string | null | undefined): string 
   }
 }
 
-export function ForecastingOverview({ initialTasks, token }: ForecastingOverviewProps) {
+export function ForecastingOverview({ initialTasks, token, loadFailed = false }: ForecastingOverviewProps) {
   const router = useRouter()
   const [tasks, setTasks] = useState<ForecastTask[]>(initialTasks)
   const [filterType, setFilterType] = useState<string>('all')
@@ -164,10 +166,10 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
             </Button>
           }
           stats={[
-            { label: 'Total configurations', value: totalTasks, sublabel: 'Across all 4 types', icon: <TrendingUp />, tone: 'blue' },
-            { label: 'Fresh forecasts', value: freshCount, sublabel: 'Valid through horizon', icon: <CheckCircle2 />, tone: 'success' },
-            { label: 'Active schedules', value: activeSchedules, sublabel: 'Automated recurring runs', icon: <Calendar />, tone: 'warning' },
-            { label: 'Completed runs', value: completedRunsCount, sublabel: 'Available for optimisation', icon: <Sparkles />, tone: 'violet' },
+            { label: 'Total configurations', value: loadFailed ? '–' : totalTasks, sublabel: 'Across all 4 types', icon: <TrendingUp />, tone: 'blue' },
+            { label: 'Fresh forecasts', value: loadFailed ? '–' : freshCount, sublabel: 'Valid through horizon', icon: <CheckCircle2 />, tone: 'success' },
+            { label: 'Active schedules', value: loadFailed ? '–' : activeSchedules, sublabel: 'Automated recurring runs', icon: <Calendar />, tone: 'warning' },
+            { label: 'Completed runs', value: loadFailed ? '–' : completedRunsCount, sublabel: 'Available for optimisation', icon: <Sparkles />, tone: 'violet' },
           ]}
         />
       </div>
@@ -192,7 +194,7 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
                 Configurations
               </Text>
               <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
-                {filteredTasks.length}
+                {loadFailed ? '–' : filteredTasks.length}
               </span>
             </div>
             <ToggleGroup
@@ -236,7 +238,15 @@ export function ForecastingOverview({ initialTasks, token }: ForecastingOverview
 
         {/* Tasks Table / Empty state */}
         <div className="p-3.5">
-          {filteredTasks.length === 0 ? (
+          {loadFailed ? (
+            <EmptyState
+              variant="dashed"
+              size="compact"
+              icon={<AlertCircle />}
+              title="Forecasts could not be loaded"
+              description="Your forecasts are not lost. Reload the page in a moment."
+            />
+          ) : filteredTasks.length === 0 ? (
             <EmptyState
               variant="dashed"
               size="compact"

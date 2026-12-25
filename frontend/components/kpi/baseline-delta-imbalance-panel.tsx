@@ -145,6 +145,8 @@ export function BaselineDeltaImbalancePanel() {
   const [selectedEnvId, setSelectedEnvId] = useState<string>('')
   const [envsLoadedToken, setEnvsLoadedToken] = useState<string | null>(null)
   const loadingEnvs = Boolean(token) && envsLoadedToken !== token
+  // The environments or their runs could not be read: nothing may be said about how many runs there are.
+  const [loadError, setLoadError] = useState<{ title: string; message: string } | null>(null)
 
   // P5 Baseline-Delta & Imbalance state
   const [simulations, setSimulations] = useState<LoadedSimulationOption[]>([])
@@ -182,10 +184,16 @@ export function BaselineDeltaImbalancePanel() {
       .then((envs) => {
         if (cancelled) return
         setEnvironments(envs)
+        setLoadError(null)
         setSelectedEnvId((prev) => (prev || envs.length === 0 ? prev : String(envs[0].id)))
       })
-      .catch(() => {
-        if (!cancelled) setEnvironments([])
+      .catch((err: unknown) => {
+        if (cancelled) return
+        setEnvironments([])
+        setLoadError({
+          title: 'Unable to load environments',
+          message: err instanceof Error ? err.message : 'Failed to load environments',
+        })
       })
       .finally(() => {
         if (!cancelled) setEnvsLoadedToken(token)
@@ -242,6 +250,7 @@ export function BaselineDeltaImbalancePanel() {
         if (cancelled) return
         loaded.sort((a, b) => b.id - a.id)
         setSimulations(loaded)
+        setLoadError(null)
         setDeltaError(null)
         if (loaded.length >= 2) {
           setBaselineSimId(String(loaded[loaded.length - 1].id))
@@ -258,7 +267,10 @@ export function BaselineDeltaImbalancePanel() {
           setSimulations([])
           setBaselineSimId('')
           setCandidateSimId('')
-          setDeltaError(err instanceof Error ? err.message : 'Failed to load simulations')
+          setLoadError({
+            title: 'Unable to load simulations',
+            message: err instanceof Error ? err.message : 'Failed to load simulations',
+          })
         }
       } finally {
         if (!cancelled) setLoadedSimEnvKey(simEnvKey)
@@ -556,6 +568,13 @@ export function BaselineDeltaImbalancePanel() {
         }
       />
 
+      {loadError && (
+        <Alert variant="danger">
+          <AlertTitle>{loadError.title}</AlertTitle>
+          <AlertDescription>{loadError.message}</AlertDescription>
+        </Alert>
+      )}
+
       <Tabs defaultValue="baseline-delta" className="space-y-3">
         <TabsList>
           <TabsTrigger value="baseline-delta">
@@ -592,7 +611,7 @@ export function BaselineDeltaImbalancePanel() {
                           loadingSims
                             ? 'Loading simulations…'
                             : simulations.length === 0
-                              ? 'No completed runs'
+                              ? loadError ? 'Not available' : 'No completed runs'
                               : 'Select baseline run'
                         }
                       />
@@ -620,7 +639,7 @@ export function BaselineDeltaImbalancePanel() {
                           loadingSims
                             ? 'Loading simulations…'
                             : simulations.length === 0
-                              ? 'No completed runs'
+                              ? loadError ? 'Not available' : 'No completed runs'
                               : 'Select candidate run'
                         }
                       />
@@ -695,7 +714,7 @@ export function BaselineDeltaImbalancePanel() {
                   <Activity className="mr-1.5 size-4" aria-hidden="true" />
                   Evaluate 24h Sample Schedule Imbalance
                 </Button>
-                {simulations.length === 0 && !loadingSims && (
+                {simulations.length === 0 && !loadingSims && !loadError && (
                   <Text size="xs" tone="soft">
                     No completed persisted simulations found for this environment yet — you can still run the 24h sample schedule imbalance check.
                   </Text>

@@ -578,7 +578,7 @@ export function PortfolioReportsWorkbench() {
             description="Compare completed simulation performance across environments in the selected portfolio scope."
             height={320}
             loading={loading}
-            empty={!hasChartData ? 'Run at least one simulation to compare environments' : false}
+            empty={hasChartData ? false : error ? 'The portfolio could not be loaded' : 'Run at least one simulation to compare environments'}
             actions={
               <ToggleGroup
                 type="single"
@@ -610,8 +610,8 @@ export function PortfolioReportsWorkbench() {
                 <EmptyState
                   variant="dashed"
                   icon={<Building2 aria-hidden="true" />}
-                  title="No environments in this portfolio"
-                  description="Create an environment or choose a different workspace scope to begin benchmarking."
+                  title={error ? 'The portfolio could not be loaded' : 'No environments in this portfolio'}
+                  description={error ? 'Your environments are not lost. Retry in a moment.' : 'Create an environment or choose a different workspace scope to begin benchmarking.'}
                 />
               ) : (
                 <div className="overflow-x-auto">
