@@ -1056,6 +1056,54 @@ def test_solve_single_row_guards_invalid_profiles_and_bad_kpi_type() -> None:
             )
 
 
+def test_solve_single_row_applies_pv_factor_once() -> None:
+    _, env_mod, _ = _load_runners()
+
+    demand = np.tile(np.linspace(2.0, 6.0, 24), 365)
+    pv = np.tile(np.concatenate([np.zeros(8), np.full(8, 4.0), np.zeros(8)]), 365)
+
+    def _solve(pv_factor: str, pv_profile: np.ndarray) -> dict[str, Any]:
+        row = {
+            "id": "row-1",
+            "year": "2025",
+            "pvFactor": pv_factor,
+            "batteryCapacity": "1.0",
+            "batteryScale": "10.0",
+            "batteryCycle": "2",
+            "batteryUse": "100",
+            "batteryRate": "3.0",
+            "socMin": "10.0",
+            "socMax": "90.0",
+            "socLast": "50.0",
+            "powerContract": "25.0",
+            "chargeEff": "95.0",
+            "dischargeEff": "95.0",
+        }
+        return env_mod._solve_single_row(
+            1,
+            "row-1",
+            row,
+            {"simulation_rows": [row]},
+            lambda _p: np.ones(8760),
+            (demand, pv_profile),
+        )
+
+    scaled = _solve("2.0", pv)
+    doubled = _solve("1.0", pv * 2.0)
+    series = {name: np.asarray(values) for name, values in scaled["series"].items()}
+    for name, values in doubled["series"].items():
+        np.testing.assert_array_equal(series[name], values, err_msg=name)
+    assert scaled["kpis"] == doubled["kpis"]
+    assert series["battery_charge"].max() > 0.0
+    assert series["grid_export"].max() > 0.0
+    # Six stored series, each rounded to 2 decimals.
+    np.testing.assert_allclose(
+        series["pv"] + series["grid_import"] + series["battery_discharge"],
+        series["demand"] + series["battery_charge"] + series["grid_export"],
+        atol=0.031,
+    )
+
+
 def test_solve_single_row_ai_guards_empty_and_non_finite_contract() -> None:
     _, env_mod, _ = _load_runners()
 
