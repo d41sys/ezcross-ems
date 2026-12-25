@@ -1084,6 +1084,8 @@ def test_solve_single_row_applies_pv_factor_once() -> None:
     for name, values in doubled["series"].items():
         np.testing.assert_array_equal(series[name], values, err_msg=name)
     assert scaled["kpis"] == doubled["kpis"]
+    # Tells a run that carries the battery's charge over midnight from an older one.
+    assert scaled["soc_start"] == 0.5
     assert series["battery_charge"].max() > 0.0
     assert series["grid_export"].max() > 0.0
     # Six stored series, each rounded to 2 decimals.

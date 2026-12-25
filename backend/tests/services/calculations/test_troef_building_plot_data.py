@@ -152,7 +152,7 @@ class TestBuildChartSeries:
         assert all(pt["y"] == 0.0 for pt in exchange["P_exp"])
         assert all(pt["y"] == 0.0 for pt in battery["B_ch_est"])
         assert all(pt["y"] == 0.0 for pt in battery["B_dis_est"])
-        # solve_day retains fractional initial SoC (0.5) when bat_factor == 0
+        # solve_day keeps the starting SoC when bat_factor == 0
         assert [pt["y"] for pt in soc["SOC"]] == [
             round(float(v), 4) for v in day_result.SOC
         ]

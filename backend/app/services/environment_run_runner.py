@@ -561,6 +561,7 @@ def _solve_single_row(
     sim_power_use = _normalise_fraction(runtime.sim_power_use, name="sim_power_use")
     if soc_min > soc_max:
         raise ValueError(f"soc_min ({soc_min}) must be <= soc_max ({soc_max})")
+    soc_start = max(soc_min, min(soc_max, soc_last))
 
     bat_cap_kwh = bat_cap * bat_factor
     if bat_cap_kwh > 0.0 and bat_lim_rate > 0.0:
@@ -582,7 +583,7 @@ def _solve_single_row(
         bat_cycle=runtime.bat_cycle,
         soc_max=soc_max,
         soc_min=soc_min,
-        soc_last=soc_last,
+        soc_last=soc_start,
         sim_power_use=sim_power_use,
         sim_power_contract=sim_power_contract,
         bat_cap=bat_cap,
@@ -625,9 +626,12 @@ def _solve_single_row(
             "grid_export": _round_series_2(p_exp, "grid_export"),
             "battery_charge": _round_series_2(b_ch, "battery_charge"),
             "battery_discharge": _round_series_2(b_dis, "battery_discharge"),
-            "soc": _round_series_2(soc, "soc"),
+            # A fraction: two decimals would be steps of 1% of the battery.
+            "soc": [round(float(v), 4) for v in soc],
             "net_load": _round_series_2(net, "net_load"),
         },
+        # Runs stored without it refilled the battery to a fixed level every midnight.
+        "soc_start": round(soc_start, 4),
         "hidden_fields": {},
     }
 
