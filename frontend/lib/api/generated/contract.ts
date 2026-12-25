@@ -1,9 +1,9 @@
 // AUTO-GENERATED FILE — DO NOT EDIT DIRECTLY.
 // Source of truth: spec/openapi-core.json
 // Generator: scripts/api_contract.py generate
-// Contract SHA-256: ab2e62c133c02b65366d734c90cbf2d4b42688a88bca80cfbdc100977b850780
+// Contract SHA-256: ac927b67a9232e6adf20cdea0eb9bda28e4ee8b9cafacac0bed8b5b72209e397
 
-export const OPENAPI_CONTRACT_SHA256 = 'ab2e62c133c02b65366d734c90cbf2d4b42688a88bca80cfbdc100977b850780' as const
+export const OPENAPI_CONTRACT_SHA256 = 'ac927b67a9232e6adf20cdea0eb9bda28e4ee8b9cafacac0bed8b5b72209e397' as const
 
 // ─── Component Schemas ──────────────────────────────────────────────────────
 
@@ -206,6 +206,16 @@ export interface BuildingResponse {
   longitude: number | null
   name: string
   num_floors: number
+}
+
+export interface BuildingSimulationCreate {
+  bess_factor?: number
+  building_id: number
+  horizon_hours?: number
+  name: string
+  power_contract_kw?: number | null
+  pv_factor?: number
+  sim_year?: number | null
 }
 
 export interface ColumnQualityRead {
@@ -491,6 +501,26 @@ export interface EnvironmentRunResponse {
   started_at: string | null
   status: SimulationStatus
   updated_at: string
+}
+
+export interface EnvironmentSimulationResponse {
+  algorithm_used: string | null
+  bess_factor: number
+  building_name: string | null
+  completed_at: string | null
+  created_at: string
+  error_message: string | null
+  horizon_hours: number
+  id: number
+  kpis: Record<string, unknown> | null
+  name: string
+  power_contract_kw: number | null
+  pv_factor: number
+  sim_year: number | null
+  solve_time_s: number | null
+  started_at: string | null
+  status: SimulationStatus
+  strategy_id: number
 }
 
 export interface EnvironmentUpdate {
@@ -1370,6 +1400,22 @@ export interface ApiOperations {
     requestBody: BuildingCreate
     responses: {
       201: BuildingResponse
+      422: HTTPValidationError
+    }
+  }
+  create_building_simulation_api_v1_environments__environment_id__simulations_post: {
+    path: '/api/v1/environments/{environment_id}/simulations'
+    method: 'post'
+    parameters: {
+      path: {
+        environment_id: number
+      }
+      query: never
+      header: never
+    }
+    requestBody: BuildingSimulationCreate
+    responses: {
+      201: SimulationResponse
       422: HTTPValidationError
     }
   }
@@ -2337,6 +2383,22 @@ export interface ApiOperations {
       422: HTTPValidationError
     }
   }
+  list_environment_simulations_api_v1_environments__environment_id__simulations_get: {
+    path: '/api/v1/environments/{environment_id}/simulations'
+    method: 'get'
+    parameters: {
+      path: {
+        environment_id: number
+      }
+      query: never
+      header: never
+    }
+    requestBody: never
+    responses: {
+      200: EnvironmentSimulationResponse[]
+      422: HTTPValidationError
+    }
+  }
   list_environments_api_v1_environments_get: {
     path: '/api/v1/environments'
     method: 'get'
@@ -2989,6 +3051,10 @@ export interface ApiPaths {
   }
   '/api/v1/environments/{environment_id}/runs/{run_id}/export': {
     get: ApiOperations['export_environment_run_api_v1_environments__environment_id__runs__run_id__export_get']
+  }
+  '/api/v1/environments/{environment_id}/simulations': {
+    get: ApiOperations['list_environment_simulations_api_v1_environments__environment_id__simulations_get']
+    post: ApiOperations['create_building_simulation_api_v1_environments__environment_id__simulations_post']
   }
   '/api/v1/environments/{environment_id}/sizing/recommend': {
     post: ApiOperations['recommend_sizing_api_v1_environments__environment_id__sizing_recommend_post']

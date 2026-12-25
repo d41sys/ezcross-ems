@@ -17,16 +17,23 @@ from collections.abc import AsyncGenerator
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.cache import invalidate
 from app.core.database import get_db
 from app.models.enums import SimulationStatus
 from app.models.environment import Environment
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
+from app.repositories import building as building_repo
 from app.repositories import environment as environment_repo
 from app.repositories import scenario as scenario_repo
 from app.repositories import simulation as simulation_repo
 from app.repositories import strategy as strategy_repo
-from app.schemas.simulation import SimulationCreate
+from app.schemas.simulation import (
+    BuildingSimulationCreate,
+    EnvironmentSimulationResponse,
+    SimulationCreate,
+    SimulationResponse,
+)
 from app.tasks import simulation_task as simulation_task_module
 
 logger = logging.getLogger(__name__)
@@ -108,6 +115,66 @@ class SimulationEndpointService:
                 detail="Simulation not found",
             )
         return sim
+
+    async def _check_environment_owner(self, environment_id: int, user_id: int) -> None:
+        environment = await environment_repo.get_environment(self._db, environment_id)
+        if environment is None or environment.user_id != user_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Environment not found",
+            )
+
+    async def create_building_simulation(
+        self,
+        environment_id: int,
+        user_id: int,
+        payload: BuildingSimulationCreate,
+    ) -> Simulation:
+        """Create and enqueue a simulation of one building; a refusal leaves nothing behind."""
+        await self._check_environment_owner(environment_id, user_id)
+        building = await building_repo.get_building(
+            self._db, payload.building_id, environment_id=environment_id
+        )
+        if building is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Building not found",
+            )
+
+        scenario, sim = await simulation_repo.create_building_simulation(
+            self._db, environment_id, payload
+        )
+        task = simulation_task_module.run_simulation_task
+        try:
+            task.delay(sim.id)
+        except task.OperationalError as exc:
+            logger.error("Failed to enqueue simulation %d: %s", sim.id, exc)
+            await scenario_repo.delete_scenario(self._db, scenario)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The simulation could not be queued. Try again in a moment.",
+            ) from exc
+        await invalidate("environment_summary")
+        return sim
+
+    async def list_environment_simulations(
+        self,
+        environment_id: int,
+        user_id: int,
+    ) -> list[EnvironmentSimulationResponse]:
+        """Return the simulations of every scenario of the environment, newest first."""
+        await self._check_environment_owner(environment_id, user_id)
+        rows = await simulation_repo.list_environment_simulations(
+            self._db, environment_id
+        )
+        return [
+            EnvironmentSimulationResponse(
+                **SimulationResponse.model_validate(sim).model_dump(),
+                name=name,
+                building_name=building_name,
+            )
+            for sim, name, building_name in rows
+        ]
 
     async def create_simulation(
         self,

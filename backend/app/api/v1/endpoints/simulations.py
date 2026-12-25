@@ -2,6 +2,8 @@
 
 Routes
 ------
+POST   /environments/{environment_id}/simulations  201  create for a building + enqueue
+GET    /environments/{environment_id}/simulations  200  list for environment
 POST   /strategies/{strategy_id}/simulations    201  create + enqueue
 GET    /strategies/{strategy_id}/simulations    200  list for strategy
 GET    /simulations/{simulation_id}             200  full record
@@ -24,6 +26,8 @@ from fastapi.responses import StreamingResponse
 from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.simulation import (
+    BuildingSimulationCreate,
+    EnvironmentSimulationResponse,
     SimulationCreate,
     SimulationDetail,
     SimulationResponse,
@@ -35,6 +39,37 @@ from app.services.simulation_endpoint_service import (
 )
 
 router = APIRouter(tags=["simulations"])
+
+
+@router.post(
+    "/environments/{environment_id}/simulations",
+    response_model=SimulationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_building_simulation(
+    environment_id: int,
+    payload: BuildingSimulationCreate,
+    service: SimulationEndpointService = Depends(get_simulation_endpoint_service),
+    current_user: User = Depends(get_current_user),
+) -> SimulationResponse:
+    """Create a rule-based simulation of one building and enqueue it."""
+    sim = await service.create_building_simulation(
+        environment_id, current_user.id, payload
+    )
+    return SimulationResponse.model_validate(sim)
+
+
+@router.get(
+    "/environments/{environment_id}/simulations",
+    response_model=list[EnvironmentSimulationResponse],
+)
+async def list_environment_simulations(
+    environment_id: int,
+    service: SimulationEndpointService = Depends(get_simulation_endpoint_service),
+    current_user: User = Depends(get_current_user),
+) -> list[EnvironmentSimulationResponse]:
+    """Return the simulations of an environment, newest first, without hourly series."""
+    return await service.list_environment_simulations(environment_id, current_user.id)
 
 
 @router.post(

@@ -1110,6 +1110,23 @@ async def test_simulation_isolation_across_core_xai_compliance_and_rules(
         t.intruder_headers,
         [
             RequestSpec(
+                "GET environment simulations",
+                "GET",
+                f"/api/v1/environments/{t.env_a}/simulations",
+            ),
+            RequestSpec(
+                "POST environment simulation",
+                "POST",
+                f"/api/v1/environments/{t.env_a}/simulations",
+                json={"name": "Injected", "building_id": t.bldg_a},
+            ),
+            RequestSpec(
+                "POST own environment simulation of a foreign building",
+                "POST",
+                f"/api/v1/environments/{t.env_b}/simulations",
+                json={"name": "Injected", "building_id": t.bldg_a},
+            ),
+            RequestSpec(
                 "GET strategy simulations",
                 "GET",
                 f"/api/v1/strategies/{t.strat_a}/simulations",

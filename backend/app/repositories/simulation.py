@@ -9,13 +9,20 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
-from app.models.enums import SimulationStatus
+from app.models.building import Building
+from app.models.enums import (
+    AlgorithmType,
+    ScenarioStrategy,
+    SimulationScope,
+    SimulationStatus,
+)
 from app.models.environment import Environment
 from app.models.scenario import Scenario
 from app.models.simulation import Simulation
 from app.models.strategy import Strategy
-from app.schemas.simulation import SimulationCreate
+from app.schemas.simulation import BuildingSimulationCreate, SimulationCreate
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 1000
@@ -41,6 +48,54 @@ async def create_simulation(
     await db.commit()
     await db.refresh(sim)
     return sim
+
+
+async def create_building_simulation(
+    db: AsyncSession, environment_id: int, data: BuildingSimulationCreate
+) -> tuple[Scenario, Simulation]:
+    """Create a rule-based simulation with its scenario and strategy in one transaction."""
+    name = data.name.strip()
+    scenario = Scenario(
+        environment_id=environment_id,
+        name=name,
+        strategy=ScenarioStrategy.SELF_CONSUMPTION,
+    )
+    db.add(scenario)
+    await db.flush()
+    strategy = Strategy(
+        scenario_id=scenario.id,
+        name=name,
+        scope=SimulationScope.BUILDING,
+        building_id=data.building_id,
+        algorithm=AlgorithmType.RULE_BASED,
+    )
+    db.add(strategy)
+    await db.flush()
+    sim = Simulation(
+        strategy_id=strategy.id, **data.model_dump(exclude={"name", "building_id"})
+    )
+    db.add(sim)
+    await db.commit()
+    await db.refresh(scenario)
+    await db.refresh(sim)
+    return scenario, sim
+
+
+async def list_environment_simulations(
+    db: AsyncSession, environment_id: int
+) -> list[tuple[Simulation, str, str | None]]:
+    """The newest ``MAX_LIMIT`` simulations with scenario and building name, without hourly series."""
+    result = await db.execute(
+        select(Simulation, Scenario.name, Building.name)
+        .join(Strategy, Simulation.strategy_id == Strategy.id)
+        .join(Scenario, Strategy.scenario_id == Scenario.id)
+        .outerjoin(Building, Strategy.building_id == Building.id)
+        .where(Scenario.environment_id == environment_id)
+        .options(defer(Simulation.dispatch), defer(Simulation.forecast_data))
+        .order_by(Simulation.created_at.desc(), Simulation.id.desc())
+        .limit(MAX_LIMIT)
+    )
+    return [(sim, name, building_name) for sim, name, building_name in result.all()]
 
 
 async def get_simulation(

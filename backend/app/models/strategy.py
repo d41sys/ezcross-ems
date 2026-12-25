@@ -27,11 +27,14 @@ class Strategy(Base):
         ForeignKey("scenarios.id", ondelete="CASCADE")
     )
     scope: Mapped[SimulationScope] = mapped_column(nullable=False)
+    # A strategy cannot outlive its target: ck_strategy_scope_target needs the id.
     building_id: Mapped[int | None] = mapped_column(
-        ForeignKey("buildings.id", ondelete="SET NULL")
+        ForeignKey(
+            "buildings.id", ondelete="CASCADE", name="strategies_building_id_fkey"
+        )
     )
     lec_id: Mapped[int | None] = mapped_column(
-        ForeignKey("lecs.id", ondelete="SET NULL")
+        ForeignKey("lecs.id", ondelete="CASCADE", name="strategies_lec_id_fkey")
     )
     algorithm: Mapped[AlgorithmType] = mapped_column(nullable=False)
     parameters: Mapped[dict[str, Any] | None] = mapped_column(JSON)

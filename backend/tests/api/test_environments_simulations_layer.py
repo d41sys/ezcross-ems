@@ -100,6 +100,8 @@ def test_router_routes_contract_preserved() -> None:
         if hasattr(route, "path") and hasattr(route, "methods")
     }
     expected_sim_routes = {
+        ("/environments/{environment_id}/simulations", ("POST",)),
+        ("/environments/{environment_id}/simulations", ("GET",)),
         ("/strategies/{strategy_id}/simulations", ("POST",)),
         ("/strategies/{strategy_id}/simulations", ("GET",)),
         ("/simulations/{simulation_id}", ("GET",)),

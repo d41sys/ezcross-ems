@@ -1409,6 +1409,74 @@
         "title": "BuildingResponse",
         "type": "object"
       },
+      "BuildingSimulationCreate": {
+        "description": "A named rule-based simulation of one building.",
+        "properties": {
+          "bess_factor": {
+            "default": 1.0,
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "title": "Bess Factor",
+            "type": "number"
+          },
+          "building_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Building Id",
+            "type": "integer"
+          },
+          "horizon_hours": {
+            "default": 24,
+            "maximum": 8760.0,
+            "minimum": 1.0,
+            "title": "Horizon Hours",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "power_contract_kw": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Contract Kw"
+          },
+          "pv_factor": {
+            "default": 1.0,
+            "maximum": 10.0,
+            "minimum": 0.1,
+            "title": "Pv Factor",
+            "type": "number"
+          },
+          "sim_year": {
+            "anyOf": [
+              {
+                "maximum": 2100.0,
+                "minimum": 2000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim Year"
+          }
+        },
+        "required": [
+          "building_id",
+          "name"
+        ],
+        "title": "BuildingSimulationCreate",
+        "type": "object"
+      },
       "ColumnQualityRead": {
         "properties": {
           "column": {
@@ -3161,6 +3229,165 @@
           "updated_at"
         ],
         "title": "EnvironmentRunResponse",
+        "type": "object"
+      },
+      "EnvironmentSimulationResponse": {
+        "properties": {
+          "algorithm_used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Algorithm Used"
+          },
+          "bess_factor": {
+            "title": "Bess Factor",
+            "type": "number"
+          },
+          "building_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Building Name"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "horizon_hours": {
+            "title": "Horizon Hours",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kpis": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kpis"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "power_contract_kw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Power Contract Kw"
+          },
+          "pv_factor": {
+            "title": "Pv Factor",
+            "type": "number"
+          },
+          "sim_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sim Year"
+          },
+          "solve_time_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Solve Time S"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SimulationStatus"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "algorithm_used",
+          "bess_factor",
+          "building_name",
+          "completed_at",
+          "created_at",
+          "error_message",
+          "horizon_hours",
+          "id",
+          "kpis",
+          "name",
+          "power_contract_kw",
+          "pv_factor",
+          "sim_year",
+          "solve_time_s",
+          "started_at",
+          "status",
+          "strategy_id"
+        ],
+        "title": "EnvironmentSimulationResponse",
         "type": "object"
       },
       "EnvironmentUpdate": {
@@ -10569,6 +10796,114 @@
         "summary": "Export Environment Run",
         "tags": [
           "environments"
+        ]
+      }
+    },
+    "/api/v1/environments/{environment_id}/simulations": {
+      "get": {
+        "description": "Return the simulations of an environment, newest first, without hourly series.",
+        "operationId": "list_environment_simulations_api_v1_environments__environment_id__simulations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "title": "Environment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EnvironmentSimulationResponse"
+                  },
+                  "title": "Response List Environment Simulations Api V1 Environments  Environment Id  Simulations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Environment Simulations",
+        "tags": [
+          "simulations"
+        ]
+      },
+      "post": {
+        "description": "Create a rule-based simulation of one building and enqueue it.",
+        "operationId": "create_building_simulation_api_v1_environments__environment_id__simulations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "title": "Environment Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildingSimulationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Building Simulation",
+        "tags": [
+          "simulations"
         ]
       }
     },
