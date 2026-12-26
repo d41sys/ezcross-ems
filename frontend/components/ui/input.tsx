@@ -51,10 +51,22 @@ function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+type Register = (id: string) => () => void
+
 /** How a control tells the `Field` around it that it is there. */
-const FieldRegisterContext = React.createContext<((id: string) => () => void) | null>(null)
-/** The control that the Field's label names: the first one in it. */
-const FieldControlContext = React.createContext<string | undefined>(undefined)
+const FieldRegisterContext = React.createContext<Register | null>(null)
+/** The control that the Field's label names, and how a label without one offers itself as the group's name. */
+const FieldLabelContext = React.createContext<{ controlId?: string; register: Register } | null>(null)
+
+/** Ids of the mounted parts, in the order they were mounted. */
+function useMountedIds() {
+  const [ids, setIds] = React.useState<readonly string[]>([])
+  const register = React.useCallback<Register>((id) => {
+    setIds((current) => [...current, id])
+    return () => setIds((current) => current.filter((item) => item !== id))
+  }, [])
+  return [ids, register] as const
+}
 
 /** The id of a control: the given one, else its own. Inside a `Field`, the label of the field finds it by this id. */
 export function useFieldControl(id?: string) {
@@ -84,26 +96,31 @@ const fieldVariants = cva(
   }
 )
 
+/**
+ * A label and what it belongs to. With one control the label names it, and clicking the label goes to it.
+ * With several (a group of checkboxes) it names the group instead: tied to the first, a click on the
+ * heading would switch that one.
+ */
 function Field({
   className,
   orientation = "vertical",
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
-  const [controls, setControls] = React.useState<readonly string[]>([])
-  const register = React.useCallback((id: string) => {
-    setControls((current) => [...current, id])
-    return () => setControls((current) => current.filter((item) => item !== id))
-  }, [])
+  const [controls, registerControl] = useMountedIds()
+  const [labels, registerLabel] = useMountedIds()
+  const controlId = controls.length === 1 ? controls[0] : undefined
+  const label = React.useMemo(() => ({ controlId, register: registerLabel }), [controlId, registerLabel])
   return (
-    <FieldRegisterContext.Provider value={register}>
-      <FieldControlContext.Provider value={controls[0]}>
+    <FieldRegisterContext.Provider value={registerControl}>
+      <FieldLabelContext.Provider value={label}>
         <div
           data-slot="field"
           role="group"
+          aria-labelledby={controls.length > 1 ? labels[0] : undefined}
           className={cn(fieldVariants({ orientation }), className)}
           {...props}
         />
-      </FieldControlContext.Provider>
+      </FieldLabelContext.Provider>
     </FieldRegisterContext.Provider>
   )
 }
@@ -121,12 +138,17 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
 const FieldLabel = React.forwardRef<
   React.ElementRef<typeof LabelPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root>
->(({ className, htmlFor, ...props }, ref) => {
-  const controlId = React.useContext(FieldControlContext)
+>(({ className, htmlFor, id, ...props }, ref) => {
+  const generatedId = React.useId()
+  const labelId = id ?? generatedId
+  const field = React.useContext(FieldLabelContext)
+  const register = htmlFor ? undefined : field?.register
+  React.useEffect(() => register?.(labelId), [register, labelId])
   return (
     <LabelPrimitive.Root
       ref={ref}
-      htmlFor={htmlFor ?? controlId}
+      id={labelId}
+      htmlFor={htmlFor ?? field?.controlId}
       data-slot="field-label"
       className={cn(
         "text-sm font-medium leading-none text-(--text-default) peer-disabled:cursor-not-allowed peer-disabled:opacity-50 select-none",
