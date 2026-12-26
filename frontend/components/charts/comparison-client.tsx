@@ -197,10 +197,10 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
     }
   }, [selectedBuildingId, token])
 
-  const { comparisons, loading: comparisonsLoading, refetch } = useComparisons(selectedBuildingId, token)
+  const { comparisons, loading: comparisonsLoading, error: comparisonsError, refetch } = useComparisons(selectedBuildingId, token)
   const activeComparisonId = selectedComparisonId ?? comparisons[0]?.id ?? null
-  const { comparison } = useComparisonStatus(activeComparisonId, token)
-  const { dispatch, loading: dispatchLoading } = useComparisonDispatch(
+  const { comparison, error: comparisonError } = useComparisonStatus(activeComparisonId, token)
+  const { dispatch, loading: dispatchLoading, error: dispatchError } = useComparisonDispatch(
     activeComparisonId,
     token,
     comparison?.status === 'COMPLETED',
@@ -439,6 +439,14 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
         </Collapse>
       </section>
 
+      {(comparisonsError || comparisonError) && (
+        <Alert
+          variant="danger"
+          title={comparisonsError ? 'The comparisons of this building could not be loaded' : 'This comparison could not be loaded'}
+          description="It may already have results. Reload the page to try again."
+        />
+      )}
+
       {/* ── Results section ── */}
       {comparisons.length > 0 && (
         <section
@@ -492,7 +500,9 @@ export function ComparisonClient({ environmentId }: ComparisonClientProps) {
                 socMinPct={comparison.soc_min * 100}
                 socMaxPct={comparison.soc_max * 100}
               />
-            ) : (
+            ) : dispatchError ? (
+              <Alert variant="danger" description="The hourly dispatch of this comparison could not be loaded. Reload the page to try again." />
+            ) : comparisonError ? null : (
               <EmptyState
                 variant="dashed"
                 size="compact"

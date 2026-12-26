@@ -8,7 +8,7 @@ import { EnergyTimeSeriesChart, type EnergyTimeSeriesSeries } from '@/components
 import { forecastSeries } from '@/components/charts/forecast-series'
 import { cn } from '@/lib/utils'
 import { DispatchChart } from './dispatch-chart'
-import { useDispatch } from './use-dispatch'
+import { DISPATCH_FAILED, useDispatch } from './use-dispatch'
 import { useExplanationBlocks } from './use-explanation-blocks'
 import { ConstraintSlackChart, DriverHourlyChart, HourlyErrorChart, ObjectiveChart, SensitivityChart } from './evidence-charts'
 import {
@@ -315,7 +315,7 @@ function GuidedOptimisation({ scope, blocks, loading, experimentId }: {
     title: 'Solver evidence not recorded',
     description: "Runs record solver evidence only when the optimiser reports its objective terms and constraint slacks; this run's results do not include them.",
   }
-  const dispatchFigure = dispatchData.length > 0 ? <DispatchChart data={dispatchData} height={260} /> : null
+  const dispatchFigure = dispatchData != null && dispatchData.length > 0 ? <DispatchChart data={dispatchData} height={260} /> : null
 
   const answer: Answer = (() => {
     if (scope === 'baseline') {
@@ -414,6 +414,7 @@ function GuidedOptimisation({ scope, blocks, loading, experimentId }: {
 
   return (
     <AnswerCard label="Guided optimisation explanation" answer={loading ? null : answer} fallbackTitle={answer.title}>
+      {dispatchData === null && <Alert variant="danger" description={DISPATCH_FAILED} />}
       {!loading && dispatchFigure && !(scope === 'counterfactual' && answer.figure) && (
         <CollapsibleEvidence title="Dispatch schedule (24 h)" hint="Demand, PV, grid and battery series behind this answer">
           {dispatchFigure}

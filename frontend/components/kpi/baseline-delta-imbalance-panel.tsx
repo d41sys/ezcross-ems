@@ -151,6 +151,8 @@ export function BaselineDeltaImbalancePanel() {
   // P5 Baseline-Delta & Imbalance state
   const [simulations, setSimulations] = useState<LoadedSimulationOption[]>([])
   const [loadedSimEnvKey, setLoadedSimEnvKey] = useState<string | null>(null)
+  /** Some simulations could not be read, so the list below is not all of them. */
+  const [simsMissing, setSimsMissing] = useState(false)
   const simEnvKey = token && selectedEnvId ? `${token}:${selectedEnvId}` : null
   const loadingSims = Boolean(simEnvKey) && loadedSimEnvKey !== simEnvKey
   const [baselineSimId, setBaselineSimId] = useState<string>('')
@@ -213,15 +215,20 @@ export function BaselineDeltaImbalancePanel() {
 
     async function loadEnvSimulations() {
       try {
+        let missing = false
+        const none = () => {
+          missing = true
+          return []
+        }
         const scenarios = await getScenarios(token!, envId)
         const scenarioBatches = await Promise.all(
           scenarios.map(async (scenario) => {
-            const strategies = await getScenarioStrategies(token!, scenario.id).catch(() => [])
+            const strategies = await getScenarioStrategies(token!, scenario.id).catch(none)
             const simLists = await Promise.all(
               strategies.map((strat) =>
                 getStrategySimulations(token!, strat.id)
-                  .then((items) => ({ strat, items }))
-                  .catch(() => ({ strat, items: [] as StrategySimulationRecord[] })),
+                  .catch((): StrategySimulationRecord[] => none())
+                  .then((items) => ({ strat, items })),
               ),
             )
             return { scenario, simLists }
@@ -250,6 +257,7 @@ export function BaselineDeltaImbalancePanel() {
         if (cancelled) return
         loaded.sort((a, b) => b.id - a.id)
         setSimulations(loaded)
+        setSimsMissing(missing)
         setLoadError(null)
         setDeltaError(null)
         if (loaded.length >= 2) {
@@ -611,7 +619,7 @@ export function BaselineDeltaImbalancePanel() {
                           loadingSims
                             ? 'Loading simulations…'
                             : simulations.length === 0
-                              ? loadError ? 'Not available' : 'No completed runs'
+                              ? loadError || simsMissing ? 'Not available' : 'No completed runs'
                               : 'Select baseline run'
                         }
                       />
@@ -639,7 +647,7 @@ export function BaselineDeltaImbalancePanel() {
                           loadingSims
                             ? 'Loading simulations…'
                             : simulations.length === 0
-                              ? loadError ? 'Not available' : 'No completed runs'
+                              ? loadError || simsMissing ? 'Not available' : 'No completed runs'
                               : 'Select candidate run'
                         }
                       />
@@ -691,6 +699,14 @@ export function BaselineDeltaImbalancePanel() {
                 />
               </Field>
 
+              {simsMissing && !loadError && (
+                <Alert
+                  variant="danger"
+                  title="Some simulations could not be loaded"
+                  description="They are missing from the two lists above. Reload the page to try again."
+                />
+              )}
+
               {deltaError && (
                 <Alert variant="danger">
                   <AlertTitle>Comparison error</AlertTitle>
@@ -714,7 +730,7 @@ export function BaselineDeltaImbalancePanel() {
                   <Activity className="mr-1.5 size-4" aria-hidden="true" />
                   Evaluate 24h Sample Schedule Imbalance
                 </Button>
-                {simulations.length === 0 && !loadingSims && !loadError && (
+                {simulations.length === 0 && !loadingSims && !loadError && !simsMissing && (
                   <Text size="xs" tone="soft">
                     No completed persisted simulations found for this environment yet — you can still run the 24h sample schedule imbalance check.
                   </Text>

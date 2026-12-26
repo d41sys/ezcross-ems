@@ -22,6 +22,7 @@ import {
   listExplanations,
   triggerExplanation,
 } from '@/lib/api/experiment-explanations'
+import { ApiError } from '@/lib/api/core'
 import { formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type { ExplanationArtifact, ExplanationBlock } from '@/types/explanation-artifact'
@@ -69,13 +70,21 @@ interface EvidenceBlocksState {
   driverRanking: ExplanationBlock | null
   residuals: ExplanationBlock | null
   uncertainty: ExplanationBlock | null
+  /** What could not be read. A block that was never computed (404) is absent, not failed. */
+  failed: string[]
 }
 
 const EMPTY_BLOCKS: EvidenceBlocksState = {
   driverRanking: null,
   residuals: null,
   uncertainty: null,
+  failed: [],
 }
+
+const isLoadFailure = (result: PromiseSettledResult<ExplanationBlock>) =>
+  result.status === 'rejected' && !(result.reason instanceof ApiError && result.reason.status === 404)
+
+const DRIVERS = 'feature drivers'
 
 const QUALITY_LABELS: Record<string, string> = {
   mae: 'MAE',
@@ -167,6 +176,8 @@ export function RunExplanationCard({
   const [loadedBlocksKey, setLoadedBlocksKey] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** The stored explanations could not be read, so an empty list does not mean there are none. */
+  const [listFailed, setListFailed] = useState(false)
 
   const fetchKey = token ? `${experimentId}:${token}` : null
   const loadingArtifacts = fetchKey !== null && loadedKey !== fetchKey
@@ -192,11 +203,13 @@ export function RunExplanationCard({
       }
       try {
         const loaded = await listExplanations(experimentId, token)
+        setListFailed(false)
         setArtifacts(loaded)
         setLoadedKey(fetchKey)
         onArtifactsUpdated?.(loaded)
         return loaded
       } catch (err) {
+        setListFailed(true)
         if (clearError) {
           setError(
             err instanceof Error && err.message
@@ -218,11 +231,13 @@ export function RunExplanationCard({
       .then((loaded) => {
         if (!active) return
         setError(null)
+        setListFailed(false)
         setArtifacts(loaded)
         onArtifactsUpdated?.(loaded)
       })
       .catch((err) => {
         if (!active) return
+        setListFailed(true)
         setError(
           err instanceof Error && err.message
             ? `Could not load stored explanation: ${err.message}`
@@ -252,6 +267,11 @@ export function RunExplanationCard({
           driverRanking: driverRes.status === 'fulfilled' ? driverRes.value : null,
           residuals: residualsRes.status === 'fulfilled' ? residualsRes.value : null,
           uncertainty: uncertaintyRes.status === 'fulfilled' ? uncertaintyRes.value : null,
+          failed: [
+            isLoadFailure(driverRes) ? DRIVERS : null,
+            isLoadFailure(residualsRes) ? 'validation steps' : null,
+            isLoadFailure(uncertaintyRes) ? 'band width' : null,
+          ].filter((name) => name !== null),
         })
       })
       .finally(() => {
@@ -389,7 +409,9 @@ export function RunExplanationCard({
               />
             )}
             <Text size="sm" tone="soft">
-              {latestArtifact?.status === 'failed'
+              {listFailed
+                ? 'This run may already have an explanation. Reload the page to try again, or generate a new one.'
+                : latestArtifact?.status === 'failed'
                 ? 'Re-run explanation generation to compute and store evidence blocks for this run.'
                 : 'No stored explanation artifact exists for this run yet. Generate one to inspect feature drivers and validation quality.'}
             </Text>
@@ -408,6 +430,14 @@ export function RunExplanationCard({
           </div>
         ) : (
           <>
+            {activeBlocks.failed.length > 0 && (
+              <Alert
+                variant="danger"
+                size="compact"
+                title="Part of the evidence could not be loaded"
+                description={`Missing here: ${activeBlocks.failed.join(', ')}. Reload the page to try again.`}
+              />
+            )}
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <Text
@@ -471,8 +501,9 @@ export function RunExplanationCard({
                 </ul>
               ) : (
                 <Text size="xs" tone="muted" className="text-[11px]">
-                  {driverPayload?.association_note ??
-                    'No covariate driver contributions recorded for this run.'}
+                  {activeBlocks.failed.includes(DRIVERS)
+                    ? 'Not loaded.'
+                    : driverPayload?.association_note ?? 'No covariate driver contributions recorded for this run.'}
                 </Text>
               )}
 

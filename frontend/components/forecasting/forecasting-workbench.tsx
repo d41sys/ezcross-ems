@@ -16,6 +16,7 @@ import {
   DatePicker,
   Field,
   FieldDescription,
+  FieldError,
   FieldLabel,
   Input,
   PageHeader,
@@ -459,11 +460,13 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
                           ))}
                         </SelectContent>
                       </Select>
-                      {!wb.datasetsLoading && wb.availableDatasets.length === 0 && (
+                      {wb.datasetsFailed ? (
+                        <FieldError>The datasets could not be loaded. Reload the page to try again.</FieldError>
+                      ) : !wb.datasetsLoading && wb.availableDatasets.length === 0 ? (
                         <FieldDescription>
                           No datasets in this workspace yet. Upload one from the workspace datasets view.
                         </FieldDescription>
-                      )}
+                      ) : null}
                     </Field>
                     <Button
                       onClick={wb.handleProfileDataset}
@@ -677,6 +680,7 @@ export function ForecastingWorkbench({ initialTask, token }: ForecastingWorkbenc
         unit={FORECAST_UNITS[wb.forecastType]}
         taskId={wb.taskId}
         runs={wb.runs}
+        runsFailed={wb.runsFailed}
         forecastType={wb.forecastType}
         scheduled={scheduled}
         onCancelSchedule={wb.cancelSchedule}

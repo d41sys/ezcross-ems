@@ -17,6 +17,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  Alert,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -133,6 +134,8 @@ interface ProfileSlot {
   applying: boolean
   error: string | null
 }
+
+const ASSETS_FAILED = 'The energy assets of this building could not be loaded. Close the building and open it again to retry.'
 
 const IDLE_PROFILE: ProfileSlot = { applied: null, applying: false, error: null }
 
@@ -398,6 +401,10 @@ export function BuildingDetailDialog({
   const [creatingType, setCreatingType] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [initialLoading, setInitialLoading] = useState(true)
+  /** The asset list could not be read: "none installed" would be wrong. */
+  const [assetsFailed, setAssetsFailed] = useState(false)
+  /** Assets whose stored settings could not be read: a form of defaults would pass for them. */
+  const [unreadAssetIds, setUnreadAssetIds] = useState<ReadonlySet<number>>(new Set())
   const [datasets, setDatasets] = useState<Dataset[] | null>(null)
   const [forecastTasks, setForecastTasks] = useState<ForecastTask[] | null>(null)
   /** Lists that failed to load: they stay `null`, because "none" would be wrong. */
@@ -486,8 +493,10 @@ export function BuildingDetailDialog({
     async function load() {
       setInitialLoading(true)
       try {
-        const loadedAssets = await getBuildingAssets(token, building.id)
+        const loadedAssets = await getBuildingAssets(token, building.id).catch(() => null)
         if (canceled) return
+        setAssetsFailed(loadedAssets === null)
+        if (loadedAssets === null) return
         setAssets(loadedAssets)
         setOpenAssetId(!embedded && loadedAssets[0] ? String(loadedAssets[0].id) : '')
 
@@ -497,12 +506,13 @@ export function BuildingDetailDialog({
               const r = await getAssetParameters(token, a.id)
               return [a.id, r.parameters] as const
             } catch {
-              return [a.id, {}] as const
+              return [a.id, null] as const
             }
           })
         )
         if (canceled) return
-        setParamDrafts(Object.fromEntries(entries))
+        setParamDrafts(Object.fromEntries(entries.map(([id, parameters]) => [id, parameters ?? {}])))
+        setUnreadAssetIds(new Set(entries.filter(([, parameters]) => parameters === null).map(([id]) => id)))
       } finally {
         if (!canceled) setInitialLoading(false)
       }
@@ -588,7 +598,7 @@ export function BuildingDetailDialog({
         const r = await getAssetParameters(token, created.id)
         setParamDrafts((p) => ({ ...p, [created.id]: r.parameters }))
       } catch {
-        setParamDrafts((p) => ({ ...p, [created.id]: {} }))
+        setUnreadAssetIds((ids) => new Set(ids).add(created.id))
       }
       setSection('assets')
       setOpenAssetId(String(created.id))
@@ -739,7 +749,7 @@ export function BuildingDetailDialog({
           type="button"
           variant="outline"
           size="sm"
-          disabled={availableToAdd.length === 0 || creatingType !== null}
+          disabled={availableToAdd.length === 0 || creatingType !== null || assetsFailed}
           className="shrink-0 border-(--border-default) bg-(--surface-bg)"
         >
           {creatingType ? <Spinner variant="ring" size="xs" ariaLabel="Adding asset" /> : <PlusWorkbenchIcon aria-hidden="true" />}
@@ -807,6 +817,15 @@ export function BuildingDetailDialog({
 
   /** What one installed asset needs configured: its profile source (CSV, dataset or forecast), parameters and removal. */
   function renderAssetBody(asset: Asset, def: AssetCatalogueEntry, formDef: AssetTypeDefinition) {
+    if (unreadAssetIds.has(asset.id)) {
+      return (
+        <Alert
+          variant="danger"
+          size="compact"
+          description="The stored settings of this asset could not be loaded. Close the building and open it again to retry."
+        />
+      )
+    }
     const draft = paramDrafts[asset.id] ?? {}
     const isPv = asset.asset_type === 'SOLAR_PV'
     const sourceSlot = ASSET_SOURCE_SLOTS[asset.asset_type]
@@ -1158,14 +1177,18 @@ export function BuildingDetailDialog({
                   <Text as="h3" variant="eyebrow">
                     Energy assets
                   </Text>
-                  <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
-                    {assets.length}
-                  </span>
+                  {!assetsFailed && (
+                    <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
+                      {assets.length}
+                    </span>
+                  )}
                 </div>
                 {!initialLoading && addAssetMenu}
               </div>
               {initialLoading ? (
                 <Spinner size="xs" variant="ring" ariaLabel="Loading parameters..." />
+              ) : assetsFailed ? (
+                <Alert variant="danger" size="compact" description={ASSETS_FAILED} />
               ) : assets.length ? (
                 <Accordion variant="separated" className="gap-2" value={openAssetId} onValueChange={setOpenAssetId}>
                   {assets.map(renderAssetItem)}
@@ -1298,9 +1321,11 @@ export function BuildingDetailDialog({
                 <TabsTrigger value="building">Building</TabsTrigger>
                 <TabsTrigger value="assets">
                   Energy assets
-                  <Badge variant="neutral" size="xs">
-                    {assets.length}
-                  </Badge>
+                  {!assetsFailed && (
+                    <Badge variant="neutral" size="xs">
+                      {assets.length}
+                    </Badge>
+                  )}
                 </TabsTrigger>
               </TabsList>
 
@@ -1326,6 +1351,8 @@ export function BuildingDetailDialog({
                         Loading parameters...
                       </Text>
                     </div>
+                  ) : assetsFailed ? (
+                    <Alert variant="danger" description={ASSETS_FAILED} />
                   ) : assets.length === 0 ? (
                     <EmptyState
                       icon={<BoltWorkbenchIcon aria-hidden="true" />}

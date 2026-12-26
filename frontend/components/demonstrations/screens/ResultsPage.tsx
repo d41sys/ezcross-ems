@@ -27,6 +27,7 @@ import {
   LayoutDashboard,
   Leaf,
   Settings2,
+  RefreshCw,
   Sparkles,
   Sun,
   Zap,
@@ -196,18 +197,23 @@ export function ResultsPage({ token }: { token: string }) {
   const justRan = useExperimentsV2((s) => s.justRan)
   const markRan = useExperimentsV2((s) => s.markRan)
 
-  const { experiment, results, loading, error } = useDemoExperiment(expIdNum, token)
+  const { experiment, results, loading, error, resultsError, retry } = useDemoExperiment(expIdNum, token)
 
   const [explanations, setExplanations] = useState<ExplanationArtifact[]>([])
   const [isGeneratingExplanation, setIsGeneratingExplanation] = useState(false)
   const [explanationError, setExplanationError] = useState<string | null>(null)
+  const [explanationsFailed, setExplanationsFailed] = useState(false)
 
   useEffect(() => {
     if (!expIdNum || !token) return
     let mounted = true
     void listExplanations(expIdNum, token).then(arts => {
-      if (mounted) setExplanations(arts)
-    }).catch(() => null)
+      if (!mounted) return
+      setExplanations(arts)
+      setExplanationsFailed(false)
+    }).catch(() => {
+      if (mounted) setExplanationsFailed(true)
+    })
     return () => { mounted = false }
   }, [expIdNum, token])
 
@@ -218,6 +224,7 @@ export function ResultsPage({ token }: { token: string }) {
     try {
       await triggerExplanation(expIdNum, token)
       setExplanations(await listExplanations(expIdNum, token))
+      setExplanationsFailed(false)
     } catch {
       setExplanationError('Explanation generation failed. Please try again.')
     } finally {
@@ -304,7 +311,7 @@ export function ResultsPage({ token }: { token: string }) {
           </section>
 
           <TabsContent value="overview" className="mt-0 flex flex-col gap-3">
-            <OverviewTab experiment={experiment} results={results} />
+            <OverviewTab experiment={experiment} results={results} resultsError={resultsError} onRetry={retry} />
             <OptimizationRunDetails experiment={experiment} results={results} />
           </TabsContent>
 
@@ -315,6 +322,7 @@ export function ResultsPage({ token }: { token: string }) {
               onGenerate={generateExplanations}
               generating={isGeneratingExplanation}
               generationError={explanationError}
+              loadFailed={explanationsFailed}
             />
           </TabsContent>
         </Tabs>
@@ -336,9 +344,13 @@ function kpiStats(results: ExperimentResults | null) {
 function OverviewTab({
   experiment,
   results,
+  resultsError,
+  onRetry,
 }: {
   experiment: Experiment
   results: ExperimentResults | null
+  resultsError: string | null
+  onRetry: () => void
 }) {
   const aggRows = useMemo(
     () =>
@@ -356,6 +368,21 @@ function OverviewTab({
   const hasPerAlgorithm = perAlgorithm && Object.keys(perAlgorithm).length > 0
 
   if (!results) {
+    if (resultsError) {
+      return (
+        <Alert
+          variant="danger"
+          title="Could not load the results"
+          description={`${resultsError} The run itself is complete.`}
+          action={
+            <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+              <RefreshCw aria-hidden="true" />
+              Retry
+            </Button>
+          }
+        />
+      )
+    }
     return experiment.status === 'failed' ? (
       <Alert
         variant="danger"

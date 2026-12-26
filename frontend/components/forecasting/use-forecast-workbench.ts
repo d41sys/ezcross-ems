@@ -177,6 +177,10 @@ export interface ForecastWorkbenchModel {
   cancelSchedule: () => Promise<void>
   cancellingSchedule: boolean
   // ui
+  /** The datasets could not be read, so an empty `availableDatasets` does not mean there are none. */
+  datasetsFailed: boolean
+  /** Same for `runs`. */
+  runsFailed: boolean
   drawerOpen: boolean
   setDrawerOpen: Setter<boolean>
   isSubmitting: boolean
@@ -396,14 +400,19 @@ export function useForecastWorkbench(
   const [invalidField, setInvalidField] = useState<InvalidField | null>(null)
   const [typeResetNotice, setTypeResetNotice] = useState<string | null>(null)
 
+  const [datasetsFailed, setDatasetsFailed] = useState(false)
   useEffect(() => {
     if (!token) return
     let active = true
     getDatasets(token)
       .then((list) => {
-        if (active) setAvailableDatasets(list)
+        if (!active) return
+        setAvailableDatasets(list)
+        setDatasetsFailed(false)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (active) setDatasetsFailed(true)
+      })
       .finally(() => {
         if (active) setDatasetsLoadedToken(token)
       })
@@ -449,13 +458,16 @@ export function useForecastWorkbench(
   }, [forecastType, token])
 
   // Runs of the task: loaded once there is a task, then polled while any run is queued or running.
+  // When a load fails the last rows stay; the run page has the authoritative state.
+  const [runsFailed, setRunsFailed] = useState(false)
   const refreshRuns = useCallback(async () => {
     if (!token || taskId == null) return
     try {
       const next = await listForecastTaskRuns(taskId, token)
       setRuns(Array.isArray(next) ? next : [])
+      setRunsFailed(false)
     } catch {
-      // The comparison table keeps its last rows; the run page has the authoritative state.
+      setRunsFailed(true)
     }
   }, [taskId, token])
   useEffect(() => {
@@ -463,10 +475,12 @@ export function useForecastWorkbench(
     let cancelled = false
     listForecastTaskRuns(taskId, token)
       .then((next) => {
-        if (!cancelled) setRuns(Array.isArray(next) ? next : [])
+        if (cancelled) return
+        setRuns(Array.isArray(next) ? next : [])
+        setRunsFailed(false)
       })
       .catch(() => {
-        // The comparison table keeps its last rows; the run page has the authoritative state.
+        if (!cancelled) setRunsFailed(true)
       })
     return () => {
       cancelled = true
@@ -851,6 +865,7 @@ export function useForecastWorkbench(
     } finally {
       if (savedTaskId != null) {
         const next = await listForecastTaskRuns(savedTaskId, token).catch(() => null)
+        setRunsFailed(next == null)
         if (Array.isArray(next)) setRuns(next)
       }
       setBatchProgress(null)
@@ -939,6 +954,8 @@ export function useForecastWorkbench(
     seasonalFeatures,
     setSeasonalFeatures,
     applyRecommendedPack: () => applyRecommendedPack(),
+    datasetsFailed,
+    runsFailed,
     // model & metrics
     catalog,
     catalogError,

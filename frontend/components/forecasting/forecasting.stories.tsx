@@ -587,7 +587,7 @@ export const WorkbenchTypeChange: Story = {
   },
 }
 
-/** Upload source when the datasets endpoint fails: empty picker with guidance. */
+/** Upload source when the datasets endpoint fails: says so, and does not claim there are none. */
 export const WorkbenchDatasetsUnavailable: Story = {
   parameters: { mockApi: { '/datasets': { status: 500, body: { detail: 'boom' } } } },
   render: () => (
@@ -598,7 +598,8 @@ export const WorkbenchDatasetsUnavailable: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('radio', { name: /upload csv/i }))
-    await expect(await canvas.findByText(/no datasets in this workspace yet/i)).toBeInTheDocument()
+    await expect(await canvas.findByText(/the datasets could not be loaded/i)).toBeInTheDocument()
+    await expect(canvas.queryByText(/no datasets in this workspace yet/i)).toBeNull()
     await expect(canvas.getByRole('button', { name: /profile selected dataset/i })).toBeDisabled()
   },
 }

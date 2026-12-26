@@ -115,7 +115,9 @@ export function ForecastSourceSelector({
     }
   }, [token, role])
 
+  // The list carries no results: only the run itself says whether it fits.
   const [selectedDetail, setSelectedDetail] = useState<Experiment | null>(null)
+  const [detailFailedId, setDetailFailedId] = useState<number | null>(null)
   const [prevSelectedId, setPrevSelectedId] = useState(selectedId)
   if (prevSelectedId !== selectedId) {
     setPrevSelectedId(selectedId)
@@ -127,15 +129,19 @@ export function ForecastSourceSelector({
     let alive = true
     getExperiment(selectedId, token)
       .then((exp) => {
-        if (alive) setSelectedDetail(exp)
+        if (!alive) return
+        setSelectedDetail(exp)
+        setDetailFailedId(null)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (alive) setDetailFailedId(selectedId)
+      })
     return () => {
       alive = false
     }
   }, [selectedId, token])
 
-  const selectedExp = (selectedDetail?.id === selectedId ? selectedDetail : null) ?? experiments.find((e) => e.id === selectedId)
+  const selectedExp = selectedDetail?.id === selectedId ? selectedDetail : null
   const results = selectedExp?.results as Record<string, unknown> | null
   const validThrough = (results?.valid_through as string | undefined) ?? null
   const isStale = validThrough ? new Date(validThrough).getTime() <= now : false
@@ -215,6 +221,11 @@ export function ForecastSourceSelector({
             </SelectContent>
           </Select>
 
+          {!selectedExp && selectedId != null && detailFailedId === selectedId && (
+            <Notice icon={AlertTriangle} tone="danger">
+              This run could not be loaded, so whether it fits is not known. Reload the page to try again.
+            </Notice>
+          )}
           {selectedExp && (
             <div className="flex flex-col gap-1.5">
               {isStale && (

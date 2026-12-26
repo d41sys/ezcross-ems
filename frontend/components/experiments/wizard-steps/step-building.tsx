@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Battery, Building2, Flame, Sun, Thermometer, Zap } from '@/components/ui/solar-icons'
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -282,16 +283,18 @@ export function StepBuilding({
   const [assets, setAssets] = useState<Asset[]>([])
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [assetsFailed, setAssetsFailed] = useState(false)
   const [expandedId, setExpandedId] = useState<number | null>(null)
 
   useEffect(() => {
     Promise.all([
       getBuildings(token, environmentId),
-      getAssets(token, environmentId).catch(() => []),
+      getAssets(token, environmentId).catch(() => null),
     ])
       .then(([blds, asts]) => {
         setBuildings(blds)
-        setAssets(asts)
+        setAssets(asts ?? [])
+        setAssetsFailed(asts === null)
         setFailed(false)
       })
       .catch(() => {
@@ -383,6 +386,9 @@ export function StepBuilding({
           />
         ) : (
           <div className="flex flex-col gap-2">
+            {assetsFailed && (
+              <Alert variant="danger" description="The assets of these buildings could not be loaded, so PV, batteries and heat pumps are not shown." />
+            )}
             {buildings.map((b) => {
               const isSelected = value.includes(b.id)
               const bAssets = assetsByBuilding[b.id] ?? []

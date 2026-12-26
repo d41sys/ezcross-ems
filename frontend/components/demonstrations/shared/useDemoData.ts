@@ -18,6 +18,7 @@ import {
   type ExperimentResults,
   type ExperimentStatus,
 } from '@/lib/api/experiments'
+import { ApiError } from '@/lib/api/core'
 import { getEnvironments } from '@/lib/api/environments'
 import { formatCurrency, formatDuration, formatPercent, formatRelativeTime } from '@/lib/formatters'
 
@@ -119,6 +120,9 @@ export function useDemoExperiment(id: number | null, token: string) {
   const [results, setResults] = useState<ExperimentResults | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  /** The run is there, but its stored results could not be read. */
+  const [resultsError, setResultsError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (id == null || !token) {
@@ -140,13 +144,18 @@ export function useDemoExperiment(id: number | null, token: string) {
           if (!alive) return
           setExperiment(exp)
           setError(null)
-          // Results 409 while queued/running — only fatal when the run failed.
           if (exp.status === 'completed') {
+            let loaded: ExperimentResults | null = null
+            let failure: string | null = null
             try {
-              setResults(await getExperimentResults(id, token))
-            } catch {
-              if (alive) setResults(null)
+              loaded = await getExperimentResults(id, token)
+            } catch (err) {
+              // 409: the run stored no results. Anything else says nothing about what is stored.
+              if (!(err instanceof ApiError && err.status === 409)) failure = 'The results of this run could not be loaded.'
             }
+            if (!alive) return
+            setResults(loaded)
+            setResultsError(failure)
           } else {
             setResults(null)
             // Pending/running/failed-retry: poll until it settles.
@@ -168,9 +177,10 @@ export function useDemoExperiment(id: number | null, token: string) {
       alive = false
       if (timer) clearTimeout(timer)
     }
-  }, [id, token])
+  }, [id, token, attempt])
 
+  const retry = useCallback(() => setAttempt((n) => n + 1), [])
   const names = useEnvironmentNames(token)
   const namedExperiment = useMemo(() => (experiment ? named(experiment, names) : null), [experiment, names])
-  return { experiment: namedExperiment, results, loading, error }
+  return { experiment: namedExperiment, results, loading, error, resultsError, retry }
 }

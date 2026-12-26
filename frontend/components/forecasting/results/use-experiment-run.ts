@@ -20,7 +20,10 @@ export interface ExperimentRun {
   /** Full results payload once completed (falls back to the one embedded in the experiment). */
   results: ExperimentResults | null
   drift: DriftReport | null
+  driftFailed: boolean
   explanations: ExplanationArtifact[]
+  /** The list could not be read, so an empty `explanations` does not mean there are none. */
+  explanationsFailed: boolean
   setExplanations: (explanations: ExplanationArtifact[]) => void
   error: string | null
   setError: (error: string | null) => void
@@ -44,7 +47,9 @@ export function useExperimentRun(id: number, forecastTaskId?: number): Experimen
   const [experiment, setExperiment] = useState<Experiment | null>(null)
   const [fetchedResults, setFetchedResults] = useState<ExperimentResults | null>(null)
   const [drift, setDrift] = useState<DriftReport | null>(null)
-  const [explanations, setExplanations] = useState<ExplanationArtifact[]>([])
+  const [driftFailed, setDriftFailed] = useState(false)
+  const [explanations, setExplanationRows] = useState<ExplanationArtifact[]>([])
+  const [explanationsFailed, setExplanationsFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [resultsError, setResultsError] = useState<string | null>(null)
   const [resultsAttempt, setResultsAttempt] = useState(0)
@@ -135,15 +140,30 @@ export function useExperimentRun(id: number, forecastTaskId?: number): Experimen
     }
   }, [completed, id, token, resultsAttempt])
 
+  const setExplanations = useCallback((rows: ExplanationArtifact[]) => {
+    setExplanationRows(rows)
+    setExplanationsFailed(false)
+  }, [])
+
   useEffect(() => {
     if (!completed || !token) return
     let mounted = true
-    void listExplanations(id, token).then((arts) => mounted && setExplanations(arts)).catch(() => null)
-    if (isForecast) void getExperimentDrift(id, token).then((report) => mounted && setDrift(report)).catch(() => null)
+    void listExplanations(id, token)
+      .then((arts) => mounted && setExplanations(arts))
+      .catch(() => mounted && setExplanationsFailed(true))
+    if (isForecast) {
+      void getExperimentDrift(id, token)
+        .then((report) => {
+          if (!mounted) return
+          setDrift(report)
+          setDriftFailed(false)
+        })
+        .catch(() => mounted && setDriftFailed(true))
+    }
     return () => {
       mounted = false
     }
-  }, [completed, id, isForecast, token])
+  }, [completed, id, isForecast, setExplanations, token])
 
   const retryResults = useCallback(() => {
     setResultsError(null)
@@ -175,14 +195,16 @@ export function useExperimentRun(id: number, forecastTaskId?: number): Experimen
     } finally {
       setGeneratingExplanation(false)
     }
-  }, [id, token])
+  }, [id, setExplanations, token])
 
   return {
     token,
     experiment,
     results: fetchedResults ?? experiment?.results ?? null,
     drift,
+    driftFailed,
     explanations,
+    explanationsFailed,
     setExplanations,
     error,
     setError,

@@ -900,6 +900,8 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
 
   const [env, setEnv] = useState<Environment | null>(null);
   const [sims, setSims] = useState<FlatSim[]>([]);
+  /** Some experiments could not be read: what they computed is missing, and samples stand in for it. */
+  const [simsFailed, setSimsFailed] = useState(false);
   const [environmentRuns, setEnvironmentRuns] = useState<EnvironmentRun[]>([]);
   const [loading, setLoading] = useState(true);
   /** Non-null while waiting for a RUNNING/QUEUED run to finish. */
@@ -970,6 +972,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
         listEnvironmentRuns(token, envId),
       ]);
 
+      let failed = false;
       const perScenario = await Promise.all(
         scenarios.map(async (scenario): Promise<FlatSim[]> => {
           try {
@@ -996,7 +999,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
             );
             return perStrategy.flat();
           } catch {
-            // leave empty when no strategies/simulations exist yet
+            failed = true;
             return [];
           }
         }),
@@ -1009,6 +1012,7 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
 
       setEnv(nextEnv);
       setSims(flat);
+      setSimsFailed(failed);
 
       const options = buildSimulationOptions(
         extractStoredSimulationRows(nextEnv),
@@ -1276,6 +1280,13 @@ function EnvironmentVisualizationOverview({ id }: IEnvironmentVisualizationClien
           />
         )}
         {runError != null && <Alert variant="danger" title="Experiment failed" description={runError} />}
+        {simsFailed && (
+          <Alert
+            variant="danger"
+            title="Some experiments could not be loaded"
+            description="Their results are missing here, and sample estimates stand in for them. Do not read those as results. Reload the page to try again."
+          />
+        )}
         {showingSamplePreview && (
           <Alert
             variant="warning"
