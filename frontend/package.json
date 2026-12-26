@@ -104,8 +104,8 @@
     "@types/three": "^0.187.0",
     "@types/topojson-client": "^3.1.5",
     "@vitejs/plugin-react": "^6.3.0",
-    "@vitest/browser-playwright": "5.1.0",
-    "@vitest/coverage-v8": "5.1.0",
+    "@vitest/browser-playwright": "5.1.2",
+    "@vitest/coverage-v8": "5.1.2",
     "autoprefixer": "^10.6.2",
     "dependency-cruiser": "^18.7.2",
     "eslint": "^9.39.5",
@@ -119,6 +119,6 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
     "vite": "^8.3.7",
-    "vitest": "5.1.0"
+    "vitest": "5.1.2"
   }
 }
