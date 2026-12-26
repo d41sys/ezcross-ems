@@ -316,7 +316,7 @@ export const HomeModelPicker: Story = {
     </AgentProvider>
   ),
   play: async ({ canvasElement }) => {
-    await userEvent.click(await within(canvasElement).findByRole('button', { name: 'Model: 6 Sol, Medium reasoning' }))
+    await userEvent.click(await within(canvasElement).findByRole('button', { name: 'Model: 6 Sol' }))
     await expect(await within(document.body).findByRole('menuitemradio', { name: /6 Sol/ })).toHaveAttribute('aria-checked', 'true')
   },
 }

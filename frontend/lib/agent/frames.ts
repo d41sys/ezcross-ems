@@ -156,9 +156,17 @@ export type EmsFrame =
   /** The model's account needs a sign-in; `null` once it has one. */
   | { kind: 'model-sign-in'; signIn: ModelSignInState | null }
   | { kind: 'model'; model: AgentModel | null }
+  /** `null` until the agent reports a count for this conversation. */
+  | { kind: 'context'; usage: AgentContextUsage | null }
   | { kind: 'reasoning_summary'; messageId: string; summary: string; duration_s: number }
 
 /* ── Snapshot ───────────────────────────────────────────────────────── */
+
+/** How much of the model's context window the conversation fills, as the agent counts it. */
+export interface AgentContextUsage {
+  tokens: number
+  contextWindow: number
+}
 
 /** The model that answers the next prompt, and what else could. */
 export interface AgentModel {
