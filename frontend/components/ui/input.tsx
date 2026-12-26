@@ -51,8 +51,35 @@ function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+type Register = (id: string) => () => void
+
+/** How a control tells the `Field` around it that it is there. */
+const FieldRegisterContext = React.createContext<Register | null>(null)
+/** The control that the Field's label names, and how a label without one offers itself as the group's name. */
+const FieldLabelContext = React.createContext<{ controlId?: string; register: Register } | null>(null)
+
+/** Ids of the mounted parts, in the order they were mounted. */
+function useMountedIds() {
+  const [ids, setIds] = React.useState<readonly string[]>([])
+  const register = React.useCallback<Register>((id) => {
+    setIds((current) => [...current, id])
+    return () => setIds((current) => current.filter((item) => item !== id))
+  }, [])
+  return [ids, register] as const
+}
+
+/** The id of a control: the given one, else its own. Inside a `Field`, the label of the field finds it by this id. */
+export function useFieldControl(id?: string) {
+  const generatedId = React.useId()
+  const controlId = id ?? generatedId
+  const register = React.useContext(FieldRegisterContext)
+  React.useEffect(() => register?.(controlId), [register, controlId])
+  return { id: controlId, inField: register !== null }
+}
+
 const fieldVariants = cva(
-  "group/field data-[invalid=true]:text-(--danger-foreground) flex w-full gap-2",
+  // min-w-0: in a grid, a long value in the control must not widen the column past the card.
+  "group/field data-[invalid=true]:text-(--danger-foreground) flex w-full min-w-0 gap-2",
   {
     variants: {
       orientation: {
@@ -69,18 +96,32 @@ const fieldVariants = cva(
   }
 )
 
+/**
+ * A label and what it belongs to. With one control the label names it, and clicking the label goes to it.
+ * With several (a group of checkboxes) it names the group instead: tied to the first, a click on the
+ * heading would switch that one.
+ */
 function Field({
   className,
   orientation = "vertical",
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
+  const [controls, registerControl] = useMountedIds()
+  const [labels, registerLabel] = useMountedIds()
+  const controlId = controls.length === 1 ? controls[0] : undefined
+  const label = React.useMemo(() => ({ controlId, register: registerLabel }), [controlId, registerLabel])
   return (
-    <div
-      data-slot="field"
-      role="group"
-      className={cn(fieldVariants({ orientation }), className)}
-      {...props}
-    />
+    <FieldRegisterContext.Provider value={registerControl}>
+      <FieldLabelContext.Provider value={label}>
+        <div
+          data-slot="field"
+          role="group"
+          aria-labelledby={controls.length > 1 ? labels[0] : undefined}
+          className={cn(fieldVariants({ orientation }), className)}
+          {...props}
+        />
+      </FieldLabelContext.Provider>
+    </FieldRegisterContext.Provider>
   )
 }
 
@@ -97,10 +138,17 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
 const FieldLabel = React.forwardRef<
   React.ElementRef<typeof LabelPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof LabelPrimitive.Root>
->(({ className, ...props }, ref) => {
+>(({ className, htmlFor, id, ...props }, ref) => {
+  const generatedId = React.useId()
+  const labelId = id ?? generatedId
+  const field = React.useContext(FieldLabelContext)
+  const register = htmlFor ? undefined : field?.register
+  React.useEffect(() => register?.(labelId), [register, labelId])
   return (
     <LabelPrimitive.Root
       ref={ref}
+      id={labelId}
+      htmlFor={htmlFor ?? field?.controlId}
       data-slot="field-label"
       className={cn(
         "text-sm font-medium leading-none text-(--text-default) peer-disabled:cursor-not-allowed peer-disabled:opacity-50 select-none",
@@ -197,7 +245,9 @@ function FieldError({
  * Buttons inside a field (stepper, password toggle, InputGroupButton) sit ~6px inside the
  * field's `--radius-md` edge; their hover/active box keeps the corners concentric.
  */
-const INNER_CONTROL_RADIUS = 'rounded-[calc(var(--radius-md)-6px)]'
+const INNER_CONTROL_RADIUS = 'rounded-[calc(var(--radius-md)-4px)]'
+/** The 44px field insets its buttons 6px (1px border + 5px), so their corner is tighter. */
+const INNER_CONTROL_RADIUS_LG = 'rounded-[calc(var(--radius-md)-6px)]'
 
 const inputVariants = cva(
   'flex w-full rounded-md border border-(--border-default) bg-(--surface-bg) text-(--text-default) transition-[border-color,box-shadow] placeholder:text-(--text-muted) file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none',
@@ -261,13 +311,13 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     },
     ref
   ) => {
-    const generatedId = React.useId()
-    const inputId = id ?? generatedId
+    const { id: inputId } = useFieldControl(id)
     const errorId = error ? `${inputId}-error` : undefined
     const hintId = hint ? `${inputId}-hint` : undefined
     const describedBy = [hintId, errorId].filter(Boolean).join(' ')
     const ariaInvalid = props['aria-invalid']
     const isInvalid = ariaInvalid === true || ariaInvalid === 'true' || Boolean(error)
+    const innerRadius = inputSize === 'lg' ? INNER_CONTROL_RADIUS_LG : INNER_CONTROL_RADIUS
 
     const [showPassword, setShowPassword] = React.useState(false)
 
@@ -310,7 +360,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
     const baseInputClasses = cn(
       inputVariants({ inputSize }),
       isInvalid && INPUT_ERROR_CLASS,
-      type === 'password' && revealToggle && 'pr-10',
+      type === 'password' && revealToggle && (inputSize === 'lg' ? 'pr-11' : 'pr-8'),
       className
     )
 
@@ -346,7 +396,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
               onClick={() => handleStep(-stepNum)}
               className={cn(
                 buttonSize,
-                INNER_CONTROL_RADIUS,
+                innerRadius,
                 'p-0 text-(--text-muted) hover:text-(--text-default) shrink-0'
               )}
             >
@@ -391,7 +441,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
               onClick={() => handleStep(stepNum)}
               className={cn(
                 buttonSize,
-                INNER_CONTROL_RADIUS,
+                innerRadius,
                 'p-0 text-(--text-muted) hover:text-(--text-default) shrink-0'
               )}
             >
@@ -426,9 +476,13 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
               aria-label={showPassword ? 'Hide password' : 'Show password'}
               onClick={() => setShowPassword((prev) => !prev)}
               disabled={disabled}
-              className={cn('absolute right-1 top-1/2 -translate-y-1/2 size-7 p-0 text-(--text-muted) hover:text-(--text-default) focus-visible:ring-1', INNER_CONTROL_RADIUS)}
+              className={cn(
+                'absolute p-0 text-(--text-muted) hover:text-(--text-default) focus-visible:ring-1 focus-visible:ring-offset-0',
+                inputSize === 'lg' ? 'top-1.5 right-1.5 size-8' : 'top-1 right-1 size-5',
+                innerRadius
+              )}
             >
-              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              {showPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
             </Button>
           </div>
         )

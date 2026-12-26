@@ -7,17 +7,21 @@ import type { DispatchPoint } from './dispatch-chart'
 
 type Row = Record<string, unknown>
 
+/** Shown instead of the schedule when `useDispatch` gives `null`. */
+export const DISPATCH_FAILED = 'The dispatch schedule of this run could not be loaded. Reload the page to try again.'
+
 /**
  * Dispatch schedule of an optimisation run. Building series carry the per-asset columns (demand,
  * pv, gridImport, batteryCharge/batteryDischarge); every building is summed into one profile and
  * battery is net discharge − charge. Without building series the run-level `chartData` is used:
  * its per-asset columns when present (demand, pv, gridImport, battery), otherwise the aggregator's
  * net load. Rows carrying none of these give no schedule rather than a flat line of zeros.
+ * `null` when the run could not be read.
  */
 export function useDispatch(experimentId: number) {
   const { data: session } = useSession()
   const token = session?.user?.accessToken
-  const [dispatch, setDispatch] = useState<DispatchPoint[]>([])
+  const [dispatch, setDispatch] = useState<DispatchPoint[] | null>([])
   useEffect(() => {
     if (!token) return
     let cancelled = false
@@ -49,7 +53,9 @@ export function useDispatch(experimentId: number) {
           }),
         )
       })
-      .catch(() => null)
+      .catch(() => {
+        if (!cancelled) setDispatch(null)
+      })
     return () => {
       cancelled = true
     }

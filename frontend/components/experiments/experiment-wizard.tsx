@@ -412,7 +412,8 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
   const [metalearnDatasetsLoading, setMetalearnDatasetsLoading] = useState(true)
   const [metalearnDatasetsError, setMetalearnDatasetsError] = useState(false)
   const [error, setError]                 = useState<string | null>(null)
-  const [metalearnProfiles, setMetalearnProfiles] = useState<string[]>([])
+  /** `null` while the profile names of the dataset are not known. */
+  const [metalearnProfiles, setMetalearnProfiles] = useState<string[] | null>(null)
   const [submitting, setSubmitting]       = useState(false)
   const closeBtnRef = useRef<HTMLButtonElement>(null)
   const focusTrapRef = useFocusTrap(open, { initialFocus: closeBtnRef })
@@ -489,7 +490,9 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
         } else if (state.scope === 'all') {
           derived = (await getBuildings(token, state.environmentId!)).map(b => b.id)
         }
-      } catch { derived = [] }
+      } catch {
+        if (active) setError('Failed to load the buildings of this scope, so none are selected.')
+      }
       if (!active) return
       dispatch({ type: 'SET_BUILDINGS', ids: derived })
     })()
@@ -522,7 +525,7 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
           .filter((name): name is string => name != null)
         dispatch({ type: 'SET_METALEARN_BUILDINGS_AUTO', names })
       })
-      .catch(() => {})
+      .catch(() => { if (active) setError('Failed to load the names of the selected buildings.') })
     return () => { active = false }
   }, [state.engineId, state.environmentId, state.buildingIds, token])
 
@@ -604,7 +607,7 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
   if (prevMetalearnDataset !== state.metalearn.datasetName) {
     setPrevMetalearnDataset(state.metalearn.datasetName)
     if (state.metalearn.datasetName === null) {
-      setMetalearnProfiles([])
+      setMetalearnProfiles(null)
     }
   }
 
@@ -615,7 +618,11 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
     let active = true
     void getMetaLearnBuildings(state.metalearn.datasetName, token)
       .then(names => { if (active) setMetalearnProfiles(names) })
-      .catch(() => { if (active) setMetalearnProfiles([]) })
+      .catch(() => {
+        if (!active) return
+        setMetalearnProfiles(null)
+        setError('The building profiles of this dataset could not be loaded, so none can be assigned.')
+      })
     return () => { active = false }
   }, [state.metalearn.datasetName, token])
 
@@ -666,7 +673,8 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
       ...(typeof resolutionMinutes === 'number' ? { resolutionMinutes } : {}),
     })
       .then((fm) => { if (active) startTransition(() => setForecastModels(fm)) })
-      .catch(() => { /* Non-blocking — models endpoint optional */ })
+      // Not blocking: a run can start without choosing a trained model.
+      .catch(() => { if (active) startTransition(() => setError('The trained models could not be loaded, so none can be chosen.')) })
     return () => { active = false }
   }, [state.service, state.datasetId, datasets, token])
 
@@ -930,11 +938,7 @@ export function ExperimentWizard({ open, onClose, environments, token, editingEx
                 metalearnDatasetSummaries.find(d => d.name === state.metalearn.datasetName)?.buildingCount ?? null
               }
               datasetName={state.metalearn.datasetName}
-              datasetProfiles={
-                state.metalearn.datasetName !== null
-                  ? metalearnProfiles
-                  : null
-              }
+              datasetProfiles={metalearnProfiles}
               profileMap={state.metalearn.profileMap}
               onAssignProfile={(buildingName, profile) =>
                 dispatch({ type: 'SET_METALEARN_PROFILE', buildingName, profile })

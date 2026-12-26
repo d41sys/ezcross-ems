@@ -37,6 +37,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
 import {
   evaluateHydrogenRefuelingStation,
@@ -227,7 +228,7 @@ export function P2xHydrogenWorkbench() {
         if (!cancelled) setEnvironments(list)
       },
       () => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       },
     )
     return () => {

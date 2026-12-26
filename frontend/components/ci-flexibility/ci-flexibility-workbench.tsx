@@ -46,6 +46,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme, withAlpha, type ChartTheme } from '@/hooks/use-chart-theme'
 import {
   evaluateChillerTes,
@@ -241,7 +242,7 @@ export function CiFlexibilityWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true
@@ -752,7 +753,7 @@ export function CiFlexibilityWorkbench() {
       )}
 
       <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as StudioTab)}>
-        <TabsList className="flex flex-wrap">
+        <TabsList>
           <TabsTrigger value="industrial">Industrial Batch DR</TabsTrigger>
           <TabsTrigger value="cold-chain">HACCP Cold-Chain</TabsTrigger>
           <TabsTrigger value="datacenter">Data Center &amp; Waste Heat</TabsTrigger>
@@ -762,19 +763,21 @@ export function CiFlexibilityWorkbench() {
         {/* ── TAB 1: INDUSTRIAL BATCH DR ───────────────────────────────────── */}
         <TabsContent value="industrial" className="mt-4 flex flex-col gap-4">
           <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <BoltWorkbenchIcon className="size-4" />
-                  Befo Almelo Batch DAG + GOPACS DR Window
-                </CardTitle>
-                <CardDescription>
-                  3-stage precedence-constrained batch production with wholesale prices (EUR/MWh), carbon pricing, and evening DR event settlement.
-                </CardDescription>
-              </div>
-              <Badge variant="outline" size="sm">
-                Sample scenario (labelled)
-              </Badge>
+            <CardHeader
+              className="pb-3"
+              action={
+                <Badge variant="outline" size="sm">
+                  Sample scenario (labelled)
+                </Badge>
+              }
+            >
+              <CardTitle className="flex items-center gap-2 text-base">
+                <BoltWorkbenchIcon className="size-4" />
+                Befo Almelo Batch DAG + GOPACS DR Window
+              </CardTitle>
+              <CardDescription>
+                3-stage precedence-constrained batch production with wholesale prices (EUR/MWh), carbon pricing, and evening DR event settlement.
+              </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="flex flex-col gap-1">
@@ -963,19 +966,21 @@ export function CiFlexibilityWorkbench() {
         {/* ── TAB 2: HACCP COLD-CHAIN ─────────────────────────────────────── */}
         <TabsContent value="cold-chain" className="mt-4 flex flex-col gap-4">
           <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <HeatPumpWorkbenchIcon className="size-4" />
-                  Dutch R744 Refrigerated Logistics Warehouse
-                </CardTitle>
-                <CardDescription>
-                  Two-node air/product thermal-inertia precooling within strict HACCP product bounds (−22 °C to −18 °C).
-                </CardDescription>
-              </div>
-              <Badge variant="outline" size="sm">
-                Sample scenario (labelled)
-              </Badge>
+            <CardHeader
+              className="pb-3"
+              action={
+                <Badge variant="outline" size="sm">
+                  Sample scenario (labelled)
+                </Badge>
+              }
+            >
+              <CardTitle className="flex items-center gap-2 text-base">
+                <HeatPumpWorkbenchIcon className="size-4" />
+                Dutch R744 Refrigerated Logistics Warehouse
+              </CardTitle>
+              <CardDescription>
+                Two-node air/product thermal-inertia precooling within strict HACCP product bounds (−22 °C to −18 °C).
+              </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-3">
               <div className="flex flex-col gap-1">
@@ -1100,19 +1105,21 @@ export function CiFlexibilityWorkbench() {
         {/* ── TAB 3: DATA CENTER & WASTE HEAT ─────────────────────────────── */}
         <TabsContent value="datacenter" className="mt-4 flex flex-col gap-4">
           <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <FlameWorkbenchIcon className="size-4" />
-                  Eindhoven Edge Data Center + District Waste-Heat Recovery
-                </CardTitle>
-                <CardDescription>
-                  Deferrable compute workload shifting, N+1 UPS autonomy reserve, district heating export, and ISO/IEC 30134 PUE/ERF/WUE metrics.
-                </CardDescription>
-              </div>
-              <Badge variant="outline" size="sm">
-                Sample scenario (labelled)
-              </Badge>
+            <CardHeader
+              className="pb-3"
+              action={
+                <Badge variant="outline" size="sm">
+                  Sample scenario (labelled)
+                </Badge>
+              }
+            >
+              <CardTitle className="flex items-center gap-2 text-base">
+                <FlameWorkbenchIcon className="size-4" />
+                Eindhoven Edge Data Center + District Waste-Heat Recovery
+              </CardTitle>
+              <CardDescription>
+                Deferrable compute workload shifting, N+1 UPS autonomy reserve, district heating export, and ISO/IEC 30134 PUE/ERF/WUE metrics.
+              </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="flex flex-col gap-1">
@@ -1246,19 +1253,21 @@ export function CiFlexibilityWorkbench() {
         {/* ── TAB 4: CHILLER COOLING TES ──────────────────────────────────── */}
         <TabsContent value="chiller-tes" className="mt-4 flex flex-col gap-4">
           <Card>
-            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
-              <div>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <PeakBatteryIcon className="size-4" />
-                  Innova Office Summer Cooling + Ice / Chilled-Water TES
-                </CardTitle>
-                <CardDescription>
-                  Commercial chiller part-load ESEER/IPLV dispatch comparing direct cooling against optimal off-peak thermal energy storage charging.
-                </CardDescription>
-              </div>
-              <Badge variant="outline" size="sm">
-                Sample scenario (labelled)
-              </Badge>
+            <CardHeader
+              className="pb-3"
+              action={
+                <Badge variant="outline" size="sm">
+                  Sample scenario (labelled)
+                </Badge>
+              }
+            >
+              <CardTitle className="flex items-center gap-2 text-base">
+                <PeakBatteryIcon className="size-4" />
+                Innova Office Summer Cooling + Ice / Chilled-Water TES
+              </CardTitle>
+              <CardDescription>
+                Commercial chiller part-load ESEER/IPLV dispatch comparing direct cooling against optimal off-peak thermal energy storage charging.
+              </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="flex flex-col gap-1">

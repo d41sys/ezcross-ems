@@ -65,7 +65,7 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
           variant="bare"
           size="bare"
           onClick={openCommandPalette}
-          className="inline-flex h-7 items-center gap-2 rounded-sm border border-(--border-default) bg-(--surface-bg) pl-2 pr-2 sm:pr-[3px] text-xs font-normal text-(--text-muted) transition-colors duration-150 hover:border-(--border-strong) hover:text-(--text-default)"
+          className="inline-flex h-7 items-center gap-2 rounded-sm border border-(--border-default) bg-(--surface-bg) pl-2 pr-2 sm:pr-[3px] text-xs font-normal text-(--text-muted) transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.96] motion-reduce:active:scale-100 hover:border-(--border-strong) hover:text-(--text-default)"
           aria-label="Search routes and actions"
           title="Search (⌘K)"
         >
@@ -81,7 +81,7 @@ export function TopBar({ userName, userEmail }: TopBarProps) {
           size="bare"
           onClick={() => window.dispatchEvent(new Event('agent:toggle'))}
           className={cn(
-            'inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-colors duration-150',
+            'inline-flex h-7 items-center gap-1.5 rounded-sm border px-2.5 text-xs font-medium transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.96] motion-reduce:active:scale-100',
             '[body:has([data-slot=editor-tools])_&]:hidden',
             agentOpen
               ? 'border-(--interactive-primary-bg) bg-(--interactive-primary-bg) text-(--interactive-primary-text)'

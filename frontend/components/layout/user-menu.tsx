@@ -71,7 +71,7 @@ export function UserMenu({ userName, userEmail, className }: UserMenuProps) {
           <Avatar name={name} size="xs" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={8} className="min-w-64 p-1.5 shadow-none">
+      <DropdownMenuContent align="end" sideOffset={8} className="min-w-64 shadow-none">
         <div className="flex items-center gap-3 px-2 pt-1.5 pb-2.5">
           <Avatar name={name} size="md" />
           <div className="flex min-w-0 flex-col">

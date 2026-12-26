@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Check, GitCompareArrows } from '@/components/ui/solar-icons'
+import { AlertCircle, Check, GitCompareArrows } from '@/components/ui/solar-icons'
 
 import {
   Alert,
@@ -74,13 +74,20 @@ const pct = (v: number) => formatPercent(v, 1)
 const kwh = (v: number) => `${formatNumber(v, 1)} kWh`
 const kw = (v: number) => `${formatNumber(v, 1)} kW`
 
+/** The first of these metrics that the run reported: engines name the same share differently. */
+const reported = (run: DemoRun, ...keys: string[]): number | null => {
+  const metrics = run.experiment.results?.metrics
+  for (const key of keys) if (metrics?.[key] != null) return metrics[key]
+  return null
+}
+
 const METRICS: MetricDef[] = [
-  { key: 'cost_saving', label: 'Cost saving vs no-battery baseline', unit: '€', digits: 2, get: (r) => r.experiment.results?.metrics.cost_saving ?? null, lowerIsBetter: false, fmt: formatCurrency },
-  { key: 'self_sufficiency_pct', label: 'Self-sufficiency', unit: '%', digits: 1, get: (r) => r.experiment.results?.metrics.self_sufficiency_pct ?? null, lowerIsBetter: false, fmt: pct },
-  { key: 'peak_reduction_pct', label: 'Peak reduction', unit: '%', digits: 1, get: (r) => r.experiment.results?.metrics.peak_reduction_pct ?? null, lowerIsBetter: false, fmt: pct },
-  { key: 'aggregator_margin_eur', label: 'Aggregator margin €/day', unit: '€', digits: 2, get: (r) => r.experiment.results?.metrics.aggregator_margin_eur ?? null, lowerIsBetter: false, fmt: formatCurrency },
-  { key: 'grid_import_kwh', label: 'Grid import', unit: 'kWh', digits: 1, get: (r) => r.experiment.results?.metrics.grid_import_kwh ?? null, lowerIsBetter: true, fmt: kwh },
-  { key: 'peak_import_kw', label: 'Peak import', unit: 'kW', digits: 1, get: (r) => r.experiment.results?.metrics.peak_import_kw ?? null, lowerIsBetter: true, fmt: kw },
+  { key: 'cost_saving', label: 'Cost saving vs no-battery baseline', unit: '€', digits: 2, get: (r) => reported(r, 'cost_saving'), lowerIsBetter: false, fmt: formatCurrency },
+  { key: 'self_sufficiency_pct', label: 'Self-sufficiency', unit: '%', digits: 1, get: (r) => reported(r, 'self_sufficiency_pct', 'self_suff'), lowerIsBetter: false, fmt: pct },
+  { key: 'peak_reduction_pct', label: 'Peak reduction', unit: '%', digits: 1, get: (r) => reported(r, 'peak_reduction_pct', 'peak_reduction'), lowerIsBetter: false, fmt: pct },
+  { key: 'aggregator_margin_eur', label: 'Aggregator margin €/day', unit: '€', digits: 2, get: (r) => reported(r, 'aggregator_margin_eur'), lowerIsBetter: false, fmt: formatCurrency },
+  { key: 'grid_import_kwh', label: 'Grid import', unit: 'kWh', digits: 1, get: (r) => reported(r, 'grid_import_kwh'), lowerIsBetter: true, fmt: kwh },
+  { key: 'peak_import_kw', label: 'Peak import', unit: 'kW', digits: 1, get: (r) => reported(r, 'peak_import_kw'), lowerIsBetter: true, fmt: kw },
 ]
 
 export function CompareView({ token }: { token: string }) {
@@ -88,7 +95,9 @@ export function CompareView({ token }: { token: string }) {
   const compareSel = useExperimentsV2((s) => s.compareSel)
   const setCompareSel = useExperimentsV2((s) => s.setCompareSel)
   const toggleCompare = useExperimentsV2((s) => s.toggleCompare)
-  const { runs, loading } = useDemoRuns(token)
+  const { runs, loading, error, reload } = useDemoRuns(token)
+  // Nothing loaded is not the same as nothing there.
+  const loadFailed = Boolean(error) && runs.length === 0
   const [detailsMap, setDetailsMap] = useState<Record<number, Experiment>>({})
   const [failedIds, setFailedIds] = useState<number[]>([])
   const [detailError, setDetailError] = useState<string | null>(null)
@@ -226,7 +235,8 @@ export function CompareView({ token }: { token: string }) {
                       if (compareSel.length <= 1 && compareSel.includes(run.id)) return
                       toggleCompare(run.id)
                     }}
-                    className={cn(!on && 'border-transparent bg-(--surface-subtle) text-(--text-soft)')}
+                    title={run.name}
+                    className={cn('max-w-full', !on && 'border-transparent bg-(--surface-subtle) text-(--text-soft)')}
                     style={
                       on
                         ? {
@@ -245,11 +255,23 @@ export function CompareView({ token }: { token: string }) {
                         opacity: on ? 1 : 0.55,
                       }}
                     />
-                    {run.name} · EXP-{run.id}
+                    <span className="flex min-w-0">
+                      <span className="truncate">{run.name}</span>
+                      <span className="shrink-0 whitespace-pre"> · EXP-{run.id}</span>
+                    </span>
                   </Button>
                 )
               })}
-            {runs.filter((r) => r.experiment.results).length === 0 && (
+            {loadFailed ? (
+              <EmptyState
+                size="compact"
+                className="w-full"
+                icon={<AlertCircle />}
+                title="Runs could not be loaded"
+                description="Your runs are not lost. Try again in a moment."
+                action={<Button type="button" size="sm" variant="outline" onClick={reload}>Try again</Button>}
+              />
+            ) : runs.filter((r) => r.experiment.results).length === 0 && (
               <EmptyState
                 size="compact"
                 className="w-full"
@@ -287,13 +309,19 @@ export function CompareView({ token }: { token: string }) {
                 {selected.map((r, idx) => {
                   const isBaseline = baselineIndex >= 0 && idx === baselineIndex
                   return (
-                    <TableHead
-                      key={r.id}
-                      numeric
-                      style={{ color: seriesColor(r.id, compareSel) }}
-                    >
+                    <TableHead key={r.id} numeric className="py-2">
                       <div className="flex flex-col items-end gap-1">
-                        <span>{r.name} · EXP-{r.id}</span>
+                        <span className="flex items-center gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className="size-2 shrink-0 rounded-full"
+                            style={{ background: seriesColor(r.id, compareSel) }}
+                          />
+                          <span className="flex">
+                            <span className="max-w-64 truncate max-sm:max-w-28" title={r.name}>{r.name}</span>
+                            <span className="whitespace-pre"> · EXP-{r.id}</span>
+                          </span>
+                        </span>
                         {selected.length >= 2 && (
                           isBaseline ? (
                             <Badge variant="neutral" size="sm">
@@ -329,7 +357,8 @@ export function CompareView({ token }: { token: string }) {
                 const baselineVal = baselineIndex >= 0 ? vals[baselineIndex] : null
                 return (
                   <TableRow key={m.key}>
-                    <TableCell>{m.label}</TableCell>
+                    {/* On a phone the name wraps, so the first run is in view without scrolling. */}
+                    <TableCell className="max-sm:max-w-28 max-sm:whitespace-normal">{m.label}</TableCell>
                     {selected.map((r, i) => {
                       const v = vals[i]
                       const isBest = v != null && best != null && v === best
@@ -492,13 +521,14 @@ function SavingsWaterfall({ selected }: { selected: DemoRun[] }) {
   const baselineRun = bySaving[bySaving.length - 1]
   if (!bestRun || !baselineRun || bestRun.id === baselineRun.id) return null
 
-  const bestImport = bestRun.experiment.results?.metrics.grid_import_kwh ?? 0
-  const baseImport = baselineRun.experiment.results?.metrics.grid_import_kwh ?? 0
-  const bestPeak = bestRun.experiment.results?.metrics.peak_import_kw ?? 0
-  const basePeak = baselineRun.experiment.results?.metrics.peak_import_kw ?? 0
-  const totalMax = Math.max(baseImport, bestImport, 1e-9)
+  const bestImport = reported(bestRun, 'grid_import_kwh')
+  const baseImport = reported(baselineRun, 'grid_import_kwh')
+  const bestPeak = reported(bestRun, 'peak_import_kw')
+  const basePeak = reported(baselineRun, 'peak_import_kw')
+  const totalMax = Math.max(baseImport ?? 0, bestImport ?? 0, 1e-9)
 
-  const rows = [
+  // Only what both runs reported: a missing value is not a saving of 0.
+  const importRows = bestImport == null || baseImport == null ? [] : [
     {
       label: `Baseline import · EXP-${baselineRun.id}`,
       val: formatNumber(baseImport, 1),
@@ -523,6 +553,8 @@ function SavingsWaterfall({ selected }: { selected: DemoRun[] }) {
       c: 'color-mix(in srgb, var(--success-solid) 55%, transparent)',
       tc: 'var(--success-foreground)',
     },
+  ]
+  const peakRows = bestPeak == null || basePeak == null ? [] : [
     {
       label: 'Peak reduction',
       val: `${formatNumber(basePeak - bestPeak, 1)} kW`,
@@ -532,6 +564,8 @@ function SavingsWaterfall({ selected }: { selected: DemoRun[] }) {
       tc: 'var(--success-foreground)',
     },
   ]
+  const rows = [...importRows, ...peakRows]
+  if (rows.length === 0) return null
 
   return (
     <Card>

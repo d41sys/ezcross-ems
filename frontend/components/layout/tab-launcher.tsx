@@ -6,20 +6,23 @@ import {
   EnvironmentsIcon,
   Kbd,
   Link,
+  MENU_HIGHLIGHT,
+  MENU_ITEM,
+  MENU_LABEL,
+  MENU_LIST,
+  MENU_SEPARATOR,
+  OVERLAY_PANEL,
   PlusWorkbenchIcon,
   SearchWorkbenchIcon,
+  SlidingHighlight,
 } from '@/components/ui'
 import { useCommandPalette } from '@/components/command-palette'
 import { cn } from '@/lib/utils'
 import { useEnvironmentTabsStore } from '@/stores/environment-tabs-store'
 import { PLANNING_RESOURCES, RESOURCES } from './resource-tabs'
 
-const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)'
-const ROW = cn(
-  'flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-sm whitespace-nowrap text-(--text-soft) transition-colors duration-150',
-  'hover:bg-(--surface-hover) hover:text-(--text-default) [&_svg]:size-4 [&_svg]:shrink-0',
-  FOCUS,
-)
+/** The rows of every other menu, as links; one box glides between them on hover and focus. */
+const ROW = cn(MENU_ITEM, 'w-full cursor-pointer justify-start font-normal hover:bg-transparent active:scale-100')
 
 /**
  * The plus at the end of the tabs. It opens a launcher with the ways to add a tab: an environment, or
@@ -154,7 +157,8 @@ export function TabLauncher() {
       {open && (
         // The padding bridges the gap to the button, so the pointer can cross it without closing the launcher.
         <div className="absolute top-full z-50 pt-1" style={{ left: offset }}>
-          <div id={listId} role="group" aria-label="Open in a tab" className="flex w-60 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-lg border border-(--border-default) bg-(--surface-bg) p-1 shadow-none">
+          <div id={listId} role="group" aria-label="Open in a tab" className={cn(OVERLAY_PANEL, MENU_LIST, 'relative isolate w-60 max-w-[calc(100vw-1rem)]')}>
+            <SlidingHighlight items="a, button" className={MENU_HIGHLIGHT} />
             <Link
               href="/environments"
               animation="none"
@@ -169,22 +173,22 @@ export function TabLauncher() {
               <EnvironmentsIcon aria-hidden="true" />
               Environments
             </Link>
-            <div aria-hidden="true" className="my-1 border-t border-(--border-default)" />
+            <div aria-hidden="true" className={MENU_SEPARATOR} />
             {RESOURCES.map(({ id, label, href, icon: Icon }) => (
               <Link key={id} href={href} animation="none" variant="subtle" onClick={hide} className={ROW}>
                 <Icon aria-hidden="true" />
                 {label}
               </Link>
             ))}
-            <div aria-hidden="true" className="my-1 border-t border-(--border-default)" />
-            <div className="px-2 py-1 text-[11px] font-medium text-(--text-muted)">Planning &amp; Analysis</div>
+            <div aria-hidden="true" className={MENU_SEPARATOR} />
+            <div className={MENU_LABEL}>Planning &amp; analysis</div>
             {PLANNING_RESOURCES.map(({ id, label, href, icon: Icon }) => (
               <Link key={id} href={href} animation="none" variant="subtle" onClick={hide} className={ROW}>
                 <Icon aria-hidden="true" />
                 {label}
               </Link>
             ))}
-            <div aria-hidden="true" className="my-1 border-t border-(--border-default)" />
+            <div aria-hidden="true" className={MENU_SEPARATOR} />
             <Button
               type="button"
               variant="ghost"
@@ -193,10 +197,10 @@ export function TabLauncher() {
                 hide()
                 openCommandPalette()
               }}
-              className={cn(ROW, 'justify-between pr-[5px] text-xs text-(--text-muted)')}
+              className={cn(ROW, 'justify-between pr-[5px]')}
             >
               <span className="inline-flex items-center gap-2">
-                <SearchWorkbenchIcon aria-hidden="true" className="size-3.5" />
+                <SearchWorkbenchIcon aria-hidden="true" />
                 All studios…
               </span>
               <Kbd className="rounded-[3px]">⌘K</Kbd>

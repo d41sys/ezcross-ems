@@ -246,9 +246,14 @@ export function ScheduleStatus({
   )
 }
 
+/** Shown where runs would be when they could not be read. */
+export const RUNS_FAILED = 'The runs of this forecast could not be loaded. Reload the page to try again.'
+
 export interface RunComparisonProps {
   taskId: number | null
   runs: ForecastTaskRun[]
+  /** The runs could not be read, so an empty `runs` does not mean there are none. */
+  runsFailed?: boolean
   /** The task's current forecast type: the default filter, and the type of the scheduled run. */
   forecastType: ForecastType
   /** Shown as an extra column with a live countdown while a schedule is set. */
@@ -274,6 +279,7 @@ export interface RunComparisonProps {
 export function RunComparison({
   taskId,
   runs,
+  runsFailed = false,
   forecastType,
   scheduled = null,
   onCancelSchedule,
@@ -365,7 +371,7 @@ export function RunComparison({
           icon={<FlaskConical />}
           description={
             runs.length === 0
-              ? 'Press Run forecast: every run lands here as a column so you can compare its metrics.'
+              ? runsFailed ? RUNS_FAILED : 'Press Run forecast: every run lands here as a column so you can compare its metrics.'
               : `No ${FORECAST_TYPE_LABELS[type].toLowerCase()} runs yet.`
           }
         />

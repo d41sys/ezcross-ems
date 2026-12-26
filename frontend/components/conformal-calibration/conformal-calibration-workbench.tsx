@@ -6,6 +6,7 @@ import type { EChartsOption } from 'echarts'
 
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { DashboardPageShell } from '@/components/layout'
+import { showOnlySamples } from '@/components/layout/environments-failed'
 import {
   Alert,
   AlertDescription,
@@ -275,7 +276,7 @@ export function ConformalCalibrationWorkbench() {
         setExperiments(forecastingRows)
       })
       .catch(() => {
-        // Non-blocking: sample presets remain fully operational even if no experiments exist
+        if (!cancelled) showOnlySamples('experiments')
       })
 
     return () => {

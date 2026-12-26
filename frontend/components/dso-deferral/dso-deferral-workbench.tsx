@@ -43,6 +43,7 @@ import {
   Text,
   TransformerWorkbenchIcon,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
 import {
   runDynamicLineRating,
@@ -195,7 +196,7 @@ export function DsoDeferralWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

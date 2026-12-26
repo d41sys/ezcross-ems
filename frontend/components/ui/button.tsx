@@ -6,9 +6,11 @@ import { cn } from "@/lib/utils"
 
 /* Button variants are backed by the DigiRES semantic token layer in globals.css.
  * Keep state styling in this primitive so feature screens can choose between
- * primary actions and quiet navigation/selection controls without overrides. */
+ * primary actions and quiet navigation/selection controls without overrides.
+ * A button sinks a little while pressed. One that expands content in place stays still, and so do
+ * `link` and `bare`; a list row built from another variant opts out with `active:scale-100`. */
 const buttonVariants = cva(
-  "motion-button inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium no-underline transition-[background-color,border-color,color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-60 disabled:cursor-not-allowed [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_[data-slot=link-label]]:bg-none [&_[data-slot=link-label]]:pb-0 [&_[data-slot=link-label]]:after:hidden",
+  "motion-button inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium no-underline transition-[background-color,border-color,color,scale] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:scale-[0.96] motion-reduce:active:scale-100 [&[aria-expanded]:not([aria-haspopup])]:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-60 disabled:cursor-not-allowed [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 [&_[data-slot=link-label]]:bg-none [&_[data-slot=link-label]]:pb-0 [&_[data-slot=link-label]]:after:hidden",
   {
     variants: {
       variant: {
@@ -22,9 +24,9 @@ const buttonVariants = cva(
           "bg-(--interactive-secondary-bg) text-(--interactive-secondary-text) hover:bg-(--interactive-secondary-hover)",
         ghost:
           "text-(--text-soft) hover:text-(--text-default) hover:bg-(--interactive-ghost-hover)",
-        link: "text-(--accent-on-background-weak) underline-offset-4 hover:underline",
+        link: "text-(--accent-on-background-weak) underline-offset-4 hover:underline active:scale-100",
         // No surface: for rows, tiles and swatches that style themselves (treemap tile, calendar day, list row).
-        bare: "",
+        bare: "active:scale-100",
       },
       size: {
         // 28px, the control height of DESIGN.md; only lg is taller.

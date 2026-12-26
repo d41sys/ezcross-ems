@@ -180,7 +180,7 @@ export function FlexibilityEnvelopeChart({
     }
   }, [region, theme])
 
-  const isEmpty = !region || (region.peak_up_kw === 0 && region.peak_down_kw === 0 && region.asset_count === 0)
+  const hasNoCapacity = region !== null && region.peak_up_kw === 0 && region.peak_down_kw === 0 && region.asset_count === 0
   const confidencePct = region ? Math.round(region.confidence_level * 100) : 90
 
   return (
@@ -196,7 +196,11 @@ export function FlexibilityEnvelopeChart({
       loading={loading}
       error={error}
       onRetry={onRetry}
-      empty={isEmpty ? 'No flexible capacity configured in this environment' : false}
+      empty={
+        region === null
+          ? 'No region computed yet'
+          : hasNoCapacity && 'No flexible capacity configured in this environment'
+      }
     >
       <EChartsBase option={option} height="100%" />
     </ChartCard>

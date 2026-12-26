@@ -57,6 +57,7 @@ import {
   Text,
   ToggleGroup,
   ToggleGroupItem,
+  toast,
   type CardStatTone,
   SlidingHighlight,
 } from '@/components/ui'
@@ -337,17 +338,28 @@ export function SetupPage({ token }: { token: string }) {
   useEffect(() => {
     if (env == null) return
     let alive = true
+    const failed = () => {
+      if (alive) setLoadError('Failed to load the buildings and assets of this environment. Reload the page to try again.')
+    }
     getBuildings(token, env.id)
       .then(async (rows) => {
         if (!alive) return
         setBuildings(rows)
+        setLoadError(null)
         const groups = await Promise.all(
-          rows.map(async (b) => [b.id, await getBuildingAssets(token, b.id).catch(() => [])] as const),
+          rows.map(async (b) => {
+            const assets = await getBuildingAssets(token, b.id).catch(() => {
+              failed()
+              return []
+            })
+            return [b.id, assets] as const
+          }),
         )
         if (alive) setAssetsByBuilding(Object.fromEntries(groups))
       })
       .catch(() => {
         if (alive) setBuildings([])
+        failed()
       })
     return () => {
       alive = false
@@ -385,7 +397,11 @@ export function SetupPage({ token }: { token: string }) {
           useExperimentsV2.getState().setSolver(exp.engineId)
         }
       })
-      .catch(() => {})
+      .catch(() =>
+        toast.error('The run to copy could not be loaded', {
+          description: 'This form shows the default settings, not those of that run. Reload the page to try again.',
+        }),
+      )
   }, [cloneId, token])
 
   // A run restored from the URL shows on the environment it ran on.
@@ -537,7 +553,17 @@ export function SetupPage({ token }: { token: string }) {
                       Loading environments…
                     </Text>
                   ) : (
-                    <EmptyState size="compact" icon={<Globe className="size-4" />} title="No environments found." />
+                    <EmptyState
+                      size="compact"
+                      icon={<Globe className="size-4" />}
+                      title={
+                        loadError
+                          ? 'Environments could not be loaded'
+                          : envs.length > 0
+                            ? 'No environment picked'
+                            : 'No environments found.'
+                      }
+                    />
                   )
                 ) : (
                   <StructureTree tree={tree} selId={selId} onSelect={selectNode} />
@@ -1482,7 +1508,7 @@ function RunPanel({
             runId={runId}
             experiment={experiment}
             results={experiment?.status === 'completed' ? run.results : null}
-            loadError={runId != null && !experiment ? run.error : null}
+            loadError={runId == null ? null : experiment ? (experiment.status === 'completed' ? run.resultsError : null) : run.error}
             submitting={submitting}
             runError={runError}
           />

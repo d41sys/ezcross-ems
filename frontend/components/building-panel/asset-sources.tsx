@@ -81,10 +81,12 @@ export interface AssetSourceFieldProps {
   binding: string
   /** The stored reference as read back from the asset's parameters. */
   value: unknown
-  /** Workspace datasets (`null` while loading). */
+  /** Workspace datasets (`null` while loading, or when loading failed). */
   datasets: readonly Dataset[] | null
-  /** Forecast tasks (`null` while loading). */
+  datasetsFailed?: boolean
+  /** Forecast tasks (`null` while loading, or when loading failed). */
   forecastTasks: readonly ForecastTask[] | null
+  tasksFailed?: boolean
   /** Persist the reference (`null` detaches it); resolves once the asset's parameters hold it. */
   onAttach: (ref: SourceRef | null) => Promise<void>
   onDatasetCreated: (dataset: Dataset) => void
@@ -100,7 +102,9 @@ export function AssetSourceField({
   binding,
   value,
   datasets,
+  datasetsFailed = false,
   forecastTasks,
+  tasksFailed = false,
   onAttach,
   onDatasetCreated,
   onForecastSaved,
@@ -163,7 +167,7 @@ export function AssetSourceField({
             disabled={datasets === null || busy || datasets.length === 0}
           >
             <SelectTrigger id={`${id}-dataset`} aria-label={`${slot.title} dataset`} className="text-xs">
-              <SelectValue placeholder={datasets === null ? 'Loading…' : datasets.length ? 'Select a dataset' : 'No datasets yet'} />
+              <SelectValue placeholder={datasetsFailed && datasets === null ? 'Datasets could not be loaded' : datasets === null ? 'Loading…' : datasets.length ? 'Select a dataset' : 'No datasets yet'} />
             </SelectTrigger>
             <SelectContent>
               {(datasets ?? []).map((d) => (
@@ -214,7 +218,7 @@ export function AssetSourceField({
               disabled={forecastTasks === null || busy || tasks.length === 0}
             >
               <SelectTrigger id={`${id}-forecast`} aria-label={`${slot.title} forecast`} className="min-w-0 text-xs">
-                <SelectValue placeholder={forecastTasks === null ? 'Loading…' : tasks.length ? 'Attach an existing forecast' : 'No forecasts of this kind yet'} />
+                <SelectValue placeholder={tasksFailed && forecastTasks === null ? 'Forecasts could not be loaded' : forecastTasks === null ? 'Loading…' : tasks.length ? 'Attach an existing forecast' : 'No forecasts of this kind yet'} />
               </SelectTrigger>
               <SelectContent>
                 {tasks.map((t) => (
@@ -230,7 +234,9 @@ export function AssetSourceField({
               taskName={`${context} · ${slot.title.toLowerCase()}`}
               binding={binding}
               datasets={datasets}
+              datasetsFailed={datasetsFailed}
               tasks={forecastTasks}
+              tasksFailed={tasksFailed}
               onTaskSaved={onForecastSaved}
               onDatasetCreated={onDatasetCreated}
               disabled={busy}

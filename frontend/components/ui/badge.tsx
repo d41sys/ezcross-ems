@@ -32,9 +32,9 @@ const badgeVariants = cva(
           'border-transparent bg-(--interactive-primary-bg) text-(--interactive-primary-text)',
         // Soft pastel-tinted category chips matching the reference 4-hue semantic system (blue, amber, violet, orange/coral)
         electric_demand:
-          'border-[color:color-mix(in_srgb,var(--status-blue)_26%,transparent)] bg-[color:color-mix(in_srgb,var(--status-blue)_13%,var(--surface-bg))] text-(--status-blue)',
+          'border-[color:color-mix(in_srgb,var(--status-blue)_26%,transparent)] bg-[color:color-mix(in_srgb,var(--status-blue)_13%,var(--surface-bg))] text-[color:color-mix(in_srgb,var(--status-blue)_72%,var(--text-default))]',
         pv_generation:
-          'border-[color:color-mix(in_srgb,var(--status-yellow)_28%,transparent)] bg-[color:color-mix(in_srgb,var(--status-yellow)_14%,var(--surface-bg))] text-(--warning-foreground)',
+          'border-[color:color-mix(in_srgb,var(--status-yellow)_28%,transparent)] bg-[color:color-mix(in_srgb,var(--status-yellow)_14%,var(--surface-bg))] text-[color:color-mix(in_srgb,var(--warning-foreground)_82%,var(--text-default))]',
         market_price:
           'border-[color:color-mix(in_srgb,var(--status-violet)_26%,transparent)] bg-[color:color-mix(in_srgb,var(--status-violet)_13%,var(--surface-bg))] text-(--status-violet)',
         heat_demand:

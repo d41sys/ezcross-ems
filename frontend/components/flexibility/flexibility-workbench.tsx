@@ -410,7 +410,7 @@ export function FlexibilityWorkbench() {
               </div>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-(--border-subtle) pt-4">
-                <Text variant="caption" tone="soft">
+                <Text variant="caption" tone="soft" className="min-w-0 wrap-anywhere">
                   {result
                     ? `Evaluated ${result.flexibility_region.asset_count} assets across ${result.flexibility_region.building_count} buildings in ${result.environment_name}.`
                     : 'Real building and DER asset capacities are loaded directly from the selected environment.'}
@@ -669,8 +669,12 @@ export function FlexibilityWorkbench() {
                 <EmptyState
                   size="compact"
                   icon={<Activity aria-hidden="true" />}
-                  title="No DER assets in this environment"
-                  description="Add batteries, solar PV, EV chargers, heat pumps, or CHP units to inspect per-asset flexibility contributions."
+                  title={result ? 'No DER assets in this environment' : 'Run a computation to see what each asset contributes'}
+                  description={
+                    result
+                      ? 'Add batteries, solar PV, EV chargers, heat pumps, or CHP units to inspect per-asset flexibility contributions.'
+                      : undefined
+                  }
                 />
               )}
             </CardContent>

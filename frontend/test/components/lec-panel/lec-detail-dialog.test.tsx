@@ -35,6 +35,17 @@ describe('LecDetailDialog', () => {
     expect(screen.getByRole('button', { name: /add building/i })).toBeInTheDocument()
   })
 
+  it('does not let unread parameters overwrite the stored ones', async () => {
+    vi.spyOn(envApi, 'getLecParameters').mockRejectedValue(new Error('offline'))
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
+
+    render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /parameters/i }))
+
+    expect(await screen.findByText('Parameters could not be loaded')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save parameters' })).toBeDisabled()
+  })
+
   it('creates buildings from an inline design-system form', async () => {
     vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({ parameters: {} })
     vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])

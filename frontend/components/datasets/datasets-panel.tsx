@@ -74,6 +74,8 @@ export function DatasetsPanel({ datasetId }: { datasetId?: string }) {
     }
   }
 
+  // Unknown while loading, and still unknown when that failed: 0 would be a wrong count.
+  const known = !loading && !(error && datasets.length === 0)
   const totalSize = datasets.reduce((sum, d) => sum + d.file_size_bytes, 0)
   const totalRows = datasets.reduce((sum, d) => sum + (d.row_count ?? 0), 0)
   const categoryCount = new Set(datasets.map((d) => d.category)).size
@@ -100,10 +102,10 @@ export function DatasetsPanel({ datasetId }: { datasetId?: string }) {
             </div>
           }
           stats={[
-            { label: 'Total datasets', value: loading ? '–' : datasets.length, sublabel: 'In workspace library', icon: <Database />, tone: 'blue' },
-            { label: 'Total volume', value: loading ? '–' : formatBytes(totalSize), sublabel: 'Stored CSV files', icon: <FileSpreadsheet />, tone: 'success' },
-            { label: 'Time-series rows', value: loading ? '–' : (totalRows > 0 ? totalRows.toLocaleString() : '—'), sublabel: 'Measured data points', icon: <Layers />, tone: 'violet' },
-            { label: 'Categories', value: loading ? '–' : categoryCount, sublabel: 'Demand, PV, tariff & weather', icon: <LayoutGrid />, tone: 'warning' },
+            { label: 'Total datasets', value: known ? datasets.length : '–', sublabel: 'In workspace library', icon: <Database />, tone: 'blue' },
+            { label: 'Total volume', value: known ? formatBytes(totalSize) : '–', sublabel: 'Stored CSV files', icon: <FileSpreadsheet />, tone: 'success' },
+            { label: 'Time-series rows', value: known && totalRows > 0 ? totalRows.toLocaleString() : '–', sublabel: 'Measured data points', icon: <Layers />, tone: 'violet' },
+            { label: 'Categories', value: known ? categoryCount : '–', sublabel: 'Demand, PV, tariff & weather', icon: <LayoutGrid />, tone: 'warning' },
           ]}
         />
       </div>

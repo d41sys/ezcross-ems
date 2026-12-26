@@ -218,7 +218,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
         {completed && experiment && results && (
           view === 'result' ? (
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start">
-              <ForecastResultsView experiment={experiment} results={results} drift={run.drift} unit={unit} />
+              <ForecastResultsView experiment={experiment} results={results} drift={run.drift} driftFailed={run.driftFailed} unit={unit} />
               <RunExplanationCard
                 experimentId={experiment.id}
                 token={token}
@@ -236,6 +236,7 @@ export function ForecastRunView({ runId, forecastTaskId, fallbackBack, onTaskLoa
                 onGenerate={run.generateExplanations}
                 generating={run.generatingExplanation}
                 generationError={run.explanationError}
+                loadFailed={run.explanationsFailed}
               />
             </div>
           )

@@ -78,10 +78,12 @@ export interface ForecastRunnerProps {
   taskName: string
   /** Identifies the building source (profile or asset reference) the task belongs to; stored on the task. */
   binding: string
-  /** Workspace datasets (`null` while loading). */
+  /** Workspace datasets (`null` while loading, or when loading failed). */
   datasets: readonly Dataset[] | null
-  /** Forecast tasks (`null` while loading); the task bound to `binding` is updated in place, others never. */
+  datasetsFailed?: boolean
+  /** Forecast tasks (`null` while loading, or when loading failed); the task bound to `binding` is updated in place, others never. */
   tasks: readonly ForecastTask[] | null
+  tasksFailed?: boolean
   /** A task was created or updated for a run. */
   onTaskSaved: (task: ForecastTask) => void
   onDatasetCreated: (dataset: Dataset) => void
@@ -97,7 +99,7 @@ const errorText = (err: unknown, fallback: string) => (err instanceof Error ? er
  * the run until it ends and charts the scored window inline: forecast against the actuals it was
  * scored on. The window is the last days of the data (or the dates picked), never an extension of it.
  */
-export function ForecastRunner({ forecastType, token, taskName, binding, datasets, tasks, onTaskSaved, onDatasetCreated, disabled = false, children }: ForecastRunnerProps) {
+export function ForecastRunner({ forecastType, token, taskName, binding, datasets, datasetsFailed = false, tasks, tasksFailed = false, onTaskSaved, onDatasetCreated, disabled = false, children }: ForecastRunnerProps) {
   const [datasetId, setDatasetId] = useState<number | null>(null)
   const [previewColumns, setPreviewColumns] = useState<{ id: number; columns: string[] } | null>(null)
   const [target, setTarget] = useState('')
@@ -166,7 +168,7 @@ export function ForecastRunner({ forecastType, token, taskName, binding, dataset
 
   const running = phase.kind === 'starting' || phase.kind === 'running'
   const blocker = tasks === null
-    ? 'Loading forecasts…'
+    ? tasksFailed ? 'Your forecasts could not be loaded. Open this again in a moment.' : 'Loading forecasts…'
     : !dataset
       ? 'Pick the dataset to forecast from.'
       : !columns
@@ -326,7 +328,7 @@ export function ForecastRunner({ forecastType, token, taskName, binding, dataset
       <div className="flex items-center gap-2">
         <Select value={datasetId === null ? '' : String(datasetId)} onValueChange={(next) => setDatasetId(Number(next))} disabled={datasets === null || running || datasets.length === 0}>
           <SelectTrigger aria-label="Forecast history dataset" className="min-w-0 flex-1 text-xs">
-            <SelectValue placeholder={datasets === null ? 'Loading…' : datasets.length ? 'Select the history to forecast from' : 'No datasets yet — add a CSV'} />
+            <SelectValue placeholder={datasetsFailed && datasets === null ? 'Datasets could not be loaded' : datasets === null ? 'Loading…' : datasets.length ? 'Select the history to forecast from' : 'No datasets yet — add a CSV'} />
           </SelectTrigger>
           <SelectContent>
             {(datasets ?? []).map((d) => (

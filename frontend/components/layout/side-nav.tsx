@@ -121,7 +121,7 @@ export function isCurrent(item: NavItem, pathname: string) {
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring)'
 // Names stay in the page and are clipped by the row, so the rail and the list are one layout at two widths.
 const ROW = cn(
-  'flex h-8 shrink-0 items-center gap-2.5 overflow-hidden rounded-md border border-transparent px-2 text-xs whitespace-nowrap transition-colors duration-150 [&_svg]:size-4 [&_svg]:shrink-0',
+  'flex h-8 shrink-0 items-center gap-2.5 overflow-hidden rounded-md px-2 text-sm whitespace-nowrap transition-colors duration-150 [&_svg]:size-4 [&_svg]:shrink-0',
   FOCUS,
 )
 const IDLE = 'text-(--text-soft) hover:text-(--text-default)'
@@ -143,10 +143,9 @@ export function SideNav() {
     <aside
       data-testid="side-nav"
       className={cn(
-        'absolute top-2.5 bottom-2.5 left-2.5 z-40 flex flex-col overflow-x-hidden overflow-y-auto rounded-xl border border-(--border-default) bg-(--surface-bg) py-2.5 shadow-none transition-[width,padding] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
-        navCollapsed
-          ? 'w-[calc(var(--side-w)-0.75rem)] px-2'
-          : 'w-[calc(var(--side-w)-1.25rem)] px-2.5',
+        'absolute top-2.5 bottom-2.5 left-2.5 z-40 flex flex-col overflow-x-hidden overflow-y-auto rounded-xl border border-(--border-default) bg-(--surface-bg) p-[9px] shadow-none transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+        // 52px rail - 2px border - 2 x 9px inset: the rows are 32px squares.
+        navCollapsed ? 'w-[calc(var(--side-w)-0.75rem)]' : 'w-[calc(var(--side-w)-1.25rem)]',
       )}
     >
       <div className={cn('flex shrink-0 items-center overflow-hidden', navCollapsed ? 'flex-col gap-2' : 'gap-2')}>
@@ -181,8 +180,9 @@ export function SideNav() {
 
       <nav aria-label="Environment navigation" className="relative isolate flex flex-col gap-0.5">
         <SlidingHighlight
-          items="[data-slot=side-nav-item]:not([aria-current=page])"
-          className="rounded-md bg-(--surface-hover)"
+          active="[data-slot=side-nav-item][aria-current=page]"
+          items="[data-slot=side-nav-item]"
+          className="rounded-md bg-(--surface-hover) data-[resting]:bg-(--interactive-selected-bg)"
         />
         {environmentNav(environmentId).map((group, index) => (
           <Fragment key={group[0].label}>
@@ -200,9 +200,7 @@ export function SideNav() {
                   className={cn(
                     ROW,
                     navCollapsed && 'justify-center px-0',
-                    current
-                      ? 'border-(--interactive-selected-border) bg-(--interactive-selected-bg) font-medium text-(--accent-text)'
-                      : IDLE,
+                    current ? 'font-medium text-(--accent-text)' : IDLE,
                   )}
                 >
                   <item.icon aria-hidden="true" />

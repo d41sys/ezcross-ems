@@ -274,6 +274,9 @@ function buildDemandMatrix(chart: Row[]): DemandMatrix | null {
   return n === 0 ? null : { days, values, peak, mean: total / n }
 }
 
+/** A single day reads as one bold strip, a week as compact rows. */
+const demandRowHeight = (days: number) => (days === 1 ? 88 : days <= 3 ? 48 : 30)
+
 const hourLabel = (h: number) => `${String(h).padStart(2, '0')}:00`
 
 export function DemandIntensityCard({ results }: { results: ExperimentResults | null }) {
@@ -288,8 +291,7 @@ export function DemandIntensityCard({ results }: { results: ExperimentResults | 
     const min = Math.min(...finite)
     const max = Math.max(...finite)
     const days = matrix.days.length
-    // A single day reads as one bold strip, a week as compact rows.
-    const rowHeight = days === 1 ? 88 : days <= 3 ? 48 : 30
+    const rowHeight = demandRowHeight(days)
     const axisLabel = { color: theme.axisColor, fontSize: 11, fontFamily: theme.monoFont }
     return {
       animationDuration: 400,
@@ -309,7 +311,7 @@ export function DemandIntensityCard({ results }: { results: ExperimentResults | 
         data: Array.from({ length: 24 }, (_, h) => hourLabel(h)),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { ...axisLabel, interval: 2 },
+        axisLabel: { ...axisLabel, interval: 2, hideOverlap: true },
         splitArea: { show: false },
       },
       yAxis: {
@@ -328,9 +330,9 @@ export function DemandIntensityCard({ results }: { results: ExperimentResults | 
         left: 'center',
         bottom: 0,
         itemWidth: 10,
-        itemHeight: 180,
+        itemHeight: 100,
         calculable: false,
-        text: [`High · ${formatPower(max)}`, `Low · ${formatPower(min)}`],
+        text: [formatPower(max), formatPower(min)],
         textGap: 10,
         textStyle: axisLabel,
         inRange: { color: sequentialRamp(theme, 6) },
@@ -348,6 +350,8 @@ export function DemandIntensityCard({ results }: { results: ExperimentResults | 
   }, [matrix, theme])
 
   const dayCount = matrix?.days.length ?? 0
+  // Room for the hour labels above the rows and the colour scale under them.
+  const plotHeight = dayCount * demandRowHeight(dayCount) + 72
 
   return (
     <ChartCard
@@ -367,7 +371,7 @@ export function DemandIntensityCard({ results }: { results: ExperimentResults | 
       }
     >
       {option && (
-        <div role="img" aria-label="Demand intensity by day and hour" className="h-full">
+        <div role="img" aria-label="Demand intensity by day and hour" className="h-full" style={{ minHeight: plotHeight }}>
           <EChartsBase option={option} height="100%" />
         </div>
       )}

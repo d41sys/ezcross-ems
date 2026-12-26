@@ -29,8 +29,9 @@ describe('Slider', () => {
     render(<Slider value={58} onChange={onChange} max={100} label="Capacity" showValue />)
 
     const slider = screen.getByRole('slider', { name: /capacity/i })
-    fireEvent.change(slider, { target: { value: '72' } })
-    expect(onChange).toHaveBeenCalledWith(72)
+    slider.focus()
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenCalledWith(59)
   })
 })
 

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import type { ReactNode } from 'react'
 import { ReactFlowProvider } from '@xyflow/react'
-import { expect, fireEvent, fn, userEvent, within } from 'storybook/test'
+import { expect, fn, userEvent, within } from 'storybook/test'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Text } from '@/components/ui'
 import { MOCK_PENDING } from '../../.storybook/harness'
 import { AIDecisionOverride, OverrideHistory } from './ai-decision-override'
@@ -317,10 +317,9 @@ export const WhatIfResults: Story = {
   name: 'What-If: Results',
   render: () => page(<WhatIfPanel simulationId={SIMULATION_ID} baseScenario={whatIfBaseScenario} onGenerateCounterfactual={fn(async () => counterfactualResult)} />),
   play: async ({ canvasElement }) => {
-    const battery = canvasElement.querySelector<HTMLInputElement>('input[type="range"][aria-labelledby="battery-capacity-label"]')
-    if (!battery) throw new Error('battery slider not found')
-    fireEvent.change(battery, { target: { value: '20' } })
     const canvas = within(canvasElement)
+    canvas.getByRole('slider', { name: /battery capacity/i }).focus()
+    await userEvent.keyboard('{ArrowRight}')
     await userEvent.click(canvas.getByRole('button', { name: /generate counterfactual/i }))
     await expect(await canvas.findByRole('region', { name: /counterfactual results/i })).toBeVisible()
   },

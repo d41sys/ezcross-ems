@@ -225,28 +225,30 @@ export function EditorDock({
         ) : shownTab === 'communities' ? (
           <ToolPanel key="communities" icon={CommunityEnvIcon} title="Communities" id={panelId}>
             <div className="relative isolate flex min-h-0 flex-col gap-0.5 overflow-y-auto p-2">
-              {/* The box follows the pointer, and the row whose buildings are hovered on the map
-                  (`data-highlighted`), so map hover and list hover share one gliding surface. */}
+              {/* One gliding box: it rests on the selected row, and goes to the row under the pointer
+                  or the one whose buildings are hovered on the map (`data-highlighted`). */}
               <SlidingHighlight
                 active="[data-lec-row][data-highlighted]"
                 items="[data-lec-row]"
-                className="rounded-[6px] bg-(--surface-subtle)"
+                className={cn(
+                  'rounded-[6px] bg-(--surface-subtle)',
+                  hoveredLecId === null && 'data-[resting]:bg-(--interactive-selected-bg)',
+                )}
               />
               <Button
                 variant="ghost"
                 data-lec-row=""
+                data-highlighted={hoveredLecId === null && activeLecId === null ? '' : undefined}
+                aria-pressed={activeLecId === null}
                 onClick={() => {
                   onSelectLec(null)
                   close()
                 }}
                 onMouseEnter={() => onHoverLec(null)}
                 onMouseLeave={() => onHoverLec(null)}
-                className="flex h-auto w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
-                style={{
-                  background: activeLecId === null ? 'var(--interactive-selected-bg)' : undefined,
-                }}
+                className="flex h-auto w-full items-center justify-between rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent active:scale-100"
               >
-                <Text as="span" size="xs" className="font-medium">All</Text>
+                <Text as="span" size="xs" className={cn('font-medium', activeLecId === null && 'text-(--accent-text)')}>All</Text>
                 <Text as="span" size="xs" className="text-numeric" tone="soft">
                   {lecs.reduce((s, l) => s + l.building_ids.length, 0)}
                 </Text>
@@ -258,23 +260,25 @@ export function EditorDock({
                     key={lec.id}
                     variant="ghost"
                     data-lec-row=""
-                    data-highlighted={hoveredLecId === lec.id && !active ? '' : undefined}
+                    data-highlighted={(hoveredLecId ?? activeLecId) === lec.id ? '' : undefined}
+                    aria-pressed={active}
                     onClick={() => {
                       onSelectLec(active ? null : lec.id)
                       close()
                     }}
                     onMouseEnter={() => onHoverLec(lec.id)}
                     onMouseLeave={() => onHoverLec(null)}
-                    className="group flex h-auto w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent"
-                    style={{
-                      background: active ? 'var(--interactive-selected-bg)' : undefined,
-                    }}
+                    className="group flex h-auto w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left transition-[background-color] duration-150 ease-out hover:bg-transparent active:scale-100"
                   >
                     <span
                       className="h-2 w-2 shrink-0 rounded-full transition-opacity duration-150"
                       style={{ backgroundColor: lec.color, opacity: active ? 1 : 0.5 }}
                     />
-                    <Text as="span" size="xs" className="truncate group-hover:text-(--text-default)" tone="soft">
+                    <Text
+                      as="span"
+                      size="xs"
+                      className={cn('truncate', active ? 'font-medium text-(--accent-text)' : 'text-(--text-soft) group-hover:text-(--text-default)')}
+                    >
                       {lec.name}
                     </Text>
                     <Text as="span" size="xs" className="text-numeric ml-auto shrink-0" tone="soft">

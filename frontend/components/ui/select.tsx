@@ -5,6 +5,7 @@ import * as SelectPrimitive from '@radix-ui/react-select'
 import { ChevronDown, ChevronUp } from '@/components/ui/solar-icons'
 
 import { cn } from '@/lib/utils'
+import { useFieldControl } from './input'
 import { SlidingHighlight } from './internal/sliding-highlight'
 import {
   OVERLAY_PANEL,
@@ -24,29 +25,33 @@ const SelectValue = SelectPrimitive.Value
 const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof SelectPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>
->(({ className, children, ...props }, ref) => (
-  <SelectPrimitive.Trigger
-    ref={ref}
-    data-slot="select-trigger"
-    className={cn(
-      'group flex h-7 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-(--border-default) bg-(--surface-bg) px-2.5 text-sm text-(--text-default) placeholder:text-(--text-muted) transition-[border-color,box-shadow]',
-      'focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20',
-      'disabled:cursor-not-allowed disabled:opacity-50',
-      'data-[state=open]:border-ring',
-      '[&>span]:min-w-0 [&>span]:truncate',
-      className
-    )}
-    {...props}
-  >
-    {children}
-    <SelectPrimitive.Icon asChild>
-      <ChevronDown
-        size={16}
-        className="shrink-0 text-(--text-muted) transition-transform duration-150 group-data-[state=open]:rotate-180"
-      />
-    </SelectPrimitive.Icon>
-  </SelectPrimitive.Trigger>
-))
+>(({ className, children, id, ...props }, ref) => {
+  const { id: controlId } = useFieldControl(id)
+  return (
+    <SelectPrimitive.Trigger
+      ref={ref}
+      id={controlId}
+      data-slot="select-trigger"
+      className={cn(
+        'group flex h-7 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-(--border-default) bg-(--surface-bg) px-2.5 text-sm text-(--text-default) placeholder:text-(--text-muted) transition-[border-color,box-shadow]',
+        'focus-visible:outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/20',
+        'disabled:cursor-not-allowed disabled:opacity-50',
+        'data-[state=open]:border-ring',
+        '[&>span]:min-w-0 [&>span]:truncate',
+        className
+      )}
+      {...props}
+    >
+      {children}
+      <SelectPrimitive.Icon asChild>
+        <ChevronDown
+          size={16}
+          className="shrink-0 text-(--text-muted) transition-transform duration-150 group-data-[state=open]:rotate-180"
+        />
+      </SelectPrimitive.Icon>
+    </SelectPrimitive.Trigger>
+  )
+})
 SelectTrigger.displayName = SelectPrimitive.Trigger.displayName
 
 const SelectScrollUpButton = React.forwardRef<

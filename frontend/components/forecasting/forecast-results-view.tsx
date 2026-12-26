@@ -43,6 +43,8 @@ export interface ForecastResultsViewProps {
   experiment: Experiment
   results: ExperimentResults
   drift?: DriftReport | null
+  /** The drift report could not be read. */
+  driftFailed?: boolean
   /** Unit of the forecast target (kW, EUR/MWh…). */
   unit?: string
 }
@@ -51,7 +53,7 @@ export interface ForecastResultsViewProps {
 const metricLabel = (key: string) => (key.length <= 5 ? key.toUpperCase() : key.charAt(0).toUpperCase() + key.slice(1))
 
 /** Result tab of a completed forecast run: KPIs, forecast + error chart, dataset, drift, backtest and run evidence. */
-export function ForecastResultsView({ experiment, results, drift, unit = 'kW' }: ForecastResultsViewProps) {
+export function ForecastResultsView({ experiment, results, drift, driftFailed = false, unit = 'kW' }: ForecastResultsViewProps) {
   const rows = useMemo(() => normalizeForecastRows(results.forecastRows), [results.forecastRows])
   const points = useMemo(
     () => (rows.length > 0 ? pointsFromRows(rows) : pointsFromLegacyChart(results.chartData)),
@@ -155,6 +157,14 @@ export function ForecastResultsView({ experiment, results, drift, unit = 'kW' }:
           fallbackMae={typeof metrics.mae === 'number' ? metrics.mae : undefined}
           unit={unit}
           rowCount={points.length}
+        />
+      )}
+
+      {driftFailed && (
+        <Alert
+          variant="warning"
+          title="Model drift could not be loaded"
+          description="Whether the model still forecasts as well as before is not known here. Reload the page to try again."
         />
       )}
 

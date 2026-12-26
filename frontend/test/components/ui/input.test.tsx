@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
-import { Input } from '@/components/ui/input'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Field, FieldLabel, Input } from '@/components/ui/input'
 
 describe('Input', () => {
   it('renders input element', () => {
@@ -14,6 +15,33 @@ describe('Input', () => {
     const label = screen.getByText('Email address')
     expect(label.tagName).toBe('LABEL')
     expect(label).toHaveAttribute('for', 'email')
+  })
+
+  it('lets the label of a field name its only control', () => {
+    render(
+      <Field>
+        <FieldLabel>Capacity</FieldLabel>
+        <Input />
+      </Field>,
+    )
+    expect(screen.getByRole('textbox', { name: 'Capacity' })).toBeInTheDocument()
+  })
+
+  it('names the group, and switches nothing on a click, when the field has several controls', () => {
+    const onCheckedChange = vi.fn()
+    render(
+      <Field>
+        <FieldLabel>Scopes</FieldLabel>
+        <label><Checkbox checked onCheckedChange={onCheckedChange} />read</label>
+        <label><Checkbox checked={false} onCheckedChange={onCheckedChange} />write</label>
+      </Field>,
+    )
+    expect(screen.getByRole('group', { name: 'Scopes' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'read' })).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Scopes'))
+    expect(onCheckedChange).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('write'))
+    expect(onCheckedChange).toHaveBeenCalledOnce()
   })
 
   it('does not render label when not provided', () => {

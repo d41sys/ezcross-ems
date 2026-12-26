@@ -8,10 +8,11 @@ import {
   Button, Card, CardContent, CardDescription, CardHeader, CardTitle, EmptyState, Text,
   Alert, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Badge,
 } from '@/components/ui'
+import { computeBaselineDelta } from '@/components/charts/comparison-kpi-table'
 import { getExperiment, type Experiment } from '@/lib/api/experiments'
 
 const METRIC_LABELS: Record<string, string> = {
-  mae: 'MAE', rmse: 'RMSE', mape: 'MAPE %', r2: 'R²',
+  mae: 'MAE', rmse: 'RMSE', mape: 'MAPE %', smape: 'sMAPE %', wape: 'WAPE %', r2: 'R²',
   pinball: 'Pinball', crps: 'CRPS', coverage: 'Coverage %',
   cost_saving: 'Cost saving', peak_reduction: 'Peak red. %',
   self_suff: 'Self-suff. %', self_consumption: 'Self-cons. %',
@@ -97,7 +98,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
   }, [experiments])
 
   // For lower-is-better metrics, best = min; for higher-is-better, best = max.
-  const LOWER_IS_BETTER = useMemo(() => new Set(['mae', 'rmse', 'mape', 'pinball', 'crps']), [])
+  const LOWER_IS_BETTER = useMemo(() => new Set(['mae', 'rmse', 'mape', 'smape', 'wape', 'pinball', 'crps']), [])
 
   const bestIndex = useCallback((key: string): number => {
     const vals = experiments.map(e => e.results?.metrics[key])
@@ -137,19 +138,9 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
             return <Text key={i} tone="soft">—</Text>
           }
 
-          // Calculate delta from best value
-          let delta: string | undefined
-          if (bestVal !== null && bestIdx !== i) {
-            const diff = LOWER_IS_BETTER.has(key)
-              ? ((val - bestVal) / bestVal) * 100  // % worse (positive = worse)
-              : ((bestVal - val) / bestVal) * 100  // % worse (positive = worse)
+          const delta = computeBaselineDelta(val, bestVal, LOWER_IS_BETTER.has(key) ? 'lower' : 'higher', undefined, 4)
 
-            if (Math.abs(diff) > 0.1) {
-              delta = diff > 0 ? `+${diff.toFixed(1)}%` : `${diff.toFixed(1)}%`
-            }
-          }
-
-          return <MetricBadge key={i} value={val} best={bestIdx === i} delta={delta} />
+          return <MetricBadge key={i} value={val} best={bestIdx === i} delta={delta?.formatted} />
         }),
       ];
     }),
@@ -219,10 +210,12 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
               <Link
                 key={exp.id}
                 href={`/experiments/${exp.id}/results`}
-                className="rounded-md no-underline transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                title={exp.name || undefined}
+                className="max-w-full rounded-md no-underline transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                <Badge variant="info" size="sm">
-                  <Text as="span" mono>#{exp.id}</Text> · {exp.name || exp.algorithmIds.join(',')}
+                <Badge variant="info" size="sm" className="max-w-full [&>span]:min-w-0">
+                  <Text as="span" mono>#{exp.id}</Text>
+                  <span className="truncate leading-normal">· {exp.name || exp.algorithmIds.join(',')}</span>
                 </Badge>
               </Link>
             ))}
@@ -269,7 +262,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
                 Metrics comparison
               </CardTitle>
               <CardDescription>
-                Bold = best value for that metric. Lower-is-better: MAE, RMSE, MAPE, Pinball, CRPS. Higher-is-better: R², Coverage, Self-sufficiency.
+                Bold = best value for that metric. Lower-is-better: MAE, RMSE, MAPE, sMAPE, WAPE, Pinball, CRPS. Higher-is-better: R², Coverage, Self-sufficiency.
               </CardDescription>
             </CardHeader>
             <CardContent>

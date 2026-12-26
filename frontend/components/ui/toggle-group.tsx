@@ -87,7 +87,8 @@ const ToggleGroupRoot = React.forwardRef<React.ElementRef<typeof ToggleGroupPrim
           data-slot="toggle-group"
           data-size={size}
           className={cn(
-            'relative isolate items-center gap-[2px] rounded-[9px] border border-(--border-subtle) bg-(--surface-subtle) p-[2px]',
+            // One line at every width: options that do not fit slide sideways instead of starting a second row.
+            'relative isolate max-w-full flex-nowrap items-center gap-[2px] overflow-x-auto rounded-[9px] border border-(--border-subtle) bg-(--surface-subtle) p-[2px] [scrollbar-width:none]',
             equalWidth ? 'inline-grid auto-cols-fr grid-flow-col' : 'inline-flex',
             className,
           )}

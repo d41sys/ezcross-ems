@@ -521,7 +521,7 @@ export function TariffsWorkbench() {
           stats={[
             {
               label: 'Saved profiles',
-              value: tariffs.length,
+              value: error && tariffs.length === 0 ? '—' : tariffs.length,
               sublabel: 'In this workspace',
               icon: <Euro />,
               tone: 'blue',
@@ -566,7 +566,7 @@ export function TariffsWorkbench() {
               <Tabs defaultValue="profiles">
                 <TabsList className="w-full">
                   <TabsTrigger value="profiles" className="flex-1">
-                    Saved Profiles ({tariffs.length})
+                    Saved Profiles{error && tariffs.length === 0 ? '' : ` (${tariffs.length})`}
                   </TabsTrigger>
                   <TabsTrigger value="csv-import" className="flex-1">
                     CSV Price Strip
@@ -574,7 +574,20 @@ export function TariffsWorkbench() {
                 </TabsList>
 
                 <TabsContent value="profiles" className="mt-4 space-y-3">
-                  {tariffs.length === 0 ? (
+                  {error && tariffs.length === 0 ? (
+                    <EmptyState
+                      variant="plain"
+                      size="compact"
+                      icon={<Euro className="size-5" />}
+                      title="Tariffs could not be loaded"
+                      description="Your saved profiles are not lost. Try again in a moment."
+                      action={
+                        <Button size="sm" variant="outline" onClick={() => setReloadKey((k) => k + 1)}>
+                          Try again
+                        </Button>
+                      }
+                    />
+                  ) : tariffs.length === 0 ? (
                     <EmptyState
                       variant="plain"
                       size="compact"

@@ -237,7 +237,7 @@ export const CodeBlock = React.forwardRef<HTMLDivElement, CodeBlockProps>(
     }
 
     const header = (
-      <div className="flex min-h-10 items-center justify-between border-b border-(--border-subtle) bg-(--surface-bg) pl-3 pr-1">
+      <div className="flex min-h-10 items-center justify-between border-b border-(--border-subtle) bg-(--surface-bg) pl-3 pr-1.5">
         <div className="flex min-w-0 items-center gap-3 overflow-x-auto">
           {dots && (
             <div className="flex shrink-0 items-center gap-1.5" aria-hidden="true">

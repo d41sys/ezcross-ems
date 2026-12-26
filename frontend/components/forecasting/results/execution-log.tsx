@@ -205,7 +205,8 @@ export function ExecutionLog({
                     <li
                       key={`${index}-${line}`}
                       className={cn(
-                        'flex items-baseline gap-3 px-3 py-1.5',
+                        // On a phone the message goes under its number, time and level instead of into what is left beside them.
+                        'flex items-baseline gap-x-3 gap-y-0.5 px-3 py-1.5 max-sm:flex-wrap',
                         level === 'error' && 'bg-(--danger-surface)',
                       )}
                     >
@@ -231,7 +232,7 @@ export function ExecutionLog({
                         as="span"
                         mono
                         size="xs"
-                        className={cn('min-w-0 flex-1 break-words', level === 'error' ? 'text-(--danger-foreground)' : 'text-(--text-default)')}
+                        className={cn('min-w-0 flex-1 break-words max-sm:basis-full', level === 'error' ? 'text-(--danger-foreground)' : 'text-(--text-default)')}
                       >
                         {message}
                       </Text>

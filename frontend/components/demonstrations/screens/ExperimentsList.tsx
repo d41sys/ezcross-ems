@@ -59,6 +59,9 @@ export function ExperimentsList({ token }: { token: string }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [runToDelete, setRunToDelete] = useState<DemoRun | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
+  // Nothing loaded is not the same as nothing there: the counts and "No optimization runs yet" stay out.
+  const loadFailed = Boolean(error) && runs.length === 0
+  const known = !loading && !loadFailed
 
   const completed = runs.filter((r) => r.status === 'completed')
   const inProgressCount = runs.filter((r) => r.status === 'running' || r.status === 'queued').length
@@ -135,10 +138,10 @@ export function ExperimentsList({ token }: { token: string }) {
             description="Optimisation runs on your workspace environments. Select two or more completed runs to compare."
             actions={newRunAction}
             stats={[
-              { label: 'Total runs', value: loading ? '–' : runs.length, sublabel: 'In this workspace', icon: <Zap />, tone: 'blue' },
-              { label: 'Completed', value: loading ? '–' : completed.length, sublabel: 'Available to compare', icon: <CheckCircle2 />, tone: 'success' },
-              { label: 'In progress', value: loading ? '–' : inProgressCount, sublabel: 'Queued or running', icon: <Loader />, tone: 'warning' },
-              { label: 'Failed', value: loading ? '–' : failedCount, sublabel: 'Edit and rerun to retry', icon: <AlertCircle />, tone: 'danger' },
+              { label: 'Total runs', value: known ? runs.length : '–', sublabel: 'In this workspace', icon: <Zap />, tone: 'blue' },
+              { label: 'Completed', value: known ? completed.length : '–', sublabel: 'Available to compare', icon: <CheckCircle2 />, tone: 'success' },
+              { label: 'In progress', value: known ? inProgressCount : '–', sublabel: 'Queued or running', icon: <Loader />, tone: 'warning' },
+              { label: 'Failed', value: known ? failedCount : '–', sublabel: 'Edit and rerun to retry', icon: <AlertCircle />, tone: 'danger' },
             ]}
           />
         </div>
@@ -153,7 +156,7 @@ export function ExperimentsList({ token }: { token: string }) {
                   Runs
                 </Text>
                 <span className="rounded-[5px] bg-(--surface-subtle) px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-(--text-muted)">
-                  {filteredRuns.length}
+                  {loadFailed ? '–' : filteredRuns.length}
                 </span>
               </div>
               <ToggleGroup
@@ -211,6 +214,15 @@ export function ExperimentsList({ token }: { token: string }) {
               <div aria-busy="true" aria-label="Loading optimization runs">
                 <SkeletonTable rows={RUNS_PAGE_SIZE} columns={6} />
               </div>
+            ) : loadFailed ? (
+              <EmptyState
+                variant="dashed"
+                size="compact"
+                icon={<AlertCircle />}
+                title="Runs could not be loaded"
+                description="Your runs are not lost. Try again in a moment."
+                action={<Button type="button" size="sm" variant="outline" onClick={reload}>Try again</Button>}
+              />
             ) : filteredRuns.length === 0 ? (
               <EmptyState
                 variant="dashed"

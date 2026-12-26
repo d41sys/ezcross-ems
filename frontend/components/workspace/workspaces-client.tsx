@@ -254,7 +254,8 @@ export function WorkspacesClient({ token, openCreate = false }: WorkspacesClient
   if (loading) {
     content = <WorkspacesSkeleton />
   } else if (workspaces.length === 0) {
-    content = (
+    // Nothing loaded is not the same as nothing there.
+    content = error ? null : (
       <EmptyState
         variant="dashed"
         icon={<Building2 />}

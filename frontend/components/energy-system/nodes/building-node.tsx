@@ -10,8 +10,8 @@ import { NodeResultBadge } from './node-result-badge'
 
 /** Asset chip tints: node colour tokens mixed onto the white building tile. */
 export const CHIP_COLORS: Record<string, { background: string; color: string }> = {
-  PV:     { background: 'color-mix(in srgb, var(--node-pv) 22%, var(--surface-bg))', color: 'var(--warning-foreground)' },
-  BESS:   { background: 'color-mix(in srgb, var(--node-bess) 18%, var(--surface-bg))', color: 'var(--info-foreground)' },
+  PV:     { background: 'color-mix(in srgb, var(--node-pv) 14%, var(--surface-bg))', color: 'var(--warning-foreground)' },
+  BESS:   { background: 'color-mix(in srgb, var(--node-bess) 9%, var(--surface-bg))', color: 'var(--info-foreground)' },
   HP:     { background: 'color-mix(in srgb, var(--node-heat-pump) 16%, var(--surface-bg))', color: 'var(--danger-foreground)' },
   Boiler: { background: 'color-mix(in srgb, var(--node-boiler) 18%, var(--surface-bg))', color: 'var(--danger-foreground)' },
   EV:     { background: 'color-mix(in srgb, var(--status-violet) 18%, var(--surface-bg))', color: 'var(--text-default)' },

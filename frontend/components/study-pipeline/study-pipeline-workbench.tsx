@@ -42,6 +42,7 @@ import {
   Text,
   type BadgeVariant,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import {
   getEnvironments,
@@ -211,7 +212,7 @@ export function StudyPipelineWorkbench() {
         if (!cancelled) setEnvironments(envs)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true
@@ -578,7 +579,7 @@ export function StudyPipelineWorkbench() {
       {/* Run Configuration Bar */}
       <Card>
         <CardContent className="flex flex-wrap items-end gap-4 pt-5">
-          <div className="min-w-0 w-full flex-1 space-y-1.5 sm:min-w-72">
+          <div className="min-w-0 grow basis-full space-y-1.5 sm:min-w-72 sm:basis-0">
             <Text as="label" size="xs" weight="medium" tone="soft">
               Study Source (Database Environment or Labelled Sample)
             </Text>
@@ -680,7 +681,7 @@ export function StudyPipelineWorkbench() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
             {result.pipeline_stages.map((stage) => (
               <Card key={stage.stage_id}>
-                <CardHeader className="space-y-2 p-3.5">
+                <CardHeader className="p-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <Badge variant={stageBadgeVariant(stage.status)} size="xs">
                       Stage {stage.stage_number} · {stage.status.toUpperCase()}
@@ -821,44 +822,45 @@ export function StudyPipelineWorkbench() {
 
               {/* Baseline vs Candidate Dispatch Overlay */}
               <Card>
-                <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <CardTitle className="text-sm">
-                      Stage 4 — Baseline vs Candidate Rolling-Horizon Dispatch
-                    </CardTitle>
-                    <CardDescription>
-                      Comparing No-Flexibility Baseline against candidate control strategies with
-                      hard SoC, grid limit, and tariff reconciliation checks.
-                    </CardDescription>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge
-                      variant={
-                        result.dispatch_comparison.all_invariants_ok ? 'success' : 'danger'
-                      }
-                    >
-                      {result.dispatch_comparison.all_invariants_ok
-                        ? '0 Constraint Violations'
-                        : 'Invariant Violation'}
-                    </Badge>
-                    <div className="w-64">
-                      <Select
-                        value={activeCandidate?.strategy_id ?? ''}
-                        onValueChange={setSelectedCandidateId}
+                <CardHeader
+                  action={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant={
+                          result.dispatch_comparison.all_invariants_ok ? 'success' : 'danger'
+                        }
                       >
-                        <SelectTrigger aria-label="Candidate strategy">
-                          <SelectValue placeholder="Select candidate strategy" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {result.dispatch_comparison.candidates.map((cand) => (
-                            <SelectItem key={cand.strategy_id} value={cand.strategy_id}>
-                              {cand.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                        {result.dispatch_comparison.all_invariants_ok
+                          ? '0 Constraint Violations'
+                          : 'Invariant Violation'}
+                      </Badge>
+                      <div className="w-64">
+                        <Select
+                          value={activeCandidate?.strategy_id ?? ''}
+                          onValueChange={setSelectedCandidateId}
+                        >
+                          <SelectTrigger aria-label="Candidate strategy">
+                            <SelectValue placeholder="Select candidate strategy" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {result.dispatch_comparison.candidates.map((cand) => (
+                              <SelectItem key={cand.strategy_id} value={cand.strategy_id}>
+                                {cand.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </div>
-                  </div>
+                  }
+                >
+                  <CardTitle className="text-sm">
+                    Stage 4 — Baseline vs Candidate Rolling-Horizon Dispatch
+                  </CardTitle>
+                  <CardDescription>
+                    Comparing No-Flexibility Baseline against candidate control strategies with
+                    hard SoC, grid limit, and tariff reconciliation checks.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <EChartsBase option={dispatchChartOption} height={330} />
@@ -1068,58 +1070,59 @@ export function StudyPipelineWorkbench() {
             {/* TAB 3: Shareable Study Package & HMAC Replay Verification */}
             <TabsContent value="study-package" className="space-y-4">
               <Card>
-                <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <CardTitle className="text-sm">
-                      Stage 6 — Signed Reproducible Study Package
-                    </CardTitle>
-                    <CardDescription>
-                      Canonical SHA-256 study manifest signed with HMAC-SHA256. Replay re-executes
-                      the deterministic pipeline and verifies byte-level parity.
-                    </CardDescription>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      onClick={handleVerifyReplay}
-                      disabled={verifyingReplay || !token}
-                    >
-                      {verifyingReplay ? (
-                        <>
-                          <Spinner size="sm" />
-                          Verifying…
-                        </>
-                      ) : (
-                        'Verify Replay & Signature'
-                      )}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() =>
-                        triggerFileDownload(
-                          `${result.site_validation.site_id}-study-package.json`,
-                          JSON.stringify(result.study_package, null, 2),
-                          'application/json',
-                        )
-                      }
-                    >
-                      Export JSON Package
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() =>
-                        triggerFileDownload(
-                          `${result.site_validation.site_id}-study-brief.md`,
-                          buildMarkdownBrief(result),
-                          'text/markdown',
-                        )
-                      }
-                    >
-                      Export Markdown Brief
-                    </Button>
-                  </div>
+                <CardHeader
+                  action={
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        onClick={handleVerifyReplay}
+                        disabled={verifyingReplay || !token}
+                      >
+                        {verifyingReplay ? (
+                          <>
+                            <Spinner size="sm" />
+                            Verifying…
+                          </>
+                        ) : (
+                          'Verify Replay & Signature'
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          triggerFileDownload(
+                            `${result.site_validation.site_id}-study-package.json`,
+                            JSON.stringify(result.study_package, null, 2),
+                            'application/json',
+                          )
+                        }
+                      >
+                        Export JSON Package
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() =>
+                          triggerFileDownload(
+                            `${result.site_validation.site_id}-study-brief.md`,
+                            buildMarkdownBrief(result),
+                            'text/markdown',
+                          )
+                        }
+                      >
+                        Export Markdown Brief
+                      </Button>
+                    </div>
+                  }
+                >
+                  <CardTitle className="text-sm">
+                    Stage 6 — Signed Reproducible Study Package
+                  </CardTitle>
+                  <CardDescription>
+                    Canonical SHA-256 study manifest signed with HMAC-SHA256. Replay re-executes
+                    the deterministic pipeline and verifies byte-level parity.
+                  </CardDescription>
                 </CardHeader>
 
                 <CardContent className="space-y-4">

@@ -47,6 +47,7 @@ import {
   Text,
   WarningWorkbenchIcon,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   buildStudyManifest,
   createSampleIntradayRedispatchRequest,
@@ -139,7 +140,7 @@ export function RollingHorizonWorkbench() {
         if (!cancelled) setEnvironments(envs)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true
@@ -727,21 +728,22 @@ export function RollingHorizonWorkbench() {
 
               {/* DigiRES O1-O5 Baseline-Delta Scorecard */}
               <Card>
-                <CardHeader className="flex flex-row items-center justify-between gap-4">
-                  <div>
-                    <CardTitle>Baseline-delta scorecard</CardTitle>
-                    <CardDescription>
-                      Explicit candidate vs {rollingResult.baseline_label} deltas with separated retail savings and market revenue.
-                    </CardDescription>
-                  </div>
-                  <Badge
-                    variant={
-                      rollingResult.scorecard.all_evaluated_targets_met ? 'success' : 'info'
-                    }
-                  >
-                    Targets met: {rollingResult.scorecard.targets_met_count} /{' '}
-                    {rollingResult.scorecard.targets_evaluated_count}
-                  </Badge>
+                <CardHeader
+                  action={
+                    <Badge
+                      variant={
+                        rollingResult.scorecard.all_evaluated_targets_met ? 'success' : 'info'
+                      }
+                    >
+                      Targets met: {rollingResult.scorecard.targets_met_count} /{' '}
+                      {rollingResult.scorecard.targets_evaluated_count}
+                    </Badge>
+                  }
+                >
+                  <CardTitle>Baseline-delta scorecard</CardTitle>
+                  <CardDescription>
+                    Explicit candidate vs {rollingResult.baseline_label} deltas with separated retail savings and market revenue.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <Table>
@@ -980,31 +982,32 @@ export function RollingHorizonWorkbench() {
         {/* Tab 3: Study Manifest (SHA-256) */}
         <TabsContent value="study-manifest" className="mt-4 flex flex-col gap-3">
           <Card>
-            <CardHeader className="flex flex-wrap items-center justify-between gap-4 sm:flex-row">
-              <div>
-                <CardTitle>Canonical Reproducible Study Manifest (SHA-256)</CardTitle>
-                <CardDescription>
-                  Key-order invariant cryptographic fingerprint binding site configuration, dataset hash, algorithm parameters, baseline, and seed.
-                </CardDescription>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={verifyingManifest}
-                  onClick={handleVerifyManifest}
-                >
-                  {verifyingManifest ? 'Verifying…' : 'Verify deterministic re-hash'}
-                </Button>
-                <Button
-                  type="button"
-                  disabled={!activeManifest}
-                  onClick={handleDownloadManifest}
-                >
-                  <DownloadWorkbenchIcon className="mr-1.5 size-4" />
-                  Download JSON
-                </Button>
-              </div>
+            <CardHeader
+              action={
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={verifyingManifest}
+                    onClick={handleVerifyManifest}
+                  >
+                    {verifyingManifest ? 'Verifying…' : 'Verify deterministic re-hash'}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={!activeManifest}
+                    onClick={handleDownloadManifest}
+                  >
+                    <DownloadWorkbenchIcon className="mr-1.5 size-4" />
+                    Download JSON
+                  </Button>
+                </div>
+              }
+            >
+              <CardTitle>Canonical Reproducible Study Manifest (SHA-256)</CardTitle>
+              <CardDescription>
+                Key-order invariant cryptographic fingerprint binding site configuration, dataset hash, algorithm parameters, baseline, and seed.
+              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               {manifestMatch !== null && (

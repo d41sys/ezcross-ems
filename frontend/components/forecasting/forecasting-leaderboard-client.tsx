@@ -151,7 +151,7 @@ export function ForecastingLeaderboardClient() {
           </Alert>
         )}
 
-        {tasks.length === 0 ? (
+        {tasks.length === 0 ? error === null && (
           <EmptyState
             icon={<Trophy className="size-6" aria-hidden="true" />}
             title="No forecast tasks yet"

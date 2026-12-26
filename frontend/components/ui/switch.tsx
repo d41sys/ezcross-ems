@@ -3,6 +3,7 @@
 import * as React from 'react'
 import * as SwitchPrimitive from '@radix-ui/react-switch'
 
+import { useFieldControl } from './input'
 import { Spinner } from './spinner'
 import { cn } from '@/lib/utils'
 
@@ -40,8 +41,7 @@ const Switch = React.forwardRef<React.ElementRef<typeof SwitchPrimitive.Root>, S
     },
     ref,
   ) => {
-    const generatedId = React.useId()
-    const switchId = id ?? generatedId
+    const { id: switchId, inField } = useFieldControl(id)
     const isControlled = checked !== undefined || isChecked !== undefined
     const controlledChecked = checked ?? isChecked
 
@@ -60,8 +60,8 @@ const Switch = React.forwardRef<React.ElementRef<typeof SwitchPrimitive.Root>, S
             onToggle?.()
           }}
           disabled={disabled || loading}
-          aria-label={!label ? (ariaLabel ?? props['aria-label'] ?? 'Toggle switch') : undefined}
-          aria-labelledby={label ? (props['aria-labelledby'] ?? `${switchId}-label`) : undefined}
+          // A <label> names it: its own one, the label of the Field around it, or one made for the given id.
+          aria-label={label ? undefined : (ariaLabel ?? (inField || id ? undefined : 'Toggle switch'))}
           className={cn(
             'peer inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
@@ -83,7 +83,6 @@ const Switch = React.forwardRef<React.ElementRef<typeof SwitchPrimitive.Root>, S
         {loading ? <Spinner className="size-4" /> : null}
         {label ? (
           <label
-            id={`${switchId}-label`}
             htmlFor={switchId}
             className="cursor-pointer select-none text-sm text-(--text-soft) hover:text-(--text-default)"
           >

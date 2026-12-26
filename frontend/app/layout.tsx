@@ -1,10 +1,10 @@
 import type { Metadata } from 'next'
 import { ThemeProvider } from 'next-themes'
-import { Toaster } from 'sonner'
 import './globals.css'
 import './workbench-look.css'
 import { Providers } from '../components/providers'
 import { CommandPaletteProvider } from '../components/command-palette'
+import { Toaster } from '../components/ui/sonner'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,7 +40,7 @@ export default function RootLayout({
               {children}
             </CommandPaletteProvider>
           </Providers>
-          <Toaster richColors position="bottom-right" />
+          <Toaster position="bottom-right" />
         </ThemeProvider>
       </body>
     </html>

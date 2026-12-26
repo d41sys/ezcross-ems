@@ -7,7 +7,7 @@ import { useChartTheme } from '@/hooks/use-chart-theme'
 import type { ExplanationArtifact } from '@/types/explanation-artifact'
 import { Alert, ChartCard, Legend, Text } from '@/components/ui'
 import { useExplanationBlocks } from './use-explanation-blocks'
-import { useDispatch } from './use-dispatch'
+import { DISPATCH_FAILED, useDispatch } from './use-dispatch'
 import { DispatchChart } from './dispatch-chart'
 import { ConstraintSlackChart, ObjectiveChart, barChartHeight } from './evidence-charts'
 import { humanize, payloadOf, type ConstraintRow, type ObjectivePayload } from './evidence'
@@ -71,7 +71,7 @@ export function OptimisationEvidence({ artifact, experimentId }: OptimisationEvi
       {noSolverEvidence ? (
         <Alert
           title="Solver evidence not recorded"
-          description={`This run's results carry no per-term objective and no constraint slacks, so there is nothing to decompose.${dispatch.length > 0 ? ' The dispatch schedule below is what the solver produced.' : ''}`}
+          description={`This run's results carry no per-term objective and no constraint slacks, so there is nothing to decompose.${dispatch != null && dispatch.length > 0 ? ' The dispatch schedule below is what the solver produced.' : ''}`}
         />
       ) : (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -103,7 +103,8 @@ export function OptimisationEvidence({ artifact, experimentId }: OptimisationEvi
       </div>
       )}
 
-      {dispatch.length > 0 && (
+      {dispatch === null && <Alert variant="danger" description={DISPATCH_FAILED} />}
+      {dispatch != null && dispatch.length > 0 && (
         <ChartCard title="Dispatch schedule" description="Demand, PV, grid import and battery as scheduled by the solver" height="fill">
           <DispatchChart data={dispatch} height={280} />
         </ChartCard>

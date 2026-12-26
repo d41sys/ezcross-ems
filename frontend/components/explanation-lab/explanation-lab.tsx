@@ -41,6 +41,8 @@ interface ExplanationLabProps {
   onGenerate?: () => Promise<void>
   generating?: boolean
   generationError?: string | null
+  /** The list of stored explanations could not be read, so an empty `artifacts` does not mean there are none. */
+  loadFailed?: boolean
 }
 
 /** Every module in one lab shares a block cache, so each block is requested once. */
@@ -52,7 +54,7 @@ export function ExplanationLab(props: ExplanationLabProps) {
   )
 }
 
-function LabContent({ artifacts, experimentId, onGenerate, generating, generationError }: ExplanationLabProps) {
+function LabContent({ artifacts, experimentId, onGenerate, generating, generationError, loadFailed = false }: ExplanationLabProps) {
   const { data: session } = useSession()
   const token = session?.user?.accessToken
   const [selection, setSelection] = useState<ExplanationSelection>(() => createSelection({ mode: 'guided', scope: 'drivers' }))
@@ -62,7 +64,7 @@ function LabContent({ artifacts, experimentId, onGenerate, generating, generatio
 
   const readyArtifact = artifacts.find(a => a.status === 'ready')
   const blockIds = workloadBlocks(readyArtifact?.workload)
-  const { blocks } = useExplanationBlocks(readyArtifact?.id, [], blockIds)
+  const { blocks, status: blocksStatus, retry: retryBlocks } = useExplanationBlocks(readyArtifact?.id, blockIds)
   const blockList = useMemo(() => blockIds.map(id => blocks[id]).filter(b => b != null), [blockIds, blocks])
 
   /** Recompute = a forced new artifact version from the run's current results. */
@@ -93,9 +95,17 @@ function LabContent({ artifacts, experimentId, onGenerate, generating, generatio
         role="status"
         aria-live="polite"
         icon={<Sparkles aria-hidden="true" />}
-        title={artifacts.length === 0 ? 'No explanation data available yet.' : 'Explanation generation is in progress or failed.'}
+        title={
+          loadFailed
+            ? 'The explanations of this run could not be loaded.'
+            : artifacts.length === 0 ? 'No explanation data available yet.' : 'Explanation generation is in progress or failed.'
+        }
         description={
-          generationError || recomputeError ? <Text as="span" tone="danger" role="alert">{generationError ?? recomputeError}</Text> : undefined
+          generationError || recomputeError ? (
+            <Text as="span" tone="danger" role="alert">{generationError ?? recomputeError}</Text>
+          ) : loadFailed ? (
+            'It may already have one. Reload the page to try again, or generate a new one.'
+          ) : undefined
         }
         action={
           <Button type="button" onClick={() => void (onGenerate ? onGenerate() : recompute())} disabled={busy}>
@@ -107,6 +117,15 @@ function LabContent({ artifacts, experimentId, onGenerate, generating, generatio
     )
   }
 
+  const blocksFailed = blocksStatus === 'error'
+  const blocksAlert = (
+    <Alert
+      variant="danger"
+      title="Part of the evidence could not be loaded"
+      description="What is missing is a loading problem: it does not mean that this run recorded none."
+      action={<Button type="button" size="sm" variant="outline" onClick={retryBlocks}>Retry</Button>}
+    />
+  )
   const isOptimisation = readyArtifact.workload === 'optimisation'
   // A driver block with zero features = the run had no covariates (not missing evidence).
   const noCovariates = blocks.driver_ranking != null && (payloadOf<DriverPayload>(blocks.driver_ranking)?.features?.length ?? 0) === 0
@@ -164,7 +183,7 @@ function LabContent({ artifacts, experimentId, onGenerate, generating, generatio
 
       {selection.mode === 'expert' && !isOptimisation && (
         <>
-          <CohortFilter selected={selection.cohort} onSelect={setCohort} residuals={blocks.residuals} />
+          {blocksFailed ? blocksAlert : <CohortFilter selected={selection.cohort} onSelect={setCohort} residuals={blocks.residuals} />}
           <LinkedTimeSeries selection={selection} artifact={readyArtifact} />
           {noCovariates && (
             <Alert description="This run used no covariates, so input drivers and hourly association do not apply. Error by hour of day is shown instead." />
@@ -196,7 +215,7 @@ function LabContent({ artifacts, experimentId, onGenerate, generating, generatio
               {selection.mode === 'expert' && selection.cohort ? `, scoped to the ${cohortLabel(selection.cohort)} cohort` : ''}.
             </SheetDescription>
           </SheetHeader>
-          <EvidencePanel selection={selection} artifact={readyArtifact} blocks={blockList} />
+          {blocksFailed ? blocksAlert : <EvidencePanel selection={selection} artifact={readyArtifact} blocks={blockList} />}
         </SheetContent>
       </Sheet>
     </div>

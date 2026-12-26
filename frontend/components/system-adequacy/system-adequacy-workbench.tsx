@@ -41,6 +41,7 @@ import {
   TabsTrigger,
   Text,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme } from '@/hooks/use-chart-theme'
 import {
   computeElccSynergy,
@@ -161,7 +162,7 @@ export function SystemAdequacyWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        // Non-blocking: presets remain fully functional without DB environments
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true
@@ -608,7 +609,7 @@ export function SystemAdequacyWorkbench() {
         onValueChange={(value) => setActiveTab(value as StudioTab)}
         className="flex flex-col gap-5"
       >
-        <TabsList className="flex flex-wrap">
+        <TabsList>
           <TabsTrigger value="elcc">ERAA ELCC Synergy</TabsTrigger>
           <TabsTrigger value="ldes">Multi-Week LDES Dunkelflaute</TabsTrigger>
           <TabsTrigger value="wind">IEC 61400 Wind Yield</TabsTrigger>

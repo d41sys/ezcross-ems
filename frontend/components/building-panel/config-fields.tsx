@@ -158,8 +158,9 @@ export interface AppliedProfile {
 export interface ProfileSourceFieldProps {
   title: string
   kind: BuildingProfileKind
-  /** Workspace datasets (`null` while loading). */
+  /** Workspace datasets (`null` while loading, or when loading failed). */
   datasets: readonly Dataset[] | null
+  datasetsFailed?: boolean
   /** Profiles stored for the building, one per kind and year (`null` while loading); the newest is the one shown. */
   stored: readonly BuildingProfileSummary[] | null
   applied: AppliedProfile | null
@@ -181,6 +182,7 @@ export function ProfileSourceField({
   title,
   kind,
   datasets,
+  datasetsFailed = false,
   stored,
   applied,
   applying,
@@ -230,7 +232,7 @@ export function ProfileSourceField({
             disabled={datasets === null || applying || options.length === 0}
           >
             <SelectTrigger id={`${id}-dataset`} aria-label={`${title} dataset`} className="text-xs">
-              <SelectValue placeholder={datasets === null ? 'Loading…' : options.length ? 'Select a dataset' : `No ${NOUN[kind]} CSV datasets yet`} />
+              <SelectValue placeholder={datasetsFailed && datasets === null ? 'Datasets could not be loaded' : datasets === null ? 'Loading…' : options.length ? 'Select a dataset' : `No ${NOUN[kind]} CSV datasets yet`} />
             </SelectTrigger>
             <SelectContent>
               {options.map((d) => (

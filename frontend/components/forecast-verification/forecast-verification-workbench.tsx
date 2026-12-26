@@ -6,6 +6,7 @@ import type { EChartsOption } from 'echarts'
 
 import { EChartsBase } from '@/components/charts/echarts-base'
 import { DashboardPageShell } from '@/components/layout'
+import { showOnlySamples } from '@/components/layout/environments-failed'
 import {
   Alert,
   AlertDescription,
@@ -361,7 +362,7 @@ export function ForecastVerificationWorkbench() {
         setExperiments(forecasting.length > 0 ? forecasting : rows)
       })
       .catch(() => {
-        // Non-blocking: sample presets remain fully functional if experiments list fails
+        if (!cancelled) showOnlySamples('experiments')
       })
     return () => {
       cancelled = true

@@ -125,12 +125,17 @@ const TabsList = React.forwardRef<
       )}
       {...props}
     >
-      {/* Hover surface glides between triggers; horizontal tabs keep it clear of the underline. The vertical rail uses the
-          translucent Hover Wash, so it shows on white and on a tinted block alike. */}
+      {/* Hover surface glides between triggers; horizontal tabs keep it clear of the underline. In the vertical rail the
+          one box rests on the active row in the Selected Wash and moves to the hovered row in the Hover Wash. */}
       <SlidingHighlight
+        active={vertical ? '[data-slot=tabs-trigger][data-state=active]' : undefined}
         items="[data-slot=tabs-trigger]:not([disabled])"
         inset={vertical ? undefined : { top: 4, bottom: 6 }}
-        className={vertical ? 'rounded-md bg-(--surface-hover)' : 'rounded-xs bg-(--surface-200)'}
+        className={
+          vertical
+            ? 'rounded-md bg-(--surface-hover) data-[resting]:bg-(--interactive-selected-bg)'
+            : 'rounded-xs bg-(--surface-200)'
+        }
       />
       {children}
     </TabsPrimitive.List>
@@ -169,16 +174,11 @@ const TabsTrigger = React.forwardRef<HTMLButtonElement, TabsTriggerProps>(
       >
         {Icon ? <Icon aria-hidden="true" /> : null}
         {children}
-        {tabs.value === value && (
+        {!vertical && tabs.value === value && (
           <motion.span
             layoutId={tabs.layoutId}
             aria-hidden="true"
-            className={
-              vertical
-                ? // Vertical rail: the active surface itself glides between rows, in the Selected Wash (DESIGN.md: rows).
-                  'pointer-events-none absolute inset-0 -z-10 rounded-md border border-(--interactive-selected-border) bg-(--interactive-selected-bg)'
-                : 'pointer-events-none absolute inset-x-2.5 bottom-0 h-0.5 rounded-full bg-(--interactive-primary-bg)'
-            }
+            className="pointer-events-none absolute inset-x-2.5 bottom-0 h-0.5 rounded-full bg-(--interactive-primary-bg)"
             transition={reduceMotion ? { duration: 0 } : { duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           />
         )}

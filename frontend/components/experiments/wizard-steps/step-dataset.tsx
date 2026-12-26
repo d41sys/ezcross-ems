@@ -121,6 +121,7 @@ function CardSection({
         type="button"
         variant="ghost"
         onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
         className="flex w-full items-center justify-between px-3 py-2.5 text-left"
       >
         <div>

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Building2, Star, Plus } from '@/components/ui/solar-icons'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui'
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -78,7 +79,9 @@ interface LecDetailDialogProps {
 export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buildingInfo, onBuildingInfoChange }: LecDetailDialogProps) {
   const [tab, setTab] = useState<'parameters' | 'buildings'>('buildings')
   const [params, setParams] = useState<Record<string, unknown>>({})
+  const [paramsFailed, setParamsFailed] = useState(false)
   const [buildings, setBuildings] = useState<Building[]>([])
+  const [buildingsFailed, setBuildingsFailed] = useState(false)
   const [buildingAssetsById, setBuildingAssetsById] = useState<Record<number, Asset[]>>({})
   const [saving, setSaving] = useState(false)
   const [addingBuilding, setAddingBuilding] = useState(false)
@@ -89,10 +92,14 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
 
     getLecParameters(token, lec.id)
       .then((r) => {
-        if (!cancelled) setParams(r.parameters)
+        if (cancelled) return
+        setParams(r.parameters)
+        setParamsFailed(false)
       })
       .catch(() => {
-        if (!cancelled) setParams({})
+        if (cancelled) return
+        setParams({})
+        setParamsFailed(true)
       })
 
     getBuildings(token, envId)
@@ -100,6 +107,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
         const lecBuildings = all.filter((b) => lec.building_ids.includes(b.id))
         if (cancelled) return
         setBuildings(lecBuildings)
+        setBuildingsFailed(false)
 
         const assetEntries = await Promise.all(
           lecBuildings.map(async (building) => {
@@ -116,6 +124,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
       .catch(() => {
         if (!cancelled) {
           setBuildings([])
+          setBuildingsFailed(true)
           setBuildingAssetsById({})
         }
       })
@@ -312,8 +321,12 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
                           <EmptyState
                             size="compact"
                             icon={<Building2 className="size-4" />}
-                            title="No buildings yet"
-                            description="Add a building to start sharing assets in this community."
+                            title={buildingsFailed ? 'Buildings could not be loaded' : 'No buildings yet'}
+                            description={
+                              buildingsFailed
+                                ? 'Close this dialog and open it again in a moment.'
+                                : 'Add a building to start sharing assets in this community.'
+                            }
                           />
                         </TableCell>
                       </TableRow>
@@ -325,6 +338,13 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
 
               <TabsContent value="parameters" className="m-0">
                 <div className="flex max-w-sm flex-col gap-4">
+                  {paramsFailed ? (
+                    <Alert
+                      variant="danger"
+                      title="Parameters could not be loaded"
+                      description="Saving is off so the stored values stay as they are. Close this dialog and open it again in a moment."
+                    />
+                  ) : null}
                   <Field>
                     <FieldLabel htmlFor="lec-community-type">Energy community type</FieldLabel>
                     <Select
@@ -371,7 +391,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
                     placeholder="NL-1"
                   />
                   <div>
-                    <Button size="sm" onClick={() => void handleSaveParams()} loading={saving}>
+                    <Button size="sm" onClick={() => void handleSaveParams()} loading={saving} disabled={paramsFailed}>
                       {saving ? 'Saving...' : 'Save parameters'}
                     </Button>
                   </div>

@@ -44,6 +44,7 @@ import {
   Text,
   TransformerWorkbenchIcon,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import { useChartTheme, withAlpha } from '@/hooks/use-chart-theme'
 import { getEnvironments, type Environment } from '@/lib/api/environments'
 import {
@@ -195,7 +196,7 @@ export function HeavyIndustryOffshoreWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        // Non-blocking: presets remain runnable without DB hydration
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true

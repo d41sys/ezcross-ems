@@ -50,7 +50,7 @@ import {
   type MetricMeta,
 } from './results/run-data'
 import { modelLabel } from './forecast-options'
-import { RunComparison, type RunComparisonProps } from './run-comparison'
+import { RUNS_FAILED, RunComparison, type RunComparisonProps } from './run-comparison'
 
 /** The four tiles: icon, unit and quality tone from the result page's metric table (WQL is a 0–1 loss). */
 const METRICS: { id: ForecastMetric; meta: MetricMeta }[] = [
@@ -236,7 +236,11 @@ export function LatestRunCard({ token, unit, ...comparison }: LatestRunCardProps
       </CardHeader>
       <CardContent>
         {!latest ? (
-          <EmptyState variant="dashed" size="compact" icon={<Columns3 />} description="Press Run forecast: the newest run shows here with its metrics and forecast." />
+          comparison.runsFailed && runs.length === 0 ? (
+            <Alert variant="danger" description={RUNS_FAILED} />
+          ) : (
+            <EmptyState variant="dashed" size="compact" icon={<Columns3 />} description="Press Run forecast: the newest run shows here with its metrics and forecast." />
+          )
         ) : active ? (
           <div role="status" className="flex items-center gap-4">
             <Spinner variant="matrix" size="md" ariaLabel={`Run ${latest.experiment_id} in progress`} />

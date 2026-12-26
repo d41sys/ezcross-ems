@@ -556,8 +556,9 @@ function Result({
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-start justify-between gap-4 border-b border-(--border-subtle) px-4 py-3">
-        <div className="flex min-w-0 flex-col gap-1">
+      {/* The title keeps a readable width: with no room beside it, the actions go under it. */}
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-(--border-subtle) px-4 py-3">
+        <div className="flex min-w-0 flex-[1_1_16rem] flex-col gap-1">
           <div className="flex min-h-7 flex-wrap items-center gap-x-2.5 gap-y-1">
             <Text as="h2" variant="heading">
               {run ? run.name : site.environment.name}

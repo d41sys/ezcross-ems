@@ -92,29 +92,11 @@ const Slider = React.forwardRef<HTMLDivElement, SliderProps>(
             />
           </SliderPrimitive.Track>
           <SliderPrimitive.Thumb
-            aria-label="Slider thumb"
+            aria-label={ariaLabelledBy ? undefined : (label ?? 'Slider thumb')}
+            aria-labelledby={ariaLabelledBy}
             className="block size-5 cursor-grab rounded-full border-2 border-(--interactive-primary-bg) bg-(--surface-bg) transition-transform active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50"
           />
         </SliderPrimitive.Root>
-        <input
-          type="range"
-          value={activeValue}
-          min={min}
-          max={max}
-          step={step}
-          disabled={disabled}
-          aria-label={label}
-          aria-labelledby={ariaLabelledBy}
-          tabIndex={-1}
-          onChange={(event) => {
-            const next = Number(event.target.value)
-            if (!isControlled) {
-              setInternalValue(next)
-            }
-            onChange?.(next)
-          }}
-          className="sr-only"
-        />
       </div>
     )
   },

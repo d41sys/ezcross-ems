@@ -47,7 +47,9 @@ import {
   TabsList,
   TabsTrigger,
   Text,
+  toast,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   DHN_SAMPLE_PRESETS,
   SECTOR_SAMPLE_PRESETS,
@@ -211,7 +213,7 @@ export function MultiEnergyWorkbench() {
         if (active) setEnvironments(list)
       })
       .catch(() => {
-        if (active) setEnvironments([])
+        if (active) showEnvironmentsFailed()
       })
     return () => {
       active = false
@@ -231,7 +233,11 @@ export function MultiEnergyWorkbench() {
         }
       })
       .catch(() => {
-        if (active) setBuildings([])
+        if (!active) return
+        setBuildings([])
+        toast.error('The buildings of this environment could not be loaded', {
+          description: 'Enter the floor area by hand, or reload the page to try again.',
+        })
       })
     return () => {
       active = false

@@ -19,8 +19,10 @@ export interface ForecastProfileSourceProps {
   /** Identifies this building's source of the profile; the forecast task it makes is bound to it. */
   binding: string
   datasets: readonly Dataset[] | null
-  /** Every forecast task (`null` while loading). */
+  datasetsFailed?: boolean
+  /** Every forecast task (`null` while loading, or when loading failed). */
   tasks: readonly ForecastTask[] | null
+  tasksFailed?: boolean
   onTaskSaved: (task: ForecastTask) => void
   onDatasetCreated: (dataset: Dataset) => void
   /** Upload the run's values as the building's profile. */
@@ -33,7 +35,7 @@ export interface ForecastProfileSourceProps {
  * profile. A run that covers less (the usual scored window) is charted but never padded or repeated
  * into a year, so it cannot be imported.
  */
-export function ForecastProfileSource({ kind, token, context, binding, datasets, tasks, onTaskSaved, onDatasetCreated, onImport, disabled }: ForecastProfileSourceProps) {
+export function ForecastProfileSource({ kind, token, context, binding, datasets, datasetsFailed, tasks, tasksFailed, onTaskSaved, onDatasetCreated, onImport, disabled }: ForecastProfileSourceProps) {
   return (
     <ForecastRunner
       forecastType={FORECAST_TYPE[kind]}
@@ -41,7 +43,9 @@ export function ForecastProfileSource({ kind, token, context, binding, datasets,
       taskName={`${context} · ${NOUN[kind]} profile`}
       binding={binding}
       datasets={datasets}
+      datasetsFailed={datasetsFailed}
       tasks={tasks}
+      tasksFailed={tasksFailed}
       onTaskSaved={onTaskSaved}
       onDatasetCreated={onDatasetCreated}
       disabled={disabled}

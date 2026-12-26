@@ -64,6 +64,8 @@ const ASSET_DOTS = [
   { type: 'HEAT_PUMP', name: 'heat pump', colour: 'var(--node-heat-pump)' },
 ]
 const BAR = 'rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--surface-bg)]'
+/** A pill with buttons: 1px border + 2px inset, so the buttons' corners are 5px. Long building names are cut inside it. */
+const ACTION_BAR = `${BAR} pointer-events-auto flex max-w-full items-center gap-1 p-0.5 [&_[data-slot=button]]:min-w-0 [&_[data-slot=button]]:max-w-56 [&_[data-slot=button]]:rounded-[5px]`
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -591,7 +593,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
         {search && (
           <div role="region" aria-label="Search results" aria-live="polite" className={cn(BAR, 'max-h-72 overflow-y-auto p-1 text-xs shadow-none')}>
             {matches.map((place) => (
-              <Button key={place.id} variant="ghost" size="bare" className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1.5 text-left text-xs whitespace-normal" disabled={!view} onClick={() => flyToPlace(place)}>
+              <Button key={place.id} variant="ghost" size="bare" className="h-auto w-full justify-start gap-2 rounded-md px-2 py-1.5 text-left text-xs whitespace-normal active:scale-100" disabled={!view} onClick={() => flyToPlace(place)}>
                 <MapPin aria-hidden="true" className="size-3.5" />
                 <span>
                   {place.name}
@@ -652,15 +654,15 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
         )
       })}
 
-      {/* Positioned beside the bottom-right zoom controls so bottom-left view toggle and suggestions popover never collide with map status pills. */}
-      <div className="pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+3rem)] bottom-2.5 left-[calc(var(--side-w,0px)+14rem)] z-10 flex flex-col items-end gap-1.5 text-[11px] text-[var(--text-default)]">
+      {/* Beside the bottom-right zoom controls and clear of the bottom-left view toggle and suggestions; on a phone there is no room beside those, so the pills stand above them. */}
+      <div className="pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+3rem)] bottom-2.5 left-[calc(var(--side-w,0px)+14rem)] z-10 flex flex-col items-end gap-1.5 text-[11px] text-[var(--text-default)] max-sm:bottom-12 max-sm:left-[calc(var(--side-w,0px)+0.625rem)]">
         {note && (
           <p role={coverage.kind === 'error' && !loading ? 'alert' : 'status'} className={cn(BAR, 'px-2.5 py-1 text-center')}>
             {note}
           </p>
         )}
         {addError && (
-          <div role="alert" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+          <div role="alert" className={ACTION_BAR}>
             <span className="pl-2">The building could not be added: {addError}</span>
             <Button variant="ghost" size="sm" onClick={() => setAddError(null)}>
               Dismiss
@@ -670,7 +672,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
         {adding ? (
           <p role="status" className={cn(BAR, 'px-2.5 py-1')}>Adding the building…</p>
         ) : candidate ? (
-          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+          <div className={ACTION_BAR}>
             <span className="px-2">Selected map building</span>
             <Button variant="ghost" size="icon" aria-label="Selected map building actions" aria-haspopup="menu" onClick={(event) => {
               const box = event.currentTarget.getBoundingClientRect()
@@ -680,15 +682,15 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
             </Button>
           </div>
         ) : placing ? (
-          <div role="status" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            <span className="px-2">{detailed ? `Click the building on the map that is ${placing.name}.` : `Click the spot on the map where ${placing.name} stands.`}</span>
+          <div role="status" className={ACTION_BAR}>
+            <span className="min-w-0 px-2 wrap-anywhere">{detailed ? `Click the building on the map that is ${placing.name}.` : `Click the spot on the map where ${placing.name} stands.`}</span>
             <Button variant="ghost" size="sm" onClick={() => setPlacingId(null)}>
               Cancel
             </Button>
           </div>
         ) : selected ? (
-          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            {!pointOf(selected) && <span className="pl-2">{selected.name} is not on the map yet.</span>}
+          <div className={ACTION_BAR}>
+            {!pointOf(selected) && <span className="min-w-0 pl-2 wrap-anywhere">{selected.name} is not on the map yet.</span>}
             <Button
               variant="ghost"
               size="sm"
@@ -698,7 +700,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
               }}
             >
               <MapPin aria-hidden="true" className="size-3.5" />
-              {pointOf(selected) ? `Move ${selected.name} on the map` : 'Place on the map'}
+              <span className="truncate">{pointOf(selected) ? `Move ${selected.name} on the map` : 'Place on the map'}</span>
             </Button>
             {onNodeContextMenu && (
               <Button
@@ -716,14 +718,14 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
             )}
           </div>
         ) : unplaced.length > 0 ? (
-          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            <span className="pl-2">Not on the map:</span>
+          <div className={cn(ACTION_BAR, 'flex-wrap')}>
+            <span className="pl-2 whitespace-nowrap">Not on the map:</span>
             {unplaced.slice(0, UNPLACED_SHOWN).map((b) => (
-              <Button key={b.id} variant="ghost" size="sm" onClick={() => onNodeSelect(`building-${b.id}`)}>
-                {b.name}
+              <Button key={b.id} variant="ghost" size="sm" title={b.name} onClick={() => onNodeSelect(`building-${b.id}`)}>
+                <span className="truncate">{b.name}</span>
               </Button>
             ))}
-            {unplaced.length > UNPLACED_SHOWN && <span className="px-2 text-[var(--text-muted)]">and {unplaced.length - UNPLACED_SHOWN} more</span>}
+            {unplaced.length > UNPLACED_SHOWN && <span className="px-2 whitespace-nowrap text-[var(--text-muted)]">and {unplaced.length - UNPLACED_SHOWN} more</span>}
           </div>
         ) : !home ? (
           <p className={cn(BAR, 'px-2.5 py-1')}>Use Search in the toolbar to find an address, then right-click a mapped building to add and configure it.</p>

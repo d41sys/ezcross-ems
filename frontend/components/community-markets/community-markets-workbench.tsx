@@ -46,6 +46,7 @@ import {
   Text,
   WarningWorkbenchIcon,
 } from '@/components/ui'
+import { showEnvironmentsFailed } from '@/components/layout/environments-failed'
 import {
   getEnvironments,
   simulateP2PAuction,
@@ -157,7 +158,7 @@ export function CommunityMarketsWorkbench() {
         if (!cancelled) setEnvironments(list)
       })
       .catch(() => {
-        if (!cancelled) setEnvironments([])
+        if (!cancelled) showEnvironmentsFailed()
       })
     return () => {
       cancelled = true
