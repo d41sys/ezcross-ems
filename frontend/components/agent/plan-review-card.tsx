@@ -55,6 +55,8 @@ export function PlanReviewCard({ plan, cards, onApprove }: PlanReviewCardProps) 
     }
   }
 
+  const blocked = awaiting && Boolean(onApprove) && blocking.length > 0
+
   return (
     <AgentBlock
       title="Experiment plan"
@@ -63,78 +65,61 @@ export function PlanReviewCard({ plan, cards, onApprove }: PlanReviewCardProps) 
         <>
           <div className="flex items-center gap-1.5">
             <AgentStatusGlyph tone={state.tone} />
-            <Text as="span" className="whitespace-nowrap text-eyebrow-sm text-(--text-soft)">
+            <Text as="span" size="xs" tone="soft" className="whitespace-nowrap">
               {state.label}
             </Text>
           </div>
-          <Text as="span" size="xs" mono tone="muted" className="whitespace-nowrap">
-            v{plan.version} · {plan.content_hash.slice(0, 7)}
+          <Text as="span" size="xs" tone="muted" title={`Content hash ${plan.content_hash}`} className="whitespace-nowrap tabular-nums">
+            v{plan.version}
           </Text>
         </>
       }
       footer={
-        <div className="flex w-full min-w-0 flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Text as="span" variant="caption" className="whitespace-nowrap">
-              <Text as="span" mono tone="default">
-                {confirmed}/{cards.length}
-              </Text>{' '}
-              inputs confirmed
+        <div className="flex w-full min-w-0 items-end gap-3">
+          <div className="flex min-h-7 min-w-0 flex-1 flex-col justify-center gap-0.5 py-1 pl-2">
+            <Text as="span" variant="caption" className="tabular-nums">
+              {confirmed}/{cards.length} inputs confirmed
             </Text>
-            {plan.state === 'approved' ? (
-              <Text as="span" variant="caption" tone="success" weight="medium" className="ml-auto flex items-center gap-1.5 whitespace-nowrap">
-                <Check className="size-3.5" aria-hidden="true" />
-                Plan approved
-              </Text>
-            ) : (
-              awaiting &&
-              onApprove &&
-              blocking.length === 0 && (
-                <Button type="button" size="sm" loading={approving} className="ml-auto" onClick={() => void approve()}>
-                  {!approving && <Check aria-hidden="true" />}
-                  Approve
-                </Button>
-              )
-            )}
-          </div>
-          {awaiting && onApprove && blocking.length > 0 && (
-            <>
-              <Text
-                as="span"
-                id={`plan-${plan.id}-blocked`}
-                variant="caption"
-                tone="danger"
-                className="w-full whitespace-normal break-words"
-              >
+            {blocked && (
+              <Text as="span" id={`plan-${plan.id}-blocked`} variant="caption" tone="danger" className="wrap-anywhere">
                 Fix {blocking.join(', ')}
               </Text>
-              <div className="flex justify-end">
-                <Button
-                  type="button"
-                  size="sm"
-                  loading={approving}
-                  disabled
-                  aria-describedby={`plan-${plan.id}-blocked`}
-                  onClick={() => void approve()}
-                >
-                  {!approving && <Check aria-hidden="true" />}
-                  Approve
-                </Button>
-              </div>
-            </>
+            )}
+          </div>
+          {plan.state === 'approved' ? (
+            <Text as="span" variant="caption" tone="success" weight="medium" className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap pr-2">
+              <Check className="size-3.5" aria-hidden="true" />
+              Plan approved
+            </Text>
+          ) : (
+            awaiting &&
+            onApprove && (
+              <Button
+                type="button"
+                size="sm"
+                className="shrink-0"
+                loading={approving}
+                disabled={blocked}
+                aria-describedby={blocked ? `plan-${plan.id}-blocked` : undefined}
+                onClick={() => void approve()}
+              >
+                {!approving && <Check aria-hidden="true" />}
+                Approve
+              </Button>
+            )
           )}
         </div>
       }
     >
-      <dl className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-2 px-3 py-3">
+      <dl className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-2 p-3">
         {rows.map(row => (
           <div key={row.label} className="contents">
-            <Text as="dt" variant="eyebrow" className="leading-5">
+            <Text as="dt" size="sm" tone="muted" className="leading-5">
               {row.label}
             </Text>
             <dd className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5">
               {row.values.map(value => (
-                <Text key={value} as="span" size="xs" mono tone="default" className="leading-5">
+                <Text key={value} as="span" size="sm" tone="default" className="leading-5 wrap-anywhere">
                   {value}
                 </Text>
               ))}

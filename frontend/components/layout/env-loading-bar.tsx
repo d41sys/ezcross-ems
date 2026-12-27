@@ -39,7 +39,7 @@ export function EnvLoadingBar() {
       {/* Floating top bar silhouette */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-2.5 right-2.5 left-[calc(var(--side-w,0px)+0.625rem)] flex items-center justify-between gap-2"
+        className="pointer-events-none absolute top-2.5 right-[calc(var(--agent-w,0px)+0.625rem)] left-[calc(var(--side-w,0px)+0.625rem)] flex items-center justify-between gap-2"
       >
         <div className="flex h-7 items-center gap-2 rounded-full border border-(--border-subtle) bg-(--surface-bg) px-3">
           <Skeleton className="size-1.5 rounded-full" />

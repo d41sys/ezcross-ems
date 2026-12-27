@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DRAIN_MS, MIN_CPS, resumeFrom, stepReveal, type RevealState } from '@/lib/agent/smooth-text'
+import { DRAIN_MS, MIN_CPS, resumeFrom, stepReveal, wordEnd, type RevealState } from '@/lib/agent/smooth-text'
 
 const run = (target: number, ms: number, from: RevealState = { shown: 0, carry: 0 }) => {
   let state = from
@@ -23,6 +23,15 @@ describe('stepReveal', () => {
   it('never goes backwards and stops at the target', () => {
     expect(stepReveal({ shown: 10, carry: 0.4 }, 10, 16)).toMatchObject({ shown: 10, carry: 0 })
     expect(stepReveal({ shown: 3, carry: 0 }, 10, 0).shown).toBe(3)
+  })
+})
+
+describe('wordEnd', () => {
+  it('runs to the end of the word the reveal stands in, and stays between words', () => {
+    expect(wordEnd('I will check', 4)).toBe(6)
+    expect(wordEnd('I will check', 7)).toBe(7)
+    expect(wordEnd('I will check', 8)).toBe(12)
+    expect(wordEnd('I will', 0)).toBe(0)
   })
 })
 

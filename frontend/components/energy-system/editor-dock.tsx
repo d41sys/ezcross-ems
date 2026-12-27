@@ -145,7 +145,7 @@ export function EditorDock({
 
   return (
     <div
-      className="pointer-events-none absolute top-14 right-2.5 bottom-14 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-start gap-2"
+      className="pointer-events-none absolute top-14 right-[calc(var(--agent-w,0px)+0.625rem)] bottom-14 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-start gap-2"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented || !shownTab) return
         event.stopPropagation()

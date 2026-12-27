@@ -4,6 +4,7 @@
 
 ### Features
 
+* **agent:** new look for the agent chat. It floats on the map as a conversation and a composer, and the map keeps its size when the chat opens. The steps of a run fold under one line when it has answered, a finished forecast is shown as a card with its chart, and one open question is answered with one click. An approval lists what the tool will run with (#543).
 * **agent:** `search_papers` returns `also_matched`, the papers that matched but did not fit the token budget, and searches inside one of them with `reference_id`, so a paper hidden by a long paper that filled the budget is listed and the agent can search inside it (ragkit 0.5.0, #288).
 
 ### Bug Fixes

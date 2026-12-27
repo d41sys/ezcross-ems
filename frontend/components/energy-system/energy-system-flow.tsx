@@ -669,7 +669,7 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
           showInteractive={false}
           style={{
             ...CONTROLS_STYLE,
-            ...(controlsRightPx != null ? { right: controlsRightPx } : {}),
+            right: `calc(var(--agent-w, 0px) + ${controlsRightPx ?? 0}px)`,
             ...(controlsBottomPx != null ? { bottom: controlsBottomPx } : {}),
           }}
           className="transition-[right,bottom] duration-150 [&_button]:size-7!"
@@ -700,7 +700,7 @@ export const EnergySystemFlow = React.memo(function EnergySystemFlow({
           showResultsOverlay={activeResultsOverlay}
           hasResultsData={hasResultsData}
           onToggleResultsOverlay={handleToggleResultsOverlay}
-          className="absolute bottom-2.5 right-14 z-30"
+          className="absolute bottom-2.5 right-[calc(var(--agent-w,0px)+3.5rem)] z-30"
         />
       )}
 

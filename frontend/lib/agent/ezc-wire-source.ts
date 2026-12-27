@@ -44,7 +44,7 @@ type Emit = (frame: AgentFrame) => void
 
 /* ── Frame mapping (HostFrame → AgentFrame) ─────────────────────────── */
 
-const APPROVAL_ARGS_MAX = 160
+const APPROVAL_ARGS_MAX = 4000
 
 /** One assistant error turn plus the matching notice and `agent_end`: how a failed turn reads in the drawer. */
 function failureFrames(message: string, id: string): AgentFrame[] {

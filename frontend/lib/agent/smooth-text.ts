@@ -43,6 +43,15 @@ export function stepReveal(state: RevealState, targetLength: number, dtMs: numbe
   return { shown, carry: shown === targetLength ? 0 : budget - whole, target: targetLength, cps }
 }
 
+/** End of the word the reveal stands in, so that words appear whole. */
+export function wordEnd(text: string, shown: number): number {
+  if (shown <= 0) return 0
+  if (shown >= text.length) return text.length
+  if (/\s/.test(text[shown - 1]!)) return shown
+  const rest = text.slice(shown).search(/\s/)
+  return rest === -1 ? text.length : shown + rest
+}
+
 /**
  * Where to resume when the text the reveal was following changes.
  * Keeps progress when the new text extends what was shown; restarts otherwise

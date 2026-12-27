@@ -6,6 +6,20 @@ import { QuestionsCard } from '@/components/agent/questions-card'
 const questions = ['Which month should the study cover?', 'Which site?', 'Battery size?']
 
 describe('QuestionsCard', () => {
+  it('lists what an approval will run with, and Allow answers it at once', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn(async () => {})
+    const question =
+      'Allow create_forecast_task? Arguments: {"name":"Load Eindhoven. Q1?","horizon_hours":40}. Reply "approve" to run it or "deny" to block it.'
+    render(<QuestionsCard questions={[question]} onSubmit={onSubmit} />)
+
+    expect(screen.getByText('Allow create forecast task?')).toBeInTheDocument()
+    expect(screen.getByText('Load Eindhoven. Q1?')).toBeInTheDocument()
+    expect(screen.getByText('horizon hours').nextElementSibling).toHaveTextContent('40')
+    await user.click(screen.getByRole('button', { name: 'Allow create_forecast_task' }))
+    expect(onSubmit).toHaveBeenCalledWith([{ question, answer: 'approve' }])
+  })
+
   it('Enter steps through the tabs to Review and sends answered pairs in one call', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn(async () => {})

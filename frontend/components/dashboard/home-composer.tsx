@@ -622,7 +622,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               aria-label="Attach file"
               title="Attach CSV, JSON, PDF, or image"
               onClick={filePicker.open}
-              className="size-7 rounded-lg text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+              className="size-7 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
             >
               <AttachFileIcon aria-hidden="true" className="size-4" />
             </Button>
@@ -635,7 +635,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
               aria-pressed={listening}
               title={listening ? 'Stop listening' : 'Speak prompt'}
               onClick={toggleMic}
-              className={`size-7 rounded-lg ${
+              className={`size-7 rounded-md ${
                 listening
                   ? 'border border-(--interactive-selected-border) bg-(--interactive-selected-bg) text-(--accent-text)'
                   : 'text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)'
@@ -652,7 +652,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                   size="icon-sm"
                   aria-label="Example prompts"
                   title="Example prompts"
-                  className="size-7 rounded-lg text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
+                  className="size-7 rounded-md text-(--text-muted) hover:bg-(--surface-subtle) hover:text-(--text-default)"
                 >
                   <ExamplesIdeaIcon aria-hidden="true" className="size-4" />
                 </Button>
@@ -704,7 +704,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             type="submit"
             size="icon-sm"
             variant={empty || isOpen ? 'secondary' : 'default'}
-            className="size-7 shrink-0 rounded-lg"
+            className="size-7 shrink-0 rounded-md"
             aria-label={pending ? 'Queue for the AI agent' : 'Send to the AI agent'}
             aria-keyshortcuts="Enter"
             title="Enter sends, Shift+Enter starts a new line"
@@ -787,7 +787,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                       onClick={() => pickPrompt(preset.prompt)}
                       className="group flex h-full w-full items-start justify-start gap-2.5 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) p-2.5 text-left transition-colors duration-150 hover:border-(--interactive-selected-border) hover:bg-(--interactive-selected-bg)"
                     >
-                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)">
+                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-(--interactive-selected-border) bg-(--surface-bg) text-(--accent-text)">
                         <Icon className="size-3.5" aria-hidden="true" />
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -819,7 +819,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
                       onClick={() => pickPrompt(card.prompt)}
                       className="group flex h-full w-full items-start justify-start gap-2.5 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) p-2.5 text-left transition-colors duration-150 hover:border-(--border-default) hover:bg-(--surface-bg)"
                     >
-                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg border border-(--border-default) bg-(--surface-bg) text-(--text-soft) transition-colors group-hover:border-(--interactive-selected-border) group-hover:text-(--accent-text)">
+                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border border-(--border-default) bg-(--surface-bg) text-(--text-soft) transition-colors group-hover:border-(--interactive-selected-border) group-hover:text-(--accent-text)">
                         <Icon className="size-3.5" aria-hidden="true" />
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">

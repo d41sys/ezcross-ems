@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChevronRight } from '@/components/ui/solar-icons'
 import { Text } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -17,29 +17,50 @@ export function AgentChevron({ open, className }: { open: boolean; className?: s
 
 export type AgentStatusTone = 'done' | 'active' | 'pending' | 'warning' | 'failed' | 'idle'
 
-const GLYPH_TONE: Record<AgentStatusTone, string> = {
-  done: 'border-(--success-solid) bg-(--success-solid)',
-  active: 'border-(--accent-text)',
-  pending: 'border-dashed border-(--text-muted)',
-  warning: 'border-(--warning-solid) bg-(--warning-solid)',
-  failed: 'border-(--danger-solid) bg-(--danger-solid)',
-  idle: 'border-(--text-muted)',
+const MARK: Record<Exclude<AgentStatusTone, 'active' | 'pending'>, { disc: string; ink: string; path: string }> = {
+  done: { disc: 'fill-(--success-surface)', ink: 'text-(--success-foreground)', path: 'M4.9 8.3l2.1 2.1 4.1-4.5' },
+  warning: { disc: 'fill-(--warning-surface)', ink: 'text-(--warning-foreground)', path: 'M8 4.6v4M8 11.2v.1' },
+  failed: { disc: 'fill-(--danger-surface)', ink: 'text-(--danger-foreground)', path: 'M5.8 5.8l4.4 4.4M10.2 5.8l-4.4 4.4' },
+  idle: { disc: 'fill-(--surface-subtle)', ink: 'text-(--text-muted)', path: 'M5.4 8h5.2' },
 }
 
-/** 10px status mark: filled = settled, ring = in progress (pulsing), dashed = waiting. */
+/**
+ * 16px status mark: a tick, cross, bar or exclamation on a tinted disc once settled, a turning ring
+ * while it runs, a dashed ring while it waits. The mark draws itself when the state changes in view.
+ */
 export function AgentStatusGlyph({ tone, className }: { tone: AgentStatusTone; className?: string }) {
+  const [first] = useState(tone)
+  const changed = tone !== first
   return (
-    <span aria-hidden="true" className={cn('relative flex size-2.5 shrink-0', className)}>
-      {tone === 'active' && (
-        <span className="absolute inset-0 rounded-full bg-(--accent-text) opacity-40 motion-safe:animate-ping" />
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      data-tone={tone}
+      className={cn('size-4 shrink-0', className)}
+    >
+      {tone === 'active' ? (
+        <g className="origin-center text-(--accent-text) motion-safe:animate-spin">
+          <circle cx="8" cy="8" r="6.25" stroke="var(--border-strong)" />
+          <circle cx="8" cy="8" r="6.25" pathLength="100" strokeDasharray="28 100" stroke="currentColor" />
+        </g>
+      ) : tone === 'pending' ? (
+        <circle cx="8" cy="8" r="6.25" strokeDasharray="2.4 2.5" stroke="var(--text-muted)" />
+      ) : (
+        <g key={tone} className={cn('origin-center', MARK[tone].ink, changed && 'agent-pop')}>
+          <circle cx="8" cy="8" r="8" className={MARK[tone].disc} />
+          <path d={MARK[tone].path} pathLength="1" stroke="currentColor" className={changed ? 'agent-draw' : undefined} />
+        </g>
       )}
-      <span className={cn('relative size-2.5 rounded-full border-[1.5px] transition-[background-color,border-color]', AGENT_MOTION, GLYPH_TONE[tone])} />
-    </span>
+    </svg>
   )
 }
 
 export interface AgentBlockProps {
-  /** Mono eyebrow title, e.g. "Inputs", "Experiment plan". */
+  /** What the card is about, e.g. "Inputs", "Experiment plan". */
   title: ReactNode
   icon?: ReactNode
   /** Right side of the header: counts, version, hash (render numbers with text-numeric). */
@@ -52,28 +73,28 @@ export interface AgentBlockProps {
   'aria-label'?: string
 }
 
+/**
+ * Card in the thread: a tinted tray that holds the title and the actions, with the content on a white
+ * sheet inset 4px in it (12px corners outside, 8px inside, so the curves run parallel).
+ */
 export function AgentBlock({ title, icon, meta, header, footer, children, className, ...rest }: AgentBlockProps) {
   return (
     <section
       data-slot="agent-block"
       aria-label={rest['aria-label']}
-      className={cn('overflow-hidden rounded-lg border border-(--border-default) bg-(--surface-bg)', className)}
+      className={cn('flex flex-col rounded-lg bg-(--surface-subtle) p-1', className)}
     >
       {header ?? (
-        <header className="flex h-10 items-center gap-2 border-b border-(--border-subtle) px-3">
+        <header className="flex h-8 shrink-0 items-center gap-2 px-2">
           {icon && <span className="flex text-(--text-muted) [&_svg]:size-3.5" aria-hidden="true">{icon}</span>}
-          <Text as="h3" variant="eyebrow" className="whitespace-nowrap">
+          <Text as="h3" variant="body" weight="medium" className="whitespace-nowrap">
             {title}
           </Text>
           {meta && <div className="ml-auto flex min-w-0 items-center gap-2">{meta}</div>}
         </header>
       )}
-      {children}
-      {footer && (
-        <footer className="flex items-center gap-2 border-t border-(--border-subtle) px-3 py-2">
-          {footer}
-        </footer>
-      )}
+      <div className="overflow-hidden rounded-md bg-(--surface-bg)">{children}</div>
+      {footer && <footer className="flex items-center gap-2 pt-1">{footer}</footer>}
     </section>
   )
 }

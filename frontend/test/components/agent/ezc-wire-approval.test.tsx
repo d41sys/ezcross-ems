@@ -73,7 +73,7 @@ describe('ezc-wire approvals in the drawer', () => {
   it('shows the card while the run stays busy, and a composer submit queues instead of sending a prompt', async () => {
     const { socket, store, user } = await mountWithPendingApproval()
 
-    expect(await screen.findByRole('tablist', { name: 'Questions' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Questions' })).toBeInTheDocument()
     expect(store.getSnapshot().working).toBe(true)
     expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument()
 
@@ -88,7 +88,6 @@ describe('ezc-wire approvals in the drawer', () => {
     const question = (await screen.findAllByRole('textbox')).find(el => el.getAttribute('aria-label')?.includes('run_experiment'))!
 
     await user.type(question, 'yes{Enter}')
-    await user.click(screen.getByRole('button', { name: 'Send answers' }))
 
     await waitFor(() => expect(socket.framesOf('approve')).toEqual([{ t: 'approve', id: 'call-1' }]))
     expect(store.getSnapshot().working).toBe(true)
@@ -97,13 +96,13 @@ describe('ezc-wire approvals in the drawer', () => {
 
   it('Stop while the card is shown sends abort, and the card goes away on agent_end', async () => {
     const { socket, store, user } = await mountWithPendingApproval()
-    await screen.findByRole('tablist', { name: 'Questions' })
+    await screen.findByRole('region', { name: 'Questions' })
 
     await user.click(screen.getByRole('button', { name: 'Stop' }))
     expect(socket.framesOf('abort')).toHaveLength(1)
 
     socket.receive({ t: 'event', event: { type: 'agent_end' } })
-    await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Questions' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Questions' })).toBeNull())
     expect(store.getSnapshot().working).toBe(false)
   })
 })

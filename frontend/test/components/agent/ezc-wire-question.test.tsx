@@ -104,7 +104,6 @@ describe('ezc-wire ask_user questions in the drawer', () => {
     socket.receive(modelQuestion('call-1'))
 
     await user.type(await screen.findByLabelText(MODEL_QUESTION), 'the one from last week{Enter}')
-    await user.click(screen.getByRole('button', { name: 'Send answers' }))
 
     await waitFor(() => expect(socket.framesOf('answer')).toEqual([{ t: 'answer', id: 'call-1', custom: 'the one from last week' }]))
   })
@@ -127,9 +126,9 @@ describe('ezc-wire ask_user questions in the drawer', () => {
     socket.receive(modelQuestion('call-1'))
     await screen.findByRole('group', { name: 'Options' })
     expect(store.getSnapshot().questions).toEqual([MODEL_QUESTION])
-    expect(screen.getAllByRole('tablist', { name: 'Questions' })).toHaveLength(1)
+    expect(screen.getAllByRole('region', { name: 'Questions' })).toHaveLength(1)
 
     socket.receive({ t: 'question-end', id: 'call-1' })
-    await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Questions' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Questions' })).toBeNull())
   })
 })

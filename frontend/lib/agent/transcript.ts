@@ -170,3 +170,87 @@ export function collectUnpairedToolResults(
   }
   return out
 }
+
+/** A user message, or a note of the host. */
+export interface TranscriptNote {
+  kind: 'note'
+  entry: AgentEntry
+}
+
+/** What the agent did after one message: the steps it took, then its answer. */
+export interface TranscriptRun {
+  kind: 'run'
+  /** Stable from before the first step to after the answer. */
+  id: string
+  steps: AgentEntry[]
+  /** Tool calls within `steps`. */
+  calls: ToolCallContent[]
+  /** The closing message: text without tool calls. `null` while the agent works, or when it stopped before one. */
+  answer: AgentEntry | null
+  /** From the message to the answer; `null` when either time is missing. */
+  durationS: number | null
+}
+
+/** The entry that opened the run in progress at `index`, so a run keeps its id when the window cuts it. */
+export function runOpener(entries: readonly AgentEntry[], index: number): AgentEntry | null {
+  for (let i = index - 1; i >= 0; i--) {
+    const entry = entries[i]!
+    if (entry.type !== 'message' || entry.message.role === 'user') return entry
+  }
+  return null
+}
+
+const messageTime = (entry: AgentEntry | null): number | null =>
+  entry?.type === 'message' && entry.message.timestamp > 0 ? entry.message.timestamp : null
+
+/**
+ * Splits a thread into notes and runs. The last item is always a run, empty until the agent starts,
+ * so that what it does next has a place that does not move.
+ */
+export function groupTranscript(
+  entries: readonly AgentEntry[],
+  before: AgentEntry | null = null,
+): (TranscriptNote | TranscriptRun)[] {
+  const out: (TranscriptNote | TranscriptRun)[] = []
+  let opener = before
+  let steps: AgentEntry[] = []
+
+  const close = () => {
+    const last = steps.at(-1)
+    const closing =
+      last?.type === 'message' &&
+      last.message.role === 'assistant' &&
+      last.message.content.some(block => block.type === 'text' && block.text.trim() !== '') &&
+      !last.message.content.some(block => block.type === 'toolCall')
+    const answer = closing ? last : null
+    const taken = answer ? steps.slice(0, -1) : steps
+    const from = messageTime(opener)
+    const to = messageTime(answer)
+    out.push({
+      kind: 'run',
+      id: `run-${opener?.id ?? 'start'}`,
+      steps: taken,
+      calls: taken.flatMap(entry =>
+        entry.type === 'message' && entry.message.role === 'assistant'
+          ? entry.message.content.filter((block): block is ToolCallContent => block.type === 'toolCall')
+          : [],
+      ),
+      answer,
+      durationS: from !== null && to !== null && to > from ? (to - from) / 1000 : null,
+    })
+    steps = []
+  }
+
+  for (const entry of entries) {
+    if (entry.type === 'message' && entry.message.role === 'toolResult') continue
+    if (entry.type === 'message' && entry.message.role === 'assistant') {
+      steps.push(entry)
+      continue
+    }
+    if (steps.length > 0) close()
+    out.push({ kind: 'note', entry })
+    opener = entry
+  }
+  close()
+  return out
+}

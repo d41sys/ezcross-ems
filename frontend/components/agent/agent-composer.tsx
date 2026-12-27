@@ -17,7 +17,8 @@ export const AGENT_PROMPT_SUGGESTIONS = [
 ]
 
 /**
- * Codex-style composer: one rounded field with an auto-growing prompt and a footer row that holds what
+ * Codex-style composer: one rounded field with an auto-growing prompt, the messages that wait above it, and a
+ * footer row that holds what
  * the next answer depends on (model, effort) on the left, and the context meter with Send on the right.
  * Enter sends, Shift+Enter inserts a newline; Enter never sends mid-IME-composition. While the agent
  * works, Enter queues a follow-up (sent after `agent_end`) and Send becomes Stop when the source can abort.
@@ -67,9 +68,13 @@ export function AgentComposer() {
   const canStop = working && capabilities.abort
 
   return (
-    <div className="shrink-0">
+    // 16px outside, 8px controls: 1px frame and 7px of room keep the two curves parallel.
+    <div
+      data-slot="agent-composer"
+      className="shrink-0 rounded-2xl border border-(--border-default) bg-(--surface-bg) p-[7px]"
+    >
       {queue.length > 0 && (
-        <div role="group" aria-label="Queued messages" className="mb-2 flex flex-wrap items-center gap-1.5">
+        <div role="group" aria-label="Queued messages" className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
           <Text as="span" variant="caption">
             {queuePaused ? 'Queue paused' : `${queue.length} queued`}
           </Text>
@@ -98,7 +103,7 @@ export function AgentComposer() {
           e.preventDefault()
           void submit()
         }}
-        className="@container flex flex-col gap-1 rounded-lg border border-(--border-default) bg-(--surface-bg) p-1"
+        className="@container flex flex-col gap-1.5"
       >
         <Textarea
           ref={inputRef}
@@ -122,7 +127,7 @@ export function AgentComposer() {
           }}
           placeholder="Ask the agent to plan an experiment…"
           aria-label="Agent message input"
-          className="max-h-[calc(8lh+1rem)] min-h-8 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-2 pb-0 pt-1.5 leading-relaxed shadow-none focus-visible:border-0 focus-visible:ring-0"
+          className="max-h-[calc(8lh+1rem)] min-h-8 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-2 pb-0 pt-1 leading-relaxed shadow-none focus-visible:border-0 focus-visible:ring-0"
         />
         <div className="flex items-center gap-1">
           <AgentModelPicker side="top" />
@@ -130,7 +135,7 @@ export function AgentComposer() {
           <AgentContextMeter />
           {canStop ? (
             <Button type="button" size="icon-sm" aria-label="Stop" onClick={() => void abort()} className="shrink-0">
-              <Square aria-hidden="true" className="size-2.5! fill-current" strokeWidth={0} />
+              <Square aria-hidden="true" className="agent-pop size-2.5! fill-current" strokeWidth={0} />
             </Button>
           ) : working || hasPendingApproval ? (
             <Button
@@ -157,7 +162,7 @@ export function AgentComposer() {
               title="Enter sends, Shift+Enter starts a new line"
               className="shrink-0"
             >
-              {!pending && <ArrowUp aria-hidden="true" />}
+              {!pending && <ArrowUp aria-hidden="true" className="agent-pop" />}
             </Button>
           )}
         </div>

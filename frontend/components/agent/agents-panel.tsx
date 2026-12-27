@@ -146,7 +146,7 @@ function parseSpecialistEvents(events: readonly AgentEvent[]): SpecialistSnapsho
 
 /** Flat full-height header action: same hover for the toggle and Cancel, no press scale. */
 const HEADER_ACTION =
-  'h-full rounded-none font-normal hover:bg-(--surface-hover) active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0'
+  'h-full rounded-md font-normal hover:bg-(--surface-hover) active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0'
 
 /**
  * Reshaped specialists panel following omp's AgentsPanel model.
@@ -214,27 +214,24 @@ export function AgentsPanel({
     <AgentBlock
       title="Specialist activity"
       header={
-        <div className="flex h-10 items-stretch">
+        <div className="flex h-8 items-stretch gap-1">
           <Button
             type="button"
             variant="bare"
             size="bare"
             onClick={() => setExpanded(prev => !prev)}
-            className={cn(HEADER_ACTION, 'min-w-0 flex-1 justify-start gap-2 px-3')}
+            className={cn(HEADER_ACTION, 'min-w-0 flex-1 justify-start gap-2 px-2')}
             aria-expanded={expanded}
             aria-controls={listId}
             aria-label={`Specialist activity: ${completed}/${total} completed`}
           >
             <AgentChevron open={expanded} />
             <AgentStatusGlyph tone={active ? 'active' : entries.some(e => e.status === 'failed') ? 'failed' : 'done'} />
-            <Text as="span" variant="eyebrow">
+            <Text as="span" variant="body" weight="medium">
               Specialist activity
             </Text>
             <Text as="span" variant="caption" className="ml-auto whitespace-nowrap">
-              <Text as="span" mono tone="default">
-                {completed}/{total}
-              </Text>{' '}
-              completed
+              {completed}/{total} completed
             </Text>
           </Button>
           {active && onCancel && (
@@ -243,7 +240,7 @@ export function AgentsPanel({
               variant="bare"
               size="bare"
               onClick={onCancel}
-              className={cn(HEADER_ACTION, 'shrink-0 border-l border-(--border-subtle) px-3 text-xs text-(--danger-foreground)')}
+              className={cn(HEADER_ACTION, 'shrink-0 px-2.5 text-xs text-(--danger-foreground)')}
               aria-label="Cancel all specialists"
             >
               Cancel
@@ -253,7 +250,7 @@ export function AgentsPanel({
       }
     >
       {/* Progress hairline: completed share of all specialists. */}
-      <div className="h-px bg-(--border-subtle)" aria-hidden="true">
+      <div className="relative -mt-px h-px bg-(--border-subtle)" aria-hidden="true">
         <div
           className={cn('h-px bg-(--accent-text) transition-[width]', AGENT_MOTION)}
           style={{ width: `${(completed / total) * 100}%` }}
@@ -278,12 +275,12 @@ export function AgentsPanel({
               </Button>
               <div className="flex items-center gap-2">
                 <AgentStatusGlyph tone={STATUS_TONE[selectedEntry.status]} />
-                <Text as="span" size="xs" mono tone="default" truncate>
+                <Text as="span" size="xs" tone="default" truncate>
                   {selectedEntry.taskName}
                 </Text>
                 <Text
                   as="span"
-                  className={cn('whitespace-nowrap text-eyebrow-sm transition-colors', AGENT_MOTION, STATUS_TEXT[selectedEntry.status])}
+                  className={cn('whitespace-nowrap text-xs transition-colors', AGENT_MOTION, STATUS_TEXT[selectedEntry.status])}
                 >
                   {selectedEntry.status}
                 </Text>
@@ -297,40 +294,40 @@ export function AgentsPanel({
               <div className="flex flex-wrap items-center gap-4 text-xs">
                 {selectedEntry.usage?.tokens !== undefined && (
                   <div className="flex items-center gap-1.5">
-                    <Text as="span" size="2xs" mono tone="muted">
+                    <Text as="span" size="xs" tone="muted">
                       tok
                     </Text>
-                    <Text as="span" size="xs" mono tone="default">
+                    <Text as="span" size="xs" tone="default">
                       {fmtTokens(selectedEntry.usage.tokens)}
                     </Text>
                   </div>
                 )}
                 {selectedEntry.usage?.cost !== undefined && (
                   <div className="flex items-center gap-1.5">
-                    <Text as="span" size="2xs" mono tone="muted">
+                    <Text as="span" size="xs" tone="muted">
                       cost
                     </Text>
-                    <Text as="span" size="xs" mono tone="default">
+                    <Text as="span" size="xs" tone="default">
                       {fmtCost(selectedEntry.usage.cost)}
                     </Text>
                   </div>
                 )}
                 {computeElapsed(selectedEntry) && (
                   <div className="flex items-center gap-1.5">
-                    <Text as="span" size="2xs" mono tone="muted">
+                    <Text as="span" size="xs" tone="muted">
                       time
                     </Text>
-                    <Text as="span" size="xs" mono tone="default">
+                    <Text as="span" size="xs" tone="default">
                       {computeElapsed(selectedEntry)}
                     </Text>
                   </div>
                 )}
                 {selectedEntry.attempt !== undefined && (
                   <div className="flex items-center gap-1.5">
-                    <Text as="span" size="2xs" mono tone="muted">
+                    <Text as="span" size="xs" tone="muted">
                       attempt
                     </Text>
-                    <Text as="span" size="xs" mono tone="default">
+                    <Text as="span" size="xs" tone="default">
                       {selectedEntry.attempt}
                     </Text>
                   </div>
@@ -341,7 +338,7 @@ export function AgentsPanel({
             <div className="flex flex-col gap-2">
               {selectedEntry.purpose && (
                 <div className="flex flex-col gap-0.5">
-                  <Text as="span" variant="eyebrow" tone="muted">
+                  <Text as="span" size="xs" tone="muted">
                     Purpose
                   </Text>
                   <Text variant="caption" tone="default" leading="relaxed">
@@ -352,7 +349,7 @@ export function AgentsPanel({
 
               {selectedEntry.summary && (
                 <div className="flex flex-col gap-0.5">
-                  <Text as="span" variant="eyebrow" tone="muted">
+                  <Text as="span" size="xs" tone="muted">
                     Summary
                   </Text>
                   <Text variant="caption" tone="soft" leading="relaxed">
@@ -363,7 +360,7 @@ export function AgentsPanel({
 
               {selectedEntry.error && (
                 <div className="flex flex-col gap-0.5">
-                  <Text as="span" variant="eyebrow" tone="danger">
+                  <Text as="span" size="xs" tone="danger">
                     Error
                   </Text>
                   <Alert variant="danger">{selectedEntry.error}</Alert>
@@ -379,7 +376,7 @@ export function AgentsPanel({
 
               {selectedEvents.length > 0 && (
                 <div className="flex flex-col gap-1.5 pt-2">
-                  <Text as="span" variant="eyebrow" tone="muted">
+                  <Text as="span" size="xs" tone="muted">
                     Event log ({selectedEvents.length})
                   </Text>
                   <ol className="flex flex-col gap-1 rounded-md bg-(--surface-subtle) p-2 text-2xs">
@@ -420,7 +417,7 @@ export function AgentsPanel({
                     {index < entries.length - 1 && (
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute bottom-0 left-[16px] top-[26px] z-10 w-px bg-(--border-subtle)"
+                        className="pointer-events-none absolute -bottom-2 left-[19.5px] top-[28px] z-10 w-px bg-(--border-subtle)"
                       />
                     )}
                     <Button
@@ -429,28 +426,28 @@ export function AgentsPanel({
                       size="bare"
                       data-slot="specialist-row"
                       onClick={() => handleSelect(entry.id || entry.taskName)}
-                      className="group relative flex w-full items-start gap-3 px-3 py-2 text-left font-normal hover:bg-transparent"
+                      className="group relative flex w-full items-start gap-3 px-3 py-2 text-left font-normal hover:bg-transparent active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0"
                       aria-label={`View details for ${entry.taskName}: ${entry.status}`}
                     >
-                      <AgentStatusGlyph tone={STATUS_TONE[entry.status]} className="mt-1 shrink-0" />
+                      <AgentStatusGlyph tone={STATUS_TONE[entry.status]} className="shrink-0" />
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <div className="flex items-baseline gap-2">
-                          <Text as="span" size="xs" mono tone="default" truncate>
+                          <Text as="span" size="xs" tone="default" truncate>
                             {entry.taskName}
                           </Text>
                           <Text
                             as="span"
-                            className={cn('whitespace-nowrap text-eyebrow-sm transition-colors', AGENT_MOTION, STATUS_TEXT[entry.status])}
+                            className={cn('whitespace-nowrap text-xs transition-colors', AGENT_MOTION, STATUS_TEXT[entry.status])}
                           >
                             {entry.status}
                           </Text>
                           {entry.status === 'retrying' && entry.attempt !== undefined && (
-                            <Text as="span" size="xs" mono tone="muted">
+                            <Text as="span" size="xs" tone="muted">
                               attempt {entry.attempt}
                             </Text>
                           )}
                           {elapsed && (
-                            <Text as="span" size="xs" mono tone="muted" className="ml-auto">
+                            <Text as="span" size="xs" tone="muted" className="ml-auto">
                               {elapsed}
                             </Text>
                           )}
@@ -472,7 +469,7 @@ export function AgentsPanel({
                         )}
                       </div>
                       <ChevronRight
-                        className="mt-1 size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-opacity group-hover:opacity-100"
+                        className="mt-px size-3.5 shrink-0 text-(--text-muted) opacity-0 transition-opacity group-hover:opacity-100"
                         aria-hidden="true"
                       />
                     </Button>

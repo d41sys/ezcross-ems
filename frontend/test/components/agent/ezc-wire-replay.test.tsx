@@ -89,7 +89,7 @@ describe('ezc-wire drawer replay', () => {
 
     expect(await screen.findByText('Forecast Innova')).toBeInTheDocument()
     expect(screen.getByText('Checking the dataset first.')).toBeInTheDocument()
-    expect(screen.getAllByRole('tablist', { name: 'Questions' })).toHaveLength(1)
+    expect(screen.getAllByRole('region', { name: 'Questions' })).toHaveLength(1)
   })
 
   it('New conversation sends new_session without reconnecting and clears the drawer when the host confirms', async () => {

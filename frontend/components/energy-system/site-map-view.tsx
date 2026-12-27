@@ -556,7 +556,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
 
   // MapLibre's stylesheet is unlayered, so only `!` utilities win over it: the credit moves left of the zoom stack and takes the theme's colours
   const credit = '[&_.maplibregl-ctrl-bottom-right]:right-[calc(var(--map-right-inset,0px)+3rem)]! [&_.maplibregl-ctrl-attrib]:bg-[var(--surface-bg)]! [&_.maplibregl-ctrl-attrib]:text-[var(--text-muted)]! [&_.maplibregl-ctrl-attrib_a]:text-[var(--text-muted)]!'
-  const insetStyle = { '--map-right-inset': rightInsetPx > 0 ? `${rightInsetPx}px` : '0px' } as CSSProperties
+  const insetStyle = { '--map-right-inset': `calc(var(--agent-w, 0px) + ${Math.max(rightInsetPx, 0)}px)` } as CSSProperties
   return (
     <div style={insetStyle} className={cn('relative size-full overflow-hidden bg-[var(--surface-subtle)]', credit, className)} role="group" aria-label={summary}>
       {/* MapLibre makes its container position: relative, so the size cannot come from inset-0 */}
@@ -653,7 +653,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
       })}
 
       {/* Positioned beside the bottom-right zoom controls so bottom-left view toggle and suggestions popover never collide with map status pills. */}
-      <div className="pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+3rem)] bottom-2.5 left-[calc(var(--side-w,0px)+14rem)] z-10 flex flex-col items-end gap-1.5 text-[11px] text-[var(--text-default)]">
+      <div className="pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+3rem)] bottom-2.5 left-[calc(var(--side-w,0px)+17rem)] z-10 flex flex-col items-end gap-1.5 text-[11px] text-[var(--text-default)]">
         {note && (
           <p role={coverage.kind === 'error' && !loading ? 'alert' : 'status'} className={cn(BAR, 'px-2.5 py-1 text-center')}>
             {note}

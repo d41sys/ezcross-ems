@@ -736,10 +736,10 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                     'absolute z-40 transition-[right,bottom] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none max-sm:hidden',
                     !showSimulationPanel && 'bottom-2.5',
                     inspectedBuilding && !showSimulationPanel
-                      ? 'right-[460px]'
+                      ? 'right-[calc(var(--agent-w,0px)+460px)]'
                       : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
-                        ? 'right-[380px]'
-                        : 'right-14',
+                        ? 'right-[calc(var(--agent-w,0px)+380px)]'
+                        : 'right-[calc(var(--agent-w,0px)+3.5rem)]',
                   )}
                   style={floatingToolbarStyle}
                   onUndo={handleSchematicUndo}
@@ -806,7 +806,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 {selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu && (
                   <motion.div
                     key={`properties-${selectedNodeId}`}
-                    className="absolute top-14 right-2.5 z-20"
+                    className="absolute top-14 right-[calc(var(--agent-w,0px)+0.625rem)] z-20"
                     initial={reduceMotion ? false : { opacity: 0, x: 14, scale: 0.99 }}
                     animate={{ opacity: 1, x: 0, scale: 1 }}
                     exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 10, scale: 0.99 }}
@@ -831,7 +831,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   <motion.aside
                     key={`building-inspector-${inspectedBuilding.id}`}
                     aria-label="Selection"
-                    className="absolute top-14 right-2.5 bottom-2.5 z-30 flex w-[400px] max-w-[calc(100%-var(--side-w,0px)-4rem)] flex-col overflow-clip"
+                    className="absolute top-14 right-[calc(var(--agent-w,0px)+0.625rem)] bottom-2.5 z-30 flex w-[400px] max-w-[calc(100%-var(--side-w,0px)-var(--agent-w,0px)-4rem)] flex-col overflow-clip"
                     initial={reduceMotion ? false : { opacity: 0, x: 18, scale: 0.992 }}
                     animate={{ opacity: 1, x: 0, scale: 1 }}
                     exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 14, scale: 0.992 }}
@@ -866,7 +866,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 {showSimulationPanel && (
                   <motion.div
                     key="simulation-panel"
-                    className="pointer-events-none absolute right-2.5 bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-50"
+                    className="pointer-events-none absolute right-[calc(var(--agent-w,0px)+0.625rem)] bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-50"
                     initial={reduceMotion ? false : { opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 12 }}
