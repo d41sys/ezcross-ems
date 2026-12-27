@@ -192,6 +192,23 @@ describe('ezc-wire fixture parity', () => {
   })
 })
 
+describe('context usage', () => {
+  const state = (contextUsage?: unknown) => ({ t: 'state', state: { isStreaming: false, queuedMessageCount: 0, contextUsage } })
+
+  it('follows what the host reports, and drops a count it cannot use', async () => {
+    const { store, socket } = await ready()
+    const usage = () => store.getSnapshot().contextUsage
+    expect(usage()).toBeNull()
+    socket.receive(state({ tokens: 48_200, contextWindow: 272_000, percent: 17.7 }))
+    expect(usage()).toEqual({ tokens: 48_200, contextWindow: 272_000 })
+    socket.receive(state({ tokens: 48_200, contextWindow: 0, percent: null }))
+    expect(usage()).toBeNull()
+    socket.receive(state({ tokens: 60_000, contextWindow: 272_000, percent: 22 }))
+    socket.receive(state())
+    expect(usage()).toBeNull()
+  })
+})
+
 describe('reload replay (host-replay.ndjson)', () => {
   const replay = ndjson('host-replay.ndjson')
   const [welcomeLine, midTool, approvalLine, midStream, finalReply, afterNew] = replay as [string, string, string, string, string, string]

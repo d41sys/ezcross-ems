@@ -30,6 +30,8 @@ export interface Usage {
 	cacheWrite: number;
 	totalTokens: number;
 	cost: UsageCost;
+	/** How full the conversation is, when the agent behind the model keeps it and says so. */
+	context?: { used: number; size: number };
 }
 
 export interface Model<TApi extends Api = Api> {

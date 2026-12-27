@@ -3,7 +3,7 @@
 
 import { useId, useState, type ReactNode } from 'react'
 import { z } from 'zod'
-import { Badge, Button, Collapse, Text, SlidingHighlight } from '@/components/ui'
+import { Badge, Button, CheckWorkbenchIcon, Collapse, Text, SlidingHighlight } from '@/components/ui'
 import { formatDuration } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { AgentChevron, AgentStatusGlyph } from '../agent-primitives'
@@ -49,9 +49,16 @@ export function ToolCallList({ children, className }: { children: ReactNode; cla
   )
 }
 
+/** `list_simulation_runs` → "List simulation runs". */
+function toolLabel(name: string): string {
+  const words = name.replaceAll(/[_-]+/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
 /**
- * Codex tool row: status glyph · mono name · renderer summary · outcome chip ·
- * duration · chevron. Open: intent, then the renderer body. While running the
+ * Codex tool row: status · name · renderer summary · outcome chip · duration ·
+ * chevron, packed to the left. A call that went well gets a quiet tick; only
+ * one that runs, waits or went wrong is coloured. Open: intent, then the renderer body. While running the
  * partial output tail streams under the row.
  */
 export function ToolView({ name, args: rawArgs, result, running = false, partialResult, intent, defaultOpen = false, host }: ToolViewProps) {
@@ -61,6 +68,7 @@ export function ToolView({ name, args: rawArgs, result, running = false, partial
   const status = toolStatus(running, result)
   const outcome = toolOutcome(result)
   const chip = outcomeChip(status, outcome)
+  const tone = toolTone(status, outcome)
   const durationS = toolDuration(result)
   const renderer = resolveToolRenderer(name, result)
   const props: ToolRenderProps = {
@@ -88,13 +96,19 @@ export function ToolView({ name, args: rawArgs, result, running = false, partial
         aria-controls={bodyId}
         aria-label={`Tool call: ${name} (${toolStatusLabel(status, outcome)})`}
         title={trimmedIntent || undefined}
-        className="-mx-1.5 h-8 justify-start gap-2 rounded-md px-1.5 font-normal active:scale-100 focus-visible:ring-offset-0"
+        className="-mx-1.5 h-7 justify-start gap-2 rounded-md px-1.5 font-normal active:scale-100 focus-visible:ring-offset-0"
       >
-        <AgentStatusGlyph tone={toolTone(status, outcome)} />
-        <Text as="span" size="xs" mono tone="default" className="shrink-0 whitespace-nowrap">
-          {name}
+        <span className="flex size-3.5 shrink-0 items-center justify-center">
+          {tone === 'done' ? (
+            <CheckWorkbenchIcon aria-hidden="true" className="size-3.5! text-(--text-muted)" />
+          ) : (
+            <AgentStatusGlyph tone={tone} />
+          )}
+        </span>
+        <Text as="span" size="xs" tone="soft" className="shrink-0 whitespace-nowrap">
+          {toolLabel(name)}
         </Text>
-        <span className="flex min-w-0 flex-1 items-center overflow-hidden">
+        <span className="flex min-w-0 items-center overflow-hidden empty:hidden">
           <renderer.Summary {...props} />
         </span>
         {chip && (
@@ -107,11 +121,11 @@ export function ToolView({ name, args: rawArgs, result, running = false, partial
             {formatDuration(durationS)}
           </Text>
         )}
-        <AgentChevron open={open} />
+        <AgentChevron open={open} className="size-3!" />
       </Button>
 
       <Collapse open={open} id={bodyId} lazy scrollIntoViewOnOpen>
-        <div className="flex flex-col gap-2 pb-2 pl-4.5 pt-1">
+        <div className="flex flex-col gap-2 pb-2 pl-5.5 pt-1">
           {trimmedIntent && (
             <Text variant="caption" tone="soft" leading="relaxed" data-slot="tool-intent">
               {trimmedIntent}
@@ -129,7 +143,7 @@ export function ToolView({ name, args: rawArgs, result, running = false, partial
           tone="muted"
           data-slot="tool-partial"
           aria-live="polite"
-          className="mb-1 ml-4.5 flex max-h-24 flex-col justify-end overflow-hidden whitespace-pre-wrap break-words border-l border-(--border-subtle) pl-2 leading-relaxed"
+          className="mb-1 ml-5.5 flex max-h-24 flex-col justify-end overflow-hidden whitespace-pre-wrap break-words border-l border-(--border-subtle) pl-2 leading-relaxed"
         >
           <span>{tail}</span>
         </Text>

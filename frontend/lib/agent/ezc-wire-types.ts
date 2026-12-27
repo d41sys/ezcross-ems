@@ -232,7 +232,7 @@ function parseModels(value: unknown): ModelOption[] {
 function parseState(value: unknown): HostSessionState | null {
   if (!isRec(value) || typeof value.isStreaming !== 'boolean') return null
   const signIn = parseSignIn(value.signIn)
-  const { model } = value
+  const { model, contextUsage: usage } = value
   return {
     isStreaming: value.isStreaming,
     queuedMessageCount: isNum(value.queuedMessageCount) ? value.queuedMessageCount : 0,
@@ -242,6 +242,9 @@ function parseState(value: unknown): HostSessionState | null {
       : {}),
     ...(isStr(value.thinkingLevel) ? { thinkingLevel: value.thinkingLevel } : {}),
     models: parseModels(value.models),
+    ...(isRec(usage) && isNum(usage.tokens) && isNum(usage.contextWindow) && usage.contextWindow > 0
+      ? { contextUsage: { tokens: usage.tokens, contextWindow: usage.contextWindow, percent: isNum(usage.percent) ? usage.percent : null } }
+      : {}),
     ...(signIn ? { signIn } : {}),
   }
 }

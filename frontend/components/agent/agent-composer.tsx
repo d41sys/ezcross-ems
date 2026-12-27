@@ -2,23 +2,14 @@
 // Adapted from oh-my-pi collab-web packages/collab-web/src/components/shell/Composer.tsx (MIT, © Mario Zechner / Stencil Labs)
 
 import { useLayoutEffect, useRef } from 'react'
-import { ArrowBigUp, ArrowUp, CornerDownLeft, Lightbulb, Square } from '@/components/ui/solar-icons'
+import { ArrowUp, Square } from '@/components/ui/solar-icons'
 import { shouldSubmitOnEnter } from '@/lib/agent/composer'
-import {
-  Badge,
-  Button,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  Kbd,
-  Text,
-  Textarea,
-} from '@/components/ui'
+import { Badge, Button, Text, Textarea } from '@/components/ui'
+import { AgentContextMeter } from './agent-context-meter'
 import { AgentModelPicker } from './agent-model-picker'
 import { useAgent } from './agent-provider'
 
-/** Starter prompts: the empty drawer lists them, the composer offers them as examples. */
+/** Starter prompts: an empty conversation lists them, Home offers them as examples. */
 export const AGENT_PROMPT_SUGGESTIONS = [
   'Compare MILP and rule-based dispatch for July',
   'Size a battery for peak shaving at a 630 kW connection',
@@ -26,13 +17,10 @@ export const AGENT_PROMPT_SUGGESTIONS = [
 ]
 
 /**
- * Codex-style composer: one rounded field with an auto-growing prompt and a
- * footer row — quiet secondary controls on the left (key hints when there is
- * room), the model and a round send button on the right. Enter sends,
- * Shift+Enter inserts a newline; Enter never sends mid-IME-composition.
- * While the agent works, Enter queues a
- * follow-up (sent after `agent_end`) and the send button becomes Stop when the
- * source can abort.
+ * Codex-style composer: one rounded field with an auto-growing prompt and a footer row that holds what
+ * the next answer depends on (model, effort) on the left, and the context meter with Send on the right.
+ * Enter sends, Shift+Enter inserts a newline; Enter never sends mid-IME-composition. While the agent
+ * works, Enter queues a follow-up (sent after `agent_end`) and Send becomes Stop when the source can abort.
  */
 export function AgentComposer() {
   const {
@@ -79,7 +67,7 @@ export function AgentComposer() {
   const canStop = working && capabilities.abort
 
   return (
-    <div className="shrink-0 px-4 pb-4 pt-2">
+    <div className="shrink-0">
       {queue.length > 0 && (
         <div role="group" aria-label="Queued messages" className="mb-2 flex flex-wrap items-center gap-1.5">
           <Text as="span" variant="caption">
@@ -110,11 +98,11 @@ export function AgentComposer() {
           e.preventDefault()
           void submit()
         }}
-        className="@container flex flex-col rounded-(--radius-sm) border border-(--border-default) bg-(--surface-bg)"
+        className="@container flex flex-col gap-1 rounded-lg border border-(--border-default) bg-(--surface-bg) p-1"
       >
         <Textarea
           ref={inputRef}
-          rows={2}
+          rows={1}
           value={draft}
           onChange={e => setDraft(e.target.value)}
           onCompositionStart={() => {
@@ -134,54 +122,12 @@ export function AgentComposer() {
           }}
           placeholder="Ask the agent to plan an experiment…"
           aria-label="Agent message input"
-          className="max-h-[calc(8lh+1rem)] min-h-16 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-4 pb-1 pt-3 leading-relaxed shadow-none focus-visible:border-0 focus-visible:ring-0"
+          className="max-h-[calc(8lh+1rem)] min-h-8 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-2 pb-0 pt-1.5 leading-relaxed shadow-none focus-visible:border-0 focus-visible:ring-0"
         />
-        <div className="flex items-center gap-2 pb-2 pl-2 pr-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                aria-label="Example prompts"
-                className="h-7 gap-1.5 px-2.5 text-(--text-muted) [&_svg]:size-3.5"
-              >
-                <Lightbulb aria-hidden="true" />
-                Examples
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="top" className="max-w-80">
-              {AGENT_PROMPT_SUGGESTIONS.map(suggestion => (
-                <DropdownMenuItem
-                  key={suggestion}
-                  className="whitespace-normal py-1.5 leading-snug"
-                  onSelect={() => {
-                    setDraft(suggestion)
-                    inputRef.current?.focus()
-                  }}
-                >
-                  {suggestion}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <Text as="div" variant="caption" aria-hidden="true" className="hidden items-center gap-1 whitespace-nowrap @lg:flex">
-            <Kbd>
-              <CornerDownLeft />
-            </Kbd>
-            send
-            <Kbd className="ml-1.5">
-              <ArrowBigUp />
-              <CornerDownLeft />
-            </Kbd>
-            new line
-          </Text>
-
-          <div className="ml-auto flex min-w-0">
-            <AgentModelPicker side="top" className="h-7" />
-          </div>
-
+        <div className="flex items-center gap-1">
+          <AgentModelPicker side="top" />
+          <div className="flex-1" />
+          <AgentContextMeter />
           {canStop ? (
             <Button type="button" size="icon-sm" aria-label="Stop" onClick={() => void abort()} className="shrink-0">
               <Square aria-hidden="true" className="size-2.5! fill-current" strokeWidth={0} />
@@ -190,6 +136,7 @@ export function AgentComposer() {
             <Button
               type="submit"
               size="icon-sm"
+              variant="secondary"
               disabled
               aria-label="Send message"
               aria-description={hasPendingApproval ? 'Answer the pending approval request first' : 'Waiting for the agent'}
@@ -202,6 +149,7 @@ export function AgentComposer() {
             <Button
               type="submit"
               size="icon-sm"
+              variant={draft.trim() ? 'default' : 'secondary'}
               loading={pending}
               disabled={!draft.trim()}
               aria-label="Send message"

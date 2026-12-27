@@ -51,8 +51,8 @@ export { FileDiffCard } from './file-diff-card'
 /*
  * Transcript grammar (OpenAI Codex app):
  * - user turns are right-aligned quiet bubbles; assistant turns are unboxed
- *   prose led by a status dot;
- * - while working, one status line ("Thinking…") sits at the end of the
+ *   prose on the same left edge as their tool rows;
+ * - while working, one status line ("Working…") sits at the end of the
  *   thread; free-form reasoning is never rendered (untrusted payload), only
  *   the sanitised summary behind a plain 'Thought for Xs' row;
  * - structured output (inputs, plan) renders as an `AgentBlock` cell:
@@ -159,15 +159,6 @@ function ReasoningRow({ summary, durationS }: { summary?: string | null; duratio
   )
 }
 
-function TurnDot({ tone }: { tone: 'accent' | 'danger' }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn('mt-[9px] size-1.5 shrink-0 rounded-full', tone === 'danger' ? 'bg-(--danger-solid)' : 'bg-(--accent-text)')}
-    />
-  )
-}
-
 function AssistantBody({
   message,
   results,
@@ -198,22 +189,19 @@ function AssistantBody({
     >
       <ReasoningRow summary={reasoning?.summary} durationS={reasoning?.durationS} />
       {(text.length > 0 || pending) && (
-        <div className="flex w-full gap-3">
-          <TurnDot tone={isError && !pending ? 'danger' : 'accent'} />
-          <div className="min-w-0 flex-1">
-            {typing ? (
-              <StreamingAgentMarkdown
-                text={healWithStreamCaret(visible)}
-                className={cn(visible.length === 0 && 'min-h-[1lh]', isError && 'text-(--danger-foreground)')}
-              />
-            ) : text.length > 0 ? (
-              <AgentMarkdown text={text.replaceAll(STREAM_CARET, '')} className={cn(isError && 'text-(--danger-foreground)')} />
-            ) : null}
-          </div>
+        <div className="min-w-0">
+          {typing ? (
+            <StreamingAgentMarkdown
+              text={healWithStreamCaret(visible)}
+              className={cn(visible.length === 0 && 'min-h-[1lh]', isError && 'text-(--danger-foreground)')}
+            />
+          ) : text.length > 0 ? (
+            <AgentMarkdown text={text.replaceAll(STREAM_CARET, '')} className={cn(isError && 'text-(--danger-foreground)')} />
+          ) : null}
         </div>
       )}
       {toolBlocks.length > 0 && (
-        <ToolCallList className="pl-4.5">
+        <ToolCallList>
           {toolBlocks.map(block => toolViewFromCall(block, results, active, pending))}
         </ToolCallList>
       )}
@@ -283,10 +271,7 @@ export function AgentTurn({
     >
       <ReasoningRow summary={model.reasoning_summary} durationS={model.reasoning_duration_s} />
       {model.content.length > 0 && (
-        <div className="flex w-full gap-3">
-          <TurnDot tone={isError ? 'danger' : 'accent'} />
-          <AgentMarkdown text={model.content} className={cn('min-w-0 flex-1', isError && 'text-(--danger-foreground)')} />
-        </div>
+        <AgentMarkdown text={model.content} className={cn(isError && 'text-(--danger-foreground)')} />
       )}
       {showStop && (
         <StopChip
@@ -300,73 +285,30 @@ export function AgentTurn({
   )
 }
 
-const REASONING_STAGES = [
-  'Reading active environment & run context',
-  'Inspecting dispatch signals and constraints',
-  'Synthesizing engineering analysis',
-] as const
-
-/**
- * Working / Model Reasoning block at the end of the thread (Claude / DeepSeek / OpenAI reasoning style):
- * shows a pulsing emerald indicator, shimmering "Reasoning…" header with live elapsed seconds,
- * and a calm vertical reasoning rail cycling through progressive analysis stages until tokens arrive.
- */
-export function AgentThinking({ label = 'Reasoning' }: { label?: string }) {
-  const [elapsedMs, setElapsedMs] = useState(0)
+/** Working line at the end of the thread until the answer or a tool row takes over: what is known, and for how long. */
+export function AgentThinking({ label = 'Working' }: { label?: string }) {
+  const [seconds, setSeconds] = useState(0)
 
   useEffect(() => {
     const start = performance.now()
-    const timer = window.setInterval(() => {
-      setElapsedMs(performance.now() - start)
-    }, 250)
+    const timer = window.setInterval(() => setSeconds(Math.round((performance.now() - start) / 1000)), 1000)
     return () => window.clearInterval(timer)
   }, [])
 
-  const stageIndex = Math.min(REASONING_STAGES.length - 1, Math.floor(elapsedMs / 1800))
-  const seconds = (elapsedMs / 1000).toFixed(1)
-
   return (
-    <div
-      role="status"
-      aria-label={`${label}…`}
-      data-slot="agent-thinking"
-      className="flex flex-col gap-2 py-1"
-    >
-      <div className="flex items-center gap-2.5">
-        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-(--accent-text) motion-safe:animate-pulse" />
-        <Text
-          as="span"
-          variant="body"
-          weight="medium"
-          className="bg-[linear-gradient(90deg,var(--text-muted)_0%,var(--text-muted)_35%,var(--text-default)_50%,var(--text-muted)_65%,var(--text-muted)_100%)] bg-size-[200%_100%] bg-clip-text text-transparent motion-safe:animate-[shimmer_2.4s_linear_infinite] motion-reduce:bg-none motion-reduce:text-(--text-muted)"
-        >
-          {label}…
+    <div role="status" aria-label={`${label}…`} data-slot="agent-thinking" className="flex items-baseline gap-2">
+      <Text
+        as="span"
+        variant="body"
+        className="bg-[linear-gradient(90deg,var(--text-muted)_0%,var(--text-muted)_35%,var(--text-default)_50%,var(--text-muted)_65%,var(--text-muted)_100%)] bg-size-[200%_100%] bg-clip-text text-transparent motion-safe:animate-[shimmer_2.4s_linear_infinite] motion-reduce:bg-none motion-reduce:text-(--text-muted)"
+      >
+        {label}…
+      </Text>
+      {seconds > 0 && (
+        <Text as="span" variant="caption" aria-hidden="true" className="tabular-nums">
+          {formatDuration(seconds)}
         </Text>
-        <span className="text-[11px] tabular-nums text-(--text-muted)">{seconds}s</span>
-      </div>
-      <div className="ml-1 flex flex-col gap-1.5 border-l-2 border-(--interactive-selected-border) pl-3">
-        {REASONING_STAGES.slice(0, stageIndex + 1).map((step, idx) => {
-          const isCurrent = idx === stageIndex
-          return (
-            <div
-              key={step}
-              className={cn(
-                'flex items-center gap-2 text-xs transition-opacity duration-300',
-                isCurrent ? 'text-(--text-soft)' : 'text-(--text-muted)',
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'size-1 shrink-0 rounded-full',
-                  isCurrent ? 'bg-(--accent-text) motion-safe:animate-pulse' : 'bg-(--border-strong)',
-                )}
-              />
-              <span>{step}</span>
-            </div>
-          )
-        })}
-      </div>
+      )}
     </div>
   )
 }
@@ -636,10 +578,8 @@ export function AgentTranscript({
               </ToolCallList>
             )}
             {showPendingPrompt && (
-              <div data-slot="agent-entry" data-kind="user" className="flex justify-end">
-                <div className="max-w-[85%] rounded-2xl border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2 text-sm text-(--text-default)">
-                  {pendingPrompt}
-                </div>
+              <div data-slot="agent-entry" data-kind="user">
+                <AgentTurn turn={{ id: 'pending', role: 'user', content: pendingPrompt ?? '' }} />
               </div>
             )}
             {(working || showPendingPrompt) && stream === null && activeTools.size === 0 && <AgentThinking />}
@@ -652,8 +592,8 @@ export function AgentTranscript({
           <Button
             type="button"
             size="sm"
-            variant="secondary"
-            className="pointer-events-auto shadow-float"
+            variant="outline"
+            className="pointer-events-auto bg-(--surface-bg) hover:bg-(--surface-subtle)"
             onClick={jumpToLatest}
             data-slot="jump-to-latest"
           >

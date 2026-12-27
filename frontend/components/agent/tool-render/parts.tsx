@@ -13,6 +13,7 @@ export function InvalidArg({ what = 'arguments', inline = false }: { what?: stri
 
 /** Muted mono summary text for the tool row. */
 export function SummaryText({ children }: { children: ReactNode }) {
+  if (!children) return null
   return (
     <Text as="span" size="xs" mono tone="muted" truncate className="min-w-0 text-left">
       {children}

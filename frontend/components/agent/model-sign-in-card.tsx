@@ -20,7 +20,7 @@ export function ModelSignInCard({ signIn, onSignIn }: ModelSignInCardProps) {
   return (
     <Collapse open={signIn !== null} lazy>
       {shown && (
-        <div className="px-4 pt-2">
+        <div className="pb-2">
           <section
             data-slot="model-sign-in"
             aria-label={`${shown.account} sign-in`}

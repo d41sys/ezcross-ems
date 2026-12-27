@@ -75,7 +75,10 @@ async function callTool(name: string, args: Json, announceLate = false): Promise
 }
 
 async function onPrompt(id: number, text: string): Promise<void> {
-	const end = () => send({ id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 } } });
+	const end = () => {
+		if (text.includes("CONTEXT")) update({ sessionUpdate: "usage_update", used: 48_200, size: 272_000 });
+		send({ id, result: { stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 } } });
+	};
 	if (text.includes("FAIL")) {
 		say("404 not found");
 		send({ id, error: { code: -32603, message: "Internal error: Provider request failed: 404 not found" } });

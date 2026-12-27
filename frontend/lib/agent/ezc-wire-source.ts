@@ -115,8 +115,9 @@ function createHostFrameMapper(): HostFrameMapper {
 
   let signIn = 'null'
   let model = 'null'
+  let context = 'null'
 
-  /** The model and its account ride on every session status; only a change is news. */
+  /** The model, its account and how full the conversation is ride on every session status; only a change is news. */
   const modelFrames = (state: SessionState | undefined): AgentFrame[] => {
     const frames: AgentFrame[] = []
     const nextSignIn = state?.signIn ?? null
@@ -131,6 +132,9 @@ function createHostFrameMapper(): HostFrameMapper {
         }
       : null
     if (model !== (model = JSON.stringify(nextModel))) frames.push({ t: 'ems', kind: 'model', model: nextModel })
+    const { tokens, contextWindow } = state?.contextUsage ?? {}
+    const nextContext = tokens != null && contextWindow != null ? { tokens, contextWindow } : null
+    if (context !== (context = JSON.stringify(nextContext))) frames.push({ t: 'ems', kind: 'context', usage: nextContext })
     return frames
   }
 

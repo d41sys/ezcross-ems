@@ -17,6 +17,7 @@
 import type { AgentConversation, AgentPlan, AgentRun, InputCard } from '@/types/agent'
 import type {
   ActiveTool,
+  AgentContextUsage,
   AgentEntry,
   AgentFrame,
   AgentModel,
@@ -83,6 +84,7 @@ export interface AgentSnapshot {
   modelSignIn: ModelSignInState | null
   /** Belongs to the connection too; `null` before it is known. */
   model: AgentModel | null
+  contextUsage: AgentContextUsage | null
 }
 
 export const MAX_NOTICES = 50
@@ -128,6 +130,7 @@ export const INITIAL_SNAPSHOT: AgentSnapshot = Object.freeze({
   editHistory: EMPTY_EDIT_HISTORY,
   modelSignIn: null,
   model: null,
+  contextUsage: null,
 })
 
 export interface AgentStoreOptions {
@@ -395,6 +398,9 @@ export class AgentStore {
         break
       case 'model':
         this.#next = { ...s, model: frame.model }
+        break
+      case 'context':
+        this.#next = { ...s, contextUsage: frame.usage }
         break
       case 'run':
         this.#next = { ...s, run: frame.run }

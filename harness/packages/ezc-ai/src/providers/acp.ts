@@ -81,7 +81,7 @@ export interface AcpModelList {
 	current: { id: string; level?: string };
 }
 
-/** Model entry for `<agent>/<id>`; limits are the agent's to enforce. */
+/** Model entry for `<agent>/<id>`; limits are the agent's to enforce, and the window comes with each answer. */
 export function createAcpModel(agent: AcpAgentProfile, id: string): Model {
 	return {
 		id,
@@ -92,7 +92,7 @@ export function createAcpModel(agent: AcpAgentProfile, id: string): Model {
 		reasoning: false,
 		input: ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: 200_000,
+		contextWindow: 0,
 		maxTokens: 64_000,
 	};
 }
@@ -211,6 +211,8 @@ class AcpAgent {
 	awaiting: string | undefined;
 	busy = false;
 	closed = false;
+	/** Last context figures the agent reported. */
+	context: Usage["context"];
 	readonly model: string;
 	/** Reasoning level asked for; unset leaves it to the agent. */
 	readonly level: string | undefined;
@@ -530,6 +532,9 @@ class AcpAgent {
 			this.#textId = undefined;
 			this.#announced++;
 			for (const check of this.#onAnnounced) check();
+		} else if (update.sessionUpdate === "usage_update") {
+			const { used, size } = update;
+			if (typeof used === "number" && typeof size === "number" && used >= 0 && size > 0) this.context = { used, size };
 		}
 	}
 }
@@ -656,6 +661,7 @@ export function createAcpProvider(profile: AcpAgentProfile, options: AcpProvider
 						throw new Error(`The model stopped early (${item.stopReason}).`);
 					}
 					draft.usage = item.usage;
+					if (agent.context) draft.usage.context = agent.context;
 					finish(item.stopReason === "max_tokens" ? "length" : "stop");
 					return;
 				}
@@ -666,6 +672,7 @@ export function createAcpProvider(profile: AcpAgentProfile, options: AcpProvider
 					out.push({ type: "toolcall_start", contentIndex, partial: draft });
 					out.push({ type: "toolcall_end", contentIndex, toolCall: item.call, partial: draft });
 					draft.stopReason = "toolUse";
+					if (agent.context) draft.usage.context = agent.context;
 					draft.duration = Date.now() - startedAt;
 					out.push({ type: "done", reason: "toolUse", message: draft });
 					return;

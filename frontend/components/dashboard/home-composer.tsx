@@ -548,7 +548,7 @@ export function HomeComposer({ run, siteName, context, active, onActiveChange }:
             </AnimatePresence>
           </div>
 
-          <AgentModelPicker className="h-6 rounded-full border border-(--border-subtle) bg-(--surface-subtle) hover:border-(--border-default)" />
+          <AgentModelPicker align="end" className="h-6 rounded-full border border-(--border-subtle) bg-(--surface-subtle) hover:border-(--border-default)" />
         </div>
 
         {/* ── ZONE 2: Primary Prompt Canvas ──────────────────────────────────────── */}

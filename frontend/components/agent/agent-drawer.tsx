@@ -1,11 +1,8 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
-  AgentWorkbenchIcon,
   ArchiveWorkbenchIcon,
-  ArrowLeftWorkbenchIcon,
-  ArrowUpRightWorkbenchIcon,
   Button,
   CloseWorkbenchIcon,
   Collapse,
@@ -13,7 +10,6 @@ import {
   HistoryWorkbenchIcon,
   MaximizeWorkbenchIcon,
   NewChatWorkbenchIcon,
-  PlusWorkbenchIcon,
   SidePanelWorkbenchIcon,
   SlidingHighlight,
   Spinner,
@@ -41,8 +37,9 @@ import { PlanReviewCard } from './plan-review-card'
 import { QuestionsCard } from './questions-card'
 import { RunProgressCard } from './run-progress-card'
 import { StructuredInputCards, type InputFieldOptions } from './structured-input-cards'
-const STATE_META: Record<ConversationState, { label: string; tone: AgentStatusTone }> = {
-  collecting: { label: 'Collecting inputs', tone: 'pending' },
+
+/** `collecting` is where every conversation starts, so the header does not name it. */
+const STATE_META: Partial<Record<ConversationState, { label: string; tone: AgentStatusTone }>> = {
   planning: { label: 'Planning', tone: 'active' },
   running: { label: 'Running', tone: 'active' },
   completed: { label: 'Completed', tone: 'done' },
@@ -154,6 +151,43 @@ export function AgentDrawer() {
   )
 }
 
+/** Reading column of full view, shared by the transcript and everything docked under it. */
+const FULL_VIEW_COLUMN = 'mx-auto w-full max-w-3xl px-6'
+
+const WIDE = '(min-width: 1024px)'
+const isWide = () => window.matchMedia?.(WIDE).matches ?? false
+function onWideChange(notify: () => void) {
+  const query = window.matchMedia?.(WIDE)
+  query?.addEventListener('change', notify)
+  return () => query?.removeEventListener('change', notify)
+}
+
+function PromptSuggestions({ onPick }: { onPick: (prompt: string) => void }) {
+  return (
+    <div className="relative isolate">
+      <SlidingHighlight items="[data-slot=button]" className="rounded-md bg-(--surface-hover)" />
+      <ul className="flex flex-col" aria-label="Suggested prompts">
+        {AGENT_PROMPT_SUGGESTIONS.map(suggestion => (
+          <li key={suggestion}>
+            <Button
+              type="button"
+              variant="bare"
+              size="bare"
+              onClick={() => onPick(suggestion)}
+              title={suggestion}
+              className="flex h-8 w-full justify-start rounded-md px-3 font-normal text-(--text-soft) hover:text-(--text-default) active:scale-100"
+            >
+              <Text as="span" variant="inherit" truncate>
+                {suggestion}
+              </Text>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function AgentPanel({ fullView }: { fullView: boolean }) {
   const {
     token,
@@ -196,7 +230,12 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
   const modelSignIn = useAgentStore(s => s.modelSignIn)
   const editHistory = useAgentEditHistory()
   const fieldOptions = useInputFieldOptions(cards, token)
+  const wide = useSyncExternalStore(onWideChange, isWide, () => false)
+  /** Full view has room for the conversations beside the chat, open until the person closes them. */
+  const sideList = fullView && wide
   const [showThreads, setShowThreads] = useState(false)
+  const [sideListClosed, setSideListClosed] = useState(false)
+  const threadsOpen = sideList ? !sideListClosed : showThreads
   const [threadFilter, setThreadFilter] = useState<'active' | 'archived'>('active')
   const [conversations, setConversations] = useState<AgentConversation[]>([])
   const [loadingThreads, setLoadingThreads] = useState(false)
@@ -208,7 +247,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     entries.some(e => e.type === 'message' && e.message.role !== 'toolResult') || stream !== null
 
   useEffect(() => {
-    if (!showThreads || !token) return
+    if (!threadsOpen || !token) return
     let cancelled = false
     ;(async () => {
       await Promise.resolve()
@@ -227,7 +266,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     return () => {
       cancelled = true
     }
-  }, [showThreads, token])
+  }, [threadsOpen, token, conversation?.id, conversation?.title])
 
   const activeConversations = conversations.filter(c => c.state !== 'archived')
   const archivedConversations = conversations.filter(c => c.state === 'archived')
@@ -304,7 +343,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [canRedoEdits, canUndoEdits, close, editHistory, hasPendingApproval, pendingDeleteConversation, redoEdit, undoEdit])
 
-  const state = conversation ? STATE_META[conversation.state] : null
+  const state = conversation ? STATE_META[conversation.state] : undefined
   // A loaded conversation can hold inputs, a plan, edits or a run before any message (seeded, or created by API).
   const hasState =
     cards.length > 0 ||
@@ -363,73 +402,177 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     </>
   ) : null
 
+  const history = (
+    <section
+      aria-label="Conversation history"
+      className={cn(
+        'flex flex-col gap-2.5 border-(--border-subtle) py-3',
+        sideList ? 'w-64 shrink-0 border-r px-3' : 'max-h-[320px] border-b px-4',
+      )}
+    >
+      <ToggleGroup
+        size="sm"
+        equalWidth
+        className="w-full"
+        aria-label="Filter conversations"
+        value={threadFilter}
+        onChange={(next) => setThreadFilter(next as 'active' | 'archived')}
+        options={[
+          {
+            value: 'active',
+            label: activeConversations.length > 0 ? `Active (${activeConversations.length})` : 'Active',
+          },
+          {
+            value: 'archived',
+            label: archivedConversations.length > 0 ? `Archived (${archivedConversations.length})` : 'Archived',
+          },
+        ]}
+      />
+
+      {threadError && (
+        <div
+          role="alert"
+          className="rounded-md border border-(--danger-border) bg-(--danger-surface) px-2.5 py-1.5 text-xs text-(--danger-foreground)"
+        >
+          {threadError}
+        </div>
+      )}
+
+      <div className="relative isolate -mx-2 min-h-0 flex-1 overflow-y-auto">
+        <SlidingHighlight items="[data-slot=conversation-row]" className="rounded-[6px] bg-(--surface-hover)" />
+        {loadingThreads && conversations.length === 0 ? (
+          <div className="flex justify-center py-4">
+            <Spinner size="sm" ariaLabel="Loading conversations" />
+          </div>
+        ) : visibleConversations.length === 0 ? (
+          <Text as="p" variant="caption" align="center" className="py-3">
+            {threadFilter === 'archived' ? 'No archived conversations.' : 'No past conversations found.'}
+          </Text>
+        ) : (
+          <ul className="flex flex-col gap-0.5">
+            {visibleConversations.map(conv => {
+              const isActive = conversation?.id === conv.id
+              const isArchived = conv.state === 'archived'
+              const busy = mutatingThreadId === conv.id
+              return (
+                <li
+                  key={conv.id}
+                  data-slot="conversation-row"
+                  className={cn(
+                    'group/row relative flex h-8 items-center rounded-[6px]',
+                    isActive && 'bg-(--surface-hover)',
+                  )}
+                >
+                  <Button
+                    type="button"
+                    variant="bare"
+                    size="bare"
+                    aria-current={isActive || undefined}
+                    onClick={() => {
+                      void loadConversation(conv.id)
+                      if (!sideList) setShowThreads(false)
+                    }}
+                    className={cn(
+                      'flex h-full min-w-0 flex-1 items-center justify-between gap-3 rounded-[6px] px-2 font-normal text-(--text-soft) hover:text-(--text-default)',
+                      isActive && 'text-(--text-default)',
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ThreadMessageIcon className="size-3.5 shrink-0 text-(--text-muted)" aria-hidden="true" />
+                      <Text as="span" className="text-xs" truncate>
+                        {conv.title}
+                      </Text>
+                    </span>
+                    <Text
+                      as="span"
+                      size="2xs"
+                      mono
+                      tone="muted"
+                      className="shrink-0 transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(hover:none)]:hidden"
+                    >
+                      {formatRelativeTime(conv.created_at)}
+                    </Text>
+                  </Button>
+
+                  <div className="pointer-events-none absolute right-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={busy}
+                      aria-label={isArchived ? `Restore ${conv.title}` : `Archive ${conv.title}`}
+                      title={isArchived ? 'Restore conversation' : 'Archive conversation'}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void handleArchiveToggle(conv)
+                      }}
+                      className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--surface-bg) hover:text-(--text-default) [&_svg]:size-3.5"
+                    >
+                      {isArchived ? (
+                        <UnarchiveWorkbenchIcon aria-hidden="true" />
+                      ) : (
+                        <ArchiveWorkbenchIcon aria-hidden="true" />
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={busy}
+                      aria-label={`Delete ${conv.title}`}
+                      title="Delete conversation"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setPendingDeleteConversation(conv)
+                      }}
+                      className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
+                    >
+                      <TrashWorkbenchIcon aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+
   return (
     <div className="flex h-full min-h-0 min-w-[300px] flex-1 flex-col">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-(--border-subtle) px-4">
-        {fullView ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={close}
-            aria-label="Back to Home"
-            className="-ml-2 h-7 gap-1.5 rounded-[6px] px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
-          >
-            <ArrowLeftWorkbenchIcon className="size-3.5" aria-hidden="true" />
-            <span>Home</span>
-          </Button>
-        ) : null}
-        <AgentWorkbenchIcon className="size-4 shrink-0 text-(--accent-text)" aria-hidden="true" />
-        <Text as="h2" variant="body" weight="medium" className="shrink-0">
-          Agent
+        <Text as="h2" variant="body" weight="medium" truncate title={conversation?.title} className="min-w-0">
+          {conversation?.title || 'Agent'}
         </Text>
 
-        {conversation && (
-          <Text as="span" variant="body" tone="muted" truncate title={conversation.title} className="min-w-0">
-            {conversation.title}
-          </Text>
-        )}
-
         {state && (
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <AgentStatusGlyph tone={state.tone} />
-            <Text as="span" truncate className="text-eyebrow-sm text-(--text-muted)">
+            <Text as="span" variant="caption">
               {state.label}
             </Text>
           </div>
         )}
 
         <div className="-mr-1.5 ml-auto flex shrink-0 items-center gap-0.5">
-          {fullView ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={exitFullView}
-              aria-label="Dock as side panel"
-              title="Dock as right side panel"
-              className="h-7 gap-1.5 rounded-(--radius-sm) px-2 text-xs font-medium text-(--text-soft) hover:bg-(--surface-subtle) hover:text-(--text-default)"
-            >
-              <SidePanelWorkbenchIcon className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Side panel</span>
-            </Button>
-          ) : (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={toggleFullView}
-              aria-label="Open full view"
-              title="Open full view"
-            >
-              <MaximizeWorkbenchIcon aria-hidden="true" />
-            </Button>
-          )}
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={() => setShowThreads(prev => !prev)}
+            onClick={fullView ? exitFullView : toggleFullView}
+            aria-label={fullView ? 'Dock as side panel' : 'Open full view'}
+            title={fullView ? 'Dock as side panel' : 'Open full view'}
+          >
+            {fullView ? <SidePanelWorkbenchIcon aria-hidden="true" /> : <MaximizeWorkbenchIcon aria-hidden="true" />}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => (sideList ? setSideListClosed(threadsOpen) : setShowThreads(!threadsOpen))}
             aria-label="Conversation history"
-            aria-expanded={showThreads}
+            aria-expanded={threadsOpen}
             title="Conversation history"
-            className={cn(showThreads && 'bg-(--surface-hover) text-(--text-default)')}
+            className={cn(threadsOpen && 'bg-(--surface-hover) text-(--text-default)')}
           >
             <HistoryWorkbenchIcon aria-hidden="true" />
           </Button>
@@ -449,235 +592,72 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
         </div>
       </header>
 
-      <Collapse open={showThreads} lazy className="shrink-0">
-        <section
-          aria-label="Conversation history"
-          className="flex max-h-[320px] flex-col gap-2.5 border-b border-(--border-subtle) px-4 py-3"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <Text as="h3" variant="eyebrow">
-              Past conversations
-            </Text>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={startNewChat}
-              className="-mr-2 h-7 gap-1 rounded-[6px] px-2 text-xs text-(--text-soft) hover:text-(--text-default) [&_svg]:size-3.5"
-            >
-              <PlusWorkbenchIcon aria-hidden="true" />
-              New chat
-            </Button>
-          </div>
-
-          <ToggleGroup
-            size="sm"
-            equalWidth
-            className="w-full"
-            aria-label="Filter conversations"
-            value={threadFilter}
-            onChange={(next) => setThreadFilter(next as 'active' | 'archived')}
-            options={[
-              {
-                value: 'active',
-                label: activeConversations.length > 0 ? `Active (${activeConversations.length})` : 'Active',
-              },
-              {
-                value: 'archived',
-                label: archivedConversations.length > 0 ? `Archived (${archivedConversations.length})` : 'Archived',
-              },
-            ]}
-          />
-
-          {threadError && (
-            <div
-              role="alert"
-              className="rounded-md border border-(--danger-border) bg-(--danger-surface) px-2.5 py-1.5 text-xs text-(--danger-foreground)"
-            >
-              {threadError}
-            </div>
-          )}
-
-          <div className="relative isolate -mx-2 min-h-0 flex-1 overflow-y-auto">
-            <SlidingHighlight items="[data-slot=conversation-row]" className="rounded-[6px] bg-(--surface-hover)" />
-            {loadingThreads ? (
-              <div className="flex justify-center py-4">
-                <Spinner size="sm" ariaLabel="Loading conversations" />
-              </div>
-            ) : visibleConversations.length === 0 ? (
-              <Text as="p" variant="caption" align="center" className="py-3">
-                {threadFilter === 'archived' ? 'No archived conversations.' : 'No past conversations found.'}
-              </Text>
-            ) : (
-              <ul className="flex flex-col gap-0.5">
-                {visibleConversations.map(conv => {
-                  const isActive = conversation?.id === conv.id
-                  const isArchived = conv.state === 'archived'
-                  const busy = mutatingThreadId === conv.id
-                  return (
-                    <li
-                      key={conv.id}
-                      data-slot="conversation-row"
-                      className={cn(
-                        'group/row relative flex h-8 items-center rounded-[6px]',
-                        isActive && 'bg-(--surface-hover)',
-                      )}
-                    >
-                      <Button
-                        type="button"
-                        variant="bare"
-                        size="bare"
-                        aria-current={isActive || undefined}
-                        onClick={() => {
-                          void loadConversation(conv.id)
-                          setShowThreads(false)
-                        }}
-                        className={cn(
-                          'flex h-full min-w-0 flex-1 items-center justify-between gap-3 rounded-[6px] px-2 font-normal text-(--text-soft) hover:text-(--text-default)',
-                          isActive && 'text-(--text-default)',
-                        )}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <ThreadMessageIcon className="size-3.5 shrink-0 text-(--text-muted)" aria-hidden="true" />
-                          <Text as="span" className="text-xs" truncate>
-                            {conv.title}
-                          </Text>
-                        </span>
-                        <Text
-                          as="span"
-                          size="2xs"
-                          mono
-                          tone="muted"
-                          className="shrink-0 transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(hover:none)]:hidden"
-                        >
-                          {formatRelativeTime(conv.created_at)}
-                        </Text>
-                      </Button>
-
-                      <div className="pointer-events-none absolute right-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={busy}
-                          aria-label={isArchived ? `Restore ${conv.title}` : `Archive ${conv.title}`}
-                          title={isArchived ? 'Restore conversation' : 'Archive conversation'}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void handleArchiveToggle(conv)
-                          }}
-                          className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--surface-bg) hover:text-(--text-default) [&_svg]:size-3.5"
-                        >
-                          {isArchived ? (
-                            <UnarchiveWorkbenchIcon aria-hidden="true" />
-                          ) : (
-                            <ArchiveWorkbenchIcon aria-hidden="true" />
-                          )}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={busy}
-                          aria-label={`Delete ${conv.title}`}
-                          title="Delete conversation"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setPendingDeleteConversation(conv)
-                          }}
-                          className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
-                        >
-                          <TrashWorkbenchIcon aria-hidden="true" />
-                        </Button>
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
-        </section>
-      </Collapse>
-
-      {isEmpty ? (
-        <div
-          className={cn(
-            'flex flex-1 flex-col justify-center gap-4 overflow-y-auto px-4 py-6',
-            fullView && 'mx-auto w-full max-w-3xl',
-          )}
-          role="log"
-          aria-label="Agent conversation"
-        >
-          <div className="flex flex-col gap-1.5">
-            <Text as="div" variant="eyebrow">
-              DigiRES agent
-            </Text>
-            <Text as="h3" variant="body" size="base" weight="medium" leading="snug">
-              What should we analyse?
-            </Text>
-            <Text variant="body" tone="soft">
-              Describe a study in plain words. The agent collects inputs, proposes a plan and runs it after you approve.
-            </Text>
-          </div>
-
-          <div className="relative isolate -mx-2">
-            <SlidingHighlight items="[data-slot=button]" className="rounded-(--radius-sm) bg-(--surface-hover)" />
-            <ul className="flex flex-col" aria-label="Suggested prompts">
-              {AGENT_PROMPT_SUGGESTIONS.map(suggestion => (
-                <li key={suggestion}>
-                  <Button
-                    type="button"
-                    variant="bare"
-                    size="bare"
-                    onClick={() => setDraft(suggestion)}
-                    className="group flex h-9 w-full justify-between gap-3 rounded-(--radius-sm) px-2 font-normal text-(--text-soft) hover:text-(--text-default)"
-                  >
-                    <Text as="span" truncate>
-                      {suggestion}
-                    </Text>
-                    <ArrowUpRightWorkbenchIcon
-                      aria-hidden="true"
-                      className="size-3.5 shrink-0 text-(--text-muted) transition-transform duration-150 group-hover:-translate-y-px group-hover:translate-x-px motion-reduce:transition-none"
-                    />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      ) : (
-        <AgentTranscript
-          entries={entries}
-          stream={stream}
-          streamDone={streamDone}
-          activeTools={activeTools}
-          working={working || pending}
-          pendingPrompt={pendingPrompt}
-          reasoningSummaries={reasoningSummaries}
-          contentClassName={fullView ? 'mx-auto w-full max-w-3xl px-6 py-6' : undefined}
-          after={after}
-          aria-busy={pending || working}
-        />
+      {sideList ? null : (
+        <Collapse open={showThreads} lazy className="shrink-0">
+          {history}
+        </Collapse>
       )}
 
-      <div className={cn(fullView && 'mx-auto w-full max-w-3xl')}>
-        {(editHistory.length > 0 || editError !== null) && (
-          <div className="px-4 pt-2">
-            <AgentEditsCard
-              edits={editHistory}
-              pendingEditId={pendingEditId}
-              error={editError}
-              blocked={hasPendingApproval}
-              undoAvailable={canUndoEdits}
-              redoAvailable={canRedoEdits}
-              onUndo={undoEdit}
-              onRedo={redoEdit}
-              onClearError={clearEditError}
+      <div className="flex min-h-0 flex-1">
+        {sideList && threadsOpen ? history : null}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {isEmpty ? (
+            <div
+              role="log"
+              aria-label="Agent conversation"
+              className={cn('flex min-h-0 flex-1 flex-col justify-end gap-3 overflow-y-auto pt-4', fullView ? cn(FULL_VIEW_COLUMN, 'pb-4') : 'px-3 pb-2')}
+            >
+              <div className="flex flex-col gap-1 px-3">
+                <Text as="h3" variant="body" size="lg" weight="medium" leading="snug">
+                  What should we analyse?
+                </Text>
+                <Text variant="body" tone="soft">
+                  Describe a study in plain words. The agent collects inputs, proposes a plan and runs it after you approve.
+                </Text>
+              </div>
+              {fullView ? null : <PromptSuggestions onPick={setDraft} />}
+            </div>
+          ) : (
+            <AgentTranscript
+              entries={entries}
+              stream={stream}
+              streamDone={streamDone}
+              activeTools={activeTools}
+              working={working || pending}
+              pendingPrompt={pendingPrompt}
+              reasoningSummaries={reasoningSummaries}
+              contentClassName={fullView ? cn(FULL_VIEW_COLUMN, 'py-6') : undefined}
+              after={after}
+              aria-busy={pending || working}
             />
+          )}
+
+          <div className={cn('flex shrink-0 flex-col', fullView ? cn(FULL_VIEW_COLUMN, isEmpty ? 'pb-2' : 'pb-6') : 'px-3 pb-3')}>
+            {(editHistory.length > 0 || editError !== null) && (
+              <div className="pb-2">
+                <AgentEditsCard
+                  edits={editHistory}
+                  pendingEditId={pendingEditId}
+                  error={editError}
+                  blocked={hasPendingApproval}
+                  undoAvailable={canUndoEdits}
+                  redoAvailable={canRedoEdits}
+                  onUndo={undoEdit}
+                  onRedo={redoEdit}
+                  onClearError={clearEditError}
+                />
+              </div>
+            )}
+            <ModelSignInCard signIn={modelSignIn} onSignIn={() => void signInToModel()} />
+            <AgentComposer />
           </div>
-        )}
-        <ModelSignInCard signIn={modelSignIn} onSignIn={() => void signInToModel()} />
-        <AgentComposer />
+          {/* In full view an empty conversation stands in the middle of the page, with the prompts under the field. */}
+          {isEmpty && fullView ? (
+            <div className={cn('flex-1', FULL_VIEW_COLUMN)}>
+              <PromptSuggestions onPick={setDraft} />
+            </div>
+          ) : null}
+        </div>
       </div>
 
       <ConfirmDialog
