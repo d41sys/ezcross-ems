@@ -1597,11 +1597,13 @@ const OUTCOME_CASES = [
   { outcome: 'ok', hint: undefined },
   { outcome: 'blocked', hint: 'Plan not approved yet.' },
   { outcome: 'infeasible', hint: 'Grid limit 300 kW is below the base load.' },
+  { outcome: 'not_found', hint: 'Nothing the user can see has this id.' },
+  { outcome: 'refused', hint: 'Give both test_start and test_end, or neither.' },
   { outcome: 'failed', hint: 'Solver timed out after 120 s.' },
   { outcome: 'not_better_than_baseline', hint: 'Peak 631 kW vs baseline 630 kW.' },
 ] as const
 
-/** All five envelope outcomes: ok → done, blocked/infeasible → warning, failed → failed, not better → warning + chip. */
+/** Every envelope outcome: ok → done, failed → failed, the rest → warning + chip. */
 export const ToolOutcomes: Story = {
   decorators: [narrow],
   render: () => (
@@ -1618,7 +1620,7 @@ export const ToolOutcomes: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    for (const label of ['Success', 'Blocked', 'Infeasible', 'Failed', 'Not better than baseline']) {
+    for (const label of ['Success', 'Blocked', 'Infeasible', 'Not found', 'Request refused', 'Failed', 'Not better than baseline']) {
       await expect(canvas.getByRole('button', { name: `Tool call: forecast_pipeline (${label})` })).toBeInTheDocument()
     }
     await expect(canvas.getByText('not better than baseline')).toBeInTheDocument()

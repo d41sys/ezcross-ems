@@ -379,17 +379,17 @@
       "hint": "Resolve the block issues. For the confirm issues call ask_user with their ids in confirm_issue_ids; only the user's Accept lifts them. Nothing was started."
     }
   },
-  "infeasible": {
+  "not_found": {
     "args": {
       "task_id": 404
     },
     "envelope": {
-      "outcome": "infeasible",
+      "outcome": "not_found",
       "data": {
         "status": 404,
         "detail": "Forecast task not found"
       },
-      "hint": "Fix the request; do not retry it unchanged."
+      "hint": "Nothing the user can see has this id. Look the id up or ask the user; do not retry it unchanged."
     }
   },
   "failed_run": {

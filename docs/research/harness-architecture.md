@@ -186,12 +186,13 @@ Drops vs omp (recorded, not built): parallel/speculative tools (P), compaction (
 
 ### 7.1 Tools
 
-Every tool declares `level` (`read | simulate | write_task | dispatch`), `replay` (`safe | never`), flat enum-typed parameters with units, and returns `{outcome: ok | infeasible | failed | not_better_than_baseline | blocked, data, units, hint}`.
+Every tool declares `level` (`read | simulate | write_task | dispatch`), `replay` (`safe | never`), flat enum-typed parameters with units, and returns `{outcome: ok | infeasible | not_found | refused | failed | not_better_than_baseline | blocked, data, units, hint}`. A request the backend refuses is `not_found` (404) or `refused` (other 4xx); `infeasible` is only for a problem without a solution (#547).
 
 | Tool | Level | Backend | Status (2026-10-28) |
 |---|---|---|---|
 | `ask_user` (§7.1a) | read | — | built (#150) |
 | `list_datasets`, `list_forecast_tasks`, `model_catalog`, `get_runs` | read | REST GET | built; `get_runs` adds the verdict and Nominatie fields of the `forecast_pipeline` envelope to each completed run (#164) |
+| `get_experiment`, `list_experiments` | read | `GET /experiments[/{id}]` | built (#547); KPIs, solver evidence and a dispatch summary (at most 48 periods, 20 buildings), never the raw steps |
 | `create_forecast_task` (flat params, no nested `advanced_config`) | write_task | REST POST, then `POST …/profile` | built, with site/milestone/timezone params (#152); profiles the task in the same approved call; a failed profile returns `failed` with `stage: "profile"` and keeps the task id (#164) |
 | `update_forecast_task` (flat params, same site/milestone/timezone params) | write_task | REST PATCH | built (#152); a successful call resets that task's acknowledgements (§7.1a) |
 | `search_eu_law` | read | `POST /regulation/search` (ragkit) | built; EU-law retrieval, see §7.1b |
@@ -217,7 +218,7 @@ Before #150, `acknowledged` on `run_forecast` / `forecast_pipeline` was taken fr
 
 `search_eu_law {query, max_tokens?}` (read, replay safe) wraps `POST /api/v1/regulation/search`, a JWT-protected backend endpoint that calls `ragkit.search()` in the threadpool. ragkit (`d41sys/ragkit`) only retrieves; the agent's own model writes the answer and cites it. The tool is registered next to the forecast tools in `ezc-server` (`regulationTools`).
 
-- Request: `query` 1..2000 chars, `max_tokens` 1000..32000 (ragkit `budget_tokens`). A ragkit `ValueError` is a 422 (tool outcome `infeasible`); ragkit not installed is a 503 (tool outcome `failed`). The backend imports ragkit lazily, so startup and the other endpoints do not need it.
+- Request: `query` 1..2000 chars, `max_tokens` 1000..32000 (ragkit `budget_tokens`). A ragkit `ValueError` is a 422 (tool outcome `refused`); ragkit not installed is a 503 (tool outcome `failed`). The backend imports ragkit lazily, so startup and the other endpoints do not need it.
 - Result: `data.articles[]` with `id, act, article, heading, url, version, text`, plus `retriever` (`hybrid+ce`, or `bm25` on fallback) and `answerable_score`. `version` is the EU corpus version, reported per article. The tool description tells the model to cite article ids and urls and to say so when no article supports an answer; an empty result carries that as a hint.
 - Text returned by the tool is wrapped as data by `untrustedTextExtension` like every other tool result.
 

@@ -15,6 +15,7 @@
 import { createHash } from "node:crypto";
 import type { ExtensionFactory } from "../extensions/types.ts";
 import type { EzcTool, ToolLevel } from "../tool.ts";
+import { experimentTools } from "./experiment-tools.ts";
 import { forecastTools, type ForecastToolDeps } from "./forecast-tools.ts";
 import { jobTools } from "./job-tools.ts";
 import { paperTools } from "./paper-tools.ts";
@@ -183,14 +184,16 @@ export function assertToolManifestMatches(tools: readonly EzcTool[], expected: T
 	return actual;
 }
 
-/** Authoritative core-owned authority levels for the 13 curated EMS API tools. */
+/** Authoritative core-owned authority levels for the curated EMS API tools. */
 export const CURATED_API_TOOL_LEVELS: Readonly<Record<string, ToolLevel>> = {
 	cancel_job: "write_task",
 	create_forecast_task: "write_task",
 	forecast_pipeline: "simulate",
+	get_experiment: "read",
 	get_job_status: "read",
 	get_runs: "read",
 	list_datasets: "read",
+	list_experiments: "read",
 	list_forecast_tasks: "read",
 	model_catalog: "read",
 	run_forecast: "simulate",
@@ -206,13 +209,13 @@ export const CURATED_SESSION_TOOL_LEVELS: Readonly<Record<string, ToolLevel>> = 
 	...CURATED_API_TOOL_LEVELS,
 };
 
-/** Sorted allowlist of the 13 hand-picked EMS API tools. */
+/** Sorted allowlist of the hand-picked EMS API tools. */
 export const CURATED_API_TOOL_NAMES: readonly string[] = Object.keys(CURATED_API_TOOL_LEVELS).sort(compareNames);
 
-/** Sorted allowlist of the 14 curated session tools (13 API tools + `ask_user`). */
+/** Sorted allowlist of the curated session tools (API tools + `ask_user`). */
 export const CURATED_SESSION_TOOL_NAMES: readonly string[] = Object.keys(CURATED_SESSION_TOOL_LEVELS).sort(compareNames);
 
-/** Pinned manifest for the 13 curated EMS API tools returned by `curatedEmsTools()`. */
+/** Pinned manifest for the curated EMS API tools returned by `curatedEmsTools()`. */
 export const CURATED_TOOL_MANIFEST: ToolManifest = {
 	version: 1,
 	tools: [
@@ -235,6 +238,12 @@ export const CURATED_TOOL_MANIFEST: ToolManifest = {
 			hash: "f73c2c3876f7d431b39c8c39b7723e15dd9990bd18e093a07e09bfd9d3e04f77",
 		},
 		{
+			name: "get_experiment",
+			inputSchemaHash: "c1bd5784801978f676e7005702e3d8abfb32c50568037e9dc3e1d83b315e3e8a",
+			outputSchemaHash: "54d2e2445aa66b6b317326300b4f598a69fd40f9cb97c1978c17bd1c62480021",
+			hash: "1adb4ec6c8551c58f925cbe980a70779199ecbbc1959a5d1a80f7cc3caf6c1c7",
+		},
+		{
 			name: "get_job_status",
 			inputSchemaHash: "6ee7090bee9944cdd968ef1958c41db3ba1e05c881a82856638e277b4441b963",
 			outputSchemaHash: "537b314655146b12f71e04f85f335894dc411d75e0dfa3275a632103de02e2df",
@@ -251,6 +260,12 @@ export const CURATED_TOOL_MANIFEST: ToolManifest = {
 			inputSchemaHash: "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49",
 			outputSchemaHash: "de087ba4f2873cbf8b429cf1b9b1444f391a8f917c275fee4f6cffdcfaf5980f",
 			hash: "68903cf3180883f558d9a8d7deda8926acd7a235e78f818e44d5bce5450bd868",
+		},
+		{
+			name: "list_experiments",
+			inputSchemaHash: "b567f5e3be1bc6390bffded8ab8f2e35afc93d43b8bcac81b2acf192b2d4688f",
+			outputSchemaHash: "e4f96ff19081b43b71fd47a015833cb8a0854dfd686063af860af6342cca1095",
+			hash: "526c0b27229ba4a51275d20e227d1233550856c2624b9495ff8f1e71515b1063",
 		},
 		{
 			name: "list_forecast_tasks",
@@ -295,10 +310,10 @@ export const CURATED_TOOL_MANIFEST: ToolManifest = {
 			hash: "2cf7edd086aa709a7f109ee12da24039008d17bc4c9c511a53f6712db2dae293",
 		},
 	],
-	fingerprint: "49b8c999388bed78d5cb9cc85a1f1adf2cd30ca2037a154a6cc98f91bb681686",
+	fingerprint: "5fb82faaa8b4f82be4e758319a896295860db2f122eac72c0758396b11d21716",
 };
 
-/** Pinned manifest for the 14 curated session tools (13 API tools + `ask_user`). */
+/** Pinned manifest for the curated session tools (API tools + `ask_user`). */
 export const CURATED_SESSION_TOOL_MANIFEST: ToolManifest = {
 	version: 1,
 	tools: [
@@ -310,7 +325,7 @@ export const CURATED_SESSION_TOOL_MANIFEST: ToolManifest = {
 		},
 		...CURATED_TOOL_MANIFEST.tools,
 	],
-	fingerprint: "dfda353f15fb9d18d6e45afa5c44cedfe0ca90e7e1f2dcb802703c9a5d7c9af8",
+	fingerprint: "b1bdab92e2374d716407432a2b2ba50a9b88d4677c730e132c4536267baa3e06",
 };
 
 /** Extension that fails session startup if the registered tools drift from `expected`. */
@@ -332,12 +347,13 @@ export interface CuratedEmsToolDeps extends ForecastToolDeps {
 }
 
 /**
- * Assemble the curated, hand-picked EMS API toolset (forecast, regulation, paper, and job tools).
+ * Assemble the curated, hand-picked EMS API toolset (forecast, experiment, regulation, paper, and job tools).
  * Enforces `CURATED_TOOL_MANIFEST` by default so unexpected tool additions, removals, or schema changes fail fast.
  */
 export function curatedEmsTools(deps: CuratedEmsToolDeps): EzcTool[] {
 	const tools: EzcTool[] = [
 		...forecastTools(deps),
+		...experimentTools({ backend: deps.backend }),
 		...regulationTools({ backend: deps.backend }),
 		...paperTools({ backend: deps.backend }),
 		...jobTools({ backend: deps.backend }),

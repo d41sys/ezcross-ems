@@ -100,7 +100,7 @@ export const BlockedConfirm = pipelineStory('blocked_confirm', 'Blocked', async 
 })
 
 /** The backend refused the request (4xx). */
-export const Infeasible = pipelineStory('infeasible', 'Infeasible', async canvas => {
+export const NotFound = pipelineStory('not_found', 'Not found', async canvas => {
   await expect(canvas.getByText('Request refused (HTTP 404)')).toBeInTheDocument()
   await expect(canvas.getByText('Forecast task not found')).toBeInTheDocument()
 })

@@ -205,6 +205,22 @@ export interface ForecastRun {
 	completed_at: string | null;
 }
 
+/** One run of `GET /experiments` (its `results` without the time series) or `GET /experiments/{id}` (complete). */
+export interface ExperimentRecord {
+	id: number;
+	name: string;
+	/** `optimisation` or `forecasting`. */
+	service: string;
+	engine_id: string;
+	status: string;
+	error_message: string | null;
+	/** Null until the run stored something. Its shape depends on the engine, so readers check every field. */
+	results: Record<string, unknown> | null;
+	metalearn_config: Record<string, unknown> | null;
+	created_at: string;
+	completed_at: string | null;
+}
+
 export interface RunStarted {
 	experiment_id: number;
 	status: string;
@@ -384,6 +400,9 @@ export interface BackendClient {
 	modelCatalog(forecastType: ForecastType, signal?: AbortSignal): Promise<ModelCatalog>;
 	runForecast(taskId: number, signal?: AbortSignal): Promise<RunStarted>;
 	listRuns(taskId: number, signal?: AbortSignal): Promise<ForecastRun[]>;
+	/** `GET /experiments`: the user's runs, newest first; at most 200. */
+	listExperiments(limit: number, signal?: AbortSignal): Promise<ExperimentRecord[]>;
+	getExperiment(experimentId: number, signal?: AbortSignal): Promise<ExperimentRecord>;
 	/** `POST /regulation/search`: EU-law articles that match the query (retrieval only). */
 	searchRegulation(body: { query: string; max_tokens?: number }, signal?: AbortSignal): Promise<RegulationSearchResult>;
 	/** `POST /library/references/search`: papers in the user's workspace libraries that match the query (retrieval only). */
@@ -454,6 +473,8 @@ export function createBackendClient(options: BackendClientOptions): BackendClien
 			call("GET", `/forecast-tasks/model-catalog?forecast_type=${encodeURIComponent(forecastType)}`, signal),
 		runForecast: (taskId, signal) => call("POST", `/forecast-tasks/${taskId}/run`, signal),
 		listRuns: (taskId, signal) => call("GET", `/forecast-tasks/${taskId}/runs`, signal),
+		listExperiments: (limit, signal) => call("GET", `/experiments?limit=${limit}`, signal),
+		getExperiment: (experimentId, signal) => call("GET", `/experiments/${experimentId}`, signal),
 		searchRegulation: (body, signal) => call("POST", "/regulation/search", signal, body),
 		searchPapers: (body, signal) => call("POST", "/library/references/search", signal, body),
 		appendSessionEntries: (sessionId, body, signal) =>

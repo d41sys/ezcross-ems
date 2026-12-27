@@ -168,7 +168,7 @@ export function jobTools(deps: JobToolDeps): EzcTool[] {
 	const getJobStatus = defineTool({
 		name: "get_job_status",
 		description:
-			"Poll the current status, stage, progress_pct, result, or error of an asynchronous job by job_id. Read-only and safe to repeat.",
+			"Poll the current status, stage, progress_pct, result, or error of an asynchronous job by the job_id start_job returned. An experiment number (EXP-40) is not a job_id: read it with get_experiment. Read-only and safe to repeat.",
 		parameters: GetJobStatusInputSchema,
 		outputSchema: JobToolOutputSchema,
 		level: "read",

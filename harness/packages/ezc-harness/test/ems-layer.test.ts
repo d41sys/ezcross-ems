@@ -294,7 +294,7 @@ describe("forecast_pipeline", () => {
 		failing.backend.runs.push(forecastRun({ status: "failed", error_message: "no module named darts", metrics: null, baseline: null }));
 		expect(await failing.run({ task_id: 7 })).toMatchObject({ outcome: "failed", data: { stage: "run", error: "no module named darts", action_taken: true } });
 		const missing = pipelineSetup();
-		expect(await missing.run({ task_id: 404 })).toMatchObject({ outcome: "infeasible", data: { status: 404 } });
+		expect(await missing.run({ task_id: 404 })).toMatchObject({ outcome: "not_found", data: { status: 404 } });
 	});
 
 	it("stops waiting after the bounded time and says the run is still on the server", async () => {

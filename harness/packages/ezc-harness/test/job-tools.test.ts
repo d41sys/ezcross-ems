@@ -140,13 +140,13 @@ describe("job tools: fixture backend lifecycle", () => {
 		expect(cancelDone.data).toMatchObject({ job_id: "job-done", status: "completed", cancelled: false, already_terminal: true });
 	});
 
-	it("surfaces 404 as infeasible and 500 as failed", async () => {
+	it("surfaces 404 as not found and 500 as failed", async () => {
 		const { tools } = setup();
 		const missing = await callTool(tools.get_job_status!, { job_id: "does-not-exist" });
-		expect(missing).toMatchObject({ outcome: "infeasible", data: { status: 404, detail: "Job not found" } });
+		expect(missing).toMatchObject({ outcome: "not_found", data: { status: 404, detail: "Job not found" } });
 
 		const cancelMissing = await callTool(tools.cancel_job!, { job_id: "does-not-exist" });
-		expect(cancelMissing).toMatchObject({ outcome: "infeasible", data: { status: 404, detail: "Job not found" } });
+		expect(cancelMissing).toMatchObject({ outcome: "not_found", data: { status: 404, detail: "Job not found" } });
 
 		const failingClient = createBackendClient({
 			baseUrl: "http://backend.test/api/v1",

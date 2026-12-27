@@ -19,7 +19,11 @@ export const TOOL_LEVELS: readonly ToolLevel[] = ["read", "simulate", "write_tas
 /** `safe`: re-running yields an equivalent answer, so stale copies may be evicted. */
 export type ToolReplay = "safe" | "never";
 
-export type ToolOutcome = "ok" | "infeasible" | "failed" | "not_better_than_baseline" | "blocked";
+/**
+ * `not_found`: nothing has the id the call named. `refused`: the request is wrong and must change.
+ * `infeasible`: the problem itself has no solution; never use it for a refused request.
+ */
+export type ToolOutcome = "ok" | "infeasible" | "not_found" | "refused" | "failed" | "not_better_than_baseline" | "blocked";
 
 /** What every EMS tool returns; serialized as JSON text for the model, kept typed in `details`. */
 export interface ToolEnvelope<TData = unknown> {

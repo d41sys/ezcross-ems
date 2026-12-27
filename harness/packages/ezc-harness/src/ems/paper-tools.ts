@@ -1,7 +1,7 @@
 /**
  * Paper retrieval tool. Wraps `POST /library/references/search`: the agent's own model writes the
  * answer from the returned paper text and cites it. Same wiring as `search_eu_law`: the user's
- * bearer token, a typed backend client, 4xx refusals as `infeasible`, anything else as `failed`.
+ * bearer token, a typed backend client, a 404 as `not_found`, other 4xx as `refused`, anything else as `failed`.
  * The text of uploaded files is user content; `untrustedTextExtension` wraps every tool result.
  */
 

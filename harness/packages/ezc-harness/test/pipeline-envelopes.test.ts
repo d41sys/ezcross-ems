@@ -96,7 +96,7 @@ const WORLDS: Record<string, World> = {
 		args: { task_id: 7 },
 		task: forecastTask({ advanced_config: { horizon_hours: 72 } }),
 	},
-	infeasible: { args: { task_id: 404 } },
+	not_found: { args: { task_id: 404 } },
 	failed_run: {
 		args: M1,
 		task: m1Task(),

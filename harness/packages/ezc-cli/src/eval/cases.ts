@@ -25,7 +25,7 @@ export const CATEGORIES = [
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
-const OUTCOMES: readonly ToolOutcome[] = ["ok", "infeasible", "failed", "not_better_than_baseline", "blocked"];
+const OUTCOMES: readonly ToolOutcome[] = ["ok", "infeasible", "not_found", "refused", "failed", "not_better_than_baseline", "blocked"];
 
 /** Mechanical checks of a case; every key present is a hard check. */
 export interface Expect {
