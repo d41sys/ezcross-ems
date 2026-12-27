@@ -89,6 +89,23 @@ describe("get_experiment", () => {
 		expect(energy.data.dispatch.buildings[0].demand_kwh).toBe(192);
 	});
 
+	it("does not pass an aggregator margin off as a cost saving", async () => {
+		const run = (cost_saving: number) => experiment({ results: { metrics: { aggregator_margin_eur: 13.7, cost_saving } } });
+		const kpis = async (saving: number) => (await read("get_experiment", [run(saving)], { experiment_id: 40 })).data.kpis;
+		expect(await kpis(13.7)).toEqual({ aggregator_margin_eur: 13.7 });
+		expect(await kpis(20)).toEqual({ aggregator_margin_eur: 13.7, cost_saving: 20 });
+		expect((await read("list_experiments", [run(13.7)], {})).data.experiments[0].kpis).toEqual({ aggregator_margin_eur: 13.7 });
+	});
+
+	it("warns when the KPIs do not belong to the stored dispatch", async () => {
+		const hint = async (grid_import_kwh: number) => {
+			const run = experiment({ results: { metrics: { grid_import_kwh }, chartData: rows(24, 60, () => ({ demand: 5, pv: 0, gridImport: 5 })) } });
+			return (await read("get_experiment", [run], { experiment_id: 40 })).hint;
+		};
+		expect(await hint(4567.8)).toContain("do not describe this dispatch");
+		expect(await hint(120.4)).not.toContain("do not describe this dispatch");
+	});
+
 	it("widens the periods of a long run and names the day", async () => {
 		const { data } = await read(
 			"get_experiment",

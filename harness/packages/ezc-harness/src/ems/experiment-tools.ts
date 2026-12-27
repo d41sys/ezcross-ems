@@ -128,6 +128,13 @@ function numbersOf(value: unknown): Record<string, number> {
 	return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => (finite(item) === null ? [] : [[key, item as number]])));
 }
 
+/** KPIs of a run. MetaLearn has no bill baseline and stores its aggregator margin as `cost_saving` too; that copy is no saving. */
+function kpisOf(value: unknown): Record<string, number> {
+	const kpis = numbersOf(value);
+	if (kpis.cost_saving !== undefined && kpis.cost_saving === kpis.aggregator_margin_eur) delete kpis.cost_saving;
+	return kpis;
+}
+
 /** Values of the first of `keys` the rows carry; a missing step counts as 0. Null when they carry none. */
 function series(rows: readonly Row[], ...keys: string[]): number[] | null {
 	const key = keys.find(name => rows.some(row => finite(row[name]) !== null));
@@ -347,11 +354,18 @@ function describeHead(experiment: ExperimentRecord): Static<typeof ExperimentHea
 		engine: experiment.engine_id,
 		status: experiment.status,
 		created_at: experiment.created_at,
-		kpis: numbersOf(experiment.results?.metrics),
+		kpis: kpisOf(experiment.results?.metrics),
 	};
 }
 
-function readHint(experiment: ExperimentRecord, dispatch: Dispatch | null): string {
+/** The stored KPI and the stored steps should name the same grid import; 2 % covers rounding. */
+function importMismatch(kpis: Record<string, number>, dispatch: Dispatch): string {
+	const stated = kpis.grid_import_kwh;
+	if (stated === undefined || Math.abs(stated - dispatch.grid_import_kwh) <= 0.02 * Math.max(Math.abs(stated), dispatch.grid_import_kwh)) return "";
+	return ` The KPIs do not describe this dispatch: they state ${stated} kWh of grid import, its steps add up to ${dispatch.grid_import_kwh} kWh. Tell the user, and do not rank this run against others by its KPIs.`;
+}
+
+function readHint(experiment: ExperimentRecord, kpis: Record<string, number>, dispatch: Dispatch | null): string {
 	if (experiment.results === null) {
 		return experiment.status === "failed"
 			? "The run failed and stored no results. Tell the user what `error` says."
@@ -363,7 +377,7 @@ function readHint(experiment: ExperimentRecord, dispatch: Dispatch | null): stri
 			: "The run stored no dispatch that can be read. Report the KPIs and say the schedule is missing.";
 	}
 	const missing = dispatch.not_summarised.length > 0 ? ` Stored but not summarised here: ${dispatch.not_summarised.join(", ")}.` : "";
-	return `Powers in \`periods\` are averages over ${dispatch.period_minutes} minutes; \`peak_import_kw\` is the highest single step. Report only these numbers.${missing}`;
+	return `Powers in \`periods\` are averages over ${dispatch.period_minutes} minutes; \`peak_import_kw\` is the highest single step. Report only these numbers.${missing}${importMismatch(kpis, dispatch)}`;
 }
 
 export function experimentTools(deps: ExperimentToolDeps): EzcTool[] {
@@ -391,13 +405,13 @@ export function experimentTools(deps: ExperimentToolDeps): EzcTool[] {
 						error: experiment.error_message,
 						algorithms: algorithms.map(([id, value]) => {
 							const algorithm = isRow(value) ? value : {};
-							return { id, status: text(algorithm.status), solver: text(algorithm.solver), kpis: numbersOf(algorithm.kpis) };
+							return { id, status: text(algorithm.status), solver: text(algorithm.solver), kpis: kpisOf(algorithm.kpis) };
 						}),
 						dispatch,
 						solver_evidence: solverEvidence(experiment.results),
 					},
 					units: unitsOf([...Object.keys(head.kpis), ...(dispatch ? DISPATCH_FIELDS : [])]),
-					hint: readHint(experiment, dispatch),
+					hint: readHint(experiment, head.kpis, dispatch),
 				};
 			} catch (error) {
 				return backendFailure(error);
@@ -427,7 +441,7 @@ export function experimentTools(deps: ExperimentToolDeps): EzcTool[] {
 					outcome: "ok",
 					data: { total: matching.length, more_exist: listed.length === LIST_PAGE, experiments },
 					units: unitsOf(experiments.flatMap(experiment => Object.keys(experiment.kpis))),
-					hint: `${experiments.length} of ${matching.length} shown. Take the count from \`total\`; do not count the rows.`,
+					hint: `${experiments.length} of ${matching.length} shown. Take the count from \`total\`; do not count the rows. Before you compare runs, read each one with get_experiment: it says when the KPIs of a run cannot be trusted. An aggregator margin is not a cost saving; do not compare the two.`,
 				};
 			} catch (error) {
 				return backendFailure(error);
