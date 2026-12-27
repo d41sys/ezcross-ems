@@ -116,7 +116,7 @@ export function SuggestionPanel({ suggestions, onApply, onDismiss, closeSignal }
         <ExamplesIdeaIcon aria-hidden="true" />
         <span>
           {suggestions.length}
-          <span className="max-sm:sr-only"> {suggestions.length === 1 ? 'suggestion' : 'suggestions'}</span>
+          <span className="max-sm:sr-only @max-[15.5rem]:sr-only"> {suggestions.length === 1 ? 'suggestion' : 'suggestions'}</span>
         </span>
         {(errorCount > 0 || warningCount > 0) && (
           <span aria-hidden="true" className={`size-1.5 rounded-full ${errorCount > 0 ? 'bg-(--danger-solid)' : 'bg-(--warning-solid)'}`} />

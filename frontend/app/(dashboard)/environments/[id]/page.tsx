@@ -7,7 +7,6 @@ import dynamic from 'next/dynamic'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { addBuildingToLec, getLecs, type Asset, type Environment } from '@/lib/api'
 import { BuildingEnvIcon, ConfirmDialog, EmptyState, useFilePicker, useToast } from '@/components/ui'
-import { cn } from '@/lib/utils'
 import {
   extractGridCanvasState,
   extractStoredBuildingInfo,
@@ -549,6 +548,8 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
   const inspectedBuilding = selectedNodeId?.startsWith('building-')
     ? (buildings.find((building) => `building-${building.id}` === selectedNodeId) ?? null)
     : null
+  // The room the open inspector takes at the right edge, so the zoom controls, notices and tools stay beside it.
+  const panelInsetPx = showSimulationPanel ? 0 : inspectedBuilding ? 410 : selectedNodeId && selectedState && !nodeMenu ? 330 : 0
 
   const nodeMenuNearby: NearbyNode[] = (() => {
     if (!nodeMenu || !nodeMenu.nodeId.startsWith('building-')) return []
@@ -673,13 +674,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 onDropNode={grid.handleDropNode}
                 onSelectionChange={setSelectedNodeIds}
                 onPaneClick={closeAllPanels}
-                controlsRightPx={
-                  inspectedBuilding && !showSimulationPanel
-                    ? 420
-                    : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
-                      ? 340
-                      : undefined
-                }
+                controlsRightPx={panelInsetPx}
                 controlsBottomPx={showSimulationPanel ? Math.max(simulationPanelHeight + 20, 200) : undefined}
               />
               </div>
@@ -697,13 +692,7 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                   onPlaceBuilding={grid.handlePlaceBuilding}
                   searchOpen={mapSearchOpen}
                   onSearchClose={() => setMapSearchOpen(false)}
-                  rightInsetPx={
-                    inspectedBuilding && !showSimulationPanel
-                      ? 410
-                      : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
-                        ? 330
-                        : 0
-                  }
+                  rightInsetPx={panelInsetPx}
                   onCreateBuilding={async (location) => {
                     if (buildingEditorDirty) throw new Error('Save or discard the current building edits before adding another building.')
                     await grid.handleCreateBuildingOnMap(location)
@@ -727,31 +716,6 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
                 <div className="pointer-events-none absolute bottom-16 left-1/2 z-40 -translate-x-1/2">
                   <MultiSelectToolbar count={selectedNodeIds.length} onAction={handleBulkAction} />
                 </div>
-              )}
-
-              {view === 'diagram' && (
-                <FloatingCanvasToolbar
-                  // Beside the zoom controls, sliding clear of any open right-hand inspector panel or bottom experiments drawer.
-                  className={cn(
-                    'absolute z-40 transition-[right,bottom] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none max-sm:hidden',
-                    !showSimulationPanel && 'bottom-2.5',
-                    inspectedBuilding && !showSimulationPanel
-                      ? 'right-[calc(var(--agent-w,0px)+460px)]'
-                      : selectedNodeId && selectedState && !showSimulationPanel && !nodeMenu
-                        ? 'right-[calc(var(--agent-w,0px)+380px)]'
-                        : 'right-[calc(var(--agent-w,0px)+3.5rem)]',
-                  )}
-                  style={floatingToolbarStyle}
-                  onUndo={handleSchematicUndo}
-                  onRedo={handleSchematicRedo}
-                  canUndo={canUndo}
-                  canRedo={canRedo}
-                  onOrganizeGrid={grid.handleOrganizeGrid}
-                  onAutoLayout={handleAutoLayoutTrigger}
-                  showResultsOverlay={showResultsOverlay}
-                  hasResultsData={hasDiagramResults}
-                  onToggleResultsOverlay={() => setShowResultsOverlay((current) => !current)}
-                />
               )}
 
               {nodeMenu && nodeMenuState && nodeMenuKind && (
@@ -898,29 +862,51 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
             </>
           )}
 
+          {/* The bottom row takes the room left between the side panel and whatever is open on the right. Short of room its
+              buttons drop their words, then the tools move to a line above. On the map the zoom stack lifts itself clear. */}
           <div
-            className="pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 flex items-end gap-3 transition-[bottom,left] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-            style={floatingToolbarStyle}
+            className="@container pointer-events-none absolute bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-30 transition-[right,bottom,left] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            style={{ ...floatingToolbarStyle, right: `calc(var(--agent-w, 0px) + ${panelInsetPx}px + ${view === 'diagram' ? '3rem' : '0.625rem'})` }}
           >
-            <CanvasViewToggle view={view} onViewChange={handleViewChange} className="pointer-events-auto" />
-            <AnimatePresence initial={false}>
-              {!showNetworkView && !showSimulationPanel && (
-                <motion.div
-                  key="suggestion-panel-layer"
-                  initial={reduceMotion ? false : { opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95 }}
-                  transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                >
-                  <SuggestionPanel
-                    suggestions={suggestions}
-                    onApply={handleSuggestionApply}
-                    onDismiss={handleSuggestionDismiss}
-                    closeSignal={panelCloseSignal}
-                  />
-                </motion.div>
+            {/* wrap-reverse turns the cross axis round: items-start is the bottom edge */}
+            <div className="flex flex-wrap-reverse items-start justify-between gap-2">
+              {/* above the tools: the open suggestion list lies over them */}
+              <div className="relative z-10 flex flex-wrap-reverse items-start gap-2">
+                <CanvasViewToggle view={view} onViewChange={handleViewChange} className="pointer-events-auto" />
+                <AnimatePresence initial={false}>
+                  {!showNetworkView && !showSimulationPanel && (
+                    <motion.div
+                      key="suggestion-panel-layer"
+                      initial={reduceMotion ? false : { opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.95 }}
+                      transition={reduceMotion ? { duration: 0 } : { duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    >
+                      <SuggestionPanel
+                        suggestions={suggestions}
+                        onApply={handleSuggestionApply}
+                        onDismiss={handleSuggestionDismiss}
+                        closeSignal={panelCloseSignal}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+              {view === 'diagram' && (
+                <FloatingCanvasToolbar
+                  className="pointer-events-auto max-sm:hidden"
+                  onUndo={handleSchematicUndo}
+                  onRedo={handleSchematicRedo}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onOrganizeGrid={grid.handleOrganizeGrid}
+                  onAutoLayout={handleAutoLayoutTrigger}
+                  showResultsOverlay={showResultsOverlay}
+                  hasResultsData={hasDiagramResults}
+                  onToggleResultsOverlay={() => setShowResultsOverlay((current) => !current)}
+                />
               )}
-            </AnimatePresence>
+            </div>
           </div>
         {/* With the run panel open or in the network view there is no tools strip; the header then shows the AI agent button. */}
         <AnimatePresence initial={false}>

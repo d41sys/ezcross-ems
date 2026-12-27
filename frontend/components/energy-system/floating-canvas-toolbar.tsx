@@ -32,8 +32,9 @@ export interface FloatingCanvasToolbarProps {
 const ICON_TOOL_BUTTON_CLASS =
   'flex size-7 items-center justify-center rounded-[8px] text-(--text-soft) transition-colors duration-150 hover:bg-(--surface-subtle) hover:text-(--text-default) [&_svg]:size-3.5'
 
+/** In a container too narrow for the words, the button is its icon alone, a 28px square like its neighbours. */
 const LABEL_TOOL_BUTTON_CLASS =
-  'flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] font-medium text-(--text-soft) transition-colors duration-150 hover:bg-(--surface-subtle) hover:text-(--text-default) [&_svg]:size-3.5'
+  'flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 @max-[21rem]:px-[7px] text-[13px] font-medium text-(--text-soft) transition-colors duration-150 hover:bg-(--surface-subtle) hover:text-(--text-default) [&_svg]:size-3.5'
 
 export function FloatingCanvasToolbar({
   onUndo,
@@ -117,7 +118,7 @@ export function FloatingCanvasToolbar({
                 className={LABEL_TOOL_BUTTON_CLASS}
               >
                 <LayoutGrid aria-hidden="true" />
-                <Text as="span" className="text-[13px] font-medium text-current">
+                <Text as="span" className="text-[13px] font-medium text-current @max-[21rem]:hidden">
                   Auto layout
                 </Text>
               </Button>
@@ -147,7 +148,7 @@ export function FloatingCanvasToolbar({
                   )}
                 >
                   <Activity aria-hidden="true" />
-                  <Text as="span" className="text-[13px] font-medium text-current">
+                  <Text as="span" className="text-[13px] font-medium text-current @max-[21rem]:hidden">
                     Results overlay
                   </Text>
                 </Button>
