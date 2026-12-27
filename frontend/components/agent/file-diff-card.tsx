@@ -95,24 +95,24 @@ export function FileDiffCard({ filePath, additions = 0, deletions = 0, diff, def
           aria-expanded={expanded}
           aria-controls={bodyId}
           aria-label={`File change: ${filePath} (+${additions}, -${deletions})`}
-          className="flex h-10 w-full justify-start gap-2 rounded-none px-3 font-normal hover:bg-(--surface-hover) focus-visible:ring-inset focus-visible:ring-offset-0"
+          className="flex h-8 w-full justify-start gap-2 rounded-md px-2 font-normal hover:bg-(--surface-hover) active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0"
         >
           <AgentChevron open={expanded} />
           <FileCode2 className="size-3.5 shrink-0 text-(--text-muted)" aria-hidden="true" />
-          <Text as="span" size="xs" mono tone="default" truncate className="min-w-0">
+          <Text as="span" variant="body" weight="medium" truncate className="min-w-0">
             {filePath}
           </Text>
-          <Text as="span" size="xs" mono tone={additions > 0 ? 'success' : 'muted'} className="ml-auto whitespace-nowrap">
+          <Text as="span" size="xs" tone={additions > 0 ? 'success' : 'muted'} className="ml-auto whitespace-nowrap tabular-nums">
             +{additions}
           </Text>
-          <Text as="span" size="xs" mono tone={deletions > 0 ? 'danger' : 'muted'} className="whitespace-nowrap">
+          <Text as="span" size="xs" tone={deletions > 0 ? 'danger' : 'muted'} className="whitespace-nowrap tabular-nums">
             -{deletions}
           </Text>
         </Button>
       }
     >
       <Collapse open={expanded} id={bodyId} lazy scrollIntoViewOnOpen>
-        <div className="overflow-x-auto border-t border-(--border-subtle) py-1">
+        <div className="overflow-x-auto py-1">
           {parseDiff(diff).map((hunk, index) => (
             <DiffHunk key={index} hunk={hunk} />
           ))}
@@ -137,7 +137,7 @@ function DiffHunk({ hunk }: { hunk: Hunk }) {
           aria-expanded={open}
           aria-controls={linesId}
           aria-label={`Hunk ${hunk.header}`}
-          className="flex h-7 w-full justify-start gap-2 rounded-none px-3 font-normal text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-default) focus-visible:ring-inset focus-visible:ring-offset-0 [&_svg]:size-3"
+          className="flex h-7 w-full justify-start gap-2 rounded-none px-3 font-normal text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-default) active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0 [&_svg]:size-3"
         >
           <AgentChevron open={open} className="text-current" />
           <Text as="span" size="xs" mono className="whitespace-nowrap">

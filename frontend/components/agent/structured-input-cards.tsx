@@ -91,10 +91,7 @@ export function StructuredInputCards({ cards, onCardUpdate, fieldOptions }: Stru
       icon={<SlidersHorizontal />}
       meta={
         <Text as="span" variant="caption" className="whitespace-nowrap">
-          <Text as="span" mono tone="default">
-            {confirmed}/{cards.length}
-          </Text>{' '}
-          confirmed
+          {confirmed}/{cards.length} confirmed
         </Text>
       }
     >
@@ -130,7 +127,7 @@ function InputCardItem({
     <li className="flex flex-col gap-0.5 px-3 py-0.5" aria-label={`${card.field} input`}>
       <div className="flex min-h-9 items-center gap-2.5">
         <AgentStatusGlyph tone={config.tone} />
-        <Text as="span" size="xs" mono tone="muted" truncate title={card.field} className="w-28 shrink-0">
+        <Text as="span" size="xs" tone="muted" truncate title={card.field} className="w-28 shrink-0">
           {card.field}
         </Text>
         <div className="min-w-0 flex-1">
@@ -148,12 +145,12 @@ function InputCardItem({
             <InlineEditor card={card} onUpdate={onUpdate} />
           )}
         </div>
-        <Text as="span" className={cn('shrink-0 whitespace-nowrap text-eyebrow-sm', config.text)}>
+        <Text as="span" size="xs" className={cn('shrink-0 whitespace-nowrap', config.text)}>
           {config.label}
         </Text>
       </div>
       {card.error && (
-        <Text variant="caption" tone="danger" className="pb-1 pl-5">
+        <Text variant="caption" tone="danger" className="pb-1 pl-6.5">
           {card.error}
         </Text>
       )}

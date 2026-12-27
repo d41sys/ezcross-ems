@@ -33,34 +33,43 @@ import {
   collectUnpairedToolResults,
   earlierWindowStart,
   followTranscriptTail,
+  groupTranscript,
   pairToolCall,
+  runOpener,
   shouldShowJumpToLatest,
   sliceTranscriptWindow,
   transcriptWindowStart,
   updateTranscriptTailLock,
   type TailLock,
+  type TranscriptRun,
 } from '@/lib/agent/transcript'
-import { AgentChevron } from './agent-primitives'
+import { AgentChevron, AgentStatusGlyph } from './agent-primitives'
 import { AgentMarkdown, StreamingAgentMarkdown } from './agent-markdown'
+import { AgentMotionContext, PENDING_MESSAGE, Rise, useSentFlight, type ArrivalLog } from './agent-motion'
+import { ForecastResultCard } from './forecast-result-card'
+import { forecastResults } from './tool-render/forecast-result'
+import { toolOutcome, toolStatus, toolTone } from './tool-render/outcome'
 import { ToolCallList, ToolView } from './tool-render/tool-view'
 import { STREAM_CARET, healWithStreamCaret } from '@/lib/agent/heal-markdown'
-import { RevealHandoffContext, useSmoothText, type RevealHandoff } from './use-smooth-text'
+import { REVEAL_EDGE, RevealHandoffContext, useSmoothText, type RevealHandoff } from './use-smooth-text'
 
 export { FileDiffCard } from './file-diff-card'
 
 /*
- * Transcript grammar (OpenAI Codex app):
- * - user turns are right-aligned quiet bubbles; assistant turns are unboxed
+ * Transcript grammar (OpenAI Codex app, thesysdev/openui):
+ * - user turns are right-aligned ink bubbles; assistant turns are unboxed
  *   prose on the same left edge as their tool rows;
- * - while working, one status line ("Working…") sits at the end of the
- *   thread; free-form reasoning is never rendered (untrusted payload), only
+ * - everything the agent does after one message is a run. Its steps stay in view
+ *   while it works and fold under "Worked for Xs" once it has answered; what the
+ *   steps produced (a forecast) stands between them and the answer;
+ * - while nothing else moves, one status line ("Working…") sits at the end of the
+ *   run; free-form reasoning is never rendered (untrusted payload), only
  *   the sanitised summary behind a plain 'Thought for Xs' row;
- * - structured output (inputs, plan) renders as an `AgentBlock` cell:
- *   hairline frame, mono eyebrow header, optional footer.
+ * - structured output (inputs, plan) renders as an `AgentBlock` card.
  *
- * Motion: every expand/collapse uses the DS `Collapse` with `lazy` (body mounts
- * on first open) and `scrollIntoViewOnOpen` (opening a disclosure scrolls its
- * block into view inside the chat log); every chevron turns with the same timing.
+ * Motion: see agent-motion.tsx for what arrives. Every expand/collapse uses the DS
+ * `Collapse` with `lazy` (body mounts on first open) and `scrollIntoViewOnOpen`;
+ * every chevron turns with the same timing.
  */
 
 /** View model for one transcript turn (store entry or legacy AgentMessage fixture). */
@@ -94,15 +103,16 @@ function toolViewFromCall(
 ): ReactNode {
   const paired = pairToolCall(block, results, active)
   return (
-    <ToolView
-      key={block.id}
-      name={block.name}
-      args={paired.args}
-      result={paired.result}
-      running={paired.running || (!paired.result && pending)}
-      partialResult={paired.active?.partialResult}
-      intent={paired.active?.intent ?? block.intent}
-    />
+    <Rise key={block.id} id={block.id}>
+      <ToolView
+        name={block.name}
+        args={paired.args}
+        result={paired.result}
+        running={paired.running || (!paired.result && pending)}
+        partialResult={paired.active?.partialResult}
+        intent={paired.active?.intent ?? block.intent}
+      />
+    </Rise>
   )
 }
 
@@ -150,7 +160,7 @@ function ReasoningRow({ summary, durationS }: { summary?: string | null; duratio
       </Button>
       {canExpand && (
         <Collapse open={expanded} id={reasoningId} lazy scrollIntoViewOnOpen>
-          <Text as="p" variant="caption" tone="muted" leading="relaxed" className="mt-1.5 border-l border-(--border-subtle) pl-3">
+          <Text as="p" variant="caption" tone="soft" leading="relaxed" className="mt-1.5 rounded-md bg-(--surface-subtle) px-3 py-2">
             {summary}
           </Text>
         </Collapse>
@@ -158,6 +168,9 @@ function ReasoningRow({ summary, durationS }: { summary?: string | null; duratio
     </div>
   )
 }
+
+/** Space above a paragraph of the agent; a step sits closer to the step before it. */
+const PARAGRAPH = 'pt-2.5'
 
 function AssistantBody({
   message,
@@ -173,7 +186,7 @@ function AssistantBody({
   reasoning?: ReasoningSummary | null
 }) {
   const text = textFromContent(message.content)
-  const { visible, revealing } = useSmoothText(text, pending)
+  const { visible, revealing, shown, solid } = useSmoothText(text, pending)
   const typing = pending || revealing
   const toolBlocks = message.content.filter((b): b is ToolCallContent => b.type === 'toolCall')
   const failed =
@@ -185,14 +198,19 @@ function AssistantBody({
       data-slot="agent-turn"
       data-role="assistant"
       role={isError && !pending ? 'alert' : undefined}
-      className="flex w-full flex-col gap-1.5"
+      className="flex w-full flex-col"
     >
-      <ReasoningRow summary={reasoning?.summary} durationS={reasoning?.durationS} />
+      {reasoning && (
+        <div className={PARAGRAPH}>
+          <ReasoningRow summary={reasoning.summary} durationS={reasoning.durationS} />
+        </div>
+      )}
       {(text.length > 0 || pending) && (
-        <div className="min-w-0">
+        <div className={cn('min-w-0', PARAGRAPH)}>
           {typing ? (
             <StreamingAgentMarkdown
               text={healWithStreamCaret(visible)}
+              tail={{ open: visible.length - solid, head: visible.length - shown, edge: REVEAL_EDGE }}
               className={cn(visible.length === 0 && 'min-h-[1lh]', isError && 'text-(--danger-foreground)')}
             />
           ) : text.length > 0 ? (
@@ -201,16 +219,33 @@ function AssistantBody({
         </div>
       )}
       {toolBlocks.length > 0 && (
-        <ToolCallList>
+        <ToolCallList className={cn(text.length > 0 ? 'pt-1.5' : 'pt-0.5')}>
           {toolBlocks.map(block => toolViewFromCall(block, results, active, pending))}
         </ToolCallList>
       )}
       {failed && (
-        <StopChip
-          stopReason={message.stopReason}
-          errorMessage={message.errorMessage && message.errorMessage !== text ? message.errorMessage : undefined}
-        />
+        <div className={PARAGRAPH}>
+          <StopChip
+            stopReason={message.stopReason}
+            errorMessage={message.errorMessage && message.errorMessage !== text ? message.errorMessage : undefined}
+          />
+        </div>
       )}
+    </div>
+  )
+}
+
+/** A message of the user: ink on paper turned round, with the corner that points at the composer drawn tight. */
+function UserBubble({ id, text }: { id: string; text: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useSentFlight(ref, id, text.trim())
+  return (
+    <div className="flex w-full justify-end" data-slot="agent-turn" data-role="user">
+      <div ref={ref} className="max-w-[85%] rounded-2xl rounded-br-[5px] bg-(--text-default) px-3.5 py-2">
+        <Text as="div" variant="body" leading="relaxed" className="whitespace-pre-wrap wrap-anywhere text-(--surface-bg)">
+          {text}
+        </Text>
+      </div>
     </div>
   )
 }
@@ -246,17 +281,7 @@ export function AgentTurn({
       reasoning_duration_s: message?.reasoning_duration_s,
     } satisfies AgentTurnModel)
 
-  if (model.role === 'user') {
-    return (
-      <div className="flex w-full justify-end" data-slot="agent-turn" data-role="user">
-        <div className="max-w-[85%] rounded-xl bg-(--surface-subtle) px-3.5 py-2">
-          <Text as="div" variant="body" tone="default" leading="relaxed" className="whitespace-pre-wrap">
-            {model.content}
-          </Text>
-        </div>
-      </div>
-    )
-  }
+  if (model.role === 'user') return <UserBubble id={model.id} text={model.content} />
 
   const isError = Boolean(model.isError || model.stopReason === 'error')
   const showStop =
@@ -296,12 +321,9 @@ export function AgentThinking({ label = 'Working' }: { label?: string }) {
   }, [])
 
   return (
-    <div role="status" aria-label={`${label}…`} data-slot="agent-thinking" className="flex items-baseline gap-2">
-      <Text
-        as="span"
-        variant="body"
-        className="bg-[linear-gradient(90deg,var(--text-muted)_0%,var(--text-muted)_35%,var(--text-default)_50%,var(--text-muted)_65%,var(--text-muted)_100%)] bg-size-[200%_100%] bg-clip-text text-transparent motion-safe:animate-[shimmer_2.4s_linear_infinite] motion-reduce:bg-none motion-reduce:text-(--text-muted)"
-      >
+    <div role="status" aria-label={`${label}…`} data-slot="agent-thinking" className="flex h-7 items-center gap-2">
+      <AgentStatusGlyph tone="active" />
+      <Text as="span" size="sm" className="agent-shimmer">
         {label}…
       </Text>
       {seconds > 0 && (
@@ -370,12 +392,82 @@ const EntryRow = memo(function EntryRow({ entry, results, active, reasoningSumma
   )
 }, entryRowEqual)
 
+interface RunViewProps {
+  run: TranscriptRun
+  results: ReadonlyMap<string, ToolResultMessage>
+  active: ReadonlyMap<string, ActiveTool>
+  reasoningSummaries: ReadonlyMap<string, ReasoningSummary>
+  /** What the agent is doing right now, under the steps it has finished. */
+  tail?: ReactNode
+}
+
+/** The steps the agent took after one message, what they produced, and its answer. */
+function RunView({ run, results, active, reasoningSummaries, tail }: RunViewProps) {
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const stepsId = useId()
+  const forecasts = useMemo(() => forecastResults(run.calls, results), [run, results])
+  // Loose remarks without a tool call are part of the conversation, not work to fold away.
+  const settled = run.answer !== null && run.calls.length > 0
+  const open = !settled || chosen === true
+  const failed = settled
+    ? run.calls.filter(call => {
+        const result = results.get(call.id)
+        return result && toolTone(toolStatus(false, result), toolOutcome(result)) === 'failed'
+      }).length
+    : 0
+  const row = (entry: AgentEntry) => (
+    <EntryRow key={entry.id} entry={entry} results={results} active={active} reasoningSummaries={reasoningSummaries} />
+  )
+
+  return (
+    <div data-slot="agent-run" className="flex flex-col empty:hidden">
+      {settled && (
+        <Rise id={`${run.id}-done`} className="pt-1">
+          <Button
+            type="button"
+            variant="bare"
+            size="bare"
+            onClick={() => setChosen(!open)}
+            aria-expanded={open}
+            aria-controls={stepsId}
+            className="-mx-1.5 h-7 w-fit justify-start gap-1.5 rounded-md px-1.5 text-sm font-normal text-(--text-muted) hover:bg-(--surface-hover) hover:text-(--text-default) active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0"
+          >
+            {[
+              run.durationS === null ? 'Worked' : `Worked for ${formatDuration(run.durationS)}`,
+              run.calls.length === 1 ? '1 step' : `${run.calls.length} steps`,
+              failed > 0 && `${failed} failed`,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            <AgentChevron open={open} className="size-3! text-current" />
+          </Button>
+        </Rise>
+      )}
+      {run.steps.length > 0 && (
+        // The rows' hover box reaches 6px past the text; the clip of the fold must not cut it.
+        <Collapse open={open} id={stepsId} lazy scrollIntoViewOnOpen={settled} className="-mx-1.5" innerClassName="px-1.5">
+          {run.steps.map(row)}
+        </Collapse>
+      )}
+      {forecasts.map(result => (
+        <Rise key={result.experimentId} id={`forecast-${result.experimentId}`} className={PARAGRAPH}>
+          <ForecastResultCard result={result} />
+        </Rise>
+      ))}
+      {run.answer && row(run.answer)}
+      {tail}
+    </div>
+  )
+}
+
 export interface AgentTranscriptProps {
   entries: readonly AgentEntry[]
   stream: AssistantMessage | null
   streamDone: boolean
   activeTools: ReadonlyMap<string, ActiveTool>
   working: boolean
+  /** A question to the user is open: the run is busy, but the agent is not the one at work. */
+  waitsForUser?: boolean
   /** Optimistic user prompt shown while a newly launched conversation is being created. */
   pendingPrompt?: string | null
   reasoningSummaries: ReadonlyMap<string, ReasoningSummary>
@@ -396,6 +488,7 @@ export function AgentTranscript({
   streamDone,
   activeTools,
   working,
+  waitsForUser = false,
   pendingPrompt,
   reasoningSummaries,
   after,
@@ -408,12 +501,28 @@ export function AgentTranscript({
   const [jumpVisible, setJumpVisible] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [handoff] = useState<RevealHandoff>(() => ({ current: null }))
+  // What is on screen when the thread opens has already happened.
+  const [log] = useState<ArrivalLog>(() => {
+    const seen = new Set([...collectCommittedToolIds(entries), ...activeTools.keys()])
+    for (const entry of entries) {
+      seen.add(entry.id)
+      if (entry.type === 'message' && entry.message.id) seen.add(entry.message.id)
+    }
+    const past = collectToolResults(entries)
+    for (const item of groupTranscript(entries)) {
+      if (item.kind === 'note') continue
+      if (item.answer) seen.add(`${item.id}-done`)
+      for (const forecast of forecastResults(item.calls, past)) seen.add(`forecast-${forecast.experimentId}`)
+    }
+    return { seen, flight: null }
+  })
   const lockRef = useRef<TailLock>({ current: true })
   const prependRef = useRef<{ anchor: Element; offset: number } | null>(null)
   const baselineRef = useRef({ entryCount: entries.length, hadStream: stream !== null })
 
   const start = transcriptWindowStart(entries.length, pinnedStart)
   const visible = useMemo(() => sliceTranscriptWindow(entries, start), [entries, start])
+  const items = useMemo(() => groupTranscript(visible, runOpener(entries, start)), [entries, visible, start])
   const results = useMemo(() => collectToolResults(visible), [visible])
   const committedToolIds = useMemo(() => collectCommittedToolIds(entries), [entries])
   const tailTools = useMemo(
@@ -506,13 +615,47 @@ export function AgentTranscript({
   const showPendingPrompt = Boolean(pendingPrompt && pendingPrompt.trim() && pendingPrompt.trim() !== lastUserText)
 
   const empty = entries.length === 0 && stream === null && !working && !after && !showPendingPrompt
+  const live = working || showPendingPrompt
+  const motion = useMemo(() => ({ live, log }), [live, log])
+  const thinking = live && !waitsForUser && stream === null && activeTools.size === 0
+
+  const tail = (
+    <>
+      {stream !== null && (
+        <div data-slot="agent-entry" data-kind="stream">
+          <AssistantBody
+            message={stream}
+            results={results}
+            active={activeTools}
+            pending={!streamDone}
+            reasoning={stream.id ? reasoningSummaries.get(stream.id) : undefined}
+          />
+        </div>
+      )}
+      {tailTools.length > 0 && (
+        <ToolCallList className="pt-0.5">
+          {tailTools.map(tool => (
+            <Rise key={tool.toolCallId} id={tool.toolCallId}>
+              <ToolView name={tool.toolName} args={tool.args} running partialResult={tool.partialResult} intent={tool.intent} />
+            </Rise>
+          ))}
+        </ToolCallList>
+      )}
+      {thinking && !showPendingPrompt && (
+        <div className="pt-0.5">
+          <AgentThinking />
+        </div>
+      )}
+    </>
+  )
 
   return (
+    <AgentMotionContext.Provider value={motion}>
     <RevealHandoffContext.Provider value={handoff}>
     <div className={cn('relative flex min-h-0 flex-1 flex-col', className)}>
       <div
         ref={rootRef}
-        className="flex-1 overflow-y-auto"
+        className="flex-1 overflow-y-auto mask-[linear-gradient(to_bottom,transparent,#000_12px,#000_calc(100%-12px),transparent)]"
         role="log"
         aria-label={ariaLabel}
         aria-busy={ariaBusy}
@@ -520,7 +663,7 @@ export function AgentTranscript({
         data-slot="agent-transcript"
       >
         {empty ? null : (
-          <div className={cn('flex flex-col gap-4 p-4', contentClassName)}>
+          <div className={cn('flex flex-col gap-3 px-4 pt-3 pb-4 [&>[data-kind=user]:not(:first-child)]:pt-3', contentClassName)}>
             {start > 0 && (
               <div className="flex justify-center">
                 <Button type="button" variant="ghost" size="sm" onClick={showEarlier} data-slot="show-earlier">
@@ -528,39 +671,25 @@ export function AgentTranscript({
                 </Button>
               </div>
             )}
-            {visible.map(entry => (
-              <EntryRow
-                key={entry.id}
-                entry={entry}
-                results={results}
-                active={activeTools}
-                reasoningSummaries={reasoningSummaries}
-              />
-            ))}
-            {stream !== null && (
-              <div data-slot="agent-entry" data-kind="stream">
-                <AssistantBody
-                  message={stream}
+            {items.map((item, index) =>
+              item.kind === 'note' ? (
+                <EntryRow
+                  key={item.entry.id}
+                  entry={item.entry}
                   results={results}
                   active={activeTools}
-                  pending={!streamDone}
-                  reasoning={stream.id ? reasoningSummaries.get(stream.id) : undefined}
+                  reasoningSummaries={reasoningSummaries}
                 />
-              </div>
-            )}
-            {tailTools.length > 0 && (
-              <ToolCallList>
-                {tailTools.map(tool => (
-                  <ToolView
-                    key={tool.toolCallId}
-                    name={tool.toolName}
-                    args={tool.args}
-                    running
-                    partialResult={tool.partialResult}
-                    intent={tool.intent}
-                  />
-                ))}
-              </ToolCallList>
+              ) : (
+                <RunView
+                  key={item.id}
+                  run={item}
+                  results={results}
+                  active={activeTools}
+                  reasoningSummaries={reasoningSummaries}
+                  tail={index === items.length - 1 ? tail : undefined}
+                />
+              ),
             )}
             {unpairedTools.length > 0 && (
               <ToolCallList>
@@ -579,21 +708,21 @@ export function AgentTranscript({
             )}
             {showPendingPrompt && (
               <div data-slot="agent-entry" data-kind="user">
-                <AgentTurn turn={{ id: 'pending', role: 'user', content: pendingPrompt ?? '' }} />
+                <UserBubble id={PENDING_MESSAGE} text={pendingPrompt ?? ''} />
               </div>
             )}
-            {(working || showPendingPrompt) && stream === null && activeTools.size === 0 && <AgentThinking />}
+            {thinking && showPendingPrompt && <AgentThinking />}
             {after}
           </div>
         )}
       </div>
       {jumpVisible && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+        <div className="agent-rise pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
           <Button
             type="button"
             size="sm"
             variant="outline"
-            className="pointer-events-auto bg-(--surface-bg) hover:bg-(--surface-subtle)"
+            className="pointer-events-auto rounded-full bg-(--surface-bg) hover:bg-(--surface-subtle)"
             onClick={jumpToLatest}
             data-slot="jump-to-latest"
           >
@@ -603,5 +732,6 @@ export function AgentTranscript({
       )}
     </div>
     </RevealHandoffContext.Provider>
+    </AgentMotionContext.Provider>
   )
 }

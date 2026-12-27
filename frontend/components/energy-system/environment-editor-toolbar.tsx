@@ -77,7 +77,7 @@ export function EnvironmentEditorToolbar({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <header className="pointer-events-none absolute top-2.5 right-2.5 left-[calc(var(--side-w)+0.625rem)] z-30 flex h-7 items-center gap-3 transition-[left] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none *:pointer-events-auto">
+      <header className="pointer-events-none absolute top-2.5 right-[calc(var(--agent-w,0px)+0.625rem)] left-[calc(var(--side-w)+0.625rem)] z-30 flex h-7 items-center gap-3 transition-[left,right] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none *:pointer-events-auto">
         <div className="flex min-w-0 items-center gap-2">
           {backHref && (
             <Link href={backHref} animation="none" className={cn(CONTROL, ON_CANVAS, 'flex shrink-0 items-center border text-(--text-default)')}>

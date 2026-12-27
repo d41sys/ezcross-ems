@@ -37,13 +37,13 @@ export function RunProgressCard({ run, onCancel }: RunProgressCardProps) {
     <div
       role="status"
       aria-label={`Run ${run.id} ${config.label}`}
-      className="flex h-10 items-center gap-2.5 rounded-lg border border-(--border-default) bg-(--surface-bg) pl-3 pr-1.5"
+      className="flex h-10 items-center gap-2 rounded-lg bg-(--surface-subtle) pl-3 pr-1.5"
     >
       <AgentStatusGlyph tone={config.tone} />
       <Text as="span" variant="body" className="whitespace-nowrap">
-        Run <Text as="span" mono>#{run.id}</Text>
+        Run #{run.id}
       </Text>
-      <Text as="span" className={cn('whitespace-nowrap text-eyebrow-sm', config.text)}>
+      <Text as="span" size="xs" className={cn('whitespace-nowrap', config.text)}>
         {config.label}
       </Text>
       {runningChildren > 0 && (
@@ -54,7 +54,7 @@ export function RunProgressCard({ run, onCancel }: RunProgressCardProps) {
         </Text>
       )}
       <time dateTime={run.created_at} className="ml-auto">
-        <Text as="span" size="xs" mono tone="muted">
+        <Text as="span" size="xs" tone="muted" className={cn('tabular-nums', !cancellable && 'pr-1.5')}>
           {formatTime(run.created_at)}
         </Text>
       </time>

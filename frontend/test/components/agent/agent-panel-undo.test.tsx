@@ -256,7 +256,7 @@ describe('Agent panel approval blocking and undoable agent edits', () => {
     })
 
     // Approval card explicitly signals the change is blocked until answered and cannot be skipped.
-    expect(await screen.findByText('Approval required')).toBeInTheDocument()
+    expect(await screen.findByText('Waiting for your approval')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent(/Change blocked until answered/i)
     expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull()
     expect(store.getSnapshot().editHistory).toHaveLength(0)
@@ -320,7 +320,7 @@ describe('Agent panel approval blocking and undoable agent edits', () => {
       level: 'mutate',
     })
 
-    expect(await screen.findByText('Approval required')).toBeInTheDocument()
+    expect(await screen.findByText('Waiting for your approval')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Deny delete_building_asset/i }))
 
     await waitFor(() => expect(socket.framesOf('deny')).toEqual([{ t: 'deny', id: 'call-deny-1' }]))
@@ -609,7 +609,7 @@ describe('Agent panel approval blocking and undoable agent edits', () => {
     expect(onSubmit).not.toHaveBeenCalled()
 
     // Jump back to Q1, approve it, return to Review, and submit both answers.
-    await user.click(screen.getByRole('button', { name: `Edit answer to: ${approvalQuestion}` }))
+    await user.click(screen.getByRole('button', { name: 'Edit answer to: Allow update building asset (resize battery)?' }))
     await user.click(screen.getByRole('button', { name: /Allow update_building_asset/i }))
     await user.click(screen.getByRole('tab', { name: 'Review' }))
 

@@ -8,6 +8,7 @@ import {
   type AgentEditHistory,
 } from '@/lib/agent/edit-history'
 import { cn } from '@/lib/utils'
+import { AgentBlock } from './agent-primitives'
 
 export interface AgentEditsCardProps {
   edits: AgentEditHistory
@@ -51,27 +52,16 @@ export function AgentEditsCard({
   const busy = pendingEditId !== null
 
   return (
-    <section
-      data-slot="agent-edits"
+    <AgentBlock
+      title="Agent edits"
       aria-label="Agent edits"
-      className={cn(
-        'overflow-hidden rounded-[12px] border border-(--border-default) bg-(--surface-bg)',
-        className,
-      )}
-    >
-      <header className="flex h-9 items-center gap-2 border-b border-(--border-subtle) px-3">
-        <Text as="h3" variant="eyebrow" className="whitespace-nowrap">
-          Agent edits
-        </Text>
-        <Badge
-          size="sm"
-          variant={appliedCount > 0 ? 'brand' : 'neutral'}
-          className="ml-auto tabular-nums"
-        >
+      className={className}
+      meta={
+        <Badge size="sm" variant={appliedCount > 0 ? 'brand' : 'neutral'} className="tabular-nums">
           {appliedCount > 0 ? `${appliedCount} applied` : 'All undone'}
         </Badge>
-      </header>
-
+      }
+    >
       {error && (
         <div className="border-b border-(--border-subtle) px-3 py-2">
           <Alert
@@ -175,6 +165,6 @@ export function AgentEditsCard({
           })}
         </ul>
       )}
-    </section>
+    </AgentBlock>
   )
 }

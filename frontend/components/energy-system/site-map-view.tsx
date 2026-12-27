@@ -556,7 +556,7 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
 
   // MapLibre's stylesheet is unlayered, so only `!` utilities win over it: the credit moves left of the zoom stack and takes the theme's colours
   const credit = '[&_.maplibregl-ctrl-bottom-right]:right-[calc(var(--map-right-inset,0px)+3rem)]! [&_.maplibregl-ctrl-attrib]:bg-[var(--surface-bg)]! [&_.maplibregl-ctrl-attrib]:text-[var(--text-muted)]! [&_.maplibregl-ctrl-attrib_a]:text-[var(--text-muted)]!'
-  const insetStyle = { '--map-right-inset': rightInsetPx > 0 ? `${rightInsetPx}px` : '0px' } as CSSProperties
+  const insetStyle = { '--map-right-inset': `calc(var(--agent-w, 0px) + ${Math.max(rightInsetPx, 0)}px)` } as CSSProperties
   return (
     <div style={insetStyle} className={cn('relative size-full overflow-hidden bg-[var(--surface-subtle)]', credit, className)} role="group" aria-label={summary}>
       {/* MapLibre makes its container position: relative, so the size cannot come from inset-0 */}
@@ -652,94 +652,100 @@ export function SiteMapView({ buildings, assets, lecs, centre, selectedNodeId, o
         )
       })}
 
-      {/* Positioned beside the bottom-right zoom controls so bottom-left view toggle and suggestions popover never collide with map status pills. */}
-      <div className="pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+3rem)] bottom-2.5 left-[calc(var(--side-w,0px)+14rem)] z-10 flex flex-col items-end gap-1.5 text-[11px] text-[var(--text-default)]">
-        {note && (
-          <p role={coverage.kind === 'error' && !loading ? 'alert' : 'status'} className={cn(BAR, 'px-2.5 py-1 text-center')}>
-            {note}
-          </p>
-        )}
-        {addError && (
-          <div role="alert" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            <span className="pl-2">The building could not be added: {addError}</span>
-            <Button variant="ghost" size="sm" onClick={() => setAddError(null)}>
-              Dismiss
-            </Button>
-          </div>
-        )}
-        {adding ? (
-          <p role="status" className={cn(BAR, 'px-2.5 py-1')}>Adding the building…</p>
-        ) : candidate ? (
-          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            <span className="px-2">Selected map building</span>
-            <Button variant="ghost" size="icon" aria-label="Selected map building actions" aria-haspopup="menu" onClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect()
-              setCandidateMenu({ x: box.left, y: box.top })
-            }}>
-              <MoreDotsIcon aria-hidden="true" className="size-3.5" />
-            </Button>
-          </div>
-        ) : placing ? (
-          <div role="status" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            <span className="px-2">{detailed ? `Click the building on the map that is ${placing.name}.` : `Click the spot on the map where ${placing.name} stands.`}</span>
-            <Button variant="ghost" size="sm" onClick={() => setPlacingId(null)}>
-              Cancel
-            </Button>
-          </div>
-        ) : selected ? (
-          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            {!pointOf(selected) && <span className="pl-2">{selected.name} is not on the map yet.</span>}
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!view}
-              onClick={() => {
-                setPlacingId(selected.id)
-              }}
-            >
-              <MapPin aria-hidden="true" className="size-3.5" />
-              {pointOf(selected) ? `Move ${selected.name} on the map` : 'Place on the map'}
-            </Button>
-            {onNodeContextMenu && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={`${selected.name} actions`}
-                aria-haspopup="menu"
-                onClick={(e) => {
-                  const box = e.currentTarget.getBoundingClientRect()
-                  onNodeContextMenu(`building-${selected.id}`, { x: box.left, y: box.top })
-                }}
-              >
-                <MoreDotsIcon aria-hidden="true" className="size-3.5" />
-              </Button>
+      {/* The notices and the zoom stack share the bottom row with the page's view switch and suggestions: beside them
+          when there is room for both, on a line above them when there is not. */}
+      <div className="@container pointer-events-none absolute right-[calc(var(--map-right-inset,0px)+0.625rem)] bottom-2.5 left-[calc(var(--side-w,0px)+0.625rem)] z-10 transition-[right] duration-150">
+        <div className="flex items-end gap-2 pb-9 @min-[36rem]:pb-0 @min-[36rem]:pl-[16.375rem]">
+          <div className="flex min-w-0 flex-1 flex-col items-end gap-1.5 text-[11px] text-[var(--text-default)]">
+            {note && (
+              <p role={coverage.kind === 'error' && !loading ? 'alert' : 'status'} className={cn(BAR, 'px-2.5 py-1 text-center')}>
+                {note}
+              </p>
             )}
+            {addError && (
+              <div role="alert" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+                <span className="pl-2">The building could not be added: {addError}</span>
+                <Button variant="ghost" size="sm" onClick={() => setAddError(null)}>
+                  Dismiss
+                </Button>
+              </div>
+            )}
+            {adding ? (
+              <p role="status" className={cn(BAR, 'px-2.5 py-1')}>Adding the building…</p>
+            ) : candidate ? (
+              <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+                <span className="px-2">Selected map building</span>
+                <Button variant="ghost" size="icon" aria-label="Selected map building actions" aria-haspopup="menu" onClick={(event) => {
+                  const box = event.currentTarget.getBoundingClientRect()
+                  setCandidateMenu({ x: box.left, y: box.top })
+                }}>
+                  <MoreDotsIcon aria-hidden="true" className="size-3.5" />
+                </Button>
+              </div>
+            ) : placing ? (
+              <div role="status" className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
+                <span className="px-2">{detailed ? `Click the building on the map that is ${placing.name}.` : `Click the spot on the map where ${placing.name} stands.`}</span>
+                <Button variant="ghost" size="sm" onClick={() => setPlacingId(null)}>
+                  Cancel
+                </Button>
+              </div>
+            ) : selected ? (
+              <div className={cn(BAR, 'pointer-events-auto flex max-w-full items-center gap-1 p-0.5')}>
+                {!pointOf(selected) && <span className="pl-2">{selected.name} is not on the map yet.</span>}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="min-w-0 shrink"
+                  disabled={!view}
+                  onClick={() => {
+                    setPlacingId(selected.id)
+                  }}
+                >
+                  <MapPin aria-hidden="true" className="size-3.5" />
+                  <span className="truncate">{pointOf(selected) ? `Move ${selected.name} on the map` : 'Place on the map'}</span>
+                </Button>
+                {onNodeContextMenu && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`${selected.name} actions`}
+                    aria-haspopup="menu"
+                    onClick={(e) => {
+                      const box = e.currentTarget.getBoundingClientRect()
+                      onNodeContextMenu(`building-${selected.id}`, { x: box.left, y: box.top })
+                    }}
+                  >
+                    <MoreDotsIcon aria-hidden="true" className="size-3.5" />
+                  </Button>
+                )}
+              </div>
+            ) : unplaced.length > 0 ? (
+              <div className={cn(BAR, 'pointer-events-auto flex flex-wrap items-center gap-1 p-0.5')}>
+                <span className="pl-2">Not on the map:</span>
+                {unplaced.slice(0, UNPLACED_SHOWN).map((b) => (
+                  <Button key={b.id} variant="ghost" size="sm" onClick={() => onNodeSelect(`building-${b.id}`)}>
+                    {b.name}
+                  </Button>
+                ))}
+                {unplaced.length > UNPLACED_SHOWN && <span className="px-2 text-[var(--text-muted)]">and {unplaced.length - UNPLACED_SHOWN} more</span>}
+              </div>
+            ) : !home ? (
+              <p className={cn(BAR, 'px-2.5 py-1')}>Use Search in the toolbar to find an address, then right-click a mapped building to add and configure it.</p>
+            ) : null}
           </div>
-        ) : unplaced.length > 0 ? (
-          <div className={cn(BAR, 'pointer-events-auto flex items-center gap-1 p-0.5')}>
-            <span className="pl-2">Not on the map:</span>
-            {unplaced.slice(0, UNPLACED_SHOWN).map((b) => (
-              <Button key={b.id} variant="ghost" size="sm" onClick={() => onNodeSelect(`building-${b.id}`)}>
-                {b.name}
-              </Button>
-            ))}
-            {unplaced.length > UNPLACED_SHOWN && <span className="px-2 text-[var(--text-muted)]">and {unplaced.length - UNPLACED_SHOWN} more</span>}
-          </div>
-        ) : !home ? (
-          <p className={cn(BAR, 'px-2.5 py-1')}>Use Search in the toolbar to find an address, then right-click a mapped building to add and configure it.</p>
-        ) : null}
-      </div>
 
-      <div role="group" aria-label="View controls" className={cn(BAR, 'absolute right-[calc(var(--map-right-inset,0px)+0.625rem)] bottom-2.5 z-10 flex flex-col overflow-hidden transition-[right] duration-150')}>
-        <Button variant="ghost" size="icon" shape="square" className="size-7 rounded-none [&_svg]:size-3.5" aria-label="Zoom in" disabled={!view} onClick={() => view?.map.zoomIn()}>
-          <PlusWorkbenchIcon aria-hidden="true" />
-        </Button>
-        <Button variant="ghost" size="icon" shape="square" className="size-7 rounded-none border-t border-(--border-subtle) [&_svg]:size-3.5" aria-label="Zoom out" disabled={!view} onClick={() => view?.map.zoomOut()}>
-          <MinusWorkbenchIcon aria-hidden="true" />
-        </Button>
-        <Button variant="ghost" size="icon" shape="square" className="size-7 rounded-none border-t border-(--border-subtle) [&_svg]:size-3.5" aria-label="Fit view" disabled={!view} onClick={() => fit(true)}>
-          <FitCanvasIcon aria-hidden="true" />
-        </Button>
+          <div role="group" aria-label="View controls" className={cn(BAR, 'pointer-events-auto flex shrink-0 flex-col overflow-hidden')}>
+            <Button variant="ghost" size="icon" shape="square" className="size-7 rounded-none [&_svg]:size-3.5" aria-label="Zoom in" disabled={!view} onClick={() => view?.map.zoomIn()}>
+              <PlusWorkbenchIcon aria-hidden="true" />
+            </Button>
+            <Button variant="ghost" size="icon" shape="square" className="size-7 rounded-none border-t border-(--border-subtle) [&_svg]:size-3.5" aria-label="Zoom out" disabled={!view} onClick={() => view?.map.zoomOut()}>
+              <MinusWorkbenchIcon aria-hidden="true" />
+            </Button>
+            <Button variant="ghost" size="icon" shape="square" className="size-7 rounded-none border-t border-(--border-subtle) [&_svg]:size-3.5" aria-label="Fit view" disabled={!view} onClick={() => fit(true)}>
+              <FitCanvasIcon aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
       </div>
     </div>
   )

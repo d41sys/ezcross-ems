@@ -24,9 +24,9 @@ export function ModelSignInCard({ signIn, onSignIn }: ModelSignInCardProps) {
           <section
             data-slot="model-sign-in"
             aria-label={`${shown.account} sign-in`}
-            className="flex flex-col gap-3 rounded-[12px] border border-(--border-default) bg-(--surface-bg) p-3"
+            className="flex flex-col gap-3 rounded-2xl border border-(--border-default) bg-(--surface-bg) p-[11px]"
           >
-            <div className="flex flex-col gap-1" aria-live="polite">
+            <div className="flex flex-col gap-1 px-1 pt-0.5" aria-live="polite">
               <Text as="h3" variant="body" weight="medium">
                 {pending ? 'Continue in your browser' : `Sign in with ${shown.account} to use the agent`}
               </Text>

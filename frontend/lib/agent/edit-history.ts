@@ -185,7 +185,7 @@ export function extractAgentEditFromToolResult(
 
 /* ── Approval-question detection ────────────────────────────────────── */
 
-const APPROVAL_QUESTION_RE = /^Allow (.+?)\?(?:\s+Arguments:.*)?\s+Reply "approve" to run it or "deny" to block it\./i
+const APPROVAL_QUESTION_RE = /^Allow (.+?)\?(?:\s+Arguments:\s*(.*?)\.?)?\s+Reply "approve" to run it or "deny" to block it\./i
 
 /** True when a question string represents a blocking tool-approval gate from the host. */
 export function isApprovalQuestion(question: string): boolean {
@@ -201,4 +201,18 @@ export function hasPendingApprovals(questions: readonly string[] | null | undefi
 export function approvalTargetFromQuestion(question: string): string | null {
   const match = APPROVAL_QUESTION_RE.exec(question.trim())
   return match?.[1]?.trim() || null
+}
+
+/** Arguments of an approval question: name and value pairs, or the raw text when it is not a whole JSON object. */
+export function approvalArgsFromQuestion(question: string): readonly (readonly [name: string, value: string])[] | string {
+  const raw = APPROVAL_QUESTION_RE.exec(question.trim())?.[2]?.trim() ?? ''
+  if (!raw.startsWith('{')) return raw
+  try {
+    return Object.entries(JSON.parse(raw) as Record<string, unknown>).map(([name, value]) => [
+      name,
+      typeof value === 'string' ? value : JSON.stringify(value),
+    ])
+  } catch {
+    return raw
+  }
 }

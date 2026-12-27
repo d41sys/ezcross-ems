@@ -54,30 +54,24 @@ function WorkspaceFrames({
 }) {
   const { isOpen, fullView, expanded } = useAgent()
   const hideWorkspace = isOpen && fullView
-  const desktopColumns = !isOpen
-    ? 'lg:grid-cols-[100fr_0fr]'
-    : fullView
-      ? 'lg:grid-cols-[0fr_100fr]'
-      : expanded
-        ? 'lg:grid-cols-[60fr_40fr]'
-        : 'lg:grid-cols-[70fr_30fr] xl:grid-cols-[74fr_26fr]'
 
   return (
     <div
       className={cn(
-        'grid min-h-0 flex-1 grid-cols-[1fr] px-2.5 pb-2.5 transition-[grid-template-columns,gap] duration-[300ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
-        desktopColumns,
-        isOpen && !fullView ? 'lg:gap-1.5' : 'gap-0',
+        'relative min-h-0 flex-1 px-2.5 pb-2.5 [--agent-w:0px]',
+        expanded ? '[--agent-pane:clamp(420px,40vw,720px)]' : '[--agent-pane:clamp(340px,28vw,440px)]',
+        isOpen && !fullView && 'lg:[--agent-w:calc(var(--agent-pane)+0.625rem)]',
       )}
     >
-      {/* `--side-w` is the room the left panel takes: pages start after it, the editor's grid runs behind it.
-          On desktop, the workspace and Agent pane share a 2-track CSS Grid so open/close and Full View glide in lockstep. */}
+      {/* `--side-w` is the room the left panel takes and `--agent-w` the room the agent takes on the right: pages
+          keep clear of both, the editor's canvas runs behind them. The workspace itself never changes size, so
+          opening the agent does not lay out the map again. */}
       <div
         data-testid="environment-pane"
         aria-hidden={hideWorkspace || undefined}
         inert={hideWorkspace}
         className={cn(
-          'relative isolate min-h-0 min-w-0 overflow-hidden rounded-xl border bg-(--surface-canvas) look-grid transition-[opacity,border-color,--side-w] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+          'relative isolate size-full overflow-hidden rounded-xl border bg-(--surface-canvas) look-grid transition-[opacity,border-color,--side-w] duration-[220ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
           hideWorkspace
             ? 'pointer-events-none border-transparent opacity-0'
             : 'border-(--border-default) opacity-100',
@@ -91,7 +85,10 @@ function WorkspaceFrames({
           tabIndex={-1}
           aria-label="Dashboard content"
           data-testid="dashboard-content-frame"
-          className={cn('flex size-full min-h-0 flex-col overflow-hidden focus:outline-none', !ownCanvas && 'pl-(--side-w)')}
+          className={cn(
+            'flex size-full min-h-0 flex-col overflow-hidden focus:outline-none',
+            !ownCanvas && 'pr-(--agent-w) pl-(--side-w)',
+          )}
         >
           {/* A page with its own back link already names its parent; the trail would say it twice. */}
           {!ownCanvas && nested && (
@@ -106,10 +103,10 @@ function WorkspaceFrames({
 }
 
 /**
- * The frame of every signed-in page: the header with the tabs, then two panes side by side. The
- * first pane holds the page; in an environment's tab the left panel floats on it, and Home has
- * none. The AI agent pane sits to its right and is gone when closed, or expands to full view when
- * launched from Home. In the environment editor the grid fills the whole pane.
+ * The frame of every signed-in page: the header with the tabs, then one pane that holds the page. In
+ * an environment's tab the left panel floats on it, and Home has none. The AI agent floats on its
+ * right and is gone when closed, or covers it in full view when launched from Home. In the
+ * environment editor the grid fills the whole pane.
  */
 export function DashboardShell({ children, userName, userEmail }: DashboardShellProps) {
   const pathname = usePathname() ?? ''

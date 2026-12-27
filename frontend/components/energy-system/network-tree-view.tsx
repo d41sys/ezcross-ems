@@ -368,7 +368,7 @@ export function NetworkTreeView({
       </div>
 
       {/* Same zoom stack and corner as the map view. */}
-      <div role="group" aria-label="View controls" className="absolute right-2.5 bottom-2.5 z-10 flex flex-col overflow-hidden rounded-sm border border-(--border-default) bg-(--surface-bg)">
+      <div role="group" aria-label="View controls" className="absolute right-[calc(var(--agent-w,0px)+0.625rem)] bottom-2.5 z-10 flex flex-col overflow-hidden rounded-sm border border-(--border-default) bg-(--surface-bg)">
         <Button variant="ghost" size="icon" shape="square" className="rounded-none [&_svg]:size-3.5" onClick={() => setZoom(z => Math.min(3, z * 1.2))} aria-label="Zoom in">
           <PlusWorkbenchIcon aria-hidden="true" />
         </Button>

@@ -586,6 +586,11 @@ export function AgentProvider({
   )
 }
 
+/** The signed-in person's token, or `null`; also `null` where the transcript is drawn without the provider. */
+export function useAgentToken(): string | null {
+  return useContext(AgentContext)?.token ?? null
+}
+
 export function useAgent() {
   const ctx = useContext(AgentContext)
   if (!ctx) throw new Error('useAgent must be used within AgentProvider')

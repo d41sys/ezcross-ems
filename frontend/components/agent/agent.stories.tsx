@@ -437,7 +437,7 @@ export const Overview: Story = {
         </div>
       </Section>
 
-      <Section title="Plan review" description="One status in the header, plain mono values per row, warnings as a quiet list and a single Approve action.">
+      <Section title="Plan review" description="One status in the header, plain values per row, warnings as a quiet list and a single Approve action.">
         <div className={GRID}>
           <State label="Awaiting approval">
             <PlanReviewCard plan={proposedPlan} cards={cards} onApprove={fn()} />
@@ -1213,6 +1213,92 @@ export const DrawerStreaming: Story = {
     const turn = canvasElement.querySelector('[data-role="assistant"]')!
     await expect(turn.querySelector('strong')?.textContent).toBe('Amsterdam-Noord')
     await waitFor(() => expect(canvasElement.querySelector('[data-slot="agent-caret"]')).toBeNull(), { timeout: 8000 })
+  },
+}
+
+const forecastRun = {
+  experiment_id: 900,
+  status: 'completed',
+  model_used: 'tft',
+  horizon_hours: 40,
+  scored_rows: 720,
+  verdict: 'better',
+  model_mae: 4180.4,
+  baseline_mae: 4520.1,
+  mae_delta_pct: -7.5,
+}
+
+/** The hourly series behind the run, as the results API returns it. */
+const forecastRows = Array.from({ length: 24 * 8 }, (_, i) => {
+  const actual = 42_000 + 14_000 * Math.sin((((i % 24) - 7) / 12) * Math.PI)
+  return { timestamp: new Date(Date.UTC(2025, 0, 23, i)).toISOString(), actual, forecasted: actual + 2_400 * Math.sin(i / 5) }
+})
+
+/** A finished forecast: the steps fold under one line, and the run is a card with its own numbers and series. */
+export const DrawerForecastResult: Story = {
+  parameters: { mockApi: { '/experiments/900/results': { forecastRows, chartData: [], kpis: [], ganttRows: [] } } },
+  render: function ForecastResult() {
+    const [store] = useState(() => {
+      const s = new AgentStore()
+      s.applyFrameForTest({
+        t: 'snapshot',
+        conversation: null,
+        working: false,
+        activeTools: [],
+        entries: [
+          { type: 'message', id: 'f1', message: { role: 'user', id: 'f1', content: 'How good is my forecast?', timestamp: 1_000 } },
+          {
+            type: 'message',
+            id: 'f2',
+            message: {
+              role: 'assistant',
+              id: 'f2',
+              content: [{ type: 'toolCall', id: 'call_f', name: 'forecast_pipeline', arguments: { task_id: 7, milestone: 'M1' } }],
+              stopReason: 'toolUse',
+              timestamp: 2_000,
+            },
+          },
+          {
+            type: 'message',
+            id: 'f3',
+            message: {
+              role: 'toolResult',
+              id: 'f3',
+              toolCallId: 'call_f',
+              toolName: 'forecast_pipeline',
+              content: [{ type: 'text', text: 'ok' }],
+              details: { outcome: 'ok', data: forecastRun },
+              isError: false,
+              timestamp: 6_000,
+            },
+          },
+          {
+            type: 'message',
+            id: 'f4',
+            message: {
+              role: 'assistant',
+              id: 'f4',
+              content: [{ type: 'text', text: 'It beats the nomination by 7.5%.' }],
+              stopReason: 'stop',
+              timestamp: 10_000,
+            },
+          },
+        ],
+      })
+      return s
+    })
+    const [source] = useState(() => fixtureSource([]))
+    return (
+      <AgentProvider store={store} source={source} initialOpen>
+        <AgentDrawer />
+      </AgentProvider>
+    )
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const card = within(await canvas.findByRole('region', { name: 'Forecast run 900' }))
+    await waitFor(() => expect(card.getByText('Measured')).toBeInTheDocument())
+    await expect(canvas.getByRole('button', { name: 'Worked for 9s · 1 step' })).toHaveAttribute('aria-expanded', 'false')
   },
 }
 

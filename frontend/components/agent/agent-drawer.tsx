@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArchiveWorkbenchIcon,
   Button,
@@ -29,7 +29,8 @@ import type { AgentConversation, ConversationState, InputCard } from '@/types/ag
 import { AGENT_PROMPT_SUGGESTIONS, AgentComposer } from './agent-composer'
 import { AgentEditsCard } from './agent-edits-card'
 import { useAgent } from './agent-provider'
-import { AGENT_MOTION, AgentStatusGlyph, type AgentStatusTone } from './agent-primitives'
+import { useSurfaceGrowth } from './agent-motion'
+import { AgentStatusGlyph, type AgentStatusTone } from './agent-primitives'
 import { AgentTranscript, FileDiffCard } from './agent-transcript'
 import { AgentsPanel } from './agents-panel'
 import { ModelSignInCard } from './model-sign-in-card'
@@ -107,25 +108,36 @@ function useInputFieldOptions(cards: readonly InputCard[], token: string | null)
   return options
 }
 
+const FROM_THE_RIGHT: Keyframe = { opacity: 0, transform: 'translateX(32px)' }
+const FADED: Keyframe = { opacity: 0 }
+
 /**
- * Docked, non-modal agent panel.
- * On desktop (`lg+`), lives inside the shell's 2-track CSS Grid so open/close and Side panel ↔ Full view
- * interpolate smoothly in lockstep with the workspace pane (zero layout jump or blank gap).
- * On narrow screens (`< lg`), glides in from the right edge as an overlay sheet.
+ * Non-modal agent panel that floats on the workspace: two pieces, the conversation and the composer,
+ * 10px inside the canvas. Full view is one surface over the whole canvas. Opening and closing move
+ * the panel only; full view grows out of the box the panel had. On narrow screens the same two
+ * pieces float on the window.
  */
 export function AgentDrawer() {
-  const { isOpen, fullView, expanded } = useAgent()
+  const { isOpen, fullView } = useAgent()
   const [mounted, setMounted] = useState(isOpen)
   if (isOpen && !mounted) setMounted(true)
+  // Closing also leaves full view; the panel fades out in the shape it had.
+  const [shape, setShape] = useState(fullView)
+  if (isOpen && shape !== fullView) setShape(fullView)
+  const large = isOpen ? fullView : shape
+
+  const ref = useRef<HTMLDivElement>(null)
+  useSurfaceGrowth(ref, isOpen ? (large ? 'large' : 'small') : null, FROM_THE_RIGHT)
 
   useEffect(() => {
     if (isOpen || !mounted) return
-    const timer = window.setTimeout(() => setMounted(false), 320)
+    const timer = window.setTimeout(() => setMounted(false), 220)
     return () => window.clearTimeout(timer)
   }, [isOpen, mounted])
 
   return (
     <div
+      ref={ref}
       data-slot="agent-pane"
       role={isOpen ? 'dialog' : undefined}
       aria-label={isOpen ? 'AI Agent' : undefined}
@@ -133,20 +145,17 @@ export function AgentDrawer() {
       inert={!isOpen}
       data-full-view={isOpen && fullView ? 'true' : undefined}
       className={cn(
-        'fixed inset-y-0 right-0 z-50 flex min-h-0 flex-col overflow-hidden bg-(--surface-bg)',
-        'transition-[transform,opacity,border-color] duration-[280ms] ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
-        'lg:static lg:z-auto lg:min-w-0 lg:w-auto lg:max-w-none lg:translate-x-0 lg:rounded-xl lg:border',
-        AGENT_MOTION,
-        // Narrow viewport overlay slide vs desktop grid-track glide
-        isOpen
-          ? cn(
-              'translate-x-0 border-l border-(--border-default) opacity-100',
-              fullView ? 'w-full max-w-none' : expanded ? 'w-full max-w-[720px]' : 'w-full max-w-[440px]',
-            )
-          : 'pointer-events-none w-full max-w-[440px] translate-x-full border-transparent opacity-0 lg:opacity-0',
+        'fixed z-50 flex min-h-0 flex-col transition-[transform,opacity] ease-(--ease-out-soft) motion-reduce:transition-none lg:absolute lg:z-40',
+        large
+          ? 'inset-0 overflow-hidden border-(--border-default) bg-(--surface-bg) lg:inset-x-2.5 lg:top-0 lg:bottom-2.5 lg:rounded-xl lg:border'
+          : // 11px is the frame of the canvas and the 10px every panel on it keeps from that frame.
+            'pointer-events-none inset-2 ml-auto max-w-[440px] lg:top-[11px] lg:right-[21px] lg:bottom-[21px] lg:left-auto lg:ml-0 lg:w-(--agent-pane) lg:max-w-none',
+        isOpen ? 'duration-[280ms]' : 'pointer-events-none translate-x-8 opacity-0 duration-[180ms]',
+        // An empty conversation leaves the top of the panel open: clicks there belong to the map.
+        isOpen && '[&_[data-slot=agent-piece]]:pointer-events-auto',
       )}
     >
-      {mounted ? <AgentPanel fullView={fullView} /> : null}
+      {mounted ? <AgentPanel fullView={large} /> : null}
     </div>
   )
 }
@@ -175,7 +184,7 @@ function PromptSuggestions({ onPick }: { onPick: (prompt: string) => void }) {
               size="bare"
               onClick={() => onPick(suggestion)}
               title={suggestion}
-              className="flex h-8 w-full justify-start rounded-md px-3 font-normal text-(--text-soft) hover:text-(--text-default) active:scale-100"
+              className="flex h-8 w-full justify-start rounded-md px-2 font-normal text-(--text-soft) hover:text-(--text-default) active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0"
             >
               <Text as="span" variant="inherit" truncate>
                 {suggestion}
@@ -359,6 +368,11 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     setShowThreads(false)
   }
 
+  // Beside the workspace an empty conversation is no taller than its words; it grows with the first message.
+  const compact = !fullView && isEmpty && !threadsOpen
+  const sheetRef = useRef<HTMLElement>(null)
+  useSurfaceGrowth(sheetRef, fullView ? null : compact ? 'small' : 'large', FADED)
+
   const after = !isEmpty ? (
     <>
       {questions && questions.length > 0 && (
@@ -402,12 +416,19 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
     </>
   ) : null
 
+  const composer = (
+    <>
+      <ModelSignInCard signIn={modelSignIn} onSignIn={() => void signInToModel()} />
+      <AgentComposer />
+    </>
+  )
+
   const history = (
     <section
       aria-label="Conversation history"
       className={cn(
         'flex flex-col gap-2.5 border-(--border-subtle) py-3',
-        sideList ? 'w-64 shrink-0 border-r px-3' : 'max-h-[320px] border-b px-4',
+        sideList ? 'w-64 shrink-0 px-4 pt-0' : 'max-h-[320px] border-b px-4 pt-0',
       )}
     >
       <ToggleGroup
@@ -439,7 +460,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
       )}
 
       <div className="relative isolate -mx-2 min-h-0 flex-1 overflow-y-auto">
-        <SlidingHighlight items="[data-slot=conversation-row]" className="rounded-[6px] bg-(--surface-hover)" />
+        <SlidingHighlight items="[data-slot=conversation-row]" className="rounded-md bg-(--surface-hover)" />
         {loadingThreads && conversations.length === 0 ? (
           <div className="flex justify-center py-4">
             <Spinner size="sm" ariaLabel="Loading conversations" />
@@ -459,7 +480,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                   key={conv.id}
                   data-slot="conversation-row"
                   className={cn(
-                    'group/row relative flex h-8 items-center rounded-[6px]',
+                    'group/row relative flex h-8 items-center rounded-md',
                     isActive && 'bg-(--surface-hover)',
                   )}
                 >
@@ -473,8 +494,8 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                       if (!sideList) setShowThreads(false)
                     }}
                     className={cn(
-                      'flex h-full min-w-0 flex-1 items-center justify-between gap-3 rounded-[6px] px-2 font-normal text-(--text-soft) hover:text-(--text-default)',
-                      isActive && 'text-(--text-default)',
+                      'flex h-full min-w-0 flex-1 items-center justify-between gap-3 rounded-md px-2 font-normal text-(--text-soft) hover:text-(--text-default) active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0',
+                      isActive && 'font-medium text-(--text-default)',
                     )}
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -485,16 +506,15 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                     </span>
                     <Text
                       as="span"
-                      size="2xs"
-                      mono
+                      size="xs"
                       tone="muted"
-                      className="shrink-0 transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(hover:none)]:hidden"
+                      className="shrink-0 tabular-nums transition-opacity duration-150 group-focus-within/row:opacity-0 group-hover/row:opacity-0 [@media(hover:none)]:hidden"
                     >
                       {formatRelativeTime(conv.created_at)}
                     </Text>
                   </Button>
 
-                  <div className="pointer-events-none absolute right-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                  <div className="pointer-events-none absolute right-1 z-10 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                     <Button
                       type="button"
                       variant="ghost"
@@ -506,7 +526,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                         e.stopPropagation()
                         void handleArchiveToggle(conv)
                       }}
-                      className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--surface-bg) hover:text-(--text-default) [&_svg]:size-3.5"
+                      className="size-6 rounded-[4px] text-(--text-muted) hover:bg-(--surface-bg) hover:text-(--text-default) [&_svg]:size-3.5"
                     >
                       {isArchived ? (
                         <UnarchiveWorkbenchIcon aria-hidden="true" />
@@ -525,7 +545,7 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                         e.stopPropagation()
                         setPendingDeleteConversation(conv)
                       }}
-                      className="size-6 rounded-[5px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
+                      className="size-6 rounded-[4px] text-(--text-muted) hover:bg-(--danger-surface) hover:text-(--danger-foreground) [&_svg]:size-3.5"
                     >
                       <TrashWorkbenchIcon aria-hidden="true" />
                     </Button>
@@ -540,101 +560,116 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
   )
 
   return (
-    <div className="flex h-full min-h-0 min-w-[300px] flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-(--border-subtle) px-4">
-        <Text as="h2" variant="body" weight="medium" truncate title={conversation?.title} className="min-w-0">
-          {conversation?.title || 'Agent'}
-        </Text>
-
-        {state && (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <AgentStatusGlyph tone={state.tone} />
-            <Text as="span" variant="caption">
-              {state.label}
-            </Text>
-          </div>
+    <div data-slot="agent-panel" className={cn('flex min-h-0 flex-1 flex-col justify-end', !fullView && 'gap-2')}>
+      <section
+        ref={sheetRef}
+        data-slot="agent-piece"
+        className={cn(
+          'flex min-h-0 flex-col',
+          compact ? 'shrink' : 'flex-1',
+          !fullView && 'overflow-hidden rounded-2xl border border-(--border-default) bg-(--surface-bg)',
         )}
+      >
+        <header className="flex h-12 shrink-0 items-center gap-2 pr-2.5 pl-4">
+          <Text as="h2" variant="body" weight="medium" truncate title={conversation?.title} className="min-w-0">
+            {conversation?.title || 'Agent'}
+          </Text>
 
-        <div className="-mr-1.5 ml-auto flex shrink-0 items-center gap-0.5">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={fullView ? exitFullView : toggleFullView}
-            aria-label={fullView ? 'Dock as side panel' : 'Open full view'}
-            title={fullView ? 'Dock as side panel' : 'Open full view'}
-          >
-            {fullView ? <SidePanelWorkbenchIcon aria-hidden="true" /> : <MaximizeWorkbenchIcon aria-hidden="true" />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => (sideList ? setSideListClosed(threadsOpen) : setShowThreads(!threadsOpen))}
-            aria-label="Conversation history"
-            aria-expanded={threadsOpen}
-            title="Conversation history"
-            className={cn(threadsOpen && 'bg-(--surface-hover) text-(--text-default)')}
-          >
-            <HistoryWorkbenchIcon aria-hidden="true" />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={startNewChat}
-            disabled={!hasTurns || pending}
-            aria-label="New conversation"
-            title="New conversation"
-          >
-            <NewChatWorkbenchIcon aria-hidden="true" />
-          </Button>
-          <Button variant="ghost" size="icon-sm" onClick={close} aria-label="Close agent" title="Close agent">
-            <CloseWorkbenchIcon aria-hidden="true" />
-          </Button>
-        </div>
-      </header>
-
-      {sideList ? null : (
-        <Collapse open={showThreads} lazy className="shrink-0">
-          {history}
-        </Collapse>
-      )}
-
-      <div className="flex min-h-0 flex-1">
-        {sideList && threadsOpen ? history : null}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {isEmpty ? (
-            <div
-              role="log"
-              aria-label="Agent conversation"
-              className={cn('flex min-h-0 flex-1 flex-col justify-end gap-3 overflow-y-auto pt-4', fullView ? cn(FULL_VIEW_COLUMN, 'pb-4') : 'px-3 pb-2')}
-            >
-              <div className="flex flex-col gap-1 px-3">
-                <Text as="h3" variant="body" size="lg" weight="medium" leading="snug">
-                  What should we analyse?
-                </Text>
-                <Text variant="body" tone="soft">
-                  Describe a study in plain words. The agent collects inputs, proposes a plan and runs it after you approve.
-                </Text>
-              </div>
-              {fullView ? null : <PromptSuggestions onPick={setDraft} />}
+          {state && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              <AgentStatusGlyph tone={state.tone === 'active' && !working && run?.status !== 'running' ? 'pending' : state.tone} />
+              <Text as="span" variant="caption">
+                {state.label}
+              </Text>
             </div>
-          ) : (
-            <AgentTranscript
-              entries={entries}
-              stream={stream}
-              streamDone={streamDone}
-              activeTools={activeTools}
-              working={working || pending}
-              pendingPrompt={pendingPrompt}
-              reasoningSummaries={reasoningSummaries}
-              contentClassName={fullView ? cn(FULL_VIEW_COLUMN, 'py-6') : undefined}
-              after={after}
-              aria-busy={pending || working}
-            />
           )}
 
-          <div className={cn('flex shrink-0 flex-col', fullView ? cn(FULL_VIEW_COLUMN, isEmpty ? 'pb-2' : 'pb-6') : 'px-3 pb-3')}>
+          <div className="relative isolate ml-auto flex shrink-0 items-center gap-0.5">
+            <SlidingHighlight items="[data-slot=button]" className="rounded-md bg-(--surface-hover)" />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="hover:bg-transparent"
+              onClick={fullView ? exitFullView : toggleFullView}
+              aria-label={fullView ? 'Dock as side panel' : 'Open full view'}
+              title={fullView ? 'Dock as side panel' : 'Open full view'}
+            >
+              {fullView ? <SidePanelWorkbenchIcon aria-hidden="true" /> : <MaximizeWorkbenchIcon aria-hidden="true" />}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => (sideList ? setSideListClosed(threadsOpen) : setShowThreads(!threadsOpen))}
+              aria-label="Conversation history"
+              aria-expanded={threadsOpen}
+              title="Conversation history"
+              className={cn('hover:bg-transparent', threadsOpen && 'text-(--accent-text) hover:text-(--accent-text)')}
+            >
+              <HistoryWorkbenchIcon aria-hidden="true" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="hover:bg-transparent"
+              onClick={startNewChat}
+              disabled={!hasTurns || pending}
+              aria-label="New conversation"
+              title="New conversation"
+            >
+              <NewChatWorkbenchIcon aria-hidden="true" />
+            </Button>
+            <Button variant="ghost" size="icon-sm" className="hover:bg-transparent" onClick={close} aria-label="Close agent" title="Close agent">
+              <CloseWorkbenchIcon aria-hidden="true" />
+            </Button>
+          </div>
+        </header>
+
+        {sideList ? null : (
+          <Collapse open={showThreads} lazy className="shrink-0">
+            {history}
+          </Collapse>
+        )}
+
+        <div className="flex min-h-0 flex-1">
+          {sideList && threadsOpen ? history : null}
+          <div className="flex min-w-0 flex-1 flex-col">
+            {isEmpty ? (
+              <div
+                role="log"
+                aria-label="Agent conversation"
+                className={cn(
+                  'flex min-h-0 flex-1 flex-col justify-end gap-3 overflow-y-auto',
+                  fullView ? cn(FULL_VIEW_COLUMN, 'pt-4 pb-4') : 'px-[7px] pt-1 pb-[7px]',
+                )}
+              >
+                <div className={cn('flex flex-col gap-1', fullView ? 'px-4' : 'px-2')}>
+                  <Text as="h3" variant="body" size="lg" weight="medium" leading="snug" className="text-balance">
+                    What should we analyse?
+                  </Text>
+                  <Text variant="body" tone="soft">
+                    Describe a study in plain words. The agent collects inputs, proposes a plan and runs it after you approve.
+                  </Text>
+                </div>
+                {fullView ? null : <PromptSuggestions onPick={setDraft} />}
+              </div>
+            ) : (
+              <AgentTranscript
+                entries={entries}
+                stream={stream}
+                streamDone={streamDone}
+                activeTools={activeTools}
+                working={working || pending}
+                waitsForUser={(questions?.length ?? 0) > 0}
+                pendingPrompt={pendingPrompt}
+                reasoningSummaries={reasoningSummaries}
+                contentClassName={fullView ? cn(FULL_VIEW_COLUMN, 'pt-3 pb-6') : undefined}
+                after={after}
+                aria-busy={pending || working}
+              />
+            )}
+
             {(editHistory.length > 0 || editError !== null) && (
-              <div className="pb-2">
+              <div className={cn('shrink-0 pb-2', fullView ? FULL_VIEW_COLUMN : 'px-2')}>
                 <AgentEditsCard
                   edits={editHistory}
                   pendingEditId={pendingEditId}
@@ -648,17 +683,25 @@ function AgentPanel({ fullView }: { fullView: boolean }) {
                 />
               </div>
             )}
-            <ModelSignInCard signIn={modelSignIn} onSignIn={() => void signInToModel()} />
-            <AgentComposer />
+            {fullView ? <div className={cn('flex shrink-0 flex-col', FULL_VIEW_COLUMN, isEmpty ? 'pb-2' : 'pb-6')}>{composer}</div> : null}
+            {/* In full view an empty conversation stands in the middle of the page, with the prompts under the field. */}
+            {isEmpty && fullView ? (
+              <div className={cn('flex-1', FULL_VIEW_COLUMN)}>
+                {/* The rows' own 8px puts their words under the words of the field. */}
+                <div className="px-2">
+                  <PromptSuggestions onPick={setDraft} />
+                </div>
+              </div>
+            ) : null}
           </div>
-          {/* In full view an empty conversation stands in the middle of the page, with the prompts under the field. */}
-          {isEmpty && fullView ? (
-            <div className={cn('flex-1', FULL_VIEW_COLUMN)}>
-              <PromptSuggestions onPick={setDraft} />
-            </div>
-          ) : null}
         </div>
-      </div>
+      </section>
+
+      {fullView ? null : (
+        <div data-slot="agent-piece" className="flex shrink-0 flex-col">
+          {composer}
+        </div>
+      )}
 
       <ConfirmDialog
         open={pendingDeleteConversation !== null}
