@@ -22,10 +22,11 @@ import { useExperimentDispatch } from './tool-results'
 const PANEL = 'rounded-lg border border-(--border-subtle) bg-linear-to-b from-(--surface-subtle) to-(--surface-bg) to-60% p-3.5'
 const SERIES_COLORS = ['var(--series-cat-1)', 'var(--series-cat-2)', 'var(--series-cat-5)', 'var(--series-cat-7)', 'var(--series-cat-3)']
 
-/** Three figures or so: 97.7775 reads as 97.8 and 1234.56 as 1,235. */
-function figureDigits(value: number): number {
-  if (Number.isInteger(value) || Math.abs(value) >= 1000) return 0
-  return Math.abs(value) < 1 ? 2 : 1
+/** 97.7775 reads as 97.8 and 1234.56 as 1,235; below 1 two figures stay, so 0.0042 does not read as 0. */
+function formatFigure(value: number): string {
+  const size = Math.abs(value)
+  if (Number.isInteger(value) || size >= 1000) return formatNumber(value, 0)
+  return formatNumber(value, size >= 1 ? 1 : Math.min(6, 1 - Math.floor(Math.log10(size))))
 }
 
 function PanelTitle({ children }: { children: string }) {
@@ -50,7 +51,7 @@ const Stat = defineComponent({
     <div data-slot="answer-stat" className="flex min-w-0 flex-col gap-1">
       <span className="flex items-baseline gap-1">
         <Text as="span" weight="semibold" className="text-[22px] leading-none tabular-nums">
-          {formatNumber(props.value, figureDigits(props.value))}
+          {formatFigure(props.value)}
         </Text>
         {props.unit && (
           <Text as="span" size="sm" tone="soft">
@@ -97,7 +98,7 @@ const Bars = defineComponent({
       <BarList
         variant="rounded"
         data={props.items.map(item => ({ name: item.name, value: item.value, highlighted: item.highlight }))}
-        valueFormatter={value => `${formatNumber(value, 1)} ${props.unit}`}
+        valueFormatter={value => `${formatFigure(value)} ${props.unit}`}
       />
     </section>
   ),
@@ -241,7 +242,7 @@ The chat draws your answer as Markdown. A fenced block with the language \`${ANS
   ],
   examples: [
     [
-      'The site bought 97.8 kWh and its peak did not move: the batteries are empty before the evening starts.',
+      'The peak did not move: the batteries are empty before the evening starts.',
       '',
       example(
         [

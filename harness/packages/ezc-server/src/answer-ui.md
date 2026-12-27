@@ -41,7 +41,7 @@ Always write the root = View(...) statement first so the UI shell appears immedi
 
 ## Examples
 
-The site bought 97.8 kWh and its peak did not move: the batteries are empty before the evening starts.
+The peak did not move: the batteries are empty before the evening starts.
 
 ```openui-lang
 root = View([figures, chart])

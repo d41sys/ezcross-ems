@@ -74,6 +74,24 @@ describe('interface in an answer', () => {
     expect(screen.queryByText('Peak')).toBeNull()
   })
 
+  it('rounds figures without turning a small one into zero', async () => {
+    render(
+      <AgentMarkdown
+        text={fence(
+          'root = View([figures, prices])',
+          'figures = Stats([a, b, c])',
+          'a = Stat("Import", 97.7775, "kWh")',
+          'b = Stat("Price", 0.0042, "EUR/kWh")',
+          'c = Stat("Export", 0, "kWh")',
+          'prices = Bars("Price", "EUR/kWh", [{name: "Night", value: 0.14}, {name: "Day", value: 0.004}])',
+        )}
+      />,
+    )
+    for (const figure of ['97.8', '0.0042', '0', '0.14 EUR/kWh', '0.0040 EUR/kWh']) {
+      expect(await screen.findByText(figure)).toBeInTheDocument()
+    }
+  })
+
   it('shows the source when nothing in it can be drawn', async () => {
     const { container } = render(<AgentMarkdown text={fence('Sorry, I could not do that')} />)
     await waitFor(() => expect(container).toHaveTextContent('Sorry, I could not do that'))

@@ -53,7 +53,7 @@ export function LineChart({ x, series, unit, label }: LineChartProps) {
   const gradient = useId()
   const [at, setAt] = useState<number | null>(null)
   const last = x.length - 1
-  const { paths, grid, floor } = useMemo(() => {
+  const { paths, grid, floor, valueDigits } = useMemo(() => {
     const { low, high, ticks, digits } = scale(series)
     const y = (value: number) => H - ((value - low) / (high - low)) * H
     return {
@@ -61,6 +61,8 @@ export function LineChart({ x, series, unit, label }: LineChartProps) {
         line.values.map((value, i) => `${((i / Math.max(1, last)) * W).toFixed(2)} ${y(value).toFixed(2)}`).join('L'),
       ),
       grid: ticks.map(value => ({ label: formatNumber(value, digits), top: (y(value) / H) * 100 })),
+      // One decimal finer than the axis.
+      valueDigits: digits + 1,
       // An area stands on 0 where the axis has one.
       floor: y(Math.min(high, Math.max(low, 0))).toFixed(2),
     }
@@ -132,7 +134,7 @@ export function LineChart({ x, series, unit, label }: LineChartProps) {
                 <span key={line.name} className="flex items-center gap-1.5">
                   <span aria-hidden="true" className="h-0.5 w-3 rounded-full" style={{ background: line.color }} />
                   <Text as="span" size="xs" weight="medium">
-                    {formatNumber(line.values[at], 1)}
+                    {formatNumber(line.values[at], valueDigits)}
                   </Text>
                 </span>
               ))}
