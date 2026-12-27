@@ -23,7 +23,7 @@ const config: StorybookConfig = {
     // Pre-bundle lazily imported heavy deps so the dev server does not reload on first use.
     optimizeDeps: {
       ...viteConfig.optimizeDeps,
-      include: [...(viteConfig.optimizeDeps?.include ?? []), "three", "@react-three/fiber", "@react-three/drei", "zod", "framer-motion"],
+      include: [...(viteConfig.optimizeDeps?.include ?? []), "three", "@react-three/fiber", "@react-three/drei", "zod", "framer-motion", "@openuidev/react-lang"],
     },
   }),
 };

@@ -27,6 +27,7 @@ import { formatRelativeTime } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import type { AgentConversation, ConversationState, InputCard } from '@/types/agent'
 import { AGENT_PROMPT_SUGGESTIONS, AgentComposer } from './agent-composer'
+import { PromptList } from './prompt-list'
 import { AgentEditsCard } from './agent-edits-card'
 import { useAgent } from './agent-provider'
 import { useSurfaceGrowth } from './agent-motion'
@@ -172,29 +173,7 @@ function onWideChange(notify: () => void) {
 }
 
 function PromptSuggestions({ onPick }: { onPick: (prompt: string) => void }) {
-  return (
-    <div className="relative isolate">
-      <SlidingHighlight items="[data-slot=button]" className="rounded-md bg-(--surface-hover)" />
-      <ul className="flex flex-col" aria-label="Suggested prompts">
-        {AGENT_PROMPT_SUGGESTIONS.map(suggestion => (
-          <li key={suggestion}>
-            <Button
-              type="button"
-              variant="bare"
-              size="bare"
-              onClick={() => onPick(suggestion)}
-              title={suggestion}
-              className="flex h-8 w-full justify-start rounded-md px-2 font-normal text-(--text-soft) hover:text-(--text-default) active:scale-100 focus-visible:ring-inset focus-visible:ring-offset-0"
-            >
-              <Text as="span" variant="inherit" truncate>
-                {suggestion}
-              </Text>
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
+  return <PromptList prompts={AGENT_PROMPT_SUGGESTIONS} onPick={onPick} label="Suggested prompts" />
 }
 
 function AgentPanel({ fullView }: { fullView: boolean }) {

@@ -1,20 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { ActiveTool, AgentEntry, AssistantMessage, ToolCallContent, ToolResultMessage } from '@/lib/agent/frames'
 import {
-  TAIL_LOCK_PX,
   TRANSCRIPT_WINDOW,
   collectCommittedToolIds,
   collectTailTools,
   collectToolResults,
   collectUnpairedToolResults,
   earlierWindowStart,
-  followTranscriptTail,
-  isNearBottom,
   pairToolCall,
-  shouldShowJumpToLatest,
   sliceTranscriptWindow,
   transcriptWindowStart,
-  updateTranscriptTailLock,
 } from '@/lib/agent/transcript'
 
 const toolCall = (id: string, name = 'dataset_inspect'): ToolCallContent => ({
@@ -63,69 +58,6 @@ describe('transcript windowing', () => {
     expect(transcriptWindowStart(250, 200)).toBe(150)
     expect(earlierWindowStart(150)).toBe(50)
     expect(earlierWindowStart(40)).toBe(0)
-  })
-})
-
-describe('transcript tail lock', () => {
-  it('locks within 40px of the bottom', () => {
-    expect(TAIL_LOCK_PX).toBe(40)
-    expect(isNearBottom({ scrollHeight: 1000, scrollTop: 960, clientHeight: 40 })).toBe(true)
-    expect(isNearBottom({ scrollHeight: 1000, scrollTop: 900, clientHeight: 40 })).toBe(false)
-
-    const lock = { current: false }
-    updateTranscriptTailLock({ scrollHeight: 500, scrollTop: 460, clientHeight: 40 }, lock)
-    expect(lock.current).toBe(true)
-    updateTranscriptTailLock({ scrollHeight: 500, scrollTop: 100, clientHeight: 40 }, lock)
-    expect(lock.current).toBe(false)
-  })
-
-  it('followTranscriptTail scrolls only while locked, and force re-arms', () => {
-    const el = { scrollTop: 0, scrollHeight: 800 }
-    const lock = { current: false }
-    followTranscriptTail(el, lock)
-    expect(el.scrollTop).toBe(0)
-    followTranscriptTail(el, lock, true)
-    expect(lock.current).toBe(true)
-    expect(el.scrollTop).toBe(800)
-  })
-
-  it('shouldShowJumpToLatest only when unlocked and the tail advanced', () => {
-    expect(
-      shouldShowJumpToLatest({
-        following: true,
-        entryCount: 10,
-        baselineEntryCount: 5,
-        hasStream: false,
-        baselineHadStream: false,
-      }),
-    ).toBe(false)
-    expect(
-      shouldShowJumpToLatest({
-        following: false,
-        entryCount: 10,
-        baselineEntryCount: 5,
-        hasStream: false,
-        baselineHadStream: false,
-      }),
-    ).toBe(true)
-    expect(
-      shouldShowJumpToLatest({
-        following: false,
-        entryCount: 5,
-        baselineEntryCount: 5,
-        hasStream: true,
-        baselineHadStream: false,
-      }),
-    ).toBe(true)
-    expect(
-      shouldShowJumpToLatest({
-        following: false,
-        entryCount: 5,
-        baselineEntryCount: 5,
-        hasStream: false,
-        baselineHadStream: false,
-      }),
-    ).toBe(false)
   })
 })
 

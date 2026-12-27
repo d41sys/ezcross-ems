@@ -1,7 +1,7 @@
 'use client'
 
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { resumeFrom, stepReveal, wordEnd, type RevealState } from '@/lib/agent/smooth-text'
+import { REVEAL_START, resumeFrom, revealedEnd, stepReveal, type RevealState } from '@/lib/agent/smooth-text'
 
 /**
  * Hand-off between the streaming row and the final message row.
@@ -12,33 +12,23 @@ import { resumeFrom, stepReveal, wordEnd, type RevealState } from '@/lib/agent/s
  * text. One stream runs at a time, so a single slot is enough.
  */
 export interface RevealHandoff {
-  current: { text: string; shown: number; solid: number } | null
+  current: { text: string; at: RevealState } | null
 }
 
 export const RevealHandoffContext = createContext<RevealHandoff | null>(null)
 
-/** Characters behind the reveal over which a word goes from clear to solid. */
-export const REVEAL_EDGE = 28
+/** Time the last words need to turn solid (`.agent-word`) before the finished text takes their place. */
+const SETTLE_MS = 320
 
 const prefersReducedMotion = (): boolean =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 
-interface Reveal {
-  text: string
-  /** Position of the reveal. It runs {@link REVEAL_EDGE} past the end so that the last words turn solid too. */
-  shown: number
-  /** Everything before this has been solid once and stays so, also when new text restarts the reveal. */
-  solid: number
-}
-
-const settled = (text: string): Reveal => ({ text, shown: text.length + REVEAL_EDGE, solid: text.length })
-
-function initialReveal(text: string, live: boolean, handoff: RevealHandoff | null): Reveal {
-  if (live) return { text, shown: 0, solid: 0 }
+function initialReveal(text: string, live: boolean, handoff: RevealHandoff | null): RevealState {
+  if (live) return REVEAL_START
   const prior = handoff?.current
-  if (!prior || prefersReducedMotion()) return settled(text)
-  const resumed = resumeFrom(prior.text, prior.shown, text)
-  return resumed > 0 ? { text, shown: resumed, solid: Math.min(prior.solid, resumed) } : settled(text)
+  if (!prior || prefersReducedMotion()) return { shown: text.length, cps: 0 }
+  const shown = resumeFrom(prior.text, prior.at.shown, text)
+  return { shown: shown > 0 ? shown : text.length, cps: prior.at.cps }
 }
 
 function writeHandoff(handoff: RevealHandoff, value: RevealHandoff['current']) {
@@ -47,71 +37,64 @@ function writeHandoff(handoff: RevealHandoff, value: RevealHandoff['current']) {
 
 export interface SmoothText {
   visible: string
-  /** Still appearing, or its last words still turning solid. */
+  /** Words are still appearing, or the last ones still turning solid. */
   revealing: boolean
-  /** Position of the reveal and where the solid text ends, in characters of `visible`. */
-  shown: number
-  solid: number
 }
 
 /**
- * Text to render for an assistant message, revealed at a steady pace, whole words at a time.
- * `live` marks the stream ghost; a finished message only animates when it continues a hand-off.
+ * Text to draw for an assistant message, revealed at an even pace, whole words at a time. It renders
+ * once per word, not once per frame. `live` marks the stream ghost; a finished message only animates
+ * when it continues a hand-off.
  */
 export function useSmoothText(text: string, live: boolean): SmoothText {
   const handoff = useContext(RevealHandoffContext)
-  const [reveal, setReveal] = useState(() => initialReveal(text, live, handoff))
+  const [start] = useState(() => initialReveal(text, live, handoff))
+  const [drawn, setDrawn] = useState(() => ({ text, end: revealedEnd(text, start.shown, !live) }))
+  const [settled, setSettled] = useState(() => !live && drawn.end >= text.length)
+  const position = useRef({ text, at: start })
 
-  // Target changed: keep progress if the new text extends what is shown
+  // Target changed: keep what is drawn if the new text extends it
   // ("adjust state while rendering", React docs: storing information from previous renders).
-  let current = reveal
-  if (reveal.text !== text) {
-    const shown = resumeFrom(reveal.text, reveal.shown, text)
-    // Words that had already appeared never fade again.
-    const solid = reveal.shown >= reveal.text.length ? shown : Math.min(reveal.solid, shown)
-    current = { text, shown, solid }
-    setReveal(current)
+  let current = drawn
+  if (drawn.text !== text) {
+    current = { text, end: resumeFrom(drawn.text, drawn.end, text) }
+    setDrawn(current)
+    if (settled) setSettled(false)
   }
 
-  const target = text.length + REVEAL_EDGE
-  const revealing = current.shown < target
-  const carryRef = useRef<RevealState>({ shown: current.shown, carry: 0 })
-
   useEffect(() => {
-    if (!revealing || text.length === 0) return
-    if (prefersReducedMotion()) {
-      const frame = requestAnimationFrame(() => setReveal(settled(text)))
-      return () => cancelAnimationFrame(frame)
-    }
-    carryRef.current = { shown: current.shown, carry: carryRef.current.carry }
-    let frame = 0
+    if (settled) return
+    const show = (shown: number) =>
+      setDrawn(prev => {
+        const end = revealedEnd(text, shown, !live)
+        return prev.text === text && prev.end >= end ? prev : { text, end }
+      })
+    const { text: before, at } = position.current
+    position.current = { text, at: { ...at, shown: resumeFrom(before, at.shown, text) } }
     let last = performance.now()
+    let frame = 0
     const tick = (now: number) => {
-      const next = stepReveal(carryRef.current, target, now - last)
+      const next = prefersReducedMotion() ? { shown: text.length, cps: 0 } : stepReveal(position.current.at, text.length, now - last)
       last = now
-      carryRef.current = next
-      setReveal(prev => ({ text, shown: next.shown, solid: Math.max(prev.solid, next.shown - REVEAL_EDGE) }))
-      if (next.shown < target) frame = requestAnimationFrame(tick)
+      position.current = { text, at: next }
+      if (live && handoff) writeHandoff(handoff, position.current)
+      show(next.shown)
+      if (next.shown < text.length) frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-    // `current.shown` is read once per (re)start; the loop owns progress afterwards.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revealing, text, target])
+  }, [text, live, handoff, settled])
 
-  // The ghost publishes progress; the final row consumes it once on mount.
-  useEffect(() => {
-    if (!handoff) return
-    if (live) writeHandoff(handoff, { text, shown: current.shown, solid: current.solid })
-  }, [live, handoff, text, current.shown, current.solid])
   useEffect(() => {
     if (!live && handoff) writeHandoff(handoff, null)
   }, [live, handoff])
 
-  return {
-    visible: text.slice(0, wordEnd(text, current.shown)),
-    revealing: revealing && text.length > 0,
-    shown: current.shown,
-    solid: current.solid,
-  }
+  const finished = !live && current.end >= text.length
+  useEffect(() => {
+    if (!finished || settled) return
+    const timer = setTimeout(() => setSettled(true), SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [finished, settled])
+
+  return { visible: text.slice(0, current.end), revealing: !live && !settled && text.length > 0 }
 }

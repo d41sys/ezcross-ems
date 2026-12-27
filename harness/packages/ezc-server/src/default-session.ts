@@ -28,6 +28,8 @@ import {
 	toolResultEvictionExtension,
 	untrustedTextExtension,
 } from "@ezcross/ezc-harness";
+// Written by the frontend from its component library (`answer-ui-prompt.test.ts`); do not edit by hand.
+import answerUiGuidance from "./answer-ui.md" with { type: "text" };
 import { DEV_TOKEN } from "./redeem.ts";
 import type { SessionFactory, SessionFactoryContext } from "./types.ts";
 
@@ -61,6 +63,7 @@ export function createDefaultSessionFactory(options: DefaultSessionFactoryOption
 				"Use tools for all numbers. Never invent measurements or metrics.",
 				ANSWER_GUIDANCE,
 				ASK_USER_GUIDANCE,
+				answerUiGuidance,
 				`Authenticated user: ${ctx.identity.email}.`,
 			],
 			tools,

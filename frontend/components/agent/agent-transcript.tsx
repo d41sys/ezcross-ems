@@ -32,26 +32,24 @@ import {
   collectToolResults,
   collectUnpairedToolResults,
   earlierWindowStart,
-  followTranscriptTail,
   groupTranscript,
   pairToolCall,
   runOpener,
-  shouldShowJumpToLatest,
   sliceTranscriptWindow,
   transcriptWindowStart,
-  updateTranscriptTailLock,
-  type TailLock,
+  type TranscriptNote,
   type TranscriptRun,
 } from '@/lib/agent/transcript'
 import { AgentChevron, AgentStatusGlyph } from './agent-primitives'
-import { AgentMarkdown, StreamingAgentMarkdown } from './agent-markdown'
+import { AgentMarkdown, preloadAnswerUi } from './agent-markdown'
 import { AgentMotionContext, PENDING_MESSAGE, Rise, useSentFlight, type ArrivalLog } from './agent-motion'
 import { ForecastResultCard } from './forecast-result-card'
 import { forecastResults } from './tool-render/forecast-result'
+import { ToolResultsContext } from './answer-ui/tool-results'
 import { toolOutcome, toolStatus, toolTone } from './tool-render/outcome'
 import { ToolCallList, ToolView } from './tool-render/tool-view'
-import { STREAM_CARET, healWithStreamCaret } from '@/lib/agent/heal-markdown'
-import { REVEAL_EDGE, RevealHandoffContext, useSmoothText, type RevealHandoff } from './use-smooth-text'
+import { RevealHandoffContext, useSmoothText, type RevealHandoff } from './use-smooth-text'
+import { useTailFollow } from './use-tail-follow'
 
 export { FileDiffCard } from './file-diff-card'
 
@@ -186,8 +184,7 @@ function AssistantBody({
   reasoning?: ReasoningSummary | null
 }) {
   const text = textFromContent(message.content)
-  const { visible, revealing, shown, solid } = useSmoothText(text, pending)
-  const typing = pending || revealing
+  const { visible, revealing } = useSmoothText(text, pending)
   const toolBlocks = message.content.filter((b): b is ToolCallContent => b.type === 'toolCall')
   const failed =
     !pending && (message.stopReason === 'error' || message.stopReason === 'aborted' || message.stopReason === 'length')
@@ -205,17 +202,9 @@ function AssistantBody({
           <ReasoningRow summary={reasoning.summary} durationS={reasoning.durationS} />
         </div>
       )}
-      {(text.length > 0 || pending) && (
+      {visible.length > 0 && (
         <div className={cn('min-w-0', PARAGRAPH)}>
-          {typing ? (
-            <StreamingAgentMarkdown
-              text={healWithStreamCaret(visible)}
-              tail={{ open: visible.length - solid, head: visible.length - shown, edge: REVEAL_EDGE }}
-              className={cn(visible.length === 0 && 'min-h-[1lh]', isError && 'text-(--danger-foreground)')}
-            />
-          ) : text.length > 0 ? (
-            <AgentMarkdown text={text.replaceAll(STREAM_CARET, '')} className={cn(isError && 'text-(--danger-foreground)')} />
-          ) : null}
+          <AgentMarkdown text={visible} streaming={pending || revealing} className={cn(isError && 'text-(--danger-foreground)')} />
         </div>
       )}
       {toolBlocks.length > 0 && (
@@ -310,8 +299,11 @@ export function AgentTurn({
   )
 }
 
-/** Working line at the end of the thread until the answer or a tool row takes over: what is known, and for how long. */
-export function AgentThinking({ label = 'Working' }: { label?: string }) {
+/**
+ * Working line at the end of the thread: what is known, and for how long. `quiet` while the answer is
+ * being written: only its mark stays under the text, so a pause does not look like the end.
+ */
+export function AgentThinking({ label = 'Working', quiet = false }: { label?: string; quiet?: boolean }) {
   const [seconds, setSeconds] = useState(0)
 
   useEffect(() => {
@@ -323,10 +315,12 @@ export function AgentThinking({ label = 'Working' }: { label?: string }) {
   return (
     <div role="status" aria-label={`${label}…`} data-slot="agent-thinking" className="flex h-7 items-center gap-2">
       <AgentStatusGlyph tone="active" />
-      <Text as="span" size="sm" className="agent-shimmer">
-        {label}…
-      </Text>
-      {seconds > 0 && (
+      {!quiet && (
+        <Text as="span" size="sm" className="agent-shimmer">
+          {label}…
+        </Text>
+      )}
+      {!quiet && seconds > 0 && (
         <Text as="span" variant="caption" aria-hidden="true" className="tabular-nums">
           {formatDuration(seconds)}
         </Text>
@@ -460,6 +454,34 @@ function RunView({ run, results, active, reasoningSummaries, tail }: RunViewProp
   )
 }
 
+interface Turn {
+  id: string
+  items: (TranscriptNote | TranscriptRun)[]
+}
+
+const isUserNote = (item: TranscriptNote | TranscriptRun): boolean =>
+  item.kind === 'note' && item.entry.type === 'message' && item.entry.message.role === 'user'
+
+/** One turn per message of the user: the message and all that follows from it. */
+function groupTurns(items: readonly (TranscriptNote | TranscriptRun)[]): Turn[] {
+  const turns: Turn[] = []
+  for (const item of items) {
+    const turn = turns.at(-1)
+    if (turn && !isUserNote(item)) turn.items.push(item)
+    else turns.push({ id: item.kind === 'note' ? item.entry.id : item.id, items: [item] })
+  }
+  return turns
+}
+
+/**
+ * The turn that was asked here gets the height of the pane, so the question goes to the top and the
+ * answer is written into the empty room under it: until it has filled the pane, nothing scrolls
+ * (ChatGPT, Claude).
+ */
+const TURN_ROOM = 'min-h-[calc(100cqh-1.75rem)]'
+
+const TURN = 'flex flex-col gap-3 not-first:pt-3'
+
 export interface AgentTranscriptProps {
   entries: readonly AgentEntry[]
   stream: AssistantMessage | null
@@ -480,7 +502,7 @@ export interface AgentTranscriptProps {
 }
 
 /**
- * Windowed transcript with tool pairing, stream ghost, tail lock, and Jump to latest.
+ * Windowed transcript with tool pairing, stream ghost, tail follow, and Jump to latest.
  */
 export function AgentTranscript({
   entries,
@@ -498,8 +520,9 @@ export function AgentTranscript({
   'aria-busy': ariaBusy,
 }: AgentTranscriptProps) {
   const [pinnedStart, setPinnedStart] = useState<number | null>(null)
-  const [jumpVisible, setJumpVisible] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const { following, onScroll, toEnd, release } = useTailFollow(rootRef, contentRef)
   const [handoff] = useState<RevealHandoff>(() => ({ current: null }))
   // What is on screen when the thread opens has already happened.
   const [log] = useState<ArrivalLog>(() => {
@@ -516,13 +539,15 @@ export function AgentTranscript({
     }
     return { seen, flight: null }
   })
-  const lockRef = useRef<TailLock>({ current: true })
   const prependRef = useRef<{ anchor: Element; offset: number } | null>(null)
-  const baselineRef = useRef({ entryCount: entries.length, hadStream: stream !== null })
 
+  // Rows leave at the top only while the end is followed; the reader's rows stay.
+  if (following ? pinnedStart !== null : pinnedStart === null) {
+    setPinnedStart(following ? null : transcriptWindowStart(entries.length, null))
+  }
   const start = transcriptWindowStart(entries.length, pinnedStart)
   const visible = useMemo(() => sliceTranscriptWindow(entries, start), [entries, start])
-  const items = useMemo(() => groupTranscript(visible, runOpener(entries, start)), [entries, visible, start])
+  const turns = useMemo(() => groupTurns(groupTranscript(visible, runOpener(entries, start))), [entries, visible, start])
   const results = useMemo(() => collectToolResults(visible), [visible])
   const committedToolIds = useMemo(() => collectCommittedToolIds(entries), [entries])
   const tailTools = useMemo(
@@ -544,24 +569,9 @@ export function AgentTranscript({
       prependRef.current = { anchor: row, offset: rect.top - top }
       break
     }
+    release()
     setPinnedStart(earlierWindowStart(start))
-    lockRef.current.current = false
-  }, [start])
-
-  const jumpToLatest = useCallback(() => {
-    const el = rootRef.current
-    if (el === null) return
-    setPinnedStart(null)
-    followTranscriptTail(el, lockRef.current, true)
-    setJumpVisible(false)
-    baselineRef.current = { entryCount: entries.length, hadStream: stream !== null }
-  }, [entries.length, stream])
-
-  // Follow the tail while bottom-locked.
-  useEffect(() => {
-    const el = rootRef.current
-    if (el !== null) followTranscriptTail(el, lockRef.current)
-  }, [entries, stream, activeTools, working, after])
+  }, [start, release])
 
   // Keep the reader's content in place when earlier rows mount above it.
   useLayoutEffect(() => {
@@ -573,37 +583,6 @@ export function AgentTranscript({
     el.scrollTop += before.anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - before.offset
   }, [start])
 
-  // Detect new content while unlocked → Jump to latest.
-  useEffect(() => {
-    const baseline = baselineRef.current
-    const show = shouldShowJumpToLatest({
-      following: lockRef.current.current,
-      entryCount: entries.length,
-      baselineEntryCount: baseline.entryCount,
-      hasStream: stream !== null,
-      baselineHadStream: baseline.hadStream,
-    })
-    setJumpVisible(show)
-    if (lockRef.current.current) {
-      baselineRef.current = { entryCount: entries.length, hadStream: stream !== null }
-      setJumpVisible(false)
-    }
-  }, [entries.length, stream, working, activeTools])
-
-  const onScroll = useCallback(() => {
-    const el = rootRef.current
-    if (el === null) return
-    updateTranscriptTailLock(el, lockRef.current)
-    const locked = lockRef.current.current
-    if (locked) {
-      if (pinnedStart !== null) setPinnedStart(null)
-      setJumpVisible(false)
-      baselineRef.current = { entryCount: entries.length, hadStream: stream !== null }
-    } else if (pinnedStart === null) {
-      setPinnedStart(start)
-    }
-  }, [entries.length, pinnedStart, start, stream])
-
   let lastUserText: string | null = null
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i]
@@ -614,10 +593,22 @@ export function AgentTranscript({
   }
   const showPendingPrompt = Boolean(pendingPrompt && pendingPrompt.trim() && pendingPrompt.trim() !== lastUserText)
 
-  const empty = entries.length === 0 && stream === null && !working && !after && !showPendingPrompt
+  useEffect(() => {
+    if (working) preloadAnswerUi()
+  }, [working])
+
+  // A question just asked is always brought into view, also when the reader was further up.
+  useEffect(() => {
+    if (showPendingPrompt) toEnd()
+  }, [showPendingPrompt, toEnd])
+
   const live = working || showPendingPrompt
   const motion = useMemo(() => ({ live, log }), [live, log])
-  const thinking = live && !waitsForUser && stream === null && activeTools.size === 0
+  const thinking = live && !waitsForUser && activeTools.size === 0
+  const writing = stream !== null && textFromContent(stream.content).trim() !== ''
+  const lastTurn = turns.at(-1)?.id
+  const [roomFor, setRoomFor] = useState<string | undefined>(undefined)
+  if (live && !showPendingPrompt && roomFor !== lastTurn) setRoomFor(lastTurn)
 
   const tail = (
     <>
@@ -641,89 +632,103 @@ export function AgentTranscript({
           ))}
         </ToolCallList>
       )}
-      {thinking && !showPendingPrompt && (
-        <div className="pt-0.5">
-          <AgentThinking />
-        </div>
+      <Collapse open={thinking && !showPendingPrompt}>
+        <div className="h-7.5 pt-0.5">{thinking && !showPendingPrompt && <AgentThinking quiet={writing} />}</div>
+      </Collapse>
+    </>
+  )
+
+  const ending = (
+    <>
+      {unpairedTools.length > 0 && (
+        <ToolCallList>
+          {unpairedTools.map(message => {
+            const detailArgs = DetailArgsSchema.safeParse(message.details)
+            return (
+              <ToolView
+                key={message.toolCallId}
+                name={message.toolName}
+                args={detailArgs.success ? detailArgs.data.arguments : undefined}
+                result={message}
+              />
+            )
+          })}
+        </ToolCallList>
       )}
+      {after}
     </>
   )
 
   return (
     <AgentMotionContext.Provider value={motion}>
     <RevealHandoffContext.Provider value={handoff}>
-    <div className={cn('relative flex min-h-0 flex-1 flex-col', className)}>
+    <ToolResultsContext.Provider value={results}>
+    <div className={cn('@container-size relative flex min-h-0 flex-1 flex-col', className)}>
       <div
         ref={rootRef}
-        className="flex-1 overflow-y-auto mask-[linear-gradient(to_bottom,transparent,#000_12px,#000_calc(100%-12px),transparent)]"
+        className={cn(
+          'flex-1 overflow-y-auto mask-[linear-gradient(to_bottom,transparent,#000_12px,#000_calc(100%-12px),transparent)]',
+          // The browser would jump to keep the last row in place where the view has to glide.
+          following && '[overflow-anchor:none]',
+        )}
         role="log"
         aria-label={ariaLabel}
         aria-busy={ariaBusy}
         onScroll={onScroll}
         data-slot="agent-transcript"
       >
-        {empty ? null : (
-          <div className={cn('flex flex-col gap-3 px-4 pt-3 pb-4 [&>[data-kind=user]:not(:first-child)]:pt-3', contentClassName)}>
-            {start > 0 && (
-              <div className="flex justify-center">
-                <Button type="button" variant="ghost" size="sm" onClick={showEarlier} data-slot="show-earlier">
-                  Show earlier
-                </Button>
-              </div>
-            )}
-            {items.map((item, index) =>
-              item.kind === 'note' ? (
-                <EntryRow
-                  key={item.entry.id}
-                  entry={item.entry}
-                  results={results}
-                  active={activeTools}
-                  reasoningSummaries={reasoningSummaries}
-                />
-              ) : (
-                <RunView
-                  key={item.id}
-                  run={item}
-                  results={results}
-                  active={activeTools}
-                  reasoningSummaries={reasoningSummaries}
-                  tail={index === items.length - 1 ? tail : undefined}
-                />
-              ),
-            )}
-            {unpairedTools.length > 0 && (
-              <ToolCallList>
-                {unpairedTools.map(message => {
-                  const detailArgs = DetailArgsSchema.safeParse(message.details)
-                  return (
-                    <ToolView
-                      key={message.toolCallId}
-                      name={message.toolName}
-                      args={detailArgs.success ? detailArgs.data.arguments : undefined}
-                      result={message}
-                    />
-                  )
-                })}
-              </ToolCallList>
-            )}
-            {showPendingPrompt && (
+        <div ref={contentRef} className={cn('flex flex-col gap-3 px-4 pt-3 pb-4', contentClassName)}>
+          {start > 0 && (
+            <div className="flex justify-center">
+              <Button type="button" variant="ghost" size="sm" onClick={showEarlier} data-slot="show-earlier">
+                Show earlier
+              </Button>
+            </div>
+          )}
+          {turns.map(turn => (
+            <div key={turn.id} className={cn(TURN, turn.id === roomFor && TURN_ROOM)}>
+              {turn.items.map(item =>
+                item.kind === 'note' ? (
+                  <EntryRow
+                    key={item.entry.id}
+                    entry={item.entry}
+                    results={results}
+                    active={activeTools}
+                    reasoningSummaries={reasoningSummaries}
+                  />
+                ) : (
+                  <RunView
+                    key={item.id}
+                    run={item}
+                    results={results}
+                    active={activeTools}
+                    reasoningSummaries={reasoningSummaries}
+                    tail={turn.id === lastTurn && item === turn.items.at(-1) ? tail : undefined}
+                  />
+                ),
+              )}
+              {turn.id === lastTurn && !showPendingPrompt && ending}
+            </div>
+          ))}
+          {showPendingPrompt && (
+            <div className={cn(TURN, TURN_ROOM)}>
               <div data-slot="agent-entry" data-kind="user">
                 <UserBubble id={PENDING_MESSAGE} text={pendingPrompt ?? ''} />
               </div>
-            )}
-            {thinking && showPendingPrompt && <AgentThinking />}
-            {after}
-          </div>
-        )}
+              {thinking && <AgentThinking />}
+              {ending}
+            </div>
+          )}
+        </div>
       </div>
-      {jumpVisible && (
+      {!following && (
         <div className="agent-rise pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
           <Button
             type="button"
             size="sm"
             variant="outline"
             className="pointer-events-auto rounded-full bg-(--surface-bg) hover:bg-(--surface-subtle)"
-            onClick={jumpToLatest}
+            onClick={toEnd}
             data-slot="jump-to-latest"
           >
             Jump to latest
@@ -731,6 +736,7 @@ export function AgentTranscript({
         </div>
       )}
     </div>
+    </ToolResultsContext.Provider>
     </RevealHandoffContext.Provider>
     </AgentMotionContext.Provider>
   )
