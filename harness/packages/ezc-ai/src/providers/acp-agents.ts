@@ -2,7 +2,8 @@
  * The agents the ACP provider can borrow a model from, and how each one is locked down.
  *
  * Every agent gets our MCP tools and none of its own. Anything it starts outside our MCP server ends the run
- * (see `acp.ts`), so a changed agent fails closed instead of acting on this machine.
+ * (see `acp.ts`), so a changed agent fails closed instead of acting on this machine. The one exception is a
+ * lookup that cannot be switched off and only reads our server (`isServerLookup`).
  */
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -39,6 +40,8 @@ export interface AcpAgentProfile {
 	hiddenLevels?: readonly string[];
 	/** Whether an announced tool call goes to our MCP server. */
 	isOurTool(update: Record<string, unknown>): boolean;
+	/** Whether it is the agent's own read of what our MCP server offers. It never reaches the harness as a tool call. */
+	isServerLookup?(update: Record<string, unknown>): boolean;
 	/** What to do when the command does not exist. */
 	install: string;
 	/** What to do when the agent has no account. */
@@ -94,6 +97,9 @@ export const ompAgent: AcpAgentProfile = {
 	install: "Install omp and sign in, or set EZC_MODEL to another model.",
 	signInHint: 'run "omp login" in a terminal, then send again',
 };
+
+/** Codex adds these as soon as it has an MCP server, with no switch to turn them off (openai/codex#6049). */
+const CODEX_SERVER_LOOKUPS = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"];
 
 /** Tool calls may wait for the user's approval; Codex has no "never", so a day. */
 const CODEX_TOOL_TIMEOUT_S = 86_400;
@@ -180,6 +186,12 @@ export function codexAgent(home: string = join(homedir(), ".ezcross-agent", "cod
 		// "ultra" hands work to sub-agents and "persistent" keeps going on its own.
 		hiddenLevels: ["ultra", "persistent"],
 		isOurTool: update => record(update._meta).is_mcp_tool_call === true && record(update.rawInput).server === MCP_SERVER,
+		isServerLookup(update) {
+			const { server, tool } = record(update.rawInput);
+			// Codex puts its own name where the model named no server.
+			const known = server === "codex" || server === MCP_SERVER;
+			return record(update._meta).is_mcp_tool_call === true && known && CODEX_SERVER_LOOKUPS.includes(String(tool));
+		},
 		install: "Reinstall the agent server (bun install in harness/).",
 		signInHint: "sign in with ChatGPT, then send again",
 		signIn: { methodId: "chat-gpt", account: "ChatGPT", isSignedIn: () => existsSync(join(home, "auth.json")) },

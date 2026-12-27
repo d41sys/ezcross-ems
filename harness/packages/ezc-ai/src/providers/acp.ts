@@ -523,6 +523,11 @@ class AcpAgent {
 		}
 		else if (update.sessionUpdate === "agent_thought_chunk" && content?.text) this.#push({ type: "thinking", text: content.text });
 		else if (update.sessionUpdate === "tool_call") {
+			if (this.#profile.isServerLookup?.(update)) {
+				// No MCP `tools/call` follows, so it must not count as announced.
+				this.#textId = undefined;
+				return;
+			}
 			if (!this.#profile.isOurTool(update)) {
 				// The lock-down failed us (a changed agent): never let it act on this machine.
 				this.#fail(`${this.#profile.name} tried to use its own tool "${String(update.name ?? update.title)}", which is not allowed.`);
