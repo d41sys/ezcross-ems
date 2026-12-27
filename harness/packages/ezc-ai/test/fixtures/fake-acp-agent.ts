@@ -90,6 +90,13 @@ async function onPrompt(id: number, text: string): Promise<void> {
 	} else if (text.includes("OWN-TOOL")) {
 		const own = kind === "codex" ? { title: "Editing files", kind: "edit" } : { name: "bash" };
 		update({ sessionUpdate: "tool_call", toolCallId: "own1", ...own, status: "pending" });
+	} else if (text.includes("LOOKUP-ON")) {
+		// "LOOKUP-ON <server>": Codex reads what an MCP server offers, then calls a tool whose announcement comes late.
+		const server = text.split("LOOKUP-ON ")[1];
+		const rawInput = { server, tool: "list_mcp_resources", arguments: {} };
+		update({ sessionUpdate: "tool_call", toolCallId: "own1", title: `${server}: list_mcp_resources`, rawInput, _meta: { is_mcp_tool_call: true } });
+		say(`after: ${await callTool("lookup", { word: "a" }, true)}`);
+		end();
 	} else if (text.includes("HANG")) {
 		say("thinking about it");
 	} else if (text.includes("CRASH")) {

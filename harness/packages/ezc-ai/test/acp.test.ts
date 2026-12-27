@@ -270,6 +270,22 @@ describe.each([
 		return;
 	}
 
+	it.each(["codex", "ems"])("goes on when Codex looks for resources on our server (named %s)", async server => {
+		await signedIn();
+		const question = user(`LOOKUP-ON ${server}`);
+		const first = await ask([question]);
+		expect(first.stopReason).toBe("toolUse");
+		expect(first.content.filter(part => part.type === "toolCall").map(part => part.name)).toEqual(["lookup"]);
+		expect(text(first)).toBe("before the call. ");
+		expect(text(await ask([question, first, result(toolCall(first), "4711")]))).toContain("4711");
+	});
+
+	it("stops Codex when it looks for resources on a server that is not ours", async () => {
+		await signedIn();
+		expect((await ask([user("LOOKUP-ON other")])).errorMessage).toContain("its own tool");
+		expect(provider.size()).toBe(0);
+	});
+
 	it("asks for a sign-in, and works once it is done", async () => {
 		const refused = await ask([user("hi")]);
 		expect(refused.errorMessage).toContain("sign in with ChatGPT");
