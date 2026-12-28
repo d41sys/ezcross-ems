@@ -1,12 +1,13 @@
 'use client'
 
-import { useId, useMemo, useState, type PointerEvent } from 'react'
+import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Text } from '@/components/ui'
 import { formatNumber } from '@/lib/formatters'
 
 export interface LineSeries {
   name: string
-  values: readonly number[]
+  /** A point without a value is a gap in the line, never a 0. */
+  values: readonly (number | null | undefined)[]
   /** CSS colour. */
   color: string
   /** Fills the room under the line. */
@@ -25,12 +26,15 @@ export interface LineChartProps {
 const W = 100
 const H = 40
 
+const isValue = (value: number | null | undefined): value is number => typeof value === 'number' && Number.isFinite(value)
+
 /** Round values that span the data: 0 and a top for power, or the nearest steps around a range far from 0. */
 function scale(series: readonly LineSeries[]): { low: number; high: number; ticks: number[]; digits: number } {
   let min = Infinity
   let max = -Infinity
   for (const { values } of series) {
     for (const value of values) {
+      if (!isValue(value)) continue
       min = Math.min(min, value)
       max = Math.max(max, value)
     }
@@ -48,7 +52,28 @@ function scale(series: readonly LineSeries[]): { low: number; high: number; tick
   return { low, high, ticks, digits }
 }
 
-/** Lines over one axis, drawn once from left to right. The pointer reads every series at one point. */
+/** The stretches of a line between its gaps. */
+function stretches(values: LineSeries['values'], x: (i: number) => string, y: (value: number) => number) {
+  const runs: { from: string; to: string; points: string }[] = []
+  let open = false
+  values.forEach((value, i) => {
+    if (!isValue(value)) {
+      open = false
+      return
+    }
+    const point = `${x(i)} ${y(value).toFixed(2)}`
+    const last = runs.at(-1)
+    if (open && last) {
+      last.points += `L${point}`
+      last.to = x(i)
+      // A value between two gaps is a line to itself, which the round cap turns into a dot.
+    } else runs.push({ from: x(i), to: x(i), points: `${point}L${point}` })
+    open = true
+  })
+  return runs
+}
+
+/** Lines over one axis, drawn once from left to right. The pointer or the arrow keys read every series at one point. */
 export function LineChart({ x, series, unit, label }: LineChartProps) {
   const gradient = useId()
   const [at, setAt] = useState<number | null>(null)
@@ -56,10 +81,9 @@ export function LineChart({ x, series, unit, label }: LineChartProps) {
   const { paths, grid, floor, valueDigits } = useMemo(() => {
     const { low, high, ticks, digits } = scale(series)
     const y = (value: number) => H - ((value - low) / (high - low)) * H
+    const x = (i: number) => ((i / Math.max(1, last)) * W).toFixed(2)
     return {
-      paths: series.map(line =>
-        line.values.map((value, i) => `${((i / Math.max(1, last)) * W).toFixed(2)} ${y(value).toFixed(2)}`).join('L'),
-      ),
+      paths: series.map(line => stretches(line.values, x, y)),
       grid: ticks.map(value => ({ label: formatNumber(value, digits), top: (y(value) / H) * 100 })),
       // One decimal finer than the axis.
       valueDigits: digits + 1,
@@ -74,6 +98,17 @@ export function LineChart({ x, series, unit, label }: LineChartProps) {
     setAt(Math.round(share * last))
   }
 
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const from = at ?? 0
+    const to = { ArrowLeft: from - 1, ArrowRight: from + 1, Home: 0, End: last }[event.key]
+    if (to === undefined) return
+    event.preventDefault()
+    setAt(Math.min(last, Math.max(0, to)))
+  }
+
+  const read = at ?? 0
+  const reading = `${x[read]}: ${series.map(line => `${line.name} ${formatNumber(line.values[read], valueDigits)}`).join(', ')}${unit ? ` ${unit}` : ''}`
+
   return (
     <figure className="flex flex-col gap-2">
       <figcaption className="flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1">
@@ -84,46 +119,71 @@ export function LineChart({ x, series, unit, label }: LineChartProps) {
           </Text>
         ))}
       </figcaption>
-      {/* Each value stands on its line, so the highest one needs room above the chart. */}
-      <div className="relative mt-3 h-32" onPointerMove={onPointerMove} onPointerLeave={() => setAt(null)}>
-        {grid.map(({ label: value, top }, i) => (
-          <div key={value} aria-hidden="true" className="absolute inset-x-0 border-t border-(--border-subtle)" style={{ top: `${top}%` }}>
-            <Text as="span" size="xs" tone="muted" className="absolute bottom-0.5 left-0 leading-none tabular-nums">
-              {value}
-              {i === grid.length - 1 && unit && ` ${unit}`}
-            </Text>
-          </div>
-        ))}
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
-          fill="none"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-          role="img"
-          aria-label={`${label}, ${x[0]} to ${x[last]}`}
-          className="agent-wipe absolute inset-0 size-full overflow-visible"
-        >
-          <defs>
-            {series.map((line, i) => (
-              <linearGradient key={line.name} id={`${gradient}${i}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor={line.color} stopOpacity="0.28" />
-                <stop offset="1" stopColor={line.color} stopOpacity="0" />
-              </linearGradient>
-            ))}
-          </defs>
-          {series.map((line, i) => line.area && <path key={line.name} d={`M0 ${floor}L${paths[i]}L${W} ${floor}Z`} fill={`url(#${gradient}${i})`} />)}
-          {series.map((line, i) => (
-            <path key={line.name} d={`M${paths[i]}`} stroke={line.color} vectorEffect="non-scaling-stroke" />
+      <div
+        role="slider"
+        tabIndex={0}
+        aria-label={`${label}, ${x[0]} to ${x[last]}`}
+        aria-valuemin={0}
+        aria-valuemax={last}
+        aria-valuenow={read}
+        aria-valuetext={reading}
+        // Each value stands on its line, so the highest one needs room above the chart.
+        className="touch-pan-y rounded-sm pt-3 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4 focus-visible:ring-offset-(--surface-bg)"
+        onPointerMove={onPointerMove}
+        onPointerLeave={() => setAt(null)}
+        onPointerCancel={() => setAt(null)}
+        onKeyDown={onKeyDown}
+        onBlur={() => setAt(null)}
+      >
+        <div className="relative h-32">
+          {grid.map(({ label: value, top }, i) => (
+            <div key={value} aria-hidden="true" className="absolute inset-x-0 border-t border-(--border-subtle)" style={{ top: `${top}%` }}>
+              <Text as="span" size="xs" tone="muted" className="absolute bottom-0.5 left-0 leading-none tabular-nums">
+                {value}
+                {i === grid.length - 1 && unit && ` ${unit}`}
+              </Text>
+            </div>
           ))}
-        </svg>
-        {at !== null && (
-          <span
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            fill="none"
+            strokeWidth="1.5"
+            strokeLinejoin="round"
+            strokeLinecap="round"
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 w-px bg-(--border-strong)"
-            style={{ left: `${(at / Math.max(1, last)) * 100}%` }}
-          />
-        )}
+            className="agent-wipe absolute inset-0 size-full overflow-visible"
+          >
+            <defs>
+              {series.map((line, i) => (
+                <linearGradient key={line.name} id={`${gradient}${i}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stopColor={line.color} stopOpacity="0.28" />
+                  <stop offset="1" stopColor={line.color} stopOpacity="0" />
+                </linearGradient>
+              ))}
+            </defs>
+            {series.map(
+              (line, i) =>
+                line.area && (
+                  <path
+                    key={line.name}
+                    d={paths[i]!.map(run => `M${run.from} ${floor}L${run.points}L${run.to} ${floor}Z`).join('')}
+                    fill={`url(#${gradient}${i})`}
+                  />
+                ),
+            )}
+            {series.map((line, i) => (
+              <path key={line.name} d={paths[i]!.map(run => `M${run.points}`).join('')} stroke={line.color} vectorEffect="non-scaling-stroke" />
+            ))}
+          </svg>
+          {at !== null && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 w-px bg-(--border-strong)"
+              style={{ left: `${(at / Math.max(1, last)) * 100}%` }}
+            />
+          )}
+        </div>
       </div>
       <Text as="div" size="xs" tone="muted" className="flex h-4 items-center justify-between tabular-nums">
         {at !== null ? (

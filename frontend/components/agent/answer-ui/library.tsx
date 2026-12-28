@@ -23,7 +23,7 @@ const PANEL = 'rounded-lg border border-(--border-subtle) bg-linear-to-b from-(-
 const SERIES_COLORS = ['var(--series-cat-1)', 'var(--series-cat-2)', 'var(--series-cat-5)', 'var(--series-cat-7)', 'var(--series-cat-3)']
 
 /** 97.7775 reads as 97.8 and 1234.56 as 1,235; below 1 two figures stay, so 0.0042 does not read as 0. */
-function formatFigure(value: number): string {
+export function formatFigure(value: number): string {
   const size = Math.abs(value)
   if (Number.isInteger(value) || size >= 1000) return formatNumber(value, 0)
   return formatNumber(value, size >= 1 ? 1 : Math.min(6, 1 - Math.floor(Math.log10(size))))
@@ -141,7 +141,7 @@ function DispatchPanel({ experimentId }: { experimentId: number }) {
     )
   }
   const { periods, peak_import_kw, peak_import_at, period_minutes } = run.dispatch
-  const line = (name: string, color: string, value: (period: (typeof periods)[number]) => number, area?: boolean): LineSeries => ({
+  const line = (name: string, color: string, value: (period: (typeof periods)[number]) => number | undefined, area?: boolean): LineSeries => ({
     name,
     color,
     area,
@@ -150,8 +150,8 @@ function DispatchPanel({ experimentId }: { experimentId: number }) {
   const has = (key: keyof (typeof periods)[number]) => periods.some(period => period[key] !== undefined)
   const series = [
     line('Grid', 'var(--series-grid)', period => period.grid_import_kw - period.grid_export_kw, true),
-    ...(has('demand_kw') ? [line('Demand', 'var(--series-load)', period => period.demand_kw ?? 0)] : []),
-    ...(has('pv_kw') ? [line('Solar', 'var(--series-pv)', period => period.pv_kw ?? 0)] : []),
+    ...(has('demand_kw') ? [line('Demand', 'var(--series-load)', period => period.demand_kw)] : []),
+    ...(has('pv_kw') ? [line('Solar', 'var(--series-pv)', period => period.pv_kw)] : []),
     ...(has('battery_charge_kw') || has('battery_discharge_kw')
       ? [line('Battery', 'var(--series-battery)', period => (period.battery_discharge_kw ?? 0) - (period.battery_charge_kw ?? 0))]
       : []),

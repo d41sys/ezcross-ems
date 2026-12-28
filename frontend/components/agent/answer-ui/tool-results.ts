@@ -39,14 +39,19 @@ const DispatchDetailsSchema = z.object({
 export type ExperimentDispatch = z.infer<typeof DispatchDetailsSchema>['data']
 
 /** The dispatch of a run the agent has read in this thread; `null` when it has not. */
+export function findExperimentDispatch(
+  results: ReadonlyMap<string, ToolResultMessage>,
+  experimentId: number,
+): ExperimentDispatch | null {
+  for (const result of [...results.values()].reverse()) {
+    if (result.toolName !== 'get_experiment' || result.isError) continue
+    const details = DispatchDetailsSchema.safeParse(result.details)
+    if (details.success && details.data.data.experiment_id === experimentId) return details.data.data
+  }
+  return null
+}
+
 export function useExperimentDispatch(experimentId: number): ExperimentDispatch | null {
   const results = useContext(ToolResultsContext)
-  return useMemo(() => {
-    for (const result of [...results.values()].reverse()) {
-      if (result.toolName !== 'get_experiment' || result.isError) continue
-      const details = DispatchDetailsSchema.safeParse(result.details)
-      if (details.success && details.data.data.experiment_id === experimentId) return details.data.data
-    }
-    return null
-  }, [results, experimentId])
+  return useMemo(() => findExperimentDispatch(results, experimentId), [results, experimentId])
 }

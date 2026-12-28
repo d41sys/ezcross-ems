@@ -50,21 +50,25 @@ function safeHref(href: string): string | null {
 /** `null`: finished text. Otherwise the text streams, and what mounts under `arriving` fades in. */
 const StreamContext = createContext<'present' | 'arriving' | null>(null)
 
-/** The class that fades in what appears while the reply is written; fixed for the life of the element. */
+/** The class that fades in what appears while the reply is written. It goes once the reply is finished. */
 export function useArriving(): string | undefined {
   const stream = useContext(StreamContext)
   const [arriving] = useState(stream === 'arriving')
-  return arriving ? 'agent-word' : undefined
+  return arriving && stream !== null ? 'agent-word' : undefined
 }
 
 function Word({ children }: { children: string }) {
   return <span className={useArriving()}>{children}</span>
 }
 
-/** Text as words while it streams, so that a new word leaves the ones before it alone. */
+/**
+ * Text as words while it streams, so that a new word leaves the ones before it alone. They stay words
+ * when it is finished: putting plain text in their place would undo what the reader has marked.
+ */
 function Words({ children }: { children: string }): ReactNode {
   const streaming = useContext(StreamContext) !== null
-  if (!streaming) return children
+  const [asWords] = useState(streaming)
+  if (!asWords) return children
   return children.match(/\S+\s*|\s+/g)?.map((word, i) => <Word key={i}>{word}</Word>)
 }
 

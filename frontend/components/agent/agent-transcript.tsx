@@ -42,6 +42,7 @@ import {
 } from '@/lib/agent/transcript'
 import { AgentChevron, AgentStatusGlyph } from './agent-primitives'
 import { AgentMarkdown, preloadAnswerUi } from './agent-markdown'
+import { AnswerActions } from './answer-actions'
 import { AgentMotionContext, PENDING_MESSAGE, Rise, useSentFlight, type ArrivalLog } from './agent-motion'
 import { ForecastResultCard } from './forecast-result-card'
 import { forecastResults } from './tool-render/forecast-result'
@@ -114,13 +115,19 @@ function toolViewFromCall(
   )
 }
 
+const STOP_LABEL: Partial<Record<StopReason, string>> = {
+  error: 'Failed',
+  aborted: 'Stopped',
+  length: 'Cut off at the length limit',
+}
+
 function StopChip({ stopReason, errorMessage }: { stopReason?: StopReason; errorMessage?: string }) {
   if (!stopReason || (stopReason !== 'error' && stopReason !== 'aborted' && stopReason !== 'length')) return null
   const variant = stopReason === 'error' ? 'danger' : stopReason === 'aborted' ? 'warning' : 'neutral'
   return (
     <div className="flex flex-wrap items-center gap-2" data-slot="stop-chip">
       <Badge shape="pill" size="sm" variant={variant}>
-        {stopReason}
+        {STOP_LABEL[stopReason]}
       </Badge>
       {errorMessage ? (
         <Text as="span" variant="caption" tone={stopReason === 'error' ? 'danger' : 'muted'}>
@@ -164,6 +171,15 @@ function ReasoningRow({ summary, durationS }: { summary?: string | null; duratio
         </Collapse>
       )}
     </div>
+  )
+}
+
+/** Names the sender for screen readers; on screen the side of the thread does. */
+function SenderHeading({ children }: { children: string }) {
+  return (
+    <Text as="h3" className="sr-only select-none">
+      {children}
+    </Text>
   )
 }
 
@@ -229,7 +245,8 @@ function UserBubble({ id, text }: { id: string; text: string }) {
   const ref = useRef<HTMLDivElement>(null)
   useSentFlight(ref, id, text.trim())
   return (
-    <div className="flex w-full justify-end" data-slot="agent-turn" data-role="user">
+    <div className="relative flex w-full justify-end" data-slot="agent-turn" data-role="user">
+      <SenderHeading>You said</SenderHeading>
       <div ref={ref} className="max-w-[85%] rounded-2xl rounded-br-[5px] bg-(--text-default) px-3.5 py-2">
         <Text as="div" variant="body" leading="relaxed" className="whitespace-pre-wrap wrap-anywhere text-(--surface-bg)">
           {text}
@@ -313,7 +330,8 @@ export function AgentThinking({ label = 'Working', quiet = false }: { label?: st
   }, [])
 
   return (
-    <div role="status" aria-label={`${label}…`} data-slot="agent-thinking" className="flex h-7 items-center gap-2">
+    // The transcript announces the state of the run itself.
+    <div role="status" aria-live="off" aria-label={`${label}…`} data-slot="agent-thinking" className="flex h-7 items-center gap-2">
       <AgentStatusGlyph tone="active" />
       {!quiet && (
         <Text as="span" size="sm" className="agent-shimmer">
@@ -334,10 +352,12 @@ interface EntryRowProps {
   results: ReadonlyMap<string, ToolResultMessage>
   active: ReadonlyMap<string, ActiveTool>
   reasoningSummaries: ReadonlyMap<string, ReasoningSummary>
+  /** The message is still being written. */
+  pending?: boolean
 }
 
 function entryRowEqual(prev: EntryRowProps, next: EntryRowProps): boolean {
-  if (prev.entry !== next.entry || prev.reasoningSummaries !== next.reasoningSummaries) return false
+  if (prev.entry !== next.entry || prev.pending !== next.pending || prev.reasoningSummaries !== next.reasoningSummaries) return false
   const e = next.entry
   if (e.type !== 'message' || e.message.role !== 'assistant') return true
   for (const block of e.message.content) {
@@ -348,7 +368,7 @@ function entryRowEqual(prev: EntryRowProps, next: EntryRowProps): boolean {
   return true
 }
 
-const EntryRow = memo(function EntryRow({ entry, results, active, reasoningSummaries }: EntryRowProps): ReactNode {
+const EntryRow = memo(function EntryRow({ entry, results, active, reasoningSummaries, pending = false }: EntryRowProps): ReactNode {
   if (entry.type === 'custom_message') {
     if (!entry.display) return null
     const text = typeof entry.content === 'string' ? entry.content : textFromContent(entry.content)
@@ -380,8 +400,8 @@ const EntryRow = memo(function EntryRow({ entry, results, active, reasoningSumma
 
   const reasoning = msg.id ? reasoningSummaries.get(msg.id) : undefined
   return (
-    <div data-slot="agent-entry" data-kind="assistant">
-      <AssistantBody message={msg} results={results} active={active} pending={false} reasoning={reasoning} />
+    <div data-slot="agent-entry" data-kind={pending ? 'stream' : 'assistant'}>
+      <AssistantBody message={msg} results={results} active={active} pending={pending} reasoning={reasoning} />
     </div>
   )
 }, entryRowEqual)
@@ -391,12 +411,17 @@ interface RunViewProps {
   results: ReadonlyMap<string, ToolResultMessage>
   active: ReadonlyMap<string, ActiveTool>
   reasoningSummaries: ReadonlyMap<string, ReasoningSummary>
-  /** What the agent is doing right now, under the steps it has finished. */
+  /** The message the agent is writing. */
+  stream?: AssistantMessage | null
+  streamDone?: boolean
+  /** What else the agent is doing right now, under the steps it has finished. */
   tail?: ReactNode
+  /** The agent is still at work on this run. */
+  busy: boolean
 }
 
 /** The steps the agent took after one message, what they produced, and its answer. */
-function RunView({ run, results, active, reasoningSummaries, tail }: RunViewProps) {
+function RunView({ run, results, active, reasoningSummaries, stream, streamDone = false, tail, busy }: RunViewProps) {
   const [chosen, setChosen] = useState<boolean | null>(null)
   const stepsId = useId()
   const forecasts = useMemo(() => forecastResults(run.calls, results), [run, results])
@@ -409,12 +434,30 @@ function RunView({ run, results, active, reasoningSummaries, tail }: RunViewProp
         return result && toolTone(toolStatus(false, result), toolOutcome(result)) === 'failed'
       }).length
     : 0
-  const row = (entry: AgentEntry) => (
-    <EntryRow key={entry.id} entry={entry} results={results} active={active} reasoningSummaries={reasoningSummaries} />
+  const row = (entry: AgentEntry, pending = false) => (
+    <EntryRow
+      key={entry.id}
+      entry={entry}
+      results={results}
+      active={active}
+      reasoningSummaries={reasoningSummaries}
+      pending={pending}
+    />
   )
+  // One list under one key, so the row that was written becomes the answer: what is drawn in it, and
+  // what the reader has marked, stays.
+  const closing: ReactNode[] = []
+  if (run.answer) closing.push(row(run.answer))
+  if (stream && (!run.answer || stream.id !== run.answer.id)) {
+    closing.push(row({ type: 'message', id: stream.id ?? 'stream', message: stream }, !streamDone))
+  }
+
+  const answer = run.answer?.type === 'message' ? run.answer.message : null
+  const answerText = answer?.role === 'assistant' ? textFromContent(answer.content).trim() : ''
 
   return (
-    <div data-slot="agent-run" className="flex flex-col empty:hidden">
+    <div data-slot="agent-run" className="relative flex flex-col empty:hidden">
+      {(run.steps.length > 0 || closing.length > 0) && <SenderHeading>The agent replied</SenderHeading>}
       {settled && (
         <Rise id={`${run.id}-done`} className="pt-1">
           <Button
@@ -440,7 +483,7 @@ function RunView({ run, results, active, reasoningSummaries, tail }: RunViewProp
       {run.steps.length > 0 && (
         // The rows' hover box reaches 6px past the text; the clip of the fold must not cut it.
         <Collapse open={open} id={stepsId} lazy scrollIntoViewOnOpen={settled} className="-mx-1.5" innerClassName="px-1.5">
-          {run.steps.map(row)}
+          {run.steps.map(entry => row(entry))}
         </Collapse>
       )}
       {forecasts.map(result => (
@@ -448,7 +491,13 @@ function RunView({ run, results, active, reasoningSummaries, tail }: RunViewProp
           <ForecastResultCard result={result} />
         </Rise>
       ))}
-      {run.answer && row(run.answer)}
+      {closing}
+      {answerText !== '' && (
+        // As high as the working line, whose place it takes.
+        <Collapse open={!busy}>
+          <div className="h-7.5 pt-0.5">{!busy && <AnswerActions text={answerText} />}</div>
+        </Collapse>
+      )}
       {tail}
     </div>
   )
@@ -607,22 +656,29 @@ export function AgentTranscript({
   const thinking = live && !waitsForUser && activeTools.size === 0
   const writing = stream !== null && textFromContent(stream.content).trim() !== ''
   const lastTurn = turns.at(-1)?.id
+  // Screen readers hear how the run stands, never the words as they stream in (ChatGPT, Claude).
+  const [ran, setRan] = useState(live)
+  if (live && !ran) setRan(true)
+  const lastEntry = entries.at(-1)
+  const stopReason = lastEntry?.type === 'message' && lastEntry.message.role === 'assistant' ? lastEntry.message.stopReason : undefined
+  const announcement = !ran
+    ? ''
+    : live
+      ? waitsForUser
+        ? 'The agent has a question for you'
+        : writing
+          ? 'The agent is writing'
+          : 'The agent is working'
+      : stopReason === 'error'
+        ? 'The answer failed'
+        : stopReason === 'aborted'
+          ? 'The answer was stopped'
+          : 'The answer is complete'
   const [roomFor, setRoomFor] = useState<string | undefined>(undefined)
   if (live && !showPendingPrompt && roomFor !== lastTurn) setRoomFor(lastTurn)
 
   const tail = (
     <>
-      {stream !== null && (
-        <div data-slot="agent-entry" data-kind="stream">
-          <AssistantBody
-            message={stream}
-            results={results}
-            active={activeTools}
-            pending={!streamDone}
-            reasoning={stream.id ? reasoningSummaries.get(stream.id) : undefined}
-          />
-        </div>
-      )}
       {tailTools.length > 0 && (
         <ToolCallList className="pt-0.5">
           {tailTools.map(tool => (
@@ -672,6 +728,7 @@ export function AgentTranscript({
           following && '[overflow-anchor:none]',
         )}
         role="log"
+        aria-live="off"
         aria-label={ariaLabel}
         aria-busy={ariaBusy}
         onScroll={onScroll}
@@ -703,7 +760,8 @@ export function AgentTranscript({
                     results={results}
                     active={activeTools}
                     reasoningSummaries={reasoningSummaries}
-                    tail={turn.id === lastTurn && item === turn.items.at(-1) ? tail : undefined}
+                    {...(turn.id === lastTurn && item === turn.items.at(-1) ? { stream, streamDone, tail } : null)}
+                    busy={live && turn.id === lastTurn}
                   />
                 ),
               )}
@@ -721,6 +779,9 @@ export function AgentTranscript({
           )}
         </div>
       </div>
+      <Text as="div" role="status" className="sr-only">
+        {announcement}
+      </Text>
       {!following && (
         <div className="agent-rise pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
           <Button

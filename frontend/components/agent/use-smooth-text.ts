@@ -4,12 +4,10 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { REVEAL_START, resumeFrom, revealedEnd, stepReveal, type RevealState } from '@/lib/agent/smooth-text'
 
 /**
- * Hand-off between the streaming row and the final message row.
- *
- * On `message_end` the stream ghost unmounts and the finished message mounts as a
- * new row (its id changes from `turn_*` to `msg_*`). The ghost records how far it
- * had revealed; the new row resumes from there instead of snapping to the full
- * text. One stream runs at a time, so a single slot is enough.
+ * Hand-off between the streaming row and the row of the finished message, for a message that moves:
+ * text with a tool call becomes a step of the run, and a message without an id gets one. The first row
+ * records how far it had revealed; the new one resumes from there instead of snapping to the full text.
+ * An answer keeps its row. One stream runs at a time, so a single slot is enough.
  */
 export interface RevealHandoff {
   current: { text: string; at: RevealState } | null

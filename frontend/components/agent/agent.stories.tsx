@@ -1210,10 +1210,10 @@ export const AnswerInterface: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(await canvas.findByRole('img', { name: 'Dispatch of EXP-40, 00:00 to 23:00' })).toBeInTheDocument()
+    await expect(await canvas.findByRole('slider', { name: 'Dispatch of EXP-40, 00:00 to 23:00' })).toBeInTheDocument()
     const dispatch = canvas.getByRole('region', { name: 'Dispatch of EXP-40' })
     const height = dispatch.getBoundingClientRect().height
-    await userEvent.hover(canvas.getByRole('img', { name: 'Dispatch of EXP-40, 00:00 to 23:00' }))
+    await userEvent.hover(canvas.getByRole('slider', { name: 'Dispatch of EXP-40, 00:00 to 23:00' }))
     await expect(within(dispatch).getAllByText(/^-?\d+\.\d$/)).toHaveLength(4)
     await expect(dispatch.getBoundingClientRect().height).toBe(height)
     await expect(canvas.getByRole('note')).toHaveTextContent('The peak is not limited')
@@ -1290,7 +1290,7 @@ export const DrawerStreaming: Story = {
     await waitFor(() => expect(canvasElement.querySelector('[data-role="assistant"] ol li')).not.toBeNull(), { timeout: 8000 })
     await expect(canvas.getByRole('status', { name: 'Working…' })).toBeInTheDocument()
     await waitFor(
-      () => expect(canvas.getByText(/peak-import difference comes from the strategy alone/)).toBeInTheDocument(),
+      () => expect(canvasElement.querySelector('[data-role="assistant"]')).toHaveTextContent(/peak-import difference comes from the strategy alone/),
       { timeout: 8000 },
     )
     const turn = canvasElement.querySelector('[data-role="assistant"]')!
@@ -1519,9 +1519,9 @@ export const DrawerStopReason: Story = {
   render: () => <DrawerStopReasonDemo />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(canvas.getByText('error')).toBeInTheDocument()
-    await expect(canvas.getByText('aborted')).toBeInTheDocument()
-    await expect(canvas.getByText('length')).toBeInTheDocument()
+    await expect(canvas.getByText('Failed')).toBeInTheDocument()
+    await expect(canvas.getByText('Stopped')).toBeInTheDocument()
+    await expect(canvas.getByText('Cut off at the length limit')).toBeInTheDocument()
     await expect(canvas.getByText('HiGHS infeasible')).toBeInTheDocument()
     await expect(canvasElement.querySelectorAll('[data-slot=stop-chip]')).toHaveLength(3)
   },

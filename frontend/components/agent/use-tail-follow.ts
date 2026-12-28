@@ -15,6 +15,12 @@ const GLIDE_MS = 65
 
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
+/** Text in `el` is being marked. */
+function selecting(el: HTMLElement): boolean {
+  const selection = window.getSelection()
+  return selection !== null && !selection.isCollapsed && el.contains(selection.anchorNode)
+}
+
 export interface TailFollow {
   /** The view follows the end. */
   following: boolean
@@ -30,6 +36,7 @@ export function useTailFollow(scroller: RefObject<HTMLElement | null>, content: 
   const hold = useRef(true)
   const frame = useRef(0)
   const seen = useRef({ top: 0, height: 0 })
+  const pressed = useRef(false)
 
   const set = useCallback((next: boolean) => {
     hold.current = next
@@ -45,6 +52,11 @@ export function useTailFollow(scroller: RefObject<HTMLElement | null>, content: 
       frame.current = 0
       const el = scroller.current
       if (!el || !hold.current) return
+      // Text must not slide away under the pointer that marks it.
+      if (pressed.current && selecting(el)) {
+        set(false)
+        return
+      }
       const end = el.scrollHeight - el.clientHeight
       // The browser moved the view, for example because rows above it folded away.
       if (Math.abs(el.scrollTop - top) > 1) top = el.scrollTop
@@ -63,7 +75,7 @@ export function useTailFollow(scroller: RefObject<HTMLElement | null>, content: 
       if (top < end) frame.current = requestAnimationFrame(tick)
     }
     frame.current = requestAnimationFrame(tick)
-  }, [scroller])
+  }, [scroller, set])
 
   useLayoutEffect(() => {
     scroller.current?.scrollTo?.(0, Number.MAX_SAFE_INTEGER)
@@ -81,10 +93,21 @@ export function useTailFollow(scroller: RefObject<HTMLElement | null>, content: 
     const onWheel = (event: WheelEvent) => {
       if (event.deltaY < 0 && el.scrollTop > 0) set(false)
     }
+    const onPress = () => {
+      pressed.current = true
+    }
+    // The button may come up outside the thread.
+    const onLift = () => {
+      pressed.current = false
+    }
     el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('mousedown', onPress)
+    window.addEventListener('mouseup', onLift)
     return () => {
       observer.disconnect()
       el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('mousedown', onPress)
+      window.removeEventListener('mouseup', onLift)
       cancelAnimationFrame(frame.current)
       frame.current = 0
     }

@@ -84,13 +84,15 @@ describe('AgentMarkdown while the reply streams', () => {
 
   const words = (text: string) => text.match(/\S+\s*/g)!
 
-  it('ends as the same DOM as the finished text', () => {
-    // What faded in keeps the class of its fade.
-    const markup = (root: HTMLElement) => root.innerHTML.replaceAll(/ class="agent-word"| agent-word/g, '')
+  it('ends as the finished text, without replacing its words', () => {
+    const markup = (root: HTMLElement) => root.innerHTML.replaceAll(/<span>([^<]*)<\/span>/g, '$1')
     const { container, rerender } = render(<AgentMarkdown streaming text="" />)
     let shown = ''
     for (const word of words(FINAL)) rerender(<AgentMarkdown streaming text={(shown += word)} />)
+    const word = container.querySelector('p span')!.firstChild!
     rerender(<AgentMarkdown text={FINAL} />)
+    expect(word.isConnected).toBe(true)
+    expect(container.querySelector('.agent-word')).toBeNull()
     expect(markup(container)).toBe(markup(mount(FINAL)))
   })
 

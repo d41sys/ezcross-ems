@@ -6,6 +6,10 @@
 
 * **agent:** answers can hold real interface: key figures, the dispatch chart of an experiment, line and bar charts, a warning, and follow-up questions you send with one click. The dispatch chart takes its numbers from the result the agent read, not from what the agent wrote (#550).
 * **agent:** an answer is written out smoothly. Words fade in one after another, a table grows by whole rows without moving its columns, the view glides along, and a new question goes to the top of the chat (#550).
+* **agent:** copy an answer with one click. Its charts and key figures are copied as Markdown tables and lists (#550).
+* **agent:** read the values of a chart in the chat with the arrow keys, and hear from a screen reader when the agent works, writes, asks or is done, instead of every word (#550).
+* **agent:** when a part of an answer cannot be drawn, the answer says so and shows what the agent wrote. A missing value in a chart is a gap, not 0 (#550).
+* **agent:** text you mark in the chat stays marked while the answer is written and when it is finished, and the view holds still (#550).
 * **agent:** new look for the agent chat. It floats on the map as a conversation and a composer, and the map keeps its size when the chat opens. The steps of a run fold under one line when it has answered, a finished forecast is shown as a card with its chart, and one open question is answered with one click. An approval lists what the tool will run with (#543).
 * **agent:** the agent reads experiments by their number (EXP-40): KPIs, solver result, and for an optimisation the hourly dispatch, energy per building and the peak. It also lists your experiments to compare them (#547).
 * **agent:** `search_papers` returns `also_matched`, the papers that matched but did not fit the token budget, and searches inside one of them with `reference_id`, so a paper hidden by a long paper that filled the budget is listed and the agent can search inside it (ragkit 0.5.0, #288).

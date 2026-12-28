@@ -84,6 +84,20 @@ describe('groupTranscript', () => {
   })
 })
 
+describe('an answer that is being written', () => {
+  it('stays the same row when it is finished, so that marked text and drawn charts stay', () => {
+    const message = answer.type === 'message' ? answer.message : null
+    if (message?.role !== 'assistant') throw new Error('the answer is an assistant message')
+    const { container, rerender } = render(<AgentTranscript {...idle} entries={steps} stream={message} working />)
+    const row = container.querySelector('[data-kind=stream]')
+    expect(row).not.toBeNull()
+    rerender(<AgentTranscript {...idle} entries={[...steps, answer]} streamDone working={false} />)
+    expect(container.querySelector('[data-kind=stream]')).toBeNull()
+    expect(row).toBeInTheDocument()
+    expect(row).toHaveAttribute('data-kind', 'assistant')
+  })
+})
+
 describe('forecastResults', () => {
   const read = (calls: ToolCallContent[], ...results: ToolResultMessage[]) => forecastResults(calls, new Map(results.map(r => [r.toolCallId, r])))
 

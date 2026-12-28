@@ -4,6 +4,7 @@ import * as React from 'react'
 import * as TabsPrimitive from '@radix-ui/react-tabs'
 import { Check, Copy } from '@/components/ui/solar-icons'
 import { cn } from '@/lib/utils'
+import { useCopy } from './internal/use-copy'
 import { Button } from './button'
 import { Text } from './text'
 
@@ -199,35 +200,14 @@ export const CodeBlock = React.forwardRef<HTMLDivElement, CodeBlockProps>(
   ) => {
     const hasTabs = Array.isArray(tabs) && tabs.length > 0
     const [activeTabIdx, setActiveTabIdx] = React.useState(initialTab)
-    const [copied, setCopied] = React.useState(false)
+    const { copied, copy } = useCopy()
 
     const activeTab = hasTabs ? tabs[activeTabIdx] : null
     const currentCode = activeTab ? activeTab.code : singleCode
     const currentLabel = activeTab?.label ?? singleFilename ?? singleLanguage
 
-    React.useEffect(() => {
-      if (!copied) return
-      const timer = window.setTimeout(() => setCopied(false), 1500)
-      return () => window.clearTimeout(timer)
-    }, [copied])
-
     const handleCopy = async () => {
-      if (!currentCode) return
-      try {
-        await navigator.clipboard.writeText(currentCode)
-        setCopied(true)
-      } catch {
-        // Sandboxed or insecure contexts: fall back to a transient textarea selection.
-        const textArea = document.createElement('textarea')
-        textArea.value = currentCode
-        document.body.appendChild(textArea)
-        textArea.select()
-        try {
-          if (document.execCommand('copy')) setCopied(true)
-        } finally {
-          document.body.removeChild(textArea)
-        }
-      }
+      if (currentCode) await copy(currentCode)
     }
 
     const handleTabChange = (value: string) => {
