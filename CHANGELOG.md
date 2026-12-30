@@ -14,6 +14,10 @@
 * **agent:** the agent reads experiments by their number (EXP-40): KPIs, solver result, and for an optimisation the hourly dispatch, energy per building and the peak. It also lists your experiments to compare them (#547).
 * **agent:** `search_papers` returns `also_matched`, the papers that matched but did not fit the token budget, and searches inside one of them with `reference_id`, so a paper hidden by a long paper that filled the budget is listed and the agent can search inside it (ragkit 0.5.0, #288).
 
+### Performance
+
+* **editor:** a diagram with many wires drawn by hand zooms smoothly. Wires no longer have a blurred glow; a selected wire is green and thicker. (#552)
+
 ### Bug Fixes
 
 * **simulations:** create an experiment from an environment's Simulations page again. The form asks for a name, a building and the grid limit, the list follows the run until it ends, and a refused request leaves nothing behind. New endpoints: `POST` and `GET /environments/{id}/simulations`.

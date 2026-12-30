@@ -135,26 +135,6 @@ export const EnergyEdge = memo(function EnergyEdge({
 
   return (
     <>
-      {/* Glow track */}
-      {!isConductor && (
-        <path
-          d={edgePath}
-          fill="none"
-          stroke={carrier.glow}
-          strokeWidth={selected ? carrier.width + 8 : carrier.width + 4}
-          style={{ filter: 'blur(5px)' }}
-        />
-      )}
-      {isConductor && selected && (
-        <path
-          d={edgePath}
-          fill="none"
-          stroke={carrier.glow}
-          strokeWidth={carrier.width + 10}
-          style={{ filter: 'blur(6px)' }}
-        />
-      )}
-      {/* Main edge */}
       <BaseEdge
         id={id}
         path={edgePath}
