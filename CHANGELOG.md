@@ -7,6 +7,10 @@
 * **agent:** new look for the agent chat. It floats on the map as a conversation and a composer, and the map keeps its size when the chat opens. The steps of a run fold under one line when it has answered, a finished forecast is shown as a card with its chart, and one open question is answered with one click. An approval lists what the tool will run with (#543).
 * **agent:** `search_papers` returns `also_matched`, the papers that matched but did not fit the token budget, and searches inside one of them with `reference_id`, so a paper hidden by a long paper that filled the budget is listed and the agent can search inside it (ragkit 0.5.0, #288).
 
+### Performance
+
+* **editor:** a diagram with many wires drawn by hand zooms smoothly. Wires no longer have a blurred glow; a selected wire is green and thicker. (#552)
+
 ### Bug Fixes
 
 * **simulations:** create an experiment from an environment's Simulations page again. The form asks for a name, a building and the grid limit, the list follows the run until it ends, and a refused request leaves nothing behind. New endpoints: `POST` and `GET /environments/{id}/simulations`.
