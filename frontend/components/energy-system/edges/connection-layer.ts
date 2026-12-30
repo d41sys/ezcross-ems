@@ -13,7 +13,6 @@ export interface EnergyEdgeLabelPointInput {
 
 export interface EnergyEdgeVisualPolicy {
   stroke: string
-  glow: string
   labelClass: string
   width: number
 }
@@ -21,25 +20,21 @@ export interface EnergyEdgeVisualPolicy {
 const CARRIER_VISUALS: Record<EnergyCarrier, EnergyEdgeVisualPolicy> = {
   electricity: {
     stroke: 'var(--success-solid)',
-    glow: 'color-mix(in srgb, var(--success-solid) 30%, transparent)',
     labelClass: 'border border-(--success-border) bg-(--success-surface) text-(--success-foreground)',
     width: 1.5,
   },
   heat: {
     stroke: 'var(--danger-solid)',
-    glow: 'color-mix(in srgb, var(--danger-solid) 28%, transparent)',
     labelClass: 'border border-(--danger-border) bg-(--danger-surface) text-(--danger-foreground)',
     width: 2,
   },
   conductor: {
     stroke: 'var(--text-muted)',
-    glow: 'color-mix(in srgb, var(--text-muted) 14%, transparent)',
     labelClass: 'border border-(--border-subtle) bg-(--surface-bg) text-(--text-soft)',
     width: 2,
   },
   'heat-conductor': {
     stroke: 'var(--danger-solid)',
-    glow: 'color-mix(in srgb, var(--danger-solid) 14%, transparent)',
     labelClass: 'border border-(--danger-border) bg-(--danger-surface) text-(--danger-foreground)',
     width: 3,
   },
@@ -57,7 +52,6 @@ export function getEnergyEdgeVisualPolicy(
   return {
     ...base,
     stroke: 'var(--interactive-primary-bg)',
-    glow: 'color-mix(in srgb, var(--interactive-primary-bg) 18%, transparent)',
     width: Math.max(base.width + 2, 3.5),
   }
 }
