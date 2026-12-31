@@ -122,6 +122,97 @@ pub fn shapes_from(answer: &Value) -> Vec<Shape> {
     shapes
 }
 
+/// Whether a point is in a building, and not in a courtyard of it.
+pub fn contains(shape: &Shape, at: LonLat) -> bool {
+    shape.parts.iter().any(|p| {
+        let mut rings = p.polygon.iter();
+        rings.next().is_some_and(|r| inside(at, r)) && !rings.any(|r| inside(at, r))
+    })
+}
+
+/// A building of OpenStreetMap, from the outline the base map has of it as GeoJSON.
+pub fn osm_shape(geometry: &Value, height: f64, id: Option<String>) -> Option<Shape> {
+    let of = |rings: &Value| -> Option<Part> {
+        let polygon: Vec<_> = rings.as_array()?.iter().map(ring).collect::<Option<_>>()?;
+        (!polygon.is_empty()).then_some(Part { polygon, height })
+    };
+    let coordinates = &geometry["coordinates"];
+    let parts: Vec<Part> = match geometry["type"].as_str()? {
+        "Polygon" => vec![of(coordinates)?],
+        "MultiPolygon" => coordinates.as_array()?.iter().map(of).collect::<Option<_>>()?,
+        _ => return None,
+    };
+    let [lon, lat] = parts.first()?.polygon[0][0];
+    let id = id.unwrap_or_else(|| format!("{lon}:{lat}"));
+    Some(Shape { id: format!("osm-{id}"), centre: centre_of(&parts), parts })
+}
+
+/// The base map may have buildings that are not one as one shape. This is the part of `shape`
+/// that is seen first on the line from the camera to `ground`: it passes over `roof` at the
+/// height of the building.
+pub fn pick_part(shape: Shape, ground: LonLat, roof: LonLat) -> Shape {
+    if shape.parts.len() < 2 {
+        return shape;
+    }
+    let (dx, dy) = (roof[0] - ground[0], roof[1] - ground[1]);
+    // How near the camera the line meets a wall: 0 on the ground, 1 at the roof.
+    let wall = |a: LonLat, b: LonLat| {
+        let (ex, ey) = (b[0] - a[0], b[1] - a[1]);
+        let (rx, ry) = (a[0] - ground[0], a[1] - ground[1]);
+        let across = dx * ey - dy * ex;
+        let (t, u) = ((rx * ey - ry * ex) / across, (rx * dy - ry * dx) / across);
+        (across != 0.0 && (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)).then_some(t)
+    };
+    let nearness = |part: &Part| {
+        let mut rings = part.polygon.iter();
+        if rings.next().is_some_and(|r| inside(roof, r)) && !rings.any(|r| inside(roof, r)) {
+            return 2.0; // the roof itself
+        }
+        let walls = part.polygon.iter().flat_map(|r| r.windows(2)).filter_map(|w| wall(w[0], w[1]));
+        walls.fold(-1.0, f64::max)
+    };
+    let at = (0..shape.parts.len())
+        .max_by(|a, b| nearness(&shape.parts[*a]).total_cmp(&nearness(&shape.parts[*b])))
+        .expect("it has parts");
+    let parts = vec![shape.parts[at].clone()];
+    Shape { id: format!("{}:{at}", shape.id), centre: centre_of(&parts), parts }
+}
+
+/// `shape` with its walls and its roof this many metres further out, so that it hides the same
+/// building when another layer draws that too.
+pub fn swell(shape: &Shape, by: f64) -> Shape {
+    let grow = |(hole, points): (usize, &Vec<LonLat>)| {
+        let (mx, my) = (m_per_deg_lon(points[0][1]), M_PER_DEG_LAT);
+        let n = points.len() - 1; // the last point is the first
+        let cross = |a: LonLat, b: LonLat| a[0] * b[1] - b[0] * a[1];
+        let from = |p: LonLat| [p[0] - points[0][0], p[1] - points[0][1]];
+        let area: f64 = points.windows(2).map(|w| cross(from(w[0]), from(w[1]))).sum();
+        // A courtyard gets smaller.
+        let out = if (area > 0.0) == (hole == 0) { by } else { -by };
+        let normal = |a: LonLat, b: LonLat| {
+            let (x, y) = ((b[0] - a[0]) * mx, (b[1] - a[1]) * my);
+            let length = x.hypot(y).max(1e-9);
+            (y / length, -x / length)
+        };
+        let mut grown: Vec<LonLat> = (0..n)
+            .map(|i| {
+                let a = normal(points[(i + n - 1) % n], points[i]);
+                let b = normal(points[i], points[(i + 1) % n]);
+                // Where the two walls meet once both are moved. A sharp corner is not drawn out.
+                let k = out / (1.0 + a.0 * b.0 + a.1 * b.1).max(0.5);
+                [points[i][0] + (a.0 + b.0) * k / mx, points[i][1] + (a.1 + b.1) * k / my]
+            })
+            .collect();
+        grown.push(grown[0]);
+        grown
+    };
+    let parts = shape.parts.iter().map(|p| Part {
+        polygon: p.polygon.iter().enumerate().map(grow).collect(),
+        height: p.height + by,
+    });
+    Shape { id: shape.id.clone(), parts: parts.collect(), centre: shape.centre }
+}
+
 /// `area` cut down to at most `half` metres either side of `centre`: a tilted camera sees far
 /// further than a request should cover.
 pub fn clamp_area(area: Area, centre: LonLat, half: f64) -> Area {
@@ -278,6 +369,65 @@ mod tests {
             .collect();
         assert_eq!(told, [("a", vec![10.0, 6.0]), ("b", vec![3.0])]);
         assert!(shapes_from(&json!("busy")).is_empty());
+    }
+
+    #[test]
+    fn a_courtyard_is_not_in_the_building_round_it() {
+        let mut yard = Shape::clone(&square("a", 0.0, 10.0));
+        yard.parts[0].polygon.push(square("hole", 0.0, 4.0).parts[0].polygon[0].clone());
+        let east = |m: f64| [AT[0] + m / m_per_deg_lon(AT[1]), AT[1]];
+        assert!(contains(&yard, east(7.0)));
+        assert!(!contains(&yard, AT) && !contains(&yard, east(11.0)));
+    }
+
+    #[test]
+    fn of_buildings_that_are_one_shape_the_one_that_is_seen_is_picked() {
+        let outline = |east: f64| {
+            json!(
+                square("", east, 5.0).parts[0]
+                    .polygon
+                    .iter()
+                    .map(|r| {
+                        let mut r = r.clone();
+                        r.push(r[0]);
+                        r
+                    })
+                    .collect::<Vec<_>>()
+            )
+        };
+        let both = json!({ "type": "MultiPolygon", "coordinates": [outline(0.0), outline(30.0)] });
+        let shape = osm_shape(&both, 9.0, Some("7".into())).unwrap();
+        let east = |m: f64| [AT[0] + m / m_per_deg_lon(AT[1]), AT[1]];
+        // The camera is in the east. The line ends on the ground behind the eastern one.
+        let of = |ground, roof| pick_part(shape.clone(), east(ground), east(roof)).id;
+        assert_eq!(of(24.0, 28.0), "osm-7:1", "its roof");
+        assert_eq!(of(2.0, 10.0), "osm-7:0", "a wall, as the line passes over no roof");
+        assert_eq!(of(2.0, 31.0), "osm-7:1", "the one in front hides the other");
+        assert_eq!(osm_shape(&json!({ "type": "Point", "coordinates": [1, 2] }), 1.0, None), None);
+        let one = osm_shape(&json!({ "type": "Polygon", "coordinates": outline(0.0) }), 9.0, None);
+        assert_eq!(pick_part(one.clone().unwrap(), AT, AT), one.unwrap());
+    }
+
+    #[test]
+    fn a_swollen_building_is_as_much_larger_on_every_side() {
+        let closed = |id: &str, half: f64| {
+            let mut ring = square(id, 0.0, half).parts[0].polygon[0].clone();
+            ring.push(ring[0]);
+            ring
+        };
+        let mut hole = closed("hole", 4.0);
+        hole.reverse(); // whichever way round it is written
+        let polygon = vec![closed("a", 10.0), hole];
+        let of = Shape { id: "a".into(), parts: vec![Part { polygon, height: 9.0 }], centre: AT };
+        let grown = swell(&of, 0.5);
+        assert_eq!(grown.height(), 9.5);
+        for (ring, half) in grown.parts[0].polygon.iter().zip([10.5, 3.5]) {
+            assert_eq!(ring.first(), ring.last());
+            for p in ring {
+                let away = metres_between([p[0], AT[1]], AT);
+                assert!((away - half).abs() < 0.01, "{away} m, not {half}");
+            }
+        }
     }
 
     #[test]

@@ -9,6 +9,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::http::{Method, Request, StatusCode};
 
+use crate::shapes::LonLat;
+
 /// The most the backend gives in one answer to a list.
 const PAGE: usize = 100;
 
@@ -208,10 +210,38 @@ impl Api {
         })
     }
 
+    /// Gives a building its place on the map.
+    pub fn place_building(&self, id: i64, [lon, lat]: LonLat) -> Result<Building, ApiError> {
+        let at = json!({ "latitude": lat, "longitude": lon });
+        self.call(Method::PATCH, &format!("/buildings/{id}"), Some(&at))
+    }
+
+    /// Adds a building to an environment. Of what it is only its place is known: the rest is
+    /// what the web app starts one with.
+    pub fn add_building(
+        &self,
+        environment: i64,
+        name: &str,
+        [lon, lat]: LonLat,
+    ) -> Result<Building, ApiError> {
+        let building = json!({ "name": name, "building_type": "RESIDENTIAL",
+            "floor_area_m2": 100, "latitude": lat, "longitude": lon });
+        let path = format!("/environments/{environment}/buildings");
+        self.call(Method::POST, &path, Some(&building))
+    }
+
+    /// Keeps the street address of a building. Its other parameters stay as they are.
+    pub fn set_address(&self, building: i64, address: &str) -> Result<(), ApiError> {
+        let body = json!({ "parameters": { "identity.address": address } });
+        let path = format!("/buildings/{building}/parameters");
+        self.call::<Value>(Method::PUT, &path, Some(&body)).map(drop)
+    }
+
     /// Replaces the diagram of environment `id` by `next`, and tells whether each building of
-    /// `connections` is on the network. The rest of the metadata is read first and sent back as it is, for the backend
-    /// replaces all of it. `known` is the diagram as this app last saw it: when the backend has
-    /// another, nothing is written. `None` writes whatever is there. Returns what is kept now.
+    /// `connections` is on the network. The rest of the metadata is read first and sent back as
+    /// it is, for the backend replaces all of it. `known` is the diagram as this app last saw
+    /// it: when the backend has another, nothing is written. `None` writes whatever is there.
+    /// Returns what is kept now.
     pub fn save(
         &self,
         id: i64,

@@ -5,8 +5,8 @@ Electron app in `../electron` stays the one people use
 ([ADR 0012](../../docs/adr/0012-desktop-window-electron.md)); this one shows how far the same screens get without a browser.
 
 It signs in, lists the environments, and opens, edits and saves the network diagram of one. It
-shows the same site on a map with its buildings raised. Finding an address, placing buildings on
-the map, and the rest (simulation, archive, agent) are in the web app only.
+shows the same site on a map with its buildings raised, where buildings are found, placed, moved
+and added. The rest (what a building is like, simulation, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
 
@@ -27,6 +27,9 @@ cargo test                                   # no backend needed
   start it again (`App::on_map`).
 - `src/shapes.rs` finds the building on the map that is one of the site's. It is a port of
   `frontend/lib/building-shapes.ts`: change both together.
+- `src/places.rs` finds places and addresses with OpenStreetMap's Nominatim. It is a port of
+  `frontend/lib/api/site-map.ts`: change both together. Nominatim's rules are that it is asked
+  once a second at most, by an app that says its name, and never while the person types.
 - `src/frames.rs` hands the map's Metal textures to weft without a copy. It is the only file with
   `unsafe` in it.
 - The map needs the internet: streets from OpenFreeMap, and the shapes and heights of Dutch
@@ -34,4 +37,4 @@ cargo test                                   # no backend needed
 
 On the map: drag to move, drag with Option or Shift held to turn and tilt, scroll or pinch to
 zoom. With the keyboard: arrows, Shift and arrows, `+`, `-`, `0` to see the whole site, Escape to
-choose nothing.
+stop placing a building or to choose nothing. Click a building that is not the site's to add it.

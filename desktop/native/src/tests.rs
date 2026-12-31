@@ -9,10 +9,14 @@ use serde_json::{Value, json};
 use weft::prelude::*;
 
 use crate::app::{App, Leave, Listing, Save, Screen};
+use crate::places::Geocoder;
 
+/// The app's backend, and the geocoder.
 struct Backend {
     metadata: Value,
-    connected: bool,
+    buildings: Vec<Value>,
+    /// The street address that each building was given.
+    addresses: Vec<(i64, String)>,
     /// The status of every answer, when they are all refusals.
     refuses: Option<u16>,
     writes: usize,
@@ -34,7 +38,21 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
     if let Some(status) = b.refuses {
         return (status, json!({ "detail": "Not now." }));
     }
-    match (method, path.split('?').next().unwrap()) {
+    let path = path.split('?').next().unwrap();
+    let building =
+        |rest: &str| path.strip_prefix("/api/v1/buildings/")?.strip_suffix(rest)?.parse().ok();
+    if let ("PATCH", Some(id)) = (method, building("")) {
+        let id: i64 = id;
+        let found = b.buildings.iter_mut().find(|b| b["id"] == id).unwrap();
+        found.as_object_mut().unwrap().extend(body.as_object().unwrap().clone());
+        return (200, found.clone());
+    }
+    if let ("PUT", Some(id)) = (method, building("/parameters")) {
+        let address = body["parameters"]["identity.address"].as_str().unwrap();
+        b.addresses.push((id, address.into()));
+        return (200, body.clone());
+    }
+    match (method, path) {
         ("GET", "/api/v1/environments") => (200, json!([environment(&b.metadata)])),
         ("GET", "/api/v1/environments/7") => (200, environment(&b.metadata)),
         ("PATCH", "/api/v1/environments/7") => {
@@ -42,17 +60,21 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             b.writes += 1;
             (200, environment(&b.metadata))
         }
-        ("GET", "/api/v1/environments/7/buildings") => {
-            let of = |id, connected| {
-                json!({ "id": id, "name": format!("House {id}"), "building_type": "RESIDENTIAL",
-                        "connected_to_network": connected })
-            };
-            (200, json!([of(1, true), of(2, b.connected)]))
+        ("GET", "/api/v1/environments/7/buildings") => (200, b.buildings.clone().into()),
+        ("POST", "/api/v1/environments/7/buildings") => {
+            let mut building = body.clone();
+            building["id"] = (b.buildings.len() + 1).into();
+            building["connected_to_network"] = false.into();
+            b.buildings.push(building.clone());
+            (200, building)
         }
-        ("PATCH", "/api/v1/buildings/2") => {
-            b.connected = body["connected_to_network"].as_bool().unwrap();
-            (200, json!({}))
+        ("GET", "/reverse") => {
+            (200, json!({ "address": { "road": "Dommelstraat", "house_number": "12" } }))
         }
+        ("GET", "/search") => (
+            200,
+            json!([{ "display_name": "House of Arts, Eindhoven", "lat": "51.4", "lon": "5.4" }]),
+        ),
         ("GET", "/api/v1/environments/7/assets") => (200, json!([])),
         ("GET", "/api/v1/environments/7/lecs") => (200, json!([])),
         _ => (404, json!({ "detail": format!("no {method} {path}") })),
@@ -93,10 +115,15 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
 
 /// A backend with one environment of two houses, and the app on its sign-in screen.
 fn start() -> (Shared, Runtime<App>) {
+    let house = |id: i64, connected: bool| {
+        json!({ "id": id, "name": format!("House {id}"), "building_type": "RESIDENTIAL",
+                "connected_to_network": connected })
+    };
     let backend = Arc::new(Mutex::new(Backend {
         metadata: json!({ "notes": "kept", "grid_canvas_state": {
             "version": 1, "layoutVersion": 3, "annotations": [1] } }),
-        connected: false,
+        buildings: vec![house(1, true), house(2, false)],
+        addresses: Vec::new(),
         refuses: None,
         writes: 0,
     }));
@@ -108,8 +135,9 @@ fn start() -> (Shared, Runtime<App>) {
             serve(stream, &shared);
         }
     });
-    let mut rt =
-        Runtime::new(App::new(&address), crate::screens::view, (1180.0, 780.0), 1.0, false);
+    let mut app = App::new(&address);
+    app.geocoder = Geocoder::new(&address);
+    let mut rt = Runtime::new(app, crate::screens::view, (1180.0, 780.0), 1.0, false);
     crate::setup(&mut rt);
     until(&mut rt, |s| s.screen == Screen::SignIn);
     (backend, rt)
@@ -227,8 +255,116 @@ fn a_new_line_connects_the_house_it_goes_to() {
         s.touched(a);
     });
     until(&mut rt, |s| *save_of(s) == Save::Saved);
-    assert!(backend.lock().unwrap().connected);
+    assert_eq!(backend.lock().unwrap().buildings[1]["connected_to_network"], true);
     assert_eq!(canvas(&backend)["customEdges"].as_array().unwrap().len(), 1);
+}
+
+const AT: [f64; 2] = [5.49, 51.448];
+
+#[test]
+fn a_building_that_is_placed_keeps_its_place_and_its_address() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| s.place_building(a, 2, AT));
+    assert!(rt.state().editor.as_ref().unwrap().writing);
+    until(&mut rt, |_| !backend.lock().unwrap().addresses.is_empty());
+    let b = backend.lock().unwrap();
+    assert_eq!(
+        (&b.buildings[1]["longitude"], &b.buildings[1]["latitude"]),
+        (&json!(5.49), &json!(51.448))
+    );
+    assert_eq!(b.addresses, [(2, "Dommelstraat 12".to_string())]);
+    assert_eq!(b.writes, 0, "the diagram is not written for it");
+    let e = rt.state().editor.as_ref().unwrap();
+    assert_eq!(e.site.buildings[1].latitude, Some(51.448));
+    assert!(!e.writing && rt.state().toasts.is_empty());
+}
+
+#[test]
+fn a_building_that_is_added_joins_a_diagram_that_is_being_edited() {
+    let (backend, mut rt) = opened();
+    let on_diagram = |s: &App| {
+        s.editor.as_ref().unwrap().diagram.board.items.iter().any(|i| i.id == "building-3")
+    };
+    // The edit can not be saved yet, and is not lost.
+    backend.lock().unwrap().refuses = Some(503);
+    move_house(&mut rt, 40.0);
+    until(&mut rt, |s| matches!(save_of(s), Save::Failed(_)));
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, a| s.add_building(a, AT));
+    until(&mut rt, |s| s.editor.as_ref().unwrap().site.buildings.len() == 3);
+    assert!(!on_diagram(rt.state()));
+    assert_eq!(rt.state().editor.as_ref().unwrap().chosen_building(), Some(3));
+
+    rt.update(|s, _| s.save(false));
+    until(&mut rt, |s| *save_of(s) == Save::Saved);
+    assert!(on_diagram(rt.state()));
+    assert_eq!(rt.state().editor.as_ref().unwrap().chosen_building(), Some(3));
+    assert_eq!(
+        canvas(&backend)["nodePositions"],
+        json!({ "building-1": { "x": 100.0, "y": 530.0 } })
+    );
+    let b = backend.lock().unwrap();
+    assert_eq!((&b.buildings[2]["name"], b.writes), (&json!("Building 3"), 1));
+}
+
+#[test]
+fn the_person_leaves_once_the_place_is_saved() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| {
+        s.place_building(a, 1, AT);
+        s.leave_when_saved(a, Leave::Environments);
+    });
+    assert_eq!(rt.state().screen, Screen::Diagram);
+    until(&mut rt, |s| s.screen == Screen::Environments);
+    assert_eq!(backend.lock().unwrap().buildings[0]["latitude"], 51.448);
+}
+
+#[test]
+fn a_place_that_is_refused_is_said_and_keeps_the_person_there() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(422);
+    rt.update(|s, a| {
+        s.place_building(a, 1, AT);
+        s.leave_when_saved(a, Leave::Environments);
+    });
+    until(&mut rt, |s| !s.editor.as_ref().unwrap().writing);
+    assert_eq!(rt.state().screen, Screen::Diagram);
+    assert!(!rt.state().toasts.is_empty());
+    assert_eq!(rt.state().editor.as_ref().unwrap().site.buildings[0].latitude, None);
+}
+
+#[test]
+fn a_search_finds_the_buildings_of_the_site_first() {
+    let (backend, mut rt) = opened();
+    let ask = |rt: &mut Runtime<App>, words: &str| {
+        rt.update(|s, a| {
+            s.editor.as_mut().unwrap().find.words = words.into();
+            s.search(a);
+        });
+    };
+    let find = |s: &App| {
+        let found = s.editor.as_ref().unwrap().find.found.as_ref()?;
+        let names = found.places.iter().map(|p| (p.name.clone(), p.building)).collect::<Vec<_>>();
+        Some((names, found.failed))
+    };
+    let house = |id: i64| (format!("House {id}"), Some(id));
+    ask(&mut rt, " house ");
+    until(&mut rt, |s| find(s).is_some());
+    let all = vec![house(1), house(2), ("House of Arts".to_string(), None)];
+    assert_eq!(find(rt.state()), Some((all, false)));
+
+    // Without the geocoder there is still the site.
+    backend.lock().unwrap().refuses = Some(503);
+    ask(&mut rt, "house 2");
+    until(&mut rt, |s| find(s).is_some_and(|f| f.1));
+    assert_eq!(find(rt.state()), Some((vec![house(2)], true)));
+
+    // What is typed on is not answered with what was asked before.
+    rt.update(|s, _| s.editor.as_mut().unwrap().find.found = None);
+    ask(&mut rt, "house");
+    rt.update(|s, _| s.editor.as_mut().unwrap().find.words = "houses".into());
+    until(&mut rt, |s| !s.editor.as_ref().unwrap().find.asking);
+    assert_eq!(find(rt.state()), None);
 }
 
 #[test]
