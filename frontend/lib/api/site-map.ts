@@ -9,7 +9,7 @@ export const BASE_MAP_STYLES = {
 } as const
 
 // 3DBAG: every registered building in the Netherlands with a measured height, CC BY 4.0. Nothing outside the Netherlands.
-const BAG3D = 'https://data.3dbag.nl/api/BAG3D/wfs'
+const BAG3D = 'https://api.3dbag.nl/latest/wfs'
 /** Below this zoom a view is too wide to ask 3DBAG for it. */
 export const BAG3D_MIN_ZOOM = 15
 /** One request never reaches further than this from the centre of the view, however far the camera sees. */

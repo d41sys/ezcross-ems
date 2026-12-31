@@ -64,7 +64,7 @@ describe('placeBuildings', () => {
 
 describe('shapesFrom', () => {
   const ring = square('x', [5.48, 51.442]).parts[0].polygon[0]
-  const feature = (id: unknown, roof: unknown, geometry: unknown = { type: 'Polygon', coordinates: [ring] }) => ({ geometry, properties: { identificatie: id, b3_h_70p: roof, b3_h_maaiveld: 16 } })
+  const feature = (id: unknown, roof: unknown, geometry: unknown = { type: 'Polygon', coordinates: [ring] }) => ({ geometry, properties: { identificatie: id, b3_z_dak_70p: roof, b3_z_maaiveld: 16 } })
 
   it('joins the parts of one registered building and measures height from the ground', () => {
     const shapes = shapesFrom({ features: [feature('a', 28), feature('a', 22), feature('b', 19.5)] })

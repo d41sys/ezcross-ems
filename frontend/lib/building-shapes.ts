@@ -168,7 +168,7 @@ export function pickBuildingPart(shape: BuildingShape, ground: LonLat, roof: Lon
 
 interface BagFeature {
   geometry?: { type?: unknown; coordinates?: unknown }
-  properties?: { identificatie?: unknown; b3_h_70p?: unknown; b3_h_maaiveld?: unknown }
+  properties?: { identificatie?: unknown; b3_z_dak_70p?: unknown; b3_z_maaiveld?: unknown }
 }
 
 const isRing = (ring: unknown): ring is LonLat[] => Array.isArray(ring) && ring.length >= 4 && ring.every(isFiniteLonLat)
@@ -184,8 +184,8 @@ export function shapesFrom(collection: unknown): BuildingShape[] {
     const rawId = properties?.identificatie
     const id = typeof rawId === 'string' ? rawId.trim() : ''
     if (geometry?.type !== 'Polygon' || !id || !Array.isArray(polygon) || polygon.length === 0 || !polygon.every(isRing)) continue
-    const roof = properties?.b3_h_70p
-    const ground = properties?.b3_h_maaiveld
+    const roof = properties?.b3_z_dak_70p
+    const ground = properties?.b3_z_maaiveld
     const height =
       typeof roof === 'number' && typeof ground === 'number' && Number.isFinite(roof) && Number.isFinite(ground)
         ? Math.max(STOREY_M, roof - ground)

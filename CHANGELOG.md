@@ -20,6 +20,7 @@
 
 ### Bug Fixes
 
+* **map:** detailed buildings of the Netherlands load again. 3DBAG moved its service and renamed the heights in its release of December 2026. (#560)
 * **simulations:** create an experiment from an environment's Simulations page again. The form asks for a name, a building and the grid limit, the list follows the run until it ends, and a refused request leaves nothing behind. New endpoints: `POST` and `GET /environments/{id}/simulations`.
 * **environments:** delete a building, an energy community or an environment that has simulations; its simulations go with it. Before, the request failed. The site editor asks first and says how many experiments are lost.
 * **api:** apply the scopes of personal access tokens. A token without the `write` scope gets 403 on every request that is not a read, including calculations sent with POST. Managing access tokens, changing the password and opening an assistant connection need a signed-in session.

@@ -12,7 +12,7 @@ const mockFetch = (impl: (url: string, init?: RequestInit) => Promise<Response>)
 afterEach(() => vi.unstubAllGlobals())
 
 const ring = [[5.48, 51.442], [5.4801, 51.442], [5.4801, 51.4421], [5.48, 51.442]]
-const part = (n: number) => ({ geometry: { type: 'Polygon', coordinates: [ring] }, properties: { identificatie: `b${n}`, b3_h_70p: 20, b3_h_maaiveld: 10 } })
+const part = (n: number) => ({ geometry: { type: 'Polygon', coordinates: [ring] }, properties: { identificatie: `b${n}`, b3_z_dak_70p: 20, b3_z_maaiveld: 10 } })
 
 describe('fetchBuildingShapes', () => {
   it('asks 3DBAG for exactly the area, without credentials', async () => {
