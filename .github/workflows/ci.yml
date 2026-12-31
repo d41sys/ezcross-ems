@@ -113,6 +113,22 @@ jobs:
       - run: bun test
       - run: bunx tsc --noEmit -p tsconfig.json
 
+  # The trial of the desktop app in Rust. On macOS, the only system its UI engine is tested on.
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop/native
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/native
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
   graph:
     runs-on: ubuntu-latest
     steps:
@@ -144,7 +160,7 @@ jobs:
   # The one required check: fails if any job above failed or was cancelled.
   ci:
     if: always()
-    needs: [backend, frontend, harness, graph, title]
+    needs: [backend, frontend, harness, native, graph, title]
     runs-on: ubuntu-latest
     steps:
       - run: '[ "${{ contains(needs.*.result, ''failure'') || contains(needs.*.result, ''cancelled'') }}" = false ]'

@@ -1,0 +1,297 @@
+//! The app as a person uses it, against a backend that is a few lines of this file.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use weft::prelude::*;
+
+use crate::app::{App, Leave, Listing, Save, Screen};
+
+struct Backend {
+    metadata: Value,
+    connected: bool,
+    /// The status of every answer, when they are all refusals.
+    refuses: Option<u16>,
+    writes: usize,
+}
+
+type Shared = Arc<Mutex<Backend>>;
+
+fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    let environment = |metadata: &Value| {
+        json!({ "id": 7, "name": "Street", "environment_type": "LEC", "status": "DRAFT",
+                "country": "NL", "updated_at": "2026-12-05T10:00:00", "metadata": metadata })
+    };
+    if path == "/api/v1/auth/login" {
+        return match body["password"].as_str() {
+            Some("demo1234") => (200, json!({ "access_token": "t", "token_type": "bearer" })),
+            _ => (401, json!({ "detail": "Invalid" })),
+        };
+    }
+    if let Some(status) = b.refuses {
+        return (status, json!({ "detail": "Not now." }));
+    }
+    match (method, path.split('?').next().unwrap()) {
+        ("GET", "/api/v1/environments") => (200, json!([environment(&b.metadata)])),
+        ("GET", "/api/v1/environments/7") => (200, environment(&b.metadata)),
+        ("PATCH", "/api/v1/environments/7") => {
+            b.metadata = body["metadata"].clone();
+            b.writes += 1;
+            (200, environment(&b.metadata))
+        }
+        ("GET", "/api/v1/environments/7/buildings") => {
+            let of = |id, connected| {
+                json!({ "id": id, "name": format!("House {id}"), "building_type": "RESIDENTIAL",
+                        "connected_to_network": connected })
+            };
+            (200, json!([of(1, true), of(2, b.connected)]))
+        }
+        ("PATCH", "/api/v1/buildings/2") => {
+            b.connected = body["connected_to_network"].as_bool().unwrap();
+            (200, json!({}))
+        }
+        ("GET", "/api/v1/environments/7/assets") => (200, json!([])),
+        _ => (404, json!({ "detail": format!("no {method} {path}") })),
+    }
+}
+
+fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
+    let mut read = BufReader::new(stream.try_clone().ok()?);
+    let mut line = String::new();
+    read.read_line(&mut line).ok()?;
+    let mut words = line.split(' ');
+    let (method, path) = (words.next()?.to_string(), words.next()?.to_string());
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        read.read_line(&mut header).ok()?;
+        let header = header.trim().to_lowercase();
+        if header.is_empty() {
+            break;
+        }
+        if let Some(n) = header.strip_prefix("content-length:") {
+            length = n.trim().parse().ok()?;
+        }
+    }
+    let mut body = vec![0; length];
+    read.read_exact(&mut body).ok()?;
+    let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let (status, value) = answer(&mut backend.lock().unwrap(), &method, &path, &body);
+    let text = value.to_string();
+    let mut stream = stream;
+    write!(
+        stream,
+        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        text.len()
+    )
+    .ok()
+}
+
+/// A backend with one environment of two houses, and the app on its sign-in screen.
+fn start() -> (Shared, Runtime<App>) {
+    let backend = Arc::new(Mutex::new(Backend {
+        metadata: json!({ "notes": "kept", "grid_canvas_state": {
+            "version": 1, "layoutVersion": 3, "annotations": [1] } }),
+        connected: false,
+        refuses: None,
+        writes: 0,
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let shared = backend.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            serve(stream, &shared);
+        }
+    });
+    let mut rt =
+        Runtime::new(App::new(&address), crate::screens::view, (1180.0, 780.0), 1.0, false);
+    crate::setup(&mut rt);
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    (backend, rt)
+}
+
+#[track_caller]
+fn until(rt: &mut Runtime<App>, done: impl Fn(&App) -> bool) {
+    let began = Instant::now();
+    while !done(rt.state()) {
+        assert!(began.elapsed() < Duration::from_secs(10), "waited too long");
+        rt.advance(0.016);
+        rt.frame();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    rt.frame();
+}
+
+fn opened() -> (Shared, Runtime<App>) {
+    let (backend, mut rt) = start();
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    rt.update(|s, _| s.open(7));
+    until(&mut rt, |s| s.editor.as_ref().is_some_and(|e| !e.fit));
+    (backend, rt)
+}
+
+fn save_of(s: &App) -> &Save {
+    &s.editor.as_ref().unwrap().save
+}
+
+/// Moves the first house by hand.
+fn move_house(rt: &mut Runtime<App>, dx: f32) {
+    rt.update(|s, a| {
+        let board = &mut s.editor.as_mut().unwrap().diagram.board;
+        board.select("building-1", false);
+        board.nudge(dx, 0.0);
+        s.touched(a);
+    });
+}
+
+fn canvas(b: &Shared) -> Value {
+    b.lock().unwrap().metadata["grid_canvas_state"].clone()
+}
+
+#[test]
+fn a_wrong_password_is_said_and_can_be_put_right() {
+    let (_backend, mut rt) = start();
+    rt.update(|s, a| {
+        s.password = "wrong".into();
+        s.sign_in(a);
+    });
+    assert!(rt.state().signing_in);
+    until(&mut rt, |s| !s.signing_in);
+    let why = rt.state().sign_in_error.clone().unwrap();
+    assert!(why.contains("don't match an account"), "{why}");
+    rt.update(|s, a| {
+        s.password = "demo1234".into();
+        s.sign_in(a);
+    });
+    until(&mut rt, |s| s.screen == Screen::Environments);
+    assert_eq!(rt.state().password, "");
+}
+
+#[test]
+fn a_backend_that_is_not_there_is_said() {
+    let mut rt = Runtime::new(
+        App::new("http://127.0.0.1:1"),
+        crate::screens::view,
+        (1180.0, 780.0),
+        1.0,
+        false,
+    );
+    crate::setup(&mut rt);
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    rt.update(|s, a| s.sign_in(a));
+    until(&mut rt, |s| s.sign_in_error.is_some());
+    assert!(rt.state().sign_in_error.as_ref().unwrap().contains("can't be reached"));
+    assert!(!rt.state().fields_wrong);
+}
+
+#[test]
+fn an_edit_is_saved_with_the_rest_of_the_metadata_left_alone() {
+    let (backend, mut rt) = opened();
+    move_house(&mut rt, 40.0);
+    move_house(&mut rt, 40.0);
+    until(&mut rt, |s| *save_of(s) == Save::Saved);
+    {
+        let b = backend.lock().unwrap();
+        assert_eq!(b.metadata["notes"], "kept");
+        assert_eq!(b.metadata["grid_canvas_state"]["annotations"], json!([1]));
+        assert_eq!(b.metadata["grid_canvas_state"]["nodePositions"]["building-1"]["x"], 140.0);
+        assert_eq!(b.writes, 1, "two edits in a row are one save");
+    }
+    // A second save goes through: what the backend gave back is what it has.
+    move_house(&mut rt, 1.0);
+    until(&mut rt, |s| *save_of(s) == Save::Saved);
+    assert_eq!(canvas(&backend)["nodePositions"]["building-1"]["x"], 141.0);
+}
+
+#[test]
+fn choosing_a_thing_saves_nothing() {
+    let (backend, mut rt) = opened();
+    move_house(&mut rt, 0.0);
+    assert_eq!(*save_of(rt.state()), Save::Saved);
+    assert_eq!(backend.lock().unwrap().writes, 0);
+}
+
+#[test]
+fn a_new_line_connects_the_house_it_goes_to() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| {
+        let end = |item, port| weft_kit::WireEnd::new(item, port);
+        let board = &mut s.editor.as_mut().unwrap().diagram.board;
+        assert!(board.connect(&end("building-1", "right"), &end("building-2", "left")));
+        s.touched(a);
+    });
+    until(&mut rt, |s| *save_of(s) == Save::Saved);
+    assert!(backend.lock().unwrap().connected);
+    assert_eq!(canvas(&backend)["customEdges"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_diagram_changed_elsewhere_is_not_written_over() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().metadata["grid_canvas_state"]["annotations"] = json!([2]);
+    move_house(&mut rt, 40.0);
+    until(&mut rt, |s| *save_of(s) == Save::Changed);
+    assert_eq!(backend.lock().unwrap().writes, 0);
+    // An edit more does not write over it either.
+    move_house(&mut rt, 1.0);
+    assert_eq!(*save_of(rt.state()), Save::Changed);
+    rt.update(|s, _| s.reopen());
+    until(&mut rt, |s| *save_of(s) == Save::Saved && s.opening.is_none());
+    assert_eq!(backend.lock().unwrap().writes, 0);
+
+    backend.lock().unwrap().metadata["grid_canvas_state"]["annotations"] = json!([3]);
+    move_house(&mut rt, 40.0);
+    until(&mut rt, |s| *save_of(s) == Save::Changed);
+    rt.update(|s, _| s.save(true));
+    until(&mut rt, |s| *save_of(s) == Save::Saved);
+    assert_eq!(canvas(&backend)["annotations"], json!([2]));
+}
+
+#[test]
+fn the_person_leaves_once_the_diagram_is_saved() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(503);
+    move_house(&mut rt, 40.0);
+    assert!(!rt.update(|s, a| s.may_leave(a, Leave::Close)), "closing would lose the edit");
+    until(&mut rt, |s| matches!(save_of(s), Save::Failed(why) if why == "Not now."));
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Environments));
+    until(&mut rt, |s| matches!(save_of(s), Save::Failed(_)));
+    assert_eq!(rt.state().screen, Screen::Diagram);
+
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, _| s.save(false));
+    until(&mut rt, |s| s.screen == Screen::Environments);
+    assert_eq!(canvas(&backend)["nodePositions"]["building-1"]["x"], 100.0);
+}
+
+#[test]
+fn a_change_that_cannot_be_saved_can_be_discarded() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(500);
+    move_house(&mut rt, 40.0);
+    until(&mut rt, |s| matches!(save_of(s), Save::Failed(_)));
+    rt.update(|s, a| s.discard(a));
+    assert_eq!(rt.state().screen, Screen::Environments);
+    assert_eq!(backend.lock().unwrap().writes, 0);
+}
+
+#[test]
+fn an_edit_outlives_the_session_it_was_made_in() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(401);
+    move_house(&mut rt, 40.0);
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    assert!(rt.state().sign_in_error.as_ref().unwrap().contains("ended"));
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, a| {
+        s.password = "demo1234".into();
+        s.sign_in(a);
+    });
+    until(&mut rt, |s| s.screen == Screen::Diagram && *save_of(s) == Save::Saved);
+    assert_eq!(canvas(&backend)["nodePositions"]["building-1"]["x"], 100.0);
+}
