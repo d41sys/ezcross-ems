@@ -9,6 +9,7 @@ mod diagram;
 mod frames;
 mod map;
 mod map_screen;
+mod places;
 mod screens;
 mod shapes;
 mod symbols;

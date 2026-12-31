@@ -8,10 +8,11 @@ use weft::prelude::*;
 use weft::{CredentialAnswer, CredentialKind, Proxy, SortOrder};
 use weft_kit::{Column, ContextMenuModel, TableModel, Toast, Toasts, Tone};
 
-use crate::api::{Api, ApiError, Asset, Environment, Opened, SaveError};
+use crate::api::{Api, ApiError, Asset, Building, Environment, Opened, SaveError};
 use crate::diagram::Diagram;
-use crate::map::{Site, SiteMap, Stage};
-use crate::shapes::point;
+use crate::map::{Hit, Site, SiteMap, Stage};
+use crate::places::{Geocoder, NOMINATIM, Place};
+use crate::shapes::{LonLat, point};
 
 const SERVICE: &str = "ezcross-ems";
 const DEMO: (&str, &str) = ("demo@digires.eu", "demo1234");
@@ -66,6 +67,25 @@ pub enum MapSlot {
     Failed(String),
 }
 
+/// The search for a place on the map.
+#[derive(Default)]
+pub struct Find {
+    pub words: String,
+    /// It is under way.
+    pub asking: bool,
+    /// What the last one came to, while it is looked at.
+    pub found: Option<Found>,
+}
+
+pub struct Found {
+    /// What was asked.
+    pub words: String,
+    /// The site's buildings of that name, then the places of the geocoder.
+    pub places: Vec<Place>,
+    /// The geocoder could not be asked.
+    pub failed: bool,
+}
+
 pub struct Editor {
     pub id: i64,
     pub name: String,
@@ -75,7 +95,14 @@ pub struct Editor {
     pub tab: Tab,
     pub map: MapSlot,
     /// What the map is made from.
-    site: Site,
+    pub site: Site,
+    pub find: Find,
+    /// The building whose place the person is about to point at.
+    pub placing: Option<i64>,
+    /// A building is being given its place, or added.
+    pub writing: bool,
+    /// Buildings that were added on the map and are not on the diagram yet.
+    newcomers: Vec<Building>,
     pub menu: ContextMenuModel,
     pub save: Save,
     /// The diagram is to be framed by the canvas: it was just opened.
@@ -107,6 +134,10 @@ impl Editor {
             tab: Tab::Diagram,
             map: MapSlot::Closed,
             site,
+            find: Find::default(),
+            placing: None,
+            writing: false,
+            newcomers: Vec::new(),
             menu: ContextMenuModel::new(),
             save: Save::Saved,
             fit: true,
@@ -126,11 +157,28 @@ impl Editor {
     fn edited(&self) -> bool {
         self.diagram.write() != self.kept || !self.diagram.connections().is_empty()
     }
+
+    /// The buildings that were added join the diagram, once it is saved: it is read anew for it.
+    fn admit(&mut self) {
+        if self.newcomers.is_empty() || self.save != Save::Saved || self.edited() {
+            return;
+        }
+        self.diagram = self.diagram.with(std::mem::take(&mut self.newcomers), &self.assets);
+        self.kept = self.diagram.write();
+    }
+
+    /// The buildings of the site are other ones, or elsewhere: the map is told.
+    fn show_buildings(&self) {
+        if let MapSlot::Open(map) = &self.map {
+            map.borrow_mut().take_in(self.site.buildings.clone());
+        }
+    }
 }
 
 pub struct App {
     api: Api,
     backend: String,
+    pub geocoder: Geocoder,
     link: Option<Proxy<App>>,
     pub screen: Screen,
     pub email: String,
@@ -174,6 +222,7 @@ impl App {
         App {
             api: Api::new(backend),
             backend: backend.into(),
+            geocoder: Geocoder::new(NOMINATIM),
             link: None,
             screen: Screen::Starting,
             email: DEMO.0.into(),
@@ -291,6 +340,10 @@ impl App {
         self.owner = email.clone();
         self.email = email;
         if unsaved {
+            if let Some(e) = &mut self.editor {
+                // Their answers were of the session that ended.
+                (e.writing, e.find.asking) = (false, false);
+            }
             self.go(Screen::Diagram);
             self.save(false);
         } else {
@@ -365,6 +418,7 @@ impl App {
         } else {
             e.save = Save::Saved;
             a.cancel_after("save");
+            e.admit();
         }
     }
 
@@ -415,7 +469,11 @@ impl App {
 
     /// Chooses a building of the site, or none.
     pub fn choose(&mut self, building: Option<i64>) {
+        if let Some(map) = self.map() {
+            map.borrow_mut().pick(None);
+        }
         let Some(e) = &mut self.editor else { return };
+        e.placing = None;
         let board = &mut e.diagram.board;
         match building {
             Some(id) => board.select(&format!("building-{id}"), false),
@@ -424,6 +482,187 @@ impl App {
                 board.wire = None;
             }
         }
+    }
+
+    /// The person pressed the map.
+    pub fn press_map(&mut self, a: &mut Act, at: Point) {
+        let (Some(map), Some(e)) = (self.map(), &self.editor) else { return };
+        let placing = e.placing;
+        let (hit, detailed) = {
+            let mut m = map.borrow_mut();
+            (m.hit(at, placing.is_none()), m.detailed())
+        };
+        match (placing, hit) {
+            (_, None) => {}
+            (Some(id), Some(Hit::Building(shape))) => {
+                let at = shape.centre;
+                map.borrow_mut().pick(Some(shape));
+                self.place_building(a, id, at);
+            }
+            (Some(id), Some(Hit::Ground(at))) if !detailed => self.place_building(a, id, at),
+            (Some(_), _) => {}
+            (None, Some(Hit::Site(id))) => self.choose(Some(id)),
+            (None, Some(Hit::Building(shape))) => {
+                self.choose(None);
+                map.borrow_mut().pick(Some(shape));
+            }
+            (None, Some(Hit::Ground(_))) => self.choose(None),
+        }
+    }
+
+    /// The next press on the map says where this building is.
+    pub fn start_placing(&mut self, a: &mut Act, building: i64) {
+        self.choose(Some(building));
+        if let Some(e) = &mut self.editor {
+            e.placing = Some(building);
+        }
+        a.focus("map");
+    }
+
+    /// Gives a building of the site its place.
+    pub fn place_building(&mut self, _: &mut Act, id: i64, at: LonLat) {
+        let Some(e) = &mut self.editor else { return };
+        if e.writing {
+            return;
+        }
+        (e.writing, e.placing) = (true, None);
+        self.work(
+            move |api| api.place_building(id, at),
+            move |s, a, answer| {
+                s.placed(a, answer, at, |e, building| {
+                    if let Some(b) = e.site.buildings.iter_mut().find(|b| b.id == id) {
+                        *b = building;
+                    }
+                });
+            },
+        );
+    }
+
+    /// Adds the building the person points at to the site.
+    pub fn add_picked(&mut self, a: &mut Act) {
+        let at = self.map().and_then(|m| m.borrow().picked().map(|s| s.centre));
+        if let Some(at) = at {
+            self.add_building(a, at);
+        }
+    }
+
+    pub fn add_building(&mut self, _: &mut Act, at: LonLat) {
+        let Some(e) = &mut self.editor else { return };
+        if e.writing {
+            return;
+        }
+        e.writing = true;
+        let (environment, name) = (e.id, format!("Building {}", e.site.buildings.len() + 1));
+        self.work(
+            move |api| api.add_building(environment, &name, at),
+            move |s, a, answer| {
+                s.placed(a, answer, at, |e, building| {
+                    e.diagram.board.select(&format!("building-{}", building.id), false);
+                    e.site.buildings.push(building.clone());
+                    e.newcomers.push(building);
+                    e.admit();
+                });
+            },
+        );
+    }
+
+    /// The backend answered about the place of a building.
+    fn placed(
+        &mut self,
+        a: &mut Act,
+        answer: Result<Building, ApiError>,
+        at: LonLat,
+        then: impl FnOnce(&mut Editor, Building),
+    ) {
+        let map = self.map();
+        let Some(e) = &mut self.editor else { return };
+        e.writing = false;
+        match answer {
+            Ok(building) => {
+                let id = building.id;
+                then(e, building);
+                e.show_buildings();
+                self.find_address(id, at);
+                self.go_on(a);
+            }
+            Err(why) => {
+                e.leaving = None;
+                if let Some(map) = map {
+                    map.borrow_mut().pick(None);
+                }
+                if why == ApiError::SignedOut {
+                    self.session_ended(a);
+                } else {
+                    let said = Toast::new(Tone::Danger, why.to_string());
+                    self.toasts.push(said.title("The place isn't saved"));
+                }
+            }
+        }
+    }
+
+    /// Keeps the street address of the place a building got. The place itself is kept already.
+    fn find_address(&self, building: i64, at: LonLat) {
+        let geocoder = self.geocoder.clone();
+        self.work(
+            move |api| match geocoder.address(at) {
+                Ok(Some(address)) => api.set_address(building, &address).is_ok(),
+                Ok(None) => true,
+                Err(_) => false,
+            },
+            |s, _, kept| {
+                if !kept {
+                    let words = "The place is saved, but its street address could not be found.";
+                    s.toasts.push(Toast::new(Tone::Warning, words));
+                }
+            },
+        );
+    }
+
+    /// Looks for what is in the search field: in the site, then everywhere.
+    pub fn search(&mut self, _: &mut Act) {
+        let Some(e) = &mut self.editor else { return };
+        let words = e.find.words.trim().to_string();
+        if words.is_empty() || e.find.asking {
+            return;
+        }
+        e.find.asking = true;
+        let lower = words.to_lowercase();
+        let of_site = |b: &&Building| b.name.to_lowercase().contains(&lower);
+        let places: Vec<Place> = e
+            .site
+            .buildings
+            .iter()
+            .filter(of_site)
+            .map(|b| {
+                let at = point(b.latitude, b.longitude);
+                let about = if at.is_some() { "In this site" } else { "Not on the map yet" };
+                let (name, about) = (b.name.clone(), about.to_string());
+                Place { name, about, building: Some(b.id), at, bounds: None }
+            })
+            .collect();
+        let geocoder = self.geocoder.clone();
+        self.work(
+            move |_| (geocoder.search(&words), words, places),
+            |s, _, (answer, words, mut places)| {
+                let Some(e) = &mut s.editor else { return };
+                e.find.asking = false;
+                let failed = answer.is_err();
+                places.extend(answer.unwrap_or_default());
+                // The person went on typing: it is not what they look for.
+                if e.find.words.trim() == words {
+                    e.find.found = Some(Found { words, places, failed });
+                }
+            },
+        );
+    }
+
+    /// Goes to the place at this position of what was found.
+    pub fn visit(&mut self, a: &mut Act, at: usize) {
+        let found = self.editor.as_mut().and_then(|e| e.find.found.take());
+        let Some(place) = found.and_then(|f| f.places.into_iter().nth(at)) else { return };
+        self.choose(place.building);
+        self.on_map(a, |m| m.visit(&place));
+        a.focus("map");
     }
 
     pub fn undo(&mut self, a: &mut Act) {
@@ -462,8 +701,9 @@ impl App {
                         e.save = Save::Saved;
                         if e.edited() {
                             s.save(false);
-                        } else if let Some(to) = e.leaving.take() {
-                            s.leave(a, to);
+                        } else {
+                            e.admit();
+                            s.go_on(a);
                         }
                     }
                     Err(SaveError::Changed) => e.save = Save::Changed,
@@ -486,8 +726,8 @@ impl App {
         }
         let Some(e) = &mut self.editor else { return true };
         match e.save {
-            Save::Saved => return true,
-            Save::Saving | Save::Changed => e.leaving = Some(to),
+            Save::Saved if !e.writing => return true,
+            Save::Saved | Save::Saving | Save::Changed => e.leaving = Some(to),
             Save::Waiting | Save::Failed(_) => {
                 e.leaving = Some(to);
                 a.cancel_after("save");
@@ -495,6 +735,17 @@ impl App {
             }
         }
         false
+    }
+
+    /// Goes where the person was going, once there is nothing left to save.
+    fn go_on(&mut self, a: &mut Act) {
+        let Some(e) = &mut self.editor else { return };
+        if e.save == Save::Saved
+            && !e.writing
+            && let Some(to) = e.leaving.take()
+        {
+            self.leave(a, to);
+        }
     }
 
     pub fn leave_when_saved(&mut self, a: &mut Act, to: Leave) {

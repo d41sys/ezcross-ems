@@ -251,11 +251,11 @@ fn table(s: &App, list: &[Environment], room: f32, cx: &Cx) -> El<App> {
     if scrolls { table.height(room).build(cx) } else { table.build(cx) }
 }
 
-fn save_status(save: &Save, cx: &Cx) -> El<App> {
-    let (tone, words) = match save {
-        Save::Saved => (Tone::Success, "Saved"),
-        Save::Waiting | Save::Saving => (Tone::Neutral, "Saving…"),
+fn save_status(e: &Editor, cx: &Cx) -> El<App> {
+    let (tone, words) = match e.save {
         Save::Failed(_) | Save::Changed => (Tone::Danger, "Not saved"),
+        Save::Saved if !e.writing => (Tone::Success, "Saved"),
+        _ => (Tone::Neutral, "Saving…"),
     };
     StatusIndicator::tone(tone).key("save-status").label(words).build(cx)
 }
@@ -316,12 +316,13 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
                         s.show_map(a);
                     } else if let Some(e) = &mut s.editor {
                         e.tab = Tab::Diagram;
+                        e.placing = None;
                     }
                 })
                 .build(cx),
         )
         .child(el().grow(1.0))
-        .child(save_status(&e.save, cx))
+        .child(save_status(e, cx))
         .children((!on_map).then(|| {
             row()
                 .child(tool("undo", "Undo", Builtin::Undo).on_press(App::undo).build(cx))

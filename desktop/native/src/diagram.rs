@@ -433,6 +433,18 @@ impl Diagram {
         }
     }
 
+    /// This diagram with more buildings, laid out anew as when it is opened with them. Edits
+    /// stay, but can no longer be undone, and connections the API was not told of are lost: it is
+    /// to be saved first.
+    pub fn with(&self, more: Vec<Building>, assets: &[Asset]) -> Diagram {
+        let mut buildings = self.buildings.clone();
+        buildings.extend(more);
+        let mut next = Diagram::read(Some(&self.write()), buildings, assets);
+        next.board.view = self.board.view;
+        next.board.selection = self.board.selection.clone();
+        next
+    }
+
     /// To be called after the person changed the board: takes back what the API cannot keep, and
     /// gives a line that was drawn its id and its length.
     pub fn settle(&mut self) -> Result<(), Refusal> {
@@ -645,6 +657,24 @@ mod tests {
             "something_newer": { "a": 1 }
         });
         assert_eq!(Diagram::read(Some(&state), two(), &[]).write(), state);
+    }
+
+    #[test]
+    fn a_building_that_joins_changes_nothing_of_what_is_kept() {
+        let mut d = Diagram::read(None, two(), &[]);
+        d.board.items.iter_mut().find(|i| i.id == "building-1").unwrap().frame.y += 40.0;
+        d.board.connect(&WireEnd::new("building-1", "right"), &WireEnd::new("building-2", "left"));
+        d.settle().unwrap();
+        d.told(&[(2, true)]);
+        d.board.select("building-3", false);
+        let next = d.with(vec![building(3, "RESIDENTIAL", false)], &[]);
+        assert_eq!(next.write(), d.write());
+        assert_eq!(next.connections(), []);
+        assert_eq!(next.board.selection, ["building-3"]);
+        assert_eq!(frame(&next, "building-1").y, 570.0);
+        assert_eq!(frame(&next, "building-3").x, 180.0);
+        assert!(wire_ids(&next).contains(&"e-lv-tap-2"));
+        assert!(!wire_ids(&next).contains(&"e-lv-tap-3"));
     }
 
     #[test]

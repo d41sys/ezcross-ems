@@ -11,12 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use geojson::GeoJson;
+use geojson::{GeoJson, GeometryValue};
 use mln_rs::mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
 use mln_rs::mln_engine::geo::{EdgeInsets, ScreenCoordinate};
 use mln_rs::mln_engine::map::MapEvent;
 use mln_rs::mln_style::bitmap::PremultipliedImage;
-use mln_rs::mln_style::feature::Value as Property;
+use mln_rs::mln_style::feature::{Identifier, Value as Property};
 use mln_rs::mln_style::geo::{LatLng, WrapMode};
 use mln_rs::mln_style::image::StyleImage;
 use mln_rs::mln_style::size::Size;
@@ -27,9 +27,10 @@ use weft_platform::media::{self, Frame, MediaError, Permission, Pixels, Poll, Vi
 
 use crate::api::{Building, Community};
 use crate::frames::{Extent, Frames};
+use crate::places::Place;
 use crate::shapes::{
-    Area, LonLat, Placed, Shape, clamp_area, covers, merge, overlaps_netherlands, place, point,
-    shapes_from,
+    Area, LonLat, Placed, Shape, clamp_area, contains, covers, merge, osm_shape,
+    overlaps_netherlands, pick_part, place, point, shapes_from, swell,
 };
 
 /// Base map styles from OpenFreeMap (OpenStreetMap data, worldwide). Neither takes a key.
@@ -52,6 +53,8 @@ const BAG3D_RADIUS_M: f64 = 600.0;
 /// One request returns at most this many building parts: a full answer means more stand there.
 const BAG3D_MAX_PARTS: usize = 4000;
 const MAX_KNOWN_SHAPES: usize = 8000;
+/// A way that would take longer is not flown: the camera is there at once.
+const LONGEST_FLIGHT: Duration = Duration::from_secs(4);
 /// How long the camera rests before 3DBAG is asked for what it shows.
 const SETTLE: Duration = Duration::from_millis(350);
 
@@ -59,6 +62,8 @@ const PITCH: f64 = 52.0;
 const BEARING: f64 = -24.0;
 const START_ZOOM: f64 = 16.5;
 const CLOSEST_FIT: f64 = 17.5;
+/// How far the walls of the site's buildings stand out of those the base map has there, in m.
+const OUT: f64 = 0.3;
 /// Where the camera opens while the site has no location. It says nothing about where it is.
 const EINDHOVEN: LonLat = [5.4697, 51.4416];
 
@@ -143,10 +148,16 @@ fn ask(area: Area, known: Vec<Arc<Shape>>, buildings: &[Building]) -> Option<Ans
     let found = shapes_from(&answer);
     let count = found.len();
     let known = merge(known, found, MAX_KNOWN_SHAPES);
-    let placed = place(buildings, &known);
-    let ours = |s: &&Arc<Shape>| !placed.iter().any(|p| Arc::ptr_eq(&p.shape, s));
-    let city = geojson(known.iter().filter(ours).map(|s| (&**s, json!({}))));
+    let (placed, city) = arrange(buildings, &known);
     Some(Answer { known, placed, city, count, truncated: parts >= BAG3D_MAX_PARTS })
+}
+
+/// Which shapes the site's buildings are, and the rest as the city round them.
+fn arrange(buildings: &[Building], known: &[Arc<Shape>]) -> (Vec<Placed>, GeoJson) {
+    let placed = place(buildings, known);
+    let city = |s: &&Arc<Shape>| !placed.iter().any(|p| Arc::ptr_eq(&p.shape, s));
+    let city = geojson(known.iter().filter(city).map(|s| (&**s, json!({ "id": s.id }))));
+    (placed, city)
 }
 
 /// The parts of `shapes`, each with its height and with what goes with its shape.
@@ -181,6 +192,11 @@ fn city_colour(dark: bool) -> u32 {
     if dark { 0x3a3a3d } else { 0xe4e5e9 }
 }
 
+/// A building the person points at that is not of the site: lighter than one that is chosen.
+fn picked_colour(dark: bool) -> u32 {
+    wash(site_colour(true, None, dark), city_colour(dark), 0.5)
+}
+
 fn site_colour(chosen: bool, community: Option<usize>, dark: bool) -> u32 {
     let ground = if dark { 0xd2d2d6 } else { 0xf5f5f7 };
     match community {
@@ -205,6 +221,16 @@ pub struct Spot {
     pub at: Point,
 }
 
+/// What is under the pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hit {
+    /// A building of the site.
+    Site(i64),
+    /// Another one.
+    Building(Arc<Shape>),
+    Ground(LonLat),
+}
+
 pub struct SiteMap {
     map: Map,
     _context: Context,
@@ -219,12 +245,17 @@ pub struct SiteMap {
     chosen: Option<i64>,
     /// The layers of this app are on the style.
     dressed: bool,
+    /// What the layers of the city and of the site show is not what they should.
+    city_changed: bool,
+    site_changed: bool,
     /// The camera is to frame the site as soon as the map has its size.
     frame_site: bool,
 
     known: Vec<Arc<Shape>>,
     placed: Vec<Placed>,
     city: GeoJson,
+    /// The building the person points at that is not of the site.
+    picked: Option<Arc<Shape>>,
     coverage: Coverage,
     /// What the last complete answer of 3DBAG covered.
     loaded: Option<Area>,
@@ -247,6 +278,8 @@ pub struct SiteMap {
     stir: Arc<dyn Fn() + Send + Sync>,
     /// Where a drag was last, and whether it turns the map.
     grip: Option<(Point, bool)>,
+    /// The person wants no motion: the camera is where it goes at once.
+    still: bool,
 }
 
 impl SiteMap {
@@ -296,10 +329,13 @@ impl SiteMap {
             dark: None,
             chosen: None,
             dressed: false,
+            city_changed: false,
+            site_changed: false,
             frame_site: !placed.is_empty(),
             known: Vec::new(),
             placed,
             city: geojson(std::iter::empty()),
+            picked: None,
             coverage: Coverage::Unknown,
             loaded: None,
             asking: None,
@@ -314,6 +350,7 @@ impl SiteMap {
             asleep,
             stir,
             grip: None,
+            still: false,
         })
     }
 
@@ -329,6 +366,46 @@ impl SiteMap {
             self.wanted = wanted;
             (self.stir)();
         }
+    }
+
+    pub fn stand_still(&mut self, still: bool) {
+        self.still = still;
+    }
+
+    /// The buildings of the site are these now. The one that is picked became one of them, or
+    /// took one in: its shape is kept.
+    pub fn take_in(&mut self, buildings: Vec<Building>) {
+        let known = std::mem::take(&mut self.known);
+        let picked = self.picked.take().map(|s| Shape::clone(&s));
+        self.known = merge(known, picked.into_iter().collect(), MAX_KNOWN_SHAPES);
+        (self.placed, self.city) = arrange(&buildings, &self.known);
+        self.site = Arc::new(Site { buildings, ..Site::clone(&self.site) });
+        (self.city_changed, self.site_changed) = (true, true);
+        if self.asking.take().is_some() {
+            // Its answer is of the buildings there were. The same is asked again.
+            self.look_at = Some(Instant::now());
+        }
+        self.version += 1;
+        (self.stir)();
+    }
+
+    /// Points at a building that is not of the site, or at none.
+    pub fn pick(&mut self, building: Option<Arc<Shape>>) {
+        if self.picked != building {
+            self.picked = building;
+            self.site_changed = true;
+            self.version += 1;
+            (self.stir)();
+        }
+    }
+
+    pub fn picked(&self) -> Option<&Shape> {
+        self.picked.as_deref()
+    }
+
+    /// Every building there is can be seen here, so a place without one is a miss.
+    pub fn detailed(&self) -> bool {
+        matches!(self.coverage, Coverage::Detailed { .. })
     }
 
     /// Nobody asks for frames: `video_play` on the film does.
@@ -458,19 +535,92 @@ impl SiteMap {
         self.go(camera, ease);
     }
 
-    /// The building of the site that is seen at a point.
-    pub fn building_at(&mut self, at: Point) -> Option<i64> {
-        let at = RenderedQueryGeometry::Point(pixel(at));
-        // Any raised building: one in front of the site's hides it.
-        let layers = ["site-3d", "city-3d", "osm-3d"].map(String::from).to_vec();
+    /// What is seen at a point. Without `site` its buildings are looked through: one drawn as a
+    /// box may stand before the building it is.
+    pub fn hit(&mut self, at: Point, site: bool) -> Option<Hit> {
+        let layers = ["city-3d", "osm-3d", "site-3d"].map(String::from);
+        let layers = layers[..if site { 3 } else { 2 }].to_vec();
         let options = RenderedQueryOptions::new(Some(layers), None);
-        let hits = self.map.query_rendered_features(&at, &options).ok()?;
-        let first = hits.first().filter(|f| f.layer == "site-3d")?;
-        match *first.properties.get("id")? {
-            Property::Int(id) => Some(id),
-            Property::Uint(id) => i64::try_from(id).ok(),
-            Property::Double(id) => Some(id as i64),
-            _ => None,
+        let hits = self
+            .map
+            .query_rendered_features(&RenderedQueryGeometry::Point(pixel(at)), &options)
+            .ok()?;
+        let ground =
+            self.map.view_converter().lat_lng_for_pixel(&pixel(at), WrapMode::Wrapped).ok()?;
+        let ground = [ground.longitude(), ground.latitude()];
+        let Some(first) = hits.first() else { return Some(Hit::Ground(ground)) };
+        let id = first.properties.get("id");
+        if first.layer == "site-3d" {
+            return match *id? {
+                Property::Int(id) => Some(Hit::Site(id)),
+                Property::Uint(id) => i64::try_from(id).ok().map(Hit::Site),
+                Property::Double(id) => Some(Hit::Site(id as i64)),
+                _ => None,
+            };
+        }
+        let shape = if first.layer == "city-3d" {
+            let Property::String(id) = id? else { return None };
+            Arc::clone(self.known.iter().find(|s| &s.id == id)?)
+        } else {
+            let height = match first.properties.get("render_height") {
+                Some(&Property::Double(h)) => h,
+                Some(&Property::Uint(h)) => h as f64,
+                Some(&Property::Int(h)) => h as f64,
+                _ => 0.0,
+            };
+            let geometry = GeometryValue::from(first.geometry.as_ref()?);
+            let geometry = serde_json::to_value(geojson::Geometry::new(geometry)).ok()?;
+            let id = match &first.id {
+                Identifier::Uint(id) => Some(id.to_string()),
+                Identifier::Int(id) => Some(id.to_string()),
+                _ => None,
+            };
+            let shape = osm_shape(&geometry, height.max(0.0), id)?;
+            let roof = roof_over(ground, height, &self.camera_now(), self.extent.height)?;
+            Arc::new(pick_part(shape, ground, roof))
+        };
+        // The site has it, though it is not drawn as this one.
+        let of_site =
+            |b: &&Building| point(b.latitude, b.longitude).is_some_and(|at| contains(&shape, at));
+        Some(match self.site.buildings.iter().find(of_site).filter(|_| site) {
+            Some(b) => Hit::Site(b.id),
+            None => Hit::Building(shape),
+        })
+    }
+
+    /// Goes to a place that was found.
+    pub fn visit(&mut self, place: &Place) {
+        let Some(at) = place.at.and_then(|[lon, lat]| LatLng::new(lat, lon).ok()) else { return };
+        let around = place.bounds.and_then(|[west, south, east, north]| {
+            let corners = [LatLng::new(south, west).ok()?, LatLng::new(north, east).ok()?];
+            let options = CameraFitOptions {
+                margin: EdgeInsets { top: 60.0, left: 60.0, bottom: 60.0, right: 60.0 },
+                pitch: Some(PITCH),
+                bearing: Some(BEARING),
+                max_zoom: Some(CLOSEST_FIT),
+                ..Default::default()
+            };
+            self.map.camera_for_lat_lngs(&corners, &options).ok()
+        });
+        let camera = around.unwrap_or(CameraOptions {
+            center: Some(at),
+            zoom: Some(CLOSEST_FIT),
+            pitch: Some(PITCH),
+            bearing: Some(BEARING),
+            ..Default::default()
+        });
+        if self.still {
+            self.map.jump_to(&camera);
+        } else {
+            self.map.update_camera(&CameraUpdate {
+                mode: CameraUpdateMode::Fly,
+                camera,
+                animation: AnimationOptions {
+                    max_duration: Some(LONGEST_FLIGHT),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
         }
     }
 
@@ -489,7 +639,7 @@ impl SiteMap {
     }
 
     fn go(&mut self, camera: CameraOptions, ease: bool) {
-        if !ease {
+        if !ease || self.still {
             self.map.jump_to(&camera);
             return;
         }
@@ -532,10 +682,9 @@ impl SiteMap {
             self.dressed = false;
             self.map.load_style_url(STYLES[usize::from(wanted.dark)]);
         }
-        let chosen = std::mem::replace(&mut self.chosen, wanted.chosen) != wanted.chosen;
-        if self.hear() || chosen {
-            self.dress()?;
-        }
+        self.site_changed |= std::mem::replace(&mut self.chosen, wanted.chosen) != wanted.chosen;
+        self.hear();
+        self.dress()?;
         self.look();
         let dressed = self.dressed;
         let result = self.map.render(DemandMode::IfChanged)?;
@@ -616,6 +765,13 @@ impl SiteMap {
         for flat in layers.iter().filter(|l| l.source_layer.as_deref() == Some("building")) {
             self.map.set_style_layer_property(&flat.id, "visibility", r#""none""#)?;
         }
+        // The dark style draws woods with a pattern that its sprite has not. Tiles that stay from
+        // the light style draw magenta for it, and never tell that it is missing.
+        for layer in layers.iter().filter(|l| l.layer_type == "fill") {
+            if self.map.style().layer_property_json(&layer.id, "fill-pattern")?.is_some() {
+                self.map.set_style_layer_property(&layer.id, "visibility", r#""none""#)?;
+            }
+        }
         let kinds: Vec<_> =
             layers.iter().map(|l| (&*l.layer_type, l.source_layer.as_deref())).collect();
         let names = street_names(&kinds).map(|at| layers[at].id.clone());
@@ -628,6 +784,7 @@ impl SiteMap {
         let options = GeoJsonSourceOptions::default();
         self.map.add_geojson_source("city", self.city.clone(), &options)?;
         self.map.add_geojson_source("site", self.site_shapes(), &options)?;
+        self.map.add_geojson_source("picked", self.picked_shape(), &options)?;
         let mut osm = raised("osm-3d", "openmaptiles", css(city_colour(dark)).into());
         osm["source-layer"] = "building".into();
         osm["minzoom"] = 14.into();
@@ -637,10 +794,12 @@ impl SiteMap {
             osm,
             raised("city-3d", "city", css(city_colour(dark)).into()),
             raised("site-3d", "site", json!(["get", "colour"])),
+            raised("picked-3d", "picked", css(picked_colour(dark)).into()),
         ] {
             self.map.add_style_layer_json(&layer.to_string(), names.as_deref())?;
         }
         self.dressed = true;
+        (self.city_changed, self.site_changed) = (false, false);
         self.dress_coverage()
     }
 
@@ -649,8 +808,20 @@ impl SiteMap {
         if !self.dressed {
             return Ok(()); // `raise` does it once the style is there
         }
-        self.map.set_geojson_source_data("site", self.site_shapes())?;
-        self.dress_coverage()
+        if std::mem::take(&mut self.city_changed) {
+            self.map.set_geojson_source_data("city", self.city.clone())?;
+            self.dress_coverage()?;
+        }
+        if std::mem::take(&mut self.site_changed) {
+            self.map.set_geojson_source_data("site", self.site_shapes())?;
+            self.map.set_geojson_source_data("picked", self.picked_shape())?;
+        }
+        Ok(())
+    }
+
+    fn picked_shape(&self) -> GeoJson {
+        let shape = self.picked.as_deref().map(|s| swell(s, OUT));
+        geojson(shape.iter().map(|s| (s, json!({}))))
     }
 
     /// Where 3DBAG has the buildings its shapes are drawn, and the base map's are not.
@@ -665,20 +836,22 @@ impl SiteMap {
 
     fn site_shapes(&self) -> GeoJson {
         let dark = self.dark == Some(true);
-        geojson(self.placed.iter().map(|p| {
+        let shapes: Vec<Shape> = self.placed.iter().map(|p| swell(&p.shape, OUT)).collect();
+        geojson(self.placed.iter().zip(&shapes).map(|(p, shape)| {
             let id = p.building;
             let community = self.site.communities.iter().position(|c| c.building_ids.contains(&id));
             let colour = site_colour(self.chosen == Some(id), community, dark);
-            (&*p.shape, json!({ "id": id, "colour": css(colour) }))
+            (shape, json!({ "id": id, "colour": css(colour) }))
         }))
     }
 
-    /// Takes the answer of 3DBAG, when it came. Whether there is another picture to show.
-    fn hear(&mut self) -> bool {
+    /// Takes the answer of 3DBAG, when it came.
+    fn hear(&mut self) {
         let answer = self.answer.lock().expect("no panic holds it").take();
-        let Some((id, answer)) = answer else { return false };
-        let Some((_, area)) = self.asking.take_if(|a| a.0 == id) else { return false };
+        let Some((id, answer)) = answer else { return };
+        let Some((_, area)) = self.asking.take_if(|a| a.0 == id) else { return };
         self.version += 1;
+        (self.city_changed, self.site_changed) = (true, true);
         match answer {
             Some(a) => {
                 self.loaded = (!a.truncated).then_some(area);
@@ -687,19 +860,13 @@ impl SiteMap {
                 } else {
                     Coverage::Detailed { count: a.count, truncated: a.truncated }
                 };
-                (self.known, self.placed) = (a.known, a.placed);
-                if self.dressed {
-                    // A source that is not there is no source to fill.
-                    let _ = self.map.set_geojson_source_data("city", a.city.clone());
-                }
-                self.city = a.city;
+                (self.known, self.placed, self.city) = (a.known, a.placed, a.city);
             }
             None => {
                 self.loaded = None;
                 self.coverage = Coverage::Failed;
             }
         }
-        true
     }
 
     /// Asks 3DBAG for what the camera shows, once it has settled.
@@ -785,6 +952,29 @@ fn street_names(layers: &[(&str, Option<&str>)]) -> Option<usize> {
     let street = layers.iter().rposition(|l| l.0 == "line" && l.1 != Some("boundary"));
     let above = street.map_or(0, |at| at + 1);
     layers[above..].iter().position(|l| l.0 == "symbol").map(|at| above + at)
+}
+
+/// The point that lies under the line from the camera to `ground` where that line is `height`
+/// metres high. `tall` is how high the view is, in px.
+fn roof_over(ground: LonLat, height: f64, camera: &CameraOptions, tall: u32) -> Option<LonLat> {
+    let centre = camera.center?;
+    // The world as a square of 1: Mercator's.
+    let flat = |[lon, lat]: LonLat| {
+        let north = (std::f64::consts::FRAC_PI_4 + lat.to_radians() / 2.0).tan().ln();
+        [(lon + 180.0) / 360.0, 0.5 - north / std::f64::consts::TAU]
+    };
+    let round = 40_075_016.686 * centre.latitude().to_radians().cos();
+    // Its camera is one and a half views away from what it looks at.
+    let away = 1.5 * f64::from(tall) / (512.0 * camera.zoom?.exp2());
+    let (tilt, turn) = (camera.pitch?.to_radians(), camera.bearing?.to_radians());
+    let c = flat([centre.longitude(), centre.latitude()]);
+    let eye = [c[0] - turn.sin() * away * tilt.sin(), c[1] + turn.cos() * away * tilt.sin()];
+    let t = (height / round / (away * tilt.cos())).clamp(0.0, 1.0);
+    let g = flat(ground);
+    let (x, y) = (g[0] + (eye[0] - g[0]) * t, g[1] + (eye[1] - g[1]) * t);
+    let north = (0.5 - y) * std::f64::consts::TAU;
+    let lat = 2.0 * north.exp().atan() - std::f64::consts::FRAC_PI_2;
+    Some([x * 360.0 - 180.0, lat.to_degrees()])
 }
 
 fn pixel(p: Point) -> ScreenCoordinate {
@@ -923,6 +1113,25 @@ mod tests {
         assert_eq!(street_names(&[street, border, name]), Some(2));
         assert_eq!(street_names(&[water]), Some(0));
         assert_eq!(street_names(&[name, street]), None);
+    }
+
+    #[test]
+    fn a_line_of_sight_passes_over_what_is_nearer_the_camera() {
+        // Looking north from 45 degrees, at a point in the middle of the view.
+        let camera = CameraOptions {
+            center: LatLng::new(DOMMEL[1], DOMMEL[0]).ok(),
+            zoom: Some(17.0),
+            pitch: Some(45.0),
+            bearing: Some(0.0),
+            ..Default::default()
+        };
+        let [lon, lat] = roof_over(DOMMEL, 10.0, &camera, 800).unwrap();
+        // At that tilt it is as far south as it is high.
+        assert!((lon - DOMMEL[0]).abs() < 1e-9);
+        let south = (DOMMEL[1] - lat) * 111_320.0;
+        assert!((south - 10.0).abs() < 0.1, "{south} m");
+        let ground = roof_over(DOMMEL, 0.0, &camera, 800).unwrap();
+        assert!((ground[1] - DOMMEL[1]).abs() < 1e-9);
     }
 
     #[test]

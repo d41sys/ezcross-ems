@@ -3,7 +3,8 @@
 use weft::prelude::*;
 use weft::{Cursor, DragEvent, DragPhase, Family, ImageFit, KeyEvent, Size, WheelEvent, video};
 use weft_kit::{
-    Banner, ButtonSize, EmptyState, IconButton, Link, LinkUnderline, LinkVariant, Tone, TypeSize,
+    Banner, Button, ButtonSize, ButtonVariant, EmptyState, IconButton, InputSize, Link,
+    LinkUnderline, LinkVariant, PopupItem, PopupList, Spinner, TextInput, Tone, TypeSize,
 };
 
 use crate::app::{App, Editor, MapSlot};
@@ -11,6 +12,11 @@ use crate::map::{CREDITS, SiteMap, unplaced};
 
 /// Between the edge of the map and what lies over it, and between those.
 const INSET: f32 = 10.0;
+/// Round the buttons on a plate.
+const ROUND: f32 = 3.0;
+/// From the side of a plate to its words.
+const WORDS: f32 = 8.0;
+const FIND_WIDTH: f32 = 300.0;
 const NAME_HEIGHT: f32 = 22.0;
 /// With more buildings than this, only the chosen one is named.
 const NAME_ALL_UP_TO: usize = 10;
@@ -32,7 +38,7 @@ fn plate(cx: &Cx) -> El<App> {
     row()
         .align(Align::Center)
         .h(24.0)
-        .pad_xy(8.0, 0.0)
+        .pad_xy(WORDS, 0.0)
         .gap(8.0)
         .fill(t.colors.raised)
         .border(1.0, t.colors.line)
@@ -55,8 +61,7 @@ fn on_drag(s: &mut App, a: &mut Act, e: DragEvent) {
         DragPhase::End => {
             s.on_map(a, SiteMap::let_go);
             if !moved {
-                let hit = s.map().and_then(|m| m.borrow_mut().building_at(e.at));
-                s.choose(hit);
+                s.press_map(a, e.at);
             }
         }
     }
@@ -84,7 +89,9 @@ fn on_key(s: &mut App, a: &mut Act, e: &KeyEvent) -> bool {
             return true;
         }
         "Escape" => {
-            s.choose(None);
+            // First out of placing a building, then away from the building.
+            let placing = s.editor.as_ref().and_then(|e| e.placing);
+            s.choose(placing);
             return true;
         }
         _ => return false,
@@ -156,20 +163,116 @@ fn credits(cx: &Cx) -> El<App> {
     }))
 }
 
-/// Which buildings have no place on the map, or what to do when none has.
-fn missing(map: &SiteMap, cx: &Cx) -> Option<El<App>> {
-    let names: Vec<&str> = unplaced(map.site()).map(|b| b.name.as_str()).collect();
-    if names.is_empty() {
-        return None;
-    }
-    let mut said =
-        format!("Not on the map: {}", names[..names.len().min(UNPLACED_SHOWN)].join(", "));
-    if names.len() > UNPLACED_SHOWN {
-        said += &format!(" and {} more", names.len() - UNPLACED_SHOWN);
-    }
-    said += if names.len() == 1 { ". Place it" } else { ". Place them" };
-    said += " in the web app.";
-    Some(plate(cx).key("map-missing").shrink(1.0).child(words(said, cx).max_lines(1)))
+/// The field that looks for a place, and what it found.
+fn find(e: &Editor, cx: &Cx) -> El<App> {
+    let mut field = TextInput::new("find", "Find a building or an address", &e.find.words)
+        .placeholder("Find a building or an address")
+        .size(InputSize::Small)
+        .leading_icon(Builtin::Search)
+        .on_change(|s: &mut App, _, words| {
+            if let Some(e) = &mut s.editor {
+                e.find.words = words;
+                e.find.found = None;
+            }
+        })
+        .on_submit(App::search);
+    field = if e.find.asking {
+        field.trailing(Spinner::new("finding", "Searching").size(14.0).build(cx))
+    } else {
+        field.clearable(true)
+    };
+    let list = e.find.found.as_ref().map(|found| {
+        let items = found.places.iter().enumerate().map(|(i, p)| {
+            let glyph = if p.building.is_some() { Builtin::Building } else { Builtin::MapPin };
+            PopupItem::new(i.to_string(), &p.name).description(&p.about).icon(glyph)
+        });
+        let nothing = if found.failed {
+            "The place search can't be reached. Try again in a moment.".to_string()
+        } else {
+            format!("Nothing found for “{}”. Try street, number and city.", found.words)
+        };
+        PopupList::new("found", "find", "Places", items.collect())
+            .empty_text(nothing)
+            .on_choose(|s: &mut App, a, at| s.visit(a, at.parse().expect("the ids are numbers")))
+            .on_dismiss(|s: &mut App| {
+                if let Some(e) = &mut s.editor {
+                    e.find.found = None;
+                }
+            })
+            .build(cx)
+            .w(FIND_WIDTH)
+    });
+    el().w(FIND_WIDTH).shrink(1.0).child(field.build(cx)).children(list)
+}
+
+/// What can be done now about where the buildings are.
+fn action(e: &Editor, m: &SiteMap, cx: &Cx) -> Option<El<App>> {
+    let t = cx.theme();
+    let button = |key: String, label: &str| {
+        Button::new(key, label).variant(ButtonVariant::Ghost).size(ButtonSize::XSmall)
+    };
+    let place = |key: String, label: &str, id: i64| {
+        button(key, label).on_press(move |s: &mut App, a| s.start_placing(a, id)).build(cx)
+    };
+    let said = |said: String| words(said, cx).max_lines(1).shrink(1.0);
+    // Words at the end of the plate have as much room there as at its start.
+    let last = |words: String| said(words).margin_end(WORDS - ROUND);
+    let of = |id| m.site().buildings.iter().find(move |b| b.id == id);
+    let on_map = |id| m.spots().iter().any(|s| s.building == id);
+    let chosen = e.chosen_building().and_then(of);
+
+    let parts = if e.writing {
+        vec![last("Saving the place…".into())]
+    } else if let Some(b) = e.placing.and_then(of) {
+        let ask = if m.detailed() {
+            format!("Click the building that is {}.", b.name)
+        } else {
+            format!("Click where {} is.", b.name)
+        };
+        let id = b.id;
+        let cancel = button("place-cancel".into(), "Cancel")
+            .on_press(move |s: &mut App, _| s.choose(Some(id)));
+        vec![said(ask), cancel.build(cx)]
+    } else if m.picked().is_some() {
+        let add = button("add".into(), "Add to the site").icon(Builtin::Plus);
+        vec![said("Not one of your buildings.".into()), add.on_press(App::add_picked).build(cx)]
+    } else if let Some(b) = chosen.filter(|b| !on_map(b.id)) {
+        let ask = said(format!("{} is not on the map yet.", b.name));
+        vec![ask, place("place".into(), "Place it", b.id)]
+    } else if let Some(b) = chosen {
+        vec![said(b.name.clone()), place("place".into(), "Move", b.id)]
+    } else {
+        let missing: Vec<_> = unplaced(m.site()).collect();
+        if missing.is_empty() {
+            return None;
+        }
+        let mut parts = vec![said("Not on the map:".into()).shrink(0.0)];
+        parts.extend(
+            missing
+                .iter()
+                .take(UNPLACED_SHOWN)
+                .map(|b| place(format!("place-{}", b.id), &b.name, b.id)),
+        );
+        if missing.len() > UNPLACED_SHOWN {
+            parts.push(last(format!("and {} more", missing.len() - UNPLACED_SHOWN)));
+        }
+        parts
+    };
+    Some(
+        row()
+            .key("map-action")
+            .role(Role::Status)
+            .align(Align::Center)
+            .shrink(1.0)
+            .h(24.0 + ROUND * 2.0)
+            .gap(ROUND)
+            .pad(ROUND)
+            .pad_start(WORDS)
+            .fill(t.colors.raised)
+            .border(1.0, t.colors.line)
+            .radius(t.radii.small + ROUND)
+            .children(parts),
+    )
 }
 
 fn zoom_buttons(cx: &Cx) -> El<App> {
@@ -179,18 +282,17 @@ fn zoom_buttons(cx: &Cx) -> El<App> {
             .on_press(move |s: &mut App, a| s.on_map(a, |m| m.zoom(factor, None, true)))
             .build(cx)
     };
-    let gap = 3.0;
     let t = cx.theme();
     col()
         .key("zoom")
         .role(Role::Group)
         .label("Zoom")
         .shrink(0.0)
-        .pad(gap)
-        .gap(gap)
+        .pad(ROUND)
+        .gap(ROUND)
         .fill(t.colors.raised)
         .border(1.0, t.colors.line)
-        .radius(t.radii.small + gap)
+        .radius(t.radii.small + ROUND)
         .child(button("zoom-in", "Zoom in", Builtin::Plus, 2.0))
         .child(button("zoom-out", "Zoom out", Builtin::Minus, 0.5))
 }
@@ -219,7 +321,11 @@ pub fn map(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
         }
     };
     let chosen = e.chosen_building();
-    map.borrow_mut().show((canvas.w, canvas.h), cx.scale(), t.scheme.is_dark(), chosen);
+    {
+        let mut m = map.borrow_mut();
+        m.stand_still(cx.reduced_motion());
+        m.show((canvas.w, canvas.h), cx.scale(), t.scheme.is_dark(), chosen);
+    }
     let m = map.borrow();
     // Read so that this view runs again when the map says something new.
     let _ = cx.video(&m.film);
@@ -234,7 +340,7 @@ pub fn map(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
         .size(canvas.w, canvas.h)
         .fit(ImageFit::Fill)
         .fill(t.colors.sunken) // until its first frame
-        .cursor(Cursor::Grab)
+        .cursor(if e.placing.is_some() { Cursor::Crosshair } else { Cursor::Grab })
         .focusable()
         .on_drag_with(on_drag)
         .on_wheel_with(|s: &mut App, a, e: WheelEvent| {
@@ -269,8 +375,9 @@ pub fn map(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
         .max_w(canvas.w - INSET * 2.0)
         .align(Align::Start)
         .gap(INSET / 2.0)
-        .children(note)
-        .children(missing(&m, cx));
+        .child(find(e, cx))
+        .children(action(e, &m, cx))
+        .children(note);
     let foot = row()
         .absolute()
         .right(INSET)
@@ -282,7 +389,8 @@ pub fn map(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
     let trouble = m.trouble().map(|why| {
         let width = (canvas.w - 24.0).min(420.0);
         el().absolute()
-            .top(INSET * 2.0 + 24.0 * 2.0 + INSET / 2.0) // under both lines of `head`
+            // Under the search and the line below it: `note` is not there now.
+            .top(INSET * 2.0 + InputSize::Small.height() + INSET / 2.0 + 24.0 + ROUND * 2.0)
             .left((canvas.w - width) / 2.0)
             .w(width)
             .radius(t.radii.medium)
