@@ -1,7 +1,6 @@
 // Adapted from oh-my-pi collab-web packages/collab-web/src/components/transcript/Transcript.tsx (MIT, © Mario Zechner / Stencil Labs)
 /**
- * Pure transcript helpers: tail-lock geometry, 100-row windowing, and
- * toolCall ↔ toolResult / activeTools pairing.
+ * Pure transcript helpers: 100-row windowing, and toolCall ↔ toolResult / activeTools pairing.
  */
 
 import type {
@@ -14,39 +13,6 @@ import type {
 
 /** Rows mounted at the tail; older rows mount a window at a time from the top. */
 export const TRANSCRIPT_WINDOW = 100
-
-/** Distance from the bottom (px) that keeps auto-follow armed. */
-export const TAIL_LOCK_PX = 40
-
-export interface ScrollGeometry {
-  scrollHeight: number
-  scrollTop: number
-  clientHeight: number
-}
-
-export interface TailLock {
-  current: boolean
-}
-
-/** True when the viewport sits within `thresholdPx` of the scroll bottom. */
-export function isNearBottom(element: ScrollGeometry, thresholdPx = TAIL_LOCK_PX): boolean {
-  return element.scrollHeight - element.scrollTop - element.clientHeight <= thresholdPx
-}
-
-/** Scroll to the tail while locked; `force` re-arms the lock (e.g. Jump to latest). */
-export function followTranscriptTail(
-  element: { scrollTop: number; scrollHeight: number },
-  lock: TailLock,
-  force = false,
-): void {
-  if (force) lock.current = true
-  if (lock.current) element.scrollTop = element.scrollHeight
-}
-
-/** Re-derive the lock from current scroll geometry. */
-export function updateTranscriptTailLock(element: ScrollGeometry, lock: TailLock): void {
-  lock.current = isNearBottom(element)
-}
 
 /**
  * First index of the mounted window.
@@ -138,20 +104,6 @@ export function pairToolCall(
     args,
     running: !result && act !== undefined,
   }
-}
-
-/** Show Jump-to-latest when the reader is unlocked and the tail advanced. */
-export function shouldShowJumpToLatest(opts: {
-  following: boolean
-  entryCount: number
-  baselineEntryCount: number
-  hasStream: boolean
-  baselineHadStream: boolean
-}): boolean {
-  if (opts.following) return false
-  if (opts.entryCount > opts.baselineEntryCount) return true
-  if (opts.hasStream && !opts.baselineHadStream) return true
-  return false
 }
 
 /**

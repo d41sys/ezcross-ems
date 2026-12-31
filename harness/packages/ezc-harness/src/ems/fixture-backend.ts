@@ -14,6 +14,7 @@ import {
 	type CatalogModel,
 	type Dataset,
 	type EdaProfile,
+	type ExperimentRecord,
 	type ForecastRun,
 	type ForecastTask,
 	type JobKind,
@@ -211,6 +212,8 @@ export interface FakeBackend {
 	audit: Map<string, Array<{ seq: number; entry: unknown }>>;
 	/** Durable job records by job_id for `/jobs`, `/jobs/{id}`, `/jobs/{id}/cancel`. */
 	jobs: Map<string, JobRecord>;
+	/** Newest first, as `GET /experiments` returns them. */
+	experiments: ExperimentRecord[];
 }
 
 /** In-memory `/api/v1` covering the endpoints the EMS tools call. */
@@ -230,6 +233,7 @@ export function fakeBackend(): FakeBackend {
 		papers: { query: "", retriever: "hybrid+ce", estimated_tokens: 0, papers: [], also_matched: [] },
 		audit: new Map(),
 		jobs: new Map(),
+		experiments: [],
 		fetch: async (input, init) => {
 			const url = new URL(input);
 			const path = url.pathname.slice("/api/v1".length);
@@ -242,6 +246,12 @@ export function fakeBackend(): FakeBackend {
 
 			if (method === "GET" && path === "/datasets") return json(200, state.datasets);
 			if (method === "GET" && path === "/forecast-tasks") return json(200, state.tasks);
+			if (method === "GET" && path === "/experiments") return json(200, state.experiments.slice(0, Number(url.searchParams.get("limit") ?? 50)));
+			const experimentMatch = /^\/experiments\/(\d+)$/.exec(path);
+			if (method === "GET" && experimentMatch) {
+				const experiment = state.experiments.find(e => e.id === Number(experimentMatch[1]));
+				return experiment ? json(200, experiment) : json(404, { detail: "Experiment not found" });
+			}
 			if (method === "GET" && path === "/forecast-tasks/model-catalog") return json(200, state.catalog);
 			if (method === "POST" && path === "/regulation/search") {
 				if (!state.regulation) return json(503, { detail: "EU-law search is not available: ragkit is not installed" });

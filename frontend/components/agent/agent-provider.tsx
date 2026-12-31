@@ -591,6 +591,17 @@ export function useAgentToken(): string | null {
   return useContext(AgentContext)?.token ?? null
 }
 
+/** Sends a question, or queues it while the agent is at work; `null` where there is no agent to ask. */
+export function useAgentAsk(): ((text: string) => void) | null {
+  const agent = useContext(AgentContext)
+  if (!agent) return null
+  const { pending, hasPendingApproval, enqueue, send } = agent
+  return text => {
+    if (pending || hasPendingApproval) enqueue(text)
+    else void send(text)
+  }
+}
+
 export function useAgent() {
   const ctx = useContext(AgentContext)
   if (!ctx) throw new Error('useAgent must be used within AgentProvider')

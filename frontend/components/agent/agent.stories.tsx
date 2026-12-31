@@ -4,7 +4,7 @@ import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 import { SlidersHorizontal } from '@/components/ui/solar-icons'
 import { Button, CodeBlock, Text } from '@/components/ui'
 import { codexModel } from './__fixtures__/model'
-import type { AgentFrame, AgentContextUsage, AgentModel } from '@/lib/agent/frames'
+import type { AgentFrame, AgentContextUsage, AgentModel, ToolResultMessage } from '@/lib/agent/frames'
 import { agentMessageToWire } from '@/lib/agent/rest-source'
 import { AgentStore } from '@/lib/agent/store'
 import { useAgentStore } from '@/lib/agent/use-agent-store'
@@ -25,6 +25,7 @@ import type { SpecialistSnapshot } from '@/lib/agent/frames'
 import { StructuredInputCards } from './structured-input-cards'
 import { ToolCallList, ToolView, type ToolViewProps } from './tool-render/tool-view'
 import { AgentMarkdown } from './agent-markdown'
+import { ToolResultsContext } from './answer-ui/tool-results'
 import {
   allCompletedEvents,
   approval,
@@ -1139,6 +1140,88 @@ export const MarkdownTable: Story = {
   },
 }
 
+const dispatchRead: ToolResultMessage = {
+  role: 'toolResult',
+  id: 'r-dispatch',
+  toolCallId: 'call-dispatch',
+  toolName: 'get_experiment',
+  content: [],
+  isError: false,
+  timestamp: 0,
+  details: {
+    outcome: 'ok',
+    data: {
+      experiment_id: 40,
+      name: 'Winter day',
+      dispatch: {
+        peak_import_kw: 14.268,
+        peak_import_at: '18:15',
+        period_minutes: 60,
+        periods: Array.from({ length: 24 }, (_, hour) => {
+          const demand = 3 + 9 * Math.exp(-((hour - 18.5) ** 2) / 6)
+          const solar = Math.max(0, 1.2 * Math.sin(((hour - 8) / 9) * Math.PI))
+          const charge = hour >= 2 && hour <= 5 ? 1.6 : 0
+          const discharge = hour >= 17 && hour <= 19 ? 2.4 : 0
+          return {
+            from: `${String(hour).padStart(2, '0')}:00`,
+            demand_kw: demand,
+            pv_kw: solar,
+            battery_charge_kw: charge,
+            battery_discharge_kw: discharge,
+            grid_import_kw: Math.max(0, demand - solar + charge - discharge),
+            grid_export_kw: 0,
+          }
+        }),
+      },
+    },
+  },
+}
+
+/** Every part the agent can draw in an answer, between its text. */
+export const AnswerInterface: Story = {
+  decorators: [narrow],
+  render: () => (
+    <ToolResultsContext.Provider value={new Map([[dispatchRead.toolCallId, dispatchRead]])}>
+      <AgentMarkdown
+        text={[
+          'The site bought **97.8 kWh** and its peak did not move: the batteries are empty before the evening starts.',
+          '',
+          '```openui-lang',
+          'root = View([figures, chart, shares, prices, risk])',
+          'figures = Stats([bought, peak, solar])',
+          'bought = Stat("Grid import", 97.7775, "kWh")',
+          'peak = Stat("Highest import", 14.2683, "kW", "at 18:15")',
+          'solar = Stat("Own solar used", 100, "%")',
+          'chart = Dispatch(40)',
+          'shares = Bars("Demand per building", "kWh", [{name: "Building 3", value: 41.2, highlight: true}, {name: "Building 7", value: 30.4}, {name: "Building 1", value: 18.9}])',
+          'prices = Lines("Import price", "€/MWh", ["00:00", "06:00", "12:00", "18:00", "23:00"], [{name: "Price", values: [62, 81, 74, 128, 70]}])',
+          'risk = Callout("warning", "The peak is not limited", "Without a peak price the batteries follow the energy price only.")',
+          '```',
+          '',
+          'The batteries charge at night, when power is cheapest.',
+          '',
+          '```openui-lang',
+          'root = View([next])',
+          'next = FollowUps(["Which building causes the peak?", "Compare EXP-40 with my other runs"])',
+          '```',
+        ].join('\n')}
+      />
+    </ToolResultsContext.Provider>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(await canvas.findByRole('slider', { name: 'Dispatch of EXP-40, 00:00 to 23:00' })).toBeInTheDocument()
+    const dispatch = canvas.getByRole('region', { name: 'Dispatch of EXP-40' })
+    const height = dispatch.getBoundingClientRect().height
+    await userEvent.hover(canvas.getByRole('slider', { name: 'Dispatch of EXP-40, 00:00 to 23:00' }))
+    await expect(within(dispatch).getAllByText(/^-?\d+\.\d$/)).toHaveLength(4)
+    await expect(dispatch.getBoundingClientRect().height).toBe(height)
+    await expect(canvas.getByRole('note')).toHaveTextContent('The peak is not limited')
+    await expect(canvas.getByRole('list', { name: 'Follow-up questions' })).toBeInTheDocument()
+    await expect(canvasElement.textContent).not.toContain('View(')
+  },
+}
+
 /* ── Store replay ───────────────────────────────────────────────────── */
 
 function StoreReplayDemo() {
@@ -1189,7 +1272,7 @@ export const StoreReplay: Story = {
 
 /* ── Transcript (F4) ────────────────────────────────────────────────── */
 
-/** A longer reply arrives in uneven bursts; the drawer reveals it at a steady pace with an inline caret. */
+/** A longer reply arrives in uneven bursts; the drawer reveals it at a steady pace. */
 function DrawerStreamingDemo() {
   const [store] = useState(() => new AgentStore())
   const [source] = useState(() => fixtureSource(realisticStreamScript))
@@ -1205,14 +1288,14 @@ export const DrawerStreaming: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
     await waitFor(() => expect(canvasElement.querySelector('[data-role="assistant"] ol li')).not.toBeNull(), { timeout: 8000 })
-    await expect(canvasElement.querySelectorAll('[data-slot="agent-caret"]')).toHaveLength(1)
+    await expect(canvas.getByRole('status', { name: 'Working…' })).toBeInTheDocument()
     await waitFor(
-      () => expect(canvas.getByText(/peak-import difference comes from the strategy alone/)).toBeInTheDocument(),
+      () => expect(canvasElement.querySelector('[data-role="assistant"]')).toHaveTextContent(/peak-import difference comes from the strategy alone/),
       { timeout: 8000 },
     )
     const turn = canvasElement.querySelector('[data-role="assistant"]')!
     await expect(turn.querySelector('strong')?.textContent).toBe('Amsterdam-Noord')
-    await waitFor(() => expect(canvasElement.querySelector('[data-slot="agent-caret"]')).toBeNull(), { timeout: 8000 })
+    await waitFor(() => expect(canvas.queryByRole('status', { name: 'Working…' })).toBeNull(), { timeout: 8000 })
   },
 }
 
@@ -1312,19 +1395,14 @@ function DrawerStreamingPauseDemo() {
   )
 }
 
-/** The reply stalls for 1.5s after the first list item: the caret dot fades in and breathes, then leaves at message end. */
+/** The reply stalls for 1.5s after the first list item: the working mark stays under the text, then leaves at the end. */
 export const DrawerStreamingPause: Story = {
   render: () => <DrawerStreamingPauseDemo />,
   play: async ({ canvasElement }) => {
-    await waitFor(
-      () => {
-        const caret = canvasElement.querySelector('[data-slot="agent-caret"]')
-        expect(caret).not.toBeNull()
-        expect(Number(getComputedStyle(caret!).opacity)).toBeGreaterThan(0.3)
-      },
-      { timeout: 8000 },
-    )
-    await waitFor(() => expect(canvasElement.querySelector('[data-slot="agent-caret"]')).toBeNull(), { timeout: 10000 })
+    const canvas = within(canvasElement)
+    await waitFor(() => expect(canvasElement.querySelector('[data-role="assistant"] ol li')).not.toBeNull(), { timeout: 8000 })
+    await expect(canvas.getByRole('status', { name: 'Working…' })).toBeVisible()
+    await waitFor(() => expect(canvas.queryByRole('status', { name: 'Working…' })).toBeNull(), { timeout: 10000 })
   },
 }
 
@@ -1441,9 +1519,9 @@ export const DrawerStopReason: Story = {
   render: () => <DrawerStopReasonDemo />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await expect(canvas.getByText('error')).toBeInTheDocument()
-    await expect(canvas.getByText('aborted')).toBeInTheDocument()
-    await expect(canvas.getByText('length')).toBeInTheDocument()
+    await expect(canvas.getByText('Failed')).toBeInTheDocument()
+    await expect(canvas.getByText('Stopped')).toBeInTheDocument()
+    await expect(canvas.getByText('Cut off at the length limit')).toBeInTheDocument()
     await expect(canvas.getByText('HiGHS infeasible')).toBeInTheDocument()
     await expect(canvasElement.querySelectorAll('[data-slot=stop-chip]')).toHaveLength(3)
   },
@@ -1597,11 +1675,13 @@ const OUTCOME_CASES = [
   { outcome: 'ok', hint: undefined },
   { outcome: 'blocked', hint: 'Plan not approved yet.' },
   { outcome: 'infeasible', hint: 'Grid limit 300 kW is below the base load.' },
+  { outcome: 'not_found', hint: 'Nothing the user can see has this id.' },
+  { outcome: 'refused', hint: 'Give both test_start and test_end, or neither.' },
   { outcome: 'failed', hint: 'Solver timed out after 120 s.' },
   { outcome: 'not_better_than_baseline', hint: 'Peak 631 kW vs baseline 630 kW.' },
 ] as const
 
-/** All five envelope outcomes: ok → done, blocked/infeasible → warning, failed → failed, not better → warning + chip. */
+/** Every envelope outcome: ok → done, failed → failed, the rest → warning + chip. */
 export const ToolOutcomes: Story = {
   decorators: [narrow],
   render: () => (
@@ -1618,7 +1698,7 @@ export const ToolOutcomes: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    for (const label of ['Success', 'Blocked', 'Infeasible', 'Failed', 'Not better than baseline']) {
+    for (const label of ['Success', 'Blocked', 'Infeasible', 'Not found', 'Request refused', 'Failed', 'Not better than baseline']) {
       await expect(canvas.getByRole('button', { name: `Tool call: forecast_pipeline (${label})` })).toBeInTheDocument()
     }
     await expect(canvas.getByText('not better than baseline')).toBeInTheDocument()

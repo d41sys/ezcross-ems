@@ -131,14 +131,14 @@ describe('forecast_pipeline card: refusals and failures', () => {
     expect(screen.queryByText(/Fix the block issues/)).not.toBeInTheDocument()
   })
 
-  it('infeasible: shows the HTTP status and the backend detail', () => {
-    renderCard('infeasible')
+  it('not found: shows the HTTP status and the backend detail', () => {
+    renderCard('not_found')
     expect(screen.getByText('Request refused (HTTP 404)')).toBeInTheDocument()
     expect(screen.getByText('Forecast task not found')).toBeInTheDocument()
   })
 
-  it('infeasible: prints a structured detail as capped JSON', () => {
-    renderCard('infeasible', envelope => ({ ...envelope, data: { status: 422, detail: [{ loc: ['body', 'task_id'], msg: 'value is not a valid integer' }] } }))
+  it('refused: prints a structured detail as capped JSON', () => {
+    renderCard('not_found', envelope => ({ ...envelope, outcome: 'refused', data: { status: 422, detail: [{ loc: ['body', 'task_id'], msg: 'value is not a valid integer' }] } }))
     expect(screen.getByText('Request refused (HTTP 422)')).toBeInTheDocument()
     expect(screen.getByText(/value is not a valid integer/)).toBeInTheDocument()
   })

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { Alert, Badge, BarList, CardStat, Link, TickRuler, Text } from '@/components/ui'
 import { formatNumber } from '@/lib/formatters'
 import { GenericBody } from '../generic'
-import { TOOL_OUTCOMES, safeStringify } from '../outcome'
+import { TOOL_OUTCOMES, safeStringify, toolOutcome } from '../outcome'
 import { InvalidArg, SummaryText } from '../parts'
 import type { ToolRenderProps, ToolRenderer } from '../types'
 
@@ -37,7 +37,7 @@ const PipelineDataSchema = z
     task_id: z.number().int().optional(),
     action_taken: z.boolean().optional(),
     experiment_id: z.number().int().optional(),
-    /** Run status on a run/wait result; the HTTP status on `infeasible`. */
+    /** Run status on a run/wait result; the HTTP status on `not_found` and `refused`. */
     status: z.union([z.string(), z.number()]).optional(),
     detail: z.unknown().optional(),
     requested_model: z.string().optional(),
@@ -150,7 +150,7 @@ function Blocked({ issues }: { issues: readonly Issue[] }) {
   )
 }
 
-function Infeasible({ data }: { data: PipelineData }) {
+function Refused({ data }: { data: PipelineData }) {
   const detail = data.detail === undefined || data.detail === null ? '' : safeStringify(data.detail, 600)
   return (
     <Alert
@@ -310,7 +310,8 @@ function PipelineBody(props: ToolRenderProps) {
       </>
     )
   }
-  const { outcome, data, units, hint } = parsed.data
+  const { data, units, hint } = parsed.data
+  const outcome = toolOutcome(props.result)
   const args = PipelineArgsSchema.safeParse(props.args)
   const taskId = data.task_id ?? (args.success ? args.data.task_id : undefined)
   const runHref =
@@ -321,7 +322,7 @@ function PipelineBody(props: ToolRenderProps) {
   return (
     <>
       {outcome === 'blocked' && <Blocked issues={data.issues ?? []} />}
-      {outcome === 'infeasible' && <Infeasible data={data} />}
+      {(outcome === 'not_found' || outcome === 'refused') && <Refused data={data} />}
       {outcome === 'failed' && <Failed data={data} />}
       {(outcome === 'ok' || outcome === 'not_better_than_baseline') && <Result data={data} units={units} />}
       {runHref && (

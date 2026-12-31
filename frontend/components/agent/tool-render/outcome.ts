@@ -7,10 +7,12 @@ import { z } from 'zod'
 import type { AgentStatusTone } from '../agent-primitives'
 import type { ToolResultLike, ToolStatus } from './types'
 
-export const TOOL_OUTCOMES = ['ok', 'infeasible', 'failed', 'not_better_than_baseline', 'blocked'] as const
+export const TOOL_OUTCOMES = ['ok', 'infeasible', 'not_found', 'refused', 'failed', 'not_better_than_baseline', 'blocked'] as const
 export type ToolOutcome = (typeof TOOL_OUTCOMES)[number]
 
 const EnvelopeSchema = z.object({ outcome: z.enum(TOOL_OUTCOMES), data: z.unknown().optional() })
+/** Conversations saved before `not_found` and `refused` existed hold a refused request as `infeasible` with its HTTP status. */
+const SavedRefusalSchema = z.object({ outcome: z.literal('infeasible'), data: z.object({ status: z.number() }) })
 const DurationSchema = z.object({ duration_s: z.number().nonnegative() })
 const PartialContentSchema = z.object({ content: z.array(z.object({ type: z.string() }).passthrough()) })
 
@@ -20,6 +22,8 @@ export function toolStatus(running: boolean, result: ToolResultLike | undefined)
 }
 
 export function toolOutcome(result: ToolResultLike | undefined): ToolOutcome | undefined {
+  const saved = SavedRefusalSchema.safeParse(result?.details)
+  if (saved.success) return saved.data.data.status === 404 ? 'not_found' : 'refused'
   const parsed = EnvelopeSchema.safeParse(result?.details)
   return parsed.success ? parsed.data.outcome : undefined
 }
@@ -39,6 +43,8 @@ const OUTCOME_TONE: Record<ToolOutcome, AgentStatusTone> = {
   ok: 'done',
   blocked: 'warning',
   infeasible: 'warning',
+  not_found: 'warning',
+  refused: 'warning',
   failed: 'failed',
   not_better_than_baseline: 'warning',
 }
@@ -56,6 +62,8 @@ const OUTCOME_LABEL: Record<ToolOutcome, string> = {
   ok: 'Success',
   blocked: 'Blocked',
   infeasible: 'Infeasible',
+  not_found: 'Not found',
+  refused: 'Request refused',
   failed: 'Failed',
   not_better_than_baseline: 'Not better than baseline',
 }

@@ -73,6 +73,7 @@ export {
 export * from "./ems/backend.ts";
 export * from "./ems/preflight.ts";
 export * from "./ems/fixture-backend.ts";
+export { experimentTools, type ExperimentToolDeps } from "./ems/experiment-tools.ts";
 export { forecastTools, type ForecastToolDeps } from "./ems/forecast-tools.ts";
 export {
 	CancelJobInputSchema,

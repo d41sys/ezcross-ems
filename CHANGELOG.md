@@ -4,7 +4,14 @@
 
 ### Features
 
+* **agent:** answers can hold real interface: key figures, the dispatch chart of an experiment, line and bar charts, a warning, and follow-up questions you send with one click. The dispatch chart takes its numbers from the result the agent read, not from what the agent wrote (#550).
+* **agent:** an answer is written out smoothly. Words fade in one after another, a table grows by whole rows without moving its columns, the view glides along, and a new question goes to the top of the chat (#550).
+* **agent:** copy an answer with one click. Its charts and key figures are copied as Markdown tables and lists (#550).
+* **agent:** read the values of a chart in the chat with the arrow keys, and hear from a screen reader when the agent works, writes, asks or is done, instead of every word (#550).
+* **agent:** when a part of an answer cannot be drawn, the answer says so and shows what the agent wrote. A missing value in a chart is a gap, not 0 (#550).
+* **agent:** text you mark in the final answer stays marked while it is written and when it is finished, and the view holds still (#550).
 * **agent:** new look for the agent chat. It floats on the map as a conversation and a composer, and the map keeps its size when the chat opens. The steps of a run fold under one line when it has answered, a finished forecast is shown as a card with its chart, and one open question is answered with one click. An approval lists what the tool will run with (#543).
+* **agent:** the agent reads experiments by their number (EXP-40): KPIs, solver result, and for an optimisation the hourly dispatch, energy per building and the peak. It also lists your experiments to compare them (#547).
 * **agent:** `search_papers` returns `also_matched`, the papers that matched but did not fit the token budget, and searches inside one of them with `reference_id`, so a paper hidden by a long paper that filled the budget is listed and the agent can search inside it (ragkit 0.5.0, #288).
 
 ### Performance
@@ -17,6 +24,7 @@
 * **environments:** delete a building, an energy community or an environment that has simulations; its simulations go with it. Before, the request failed. The site editor asks first and says how many experiments are lost.
 * **api:** apply the scopes of personal access tokens. A token without the `write` scope gets 403 on every request that is not a read, including calculations sent with POST. Managing access tokens, changing the password and opening an assistant connection need a signed-in session.
 * **runs:** apply a row's PV factor once in building runs, so battery, import and export follow the PV series saved with the run. Earlier runs with a PV factor other than 1 keep their saved numbers; run them again to correct them.
+* **agent:** a step whose request was refused no longer reads as "infeasible". It says "not found" or "request refused" (#547).
 * **agent:** a run with Codex goes on when Codex looks for MCP resources. Before, it ended with "Codex tried to use its own tool". (#545)
 * **agent:** keep provider stores and default transports in lazy state, with transport-owned conversation IDs and post-commit auth synchronization, avoiding render-time ref access under the upgraded React hooks lint rules.
 * **agent:** preserve warning and failure outcomes for tool envelopes without a data payload after the Zod update.

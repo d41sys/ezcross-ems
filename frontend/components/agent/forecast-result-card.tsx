@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useMemo, useState, type PointerEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Badge, Link, Skeleton, Text } from '@/components/ui'
 import {
   normalizeForecastRows,
@@ -12,6 +12,7 @@ import { getExperimentResults } from '@/lib/api/experiments'
 import { formatNumber } from '@/lib/formatters'
 import { cn } from '@/lib/utils'
 import { useAgentToken } from './agent-provider'
+import { LineChart, type LineSeries } from './line-chart'
 import type { ForecastResult } from './tool-render/forecast-result'
 
 const VERDICT = {
@@ -52,96 +53,18 @@ function useSeries(experimentId: number): Series {
   return loaded?.id === experimentId ? loaded.points : 'loading'
 }
 
-const W = 100
-const H = 40
-
-/** Forecast over measured, drawn once from left to right. The pointer reads both values at one time. */
 function SeriesChart({ points }: { points: readonly ForecastPoint[] }) {
-  const gradient = useId()
-  const [at, setAt] = useState<number | null>(null)
-  const { forecast, measured } = useMemo(() => {
-    let low = Infinity
-    let high = -Infinity
-    for (const { actual, forecasted } of points) {
-      low = Math.min(low, actual, forecasted)
-      high = Math.max(high, actual, forecasted)
-    }
-    const span = high - low || 1
-    const line = (key: 'actual' | 'forecasted') =>
-      points
-        .map((point, i) => `${((i / (points.length - 1)) * W).toFixed(2)} ${(H - 1 - ((point[key] - low) / span) * (H - 3)).toFixed(2)}`)
-        .join('L')
-    return { forecast: line('forecasted'), measured: line('actual') }
-  }, [points])
-
-  const point = at === null ? null : points[at]
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const box = event.currentTarget.getBoundingClientRect()
-    const share = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width))
-    setAt(Math.round(share * (points.length - 1)))
-  }
-
-  return (
-    <figure className="flex flex-col gap-2">
-      <figcaption className="flex h-4 items-center gap-3">
-        <LegendItem label="Forecast" value={point?.forecasted} swatch="bg-(--accent-text)" />
-        <LegendItem label="Measured" value={point?.actual} swatch="bg-(--text-muted)" />
-      </figcaption>
-      <div className="relative h-28" onPointerMove={onPointerMove} onPointerLeave={() => setAt(null)}>
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          preserveAspectRatio="none"
-          fill="none"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-          role="img"
-          aria-label={`Forecast and measured values, ${points[0]!.t} to ${points.at(-1)!.t}`}
-          className="agent-wipe size-full"
-        >
-          <defs>
-            <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="var(--accent-text)" stopOpacity="0.28" />
-              <stop offset="1" stopColor="var(--accent-text)" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-          <path d={`M0 ${H}L${forecast}L${W} ${H}Z`} fill={`url(#${gradient})`} />
-          <path d={`M${measured}`} stroke="var(--text-muted)" vectorEffect="non-scaling-stroke" />
-          <path d={`M${forecast}`} stroke="var(--accent-text)" vectorEffect="non-scaling-stroke" />
-        </svg>
-        {at !== null && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 w-px bg-(--border-strong)"
-            style={{ left: `${(at / (points.length - 1)) * 100}%` }}
-          />
-        )}
-      </div>
-      <Text as="div" size="xs" tone="muted" className="flex h-4 items-center justify-between tabular-nums">
-        {point ? (
-          <span>{point.t}</span>
-        ) : (
-          <>
-            <span>{points[0]!.t}</span>
-            <span>{points.at(-1)!.t}</span>
-          </>
-        )}
-      </Text>
-    </figure>
+  const { x, series } = useMemo(
+    () => ({
+      x: points.map(point => point.t),
+      series: [
+        { name: 'Measured', color: 'var(--text-muted)', values: points.map(point => point.actual) },
+        { name: 'Forecast', color: 'var(--accent-text)', values: points.map(point => point.forecasted), area: true },
+      ] satisfies LineSeries[],
+    }),
+    [points],
   )
-}
-
-function LegendItem({ label, value, swatch }: { label: string; value: number | undefined; swatch: string }) {
-  return (
-    <Text as="span" size="xs" tone="soft" className="flex items-center gap-1.5 whitespace-nowrap">
-      <span aria-hidden="true" className={cn('h-0.5 w-3 rounded-full', swatch)} />
-      {label}
-      {value !== undefined && (
-        <Text as="span" size="xs" weight="medium" className="tabular-nums">
-          {formatNumber(value, 1)}
-        </Text>
-      )}
-    </Text>
-  )
+  return <LineChart x={x} series={series} label="Forecast and measured values" />
 }
 
 /** A finished forecast run: its error, how that compares with the nomination, and the series itself. */
@@ -188,7 +111,7 @@ export function ForecastResultCard({ result }: { result: ForecastResult }) {
         )}
       </div>
 
-      {series === 'loading' ? <Skeleton className="h-40 rounded-md" /> : series && <SeriesChart points={series} />}
+      {series === 'loading' ? <Skeleton className="h-44 rounded-md" /> : series && <SeriesChart points={series} />}
 
       {details.length > 0 && (
         <Text as="p" size="xs" tone="muted" className="tabular-nums">

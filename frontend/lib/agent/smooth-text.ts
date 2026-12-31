@@ -3,53 +3,50 @@
  *
  * Model deltas arrive in bursts (one word, then forty characters, then a pause).
  * Rendering them as they land makes the text jump. Instead the UI reveals the
- * received text at a steady rate: whenever more text arrives, the rate is reset
- * so the whole backlog drains linearly in about {@link DRAIN_MS} (never slower
- * than {@link MIN_CPS}). Same idea as the AI SDK's `smoothStream`, on the client.
+ * received text about {@link DRAIN_MS} behind the stream, at a speed that eases
+ * towards what the backlog calls for, so a burst or a pause changes the speed
+ * and not the text. Same idea as the AI SDK's `smoothStream`, on the client.
  */
 
 /** Slowest reveal rate, characters per second. */
-export const MIN_CPS = 90
+const MIN_CPS = 60
 /** Fastest reveal rate, characters per second. */
 const MAX_CPS = 2400
-/** Target time to drain whatever is buffered. */
-export const DRAIN_MS = 350
+/** How far the reveal runs behind what has arrived. */
+export const DRAIN_MS = 450
+/** Time in which the speed follows a change of the backlog. */
+const EASE_MS = 220
+/** A run without a space that is longer than this is not a word to wait for (URLs, languages without spaces). */
+const LONGEST_WORD = 32
 
 export interface RevealState {
-  /** Characters of the target currently shown. */
+  /** Characters of the target passed so far, with their fraction. */
   shown: number
-  /** Fractional characters carried to the next frame. */
-  carry: number
-  /** Target length the current rate was computed for. */
-  target?: number
   /** Current rate, characters per second. */
-  cps?: number
+  cps: number
+}
+
+export const REVEAL_START: RevealState = { shown: 0, cps: MIN_CPS }
+
+/** Advances the reveal by one frame. `shown` never exceeds `targetLength` and never decreases. */
+export function stepReveal({ shown, cps }: RevealState, targetLength: number, dtMs: number): RevealState {
+  const backlog = targetLength - shown
+  if (backlog <= 0) return { shown, cps }
+  const wanted = Math.min(MAX_CPS, Math.max(MIN_CPS, (backlog * 1000) / DRAIN_MS))
+  const speed = cps + (wanted - cps) * (1 - Math.exp(-dtMs / EASE_MS))
+  return { shown: Math.min(targetLength, shown + (speed * dtMs) / 1000), cps: speed }
 }
 
 /**
- * Advance the reveal by one frame.
- * `shown` never exceeds `targetLength` and never decreases.
+ * Where the drawn text ends when the reveal stands at `shown`: after the last word it has passed.
+ * The word at the end of the received text may still grow, so it waits unless the text is `complete`.
  */
-export function stepReveal(state: RevealState, targetLength: number, dtMs: number): RevealState {
-  const backlog = targetLength - state.shown
-  if (backlog <= 0) return { shown: Math.max(state.shown, 0), carry: 0, target: targetLength, cps: state.cps }
-  const cps =
-    state.target === targetLength && state.cps !== undefined
-      ? state.cps
-      : Math.min(MAX_CPS, Math.max(MIN_CPS, (backlog * 1000) / DRAIN_MS))
-  const budget = state.carry + (cps * Math.max(dtMs, 0)) / 1000
-  const whole = Math.floor(budget)
-  const shown = Math.min(targetLength, state.shown + whole)
-  return { shown, carry: shown === targetLength ? 0 : budget - whole, target: targetLength, cps }
-}
-
-/** End of the word the reveal stands in, so that words appear whole. */
-export function wordEnd(text: string, shown: number): number {
-  if (shown <= 0) return 0
-  if (shown >= text.length) return text.length
-  if (/\s/.test(text[shown - 1]!)) return shown
-  const rest = text.slice(shown).search(/\s/)
-  return rest === -1 ? text.length : shown + rest
+export function revealedEnd(text: string, shown: number, complete: boolean): number {
+  if (shown >= text.length && complete) return text.length
+  const at = Math.min(Math.floor(shown), text.length)
+  let end = at
+  while (end > 0 && !/\s/.test(text[end - 1]!)) end--
+  return at - end > LONGEST_WORD ? at : end
 }
 
 /**
@@ -58,6 +55,5 @@ export function wordEnd(text: string, shown: number): number {
  * (the model rewrote earlier text, or this is a different message).
  */
 export function resumeFrom(previousText: string, shown: number, nextText: string): number {
-  const kept = previousText.slice(0, shown)
-  return nextText.startsWith(kept) ? kept.length : 0
+  return nextText.startsWith(previousText.slice(0, Math.floor(shown))) ? shown : 0
 }

@@ -299,10 +299,13 @@ function describeRunWithComparison(run: ForecastRun) {
 	return { ...describeRun(run), verdict: check.verdict, ...check.flat };
 }
 
-/** Backend refusals (4xx) are infeasible requests the model can fix; anything else failed. */
+/** Backend refusals (4xx) are requests the model can fix; anything else failed. */
 export function backendFailure(error: unknown): ToolEnvelope {
 	if (error instanceof BackendError && error.status >= 400 && error.status < 500) {
-		return { outcome: "infeasible", data: { status: error.status, detail: error.detail }, hint: "Fix the request; do not retry it unchanged." };
+		const data = { status: error.status, detail: error.detail };
+		return error.status === 404
+			? { outcome: "not_found", data, hint: "Nothing the user can see has this id. Look the id up or ask the user; do not retry it unchanged." }
+			: { outcome: "refused", data, hint: "Fix the request; do not retry it unchanged." };
 	}
 	throw error;
 }
@@ -435,11 +438,15 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 		outputSchema: Type.Array(TaskSummarySchema),
 		level: "read",
 		replay: "safe",
-		run: async (_params, signal) => ({
-			outcome: "ok",
-			data: (await backend.listForecastTasks(signal)).map(describeTask),
-			units: { horizon_hours: "h" },
-		}),
+		run: async (_params, signal) => {
+			const tasks = await backend.listForecastTasks(signal);
+			return {
+				outcome: "ok",
+				data: tasks.map(describeTask),
+				units: { horizon_hours: "h" },
+				hint: `${tasks.length} tasks in total. Give this count; do not count the rows.`,
+			};
+		},
 	});
 
 	const modelCatalog = defineTool({
@@ -527,7 +534,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 		replay: "never",
 		run: async (params, signal) => {
 			if ((params.test_start === undefined) !== (params.test_end === undefined)) {
-				return { outcome: "infeasible", data: { field: "test_start/test_end" }, hint: "Give both test_start and test_end, or neither." };
+				return { outcome: "refused", data: { field: "test_start/test_end" }, hint: "Give both test_start and test_end, or neither." };
 			}
 			const { body, advanced } = splitTaskParams(params);
 			let created: ForecastTask;
@@ -599,7 +606,7 @@ export function forecastTools(deps: ForecastToolDeps): EzcTool[] {
 			const { body, advanced } = splitTaskParams(params);
 			const changed = [...Object.keys(body), ...Object.keys(advanced)];
 			if (changed.length === 0) {
-				return { outcome: "infeasible", data: { field: "(none)" }, hint: "Give at least one field to change." };
+				return { outcome: "refused", data: { field: "(none)" }, hint: "Give at least one field to change." };
 			}
 			try {
 				const task = await backend.updateForecastTask(params.task_id, Object.keys(advanced).length > 0 ? { ...body, advanced_config: advanced } : body, signal);

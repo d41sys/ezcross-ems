@@ -14,7 +14,7 @@
  * `simulate` returned outcome `ok` or `not_better_than_baseline` (the run
  * happened, it just did not win), or reported `data.action_taken === true`
  * (it already changed backend state before failing, e.g. a wait timeout).
- * Blocked, infeasible and declined calls are not evidence. The claim patterns
+ * Blocked, refused and declined calls are not evidence. The claim patterns
  * are English first-person ("I ran", "I've created") and passive ("has been
  * started", "was scheduled"); sentences with questions, modals, `if`/`once`
  * or negation are skipped. Hosts add other languages through `patterns`.

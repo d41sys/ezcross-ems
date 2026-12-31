@@ -59,12 +59,21 @@ describe('outcome mapping', () => {
       ok: 'done',
       blocked: 'warning',
       infeasible: 'warning',
+      not_found: 'warning',
+      refused: 'warning',
       failed: 'failed',
       not_better_than_baseline: 'warning',
     })
     expect(outcomeChip('ok', 'not_better_than_baseline')).toBe('not better than baseline')
     expect(outcomeChip('ok', 'ok')).toBeNull()
     expect(outcomeChip('ok', 'failed')).toBeNull()
+  })
+
+  it('calls a refused request by its name, in saved conversations too', () => {
+    const saved = (status: number) => toolOutcome(ok({ outcome: 'infeasible', data: { status, detail: 'x' } }))
+    expect(outcomeChip('ok', saved(404))).toBe('not found')
+    expect(outcomeChip('ok', saved(422))).toBe('request refused')
+    expect(outcomeChip('ok', toolOutcome(ok({ outcome: 'infeasible', data: {} })))).toBe('infeasible')
   })
 
   it('ignores unknown outcomes', () => {

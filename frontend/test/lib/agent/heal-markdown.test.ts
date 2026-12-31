@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { healStreamingMarkdown as heal } from '@/lib/agent/heal-markdown'
+import { drawableMarkdown as heal } from '@/lib/agent/heal-markdown'
 
-describe('healStreamingMarkdown', () => {
+describe('drawableMarkdown', () => {
   it('closes open bold and italic in the last paragraph', () => {
     expect(heal('1. **MILP (HiGH')).toBe('1. **MILP (HiGH**')
     expect(heal('an *estimate')).toBe('an *estimate*')
@@ -9,6 +9,23 @@ describe('healStreamingMarkdown', () => {
 
   it('drops a dangling opener with no text after it', () => {
     expect(heal('Compare **')).toBe('Compare ')
+  })
+
+  it('closes in front of a trailing space, where a marker still closes', () => {
+    expect(heal('**MILP ')).toBe('**MILP**')
+    expect(heal('run `pnpm ')).toBe('run `pnpm`')
+  })
+
+  it('waits with a line that is only a marker so far', () => {
+    for (const marker of ['- ', '2. ', '## ', '> ', '```py']) expect(heal(`Text\n${marker}`)).toBe('Text\n')
+    expect(heal('Text\n- one')).toBe('Text\n- one')
+  })
+
+  it('waits with a table for its first row, then shows whole rows', () => {
+    const head = 'Text\n\n| a | b |\n| - | - |\n'
+    expect(heal(head)).toBe('Text\n\n')
+    expect(heal(`${head}| 1 | 2`)).toBe('Text\n\n')
+    expect(heal(`${head}| 1 | 2 |\n| 3 `)).toBe(`${head}| 1 | 2 |\n`)
   })
 
   it('keeps closed emphasis and list bullets untouched', () => {

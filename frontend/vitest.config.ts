@@ -66,7 +66,7 @@ export default defineConfig({
       })],
       // Pre-bundle lazily imported heavy deps so Vite never re-optimises (and reloads) mid-run.
       optimizeDeps: {
-        include: ['three', '@react-three/fiber', '@react-three/drei', 'zod', 'framer-motion'],
+        include: ['three', '@react-three/fiber', '@react-three/drei', 'zod', 'framer-motion', '@openuidev/react-lang'],
       },
       test: {
         name: 'storybook',

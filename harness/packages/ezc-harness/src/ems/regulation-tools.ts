@@ -2,7 +2,7 @@
  * EU-law retrieval tool. Wraps `POST /regulation/search` (ragkit, retrieval only):
  * the agent's own model writes the answer from the returned articles and cites them.
  * Same wiring as the forecast tools: the user's bearer token, a typed backend client,
- * 4xx refusals as `infeasible`, anything else as `failed`.
+ * a 404 as `not_found`, other 4xx as `refused`, anything else as `failed`.
  */
 
 import { Type } from "@sinclair/typebox";

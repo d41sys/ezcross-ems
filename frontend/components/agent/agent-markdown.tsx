@@ -1,188 +1,239 @@
-// Adapted from oh-my-pi collab-web packages/collab-web/src/components/transcript/Markdown.tsx (MIT, © Mario Zechner / Stencil Labs)
 'use client'
 
 /**
- * Safe Markdown for agent text. Raw HTML is always escaped, links are filtered
- * to http/https/mailto/relative, images degrade to links, GFM tables are on.
+ * Safe Markdown for agent text. Raw HTML is shown as text, links are filtered to
+ * http/https/mailto/relative, images degrade to links, GFM tables are on.
  *
- * Code fences render as escaped `<pre><code>` styled with tokens, NOT through
- * `CodeBlock`: the output is a single HTML string so the streaming renderer can
- * reuse a frozen prefix byte-for-byte (same output as the non-streaming path).
- * Splitting tokens into React nodes would break that invariant and re-render
- * every fence on each streamed token.
+ * While a reply streams, a block that has not changed is not drawn again and a new word is only
+ * added after the ones before it, so nothing that can be read moves. `openui-lang` fences render
+ * as interface (`answer-ui`).
  */
-import { Marked, Renderer, type Token } from 'marked'
-import { memo, useMemo, useState, type ReactNode } from 'react'
-import { Text } from '@/components/ui'
-import { STREAM_CARET } from '@/lib/agent/heal-markdown'
+import { Marked, type MarkedToken, type Token, type Tokens } from 'marked'
+import dynamic from 'next/dynamic'
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Text } from '@/components/ui'
+import { ANSWER_UI_FENCE, drawableMarkdown } from '@/lib/agent/heal-markdown'
 import { cn } from '@/lib/utils'
 
-function escapeHtml(s: string): string {
-  return s
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;')
+const loadAnswerUi = () => import('./answer-ui/answer-ui').then(module => module.AnswerUi)
+const AnswerUi = dynamic(loadAnswerUi, { ssr: false })
+
+/** Loads what draws interface while the agent still works, so its first part does not hold up the text. */
+export function preloadAnswerUi(): void {
+  void loadAnswerUi()
 }
 
-function unescapeHtml(raw: string): string {
-  const cp = (v: number): string => {
-    if (Number.isFinite(v) && v >= 0 && v <= 0x10ffff) {
-      try {
-        return String.fromCodePoint(v)
-      } catch {}
-    }
-    return ''
-  }
-  return raw.replace(/&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[0-9a-fA-F]+);/gi, (match, entity: string) => {
-    const lower = entity.toLowerCase()
-    switch (lower) {
-      case 'nbsp':
-        return ' '
-      case 'lt':
-        return '<'
-      case 'gt':
-        return '>'
-      case 'quot':
-        return '"'
-      case 'apos':
-        return "'"
-      case 'amp':
-        return '&'
-      default:
-        if (lower.startsWith('#x')) return cp(Number.parseInt(lower.slice(2), 16))
-        if (lower.startsWith('#')) return cp(Number(lower.slice(1)))
-        return match
-    }
+const md = new Marked({ gfm: true, breaks: true })
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+
+function decodeEntities(raw: string): string {
+  return raw.replace(/&(?:(amp|lt|gt|quot|apos|nbsp)|#(\d+)|#x([0-9a-f]+));/gi, (match, name?: string, dec?: string, hex?: string) => {
+    if (name) return ENTITIES[name.toLowerCase()]!
+    const code = dec ? Number(dec) : Number.parseInt(hex!, 16)
+    return code <= 0x10ffff ? String.fromCodePoint(code) : match
   })
 }
 
 /** Allow http, https, mailto and relative URLs only; resolves the scheme as the browser would. */
 function safeHref(href: string): string | null {
-  const trimmed = unescapeHtml(href.trim())
+  const trimmed = decodeEntities(href.trim())
   let protocol: string
   try {
     ;({ protocol } = new URL(trimmed, 'https://relative.invalid/'))
   } catch {
     return null
   }
-  if (protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:') return trimmed
-  return null
+  return protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:' ? trimmed : null
 }
 
-function anchor(url: string, title: string | null | undefined, inner: string): string {
-  const titleAttr = title ? ` title="${escapeHtml(title)}"` : ''
-  return `<a href="${escapeHtml(url)}"${titleAttr} target="_blank" rel="noopener noreferrer">${inner}</a>`
+/** `null`: finished text. Otherwise the text streams, and what mounts under `arriving` fades in. */
+const StreamContext = createContext<'present' | 'arriving' | null>(null)
+
+/** The class that fades in what appears while the reply is written. It goes once the reply is finished. */
+export function useArriving(): string | undefined {
+  const stream = useContext(StreamContext)
+  const [arriving] = useState(stream === 'arriving')
+  return arriving && stream !== null ? 'agent-word' : undefined
 }
 
-const md = new Marked({
-  gfm: true,
-  breaks: true,
-  renderer: {
-    // The frame scrolls, so the table itself keeps its row layout and full width.
-    table(token) {
-      return `<div data-slot="markdown-table">${Renderer.prototype.table.call(this, token)}</div>`
-    },
-    // Raw HTML (block + inline) is escaped, never emitted.
-    html({ text }) {
-      return escapeHtml(unescapeHtml(text))
-    },
-    link({ href, title, tokens }) {
-      const inner = this.parser.parseInline(tokens)
-      const url = safeHref(href)
-      return url === null ? inner : anchor(url, title, inner)
-    },
-    image({ href, title, text }) {
-      const label = escapeHtml(text || href)
-      const url = safeHref(href)
-      return url === null ? label : anchor(url, title, label)
-    },
-  },
-})
-
-function renderMarkdown(text: string): string {
-  try {
-    return md.parse(text, { async: false })
-  } catch {
-    return escapeHtml(text)
-  }
-}
-
-/** Rendered leading blocks of streaming text: `source` ends on a stable block boundary. */
-export interface FrozenMarkdownPrefix {
-  readonly source: string
-  readonly html: string
-}
-
-const NO_PREFIX: FrozenMarkdownPrefix = { source: '', html: '' }
-const WHITESPACE_LINE = /[^\S\n]*(\n|$)/y
-
-/**
- * Leading tokens ending on a blank-line break no append can move. Lists never
- * freeze at their trailing blank line (a later indented line may continue them).
- */
-function stableTokenCount(src: string, tokens: readonly Token[]): { count: number; end: number } {
-  let pos = 0
-  let count = 0
-  let end = 0
-  for (let i = 0; i < tokens.length; i++) {
-    const raw = tokens[i]!.raw
-    const tokenEnd = pos + raw.length
-    if (raw.endsWith('\n\n') && tokenEnd < src.length) {
-      const next = src.charCodeAt(tokenEnd)
-      WHITESPACE_LINE.lastIndex = tokenEnd
-      const prev = i > 0 ? tokens[i - 1] : undefined
-      if (
-        next !== 0x20 &&
-        next !== 0x0a &&
-        WHITESPACE_LINE.exec(src) === null &&
-        tokens[i]!.type !== 'list' &&
-        prev?.type !== 'list'
-      ) {
-        count = i + 1
-        end = tokenEnd
-      }
-    }
-    pos = tokenEnd
-  }
-  return { count, end }
+function Word({ children }: { children: string }) {
+  return <span className={useArriving()}>{children}</span>
 }
 
 /**
- * Renders streaming `text`, reusing `prefix` when `text` extends it. Output
- * equals the non-streaming render; anything the split can't reproduce
- * (reference definitions, `\r`) renders the whole text.
+ * Text as words while it streams, so that a new word leaves the ones before it alone. They stay words
+ * when it is finished: putting plain text in their place would undo what the reader has marked.
  */
-export function renderStreamingMarkdown(
-  text: string,
-  prefix: FrozenMarkdownPrefix,
-): { html: string; prefix: FrozenMarkdownPrefix } {
-  if (text.includes('\r')) return { html: renderMarkdown(text), prefix: NO_PREFIX }
-  const src = text.includes('\t') ? text.replaceAll('\t', '    ') : text
-  const base = src.length > prefix.source.length && src.startsWith(prefix.source) ? prefix : NO_PREFIX
-  const rest = base.source.length === 0 ? src : src.slice(base.source.length)
-  try {
-    const tokens = md.lexer(rest)
-    if (Object.keys(tokens.links).length > 0) {
-      return { html: base === NO_PREFIX ? md.parser(tokens) : renderMarkdown(text), prefix: NO_PREFIX }
-    }
-    const { count, end } = stableTokenCount(rest, tokens)
-    if (count === 0) return { html: base.html + md.parser(tokens), prefix: base }
-    const frozen: FrozenMarkdownPrefix = {
-      source: src.slice(0, base.source.length + end),
-      html: base.html + md.parser(tokens.slice(0, count)),
-    }
-    return { html: frozen.html + md.parser(tokens.slice(count)), prefix: frozen }
-  } catch {
-    return { html: renderMarkdown(text), prefix: NO_PREFIX }
+function Words({ children }: { children: string }): ReactNode {
+  const streaming = useContext(StreamContext) !== null
+  const [asWords] = useState(streaming)
+  if (!asWords) return children
+  return children.match(/\S+\s*|\s+/g)?.map((word, i) => <Word key={i}>{word}</Word>)
+}
+
+function Inline({ tokens }: { tokens: readonly Token[] | undefined }): ReactNode {
+  return tokens?.map((token, i) => <InlineToken key={i} token={token as MarkedToken} />)
+}
+
+function SafeLink({ href, title, children }: { href: string; title?: string | null; children: ReactNode }) {
+  const url = safeHref(href)
+  if (url === null) return children
+  return (
+    <a href={url} title={title ?? undefined} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  )
+}
+
+function InlineToken({ token }: { token: MarkedToken }): ReactNode {
+  switch (token.type) {
+    case 'strong':
+      return <strong><Inline tokens={token.tokens} /></strong>
+    case 'em':
+      return <em><Inline tokens={token.tokens} /></em>
+    case 'del':
+      return <del><Inline tokens={token.tokens} /></del>
+    case 'codespan':
+      return <code><Words>{token.text}</Words></code>
+    case 'br':
+      return <br />
+    case 'link':
+      return <SafeLink href={token.href} title={token.title}><Inline tokens={token.tokens} /></SafeLink>
+    case 'image':
+      return <SafeLink href={token.href} title={token.title}>{token.text || token.href}</SafeLink>
+    case 'checkbox':
+      return token.checked ? '☑ ' : '☐ '
+    case 'text':
+      return token.tokens ? <Inline tokens={token.tokens} /> : <Words>{decodeEntities(token.text)}</Words>
+    default:
+      return 'text' in token ? <Words>{decodeEntities(token.text)}</Words> : null
   }
 }
 
-export { renderMarkdown as renderAgentMarkdown }
+function ListItem({ item }: { item: Tokens.ListItem }) {
+  return (
+    <li className={useArriving()}>
+      <Blocks tokens={item.tokens} />
+    </li>
+  )
+}
 
-const MARKDOWN_CLASS = cn(
-  'min-w-0 break-words text-(--text-default)',
+const NUMBER = /^[-+−≈~<>]?\s*[\d.,\s]*\d\s*(?:%|[a-z€$/²³°·]{1,8})?$/i
+/** Narrowest and widest column, in characters. */
+const COLUMN_CH = { min: 6, max: 26 }
+/** Side padding of a cell, in characters. */
+const CELL_PADDING_CH = 3.5
+
+/**
+ * Column widths follow the header and the first row only. Both are there when the table appears, so a
+ * later row can never move a column.
+ */
+function MarkdownTable({ token }: { token: Tokens.Table }) {
+  const columns = token.header.map((cell, i) => {
+    const first = token.rows[0]?.[i]?.text ?? ''
+    const chars = Math.min(COLUMN_CH.max, Math.max(COLUMN_CH.min, cell.text.length, first.length)) + CELL_PADDING_CH
+    return { chars, right: cell.align === 'right' || (cell.align === null && NUMBER.test(first)), center: cell.align === 'center' }
+  })
+  const total = columns.reduce((sum, column) => sum + column.chars, 0)
+  const cellClass = (i: number) => cn('h-auto px-3 py-1.5 whitespace-normal', columns[i]?.center && 'text-center')
+  return (
+    <div data-slot="markdown-table" className={useArriving()}>
+      <Table scrollable={false} className="table-fixed" style={{ minWidth: `${Math.round(total * 0.85)}ch` }}>
+        <colgroup>
+          {columns.map((column, i) => (
+            <col key={i} style={{ width: `${((column.chars / total) * 100).toFixed(2)}%` }} />
+          ))}
+        </colgroup>
+        <TableHeader>
+          <TableRow>
+            {token.header.map((cell, i) => (
+              <TableHead key={i} numeric={columns[i]!.right} className={cn(cellClass(i), 'align-bottom')}>
+                <Inline tokens={cell.tokens} />
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {token.rows.map((row, i) => (
+            <MarkdownRow key={i}>
+              {row.map((cell, j) => (
+                <TableCell key={j} numeric={columns[j]?.right} className={cn(cellClass(j), 'align-top')}>
+                  <StreamContext.Provider value={null}>
+                    <Inline tokens={cell.tokens} />
+                  </StreamContext.Provider>
+                </TableCell>
+              ))}
+            </MarkdownRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}
+
+/** A row arrives as a whole; its cells do not fade on their own. */
+function MarkdownRow({ children }: { children: ReactNode }) {
+  return <TableRow className={useArriving()}>{children}</TableRow>
+}
+
+function BlockToken({ token }: { token: MarkedToken }): ReactNode {
+  switch (token.type) {
+    case 'space':
+    case 'def':
+      return null
+    case 'heading': {
+      const Heading = `h${token.depth}` as 'h1'
+      return <Heading><Inline tokens={token.tokens} /></Heading>
+    }
+    case 'paragraph':
+      return <p><Inline tokens={token.tokens} /></p>
+    case 'list': {
+      const items = token.items.map((item, i) => <ListItem key={i} item={item} />)
+      return token.ordered ? <ol start={token.start === '' ? undefined : token.start}>{items}</ol> : <ul>{items}</ul>
+    }
+    case 'blockquote':
+      return <blockquote><Blocks tokens={token.tokens} /></blockquote>
+    case 'table':
+      return <MarkdownTable token={token} />
+    case 'hr':
+      return <hr />
+    case 'code':
+      return isInterface(token) ? <UiFence source={token.text} /> : <pre><code>{token.text}</code></pre>
+    case 'html':
+      return <Words>{decodeEntities(token.text)}</Words>
+    default:
+      return <InlineToken token={token} />
+  }
+}
+
+const isInterface = (token: Token) => token.type === 'code' && token.lang === ANSWER_UI_FENCE
+
+/** Runs of text and the interface between them: the look of text must not reach into the interface. */
+function sectionsOf(tokens: readonly Token[]): { interface: boolean; tokens: Token[] }[] {
+  const sections: { interface: boolean; tokens: Token[] }[] = []
+  for (const token of tokens) {
+    if (token.type === 'space') continue
+    const kind = isInterface(token)
+    const last = sections.at(-1)
+    if (last?.interface === kind) last.tokens.push(token)
+    else sections.push({ interface: kind, tokens: [token] })
+  }
+  return sections
+}
+
+function UiFence({ source }: { source: string }) {
+  return <AnswerUi source={source} streaming={useContext(StreamContext) !== null} />
+}
+
+/** A block is drawn again only when its source changes. */
+const Block = memo(BlockToken, (prev, next) => prev.token.raw === next.token.raw && prev.token.type === next.token.type)
+
+function Blocks({ tokens }: { tokens: readonly Token[] }): ReactNode {
+  return tokens.map((token, i) => <Block key={i} token={token as MarkedToken} />)
+}
+
+const PROSE_CLASS = cn(
   '[&_p]:my-2.5 [&>:first-child]:mt-0 [&>:last-child]:mb-0',
   '[&_a]:text-(--accent-text) [&_a]:underline [&_a]:underline-offset-2',
   '[&_strong]:font-semibold [&_em]:italic',
@@ -190,116 +241,49 @@ const MARKDOWN_CLASS = cn(
   '[&_:is(h1,h2,h3)]:mt-5 [&_:is(h1,h2,h3)]:mb-1.5 [&_:is(h1,h2,h3)]:font-semibold [&_:is(h1,h2,h3)]:text-balance',
   '[&_li]:marker:text-(--text-muted)',
   '[&_blockquote]:my-2.5 [&_blockquote]:rounded-md [&_blockquote]:bg-(--surface-subtle) [&_blockquote]:px-3 [&_blockquote]:py-2 [&_blockquote]:text-(--text-soft)',
+  '[&_blockquote>:first-child]:mt-0 [&_blockquote>:last-child]:mb-0',
   '[&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-(--surface-subtle) [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:font-mono [&_:not(pre)>code]:text-[0.9em]',
   '[&_pre]:my-2.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-(--surface-subtle) [&_pre]:p-3 [&_pre]:font-mono [&_pre]:text-xs',
-  '[&_[data-slot=markdown-table]]:my-3 [&_[data-slot=markdown-table]]:overflow-x-auto [&_[data-slot=markdown-table]]:rounded-md [&_[data-slot=markdown-table]]:border [&_[data-slot=markdown-table]]:border-(--border-default)',
-  '[&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_table]:tabular-nums',
-  '[&_th]:px-3 [&_th]:py-1.5 [&_th:not([align])]:text-left [&_th]:font-medium [&_th]:text-(--text-muted)',
-  '[&_td]:border-t [&_td]:border-(--border-subtle) [&_td]:px-3 [&_td]:py-1.5',
+  '[&_[data-slot=markdown-table]]:my-3',
   '[&_hr]:my-3 [&_hr]:border-(--border-default)',
 )
 
-/**
- * Streaming caret: a small accent dot after the last character. Each token
- * re-creates the span, restarting the delayed fade-in, so the dot only shows
- * once the reveal has stalled for 250ms; then it breathes. Reduced motion: static.
- */
-const CARET_SPAN = `<span class="ml-[0.2em] inline-block size-[0.5em] rounded-full bg-(--accent-text) align-middle animate-[fade-in_200ms_ease-out_250ms_both,agent-caret-breathe_1.2s_ease-in-out_450ms_infinite] motion-reduce:animate-none" data-slot="agent-caret" aria-hidden="true"></span>`
-
-/**
- * Swaps the first {@link STREAM_CARET} in rendered `html` for the caret span and
- * drops any others. A sentinel that ended up inside a tag (link href, fence info
- * string) is removed and the caret appended after the content instead.
- */
-export function placeStreamCaret(html: string): string {
-  const at = html.indexOf(STREAM_CARET)
-  if (at === -1) return html
-  const insideTag = html.lastIndexOf('<', at) > html.lastIndexOf('>', at)
-  const stripped = (s: string) => s.replaceAll(STREAM_CARET, '')
-  if (insideTag) return stripped(html) + CARET_SPAN
-  return stripped(html.slice(0, at)) + CARET_SPAN + stripped(html.slice(at + 1))
-}
-
-/** Words the reveal is passing over, in characters counted back from the end of the text. */
-export interface RevealTail {
-  /** Distance from the end to where the solid text ends. */
-  open: number
-  /** Distance from the end to the reveal; below 0 once it has run past the end. */
-  head: number
-  /** Length over which a word goes from clear to solid. */
-  edge: number
-}
-
-const TAG_OR_TEXT = /<[^>]*>|[^<]+/g
-
-/**
- * Gives the last words of rendered `html` the opacity their distance behind the reveal calls for, and
- * lifts them into place with it. The state lives in the markup, not in an animation, because every
- * token replaces the markup.
- */
-export function fadeTail(html: string, { open, head, edge }: RevealTail): string {
-  if (open <= 0) return html
-  // Text is escaped, so `<` only ever starts a tag. Markup is longer than the text it wraps.
-  let cut = html.lastIndexOf('<', html.length - open * 2)
-  const pieces: string[] = []
-  let left = 0
-  for (;;) {
-    pieces.length = 0
-    left = 0
-    for (const [piece] of html.slice(Math.max(cut, 0)).matchAll(TAG_OR_TEXT)) {
-      pieces.push(piece)
-      if (piece[0] !== '<') left += piece.length
-    }
-    if (left >= open || cut <= 0) break
-    cut = html.lastIndexOf('<', cut - 200)
-  }
-  let out = html.slice(0, Math.max(cut, 0))
-  for (const piece of pieces) {
-    if (piece[0] === '<') {
-      out += piece
-      continue
-    }
-    out += piece.replaceAll(/\S+/g, (word, at: number) => {
-      const start = left - at
-      const solid = start > open ? 1 : Math.min(1, Math.max(0, (start - head) / edge))
-      if (solid === 1) return word
-      const drop = ((1 - solid) * 5).toFixed(1)
-      return `<span class="inline-block" style="opacity:${solid.toFixed(2)};transform:translateY(${drop}px)">${word}</span>`
-    })
-    left -= piece.length
-  }
-  return out
-}
-
 interface AgentMarkdownProps {
   text: string
+  /** The reply is still being written: `text` is what has been revealed of it. */
+  streaming?: boolean
   className?: string
 }
 
-export const AgentMarkdown = memo(function AgentMarkdown({ text, className }: AgentMarkdownProps): ReactNode {
-  const html = useMemo(() => renderMarkdown(text), [text])
-  return <Text as="div" variant="body" leading="relaxed" className={cn(MARKDOWN_CLASS, className)} dangerouslySetInnerHTML={{ __html: html }} />
-})
+export const AgentMarkdown = memo(function AgentMarkdown({ text, streaming = false, className }: AgentMarkdownProps): ReactNode {
+  const { sections, hasLinks } = useMemo(() => {
+    const tokens = md.lexer(streaming ? drawableMarkdown(text) : text)
+    return { sections: sectionsOf(tokens), hasLinks: Object.keys(tokens.links).length > 0 }
+  }, [text, streaming])
+  // What is there when the component mounts has already appeared, in the row this one takes over from.
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setMounted(true))
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  // A link reference may stand after the text that uses it, so the finished text is drawn afresh once.
+  const redraw = !streaming && hasLinks
 
-/**
- * {@link AgentMarkdown} for still-streaming text: settled blocks render once. Same output for the same text.
- * A trailing {@link STREAM_CARET} (see `healWithStreamCaret`) renders as the caret dot, and the words
- * under `tail` are still fading in.
- */
-export const StreamingAgentMarkdown = memo(function StreamingAgentMarkdown({
-  text,
-  tail,
-  className,
-}: AgentMarkdownProps & { tail?: RevealTail }): ReactNode {
-  // Cache the frozen prefix across renders with the "adjust state while rendering" pattern
-  // (React docs: storing information from previous renders); refs may not be read in render.
-  const [cache, setCache] = useState(() => ({ text, ...renderStreamingMarkdown(text, NO_PREFIX) }))
-  let current = cache
-  if (cache.text !== text) {
-    current = { text, ...renderStreamingMarkdown(text, cache.prefix) }
-    setCache(current)
-  }
-  const placed = placeStreamCaret(current.html)
-  const html = tail ? fadeTail(placed, tail) : placed
-  return <Text as="div" variant="body" leading="relaxed" className={cn(MARKDOWN_CLASS, className)} dangerouslySetInnerHTML={{ __html: html }} />
+  return (
+    <StreamContext.Provider value={streaming ? (mounted ? 'arriving' : 'present') : null}>
+      <Text
+        key={redraw ? 'finished' : 'text'}
+        as="div"
+        variant="body"
+        leading="relaxed"
+        className={cn('flex min-w-0 flex-col gap-3 break-words text-(--text-default)', className)}
+      >
+        {sections.map((section, i) => (
+          <div key={i} className={cn('min-w-0 empty:hidden', !section.interface && PROSE_CLASS)}>
+            <Blocks tokens={section.tokens} />
+          </div>
+        ))}
+      </Text>
+    </StreamContext.Provider>
+  )
 })

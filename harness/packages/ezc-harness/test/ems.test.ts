@@ -184,7 +184,7 @@ describe("forecast tools", () => {
 	it("create_forecast_task rejects a half-open test range without calling the backend", async () => {
 		const { byName, backend } = setup();
 		const env = await call(byName.create_forecast_task!, { name: "x", forecast_type: "electric_demand", dataset_id: 3, test_start: "2024-01-01" });
-		expect(env.outcome).toBe("infeasible");
+		expect(env.outcome).toBe("refused");
 		expect(backend.requests).toHaveLength(0);
 	});
 
@@ -368,9 +368,9 @@ describe("forecast tools", () => {
 	it("update_forecast_task needs a field and a task that exists", async () => {
 		const { byName, backend } = setup();
 		backend.tasks.push(forecastTask());
-		expect(await call(byName.update_forecast_task!, { task_id: 7 })).toMatchObject({ outcome: "infeasible", hint: "Give at least one field to change." });
+		expect(await call(byName.update_forecast_task!, { task_id: 7 })).toMatchObject({ outcome: "refused", hint: "Give at least one field to change." });
 		expect(backend.requests).toHaveLength(0);
-		expect(await call(byName.update_forecast_task!, { task_id: 404, timezone: "UTC" })).toMatchObject({ outcome: "infeasible", data: { status: 404 } });
+		expect(await call(byName.update_forecast_task!, { task_id: 404, timezone: "UTC" })).toMatchObject({ outcome: "not_found", data: { status: 404 } });
 	});
 
 	it("run_forecast is blocked by preflight, runs once issues are acknowledged", async () => {
@@ -383,9 +383,9 @@ describe("forecast tools", () => {
 		expect(started).toMatchObject({ outcome: "ok", data: { experiment_id: 900, status: "queued" } });
 	});
 
-	it("4xx from the backend is infeasible; transport failures are failed", async () => {
+	it("a 404 from the backend is not found; transport failures are failed", async () => {
 		const { byName } = setup();
-		expect(await call(byName.run_forecast!, { task_id: 404 })).toMatchObject({ outcome: "infeasible", data: { status: 404 } });
+		expect(await call(byName.run_forecast!, { task_id: 404 })).toMatchObject({ outcome: "not_found", data: { status: 404 } });
 		const broken = forecastTools({
 			backend: createBackendClient({
 				baseUrl: "http://x",
@@ -477,13 +477,13 @@ describe("search_eu_law", () => {
 		expect(env).toMatchObject({ outcome: "ok", data: { articles: [] }, hint: expect.stringContaining("No article found") });
 	});
 
-	it("maps a 422 to infeasible and an unavailable backend (503) to failed", async () => {
+	it("maps a 422 to refused and an unavailable backend (503) to failed", async () => {
 		const { backend, run } = setup();
 		const original = backend.fetch;
 		backend.fetch = async () => new Response(JSON.stringify({ detail: "query too long" }), { status: 422 });
 		const refused = regulationTools({ backend: createBackendClient({ baseUrl: backend.baseUrl, token: "t", fetch: (i, n) => backend.fetch(i, n) }) })[0]!;
-		const infeasible = (await refused.execute("id", { query: "x" } as never)).details as ToolEnvelope;
-		expect(infeasible).toMatchObject({ outcome: "infeasible", data: { status: 422, detail: "query too long" } });
+		const envelope = (await refused.execute("id", { query: "x" } as never)).details as ToolEnvelope;
+		expect(envelope).toMatchObject({ outcome: "refused", data: { status: 422, detail: "query too long" } });
 		backend.fetch = original;
 		backend.regulation = null;
 		expect(await run({ query: "x" })).toMatchObject({ outcome: "failed", data: { error: expect.stringContaining("ragkit is not installed") } });
@@ -554,13 +554,13 @@ describe("search_papers", () => {
 		expect(env).toMatchObject({ outcome: "ok", data: { papers: [] }, hint: expect.stringContaining("upload PDFs in the library") });
 	});
 
-	it("maps a 404 to infeasible and an unavailable backend (503) to failed", async () => {
+	it("maps a 404 to not found and an unavailable backend (503) to failed", async () => {
 		const { backend, run } = setup();
 		const original = backend.fetch;
 		backend.fetch = async () => new Response(JSON.stringify({ detail: "workspace not found" }), { status: 404 });
 		const refused = paperTools({ backend: createBackendClient({ baseUrl: backend.baseUrl, token: "t", fetch: (i, n) => backend.fetch(i, n) }) })[0]!;
-		const infeasible = (await refused.execute("id", { query: "x", workspace_id: 99 } as never)).details as ToolEnvelope;
-		expect(infeasible).toMatchObject({ outcome: "infeasible", data: { status: 404, detail: "workspace not found" } });
+		const envelope = (await refused.execute("id", { query: "x", workspace_id: 99 } as never)).details as ToolEnvelope;
+		expect(envelope).toMatchObject({ outcome: "not_found", data: { status: 404, detail: "workspace not found" } });
 		backend.fetch = original;
 		backend.papers = null;
 		expect(await run({ query: "x" })).toMatchObject({ outcome: "failed", data: { error: expect.stringContaining("Paper search is not available") } });

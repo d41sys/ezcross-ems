@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
-import {
-  AgentMarkdown,
-  StreamingAgentMarkdown,
-  renderAgentMarkdown,
-  renderStreamingMarkdown,
-  type FrozenMarkdownPrefix,
-} from '@/components/agent/agent-markdown'
+import { AgentMarkdown } from '@/components/agent/agent-markdown'
 
 const XSS_CORPUS = [
   '<script>alert(1)</script>',
@@ -66,7 +60,7 @@ describe('AgentMarkdown rendering', () => {
   })
 })
 
-describe('StreamingAgentMarkdown', () => {
+describe('AgentMarkdown while the reply streams', () => {
   const FINAL = [
     '# Plan',
     '',
@@ -88,21 +82,48 @@ describe('StreamingAgentMarkdown', () => {
     'Tail <b>raw</b> text.',
   ].join('\n')
 
-  it('matches the non-streaming render at every prefix', () => {
-    let prefix: FrozenMarkdownPrefix = { source: '', html: '' }
-    for (let i = 1; i <= FINAL.length; i++) {
-      const slice = FINAL.slice(0, i)
-      const out = renderStreamingMarkdown(slice, prefix)
-      prefix = out.prefix
-      expect(out.html).toBe(renderAgentMarkdown(slice))
-    }
-    expect(prefix.source.length).toBeGreaterThan(0)
+  const words = (text: string) => text.match(/\S+\s*/g)!
+
+  it('ends as the finished text, without replacing its words', () => {
+    const markup = (root: HTMLElement) => root.innerHTML.replaceAll(/<span>([^<]*)<\/span>/g, '$1')
+    const { container, rerender } = render(<AgentMarkdown streaming text="" />)
+    let shown = ''
+    for (const word of words(FINAL)) rerender(<AgentMarkdown streaming text={(shown += word)} />)
+    const word = container.querySelector('p span')!.firstChild!
+    rerender(<AgentMarkdown text={FINAL} />)
+    expect(word.isConnected).toBe(true)
+    expect(container.querySelector('.agent-word')).toBeNull()
+    expect(markup(container)).toBe(markup(mount(FINAL)))
   })
 
-  it('renders the same DOM as AgentMarkdown for the final text', () => {
-    const { container, rerender } = render(<StreamingAgentMarkdown text={FINAL.slice(0, 20)} />)
-    rerender(<StreamingAgentMarkdown text={FINAL.slice(0, 80)} />)
-    rerender(<StreamingAgentMarkdown text={FINAL} />)
-    expect(container.innerHTML).toBe(mount(FINAL).innerHTML)
+  it('never replaces or changes an element that is already drawn', () => {
+    const { container, rerender } = render(<AgentMarkdown streaming text="" />)
+    let shown = ''
+    const drawn = new Map<Element, string>()
+    for (const word of words(FINAL)) {
+      rerender(<AgentMarkdown streaming text={(shown += word)} />)
+      for (const [element, text] of drawn) {
+        expect(container.contains(element), `${text} left the page`).toBe(true)
+        expect(element.textContent).toBe(text)
+      }
+      for (const element of container.querySelectorAll('span, th, td')) drawn.set(element, element.textContent)
+    }
+    expect(drawn.size).toBeGreaterThan(10)
+  })
+
+  it('grows a table by whole rows and never moves its columns', () => {
+    const table = '| Period | Demand |\n| - | - |\n| 00:00 | 2.1 |\n| 17:00 | 11.9 kW, the highest |\n'
+    const { container, rerender } = render(<AgentMarkdown streaming text="" />)
+    const seen: { rows: number; columns: string }[] = []
+    for (let i = 1; i <= table.length; i++) {
+      rerender(<AgentMarkdown streaming text={table.slice(0, i)} />)
+      const rows = container.querySelectorAll('tbody tr').length
+      const columns = [...container.querySelectorAll('col')].map(col => col.style.width).join()
+      if (!container.querySelector('table')) expect(container.textContent).toBe('')
+      else seen.push({ rows, columns })
+      for (const row of container.querySelectorAll('tbody tr')) expect(row.lastElementChild?.textContent).toMatch(/^(2\.1|11\.9 kW, the highest)$/)
+    }
+    expect(new Set(seen.map(({ columns }) => columns)).size).toBe(1)
+    expect(seen.at(-1)?.rows).toBe(2)
   })
 })

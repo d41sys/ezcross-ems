@@ -3,7 +3,6 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { fadeTail, renderAgentMarkdown } from '@/components/agent/agent-markdown'
 import { AgentTranscript } from '@/components/agent/agent-transcript'
 import { forecastResults } from '@/components/agent/tool-render/forecast-result'
 import { groupTranscript, runOpener } from '@/lib/agent/transcript'
@@ -85,6 +84,20 @@ describe('groupTranscript', () => {
   })
 })
 
+describe('an answer that is being written', () => {
+  it('stays the same row when it is finished, so that marked text and drawn charts stay', () => {
+    const message = answer.type === 'message' ? answer.message : null
+    if (message?.role !== 'assistant') throw new Error('the answer is an assistant message')
+    const { container, rerender } = render(<AgentTranscript {...idle} entries={steps} stream={message} working />)
+    const row = container.querySelector('[data-kind=stream]')
+    expect(row).not.toBeNull()
+    rerender(<AgentTranscript {...idle} entries={[...steps, answer]} streamDone working={false} />)
+    expect(container.querySelector('[data-kind=stream]')).toBeNull()
+    expect(row).toBeInTheDocument()
+    expect(row).toHaveAttribute('data-kind', 'assistant')
+  })
+})
+
 describe('forecastResults', () => {
   const read = (calls: ToolCallContent[], ...results: ToolResultMessage[]) => forecastResults(calls, new Map(results.map(r => [r.toolCallId, r])))
 
@@ -110,20 +123,3 @@ describe('forecastResults', () => {
   })
 })
 
-describe('fadeTail', () => {
-  const plain = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.textContent
-
-  it('keeps every character and the markup, and touches nothing before the tail', () => {
-    const html = renderAgentMarkdown('A **bold** start &amp; a [link](https://example.com/a?b=1&c=2) with a tail of words')
-    const faded = fadeTail(html, { open: 16, head: 0, edge: 28 })
-    expect(plain(faded)).toBe(plain(html))
-    expect(faded).toContain('<strong>bold</strong>')
-    expect(faded).toContain('href="https://example.com/a?b=1&amp;c=2"')
-    expect(faded).not.toBe(html)
-  })
-
-  it('leaves settled text as it is', () => {
-    const html = renderAgentMarkdown('Done.')
-    expect(fadeTail(html, { open: 0, head: 0, edge: 28 })).toBe(html)
-  })
-})

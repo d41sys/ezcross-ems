@@ -167,7 +167,7 @@ export const realisticStreamScript: FixtureStep[] = [
 
 /**
  * {@link realisticStreamScript} with a 1.5s stall once the first list item is
- * revealed, so the waiting caret fades in and breathes.
+ * revealed, so the working mark has to show that more is coming.
  */
 export const pausedStreamScript: FixtureStep[] = (() => {
   const stall = realisticStreamScript.findIndex(

@@ -43,6 +43,8 @@ const STEP_LABELS: Readonly<Record<string, readonly [running: string, done: stri
   list_forecast_tasks: ['Looking up forecast tasks', 'Looked up forecast tasks'],
   model_catalog: ['Looking up models', 'Looked up models'],
   get_runs: ['Reading runs', 'Read runs'],
+  get_experiment: ['Reading the experiment', 'Read the experiment'],
+  list_experiments: ['Looking up experiments', 'Looked up experiments'],
   create_forecast_task: ['Creating a forecast task', 'Created a forecast task'],
   update_forecast_task: ['Changing the forecast task', 'Changed the forecast task'],
   run_forecast: ['Starting a forecast', 'Started a forecast'],
