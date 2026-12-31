@@ -6,11 +6,13 @@ use weft::prelude::*;
 use weft::{Size, TextAlign};
 use weft_kit::{
     Banner, Board, Button, ButtonSize, ButtonVariant, EmptyState, Field, IconButton, InputSize,
-    MenuOption, Spinner, StatusIndicator, Table, TextInput, ToastStack, Tone, sort_rows,
+    MenuOption, Segmented, Spinner, StatusIndicator, Table, TextInput, ToastStack, Tone, sort_rows,
 };
 
 use crate::api::Environment;
-use crate::app::{App, Editor, Leave, Listing, Save, Screen, columns};
+use crate::app::{App, Editor, Leave, Listing, Save, Screen, Tab, columns};
+use crate::map::SiteMap;
+use crate::map_screen;
 use crate::symbols::symbol;
 
 const HEADER: f32 = 48.0;
@@ -25,7 +27,7 @@ pub fn view(s: &App, cx: &Cx) -> El<App> {
         Screen::SignIn => sign_in(s, cx),
         Screen::Environments => environments(s, cx),
         Screen::Diagram => match &s.editor {
-            Some(e) => diagram(e, cx),
+            Some(e) => editor(e, cx),
             None => el(),
         },
     };
@@ -277,11 +279,12 @@ fn trouble(save: &Save, cx: &Cx) -> Option<El<App>> {
     Some(banner.build(cx))
 }
 
-fn diagram(e: &Editor, cx: &Cx) -> El<App> {
+fn editor(e: &Editor, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let c = &t.colors;
     let (w, h) = cx.size();
     let canvas = Size::new(w - GUTTER * 2.0, h - HEADER - GUTTER);
+    let on_map = e.tab == Tab::Map;
     let tool = |key: &str, label: &str, glyph| {
         IconButton::new(key.to_string(), label, glyph).size(ButtonSize::Compact)
     };
@@ -304,26 +307,60 @@ fn diagram(e: &Editor, cx: &Cx) -> El<App> {
                 .color(c.text_strong),
         )
         .child(text(e.country.clone()).font_size(t.text.sm.size).color(c.text_muted))
-        .child(el().grow(1.0))
-        .child(save_status(&e.save, cx))
         .child(
-            row()
-                .child(tool("undo", "Undo", Builtin::Undo).on_press(App::undo).build(cx))
-                .child(tool("redo", "Redo", Builtin::Redo).on_press(App::redo).build(cx)),
-        )
-        .child(
-            Button::new("fit", "Fit")
-                .variant(ButtonVariant::Ghost)
+            Segmented::new("view", "View", ["Diagram", "Map"])
                 .size(ButtonSize::Compact)
-                .on_press(move |s: &mut App, _| {
-                    if let Some(e) = &mut s.editor {
-                        e.diagram.board.zoom_to_fit(canvas, false);
+                .selected(Some(usize::from(on_map)))
+                .on_select(|s: &mut App, a, i| {
+                    if i == 1 {
+                        s.show_map(a);
+                    } else if let Some(e) = &mut s.editor {
+                        e.tab = Tab::Diagram;
                     }
                 })
                 .build(cx),
         )
+        .child(el().grow(1.0))
+        .child(save_status(&e.save, cx))
+        .children((!on_map).then(|| {
+            row()
+                .child(tool("undo", "Undo", Builtin::Undo).on_press(App::undo).build(cx))
+                .child(tool("redo", "Redo", Builtin::Redo).on_press(App::redo).build(cx))
+        }))
+        .child(
+            Button::new("fit", "Fit")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Compact)
+                .on_press(move |s: &mut App, a| match &mut s.editor {
+                    Some(e) if e.tab == Tab::Diagram => {
+                        e.diagram.board.zoom_to_fit(canvas, false);
+                    }
+                    _ => s.on_map(a, |m: &mut SiteMap| m.fit(true)),
+                })
+                .build(cx),
+        )
         .child(el().w(0.0));
+    let shown = if on_map { map_screen::map(e, canvas, cx) } else { diagram(e, canvas, cx) };
+    let over = trouble(&e.save, cx).map(|banner| {
+        let width = (canvas.w - 24.0).min(560.0);
+        let left = (canvas.w - width) * 0.5;
+        el().absolute()
+            .top(12.0)
+            .left(left)
+            .w(width)
+            .radius(t.radii.medium)
+            .fill(c.raised)
+            .child(banner)
+    });
+    col().size(w, h).child(header).child(
+        row()
+            .w_full()
+            .justify(Justify::Center)
+            .child(el().size(canvas.w, canvas.h).child(shown).children(over)),
+    )
+}
 
+fn diagram(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
     let board = &e.diagram.board;
     let mut menu = Vec::new();
     if e.diagram.chose_drawn() {
@@ -364,23 +401,7 @@ fn diagram(e: &Editor, cx: &Cx) -> El<App> {
             }
         })
     });
-    let over = trouble(&e.save, cx).map(|banner| {
-        let width = (canvas.w - 24.0).min(560.0);
-        let left = (canvas.w - width) * 0.5;
-        el().absolute()
-            .top(12.0)
-            .left(left)
-            .w(width)
-            .radius(t.radii.medium)
-            .fill(c.raised)
-            .child(banner)
-    });
-    col().size(w, h).child(header).child(
-        row()
-            .w_full()
-            .justify(Justify::Center)
-            .child(el().size(canvas.w, canvas.h).child(stage).children(fit).children(over)),
-    )
+    el().size(canvas.w, canvas.h).child(stage).children(fit)
 }
 
 fn editor_board(s: &mut App) -> &mut weft_kit::BoardModel {

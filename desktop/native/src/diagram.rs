@@ -609,12 +609,9 @@ mod tests {
     use super::*;
 
     fn building(id: i64, kind: &str, connected: bool) -> Building {
-        Building {
-            id,
-            name: format!("Building {id}"),
-            building_type: kind.into(),
-            connected_to_network: connected,
-        }
+        let about = json!({ "id": id, "name": format!("Building {id}"), "building_type": kind,
+                            "connected_to_network": connected });
+        serde_json::from_value(about).unwrap()
     }
 
     fn two() -> Vec<Building> {
