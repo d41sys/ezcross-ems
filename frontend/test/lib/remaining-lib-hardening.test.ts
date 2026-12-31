@@ -530,10 +530,10 @@ describe('lib/building-shapes hardening', () => {
     ]
     const shapes = shapesFrom({
       features: [
-        { geometry: { type: 'Polygon', coordinates: [nanRing] }, properties: { identificatie: 'bad-ring', b3_h_70p: 20, b3_h_maaiveld: 10 } },
-        { geometry: { type: 'Polygon', coordinates: [validRing] }, properties: { identificatie: '   ', b3_h_70p: 20, b3_h_maaiveld: 10 } },
-        { geometry: { type: 'Polygon', coordinates: [validRing] }, properties: { identificatie: 'nan-height', b3_h_70p: NaN, b3_h_maaiveld: 10 } },
-        { geometry: { type: 'Polygon', coordinates: [validRing] }, properties: { identificatie: 'inf-height', b3_h_70p: Infinity, b3_h_maaiveld: 10 } },
+        { geometry: { type: 'Polygon', coordinates: [nanRing] }, properties: { identificatie: 'bad-ring', b3_z_dak_70p: 20, b3_z_maaiveld: 10 } },
+        { geometry: { type: 'Polygon', coordinates: [validRing] }, properties: { identificatie: '   ', b3_z_dak_70p: 20, b3_z_maaiveld: 10 } },
+        { geometry: { type: 'Polygon', coordinates: [validRing] }, properties: { identificatie: 'nan-height', b3_z_dak_70p: NaN, b3_z_maaiveld: 10 } },
+        { geometry: { type: 'Polygon', coordinates: [validRing] }, properties: { identificatie: 'inf-height', b3_z_dak_70p: Infinity, b3_z_maaiveld: 10 } },
       ],
     })
     expect(shapes.map((s) => [s.id, s.parts[0].height])).toEqual([
