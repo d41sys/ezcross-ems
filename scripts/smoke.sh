@@ -37,7 +37,7 @@ cleanup() {
   trap - EXIT INT TERM
   for pid in ${GROUPS_STARTED[@]+"${GROUPS_STARTED[@]}"}; do kill -- "-$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  for container in ${CONTAINERS_STARTED[@]+"${CONTAINERS_STARTED[@]}"}; do docker rm -f "$container" >/dev/null 2>&1 || true; done
+  for container in ${CONTAINERS_STARTED[@]+"${CONTAINERS_STARTED[@]}"}; do docker rm -fv "$container" >/dev/null 2>&1 || true; done
   rm -rf "$WORK"
 }
 trap cleanup EXIT
