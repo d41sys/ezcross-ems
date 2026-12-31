@@ -14,6 +14,7 @@ An energy management system for buildings and energy communities: model a site, 
 | `packages/metalearn/` | MetaLearn research code, owned by its authors |
 | `harness/` | Agent harness (Bun, TypeScript) |
 | `desktop/electron/` | Desktop window |
+| `desktop/native/` | Trial of the desktop app in Rust; not the one people use |
 | `docs/` | Architecture, decisions (`docs/adr/`) and research notes |
 
 ## Run it

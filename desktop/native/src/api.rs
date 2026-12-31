@@ -1,0 +1,237 @@
+//! The calls the app makes to the backend. Each one blocks: they are made on a thread
+//! (`App::work`), never in a handler.
+
+use std::fmt;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use ureq::http::{Method, Request, StatusCode};
+
+/// The most the backend gives in one answer to a list.
+const PAGE: usize = 100;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApiError {
+    /// The session is over, or the password was wrong.
+    SignedOut,
+    /// The backend said no, and why.
+    Refused(String),
+    Unreachable,
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ApiError::SignedOut => f.write_str("Your session has ended. Sign in again."),
+            ApiError::Refused(why) => f.write_str(why),
+            ApiError::Unreachable => {
+                f.write_str("The server can't be reached. Check that the backend is running.")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Environment {
+    pub id: i64,
+    pub name: String,
+    pub environment_type: String,
+    pub status: String,
+    pub country: String,
+    pub updated_at: String,
+    pub metadata: Option<Value>,
+}
+
+impl Environment {
+    pub fn canvas(&self) -> Option<&Value> {
+        self.metadata.as_ref()?.get("grid_canvas_state")
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Building {
+    pub id: i64,
+    pub name: String,
+    pub building_type: String,
+    pub connected_to_network: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Asset {
+    pub asset_type: String,
+    pub building_id: Option<i64>,
+}
+
+/// What an environment's diagram is made from.
+pub struct Opened {
+    pub environment: Environment,
+    pub buildings: Vec<Building>,
+    pub assets: Vec<Asset>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SaveError {
+    /// The diagram was changed elsewhere since it was read here.
+    Changed,
+    Api(ApiError),
+}
+
+impl From<ApiError> for SaveError {
+    fn from(e: ApiError) -> SaveError {
+        SaveError::Api(e)
+    }
+}
+
+/// The backend at one address, for one person once they are signed in.
+#[derive(Clone)]
+pub struct Api {
+    base: String,
+    token: Option<String>,
+    agent: ureq::Agent,
+}
+
+/// The reason in an error answer of FastAPI: a sentence, or the list of the fields that are wrong.
+fn reason(body: &str, status: StatusCode) -> String {
+    let detail = serde_json::from_str::<Value>(body).map(|v| v["detail"].clone());
+    match detail {
+        Ok(Value::String(words)) if !words.trim().is_empty() => words,
+        Ok(Value::Array(list)) => {
+            let words: Vec<&str> = list.iter().filter_map(|e| e["msg"].as_str()).collect();
+            words.join(". ")
+        }
+        _ => format!("The server answered with an error ({}).", status.as_u16()),
+    }
+}
+
+impl Api {
+    pub fn new(base: &str) -> Api {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .http_status_as_error(false)
+            .build();
+        Api {
+            base: format!("{}/api/v1", base.trim_end_matches('/')),
+            token: None,
+            agent: config.into(),
+        }
+    }
+
+    pub fn with_token(mut self, token: impl Into<String>) -> Api {
+        self.token = Some(token.into());
+        self
+    }
+
+    fn call<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<T, ApiError> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.base))
+            .header("content-type", "application/json");
+        if let Some(token) = &self.token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let body = body.map(Value::to_string).unwrap_or_default();
+        let request = request.body(body).map_err(|e| ApiError::Refused(e.to_string()))?;
+        let mut answer = self.agent.run(request).map_err(|_| ApiError::Unreachable)?;
+        let status = answer.status();
+        let text = answer.body_mut().read_to_string().map_err(|_| ApiError::Unreachable)?;
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(ApiError::SignedOut);
+        }
+        if !status.is_success() {
+            return Err(ApiError::Refused(reason(&text, status)));
+        }
+        serde_json::from_str(&text)
+            .map_err(|e| ApiError::Refused(format!("The server's answer can't be read: {e}.")))
+    }
+
+    /// Everything in the list at `path`.
+    fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, ApiError> {
+        let mut out = Vec::new();
+        loop {
+            let page = format!("{path}?skip={}&limit={PAGE}", out.len());
+            let part: Vec<T> = self.call(Method::GET, &page, None)?;
+            let last = part.len() < PAGE;
+            out.extend(part);
+            if last {
+                return Ok(out);
+            }
+        }
+    }
+
+    /// The token of a session for this person.
+    pub fn sign_in(&self, email: &str, password: &str) -> Result<String, ApiError> {
+        #[derive(Deserialize)]
+        struct Token {
+            access_token: String,
+        }
+        let body = json!({ "email": email, "password": password });
+        let token: Token = self.call(Method::POST, "/auth/login", Some(&body))?;
+        Ok(token.access_token)
+    }
+
+    pub fn environments(&self) -> Result<Vec<Environment>, ApiError> {
+        self.all("/environments")
+    }
+
+    fn environment(&self, id: i64) -> Result<Environment, ApiError> {
+        self.call(Method::GET, &format!("/environments/{id}"), None)
+    }
+
+    pub fn open(&self, id: i64) -> Result<Opened, ApiError> {
+        Ok(Opened {
+            environment: self.environment(id)?,
+            buildings: self.all(&format!("/environments/{id}/buildings"))?,
+            assets: self.all(&format!("/environments/{id}/assets"))?,
+        })
+    }
+
+    /// Replaces the diagram of environment `id` by `next`, and tells whether each building of
+    /// `connections` is on the network. The rest of the metadata is read first and sent back as it is, for the backend
+    /// replaces all of it. `known` is the diagram as this app last saw it: when the backend has
+    /// another, nothing is written. `None` writes whatever is there. Returns what is kept now.
+    pub fn save(
+        &self,
+        id: i64,
+        known: Option<&Value>,
+        next: &Value,
+        connections: &[(i64, bool)],
+    ) -> Result<Value, SaveError> {
+        let current = self.environment(id)?;
+        if known.is_some_and(|k| k != current.canvas().unwrap_or(&Value::Null)) {
+            return Err(SaveError::Changed);
+        }
+        let mut metadata = current.metadata.filter(Value::is_object).unwrap_or_else(|| json!({}));
+        metadata["grid_canvas_state"] = next.clone();
+        for (building, on) in connections {
+            let on = json!({ "connected_to_network": on });
+            let path = format!("/buildings/{building}");
+            self.call::<Value>(Method::PATCH, &path, Some(&on))?;
+        }
+        let saved: Environment = self.call(
+            Method::PATCH,
+            &format!("/environments/{id}"),
+            Some(&json!({ "metadata": metadata })),
+        )?;
+        Ok(saved.canvas().cloned().unwrap_or(Value::Null))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_says_what_the_backend_said() {
+        let say = |body: &str| reason(body, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(say(r#"{"detail":"Not yours"}"#), "Not yours");
+        assert_eq!(say(r#"{"detail":[{"msg":"Too long"},{"msg":"No"}]}"#), "Too long. No");
+        assert_eq!(say("<html>"), "The server answered with an error (422).");
+    }
+}
