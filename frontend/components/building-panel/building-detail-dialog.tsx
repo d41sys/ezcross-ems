@@ -204,7 +204,7 @@ function toCatalogueEntry(def: AssetTypeDefinition): AssetCatalogueEntry {
 
 /** PV sizing next to its generation profile (the shared schema has no PV fields). */
 const PV_FIELDS: FieldDef[] = [
-  { key: 'capacity_kw', label: 'Peak capacity', unit: 'kWp', min: 0, max: 100000, step: 1 },
+  { key: 'capacity_kw', label: 'Peak capacity', unit: 'kWp', min: 1, max: 100000, step: 1 },
   { key: 'pv_factor', label: 'PV factor', unit: '×', min: 0, max: 5, step: 0.01, hint: 'Scales the generation profile' },
 ]
 
@@ -643,6 +643,14 @@ export function BuildingDetailDialog({
       setParamDrafts((p) => ({ ...p, ...Object.fromEntries(saved) }))
       setDirtyIds(new Set())
       setEditingIdentity(null)
+      if (saved.length > 0) {
+        // Saving parameters can change an asset's size. The save stands if reading it back fails.
+        const nextAssets = await getBuildingAssets(token, building.id).catch(() => null)
+        if (nextAssets) {
+          setAssets(nextAssets)
+          onAssetsUpdatedRef.current?.(building.id, nextAssets)
+        }
+      }
     } catch (err) {
       setSaveError(err instanceof Error ? `Could not save: ${err.message}` : 'Could not save the changes.')
     } finally {

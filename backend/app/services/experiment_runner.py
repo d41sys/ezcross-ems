@@ -43,6 +43,7 @@ from app.repositories.experiment_repository import (
 )
 from app.repositories.lec import get_lec
 from app.services.alert_rule_service import AlertRuleService
+from app.services.asset_parameters import shares_as_fractions
 from app.services.config_service import ConfigService
 from app.services.environment_file_storage import read_environment_input_file
 from app.services.library_service import UPLOAD_DIR
@@ -1410,10 +1411,12 @@ async def run_experiment(experiment_id: int, db: AsyncSession) -> None:
             assets = await get_assets_by_building(db, db_bld.id)
             asset_params_by_id: dict[int, dict[str, Any]] = {}
             for asset in assets:
-                asset_params_by_id[asset.id] = await ConfigService.get_scope_map(
-                    db,
-                    scope="asset",
-                    scope_id=asset.id,
+                asset_params_by_id[asset.id] = shares_as_fractions(
+                    await ConfigService.get_scope_map(
+                        db,
+                        scope="asset",
+                        scope_id=asset.id,
+                    )
                 )
 
             demand_profile = await _latest_profile(

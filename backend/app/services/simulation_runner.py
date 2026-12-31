@@ -35,6 +35,7 @@ from app.repositories import scenario as scenario_repo
 from app.repositories import simulation as simulation_repo
 from app.repositories import strategy as strategy_repo
 from app.services.alert_rule_service import AlertRuleService
+from app.services.asset_parameters import shares_as_fractions
 from app.services.calculations.forecast_demand import forecast_demand_degree_day
 from app.services.calculations.forecast_pv import forecast_pv
 from app.services.calculations.kpi_suite import compute_full_kpi_suite
@@ -934,7 +935,7 @@ async def _fetch_asset_configs(
     for asset in assets:
         params = await ConfigService.get_scope_map(db, scope="asset", scope_id=asset.id)
         if params:
-            result[asset.id] = copy.deepcopy(dict(params))
+            result[asset.id] = copy.deepcopy(shares_as_fractions(params))
     return result
 
 
@@ -1134,14 +1135,14 @@ def _build_district_building_inputs(
                     f"asset[{a.id}].soc_min ({soc_min}) must be <= soc_max ({soc_max})"
                 )
             soc_initial = _require_finite_float(
-                _config_or_attr(cfg, "assets.soc_initial", a, "soc_initial", 0.5),
+                _config_or_attr(cfg, "assets.initial_soc", a, "soc_initial", 0.5),
                 f"asset[{a.id}].soc_initial",
                 min_value=0.0,
                 max_value=1.0,
             )
             max_cycles_per_day = _require_finite_float(
                 _config_or_attr(
-                    cfg, "assets.max_cycles_per_day", a, "max_cycles_per_day", 1.0
+                    cfg, "assets.cycle_limit_per_day", a, "max_cycles_per_day", 1.0
                 ),
                 f"asset[{a.id}].max_cycles_per_day",
                 min_value=0.0,

@@ -24,7 +24,7 @@ export const ASSET_FIELDS: Partial<Record<string, FieldDef[]>> = {
     { key: 'soc_max', label: 'SoC max', unit: '%', min: 0, max: 100, step: 1 },
     { key: 'soc_min', label: 'SoC min', unit: '%', min: 0, max: 100, step: 1 },
     { key: 'end_soc', label: 'SoC last', unit: '%', min: 0, max: 100, step: 1 },
-    { key: 'battery_rate', label: 'Pess limit', unit: 'kW', min: 0, max: 2000, step: 1 },
+    { key: 'battery_rate', label: 'Pess limit', unit: 'kW', min: 1, max: 2000, step: 1 },
     { key: 'ramp_rate_kw', label: 'Pess ramp', unit: 'kW/time-step', min: 0, max: 2000, step: 0.1 },
     { key: 'charge_efficiency', label: 'Efficiency charge', unit: '%', min: 0, max: 100, step: 1 },
     { key: 'discharge_efficiency', label: 'Efficiency discharge', unit: '%', min: 0, max: 100, step: 1 },
