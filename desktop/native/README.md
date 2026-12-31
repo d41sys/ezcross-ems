@@ -4,8 +4,11 @@ A trial of the desktop app in Rust, on the [weft](https://github.com/d41sys/weft
 Electron app in `../electron` stays the one people use
 ([ADR 0012](../../docs/adr/0012-desktop-window-electron.md)); this one shows how far the same screens get without a browser.
 
-It signs in, lists the environments, and opens, edits and saves the network diagram of one. The
-rest (map, simulation, archive, agent) is in the web app only.
+It signs in, lists the environments, and opens, edits and saves the network diagram of one. It
+shows the same site on a map with its buildings raised. Finding an address, placing buildings on
+the map, and the rest (simulation, archive, agent) are in the web app only.
+
+It runs on macOS only: the map is drawn with Metal.
 
 ```bash
 cd desktop/native && cargo run --release     # a backend has to be running
@@ -18,3 +21,17 @@ cargo test                                   # no backend needed
 - What the app does not know in that object, and the rest of the metadata, it writes back as it
   was. It writes nothing when the diagram was changed elsewhere since it was opened, and asks.
 - The session is kept in the system's credential store.
+- `src/map.rs` is the map: [MapLibre in Rust](https://crates.io/crates/mln-rs), without a browser.
+  weft shows it as a video whose frames the map draws. The video ends when nothing moves and
+  nothing is waited for, so a map that stands still costs nothing; whatever changes the map has to
+  start it again (`App::on_map`).
+- `src/shapes.rs` finds the building on the map that is one of the site's. It is a port of
+  `frontend/lib/building-shapes.ts`: change both together.
+- `src/frames.rs` hands the map's Metal textures to weft without a copy. It is the only file with
+  `unsafe` in it.
+- The map needs the internet: streets from OpenFreeMap, and the shapes and heights of Dutch
+  buildings from 3DBAG. Elsewhere the buildings are OpenStreetMap's.
+
+On the map: drag to move, drag with Option or Shift held to turn and tilt, scroll or pinch to
+zoom. With the keyboard: arrows, Shift and arrows, `+`, `-`, `0` to see the whole site, Escape to
+choose nothing.

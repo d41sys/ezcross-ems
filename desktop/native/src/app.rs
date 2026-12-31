@@ -1,12 +1,17 @@
 //! What the app knows, and what happens when the person or the backend does something.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use serde_json::{Value, json};
 use weft::prelude::*;
 use weft::{CredentialAnswer, CredentialKind, Proxy, SortOrder};
 use weft_kit::{Column, ContextMenuModel, TableModel, Toast, Toasts, Tone};
 
-use crate::api::{Api, ApiError, Environment, Opened, SaveError};
+use crate::api::{Api, ApiError, Asset, Environment, Opened, SaveError};
 use crate::diagram::Diagram;
+use crate::map::{Site, SiteMap, Stage};
+use crate::shapes::point;
 
 const SERVICE: &str = "ezcross-ems";
 const DEMO: (&str, &str) = ("demo@digires.eu", "demo1234");
@@ -47,11 +52,30 @@ pub enum Leave {
     Quit,
 }
 
+/// The two ways to look at an environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Diagram,
+    Map,
+}
+
+/// The map of an environment. It is made when the person first asks for it, and kept.
+pub enum MapSlot {
+    Closed,
+    Open(Rc<RefCell<SiteMap>>),
+    Failed(String),
+}
+
 pub struct Editor {
     pub id: i64,
     pub name: String,
     pub country: String,
     pub diagram: Diagram,
+    pub assets: Vec<Asset>,
+    pub tab: Tab,
+    pub map: MapSlot,
+    /// What the map is made from.
+    site: Site,
     pub menu: ContextMenuModel,
     pub save: Save,
     /// The diagram is to be framed by the canvas: it was just opened.
@@ -67,6 +91,11 @@ impl Editor {
     fn new(opened: Opened) -> Editor {
         let environment = opened.environment;
         let known = environment.canvas().cloned().unwrap_or(Value::Null);
+        let site = Site {
+            buildings: opened.buildings.clone(),
+            communities: opened.communities,
+            home: point(environment.latitude, environment.longitude),
+        };
         let diagram = Diagram::read(environment.canvas(), opened.buildings, &opened.assets);
         Editor {
             id: environment.id,
@@ -74,11 +103,23 @@ impl Editor {
             country: environment.country,
             kept: diagram.write(),
             diagram,
+            assets: opened.assets,
+            tab: Tab::Diagram,
+            map: MapSlot::Closed,
+            site,
             menu: ContextMenuModel::new(),
             save: Save::Saved,
             fit: true,
             known,
             leaving: None,
+        }
+    }
+
+    /// The building that is chosen, on the diagram and on the map: it is one choice.
+    pub fn chosen_building(&self) -> Option<i64> {
+        match self.diagram.board.selection.as_slice() {
+            [one] => one.strip_prefix("building-")?.parse().ok(),
+            _ => None,
         }
     }
 
@@ -107,6 +148,8 @@ pub struct App {
     pub opening: Option<i64>,
     pub editor: Option<Editor>,
     pub toasts: Toasts,
+    /// Where weft finds the map that is open.
+    pub stage: Stage,
     /// Whose diagram `editor` is.
     owner: String,
     /// Grows when the person goes elsewhere. An answer to a question of an earlier visit is
@@ -145,6 +188,7 @@ impl App {
             opening: None,
             editor: None,
             toasts: Toasts::new(3),
+            stage: Stage::default(),
             owner: String::new(),
             visit: 0,
         }
@@ -321,6 +365,64 @@ impl App {
         } else {
             e.save = Save::Saved;
             a.cancel_after("save");
+        }
+    }
+
+    // ---- The map ----
+
+    pub fn map(&self) -> Option<Rc<RefCell<SiteMap>>> {
+        match &self.editor.as_ref()?.map {
+            MapSlot::Open(map) => Some(Rc::clone(map)),
+            _ => None,
+        }
+    }
+
+    pub fn show_map(&mut self, a: &mut Act) {
+        let link = self.link.clone().expect("`start` runs before anything is shown");
+        let Some(e) = &mut self.editor else { return };
+        e.tab = Tab::Map;
+        if !matches!(e.map, MapSlot::Open(_)) {
+            let wake = move || link.send(|s: &mut App, a| s.draw_map(a));
+            e.map = match SiteMap::new(e.site.clone(), wake) {
+                Ok(map) => MapSlot::Open(Rc::new(RefCell::new(map))),
+                Err(why) => MapSlot::Failed(why),
+            };
+        }
+        if let MapSlot::Open(map) = &e.map {
+            self.stage.set(map);
+        }
+        self.draw_map(a);
+    }
+
+    /// Has weft ask the map for frames, until it sleeps again.
+    fn draw_map(&mut self, a: &mut Act) {
+        // While the diagram is shown the map is not drawn: `show_map` comes back to it.
+        if let Some(e) = &self.editor
+            && let (Tab::Map, MapSlot::Open(map)) = (e.tab, &e.map)
+        {
+            a.video_play(&map.borrow().film);
+        }
+    }
+
+    /// Does something to the map. One that sleeps is drawn at once.
+    pub fn on_map(&mut self, a: &mut Act, what: impl FnOnce(&mut SiteMap)) {
+        let Some(map) = self.map() else { return };
+        what(&mut map.borrow_mut());
+        if map.borrow().asleep() {
+            self.draw_map(a);
+        }
+    }
+
+    /// Chooses a building of the site, or none.
+    pub fn choose(&mut self, building: Option<i64>) {
+        let Some(e) = &mut self.editor else { return };
+        let board = &mut e.diagram.board;
+        match building {
+            Some(id) => board.select(&format!("building-{id}"), false),
+            None => {
+                board.selection.clear();
+                board.wire = None;
+            }
         }
     }
 

@@ -54,6 +54,7 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             (200, json!({}))
         }
         ("GET", "/api/v1/environments/7/assets") => (200, json!([])),
+        ("GET", "/api/v1/environments/7/lecs") => (200, json!([])),
         _ => (404, json!({ "detail": format!("no {method} {path}") })),
     }
 }

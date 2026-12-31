@@ -1,11 +1,16 @@
-//! The ezcross-ems desktop app in Rust: sign in, the environments, and the network diagram of one.
+//! The ezcross-ems desktop app in Rust: sign in, the environments, and the network diagram and
+//! the map of one.
 //! It talks to the backend over HTTP and keeps nothing of its own but the session, in the
 //! system's credential store.
 
 mod api;
 mod app;
 mod diagram;
+mod frames;
+mod map;
+mod map_screen;
 mod screens;
+mod shapes;
 mod symbols;
 #[cfg(test)]
 mod tests;
@@ -50,6 +55,8 @@ fn setup(rt: &mut Runtime<App>) {
     rt.on_credential(App::credential);
     rt.on_close_request(|s, a| s.may_leave(a, app::Leave::Close));
     rt.on_quit(|s, a, why| why != weft::QuitReason::User || s.may_leave(a, app::Leave::Quit));
+    let stage = rt.state().stage.clone();
+    rt.use_media_backend(Box::new(stage));
     let link = rt.proxy();
     rt.update(|s, a| s.start(a, link));
 }

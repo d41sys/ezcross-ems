@@ -41,6 +41,8 @@ pub struct Environment {
     pub status: String,
     pub country: String,
     pub updated_at: String,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
     pub metadata: Option<Value>,
 }
 
@@ -56,6 +58,17 @@ pub struct Building {
     pub name: String,
     pub building_type: String,
     pub connected_to_network: bool,
+    pub floor_area_m2: Option<f64>,
+    pub num_floors: Option<f64>,
+    pub height_m: Option<f64>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+}
+
+/// An energy community, and who is in it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Community {
+    pub building_ids: Vec<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -64,11 +77,12 @@ pub struct Asset {
     pub building_id: Option<i64>,
 }
 
-/// What an environment's diagram is made from.
+/// What an environment's diagram and map are made from.
 pub struct Opened {
     pub environment: Environment,
     pub buildings: Vec<Building>,
     pub assets: Vec<Asset>,
+    pub communities: Vec<Community>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -189,6 +203,8 @@ impl Api {
             environment: self.environment(id)?,
             buildings: self.all(&format!("/environments/{id}/buildings"))?,
             assets: self.all(&format!("/environments/{id}/assets"))?,
+            // This list has no pages.
+            communities: self.call(Method::GET, &format!("/environments/{id}/lecs"), None)?,
         })
     }
 
