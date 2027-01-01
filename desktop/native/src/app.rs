@@ -1,6 +1,7 @@
 //! What the app knows, and what happens when the person or the backend does something.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 use serde_json::{Value, json};
@@ -9,6 +10,7 @@ use weft::{CredentialAnswer, CredentialKind, Proxy, SortOrder};
 use weft_kit::{Column, ContextMenuModel, TableModel, Toast, Toasts, Tone};
 
 use crate::api::{Api, ApiError, Asset, Building, Environment, Opened, SaveError};
+use crate::details::{Address, Edit, Panel};
 use crate::diagram::Diagram;
 use crate::map::{Hit, Site, SiteMap, Stage};
 use crate::places::{Geocoder, NOMINATIM, Place};
@@ -101,8 +103,12 @@ pub struct Editor {
     pub placing: Option<i64>,
     /// A building is being given its place, or added.
     pub writing: bool,
-    /// Buildings that were added on the map and are not on the diagram yet.
-    newcomers: Vec<Building>,
+    pub panel: Panel,
+    /// What was changed in the panel and is not kept yet. The first is on its way when `sending`.
+    pub edits: VecDeque<Edit>,
+    pub sending: bool,
+    /// The diagram does not show the buildings and the assets as they are now.
+    pub outdated: bool,
     pub menu: ContextMenuModel,
     pub save: Save,
     /// The diagram is to be framed by the canvas: it was just opened.
@@ -137,7 +143,10 @@ impl Editor {
             find: Find::default(),
             placing: None,
             writing: false,
-            newcomers: Vec::new(),
+            panel: Panel::default(),
+            edits: VecDeque::new(),
+            sending: false,
+            outdated: false,
             menu: ContextMenuModel::new(),
             save: Save::Saved,
             fit: true,
@@ -154,21 +163,32 @@ impl Editor {
         }
     }
 
+    /// Something other than the diagram is not kept yet.
+    pub fn busy(&self) -> bool {
+        self.writing || !self.edits.is_empty()
+    }
+
+    /// The person does not go where they were going.
+    pub fn stay(&mut self) {
+        self.leaving = None;
+    }
+
     fn edited(&self) -> bool {
         self.diagram.write() != self.kept || !self.diagram.connections().is_empty()
     }
 
-    /// The buildings that were added join the diagram, once it is saved: it is read anew for it.
-    fn admit(&mut self) {
-        if self.newcomers.is_empty() || self.save != Save::Saved || self.edited() {
+    /// The diagram shows the buildings as they are now, once it is saved: it is read anew for it.
+    pub fn admit(&mut self) {
+        if !self.outdated || self.save != Save::Saved || self.edited() {
             return;
         }
-        self.diagram = self.diagram.with(std::mem::take(&mut self.newcomers), &self.assets);
+        self.outdated = false;
+        self.diagram = self.diagram.with(self.site.buildings.clone(), &self.assets);
         self.kept = self.diagram.write();
     }
 
     /// The buildings of the site are other ones, or elsewhere: the map is told.
-    fn show_buildings(&self) {
+    pub fn show_buildings(&self) {
         if let MapSlot::Open(map) = &self.map {
             map.borrow_mut().take_in(self.site.buildings.clone());
         }
@@ -203,6 +223,13 @@ pub struct App {
     /// Grows when the person goes elsewhere. An answer to a question of an earlier visit is
     /// dropped.
     visit: u64,
+}
+
+/// A building of the site as a place to go to.
+pub fn place_of(b: &Building) -> Place {
+    let at = point(b.latitude, b.longitude);
+    let about = if at.is_some() { "In this site" } else { "Not on the map yet" };
+    Place { name: b.name.clone(), about: about.into(), building: Some(b.id), at, bounds: None }
 }
 
 pub fn columns() -> [Column; 5] {
@@ -266,7 +293,7 @@ impl App {
     }
 
     /// Runs `ask` on a thread and hands the app its answer, unless the person has gone elsewhere.
-    fn work<T: Send + 'static>(
+    pub fn work<T: Send + 'static>(
         &self,
         ask: impl FnOnce(&Api) -> T + Send + 'static,
         then: impl FnOnce(&mut App, &mut Act, T) + Send + 'static,
@@ -342,10 +369,12 @@ impl App {
         if unsaved {
             if let Some(e) = &mut self.editor {
                 // Their answers were of the session that ended.
-                (e.writing, e.find.asking) = (false, false);
+                (e.writing, e.find.asking, e.sending) = (false, false, false);
+                e.panel.ask_again();
             }
             self.go(Screen::Diagram);
             self.save(false);
+            self.send_edits();
         } else {
             self.editor = None;
             self.go(Screen::Environments);
@@ -354,7 +383,7 @@ impl App {
     }
 
     /// The backend does not take the session any more.
-    fn session_ended(&mut self, a: &mut Act) {
+    pub fn session_ended(&mut self, a: &mut Act) {
         a.credential_delete("session", SERVICE, &self.backend);
         self.sign_in_error = Some(ApiError::SignedOut.to_string());
         self.fields_wrong = false;
@@ -406,6 +435,8 @@ impl App {
         if let Err(why) = e.diagram.settle() {
             self.toasts.push(Toast::new(Tone::Warning, why.words()));
         }
+        self.keep_draft();
+        let Some(e) = &mut self.editor else { return };
         // While a save is under way the answer to it looks for what came after. One that waits
         // for the person's word on another diagram is not to write over it.
         if matches!(e.save, Save::Saving | Save::Changed) {
@@ -469,6 +500,7 @@ impl App {
 
     /// Chooses a building of the site, or none.
     pub fn choose(&mut self, building: Option<i64>) {
+        self.keep_draft();
         if let Some(map) = self.map() {
             map.borrow_mut().pick(None);
         }
@@ -530,8 +562,9 @@ impl App {
             move |api| api.place_building(id, at),
             move |s, a, answer| {
                 s.placed(a, answer, at, |e, building| {
+                    // What else it is may be changed here and not be kept yet.
                     if let Some(b) = e.site.buildings.iter_mut().find(|b| b.id == id) {
-                        *b = building;
+                        (b.latitude, b.longitude) = (building.latitude, building.longitude);
                     }
                 });
             },
@@ -558,8 +591,8 @@ impl App {
             move |s, a, answer| {
                 s.placed(a, answer, at, |e, building| {
                     e.diagram.board.select(&format!("building-{}", building.id), false);
-                    e.site.buildings.push(building.clone());
-                    e.newcomers.push(building);
+                    e.site.buildings.push(building);
+                    e.outdated = true;
                     e.admit();
                 });
             },
@@ -604,13 +637,21 @@ impl App {
     fn find_address(&self, building: i64, at: LonLat) {
         let geocoder = self.geocoder.clone();
         self.work(
-            move |api| match geocoder.address(at) {
-                Ok(Some(address)) => api.set_address(building, &address).is_ok(),
-                Ok(None) => true,
-                Err(_) => false,
+            move |api| {
+                let address = geocoder.address(at).map_err(drop)?;
+                if let Some(address) = &address {
+                    api.set_address(building, address).map_err(drop)?;
+                }
+                Ok(address)
             },
-            |s, _, kept| {
-                if !kept {
+            move |s, _, kept: Result<Option<String>, ()>| match kept {
+                Ok(None) => {}
+                Ok(Some(address)) => {
+                    if let Some(e) = &mut s.editor {
+                        e.panel.addresses.insert(building, Address::Known(address));
+                    }
+                }
+                Err(()) => {
                     let words = "The place is saved, but its street address could not be found.";
                     s.toasts.push(Toast::new(Tone::Warning, words));
                 }
@@ -628,18 +669,7 @@ impl App {
         e.find.asking = true;
         let lower = words.to_lowercase();
         let of_site = |b: &&Building| b.name.to_lowercase().contains(&lower);
-        let places: Vec<Place> = e
-            .site
-            .buildings
-            .iter()
-            .filter(of_site)
-            .map(|b| {
-                let at = point(b.latitude, b.longitude);
-                let about = if at.is_some() { "In this site" } else { "Not on the map yet" };
-                let (name, about) = (b.name.clone(), about.to_string());
-                Place { name, about, building: Some(b.id), at, bounds: None }
-            })
-            .collect();
+        let places: Vec<Place> = e.site.buildings.iter().filter(of_site).map(place_of).collect();
         let geocoder = self.geocoder.clone();
         self.work(
             move |_| (geocoder.search(&words), words, places),
@@ -724,9 +754,10 @@ impl App {
         if self.screen != Screen::Diagram {
             return true;
         }
+        self.keep_draft();
         let Some(e) = &mut self.editor else { return true };
         match e.save {
-            Save::Saved if !e.writing => return true,
+            Save::Saved if !e.busy() => return true,
             Save::Saved | Save::Saving | Save::Changed => e.leaving = Some(to),
             Save::Waiting | Save::Failed(_) => {
                 e.leaving = Some(to);
@@ -738,10 +769,10 @@ impl App {
     }
 
     /// Goes where the person was going, once there is nothing left to save.
-    fn go_on(&mut self, a: &mut Act) {
+    pub fn go_on(&mut self, a: &mut Act) {
         let Some(e) = &mut self.editor else { return };
         if e.save == Save::Saved
-            && !e.writing
+            && !e.busy()
             && let Some(to) = e.leaving.take()
         {
             self.leave(a, to);

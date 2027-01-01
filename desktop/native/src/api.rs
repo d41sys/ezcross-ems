@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use ureq::http::{Method, Request, StatusCode};
 
 use crate::shapes::LonLat;
@@ -54,7 +54,7 @@ impl Environment {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Building {
     pub id: i64,
     pub name: String,
@@ -62,6 +62,7 @@ pub struct Building {
     pub connected_to_network: bool,
     pub floor_area_m2: Option<f64>,
     pub num_floors: Option<f64>,
+    pub construction_year: Option<f64>,
     pub height_m: Option<f64>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
@@ -73,10 +74,16 @@ pub struct Community {
     pub building_ids: Vec<i64>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Asset {
+    pub id: i64,
+    pub name: String,
     pub asset_type: String,
     pub building_id: Option<i64>,
+    pub capacity_kw: Option<f64>,
+    pub storage_kwh: Option<f64>,
+    /// A share of one. A heat pump's is its COP over ten.
+    pub efficiency: Option<f64>,
 }
 
 /// What an environment's diagram and map are made from.
@@ -139,12 +146,8 @@ impl Api {
         self
     }
 
-    fn call<T: DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<T, ApiError> {
+    /// The text of the answer.
+    fn ask(&self, method: Method, path: &str, body: Option<&Value>) -> Result<String, ApiError> {
         let mut request = Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.base))
@@ -163,7 +166,16 @@ impl Api {
         if !status.is_success() {
             return Err(ApiError::Refused(reason(&text, status)));
         }
-        serde_json::from_str(&text)
+        Ok(text)
+    }
+
+    fn call<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<T, ApiError> {
+        serde_json::from_str(&self.ask(method, path, body)?)
             .map_err(|e| ApiError::Refused(format!("The server's answer can't be read: {e}.")))
     }
 
@@ -230,11 +242,36 @@ impl Api {
         self.call(Method::POST, &path, Some(&building))
     }
 
+    /// Changes what a building is. What `changes` does not name stays as it is.
+    pub fn change_building(&self, id: i64, changes: Map<String, Value>) -> Result<(), ApiError> {
+        let path = format!("/buildings/{id}");
+        self.ask(Method::PATCH, &path, Some(&changes.into())).map(drop)
+    }
+
+    /// The street address of a building; empty when it has none.
+    pub fn address(&self, building: i64) -> Result<String, ApiError> {
+        let path = format!("/buildings/{building}/parameters");
+        let all: Value = self.call(Method::GET, &path, None)?;
+        Ok(all["parameters"]["identity.address"].as_str().unwrap_or_default().into())
+    }
+
     /// Keeps the street address of a building. Its other parameters stay as they are.
     pub fn set_address(&self, building: i64, address: &str) -> Result<(), ApiError> {
         let body = json!({ "parameters": { "identity.address": address } });
         let path = format!("/buildings/{building}/parameters");
-        self.call::<Value>(Method::PUT, &path, Some(&body)).map(drop)
+        self.ask(Method::PUT, &path, Some(&body)).map(drop)
+    }
+
+    pub fn add_asset(&self, environment: i64, asset: &Value) -> Result<Asset, ApiError> {
+        self.call(Method::POST, &format!("/environments/{environment}/assets"), Some(asset))
+    }
+
+    pub fn change_asset(&self, id: i64, changes: Map<String, Value>) -> Result<(), ApiError> {
+        self.ask(Method::PATCH, &format!("/assets/{id}"), Some(&changes.into())).map(drop)
+    }
+
+    pub fn remove_asset(&self, id: i64) -> Result<(), ApiError> {
+        self.ask(Method::DELETE, &format!("/assets/{id}"), None).map(drop)
     }
 
     /// Replaces the diagram of environment `id` by `next`, and tells whether each building of

@@ -433,12 +433,16 @@ impl Diagram {
         }
     }
 
-    /// This diagram with more buildings, laid out anew as when it is opened with them. Edits
-    /// stay, but can no longer be undone, and connections the API was not told of are lost: it is
-    /// to be saved first.
-    pub fn with(&self, more: Vec<Building>, assets: &[Asset]) -> Diagram {
-        let mut buildings = self.buildings.clone();
-        buildings.extend(more);
+    /// This diagram with the buildings and the assets as they are now, laid out anew as when it
+    /// is opened with them. Edits stay, but can no longer be undone, and connections the API was
+    /// not told of are lost: it is to be saved first. Which buildings are on the network the
+    /// diagram knows best.
+    pub fn with(&self, mut buildings: Vec<Building>, assets: &[Asset]) -> Diagram {
+        for b in &mut buildings {
+            if let Some(known) = self.buildings.iter().find(|k| k.id == b.id) {
+                b.connected_to_network = known.connected_to_network;
+            }
+        }
         let mut next = Diagram::read(Some(&self.write()), buildings, assets);
         next.board.view = self.board.view;
         next.board.selection = self.board.selection.clone();
@@ -667,7 +671,9 @@ mod tests {
         d.settle().unwrap();
         d.told(&[(2, true)]);
         d.board.select("building-3", false);
-        let next = d.with(vec![building(3, "RESIDENTIAL", false)], &[]);
+        let mut now = two();
+        now.push(building(3, "RESIDENTIAL", false));
+        let next = d.with(now, &[]);
         assert_eq!(next.write(), d.write());
         assert_eq!(next.connections(), []);
         assert_eq!(next.board.selection, ["building-3"]);

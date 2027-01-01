@@ -5,10 +5,12 @@
 
 mod api;
 mod app;
+mod details;
 mod diagram;
 mod frames;
 mod map;
 mod map_screen;
+mod panel;
 mod places;
 mod screens;
 mod shapes;

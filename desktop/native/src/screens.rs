@@ -6,13 +6,15 @@ use weft::prelude::*;
 use weft::{Size, TextAlign};
 use weft_kit::{
     Banner, Board, Button, ButtonSize, ButtonVariant, EmptyState, Field, IconButton, InputSize,
-    MenuOption, Segmented, Spinner, StatusIndicator, Table, TextInput, ToastStack, Tone, sort_rows,
+    MenuOption, Segmented, Spinner, StatusIndicator, Table, TextInput, ToastStack, Toggle, Tone,
+    sort_rows,
 };
 
 use crate::api::Environment;
 use crate::app::{App, Editor, Leave, Listing, Save, Screen, Tab, columns};
 use crate::map::SiteMap;
 use crate::map_screen;
+use crate::panel;
 use crate::symbols::symbol;
 
 const HEADER: f32 = 48.0;
@@ -254,7 +256,7 @@ fn table(s: &App, list: &[Environment], room: f32, cx: &Cx) -> El<App> {
 fn save_status(e: &Editor, cx: &Cx) -> El<App> {
     let (tone, words) = match e.save {
         Save::Failed(_) | Save::Changed => (Tone::Danger, "Not saved"),
-        Save::Saved if !e.writing => (Tone::Success, "Saved"),
+        Save::Saved if !e.busy() => (Tone::Success, "Saved"),
         _ => (Tone::Neutral, "Saving…"),
     };
     StatusIndicator::tone(tone).key("save-status").label(words).build(cx)
@@ -283,7 +285,8 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let c = &t.colors;
     let (w, h) = cx.size();
-    let canvas = Size::new(w - GUTTER * 2.0, h - HEADER - GUTTER);
+    let beside = if e.panel.shut { GUTTER } else { panel::width(GUTTER) };
+    let canvas = Size::new(w - GUTTER - beside, h - HEADER - GUTTER);
     let on_map = e.tab == Tab::Map;
     let tool = |key: &str, label: &str, glyph| {
         IconButton::new(key.to_string(), label, glyph).size(ButtonSize::Compact)
@@ -314,7 +317,10 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
                 .on_select(|s: &mut App, a, i| {
                     if i == 1 {
                         s.show_map(a);
-                    } else if let Some(e) = &mut s.editor {
+                        return;
+                    }
+                    s.keep_draft();
+                    if let Some(e) = &mut s.editor {
                         e.tab = Tab::Diagram;
                         e.placing = None;
                     }
@@ -340,6 +346,17 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
                 })
                 .build(cx),
         )
+        .child(
+            Toggle::new("details", "Details", !e.panel.shut)
+                .show_label(true)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Compact)
+                .on_change(|s: &mut App, _, on| {
+                    s.keep_draft();
+                    s.edit(|e| e.panel.shut = !on);
+                })
+                .build(cx),
+        )
         .child(el().w(0.0));
     let shown = if on_map { map_screen::map(e, canvas, cx) } else { diagram(e, canvas, cx) };
     let over = trouble(&e.save, cx).map(|banner| {
@@ -356,8 +373,9 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
     col().size(w, h).child(header).child(
         row()
             .w_full()
-            .justify(Justify::Center)
-            .child(el().size(canvas.w, canvas.h).child(shown).children(over)),
+            .pad_start(GUTTER)
+            .child(el().size(canvas.w, canvas.h).shrink(0.0).child(shown).children(over))
+            .children((!e.panel.shut).then(|| panel::panel(e, canvas, GUTTER, cx))),
     )
 }
 
