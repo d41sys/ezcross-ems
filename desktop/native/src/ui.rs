@@ -255,6 +255,20 @@ pub fn second_face(words: &str, cx: &Cx) -> El<App> {
         .child(down)
 }
 
+/// The face of a [`second`] that is only a picture, for the same.
+pub fn second_picture(glyph: &str, cx: &Cx) -> El<App> {
+    let c = &cx.theme().colors;
+    row()
+        .size(CONTROL, CONTROL)
+        .center()
+        .radius(ROUND)
+        .fill(c.raised)
+        .border(1.0, c.line)
+        .hover_fill(c.raised.mix(c.text_strong, 0.04))
+        .hover_border(c.line_strong)
+        .child(icon(art(glyph)).size(14.0).color(c.text_body).el())
+}
+
 pub fn second_button(b: Button<App>, cx: &Cx) -> El<App> {
     second(cx, |cx| b.variant(ButtonVariant::Secondary).size(ButtonSize::Compact).build(cx))
 }
@@ -274,6 +288,11 @@ pub fn tool(
 /// A field of weft's with the web's look: filled and without a line, until the person is in it.
 /// `key` is the field's, and `words` the size of what is typed.
 pub fn field(key: &str, words: f32, cx: &Cx, build: impl FnOnce(&Cx) -> El<App>) -> El<App> {
+    area(key, words, cx, build).h(CONTROL)
+}
+
+/// A [`field`] as high as what is typed in it.
+pub fn area(key: &str, words: f32, cx: &Cx, build: impl FnOnce(&Cx) -> El<App>) -> El<App> {
     let within = cx.focus_within(key);
     tuned(
         cx,
@@ -290,7 +309,6 @@ pub fn field(key: &str, words: f32, cx: &Cx, build: impl FnOnce(&Cx) -> El<App>)
         },
         build,
     )
-    .h(CONTROL)
 }
 
 /// weft's list of choices with the look of a [`field`]. Its list keeps the colours of the page.
@@ -606,6 +624,8 @@ pub struct Dialog<'a> {
     pub name: &'a str,
     pub about: &'a str,
     pub glyph: &'static str,
+    /// It asks about something that can not be undone.
+    pub danger: bool,
     /// What has the focus when it opens.
     pub first: &'a str,
 }
@@ -629,7 +649,8 @@ impl Dialog<'_> {
             .fill(Color::BLACK.with_alpha(0.6))
             .enter(Transition::fade(ease))
             .exit(Transition::fade(Motion::ease(t.motion.fast)));
-        let hue = Hue { ink: chosen(t).ink, ..quiet(t) };
+        let ink = if self.danger { t.colors.danger } else { chosen(t).ink };
+        let hue = Hue { ink, ..quiet(t) };
         let head = row()
             .w_full()
             .shrink(0.0)

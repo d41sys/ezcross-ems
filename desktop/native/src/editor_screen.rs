@@ -1,15 +1,18 @@
 //! An open environment: its diagram, its map or its experiments, over the whole of the window,
 //! with the tools floating on it.
 
-use weft::Size;
 use weft::prelude::*;
-use weft_kit::{Banner, Board, BoardModel, BoardTool, Button, MenuOption, Tone};
+use weft::{Cross, Side, Size};
+use weft_kit::{Banner, Board, BoardModel, BoardTool, Button, Dropdown, MenuOption, Tone};
 
 use crate::app::{App, Editor, Save, Tab};
 use crate::experiments_screen;
+use crate::icons::art;
+use crate::manage::Target;
 use crate::map::SiteMap;
 use crate::map_screen;
 use crate::panel;
+use crate::screens::state_badge;
 use crate::shell::{self, RAIL};
 use crate::symbols::symbol;
 use crate::ui::{self, CONTROL, GAP, Mark, Tint};
@@ -97,7 +100,8 @@ fn floats(e: &Editor, canvas: Size, stage: El<App>, cx: &Cx) -> El<App> {
         .top(GAP)
         .gap(8.0)
         .child(ui::second_button(run, cx))
-        .child(ui::second_button(buildings, cx));
+        .child(ui::second_button(buildings, cx))
+        .child(more(e, cx));
     let way = ui::switch(
         "view",
         "View",
@@ -108,11 +112,44 @@ fn floats(e: &Editor, canvas: Size, stage: El<App>, cx: &Cx) -> El<App> {
         |s, a, i| if i == 1 { s.show_map(a) } else { s.show_diagram() },
     );
     stage
-        .child(save_status(e, cx).absolute().left(LEFT).top(GAP))
+        .child(
+            row()
+                .absolute()
+                .left(LEFT)
+                .top(GAP)
+                .gap(6.0)
+                .child(row().h(CONTROL).align(Align::Center).child(state_badge(&e.status, cx)))
+                .child(save_status(e, cx)),
+        )
         .child(does)
         .child(way.absolute().left(LEFT).bottom(GAP))
         .child(zoom(e, canvas, cx).absolute().right(right).bottom(GAP))
         .children(beside.then(|| panel::panel(e, canvas, cx)))
+}
+
+/// What is done with the environment itself.
+fn more(e: &Editor, cx: &Cx) -> El<App> {
+    let publish = if e.published() { "Move to draft" } else { "Publish" };
+    let items = vec![
+        MenuOption::new("Rename")
+            .icon(art("pencil"))
+            .on_press(|s: &mut App, _| s.rename_environment()),
+        MenuOption::new(publish)
+            .icon(art("send"))
+            .disabled(e.writing)
+            .on_press(|s: &mut App, _| s.publish()),
+        MenuOption::separator(),
+        MenuOption::new("Delete")
+            .icon(art("trash"))
+            .danger(true)
+            .on_press(|s: &mut App, _| s.ask_to_delete(Target::Environment)),
+    ];
+    Dropdown::custom("more", "More", ui::second_picture("dots", cx))
+        .placement(Side::Bottom, Cross::End)
+        .items(items)
+        .open(e.more)
+        .on_open(|s: &mut App, open| s.edit(|e| e.more = open))
+        .build(cx)
 }
 
 fn save_status(e: &Editor, cx: &Cx) -> El<App> {
@@ -212,8 +249,13 @@ fn diagram(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
             s.touched(a);
         }));
     }
-    menu.push(MenuOption::new("Delete").danger(true).disabled(!e.diagram.can_delete()).on_press(
-        |s: &mut App, a| {
+    let building = e.chosen_building();
+    let can = building.is_some() || e.diagram.can_delete();
+    menu.push(MenuOption::new("Delete").danger(true).disabled(!can).on_press(
+        move |s: &mut App, a| {
+            if let Some(id) = building {
+                return s.ask_to_delete(Target::Building(id));
+            }
             if let Some(e) = &mut s.editor {
                 e.diagram.board.delete_selection();
             }

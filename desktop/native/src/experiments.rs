@@ -9,7 +9,7 @@ use weft::prelude::*;
 use weft_kit::NumberModel;
 
 use crate::api::{ApiError, Experiment, Results, Status};
-use crate::app::{App, Loaded, Tab};
+use crate::app::{App, Loaded, Screen, Tab};
 
 /// How long an experiment that is under way is left alone before it is asked about again, as in
 /// the web app.
@@ -135,6 +135,8 @@ pub fn period(hours: usize) -> String {
 #[derive(Default)]
 pub struct Experiments {
     pub list: Loaded<Vec<Experiment>>,
+    /// Why the list could not be read anew, when it is an older one that is shown.
+    pub lost: Option<String>,
     /// The one that is looked at, in place of the list.
     pub chosen: Option<i64>,
     /// What is looked for in the list.
@@ -193,7 +195,8 @@ impl App {
     /// Reads the list; again and again while one of them is under way and looked at.
     pub fn load_experiments(&mut self) {
         let Some(e) = &mut self.editor else { return };
-        if e.tab != Tab::Experiments {
+        // The timer of `follow` may outlive the session.
+        if e.tab != Tab::Experiments || self.screen != Screen::Diagram {
             return;
         }
         e.experiments.asked += 1;
@@ -205,6 +208,7 @@ impl App {
                 if x.asked != asked {
                     return;
                 }
+                x.lost = None;
                 match answer {
                     Ok(list) => {
                         if list.iter().all(|one| Some(one.id) != x.chosen) {
@@ -213,8 +217,10 @@ impl App {
                         x.list = Loaded::Ready(list);
                     }
                     Err(ApiError::SignedOut) => return s.session_ended(a),
-                    // What is known stays on the screen while the next answer is waited for.
-                    Err(_) if x.all().iter().any(|one| one.status.under_way()) => {}
+                    // What is known stays on the screen, and it is asked again.
+                    Err(why) if x.all().iter().any(|one| one.status.under_way()) => {
+                        x.lost = Some(why.to_string());
+                    }
                     Err(why) => x.list = Loaded::Failed(why.to_string()),
                 }
                 s.read_results();

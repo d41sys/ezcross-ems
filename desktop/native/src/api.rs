@@ -20,6 +20,8 @@ pub enum ApiError {
     SignedOut,
     /// The backend said no, and why.
     Refused(String),
+    /// There is no such thing, or not for this person.
+    Missing(String),
     Unreachable,
 }
 
@@ -27,7 +29,7 @@ impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ApiError::SignedOut => f.write_str("Your session has ended. Sign in again."),
-            ApiError::Refused(why) => f.write_str(why),
+            ApiError::Refused(why) | ApiError::Missing(why) => f.write_str(why),
             ApiError::Unreachable => {
                 f.write_str("The server can't be reached. Check that the backend is running.")
             }
@@ -118,6 +120,7 @@ impl Status {
 pub struct Experiment {
     pub id: i64,
     pub name: String,
+    pub building_id: Option<i64>,
     pub building_name: Option<String>,
     pub status: Status,
     pub horizon_hours: usize,
@@ -282,10 +285,21 @@ impl Api {
         if status == StatusCode::UNAUTHORIZED {
             return Err(ApiError::SignedOut);
         }
+        if status == StatusCode::NOT_FOUND {
+            return Err(ApiError::Missing(reason(&text, status)));
+        }
         if !status.is_success() {
             return Err(ApiError::Refused(reason(&text, status)));
         }
         Ok(text)
+    }
+
+    /// One that is gone already is deleted: in the web app, or when the answer to it was lost.
+    fn remove(&self, path: &str) -> Result<(), ApiError> {
+        match self.ask(Method::DELETE, path, None) {
+            Ok(_) | Err(ApiError::Missing(_)) => Ok(()),
+            Err(why) => Err(why),
+        }
     }
 
     fn call<T: DeserializeOwned>(
@@ -331,6 +345,20 @@ impl Api {
         self.call(Method::GET, &format!("/environments/{id}"), None)
     }
 
+    pub fn add_environment(&self, environment: &Value) -> Result<Environment, ApiError> {
+        self.call(Method::POST, "/environments", Some(environment))
+    }
+
+    /// Changes what `changes` names, and nothing else.
+    pub fn change_environment(&self, id: i64, changes: &Value) -> Result<(), ApiError> {
+        self.ask(Method::PATCH, &format!("/environments/{id}"), Some(changes)).map(drop)
+    }
+
+    /// Deletes an environment with all there is in it.
+    pub fn remove_environment(&self, id: i64) -> Result<(), ApiError> {
+        self.remove(&format!("/environments/{id}"))
+    }
+
     pub fn open(&self, id: i64) -> Result<Opened, ApiError> {
         Ok(Opened {
             environment: self.environment(id)?,
@@ -367,6 +395,11 @@ impl Api {
         self.ask(Method::PATCH, &path, Some(&changes.into())).map(drop)
     }
 
+    /// Deletes a building with its experiments and its profiles.
+    pub fn remove_building(&self, id: i64) -> Result<(), ApiError> {
+        self.remove(&format!("/buildings/{id}"))
+    }
+
     /// The street address of a building; empty when it has none.
     pub fn address(&self, building: i64) -> Result<String, ApiError> {
         let path = format!("/buildings/{building}/parameters");
@@ -390,7 +423,7 @@ impl Api {
     }
 
     pub fn remove_asset(&self, id: i64) -> Result<(), ApiError> {
-        self.ask(Method::DELETE, &format!("/assets/{id}"), None).map(drop)
+        self.remove(&format!("/assets/{id}"))
     }
 
     /// The experiments of an environment, the newest first. This list has no pages.

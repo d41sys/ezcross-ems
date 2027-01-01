@@ -134,6 +134,10 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub fn new(listed: bool) -> Panel {
+        Panel { listed, ..Panel::default() }
+    }
+
     pub fn draft(&self, building: i64, field: Field) -> Option<&str> {
         let d = self.draft.as_ref()?;
         (d.building == building && d.field == field).then_some(&d.text)
