@@ -29,6 +29,10 @@ struct Backend {
     silent: bool,
     /// A copy is not made while this is on.
     holds_copies: bool,
+    /// What has this in its path is done, and not answered while this is so.
+    holds: Option<&'static str>,
+    /// How many answers were held.
+    held: usize,
     /// How often it refused.
     refused: usize,
     writes: usize,
@@ -274,6 +278,13 @@ fn serve(stream: TcpStream, backend: &Shared) -> Option<()> {
         }
         answer
     };
+    let holds = || backend.lock().unwrap().holds.is_some_and(|part| path.contains(part));
+    if holds() {
+        backend.lock().unwrap().held += 1;
+        while holds() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
     let text = if status == 204 { String::new() } else { value.to_string() };
     let mut stream = stream;
     write!(
@@ -300,6 +311,8 @@ fn start() -> (Shared, Runtime<App>) {
         refuses: None,
         silent: false,
         holds_copies: false,
+        holds: None,
+        held: 0,
         refused: 0,
         writes: 0,
         communities: Vec::new(),
@@ -1272,29 +1285,30 @@ fn a_copy_is_told_to_who_opened_another_environment_and_to_nobody_after_the_sess
 #[test]
 fn a_copy_is_listed_once_when_the_list_is_read_while_it_is_made() {
     let (backend, mut rt) = opened();
-    let hold = |on| backend.lock().unwrap().holds_copies = on;
-    rt.update(|s, a| s.leave(a, Leave::Environments));
-    for known in [true, false] {
-        until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
-        hold(true);
-        rt.update(|s, a| {
-            s.toasts.clear();
-            s.copy_environment(7, "Street");
-            s.do_it(a);
-            s.close_question();
-            s.list = Listing::Loading;
-        });
-        if known {
-            backend.lock().unwrap().about =
-                Some(json!({ "id": 8, "name": "Copy of Street", "status": "DRAFT" }));
-            rt.update(|s, _| s.load());
-            until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
-        }
-        hold(false);
-        until(&mut rt, |s| !s.toasts.is_empty() && matches!(s.list, Listing::Ready(_)));
-        let Listing::Ready(list) = &rt.state().list else { unreachable!() };
-        assert_eq!(list.iter().map(|e| e.id).collect::<Vec<_>>(), [8]);
-    }
+    let held = |path: Option<&'static str>| backend.lock().unwrap().holds = path;
+    backend.lock().unwrap().holds_copies = true;
+    rt.update(|s, a| {
+        s.leave(a, Leave::Environments);
+        s.copy_environment(7, "Street");
+        s.do_it(a);
+        s.close_question();
+    });
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    held(Some("/environments?"));
+    rt.update(|s, _| s.load());
+    until(&mut rt, |_| backend.lock().unwrap().held == 1);
+    // That list has no copy in it. The copy is made before the list comes.
+    backend.lock().unwrap().holds_copies = false;
+    until(&mut rt, |s| !s.toasts.is_empty());
+    until(&mut rt, |_| backend.lock().unwrap().held == 2);
+    held(None);
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+    assert_eq!(listed(rt.state()), [(8, "Copy of Street")]);
+}
+
+fn listed(s: &App) -> Vec<(i64, &str)> {
+    let Listing::Ready(list) = &s.list else { panic!("the list is read") };
+    list.iter().map(|e| (e.id, e.name.as_str())).collect()
 }
 
 #[test]
@@ -1690,4 +1704,73 @@ fn the_log_opens_an_experiment_in_its_environment_once_the_diagram_is_saved() {
     until(&mut rt, |s| {
         s.editor.as_ref().is_some_and(|e| e.experiments.chosen().is_some_and(|one| one.id == 2))
     });
+}
+
+#[test]
+fn a_late_answer_to_the_log_is_dropped() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().changes = (0..30).map(|i| change("dataset", i)).collect();
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Activity));
+    log_read(&mut rt);
+    backend.lock().unwrap().holds = Some("skip=25&");
+    rt.update(|s, _| s.turn_to(1));
+    until(&mut rt, |_| backend.lock().unwrap().held == 1);
+    rt.update(|s, _| s.turn_to(0));
+    log_read(&mut rt);
+    backend.lock().unwrap().holds = None;
+    let sent = Instant::now();
+    until(&mut rt, |_| sent.elapsed() > Duration::from_millis(100));
+    let Loaded::Ready(log) = &rt.state().activity.log else { panic!("the log is read") };
+    assert_eq!(log.days[0].changes.len(), 25, "this is the first page");
+}
+
+#[test]
+fn a_log_that_could_not_be_read_is_read_again_and_ends_with_the_session() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(500);
+    rt.update(|s, a| {
+        s.load();
+        s.leave(a, Leave::Activity);
+    });
+    until(&mut rt, |s| {
+        matches!(s.activity.log, Loaded::Failed(_)) && matches!(s.list, Listing::Failed(_))
+    });
+    backend.lock().unwrap().refuses = None;
+    rt.update(|s, _| s.refresh_activity());
+    log_read(&mut rt);
+    until(&mut rt, |s| matches!(s.list, Listing::Ready(_)));
+
+    backend.lock().unwrap().refuses = Some(401);
+    rt.update(|s, _| s.read_activity());
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+}
+
+#[test]
+fn changes_are_chosen_by_the_environments_there_are_now() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, a| s.leave_when_saved(a, Leave::Activity));
+    log_read(&mut rt);
+    until(&mut rt, |s| !s.listing);
+    {
+        let mut b = backend.lock().unwrap();
+        b.about = Some(json!({ "name": "Avenue", "status": "DRAFT" }));
+        b.holds = Some("/environments?");
+    }
+    rt.update(|s, _| {
+        s.narrow(|x| x.environment = Some(7));
+        s.refresh_activity();
+    });
+    until(&mut rt, |_| backend.lock().unwrap().held == 1);
+    assert_eq!(listed(rt.state()), [(7, "Street")], "the old list stays until then");
+    backend.lock().unwrap().holds = None;
+    until(&mut rt, |s| !s.listing);
+    assert_eq!(listed(rt.state()), [(7, "Avenue")]);
+    assert_eq!(rt.state().activity.environment, Some(7));
+
+    backend.lock().unwrap().about = None;
+    rt.update(|s, _| s.refresh_activity());
+    until(&mut rt, |s| !s.listing);
+    assert_eq!(rt.state().activity.environment, None, "it was deleted");
+    log_read(&mut rt);
+    assert_eq!(backend.lock().unwrap().asked.last().unwrap(), "skip=0&limit=25");
 }
