@@ -156,7 +156,9 @@ pub fn dialog(s: &App, cx: &Cx) -> Option<[El<App>; 2]> {
             )
         }
     };
-    let cancel = Button::new("close-question", "Cancel")
+    // A copy is made without the person: closing the dialog does not stop it.
+    let close = if q.sending && !q.holds() { "Close" } else { "Cancel" };
+    let cancel = Button::new("close-question", close)
         .disabled(q.holds())
         .on_press(|s: &mut App, _| s.close_question());
     let go = go.loading(q.sending).disabled(!s.can_do()).on_press(App::do_it);

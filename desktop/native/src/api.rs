@@ -423,9 +423,13 @@ impl Api {
             environment: self.environment(id)?,
             buildings: self.all(&format!("/environments/{id}/buildings"))?,
             assets: self.all(&format!("/environments/{id}/assets"))?,
-            // This list has no pages.
-            communities: self.call(Method::GET, &format!("/environments/{id}/lecs"), None)?,
+            communities: self.communities(id)?,
         })
+    }
+
+    pub fn communities(&self, environment: i64) -> Result<Vec<Community>, ApiError> {
+        // This list has no pages.
+        self.call(Method::GET, &format!("/environments/{environment}/lecs"), None)
     }
 
     /// Gives a building its place on the map.
@@ -460,7 +464,8 @@ impl Api {
     }
 
     /// Makes a community, or changes `known`, and then puts the buildings `joins` in it one by one
-    /// and `leaves` out. Those that somebody else put in or out stay so. Returns the community as far as it came, and why it came no further.
+    /// and `leaves` out. Those that somebody else put in or out stay so. Returns the community as
+    /// far as it came, and why it came no further.
     pub fn set_community(
         &self,
         environment: i64,
