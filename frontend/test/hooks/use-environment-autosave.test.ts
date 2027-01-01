@@ -89,4 +89,23 @@ describe('useEnvironmentAutosave', () => {
     await act(() => result.current.saveNow())
     expect(api.updateEnvironment).toHaveBeenCalledTimes(2)
   })
+
+  it.each([
+    ['experiment rows', { simulationRows: [{ id: '1', description: 'More solar' }] as never }],
+    ['a switched-off asset', { config: { nodePositions: {}, nodeStates: { pv: { enabled: false } } } as never }],
+    ['building details', { buildingInfo: { name: 'School' } as never }],
+    ['the run settings', { runConfig: { algorithm: 'Yearly MILP' } as never }],
+  ])('writes changed %s on request, once, though they start no autosave', async (_, change) => {
+    const args = { ...baseArgs, gridCanvasState: extractGridCanvasState({ metadata: null }) }
+    const { result, rerender } = renderHook((p) => useEnvironmentAutosave(p), { initialProps: args })
+    rerender({ ...args, ...change })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+    expect(api.updateEnvironment).not.toHaveBeenCalled()
+
+    await act(() => result.current.saveNow())
+    await act(() => result.current.saveNow())
+    expect(api.updateEnvironment).toHaveBeenCalledTimes(1)
+  })
 })

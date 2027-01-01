@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from itertools import batched
 from typing import NamedTuple
 
 from sqlalchemy import case, insert, inspect, select
@@ -18,6 +19,8 @@ from app.models.enums import EnvironmentStatus
 from app.models.environment import Environment
 from app.models.lec import LEC
 
+# An id is three of the 32,767 values that one statement may have.
+_IDS_AT_ONCE = 5000
 _OWN_COLUMNS = frozenset({"id", "created_at", "updated_at"})
 
 
@@ -78,18 +81,18 @@ async def _copy_owned[Row: (BuildingTimeSeries, ConfigParameter)](
     scope: str | None = None,
 ) -> None:
     """Copy rows inside the database: a year of hourly values never leaves it."""
-    if not ids:
-        return
     names: list[str] = [
         name
         for name in inspect(model).column_attrs.keys()
         if name not in _OWN_COLUMNS and name != owner.key
     ]
     columns = [getattr(model, name) for name in names]
-    rows = select(case(dict(ids), value=owner), *columns).where(owner.in_(ids))
-    if scope is not None:
-        rows = rows.where(ConfigParameter.scope == scope)
-    await db.execute(insert(model).from_select([owner.key, *names], rows))
+    for some in batched(ids.items(), _IDS_AT_ONCE):
+        new = dict(some)
+        rows = select(case(new, value=owner), *columns).where(owner.in_(new))
+        if scope is not None:
+            rows = rows.where(ConfigParameter.scope == scope)
+        await db.execute(insert(model).from_select([owner.key, *names], rows))
 
 
 async def copy_environment(
@@ -101,7 +104,12 @@ async def copy_environment(
     metadata still has to be renumbered, so the copy has none yet.
     """
     environment = _clone(
-        source, name=name, status=EnvironmentStatus.DRAFT, metadata_=None
+        source,
+        name=name,
+        status=EnvironmentStatus.DRAFT,
+        metadata_=None,
+        # Like a new one: a workspace counts every environment in it.
+        workspace_id=None,
     )
     db.add(environment)
     await db.flush()

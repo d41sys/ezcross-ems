@@ -78,6 +78,7 @@ def test_router_routes_contract_preserved() -> None:
         ("/environments/{environment_id}", ("GET",)),
         ("/environments/{environment_id}", ("PATCH",)),
         ("/environments/{environment_id}", ("DELETE",)),
+        ("/environments/{environment_id}/copy", ("POST",)),
         ("/environments/{environment_id}/weather", ("GET",)),
         ("/environments/{environment_id}/files", ("GET",)),
         ("/environments/{environment_id}/files/demand", ("POST",)),

@@ -22,6 +22,12 @@ const AUTOSAVE_DEBOUNCE_MS = 450
 interface Baseline {
   nodePositions: Record<string, unknown>
   gridCanvasState: GridCanvasState
+  /** The rest of what a save writes. It does not start one: `saveNow` looks at it. */
+  settings: Pick<AutosaveArgs, 'simulationRows' | 'buildingInfo' | 'runConfig'> & { config: SystemConfig }
+}
+
+function settingsSignature({ config, simulationRows, buildingInfo, runConfig }: Baseline['settings']) {
+  return JSON.stringify([serializeCanvasState(config), serializeSimulationRows(simulationRows), buildingInfo, runConfig])
 }
 
 // Only sizes the baseline already knows: a size that first appears later is a
@@ -57,7 +63,8 @@ interface AutosaveArgs {
  * Bus sizes the canvas measures after first render are folded into the baseline
  * instead of counting as an edit.
  *
- * `saveNow` writes an edit that is still waiting, or whose save failed, and throws when it cannot.
+ * `saveNow` writes everything that differs from what was loaded or last saved, also what never
+ * starts an autosave, such as an experiment row. It throws when it cannot.
  */
 export function useEnvironmentAutosave({
   token,
@@ -71,37 +78,23 @@ export function useEnvironmentAutosave({
   onUnauthorized,
 }: AutosaveArgs): { saveNow: () => Promise<void> } {
   const baselineRef = useRef<Baseline | null>(null)
-  const unsavedRef = useRef<(() => Promise<void>) | null>(null)
+  const saveNowRef = useRef<(() => Promise<void>) | null>(null)
 
   // Reset the baseline whenever a different environment loads.
   const envId = env?.id ?? null
   useEffect(() => {
     baselineRef.current = null
-    unsavedRef.current = null
+    saveNowRef.current = null
   }, [envId])
 
   useEffect(() => {
     if (!env || !config || !gridCanvasState || !token) return
 
     const nodePositions = config.nodePositions ?? {}
-    const current: Baseline = { nodePositions, gridCanvasState }
-
-    const baseline = baselineRef.current
-    if (!baseline) {
-      baselineRef.current = current
-      return
-    }
-
-    if (signatureOf(baseline, baseline) === signatureOf(baseline, current)) {
-      baselineRef.current = {
-        ...baseline,
-        gridCanvasState: {
-          ...baseline.gridCanvasState,
-          nodeSizes: { ...gridCanvasState.nodeSizes, ...baseline.gridCanvasState.nodeSizes },
-        },
-      }
-      unsavedRef.current = null
-      return
+    const current: Baseline = {
+      nodePositions,
+      gridCanvasState,
+      settings: { config, simulationRows, buildingInfo, runConfig },
     }
 
     async function save() {
@@ -117,9 +110,33 @@ export function useEnvironmentAutosave({
       const updated = await updateEnvironment(token, env.id, { metadata: nextMetadata })
       onSaved(updated)
       baselineRef.current = current
-      if (unsavedRef.current === save) unsavedRef.current = null
     }
-    unsavedRef.current = save
+
+    saveNowRef.current = async () => {
+      const known = baselineRef.current
+      if (!known) return
+      const same =
+        signatureOf(known, known) === signatureOf(known, current) &&
+        settingsSignature(known.settings) === settingsSignature(current.settings)
+      if (!same) await save()
+    }
+
+    const baseline = baselineRef.current
+    if (!baseline) {
+      baselineRef.current = current
+      return
+    }
+
+    if (signatureOf(baseline, baseline) === signatureOf(baseline, current)) {
+      baselineRef.current = {
+        ...baseline,
+        gridCanvasState: {
+          ...baseline.gridCanvasState,
+          nodeSizes: { ...gridCanvasState.nodeSizes, ...baseline.gridCanvasState.nodeSizes },
+        },
+      }
+      return
+    }
 
     const timeout = window.setTimeout(async () => {
       try {
@@ -135,7 +152,7 @@ export function useEnvironmentAutosave({
   }, [buildingInfo, config, env, gridCanvasState, onSaved, onUnauthorized, runConfig, simulationRows, token])
 
   const saveNow = useCallback(async () => {
-    await unsavedRef.current?.()
+    await saveNowRef.current?.()
   }, [])
   return { saveNow }
 }

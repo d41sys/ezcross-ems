@@ -626,7 +626,11 @@ export default function EnvironmentPage({ params }: { params: Promise<{ id: stri
           onCompareRunsOpen={() => router.push(`/environments/${env.id}/compare`)}
           onStatusToggle={() => void mutations.handleStatusToggle()}
           onRename={() => mutations.setRenameOpen(true)}
-          onCopy={() => setCopyOpen(true)}
+          onCopy={() => requestEditorAction(() => {
+            // Discarded edits go with the panel that holds them.
+            if (buildingEditorDirty) setSelectedNodeId(null)
+            setCopyOpen(true)
+          })}
           disabledRenaming={mutations.isRenaming}
           onImportMetadata={metadataPicker.open}
           onExportMetadata={mutations.handleExportMetadata}

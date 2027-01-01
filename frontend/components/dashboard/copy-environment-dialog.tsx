@@ -64,7 +64,7 @@ export function CopyEnvironmentDialog({ environment, token, beforeCopy, onClose 
           <Form id="copy-env-form" onSubmit={() => void handleSubmit()} className="gap-4">
             <Input
               label="Name of the copy"
-              hint="Includes the site, its parameters and files, and the experiment settings. Runs, results, alerts and schedules are not copied."
+              hint="Copies the site, its parameters, files and run settings. Experiments, scenarios, results, alerts and schedules stay with the original."
               inputSize="sm"
               value={name}
               onChange={(event) => setName(event.target.value)}

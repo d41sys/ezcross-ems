@@ -11,7 +11,9 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.models.building_timeseries import BuildingTimeSeries
-from app.models.enums import ProfileKind
+from app.models.enums import ProfileKind, WorkspaceRole
+from app.models.environment import Environment
+from app.models.workspace import Workspace, WorkspaceMember
 from app.services import environment_endpoint_service, environment_file_storage
 from app.services.environment_copy import renumber_metadata
 from app.services.troef import site_profiles
@@ -125,11 +127,28 @@ async def test_the_copy_has_its_own_linked_site(
         f"/environments/{environment_id}",
         {"status": "PUBLISHED", "description": "Two streets"},
     )
+    async with TestSession() as db:
+        env = await db.get_one(Environment, environment_id)
+        workspace = Workspace(name="Lab", slug="lab", owner_id=env.user_id)
+        db.add(workspace)
+        await db.flush()
+        db.add(
+            WorkspaceMember(
+                workspace_id=workspace.id,
+                user_id=env.user_id,
+                role=WorkspaceRole.OWNER,
+            )
+        )
+        env.workspace_id = workspace.id
+        await db.commit()
 
     made = await copy(auth_client, environment_id, "Winter")
 
     assert (made["name"], made["status"]) == ("Winter", "DRAFT")
     assert made["description"] == "Two streets"
+    async with TestSession() as db:
+        copied_env = await db.get_one(Environment, made["id"])
+        assert copied_env.workspace_id is None, "the portfolio would count it twice"
     copied = await site_ids(auth_client, made["id"])
     assert not set(copied) & set(original)
     assert await site_ids(auth_client, environment_id) == original
@@ -305,6 +324,7 @@ def test_metadata_follows_the_new_ids_and_leaves_text_alone() -> None:
         "source_building_id": 12,
         "lec_simulation_rows": [{"id": "lec-3"}],
         "troef_results": {"1": {}},
+        "scope": {"kind": "community", "id": 3, "name": "N", "buildingIds": [12, 99]},
         "visualization_run": {"runId": 8, "jobId": "a", "tab": "day"},
         "building_info": {"name": "building-12", "groupBuildingId": "12"},
         "simulation_rows": [
@@ -359,6 +379,7 @@ def test_metadata_follows_the_new_ids_and_leaves_text_alone() -> None:
         "year": 12,
         "source_building_id": 12,
         "lec_simulation_rows": [{"id": "lec-3"}],
+        "scope": {"kind": "community", "id": 12, "name": "N", "buildingIds": [15, 99]},
         "visualization_run": {"tab": "day"},
         "building_info": {"name": "building-12", "groupBuildingId": "15"},
         "simulation_rows": [

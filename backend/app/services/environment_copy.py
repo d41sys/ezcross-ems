@@ -166,7 +166,10 @@ def renumber_metadata(
             "canvas_state": building_diagram,
             "grid_canvas_state": canvas,
             "simulation_rows": lambda rows: _each(rows, simulation_row),
-            "scope": lambda scope: target(scope, "kind", "id"),
+            "scope": lambda scope: _changed(
+                target(scope, "kind", "id"),
+                {"buildingIds": lambda ids: _each(ids, building)},
+            ),
             "lec_id": lec,
             "lec_profile": lambda profile: _changed(
                 profile, {"building_ids": lambda ids: _each(ids, building)}

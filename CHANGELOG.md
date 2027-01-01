@@ -4,7 +4,7 @@
 
 ### Features
 
-* **environments:** make a copy of an environment to try a change without touching the original. The copy has its own buildings, energy communities, assets, hourly profiles, parameters, diagram and uploaded files. Runs, experiments, alert rules and schedules stay with the original. New endpoint: `POST /environments/{id}/copy`.
+* **environments:** make a copy of an environment to try a change without touching the original. The copy has its own buildings, energy communities, assets, hourly profiles, parameters, diagram and uploaded files. Runs, experiments, scenarios, alert rules and schedules stay with the original. New endpoint: `POST /environments/{id}/copy`.
 * **agent:** answers can hold real interface: key figures, the dispatch chart of an experiment, line and bar charts, a warning, and follow-up questions you send with one click. The dispatch chart takes its numbers from the result the agent read, not from what the agent wrote (#550).
 * **agent:** an answer is written out smoothly. Words fade in one after another, a table grows by whole rows without moving its columns, the view glides along, and a new question goes to the top of the chat (#550).
 * **agent:** copy an answer with one click. Its charts and key figures are copied as Markdown tables and lists (#550).

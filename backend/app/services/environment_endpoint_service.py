@@ -321,6 +321,7 @@ class EnvironmentEndpointService:
             self._db, source, name=payload.name
         )
         copy_id = environment.id
+        saved = False
         try:
             files = await asyncio.to_thread(
                 copy_environment_input_files, source, copy_id
@@ -330,9 +331,10 @@ class EnvironmentEndpointService:
                     source.metadata_, buildings=buildings, lecs=lecs, files=files
                 )
             await self._db.commit()
-        except Exception:
-            await asyncio.to_thread(delete_environment_input_files, copy_id)
-            raise
+            saved = True
+        finally:
+            if not saved:
+                await asyncio.to_thread(delete_environment_input_files, copy_id)
         await self._db.refresh(environment)
         await invalidate("environment_summary")
         return environment
