@@ -7,7 +7,7 @@ use weft_kit::{Button, EmptyState, LineChart, LineSeries, Spinner, TimeAxis, Val
 
 use crate::api::{Experiment, Results, Series};
 use crate::app::{App, Editor, Loaded};
-use crate::experiments::{Experiments, YEAR, period};
+use crate::experiments::{Experiments, Look, YEAR, period};
 use crate::experiments_screen::{self as screen, BEGINS, MONTH_DAYS, NOTHING};
 use crate::screens::MONTHS;
 use crate::ui::{self, Mark, NEAR, PART, Tint};
@@ -150,18 +150,45 @@ fn listed(names: &[&str]) -> String {
 
 /// Why the figures of these can not be held against one another, if they can not.
 fn unlike(all: &[&Experiment]) -> Option<&'static str> {
-    let same = |of: fn(&Experiment) -> Option<i64>| all.windows(2).all(|w| of(w[0]) == of(w[1]));
-    let (building, hours) = (same(|x| x.building_id), same(|x| Some(x.horizon_hours as i64)));
-    match (building, hours) {
+    // One of a whole network names neither a building nor a community.
+    let of = |x: &Experiment| x.building_id.or(x.lec_id).map(|_| (x.building_id, x.lec_id));
+    let place = of(all[0]).is_some() && all.iter().all(|x| of(x) == of(all[0]));
+    let hours = all.iter().all(|x| x.horizon_hours == all[0].horizon_hours);
+    match (place, hours) {
         (true, true) => None,
         (true, false) => Some("These are of different periods: a longer one uses and costs more."),
-        (false, true) => {
-            Some("These are of different buildings: a larger one uses and costs more.")
-        }
-        (false, false) => {
-            Some("These are of different buildings and periods, which changes every figure.")
-        }
+        (false, true) => Some(
+            "These are not of the same building or community: a larger one uses and costs more.",
+        ),
+        (false, false) => Some(
+            "These are not of the same building or community, nor of the same period, which \
+                 changes every figure.",
+        ),
     }
+}
+
+/// Why none of these can be called the best, as far as what came of them is `read`.
+fn warnings(all: &[&Experiment], read: Option<&[&Results]>) -> Vec<String> {
+    let mut warnings: Vec<String> = unlike(all).into_iter().map(String::from).collect();
+    let named = |which: fn(&Results) -> bool| {
+        let all = all.iter().zip(read.unwrap_or_default());
+        let names: Vec<&str> =
+            all.filter(|(_, r)| which(r)).map(|(x, _)| x.name.as_str()).collect();
+        (!names.is_empty()).then(|| listed(&names))
+    };
+    if let Some(held) = named(|r| r.unmet > NOTHING || r.cut > NOTHING) {
+        warnings.push(format!(
+            "The grid limit held energy back in {held}. What isn't supplied or used is not in the \
+             figures, so they look better than they are."
+        ));
+    }
+    if let Some(unknown) = named(|r| !r.has_hours()) {
+        warnings.push(format!(
+            "The hours of {unknown} were not kept, so it isn't known whether the grid limit held \
+             energy back."
+        ));
+    }
+    warnings
 }
 
 /// The cards of the page, `room` wide.
@@ -197,23 +224,7 @@ pub fn cards(e: &Editor, room: Size, cx: &Cx) -> Vec<El<App>> {
         ),
     );
 
-    let mut warnings: Vec<String> = unlike(&all).into_iter().map(String::from).collect();
-    if let Some(read) = &read {
-        let held: Vec<&str> = all
-            .iter()
-            .zip(read)
-            .filter(|(_, r)| r.unmet > NOTHING || r.cut > NOTHING)
-            .map(|(one, _)| one.name.as_str())
-            .collect();
-        if !held.is_empty() {
-            warnings.push(format!(
-                "The grid limit held energy back in {}. What isn't supplied or used is not in \
-                 the figures, so they look better than they are.",
-                listed(&held)
-            ));
-        }
-    }
-    // Nothing is called the best of figures that are not alike.
+    let warnings = warnings(&all, read.as_deref());
     let fair = warnings.is_empty() && read.is_some();
 
     let mut cards = vec![head];
@@ -221,7 +232,13 @@ pub fn cards(e: &Editor, room: Size, cx: &Cx) -> Vec<El<App>> {
     cards.extend(notices.map(|(i, words)| screen::notice(&format!("unlike-{i}"), words, cx)));
     cards.push(table(&all, base, fair, room.w, cx));
     match read {
-        Some(read) => cards.extend(charts(x, &all, &read, cx)),
+        Some(read) if read.iter().any(|r| r.has_hours()) => {
+            cards.extend(charts(x, &all, &read, cx));
+        }
+        Some(_) => {
+            let body = screen::no_hours("The hours of these experiments were not kept.", cx);
+            cards.push(ui::card(cx).w_full().shrink(0.0).child(body));
+        }
         None => {
             let why = results.iter().find_map(|r| match r {
                 Some(Loaded::Failed(why)) => Some(why),
@@ -320,19 +337,34 @@ fn table(all: &[&Experiment], base: usize, fair: bool, room: f32, cx: &Cx) -> El
     ui::card(cx).w_full().shrink(0.0).child(names).children(lines)
 }
 
-/// The energy of all of them: month by month when each is a year, and else day by day.
+/// The energy of those whose hours are known: month by month when each is a year, and else day by
+/// day, or hour by hour when all are short.
 fn charts(x: &Experiments, all: &[&Experiment], read: &[&Results], cx: &Cx) -> [El<App>; 3] {
     let t = cx.theme();
-    let years = all.iter().all(|one| one.horizon_hours == YEAR);
+    let lengths = || read.iter().map(|r| r.hours.demand.len()).filter(|n| *n > 0);
+    let years = lengths().all(|n| n == YEAR);
+    let by_day = Look::default().by_day(lengths().max().unwrap_or(0));
+    let (about, unit, step, decimals) = match (years, by_day) {
+        (true, _) => ("Month by month", "kWh", 0, 0),
+        (_, true) => ("Day by day", "kWh", 86_400, 0),
+        _ => ("Hour by hour", "kW", 3600, 1),
+    };
     let chart = |key: &str, title: &str, of: fn(&Series) -> &Vec<f64>| {
-        let series = all.iter().zip(read).enumerate().map(|(i, (one, r))| {
-            let days = of(&r.days);
-            let values = if years { months(days) } else { days.clone() };
-            LineSeries::new(one.name.clone(), values).color(TINTS[i].hue(t).ink).unit("kWh")
+        let known = all.iter().zip(read).enumerate().filter(|(_, (_, r))| r.has_hours());
+        let series = known.map(|(i, (one, r))| {
+            let values = match (years, by_day) {
+                (true, _) => months(of(&r.days)),
+                (_, true) => of(&r.days).clone(),
+                _ => of(&r.hours).clone(),
+            };
+            LineSeries::new(one.name.clone(), values)
+                .color(TINTS[i].hue(t).ink)
+                .unit(unit)
+                .format(ValueFormat::Number(decimals))
         });
         let chart = LineChart::new(format!("compare-{key}"), title, series.collect::<Vec<_>>())
             .title(title)
-            .description(if years { "Month by month" } else { "Day by day" })
+            .description(about)
             .framed(false)
             .data_theme(screen::dates())
             .value_format(ValueFormat::Number(0))
@@ -344,7 +376,7 @@ fn charts(x: &Experiments, all: &[&Experiment], read: &[&Results], cx: &Cx) -> [
         let chart = if years {
             chart.x_labels(MONTHS)
         } else {
-            chart.time_axis(TimeAxis::new(BEGINS, 86_400))
+            chart.time_axis(TimeAxis::new(BEGINS, step))
         };
         ui::card(cx).w_full().shrink(0.0).pad(PART + 2.0).child(ui::chart(cx, |cx| chart.build(cx)))
     };
@@ -372,6 +404,38 @@ mod tests {
         assert_eq!(MEASURES[2].best(&values), Some(40.0));
         assert_eq!(MEASURES[3].best(&values), None, "it is neither");
         assert_eq!(SUFFICIENCY.best(&[Some(40.0), Some(40.0)]), None, "they are the same");
+    }
+
+    /// One that is done, of a building or of a community, for some hours.
+    fn done(name: &str, building: Option<i64>, community: Option<i64>, hours: usize) -> Experiment {
+        serde_json::from_value(serde_json::json!({ "id": 1, "name": name,
+            "building_id": building, "lec_id": community, "status": "COMPLETED",
+            "horizon_hours": hours, "created_at": "2026-12-05T10:00:00" }))
+        .unwrap()
+    }
+
+    #[test]
+    fn only_runs_of_one_place_and_period_are_alike() {
+        let house = done("House", Some(1), None, 24);
+        assert_eq!(unlike(&[&house, &house]), None);
+        assert!(unlike(&[&house, &done("Other", Some(2), None, 24)]).is_some());
+        assert!(unlike(&[&house, &done("Longer", Some(1), None, 48)]).is_some());
+        let street = done("Street", None, Some(1), 24);
+        assert_eq!(unlike(&[&street, &street]), None);
+        assert!(unlike(&[&street, &done("Park", None, Some(2), 24)]).is_some());
+        let network = done("Network", None, None, 24);
+        assert!(unlike(&[&network, &network]).is_some(), "what they are of is not known");
+    }
+
+    #[test]
+    fn a_run_without_its_hours_is_not_held_for_one_that_held_nothing_back() {
+        let (a, b) = (done("A", Some(1), None, 1), done("B", Some(1), None, 1));
+        let hour = Series { demand: vec![1.0], ..Series::default() };
+        let known = Results { hours: hour, ..Results::default() };
+        let without = Results::default();
+        assert!(warnings(&[&a, &b], Some(&[&known, &known])).is_empty());
+        let said = warnings(&[&a, &b], Some(&[&known, &without]));
+        assert!(said.len() == 1 && said[0].starts_with("The hours of B were not kept"), "{said:?}");
     }
 
     #[test]

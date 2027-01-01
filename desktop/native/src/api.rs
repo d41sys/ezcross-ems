@@ -120,6 +120,8 @@ pub struct Experiment {
     pub name: String,
     pub building_id: Option<i64>,
     pub building_name: Option<String>,
+    /// The community, when it is of one.
+    pub lec_id: Option<i64>,
     pub status: Status,
     pub horizon_hours: usize,
     pub pv_factor: Option<f64>,
@@ -176,6 +178,13 @@ struct Forecast {
 struct Detail {
     dispatch: Option<Vec<Hour>>,
     forecast_data: Option<Forecast>,
+}
+
+impl Results {
+    /// Without the hours, what the grid limit held back is not known either.
+    pub fn has_hours(&self) -> bool {
+        !self.hours.demand.is_empty()
+    }
 }
 
 impl From<Detail> for Results {

@@ -98,6 +98,16 @@ pub fn instead(what: El<App>) -> El<App> {
     el().w_full().h(260.0).shrink(0.0).child(ui::middle(what))
 }
 
+/// Says that only the totals are known.
+pub fn no_hours(why: &str, cx: &Cx) -> El<App> {
+    instead(
+        EmptyState::new("no-hours", "No hourly results")
+            .icon(Builtin::FlaskConical)
+            .message(why)
+            .build(cx),
+    )
+}
+
 fn new_button(key: &str, cx: &Cx) -> El<App> {
     let new = Button::new(key.to_string(), "New experiment")
         .icon(Builtin::Plus)
@@ -407,12 +417,9 @@ fn chosen(e: &Editor, one: &Experiment, room: Size, cx: &Cx) -> Vec<El<App>> {
                 .action("Try again", |s: &mut App, _| s.read_results_again())
                 .build(cx),
         ),
-        (Status::Completed, Some(Loaded::Ready(_))) if all == 0 => instead(
-            EmptyState::new("no-hours", "No hourly results")
-                .icon(Builtin::FlaskConical)
-                .message("The hours of this experiment were not kept.")
-                .build(cx),
-        ),
+        (Status::Completed, Some(Loaded::Ready(_))) if all == 0 => {
+            no_hours("The hours of this experiment were not kept.", cx)
+        }
         (Status::Completed, Some(Loaded::Ready(r))) => {
             let unmet = (r.unmet > NOTHING).then(|| {
                 format!(

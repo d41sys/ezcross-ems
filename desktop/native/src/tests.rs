@@ -161,7 +161,13 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             (201, one)
         }
         ("GET", p) if p.starts_with("/api/v1/simulations/") => {
-            (200, json!({ "id": 1, "dispatch": null, "forecast_data": null }))
+            let one =
+                b.experiments.iter().find(|one| p.ends_with(&format!("/{}/detail", one["id"])));
+            let one = one.cloned().unwrap_or_default();
+            (
+                200,
+                json!({ "id": 1, "dispatch": one["dispatch"], "forecast_data": one["forecast_data"] }),
+            )
         }
         _ => (404, json!({ "detail": format!("no {method} {path}") })),
     }
@@ -834,6 +840,49 @@ fn the_person_leaves_once_the_experiment_is_asked_for() {
     });
     until(&mut rt, |s| s.screen == Screen::Environments);
     assert_eq!(backend.lock().unwrap().experiments.len(), 1);
+}
+
+#[test]
+fn a_session_that_ends_while_an_experiment_is_asked_for_lets_the_person_leave() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().refuses = Some(401);
+    run(&mut rt, "One");
+    until(&mut rt, |s| s.screen == Screen::SignIn);
+    assert!(rt.update(|s, a| s.may_leave(a, Leave::Quit)));
+    let form = editor(rt.state()).experiments.form.as_ref().unwrap();
+    assert_eq!(form.name, "One", "it can be asked for again after the next sign-in");
+}
+
+#[test]
+fn experiments_without_their_hours_are_not_drawn_as_zeros() {
+    let (backend, mut rt) = opened();
+    let mut known = done(3, "Three");
+    let hour = json!({ "pv_kw": 1.0, "battery_charge_kw": 0.0, "battery_discharge_kw": 0.0,
+        "grid_import_kw": 1.0, "grid_export_kw": 0.0, "battery_soc": 0.0 });
+    known["dispatch"] = vec![hour; 24].into();
+    known["forecast_data"] = json!({ "demand": vec![2.0; 24], "pv_p50_kwh_total": 24.0 });
+    backend.lock().unwrap().experiments = vec![done(1, "One"), done(2, "Two"), known];
+    experiments(&mut rt);
+    let mut compare = |keys: [&str; 2]| {
+        for key in keys.into_iter().chain(["compare"]) {
+            press(&mut rt, key);
+        }
+        until(&mut rt, |s| {
+            let x = &editor(s).experiments;
+            x.picked.iter().all(|id| matches!(x.results.get(id), Some(Loaded::Ready(_))))
+        });
+        rt.frame();
+        let drawn = (rt.rect_of("compare-grid").is_some(), rt.rect_of("no-hours").is_some());
+        rt.update(|s, _| {
+            s.experiments(|x| {
+                x.comparing = false;
+                x.picked.clear();
+            })
+        });
+        drawn
+    };
+    assert_eq!(compare(["pick-1", "pick-2"]), (false, true), "nothing is known");
+    assert_eq!(compare(["pick-1", "pick-3"]), (true, false), "one is known");
 }
 
 #[test]

@@ -392,12 +392,6 @@ impl App {
         self.owner = email.clone();
         self.email = email;
         if unsaved {
-            if let Some(e) = &mut self.editor {
-                // Their answers were of the session that ended.
-                (e.writing, e.find.asking, e.sending) = (false, false, false);
-                e.panel.ask_again();
-                e.experiments.ask_again();
-            }
             self.go(Screen::Diagram);
             self.save(false);
             self.send_edits();
@@ -415,6 +409,12 @@ impl App {
         self.sign_in_error = Some(ApiError::SignedOut.to_string());
         self.fields_wrong = false;
         self.list = Listing::Loading;
+        if let Some(e) = &mut self.editor {
+            // What was asked is not answered any more, and nothing waits for it.
+            (e.writing, e.find.asking, e.sending) = (false, false, false);
+            e.panel.ask_again();
+            e.experiments.ask_again();
+        }
         self.show_sign_in(a);
     }
 

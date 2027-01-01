@@ -42,8 +42,8 @@ cargo test                                   # no backend needed
   while it is looked at. That needs the backend's worker, not only its API. The simulation begins
   on 1 January, a Monday, of no year in particular.
 - `src/compare.rs` puts experiments side by side. It calls none the best when they are of other
-  buildings or periods, or when a grid limit held energy back: the backend's shares are too high
-  then (#570).
+  buildings or periods, or when a grid limit held energy back or may have: the backend's shares are
+  too high then (#570).
 - The session is kept in the system's credential store.
 - `src/map.rs` is the map: [MapLibre in Rust](https://crates.io/crates/mln-rs), without a browser.
   weft shows it as a video whose frames the map draws. The video ends when nothing moves and
