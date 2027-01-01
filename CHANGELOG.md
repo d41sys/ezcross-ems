@@ -21,6 +21,7 @@
 
 ### Bug Fixes
 
+* **experiments:** comparing experiments marks the lowest sMAPE, WAPE, grid import, peak import and bill as the best, where it marked the highest. A value that a run did not report is left out of the savings instead of counted as 0, and a change from 0 no longer reads as infinite. The comparison of algorithms starts on a year that has both profiles and names what is missing. (#606)
 * **map:** detailed buildings of the Netherlands load again. 3DBAG moved its service and renamed the heights in its release of December 2026. (#560)
 * **simulations:** create an experiment from an environment's Simulations page again. The form asks for a name, a building and the grid limit, the list follows the run until it ends, and a refused request leaves nothing behind. New endpoints: `POST` and `GET /environments/{id}/simulations`.
 * **environments:** delete a building, an energy community or an environment that has simulations; its simulations go with it. Before, the request failed. The site editor asks first and says how many experiments are lost.

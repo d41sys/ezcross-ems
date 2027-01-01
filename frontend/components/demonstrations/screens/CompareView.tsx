@@ -509,9 +509,9 @@ function LoadProfileOverlayCard({
 
 /** Best-run cost saving decomposed against each other run's metrics. */
 function SavingsWaterfall({ selected }: { selected: DemoRun[] }) {
-  const bySaving = [...selected].sort(
-    (a, b) => (b.experiment.results?.metrics.cost_saving ?? 0) - (a.experiment.results?.metrics.cost_saving ?? 0),
-  )
+  const bySaving = selected
+    .filter((run) => reported(run, 'cost_saving') != null)
+    .sort((a, b) => reported(b, 'cost_saving')! - reported(a, 'cost_saving')!)
   const bestRun = bySaving[0]
   const baselineRun = bySaving[bySaving.length - 1]
   if (!bestRun || !baselineRun || bestRun.id === baselineRun.id) return null

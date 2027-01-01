@@ -18,6 +18,13 @@ const METRIC_LABELS: Record<string, string> = {
   self_suff: 'Self-suff. %', self_consumption: 'Self-cons. %',
 }
 
+/** The best value of these is the lowest one, of all others the highest. */
+const LOWER_IS_BETTER = new Set([
+  'mae', 'rmse', 'mape', 'smape', 'wape', 'wql', 'pinball', 'crps',
+  'grid_import', 'grid_import_kwh', 'peak_import', 'peak_import_kw', 'pv_curtailed', 'co2',
+  'bill_baseline', 'bill_baseline_eur', 'prosumer_bill', 'prosumer_bill_eur',
+])
+
 function MetricBadge({
   value,
   best,
@@ -97,9 +104,6 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
     return [...keys]
   }, [experiments])
 
-  // For lower-is-better metrics, best = min; for higher-is-better, best = max.
-  const LOWER_IS_BETTER = useMemo(() => new Set(['mae', 'rmse', 'mape', 'smape', 'wape', 'pinball', 'crps']), [])
-
   const bestIndex = useCallback((key: string): number => {
     const vals = experiments.map(e => e.results?.metrics[key])
     const nums = vals.map(v => (typeof v === 'number' ? v : null))
@@ -107,7 +111,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
     const fn = LOWER_IS_BETTER.has(key) ? Math.min : Math.max
     const best = fn(...(nums.filter((n): n is number => n !== null)))
     return nums.findIndex(n => n === best)
-  }, [experiments, LOWER_IS_BETTER])
+  }, [experiments])
 
   const tableData = useMemo(() => ({
     headers: [
@@ -144,7 +148,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
         }),
       ];
     }),
-  }), [experiments, metricKeys, bestIndex, LOWER_IS_BETTER])
+  }), [experiments, metricKeys, bestIndex])
 
   function exportToCSV() {
     // Build CSV header
@@ -260,7 +264,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
                 Metrics comparison
               </CardTitle>
               <CardDescription>
-                Bold = best value for that metric. Lower-is-better: MAE, RMSE, MAPE, sMAPE, WAPE, Pinball, CRPS. Higher-is-better: R², Coverage, Self-sufficiency.
+                ★ = best value for that metric. Lower is better for forecast errors, grid and peak import, curtailment, CO₂ and bills; higher is better for all others.
               </CardDescription>
             </CardHeader>
             <CardContent>

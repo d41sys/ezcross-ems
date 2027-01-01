@@ -148,6 +148,18 @@ describe('CompareView', () => {
     })
   })
 
+  it('leaves a value that a run did not report out of the savings', () => {
+    const silent = makeExperiment(103, 'Silent', { cost_saving: 50, peak_import_kw: 40 })
+    useExperimentsV2.setState({ compareSel: [102, 103] })
+    mockUseDemoRuns.mockReturnValue({ runs: [makeDemoRun(milpExp), makeDemoRun(silent)], loading: false, error: null, reload: vi.fn() })
+    mockGetExperiment.mockImplementation((id: number) => Promise.resolve(id === 102 ? milpExp : silent))
+
+    render(<CompareView token="test-token" />)
+
+    expect(screen.getAllByText('Peak reduction').length).toBe(2)
+    expect(screen.queryByText(/Baseline import/)).not.toBeInTheDocument()
+  })
+
   it('says the runs could not be loaded instead of that there are none', () => {
     mockUseDemoRuns.mockReturnValue({ runs: [], loading: false, error: 'offline', refresh: vi.fn() })
     render(<CompareView token="test-token" />)
