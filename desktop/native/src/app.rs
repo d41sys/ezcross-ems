@@ -392,12 +392,6 @@ impl App {
         self.owner = email.clone();
         self.email = email;
         if unsaved {
-            if let Some(e) = &mut self.editor {
-                // Their answers were of the session that ended.
-                (e.writing, e.find.asking, e.sending) = (false, false, false);
-                e.panel.ask_again();
-                e.experiments.ask_again();
-            }
             self.go(Screen::Diagram);
             self.save(false);
             self.send_edits();
@@ -415,6 +409,12 @@ impl App {
         self.sign_in_error = Some(ApiError::SignedOut.to_string());
         self.fields_wrong = false;
         self.list = Listing::Loading;
+        if let Some(e) = &mut self.editor {
+            // What was asked is not answered any more, and nothing waits for it.
+            (e.writing, e.find.asking, e.sending) = (false, false, false);
+            e.panel.ask_again();
+            e.experiments.ask_again();
+        }
         self.show_sign_in(a);
     }
 
@@ -797,6 +797,11 @@ impl App {
     pub fn may_leave(&mut self, a: &mut Act, to: Leave) -> bool {
         if let Some(q) = self.question.as_mut().filter(|q| q.sending) {
             q.leaving = Some(to);
+            return false;
+        }
+        let form = self.editor.as_mut().and_then(|e| e.experiments.form.as_mut());
+        if let Some(form) = form.filter(|form| form.sending) {
+            form.leaving = Some(to);
             return false;
         }
         // After a session ended the diagram waits for the next one, and can not be saved now.

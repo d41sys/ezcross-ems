@@ -20,8 +20,6 @@ pub enum ApiError {
     SignedOut,
     /// The backend said no, and why.
     Refused(String),
-    /// There is no such thing, or not for this person.
-    Missing(String),
     Unreachable,
 }
 
@@ -29,7 +27,7 @@ impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ApiError::SignedOut => f.write_str("Your session has ended. Sign in again."),
-            ApiError::Refused(why) | ApiError::Missing(why) => f.write_str(why),
+            ApiError::Refused(why) => f.write_str(why),
             ApiError::Unreachable => {
                 f.write_str("The server can't be reached. Check that the backend is running.")
             }
@@ -122,6 +120,8 @@ pub struct Experiment {
     pub name: String,
     pub building_id: Option<i64>,
     pub building_name: Option<String>,
+    /// The community, when it is of one.
+    pub lec_id: Option<i64>,
     pub status: Status,
     pub horizon_hours: usize,
     pub pv_factor: Option<f64>,
@@ -152,6 +152,8 @@ pub struct Results {
     pub days: Series,
     /// The demand in kWh that nothing supplied.
     pub unmet: f64,
+    /// The solar energy in kWh that was neither used nor given to the grid.
+    pub cut: f64,
 }
 
 #[derive(Deserialize)]
@@ -168,6 +170,8 @@ struct Hour {
 struct Forecast {
     #[serde(default)]
     demand: Vec<f64>,
+    /// What the panels could give.
+    pv_p50_kwh_total: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -176,10 +180,18 @@ struct Detail {
     forecast_data: Option<Forecast>,
 }
 
+impl Results {
+    /// Without the hours, what the grid limit held back is not known either.
+    pub fn has_hours(&self) -> bool {
+        !self.hours.demand.is_empty()
+    }
+}
+
 impl From<Detail> for Results {
     fn from(detail: Detail) -> Results {
         let hours = detail.dispatch.unwrap_or_default();
-        let demand = detail.forecast_data.map(|f| f.demand).unwrap_or_default();
+        let (demand, panels) =
+            detail.forecast_data.map(|f| (f.demand, f.pv_p50_kwh_total)).unwrap_or_default();
         if hours.len() != demand.len() {
             return Results::default();
         }
@@ -189,6 +201,8 @@ impl From<Detail> for Results {
                 - h.battery_charge_kw
         });
         let unmet = demand.iter().zip(&supply).map(|(need, has)| (need - has).max(0.0)).sum();
+        let used: f64 = hours.iter().map(|h| h.pv_kw).sum();
+        let cut = panels.map_or(0.0, |all| (all - used).max(0.0));
         let hours = Series {
             solar: of(|h| h.pv_kw),
             from_grid: of(|h| h.grid_import_kw),
@@ -204,7 +218,7 @@ impl From<Detail> for Results {
             to_grid: days(&hours.to_grid),
             charge: Vec::new(),
         };
-        Results { hours, days, unmet }
+        Results { hours, days, unmet, cut }
     }
 }
 
@@ -285,20 +299,18 @@ impl Api {
         if status == StatusCode::UNAUTHORIZED {
             return Err(ApiError::SignedOut);
         }
-        if status == StatusCode::NOT_FOUND {
-            return Err(ApiError::Missing(reason(&text, status)));
-        }
         if !status.is_success() {
             return Err(ApiError::Refused(reason(&text, status)));
         }
         Ok(text)
     }
 
-    /// One that is gone already is deleted: in the web app, or when the answer to it was lost.
-    fn remove(&self, path: &str) -> Result<(), ApiError> {
+    /// Deletes `what`. One that is gone already is deleted: in the web app, or when the answer to
+    /// it was lost. The backend says so in these words; another 404 is not of the thing itself.
+    fn remove(&self, what: &str, path: &str) -> Result<(), ApiError> {
         match self.ask(Method::DELETE, path, None) {
-            Ok(_) | Err(ApiError::Missing(_)) => Ok(()),
-            Err(why) => Err(why),
+            Err(ApiError::Refused(why)) if why == format!("{what} not found") => Ok(()),
+            answer => answer.map(drop),
         }
     }
 
@@ -356,7 +368,7 @@ impl Api {
 
     /// Deletes an environment with all there is in it.
     pub fn remove_environment(&self, id: i64) -> Result<(), ApiError> {
-        self.remove(&format!("/environments/{id}"))
+        self.remove("Environment", &format!("/environments/{id}"))
     }
 
     pub fn open(&self, id: i64) -> Result<Opened, ApiError> {
@@ -397,7 +409,7 @@ impl Api {
 
     /// Deletes a building with its experiments and its profiles.
     pub fn remove_building(&self, id: i64) -> Result<(), ApiError> {
-        self.remove(&format!("/buildings/{id}"))
+        self.remove("Building", &format!("/buildings/{id}"))
     }
 
     /// The street address of a building; empty when it has none.
@@ -423,7 +435,7 @@ impl Api {
     }
 
     pub fn remove_asset(&self, id: i64) -> Result<(), ApiError> {
-        self.remove(&format!("/assets/{id}"))
+        self.remove("Asset", &format!("/assets/{id}"))
     }
 
     /// The experiments of an environment, the newest first. This list has no pages.
@@ -491,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn demand_that_nothing_supplied_is_counted() {
+    fn what_the_grid_limit_held_back_is_counted() {
         let hour = |pv: f64, charge: f64, discharge: f64, import: f64, export: f64| {
             json!({ "hour": 0, "pv_kw": pv, "battery_charge_kw": charge,
                 "battery_discharge_kw": discharge, "grid_import_kw": import,
@@ -499,9 +511,10 @@ mod tests {
         };
         let detail = json!({
             "dispatch": [hour(0.0, 0.0, 2.0, 10.0, 0.0), hour(9.0, 1.0, 0.0, 0.0, 3.0)],
-            "forecast_data": { "demand": [15.0, 5.0] } });
+            "forecast_data": { "demand": [15.0, 5.0], "pv_p50_kwh_total": 11.0 } });
         let results: Results = serde_json::from_value::<Detail>(detail).unwrap().into();
-        assert_eq!((results.unmet, results.hours.to_grid), (3.0, vec![0.0, -3.0]));
+        assert_eq!((results.unmet, results.cut), (3.0, 2.0));
+        assert_eq!(results.hours.to_grid, [0.0, -3.0]);
         assert_eq!((results.days.demand, results.days.from_grid), (vec![20.0], vec![10.0]));
 
         let old = json!({ "dispatch": null, "forecast_data": null });

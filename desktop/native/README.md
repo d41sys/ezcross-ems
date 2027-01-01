@@ -9,7 +9,8 @@ It looks like the web app: the same colours, sizes, pictures and places of thing
 It signs in, lists the environments, and makes, renames, publishes and deletes them. It opens, edits
 and saves the network diagram of one. It shows the same site on a map with its buildings raised,
 where buildings are found, placed, moved and added. A panel over both says what a building is and
-which energy assets it has, changes them, and deletes the building. It runs the rule-based simulation of a building and shows what came of it. The rest
+which energy assets it has, changes them, and deletes the building. It runs the rule-based
+simulation of a building, shows what came of it, and puts up to three of them side by side. The rest
 (profiles, the editor's own runs, archive, agent) is in the web app only.
 
 It runs on macOS only: the map is drawn with Metal.
@@ -40,6 +41,9 @@ cargo test                                   # no backend needed
 - `src/experiments.rs` runs an experiment and asks about it every two seconds until it is done,
   while it is looked at. That needs the backend's worker, not only its API. The simulation begins
   on 1 January, a Monday, of no year in particular.
+- `src/compare.rs` puts experiments side by side. It calls none the best when they are of other
+  buildings or periods, or when a grid limit held energy back or may have: the backend's shares are
+  too high then (#570).
 - The session is kept in the system's credential store.
 - `src/map.rs` is the map: [MapLibre in Rust](https://crates.io/crates/mln-rs), without a browser.
   weft shows it as a video whose frames the map draws. The video ends when nothing moves and

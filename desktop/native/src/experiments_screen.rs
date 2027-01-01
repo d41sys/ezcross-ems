@@ -7,21 +7,22 @@ use weft::motion::Motion;
 use weft::prelude::*;
 use weft::{Date, Size};
 use weft_kit::{
-    Banner, Button, ButtonSize, DataTheme, DateFormat, EmptyState, InputSize, LineChart,
-    LineReference, LineSeries, NumberInput, NumberModel, Segmented, Select, Spinner, TextInput,
-    TimeAxis, Tone, ValueFormat,
+    Banner, Button, ButtonSize, Checkbox, CheckboxSize, DataTheme, DateFormat, EmptyState,
+    InputSize, LineChart, LineReference, LineSeries, NumberInput, NumberModel, Segmented, Select,
+    Spinner, TextInput, TimeAxis, Tone, ValueFormat,
 };
 
 use crate::api::{Experiment, Results, Status};
 use crate::app::{App, Editor, Loaded};
-use crate::experiments::{DAY, Form, Look, Span, WEEK, period};
+use crate::compare::{self, CONSUMPTION, MEASURES, Measure, SUFFICIENCY};
+use crate::experiments::{DAY, Experiments, Form, Look, MOST_COMPARED, Span, WEEK, period};
 use crate::icons::art;
 use crate::screens::{MONTHS, day};
 use crate::ui::{self, Figure, GAP, Mark, NEAR, PART, Tint};
 
 /// The simulation begins on a Monday, the first of January, of no year in particular: this is
 /// one, 2018, in seconds since 1970.
-const BEGINS: i64 = 1_514_764_800;
+pub const BEGINS: i64 = 1_514_764_800;
 /// `--series-load`, `-pv`, `-grid`, `-battery` and `-soc` of the web app, in light and dark.
 const DEMAND: [u32; 2] = [0xe15759, 0xff9d9a];
 const SOLAR: [u32; 2] = [0xe0a912, 0xf1ce63];
@@ -34,9 +35,15 @@ const LEAST_PLOT: f32 = 100.0;
 /// With less room than this the figures are in two rows.
 const ONE_ROW: f32 = 860.0;
 /// Less than this, in kWh, is what rounding leaves.
-const NOTHING: f64 = 0.5;
+pub const NOTHING: f64 = 0.5;
+pub const MONTH_DAYS: [usize; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-fn energy(kwh: f64, cx: &Cx) -> String {
+/// How many times what the building has.
+pub fn times(f: Option<f64>, cx: &Cx) -> String {
+    format!("× {}", cx.number(f.unwrap_or(1.0), 2))
+}
+
+pub fn energy(kwh: f64, cx: &Cx) -> String {
     if kwh.abs() < 10_000.0 {
         format!("{} kWh", cx.number(kwh, 0))
     } else {
@@ -54,23 +61,7 @@ fn badge(status: Status, cx: &Cx) -> El<App> {
     ui::badge(words, tint, Mark::Dot, cx)
 }
 
-/// The share with this name among the totals. The oldest experiments have other names, and
-/// shares of one.
-fn share(one: &Experiment, key: &str, old: &str, cx: &Cx) -> Option<String> {
-    let k = one.kpis.as_ref()?;
-    let percent = k[key].as_f64().or_else(|| k[old].as_f64().map(|v| v * 100.0))?;
-    Some(format!("{}%", cx.number(percent, 1)))
-}
-
-fn self_consumption(one: &Experiment, cx: &Cx) -> Option<String> {
-    share(one, "self_consumption_pct", "SC", cx)
-}
-
-fn self_sufficiency(one: &Experiment, cx: &Cx) -> Option<String> {
-    share(one, "self_sufficiency_pct", "SS", cx)
-}
-
-fn building_of(one: &Experiment) -> &str {
+pub fn building_of(one: &Experiment) -> &str {
     one.building_name.as_deref().unwrap_or("Community")
 }
 
@@ -80,23 +71,41 @@ pub fn page(e: &Editor, canvas: Size, left: f32, cx: &Cx) -> El<App> {
     let room = Size::new(canvas.w - left - 2.0, canvas.h - 2.0);
     let (key, cards) = match e.experiments.chosen() {
         Some(one) => (format!("experiment-page-{}", one.id), chosen(e, one, room, cx)),
+        None if e.experiments.comparing && e.experiments.compared().len() > 1 => {
+            ("compared-experiments".into(), compare::cards(e, room, cx))
+        }
         None => ("experiments".into(), list(e, room, cx)),
     };
     let lost = e.experiments.lost.as_ref().map(|why| {
         let words = format!("{why} What is shown may be out of date.");
-        el().w_full()
-            .shrink(0.0)
-            .radius(cx.theme().radii.medium)
-            .fill(cx.theme().colors.raised)
-            .child(Banner::new("experiments-lost", Tone::Warning, words).build(cx).w_full())
+        notice("experiments-lost", &words, cx)
     });
     let page = ui::page(&key, room, lost.into_iter().chain(cards));
     ui::frame(canvas, cx).child(page.absolute().left(left).top(0.0))
 }
 
+/// What the person has to know of the figures under it.
+pub fn notice(key: &str, words: &str, cx: &Cx) -> El<App> {
+    el().w_full()
+        .shrink(0.0)
+        .radius(cx.theme().radii.medium)
+        .fill(cx.theme().colors.raised)
+        .child(Banner::new(key.to_string(), Tone::Warning, words).build(cx).w_full())
+}
+
 /// Something in the place of what is not there.
-fn instead(what: El<App>) -> El<App> {
+pub fn instead(what: El<App>) -> El<App> {
     el().w_full().h(260.0).shrink(0.0).child(ui::middle(what))
+}
+
+/// Says that only the totals are known.
+pub fn no_hours(why: &str, cx: &Cx) -> El<App> {
+    instead(
+        EmptyState::new("no-hours", "No hourly results")
+            .icon(Builtin::FlaskConical)
+            .message(why)
+            .build(cx),
+    )
 }
 
 fn new_button(key: &str, cx: &Cx) -> El<App> {
@@ -169,7 +178,7 @@ fn list(e: &Editor, room: Size, cx: &Cx) -> Vec<El<App>> {
                 .build(cx),
         ),
         Loaded::Ready(all) => {
-            return vec![head, table.children(rows(x.query.trim(), all, room, cx))];
+            return vec![head, table.children(rows(x, all, room, cx))];
         }
     };
     vec![head, table.child(body)]
@@ -182,16 +191,14 @@ fn columns(room: f32) -> Vec<Column> {
     fn quiet(words: impl Into<String>, cx: &Cx) -> El<App> {
         ui::prose(words, cx).max_lines(1)
     }
-    fn times(f: Option<f64>, cx: &Cx) -> El<App> {
-        quiet(format!("× {}", cx.number(f.unwrap_or(1.0), 2)), cx)
-    }
-    fn known(v: Option<String>, cx: &Cx) -> El<App> {
-        quiet(v.unwrap_or_else(|| "–".into()), cx)
+    fn total(m: &Measure, one: &Experiment, cx: &Cx) -> El<App> {
+        quiet(m.of(one).map_or("–".into(), |v| m.unit.write(v, cx)), cx)
     }
     let named: fn(&Experiment, &Cx) -> El<App> = |one, cx| {
         let t = cx.theme();
         col()
             .min_w(0.0)
+            .shrink(1.0)
             .gap(2.0)
             .child(
                 ui::name(one.name.clone(), cx)
@@ -204,19 +211,36 @@ fn columns(room: f32) -> Vec<Column> {
     let mut all: Vec<(f32, Column)> = vec![
         (0.0, ("Experiment", Track::Fr(1.0), named)),
         (0.0, ("Status", Track::Px(112.0), |one, cx| row().child(badge(one.status, cx)))),
-        (900.0, ("Solar", Track::Px(72.0), |one, cx| times(one.pv_factor, cx))),
-        (900.0, ("Battery", Track::Px(72.0), |one, cx| times(one.bess_factor, cx))),
+        (900.0, ("Solar", Track::Px(72.0), |one, cx| quiet(times(one.pv_factor, cx), cx))),
+        (900.0, ("Battery", Track::Px(72.0), |one, cx| quiet(times(one.bess_factor, cx), cx))),
         (600.0, ("Period", Track::Px(72.0), |one, cx| quiet(period(one.horizon_hours), cx))),
-        (740.0, ("Self-cons.", Track::Px(80.0), |one, cx| known(self_consumption(one, cx), cx))),
-        (740.0, ("Self-suff.", Track::Px(80.0), |one, cx| known(self_sufficiency(one, cx), cx))),
+        (740.0, ("Self-cons.", Track::Px(80.0), |one, cx| total(&CONSUMPTION, one, cx))),
+        (740.0, ("Self-suff.", Track::Px(80.0), |one, cx| total(&SUFFICIENCY, one, cx))),
         (0.0, ("Created", Track::Px(96.0), |one, cx| quiet(day(&one.created_at), cx))),
     ];
     all.retain(|(least, _)| room >= *least);
     all.into_iter().map(|(_, column)| column).collect()
 }
 
-fn rows(query: &str, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>> {
+fn rows(x: &Experiments, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>> {
     let t = cx.theme();
+    let query = x.query.trim();
+    let done = all.iter().filter(|one| one.status == Status::Completed).count();
+    let compares = done > 1;
+    let picked = x.picked.len();
+    let compare = compares.then(|| {
+        let button = Button::new("compare", "Compare").icon(art("layers")).disabled(picked < 2);
+        ui::second_button(button.on_press(|s: &mut App, _| s.compare()), cx).shrink(0.0)
+    });
+    let hint = (compares && room.w >= 740.0).then(|| {
+        let words = match picked {
+            0 => "Choose two or three to compare",
+            1 => "Choose one more",
+            2 => "2 chosen",
+            _ => "3 chosen, which is the most",
+        };
+        ui::note(words, cx).max_lines(1)
+    });
     let search = ui::search("find-experiment", cx, |cx| {
         TextInput::new("find-experiment", "Search experiments", query)
             .placeholder("Search")
@@ -238,13 +262,16 @@ fn rows(query: &str, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>> {
         .child(ui::name("Runs", cx))
         .child(ui::count(all.len(), cx))
         .child(el().grow(1.0))
+        .children(hint)
+        .children(compare)
         .child(search.w(224.0).shrink(1.0));
     let columns = columns(room.w);
-    let mut tracks: Vec<Track> = columns.iter().map(|(_, track, _)| *track).collect();
+    let mut tracks: Vec<Track> = compares.then_some(Track::Px(16.0)).into_iter().collect();
+    tracks.extend(columns.iter().map(|(_, track, _)| *track));
     // The arrow at the end of a line.
     tracks.push(Track::Px(14.0));
     let line = || el().w_full().grid(tracks.clone()).gap(PART).pad_xy(PART + 4.0, 0.0);
-    let names = line().h(36.0).fill(t.colors.sunken).children(
+    let names = line().h(36.0).fill(t.colors.sunken).children(compares.then(el)).children(
         columns
             .iter()
             .map(|(name, ..)| row().h(36.0).align(Align::Center).child(ui::label(*name, cx))),
@@ -258,7 +285,7 @@ fn rows(query: &str, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>> {
         .filter(has)
         .map(|one| {
             let (id, high) = (one.id, 56.0);
-            let cell = |what: El<App>| row().h(high).align(Align::Center).child(what);
+            let cell = |what: El<App>| row().min_w(0.0).h(high).align(Align::Center).child(what);
             let cells = columns.iter().map(|(_, _, what)| cell(what(one, cx)));
             let arrow = icon(Builtin::ChevronRight).size(14.0).color(t.colors.text_muted).el();
             let line = line()
@@ -266,6 +293,7 @@ fn rows(query: &str, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>> {
                 .h(high)
                 .hover_fill(ui::wash(t))
                 .animate(Motion::ease(0.12))
+                .children(compares.then(|| picks(x, one, high, cx)))
                 .children(cells)
                 .child(cell(arrow));
             ui::pressable(line, &one.name, cx).on_press(move |s: &mut App| s.choose_experiment(id))
@@ -289,6 +317,30 @@ fn rows(query: &str, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>> {
     vec![head, ui::across(cx), names, ui::across(cx), body]
 }
 
+/// The box that takes an experiment to be compared, in a line `high` px high. One that is not done
+/// has none.
+fn picks(x: &Experiments, one: &Experiment, high: f32, cx: &Cx) -> El<App> {
+    if one.status != Status::Completed {
+        return el();
+    }
+    let (id, on) = (one.id, x.picked.contains(&one.id));
+    // A press beside the box is not one on the line.
+    let beside = el().absolute().left(-PART - 4.0).top(0.0).w(40.0).h(high);
+    let beside = beside.on_press(move |s: &mut App| {
+        s.experiments(|x| x.pick(id, !on));
+    });
+    let pick = Checkbox::new(format!("pick-{id}"), format!("Compare {}", one.name))
+        .size(CheckboxSize::Small)
+        .hide_label()
+        .state(on)
+        .disabled(!on && x.picked.len() == MOST_COMPARED)
+        .on_change(move |s: &mut App, _, to| {
+            s.experiments(|x| x.pick(id, to.is_on()));
+        })
+        .build(cx);
+    row().h(high).align(Align::Center).child(beside).child(pick)
+}
+
 /// What came of one.
 fn chosen(e: &Editor, one: &Experiment, room: Size, cx: &Cx) -> Vec<El<App>> {
     let results = match e.experiments.results.get(&one.id) {
@@ -298,12 +350,11 @@ fn chosen(e: &Editor, one: &Experiment, room: Size, cx: &Cx) -> Vec<El<App>> {
     let all = results.map_or(0, |r| r.hours.demand.len());
     let wide = room.w >= ONE_ROW;
     let looks = (all > DAY).then(|| looks(e.experiments.look, all, cx));
-    let times = |f: Option<f64>| cx.number(f.unwrap_or(1.0), 2);
     let mut about = vec![
         building_of(one).to_string(),
         period(one.horizon_hours),
-        format!("solar × {}", times(one.pv_factor)),
-        format!("battery × {}", times(one.bess_factor)),
+        format!("solar {}", times(one.pv_factor, cx)),
+        format!("battery {}", times(one.bess_factor, cx)),
     ];
     about.extend(one.power_contract_kw.map(|kw| format!("up to {} kW", cx.number(kw, 0))));
     let back = ui::tool("all-experiments", "All experiments", Builtin::ArrowLeft, cx, |b| {
@@ -316,7 +367,9 @@ fn chosen(e: &Editor, one: &Experiment, room: Size, cx: &Cx) -> Vec<El<App>> {
         .w_full()
         .gap(NEAR)
         .align(Align::Center)
-        .child(ui::title(one.name.clone(), cx).shrink(1.0).max_lines(1).tooltip_when_cut())
+        .child(
+            ui::title(one.name.clone(), cx).min_w(0.0).shrink(1.0).max_lines(1).tooltip_when_cut(),
+        )
         .child(badge(one.status, cx));
     let words = col()
         .grow(1.0)
@@ -364,27 +417,31 @@ fn chosen(e: &Editor, one: &Experiment, room: Size, cx: &Cx) -> Vec<El<App>> {
                 .action("Try again", |s: &mut App, _| s.read_results_again())
                 .build(cx),
         ),
-        (Status::Completed, Some(Loaded::Ready(_))) if all == 0 => instead(
-            EmptyState::new("no-hours", "No hourly results")
-                .icon(Builtin::FlaskConical)
-                .message("The hours of this experiment were not kept.")
-                .build(cx),
-        ),
+        (Status::Completed, Some(Loaded::Ready(_))) if all == 0 => {
+            no_hours("The hours of this experiment were not kept.", cx)
+        }
         (Status::Completed, Some(Loaded::Ready(r))) => {
             let unmet = (r.unmet > NOTHING).then(|| {
-                let words = format!(
+                format!(
                     "{} of demand was above the grid limit and isn't supplied. \
                      Self-sufficiency counts it as met without the grid.",
                     energy(r.unmet, cx)
-                );
-                Banner::new("unmet", Tone::Warning, &words).build(cx).w_full().shrink(0.0)
+                )
             });
-            // What is above the charts: the head, the banner, and the room between them.
-            let above =
-                2.0 * (GAP - 1.0) + 70.0 + tall + if unmet.is_some() { 44.0 + PART } else { 0.0 };
+            let cut = (r.cut > NOTHING).then(|| {
+                format!(
+                    "{} of solar was above the grid limit and isn't used. \
+                     Self-consumption counts it as used.",
+                    energy(r.cut, cx)
+                )
+            });
+            let held: Vec<String> = unmet.into_iter().chain(cut).collect();
+            // What is above the charts: the head, the banners, and the room between them.
+            let above = 2.0 * (GAP - 1.0) + 70.0 + tall + held.len() as f32 * (44.0 + PART);
             let plot = ((room.h - above - 2.0 * PART) / 2.0 - ROUND_PLOT).max(LEAST_PLOT);
             let mut parts = vec![head];
-            parts.extend(unmet);
+            let notices = held.iter().enumerate();
+            parts.extend(notices.map(|(i, words)| notice(&format!("held-{i}"), words, cx)));
             parts.extend(charts(e, one, r, plot, cx));
             return parts;
         }
@@ -431,38 +488,32 @@ fn looks(now: Look, all: usize, cx: &Cx) -> El<App> {
 }
 
 fn figures(one: &Experiment, wide: bool, cx: &Cx) -> Option<El<App>> {
-    let k = one.kpis.as_ref()?;
-    let of = |key: &str| k[key].as_f64();
-    let all = [
-        ("Self-sufficiency", self_sufficiency(one, cx)),
-        ("Self-consumption", self_consumption(one, cx)),
-        ("From the grid", of("grid_import_kwh").map(|v| energy(v, cx))),
-        ("To the grid", of("grid_export_kwh").map(|v| energy(v, cx))),
-        ("Highest import", of("peak_import_kw").map(|v| format!("{} kW", cx.number(v, 1)))),
-        (
-            "Energy cost",
-            of("total_cost_eur").or(of("Cost")).map(|v| format!("€{}", cx.number(v, 0))),
-        ),
-    ];
-    let all: Vec<Figure> = all
-        .into_iter()
-        .filter_map(|(name, value)| Some(Figure { name, value: value?, about: None, mark: None }))
-        .collect();
+    let figure = |m: &Measure| {
+        let value = m.unit.write(m.of(one)?, cx);
+        Some(Figure { name: m.name, value, about: None, mark: None })
+    };
+    let all: Vec<Figure> = MEASURES.iter().filter_map(figure).collect();
     let columns = all.len().min(if wide { 6 } else { 3 });
     (!all.is_empty()).then(|| ui::figures(all, columns, cx))
 }
 
 /// `1 Jul` of the day at this place in the year.
 fn date(day: usize) -> String {
-    const DAYS: [usize; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     let mut left = day;
-    for (month, days) in MONTHS.iter().zip(DAYS) {
+    for (month, days) in MONTHS.iter().zip(MONTH_DAYS) {
         if left < days {
             return format!("{} {month}", left + 1);
         }
         left -= days;
     }
     format!("day {}", day + 1)
+}
+
+/// Writes a date as `1 Jul`: the year of an experiment is none in particular.
+pub fn dates() -> DataTheme {
+    DataTheme::current().date_format(DateFormat::Custom(Rc::new(|d: Date| {
+        format!("{} {}", d.day, MONTHS[usize::from(d.month) - 1])
+    })))
 }
 
 fn charts(e: &Editor, one: &Experiment, r: &Results, plot: f32, cx: &Cx) -> [El<App>; 2] {
@@ -480,9 +531,7 @@ fn charts(e: &Editor, one: &Experiment, r: &Results, plot: f32, cx: &Cx) -> [El<
             .unit(unit)
             .format(ValueFormat::Number(decimals))
     };
-    let theme = DataTheme::current().date_format(DateFormat::Custom(Rc::new(|d: Date| {
-        format!("{} {}", d.day, MONTHS[usize::from(d.month) - 1])
-    })));
+    let theme = dates();
     let chart = |key: &str, title: &str, about: &str, names: Vec<&'static str>, series| {
         let series: Vec<LineSeries> = series;
         let hidden = names.iter().enumerate().filter(|(_, n)| x.hidden.contains(*n));
