@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use geojson::{GeoJson, GeometryValue};
 use mln_rs::mln_engine::camera::{AnimationOptions, CameraOptions, CameraUpdate, CameraUpdateMode};
-use mln_rs::mln_engine::geo::{EdgeInsets, ScreenCoordinate};
+use mln_rs::mln_engine::geo::{EdgeInsets, Focus, ScreenCoordinate};
 use mln_rs::mln_engine::map::MapEvent;
 use mln_rs::mln_style::bitmap::PremultipliedImage;
 use mln_rs::mln_style::feature::{Identifier, Value as Property};
@@ -22,7 +22,7 @@ use mln_rs::mln_style::image::StyleImage;
 use mln_rs::mln_style::size::Size;
 use mln_rs::*;
 use serde_json::{Value, json};
-use weft::{Point, Video};
+use weft::{Point, Rect, Video};
 use weft_platform::media::{self, Frame, MediaError, Permission, Pixels, Poll, VideoDecoder};
 
 use crate::api::{Building, Community};
@@ -280,6 +280,9 @@ pub struct SiteMap {
     grip: Option<(Point, bool)>,
     /// The person wants no motion: the camera is where it goes at once.
     still: bool,
+    free: Rect,
+    /// Where to go as soon as it is drawn.
+    goal: Option<Place>,
 }
 
 impl SiteMap {
@@ -351,6 +354,8 @@ impl SiteMap {
             stir,
             grip: None,
             still: false,
+            free: Rect::default(),
+            goal: None,
         })
     }
 
@@ -366,6 +371,36 @@ impl SiteMap {
             self.wanted = wanted;
             (self.stir)();
         }
+    }
+
+    /// Nothing floats on this part of the map. What is gone to comes into it.
+    pub fn leave_free(&mut self, free: Rect) {
+        self.free = free;
+    }
+
+    /// The camera over the middle of the free part, from which all of `points` is in it.
+    fn framing(&self, points: &[LatLng]) -> Option<CameraOptions> {
+        let (w, h) = (f64::from(self.extent.width), f64::from(self.extent.height));
+        let [x, y] = [self.free.x, self.free.y].map(f64::from);
+        let [right, bottom] = [self.free.right(), self.free.bottom()].map(f64::from);
+        // The names stand above the roofs, so the sides get as much room as the web gives.
+        let air = |length: f64| 140.0_f64.min(length / 4.0);
+        let (across, down) = (air(right - x), air(bottom - y));
+        let options = CameraFitOptions {
+            margin: EdgeInsets {
+                top: y + down,
+                left: x + across,
+                bottom: h - bottom + down,
+                right: w - right + across,
+            },
+            // The margin alone would not move the middle.
+            focus: Some(Focus::new((x + right) / 2.0 / w, (y + bottom) / 2.0 / h)),
+            pitch: Some(PITCH),
+            bearing: Some(BEARING),
+            max_zoom: Some(CLOSEST_FIT),
+            ..Default::default()
+        };
+        self.map.camera_for_lat_lngs(points, &options).ok()
     }
 
     pub fn stand_still(&mut self, still: bool) {
@@ -517,20 +552,8 @@ impl SiteMap {
                 ..Default::default()
             }
         } else {
-            // The names stand above the roofs, so the sides get as much room as the web gives.
-            let side = |length: u32| 140.0_f64.min(f64::from(length) / 4.0);
-            let (x, y) = (side(self.extent.width), side(self.extent.height));
-            let options = CameraFitOptions {
-                margin: EdgeInsets { top: y, left: x, bottom: y, right: x },
-                pitch: Some(PITCH),
-                bearing: Some(BEARING),
-                max_zoom: Some(CLOSEST_FIT),
-                ..Default::default()
-            };
-            match self.map.camera_for_lat_lngs(&points, &options) {
-                Ok(camera) => camera,
-                Err(_) => return,
-            }
+            let Some(camera) = self.framing(&points) else { return };
+            camera
         };
         self.go(camera, ease);
     }
@@ -589,26 +612,18 @@ impl SiteMap {
     }
 
     /// Goes to a place that was found.
-    pub fn visit(&mut self, place: &Place) {
-        let Some(at) = place.at.and_then(|[lon, lat]| LatLng::new(lat, lon).ok()) else { return };
-        let around = place.bounds.and_then(|[west, south, east, north]| {
-            let corners = [LatLng::new(south, west).ok()?, LatLng::new(north, east).ok()?];
-            let options = CameraFitOptions {
-                margin: EdgeInsets { top: 60.0, left: 60.0, bottom: 60.0, right: 60.0 },
-                pitch: Some(PITCH),
-                bearing: Some(BEARING),
-                max_zoom: Some(CLOSEST_FIT),
-                ..Default::default()
-            };
-            self.map.camera_for_lat_lngs(&corners, &options).ok()
-        });
-        let camera = around.unwrap_or(CameraOptions {
-            center: Some(at),
-            zoom: Some(CLOSEST_FIT),
-            pitch: Some(PITCH),
-            bearing: Some(BEARING),
-            ..Default::default()
-        });
+    pub fn visit(&mut self, place: Place) {
+        // When it is drawn: a panel that opens with this is not there yet.
+        self.goal = Some(place);
+        (self.stir)();
+    }
+
+    fn fly(&mut self, place: &Place) {
+        let Some([lon, lat]) = place.at else { return };
+        let [west, south, east, north] = place.bounds.unwrap_or([lon, lat, lon, lat]);
+        let corners = [LatLng::new(south, west), LatLng::new(north, east)];
+        let [Ok(from), Ok(to)] = corners else { return };
+        let Some(camera) = self.framing(&[from, to]) else { return };
         if self.still {
             self.map.jump_to(&camera);
         } else {
@@ -676,6 +691,9 @@ impl SiteMap {
         }
         if std::mem::take(&mut self.frame_site) {
             self.fit(false);
+        }
+        if let Some(place) = self.goal.take() {
+            self.fly(&place);
         }
         if self.dark != Some(wanted.dark) {
             self.dark = Some(wanted.dark);
@@ -1024,7 +1042,7 @@ impl media::Backend for Stage {
         let map = self.0.borrow().upgrade().ok_or(MediaError::Unsupported)?;
         // A frame that was drawn for an earlier showing is gone with it.
         map.borrow_mut().map.trigger_repaint();
-        Ok(Box::new(Film(map)))
+        Ok(Box::new(Film(Rc::downgrade(&map))))
     }
 
     fn open_audio(&self, _: &media::Source) -> Result<Box<dyn media::AudioPlayer>, MediaError> {
@@ -1046,12 +1064,15 @@ impl media::Backend for Stage {
 
 /// The film has ended while the map sleeps, so weft asks for nothing until it is played again.
 /// Its position is the version of what a view reads, so a view that asked for the state of the
-/// film is run again when that changed.
-struct Film(Rc<RefCell<SiteMap>>);
+/// film is run again when that changed. weft keeps a film until after the app has ended, when a map
+/// can no longer be let go of, so the map is the editor's alone.
+struct Film(Weak<RefCell<SiteMap>>);
 
 impl VideoDecoder for Film {
     fn play(&mut self, _: f64) {
-        self.0.borrow().asleep.store(false, Ordering::Release);
+        if let Some(map) = self.0.upgrade() {
+            map.borrow().asleep.store(false, Ordering::Release);
+        }
     }
 
     fn pause(&mut self, _: f64) {}
@@ -1063,7 +1084,10 @@ impl VideoDecoder for Film {
     fn set_muted(&mut self, _: bool) {}
 
     fn poll(&mut self, _: f64) -> Poll {
-        let map = self.0.borrow();
+        let Some(map) = self.0.upgrade() else {
+            return Poll { ended: true, ..Default::default() };
+        };
+        let map = map.borrow();
         Poll {
             position: map.version as f64,
             size: Some(map.extent.pixels()),
@@ -1074,7 +1098,8 @@ impl VideoDecoder for Film {
     }
 
     fn frame(&mut self) -> Option<Frame> {
-        let mut map = self.0.borrow_mut();
+        let map = self.0.upgrade()?;
+        let mut map = map.borrow_mut();
         if map.asleep() { None } else { map.next() }
     }
 

@@ -4,9 +4,11 @@ A trial of the desktop app in Rust, on the [weft](https://github.com/d41sys/weft
 Electron app in `../electron` stays the one people use
 ([ADR 0012](../../docs/adr/0012-desktop-window-electron.md)); this one shows how far the same screens get without a browser.
 
+It looks like the web app: the same colours, sizes, pictures and places of things.
+
 It signs in, lists the environments, and opens, edits and saves the network diagram of one. It
 shows the same site on a map with its buildings raised, where buildings are found, placed, moved
-and added. A panel beside both says what a building is and which energy assets it has, and changes
+and added. A panel over both says what a building is and which energy assets it has, and changes
 them. It runs the rule-based simulation of a building and shows what came of it. The rest
 (profiles, the editor's own runs, archive, agent) is in the web app only.
 
@@ -18,6 +20,13 @@ EZC_API=http://127.0.0.1:8000 cargo run      # another backend than the desktop 
 cargo test                                   # no backend needed
 ```
 
+- `src/ui.rs` has the looks that all screens share. Its colours and sizes are those of
+  `frontend/app/globals.css` and `DESIGN.md`: change both together. A screen takes its cards, buttons
+  and fields from there, not from weft.
+- `src/icons.rs` has the pictures of the web app, [Solar Icons](https://solar-icons.dev), in place of
+  weft's own.
+- `src/shell.rs` is what stays round the screens: the top bar and the rail. `src/editor_screen.rs` says
+  what floats on the diagram and the map, and which part of them nothing covers.
 - `src/diagram.rs` reads and writes `metadata.grid_canvas_state`. Its layout is a port of
   `frontend/components/energy-system/flow-builders.ts`: change both together.
 - What the app does not know in that object, and the rest of the metadata, it writes back as it

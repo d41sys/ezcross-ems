@@ -1,21 +1,23 @@
-//! The experiments of an open environment: what came of one, and beside it the list of them or
-//! the form for a new one.
+//! The experiments of an open environment: the list of them, what came of one, and the form for a
+//! new one.
 
 use std::rc::Rc;
 
+use weft::motion::Motion;
 use weft::prelude::*;
-use weft::{Date, Edges, Nav, Size};
+use weft::{Date, Size};
 use weft_kit::{
-    Banner, Button, ButtonSize, ButtonVariant, DataTheme, DateFormat, EmptyState, Field,
-    IconButton, LineChart, LineReference, LineSeries, NumberInput, NumberModel, OptionRow,
-    Segmented, Select, Spinner, TextInput, TimeAxis, Tone, ValueFormat,
+    Banner, Button, ButtonSize, DataTheme, DateFormat, EmptyState, InputSize, LineChart,
+    LineReference, LineSeries, NumberInput, NumberModel, Segmented, Select, Spinner, TextInput,
+    TimeAxis, Tone, ValueFormat,
 };
 
 use crate::api::{Experiment, Results, Status};
 use crate::app::{App, Editor, Loaded};
-use crate::experiments::{DAY, Form, Look, Span, WEEK, YEAR};
-use crate::panel::{GAP, PART, WIDTH, beside, heading, note};
-use crate::screens::{MONTHS, day, middle};
+use crate::experiments::{DAY, Form, Look, Span, WEEK, period};
+use crate::icons::art;
+use crate::screens::{MONTHS, day};
+use crate::ui::{self, Figure, GAP, Mark, NEAR, PART, Tint};
 
 /// The simulation begins on a Monday, the first of January, of no year in particular: this is
 /// one, 2018, in seconds since 1970.
@@ -27,22 +29,12 @@ const FROM_GRID: [u32; 2] = [0x4e79a7, 0xa0cbe8];
 const TO_GRID: [u32; 2] = [0x59a14f, 0x8cd17d];
 const CHARGE: [u32; 2] = [0xb07aa1, 0xd4a6c8];
 /// What a chart has above and under its plot, with the room round it.
-const ROUND_PLOT: f32 = 152.0;
-const LEAST_PLOT: f32 = 110.0;
+const ROUND_PLOT: f32 = 158.0;
+const LEAST_PLOT: f32 = 100.0;
 /// With less room than this the figures are in two rows.
-const ONE_ROW: f32 = 700.0;
+const ONE_ROW: f32 = 860.0;
 /// Less than this, in kWh, is what rounding leaves.
 const NOTHING: f64 = 0.5;
-
-/// `1 year`, `7 days`, `30 h`.
-fn period(hours: usize) -> String {
-    match hours {
-        YEAR => "1 year".into(),
-        DAY => "1 day".into(),
-        h if h > 0 && h % DAY == 0 => format!("{} days", h / DAY),
-        h => format!("{h} h"),
-    }
-}
 
 fn energy(kwh: f64, cx: &Cx) -> String {
     if kwh.abs() < 10_000.0 {
@@ -52,12 +44,108 @@ fn energy(kwh: f64, cx: &Cx) -> String {
     }
 }
 
-/// What came of the chosen experiment, in the place of the canvas.
-pub fn result(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
+fn badge(status: Status, cx: &Cx) -> El<App> {
+    let (words, tint) = match status {
+        Status::Pending => ("Waiting", Tint::Warning),
+        Status::Running => ("Running", Tint::Info),
+        Status::Completed => ("Completed", Tint::Success),
+        Status::Failed => ("Failed", Tint::Danger),
+    };
+    ui::badge(words, tint, Mark::Dot, cx)
+}
+
+/// The share with this name among the totals. The oldest experiments have other names, and
+/// shares of one.
+fn share(one: &Experiment, key: &str, old: &str, cx: &Cx) -> Option<String> {
+    let k = one.kpis.as_ref()?;
+    let percent = k[key].as_f64().or_else(|| k[old].as_f64().map(|v| v * 100.0))?;
+    Some(format!("{}%", cx.number(percent, 1)))
+}
+
+fn self_consumption(one: &Experiment, cx: &Cx) -> Option<String> {
+    share(one, "self_consumption_pct", "SC", cx)
+}
+
+fn self_sufficiency(one: &Experiment, cx: &Cx) -> Option<String> {
+    share(one, "self_sufficiency_pct", "SS", cx)
+}
+
+fn building_of(one: &Experiment) -> &str {
+    one.building_name.as_deref().unwrap_or("Community")
+}
+
+/// The experiments over a canvas of this size, the first `left` px of which are taken.
+pub fn page(e: &Editor, canvas: Size, left: f32, cx: &Cx) -> El<App> {
+    // What the line round the canvas leaves.
+    let room = Size::new(canvas.w - left - 2.0, canvas.h - 2.0);
+    let page = match e.experiments.chosen() {
+        Some(one) => {
+            ui::page(&format!("experiment-page-{}", one.id), room, chosen(e, one, room, cx))
+        }
+        None => ui::page("experiments", room, list(e, room, cx)),
+    };
+    ui::frame(canvas, cx).child(page.absolute().left(left).top(0.0))
+}
+
+/// Something in the place of what is not there.
+fn instead(what: El<App>) -> El<App> {
+    el().w_full().h(260.0).shrink(0.0).child(ui::middle(what))
+}
+
+fn new_button(key: &str, cx: &Cx) -> El<App> {
+    let new = Button::new(key.to_string(), "New experiment")
+        .icon(Builtin::Plus)
+        .on_press(|s: &mut App, _| s.new_experiment());
+    ui::button(new, cx)
+}
+
+fn list(e: &Editor, room: Size, cx: &Cx) -> Vec<El<App>> {
     let x = &e.experiments;
-    let what = match (&x.list, x.chosen()) {
-        (Loaded::Loading, _) => middle(Spinner::new("experiments", "Loading").build(cx)),
-        (Loaded::Failed(why), _) => middle(
+    let known = matches!(x.list, Loaded::Ready(_));
+    let count = |of: fn(Status) -> bool| {
+        if !known {
+            return "–".into();
+        }
+        x.all().iter().filter(|one| of(one.status)).count().to_string()
+    };
+    let figure = |name, value, about, glyph, tint| Figure {
+        name,
+        value,
+        about: Some(about),
+        mark: Some((glyph, tint)),
+    };
+    let figures = vec![
+        figure("Total runs", count(|_| true), "In this environment", "runs", Tint::Info),
+        figure(
+            "Completed",
+            count(|s| s == Status::Completed),
+            "Ready to read",
+            "circle-check",
+            Tint::Success,
+        ),
+        figure(
+            "In progress",
+            count(Status::under_way),
+            "Waiting or running",
+            "play",
+            Tint::Warning,
+        ),
+        figure("Failed", count(|s| s == Status::Failed), "Did not finish", "warning", Tint::Danger),
+    ];
+    let head = ui::head(
+        ui::title("Experiments", cx),
+        ui::prose(
+            "See what a building would do with its energy, with other panels or batteries.",
+            cx,
+        ),
+        Some(new_button("add-experiment", cx)),
+        Some(ui::figures(figures, if room.w < 640.0 { 2 } else { 4 }, cx)),
+        cx,
+    );
+    let table = ui::card(cx).w_full().shrink(0.0);
+    let body = match &x.list {
+        Loaded::Loading => instead(Spinner::new("experiments", "Loading").build(cx)),
+        Loaded::Failed(why) => instead(
             EmptyState::new("experiments-failed", "Experiments couldn't be loaded")
                 .icon(Builtin::CircleAlert)
                 .message(why)
@@ -67,119 +155,234 @@ pub fn result(e: &Editor, canvas: Size, cx: &Cx) -> El<App> {
                 })
                 .build(cx),
         ),
-        (Loaded::Ready(_), Some(one)) => chosen(e, one, canvas, cx),
-        (Loaded::Ready(_), None) => middle(
+        Loaded::Ready(all) if all.is_empty() => instead(
             EmptyState::new("no-experiments", "No experiments yet")
                 .icon(Builtin::FlaskConical)
-                .message("Run one to see what a building would do with its energy.")
+                .message("Run one to see what a building would do.")
                 .build(cx),
         ),
+        Loaded::Ready(all) => {
+            return vec![head, table.children(rows(x.query.trim(), all, room, cx))];
+        }
     };
-    el().size(canvas.w, canvas.h).child(what)
+    vec![head, table.child(body)]
 }
 
-fn chosen(e: &Editor, one: &Experiment, canvas: Size, cx: &Cx) -> El<App> {
-    let waiting = |words: &str| {
-        middle(
-            col()
-                .align(Align::Center)
-                .gap(PART)
-                .child(Spinner::new("under-way", words).build(cx))
-                .child(note(words, cx)),
-        )
-    };
-    match one.status {
-        Status::Pending => waiting("Waiting for its turn"),
-        Status::Running => waiting("Running"),
-        Status::Failed => middle(
-            EmptyState::new("experiment-failed", format!("{} failed", one.name))
-                .icon(Builtin::CircleAlert)
-                .message(one.error_message.as_deref().unwrap_or("The server doesn't say why."))
-                .build(cx),
-        ),
-        Status::Completed => match e.experiments.results.get(&one.id) {
-            None | Some(Loaded::Loading) => waiting("Reading the results"),
-            Some(Loaded::Failed(why)) => middle(
-                EmptyState::new("results-failed", "The results couldn't be loaded")
-                    .icon(Builtin::CircleAlert)
-                    .message(why)
-                    .action("Try again", |s: &mut App, _| s.read_results_again())
-                    .build(cx),
-            ),
-            Some(Loaded::Ready(results)) => {
-                completed(e, one, results, canvas, cx).key(format!("result-{}", one.id))
-            }
-        },
+/// The columns there is room for, each with its width and what it says.
+type Column = (&'static str, Track, fn(&Experiment, &Cx) -> El<App>);
+
+fn columns(room: f32) -> Vec<Column> {
+    fn quiet(words: impl Into<String>, cx: &Cx) -> El<App> {
+        ui::prose(words, cx).max_lines(1)
     }
+    fn times(f: Option<f64>, cx: &Cx) -> El<App> {
+        quiet(format!("× {}", cx.number(f.unwrap_or(1.0), 2)), cx)
+    }
+    fn known(v: Option<String>, cx: &Cx) -> El<App> {
+        quiet(v.unwrap_or_else(|| "–".into()), cx)
+    }
+    let named: fn(&Experiment, &Cx) -> El<App> = |one, cx| {
+        let t = cx.theme();
+        col()
+            .min_w(0.0)
+            .gap(2.0)
+            .child(
+                ui::name(one.name.clone(), cx)
+                    .weight(t.text.weight.medium)
+                    .max_lines(1)
+                    .tooltip_when_cut(),
+            )
+            .child(ui::note(building_of(one), cx).max_lines(1))
+    };
+    let mut all: Vec<(f32, Column)> = vec![
+        (0.0, ("Experiment", Track::Fr(1.0), named)),
+        (0.0, ("Status", Track::Px(112.0), |one, cx| row().child(badge(one.status, cx)))),
+        (900.0, ("Solar", Track::Px(72.0), |one, cx| times(one.pv_factor, cx))),
+        (900.0, ("Battery", Track::Px(72.0), |one, cx| times(one.bess_factor, cx))),
+        (600.0, ("Period", Track::Px(72.0), |one, cx| quiet(period(one.horizon_hours), cx))),
+        (740.0, ("Self-cons.", Track::Px(80.0), |one, cx| known(self_consumption(one, cx), cx))),
+        (740.0, ("Self-suff.", Track::Px(80.0), |one, cx| known(self_sufficiency(one, cx), cx))),
+        (0.0, ("Created", Track::Px(96.0), |one, cx| quiet(day(&one.created_at), cx))),
+    ];
+    all.retain(|(least, _)| room >= *least);
+    all.into_iter().map(|(_, column)| column).collect()
 }
 
-/// A part of the page that is a thing of its own.
-fn tile(cx: &Cx) -> El<App> {
+fn rows(query: &str, all: &[Experiment], room: Size, cx: &Cx) -> Vec<El<App>> {
     let t = cx.theme();
-    col().pad(PART).radius(t.radii.medium).fill(t.colors.sunken)
+    let search = ui::search("find-experiment", cx, |cx| {
+        TextInput::new("find-experiment", "Search experiments", query)
+            .placeholder("Search")
+            .size(InputSize::Small)
+            .leading_icon(Builtin::Search)
+            .clearable(true)
+            .on_change(|s: &mut App, _, v| {
+                s.experiments(|x| x.query = v);
+            })
+            .build(cx)
+            .pad_end(1.0)
+    });
+    let head = row()
+        .w_full()
+        .pad(PART)
+        .pad_start(PART + 4.0)
+        .gap(GAP)
+        .align(Align::Center)
+        .child(ui::name("Runs", cx))
+        .child(ui::count(all.len(), cx))
+        .child(el().grow(1.0))
+        .child(search.w(224.0).shrink(1.0));
+    let columns = columns(room.w);
+    let mut tracks: Vec<Track> = columns.iter().map(|(_, track, _)| *track).collect();
+    // The arrow at the end of a line.
+    tracks.push(Track::Px(14.0));
+    let line = || el().w_full().grid(tracks.clone()).gap(PART).pad_xy(PART + 4.0, 0.0);
+    let names = line().h(36.0).fill(t.colors.sunken).children(
+        columns
+            .iter()
+            .map(|(name, ..)| row().h(36.0).align(Align::Center).child(ui::label(*name, cx))),
+    );
+    let query = query.to_lowercase();
+    let has = |one: &&Experiment| {
+        [&one.name, building_of(one)].iter().any(|words| words.to_lowercase().contains(&query))
+    };
+    let found: Vec<El<App>> = all
+        .iter()
+        .filter(has)
+        .map(|one| {
+            let (id, high) = (one.id, 56.0);
+            let cell = |what: El<App>| row().h(high).align(Align::Center).child(what);
+            let cells = columns.iter().map(|(_, _, what)| cell(what(one, cx)));
+            let arrow = icon(Builtin::ChevronRight).size(14.0).color(t.colors.text_muted).el();
+            let line = line()
+                .key(format!("experiment-{id}"))
+                .h(high)
+                .hover_fill(ui::wash(t))
+                .animate(Motion::ease(0.12))
+                .children(cells)
+                .child(cell(arrow));
+            ui::pressable(line, &one.name, cx).on_press(move |s: &mut App| s.choose_experiment(id))
+        })
+        .collect();
+    let body = if found.is_empty() {
+        instead(
+            EmptyState::new("none-found", "No experiment matches")
+                .icon(Builtin::Search)
+                .message("Look for another name or building.")
+                .build(cx),
+        )
+    } else {
+        let lines = found.into_iter().enumerate().flat_map(|(i, line)| {
+            let above = (i > 0).then(|| ui::across(cx));
+            above.into_iter().chain([line])
+        });
+        // The last line keeps the corners of the card.
+        col().w_full().clip().radius_corners([0.0, 0.0, 11.0, 11.0]).hover_group().children(lines)
+    };
+    vec![head, ui::across(cx), names, ui::across(cx), body]
 }
 
-fn completed(e: &Editor, one: &Experiment, r: &Results, canvas: Size, cx: &Cx) -> El<App> {
+/// What came of one.
+fn chosen(e: &Editor, one: &Experiment, room: Size, cx: &Cx) -> Vec<El<App>> {
+    let results = match e.experiments.results.get(&one.id) {
+        Some(Loaded::Ready(results)) if one.status == Status::Completed => Some(results),
+        _ => None,
+    };
+    let all = results.map_or(0, |r| r.hours.demand.len());
+    let wide = room.w >= ONE_ROW;
+    let looks = (all > DAY).then(|| looks(e.experiments.look, all, cx));
     let times = |f: Option<f64>| cx.number(f.unwrap_or(1.0), 2);
     let mut about = vec![
-        one.building_name.clone().unwrap_or_else(|| "Community".into()),
+        building_of(one).to_string(),
         period(one.horizon_hours),
         format!("solar × {}", times(one.pv_factor)),
         format!("battery × {}", times(one.bess_factor)),
     ];
     about.extend(one.power_contract_kw.map(|kw| format!("up to {} kW", cx.number(kw, 0))));
-    let wide = canvas.w >= ONE_ROW;
-    let all = r.hours.demand.len();
-    let line = || row().w_full().align(Align::Center).gap(GAP);
-    let name = heading(&one.name, cx).max_lines(1);
-    let about = note(&about.join(" · "), cx).max_lines(1);
-    let looks = (all > DAY).then(|| looks(e.experiments.look, all, cx));
-    // As high as the head of the panel beside it, and in line with it.
-    let high = ButtonSize::Compact.height();
-    let head = if wide {
-        line().h(high).child(name.shrink(0.0)).child(about.grow(1.0)).children(looks)
-    } else {
-        col()
-            .w_full()
-            .gap(GAP)
-            .child(col().w_full().child(line().h(high).child(name)).child(about))
-            .children(looks)
-    };
-    let figures = figures(one, wide, cx);
-    let unmet = (r.unmet > NOTHING).then(|| {
-        let words = format!(
-            "{} of demand was above the grid limit and isn't supplied. \
-             Self-sufficiency counts it as met without the grid.",
-            energy(r.unmet, cx)
-        );
-        Banner::new("unmet", Tone::Warning, &words).build(cx).w_full()
-    });
-    // What is above the charts: the head, the figures, the banner, and the room between them.
-    let above = 4.0
-        + high
-        + PART
-        + if figures.is_some() { 65.0 + PART } else { 0.0 }
-        + if unmet.is_some() { 44.0 + PART } else { 0.0 };
-    let plot = ((canvas.h - above - PART) / 2.0 - ROUND_PLOT).max(LEAST_PLOT);
-    let page = col()
+    let back = ui::tool("all-experiments", "All experiments", Builtin::ArrowLeft, cx, |b| {
+        b.on_press(|s: &mut App, _| {
+            s.experiments(|x| x.chosen = None);
+        })
+    })
+    .border(1.0, cx.theme().colors.line);
+    let named = row()
         .w_full()
-        .pad_edges(Edges { top: 4.0, ..Edges::all(0.0) })
+        .gap(NEAR)
+        .align(Align::Center)
+        .child(ui::title(one.name.clone(), cx).shrink(1.0).max_lines(1).tooltip_when_cut())
+        .child(badge(one.status, cx));
+    let words = col()
+        .grow(1.0)
+        .w(0.0)
+        .gap(3.0)
+        .child(named)
+        .child(ui::prose(about.join(" · "), cx).max_lines(1).tooltip_when_cut());
+    let (beside, under) = if wide { (looks, None) } else { (None, looks) };
+    let figures = figures(one, wide, cx);
+    let tall = if figures.is_some() { 84.0 } else { 0.0 } + if wide { 0.0 } else { 80.0 };
+    let head = ui::card(cx)
+        .w_full()
+        .shrink(0.0)
+        .pad_xy(16.0, 14.0)
         .gap(PART)
-        .child(head)
-        .children(figures)
-        .children(unmet);
-    let page = if all == 0 {
-        page.child(
-            tile(cx).align(Align::Center).child(
-                EmptyState::new("no-hours", "No hourly results")
-                    .message("The hours of this experiment were not kept.")
-                    .build(cx),
-            ),
+        .child(
+            row().w_full().align(Align::Center).gap(PART).child(back).child(words).children(beside),
         )
-    } else {
-        page.children(charts(e, one, r, plot, cx))
+        .children(under)
+        .children(figures);
+
+    let waiting = |words: &str| {
+        instead(
+            col()
+                .align(Align::Center)
+                .gap(PART)
+                .child(Spinner::new("under-way", words).build(cx))
+                .child(ui::prose(words, cx)),
+        )
     };
-    col().size(canvas.w, canvas.h).scroll_y().child(page.shrink(0.0))
+    let body = match (one.status, e.experiments.results.get(&one.id)) {
+        (Status::Pending, _) => waiting("Waiting for its turn"),
+        (Status::Running, _) => waiting("Running"),
+        (Status::Failed, _) => instead(
+            EmptyState::new("experiment-failed", "It did not finish")
+                .icon(Builtin::CircleAlert)
+                .message(one.error_message.as_deref().unwrap_or("The server doesn't say why."))
+                .build(cx),
+        ),
+        (Status::Completed, None | Some(Loaded::Loading)) => waiting("Reading the results"),
+        (Status::Completed, Some(Loaded::Failed(why))) => instead(
+            EmptyState::new("results-failed", "The results couldn't be loaded")
+                .icon(Builtin::CircleAlert)
+                .message(why)
+                .action("Try again", |s: &mut App, _| s.read_results_again())
+                .build(cx),
+        ),
+        (Status::Completed, Some(Loaded::Ready(_))) if all == 0 => instead(
+            EmptyState::new("no-hours", "No hourly results")
+                .icon(Builtin::FlaskConical)
+                .message("The hours of this experiment were not kept.")
+                .build(cx),
+        ),
+        (Status::Completed, Some(Loaded::Ready(r))) => {
+            let unmet = (r.unmet > NOTHING).then(|| {
+                let words = format!(
+                    "{} of demand was above the grid limit and isn't supplied. \
+                     Self-sufficiency counts it as met without the grid.",
+                    energy(r.unmet, cx)
+                );
+                Banner::new("unmet", Tone::Warning, &words).build(cx).w_full().shrink(0.0)
+            });
+            // What is above the charts: the head, the banner, and the room between them.
+            let above =
+                2.0 * (GAP - 1.0) + 70.0 + tall + if unmet.is_some() { 44.0 + PART } else { 0.0 };
+            let plot = ((room.h - above - 2.0 * PART) / 2.0 - ROUND_PLOT).max(LEAST_PLOT);
+            let mut parts = vec![head];
+            parts.extend(unmet);
+            parts.extend(charts(e, one, r, plot, cx));
+            return parts;
+        }
+    };
+    vec![head, ui::card(cx).w_full().shrink(0.0).child(body)]
 }
 
 /// What chooses how much of the experiment is shown, and which part.
@@ -191,13 +394,11 @@ fn looks(now: Look, all: usize, cx: &Cx) -> El<App> {
     spans.push((Span::All, "All"));
     let (spans, words): (Vec<Span>, Vec<&str>) = spans.into_iter().unzip();
     let step = |key: &str, label: &str, glyph, to: Option<Look>| {
-        IconButton::new(key.to_string(), label, glyph)
-            .size(ButtonSize::Compact)
-            .disabled(to.is_none())
-            .on_press(move |s: &mut App, _| {
+        ui::tool(key, label, glyph, cx, |b| {
+            b.disabled(to.is_none()).on_press(move |s: &mut App, _| {
                 s.experiments(|x| to.map(|to| x.show(to)));
             })
-            .build(cx)
+        })
     };
     let (back, on) = match now.span {
         Span::Week => ("The week before", "The week after"),
@@ -209,31 +410,25 @@ fn looks(now: Look, all: usize, cx: &Cx) -> El<App> {
     row()
         .shrink(0.0)
         .align(Align::Center)
-        .gap(GAP)
-        .child(
+        .gap(NEAR)
+        .child(ui::choices(cx, |cx| {
             Segmented::new("span", "Time shown", words)
                 .size(ButtonSize::Compact)
                 .selected(spans.iter().position(|s| *s == now.span))
                 .on_select(move |s: &mut App, _, i| {
                     s.experiments(|x| x.show(x.look.of(spans[i], all)));
                 })
-                .build(cx),
-        )
+                .build(cx)
+        }))
         .child(steps)
 }
 
 fn figures(one: &Experiment, wide: bool, cx: &Cx) -> Option<El<App>> {
-    let t = cx.theme();
     let k = one.kpis.as_ref()?;
     let of = |key: &str| k[key].as_f64();
-    // The oldest ones have these names, and shares of one.
-    let share = |key: &str, old: &str| {
-        let percent = of(key).or_else(|| of(old).map(|v| v * 100.0))?;
-        Some(format!("{}%", cx.number(percent, 1)))
-    };
     let all = [
-        ("Self-sufficiency", share("self_sufficiency_pct", "SS")),
-        ("Self-consumption", share("self_consumption_pct", "SC")),
+        ("Self-sufficiency", self_sufficiency(one, cx)),
+        ("Self-consumption", self_consumption(one, cx)),
         ("From the grid", of("grid_import_kwh").map(|v| energy(v, cx))),
         ("To the grid", of("grid_export_kwh").map(|v| energy(v, cx))),
         ("Highest import", of("peak_import_kw").map(|v| format!("{} kW", cx.number(v, 1)))),
@@ -242,30 +437,12 @@ fn figures(one: &Experiment, wide: bool, cx: &Cx) -> Option<El<App>> {
             of("total_cost_eur").or(of("Cost")).map(|v| format!("€{}", cx.number(v, 0))),
         ),
     ];
-    let tiles: Vec<_> = all
+    let all: Vec<Figure> = all
         .into_iter()
-        .filter_map(|(name, value)| Some((name, value?)))
-        .map(|(name, value)| {
-            tile(cx)
-                .gap(4.0)
-                .child(text(name).font_size(t.text.xs.size).color(t.colors.text_muted).max_lines(1))
-                .child(
-                    text(value)
-                        .font_size(t.text.lg.size)
-                        .weight(t.text.weight.semibold)
-                        .color(t.colors.text_strong)
-                        .max_lines(1),
-                )
-        })
+        .filter_map(|(name, value)| Some(Figure { name, value: value?, about: None, mark: None }))
         .collect();
-    let columns = if wide { 6 } else { 3 };
-    (!tiles.is_empty()).then(|| {
-        el().w_full()
-            .shrink(0.0)
-            .grid(vec![Track::Fr(1.0); columns.min(tiles.len())])
-            .gap(GAP)
-            .children(tiles)
-    })
+    let columns = all.len().min(if wide { 6 } else { 3 });
+    (!all.is_empty()).then(|| ui::figures(all, columns, cx))
 }
 
 /// `1 Jul` of the day at this place in the year.
@@ -364,58 +541,9 @@ fn charts(e: &Editor, one: &Experiment, r: &Results, plot: f32, cx: &Cx) -> [El<
     if let Some(kw) = one.power_contract_kw.filter(|kw| !by_day && *kw <= most * 1.2) {
         grid = grid.reference(LineReference::new(kw, "Grid limit"));
     }
-    [building, grid].map(|chart| tile(cx).w_full().child(chart.build(cx)))
-}
-
-/// The panel beside the result.
-pub fn panel(e: &Editor, canvas: Size, gutter: f32, cx: &Cx) -> El<App> {
-    let x = &e.experiments;
-    let content = match &x.form {
-        Some(form) => new(e, form, cx).key("new-experiment-form"),
-        None => list(e, cx).key("experiment-list"),
-    };
-    beside("Experiments", content, canvas, gutter, cx)
-}
-
-fn list(e: &Editor, cx: &Cx) -> El<App> {
-    let t = cx.theme();
-    let x = &e.experiments;
-    let rows = x.all().iter().map(|one| {
-        let id = one.id;
-        let state = match one.status {
-            Status::Pending => "waiting".into(),
-            Status::Running => "running".into(),
-            Status::Failed => "failed".into(),
-            Status::Completed => day(&one.created_at),
-        };
-        let building = one.building_name.as_deref().unwrap_or("Community");
-        OptionRow::new(format!("experiment-{id}"), one.name.clone())
-            .role(Role::Button)
-            .description(format!("{building} · {} · {state}", period(one.horizon_hours)))
-            .chosen(x.chosen == Some(id))
-            .focusable(true)
-            .on_press(move |s: &mut App, _| s.choose_experiment(id))
-            .build(cx)
-    });
-    let head = row()
-        .w_full()
-        .h(ButtonSize::Compact.height())
-        .align(Align::Center)
-        .child(heading("Experiments", cx))
-        .child(el().grow(1.0))
-        .child(
-            Button::new("new-experiment", "New")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Compact)
-                .icon(Builtin::Plus)
-                .disabled(!matches!(x.list, Loaded::Ready(_)))
-                .on_press(|s: &mut App, _| s.new_experiment())
-                .build(cx),
-        );
-    col()
-        .gap(PART)
-        .child(head)
-        .child(col().gap(t.spacing.s1 * 0.5).hover_group().arrow_nav(Nav::Vertical).children(rows))
+    [building, grid].map(|chart| {
+        ui::card(cx).w_full().shrink(0.0).pad(PART + 2.0).child(ui::chart(cx, |cx| chart.build(cx)))
+    })
 }
 
 type Number = fn(&mut App) -> &mut NumberModel;
@@ -425,49 +553,57 @@ fn form(s: &mut App) -> &mut Form {
     x.and_then(|x| x.form.as_mut()).expect("the field is of a form")
 }
 
-fn new(e: &Editor, f: &Form, cx: &Cx) -> El<App> {
+/// The form for a new one, while there is one.
+pub fn dialog(e: &Editor, cx: &Cx) -> Option<[El<App>; 2]> {
+    let f = e.experiments.form.as_ref()?;
+    let t = cx.theme();
+    let typed = t.text.xs.size;
     let number = |key: &str, label: &str, unit: &str, model, get: Number, (least, most), step| {
-        let input = NumberInput::new(format!("experiment-{key}"), label)
-            .range(least, most)
-            .step(step)
-            .decimals(if step < 1.0 { 2 } else { 0 })
-            .unit(unit)
-            .disabled(f.sending)
-            .bind(model, get)
-            .build(cx);
-        Field::new(format!("experiment-{key}-field"), label, input).build(cx).w((WIDTH - GAP) / 2.0)
+        let key = format!("experiment-{key}");
+        let input = ui::field(&key, typed, cx, |cx| {
+            NumberInput::new(key.clone(), label)
+                .size(InputSize::Small)
+                .range(least, most)
+                .step(step)
+                .decimals(if step < 1.0 { 2 } else { 0 })
+                .unit(unit)
+                .disabled(f.sending)
+                .bind(model, get)
+                .build(cx)
+        });
+        ui::labelled(label, input, cx)
     };
-    let name = TextInput::new("experiment-name", "Name", &f.name)
-        .disabled(f.sending)
-        .on_change(|s: &mut App, _, v| form(s).name = v)
-        .on_submit(App::run_experiment)
-        .build(cx);
     let all = &e.site.buildings;
     let at = f.building.and_then(|id| all.iter().position(|b| b.id == id));
-    let ids: Vec<i64> = all.iter().map(|b| b.id).collect();
     let said = at.map_or("None yet", |at| all[at].name.as_str());
-    let mut buildings = Select::new("experiment-building", said)
-        .selected(at)
-        .open(f.choosing)
-        .on_open(|s: &mut App, open| form(s).choosing = open)
-        .on_choose(move |s: &mut App, at| form(s).building = Some(ids[at]));
-    for b in all {
-        buildings = buildings.option(b.name.clone());
-    }
-    let sizes = row()
-        .gap(GAP)
-        .child(number("solar", "Solar", "×", &f.solar, |s| &mut form(s).solar, (0.1, 10.0), 0.1))
-        .child(number(
-            "battery",
-            "Battery",
-            "×",
-            &f.battery,
-            |s| &mut form(s).battery,
-            (0.1, 10.0),
-            0.1,
-        ));
-    let bounds = row()
-        .gap(GAP)
+    let name = ui::field("experiment-name", typed, cx, |cx| {
+        TextInput::new("experiment-name", "Name", &f.name)
+            .size(InputSize::Small)
+            .placeholder(f.called(said))
+            .disabled(f.sending)
+            .on_change(|s: &mut App, _, v| form(s).name = v)
+            .on_submit(App::run_experiment)
+            .build(cx)
+    });
+    let ids: Vec<i64> = all.iter().map(|b| b.id).collect();
+    let buildings = ui::select(typed, f.choosing, cx, |cx| {
+        let mut buildings = Select::new("experiment-building", said)
+            .selected(at)
+            .open(f.choosing)
+            .on_open(|s: &mut App, open| form(s).choosing = open)
+            .on_choose(move |s: &mut App, at| form(s).building = Some(ids[at]));
+        for b in all {
+            buildings = buildings.option(b.name.clone());
+        }
+        buildings.build(cx)
+    });
+    let times = (0.1, 10.0);
+    let numbers = el()
+        .w_full()
+        .grid(vec![Track::Fr(1.0); 2])
+        .gap(PART + 4.0)
+        .child(number("solar", "Solar", "×", &f.solar, |s| &mut form(s).solar, times, 0.1))
+        .child(number("battery", "Battery", "×", &f.battery, |s| &mut form(s).battery, times, 0.1))
         .child(number("days", "Period", "days", &f.days, |s| &mut form(s).days, (1.0, 365.0), 1.0))
         .child(number(
             "limit",
@@ -478,47 +614,46 @@ fn new(e: &Editor, f: &Form, cx: &Cx) -> El<App> {
             (1.0, 1e6),
             10.0,
         ));
-    let first = e.experiments.all().is_empty();
-    let head = if first {
-        row().h(ButtonSize::Compact.height()).align(Align::Center).child(heading("Experiments", cx))
-    } else {
-        row().child(
-            Button::new("all-experiments", "All experiments")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Compact)
-                .icon(Builtin::ArrowLeft)
-                .disabled(f.sending)
-                .on_press(|s: &mut App, _| {
-                    s.experiments(|x| x.form = None);
-                })
-                .build(cx),
-        )
-    };
     let refused = f
         .error
         .as_ref()
         .map(|why| Banner::new("experiment-refused", Tone::Danger, why).build(cx).w_full());
-    col()
-        .gap(PART)
-        .child(head)
-        .child(Field::new("experiment-name-field", "Name", name).build(cx))
-        .child(Field::new("experiment-building-field", "Building", buildings.build(cx)).build(cx))
-        .child(sizes)
-        .child(bounds)
-        .child(note(
+    let body = col()
+        .gap(PART + 4.0)
+        .child(ui::labelled("Name", name, cx))
+        .child(ui::labelled("Building", buildings, cx))
+        .child(numbers)
+        .child(ui::note(
             "Counted from 1 January. Demand and solar are estimated from the building's type, \
              floor area and panels; uploaded profiles are not used.",
             cx,
         ))
-        .children(refused)
-        .child(
-            Button::new("run-experiment", "Run")
-                .loading(f.sending || !e.edits.is_empty())
-                .disabled(f.building.is_none() || f.name.trim().is_empty())
-                .on_press(App::run_experiment)
-                .build(cx)
-                .w_full(),
-        )
+        .children(refused);
+    let cancel = Button::new("cancel-experiment", "Cancel")
+        .disabled(f.sending)
+        .on_press(|s: &mut App, _| close(s));
+    let run = Button::new("run-experiment", "Run experiment")
+        .icon(art("play"))
+        .loading(f.sending || !e.edits.is_empty())
+        .disabled(f.building.is_none())
+        .on_press(App::run_experiment);
+    let dialog = ui::Dialog {
+        key: "new-experiment-form",
+        name: "New experiment",
+        about: "See what a building would do with its energy.",
+        glyph: "flask-conical",
+        first: "experiment-name:input",
+    };
+    Some(dialog.build(body, [ui::second_button(cancel, cx), ui::button(run, cx)], cx, close))
+}
+
+/// One that is being asked for stays until it is answered.
+fn close(s: &mut App) {
+    s.experiments(|x| {
+        if x.form.as_ref().is_some_and(|f| !f.sending) {
+            x.form = None;
+        }
+    });
 }
 
 #[cfg(test)]
@@ -526,8 +661,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_period_reads_as_people_say_it() {
-        assert_eq!([8760, 24, 168, 30].map(period), ["1 year", "1 day", "7 days", "30 h"]);
+    fn a_day_of_the_year_has_its_date() {
         assert_eq!(
             [0, 30, 31, 181, 364].map(date),
             ["1 Jan", "31 Jan", "1 Feb", "1 Jul", "31 Dec"]
