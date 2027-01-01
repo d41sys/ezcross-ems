@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { simulationRowsFixture } from '@/components/dashboard/__fixtures__/dashboard'
 import { EnvironmentsClient } from '@/components/dashboard/environments-client'
 import { getEnvironments, type Environment } from '@/lib/api'
 import type * as ApiModule from '@/lib/api'
@@ -65,7 +66,7 @@ describe('EnvironmentsClient', () => {
   it('shows how many experiments an environment has, and not how many editor rows', async () => {
     vi.mocked(getEnvironments).mockResolvedValueOnce([
       { ...environment(7, 'Busy', 'BUILDING'), experiment_count: 3 },
-      { ...environment(9, 'Quiet', 'LEC'), experiment_count: 0, metadata: { simulation_rows: [{ id: '1' }] } },
+      { ...environment(9, 'Quiet', 'LEC'), experiment_count: 0, metadata: { simulation_rows: simulationRowsFixture } },
     ])
     render(<EnvironmentsClient />)
 

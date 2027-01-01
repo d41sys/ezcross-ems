@@ -30,6 +30,7 @@ import {
   type DatasetResponse,
   type EnvironmentDetailResponse,
   type EnvironmentFileUploadResponse,
+  type EnvironmentListItem,
   type EnvironmentResponse,
   type EnvironmentRunCreate as ContractEnvironmentRunCreate,
   type EnvironmentRunResponse,
@@ -124,7 +125,7 @@ describe('Application API OpenAPI contract', () => {
     expectTypeOf<EnvironmentFileUploadResponse>().toExtend<FrontendEnvironmentFileUploadResponse>()
     expectTypeOf<
       ApiPaths['/api/v1/environments']['get']['responses'][200]
-    >().toEqualTypeOf<EnvironmentResponse[]>()
+    >().toEqualTypeOf<EnvironmentListItem[]>()
     expectTypeOf<
       ApiPaths['/api/v1/environments/{environment_id}']['get']['responses'][200]
     >().toEqualTypeOf<EnvironmentDetailResponse>()
