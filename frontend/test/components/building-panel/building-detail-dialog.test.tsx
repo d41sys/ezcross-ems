@@ -230,6 +230,31 @@ describe('BuildingDetailDialog', () => {
     expect(getBuildingAssets).toHaveBeenCalledWith('token', 3)
   })
 
+  it('shows no default settings for an asset whose saved ones could not be read', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([batteryAsset])
+    vi.spyOn(envApi, 'getAssetParameters').mockRejectedValue(new Error('offline'))
+
+    render(<BuildingDetailDialog building={building} token="token" onClose={() => {}} />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /energy assets/i }))
+
+    const list = await screen.findByRole('group', { name: 'Energy assets' })
+    expect(within(list).getByText(/stored settings of this asset could not be loaded/i)).toBeInTheDocument()
+    expect(within(list).queryByRole('spinbutton')).not.toBeInTheDocument()
+  })
+
+  it('does not call a building without its asset list a building without assets', async () => {
+    mockProfiles()
+    vi.spyOn(envApi, 'getBuildingAssets').mockRejectedValue(new Error('offline'))
+
+    render(<BuildingDetailDialog building={building} token="token" onClose={() => {}} />)
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /energy assets/i }))
+
+    expect(await screen.findByText(/energy assets of this building could not be loaded/i)).toBeInTheDocument()
+    expect(screen.queryByText('No energy assets yet')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /add asset/i })).not.toBeInTheDocument()
+  })
+
   it('removes an enabled asset from the asset list', async () => {
     mockProfiles()
     vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([batteryAsset])

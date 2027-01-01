@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Building2, Star, Plus } from '@/components/ui/solar-icons'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui'
 import {
+  Alert,
   Badge,
   Button,
   Card,
@@ -77,23 +78,40 @@ interface LecDetailDialogProps {
 
 export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buildingInfo, onBuildingInfoChange }: LecDetailDialogProps) {
   const [tab, setTab] = useState<'parameters' | 'buildings'>('buildings')
-  const [params, setParams] = useState<Record<string, unknown>>({})
+  /** The parameters as they are stored; `null` until they are read. */
+  const [storedParams, setStoredParams] = useState<Record<string, unknown> | null>(null)
+  const [paramsFailed, setParamsFailed] = useState(false)
+  /** What was typed here and is not stored yet. Only this is sent. */
+  const [paramChanges, setParamChanges] = useState<Record<string, unknown>>({})
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [buildings, setBuildings] = useState<Building[]>([])
   const [buildingAssetsById, setBuildingAssetsById] = useState<Record<number, Asset[]>>({})
   const [saving, setSaving] = useState(false)
   const [addingBuilding, setAddingBuilding] = useState(false)
   const [buildingDraft, setBuildingDraft] = useState({ name: '', floorArea: '100' })
   const { selectedBuildingId, setSelectedBuildingId } = useEnvironmentEditorStore()
+  const params = { ...storedParams, ...paramChanges }
+  // A capacity of 0 was stored by older versions when none was set.
+  const storedCapacity = Number(storedParams?.['lec.transformer_kw'])
+  const capacity = paramChanges['lec.transformer_kw'] ?? (storedCapacity > 0 ? storedCapacity : lec.transformer_capacity_kw)
+  const changeParam = (key: string, value: unknown) => setParamChanges((changes) => ({ ...changes, [key]: value }))
+
   useEffect(() => {
     let cancelled = false
-
     getLecParameters(token, lec.id)
       .then((r) => {
-        if (!cancelled) setParams(r.parameters)
+        if (!cancelled) setStoredParams(r.parameters)
       })
       .catch(() => {
-        if (!cancelled) setParams({})
+        if (!cancelled) setParamsFailed(true)
       })
+    return () => {
+      cancelled = true
+    }
+  }, [lec.id, token])
+
+  useEffect(() => {
+    let cancelled = false
 
     getBuildings(token, envId)
       .then(async (all) => {
@@ -127,9 +145,14 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
 
   async function handleSaveParams() {
     setSaving(true)
+    setSaveError(null)
     try {
-      await setLecParameters(token, lec.id, params)
+      const saved = await setLecParameters(token, lec.id, paramChanges)
+      setStoredParams(saved.parameters)
+      setParamChanges({})
       onLecUpdated?.()
+    } catch (err) {
+      setSaveError(err instanceof Error ? `Could not save: ${err.message}` : 'Could not save the parameters.')
     } finally {
       setSaving(false)
     }
@@ -324,58 +347,72 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
               </TabsContent>
 
               <TabsContent value="parameters" className="m-0">
-                <div className="flex max-w-sm flex-col gap-4">
-                  <Field>
-                    <FieldLabel htmlFor="lec-community-type">Energy community type</FieldLabel>
-                    <Select
-                      value={String(params['lec.type'] ?? 'informal')}
-                      onValueChange={(value) => setParams({ ...params, 'lec.type': value })}
-                    >
-                      <SelectTrigger id="lec-community-type">
-                        <SelectValue placeholder="Select type" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          {LEC_TYPE_OPTIONS.map((option) => (
-                            <SelectItem key={option.value} value={option.value}>
-                              {option.label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    <FieldDescription>
-                      REC and CEC match EU energy-community categories; informal is for early planning.
-                    </FieldDescription>
-                  </Field>
-                  <Input
-                    id="lec-transformer-kw"
-                    label="Transformer capacity"
-                    type="number"
-                    stepper
-                    unit="kW"
-                    min={0}
-                    step={10}
-                    value={Number(params['lec.transformer_kw'] ?? lec.transformer_capacity_kw)}
-                    onChange={(e) =>
-                      setParams({ ...params, 'lec.transformer_kw': Number(e.target.value) })
-                    }
+                {paramsFailed ? (
+                  <Alert
+                    variant="danger"
+                    size="compact"
+                    description="The saved parameters could not be loaded. Close the community and open it again to retry."
                   />
-                  <Input
-                    id="lec-tariff-zone"
-                    label="Tariff zone"
-                    value={String(params['lec.tariff_zone'] ?? '')}
-                    onChange={(e) =>
-                      setParams({ ...params, 'lec.tariff_zone': e.target.value })
-                    }
-                    placeholder="NL-1"
-                  />
-                  <div>
-                    <Button size="sm" onClick={() => void handleSaveParams()} loading={saving}>
-                      {saving ? 'Saving...' : 'Save parameters'}
-                    </Button>
+                ) : (
+                  <div className="flex max-w-sm flex-col gap-4">
+                    <Field>
+                      <FieldLabel htmlFor="lec-community-type">Energy community type</FieldLabel>
+                      <Select
+                        value={String(params['lec.type'] ?? 'informal')}
+                        onValueChange={(value) => changeParam('lec.type', value)}
+                      >
+                        <SelectTrigger id="lec-community-type">
+                          <SelectValue placeholder="Select type" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {LEC_TYPE_OPTIONS.map((option) => (
+                              <SelectItem key={option.value} value={option.value}>
+                                {option.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      <FieldDescription>
+                        REC and CEC match EU energy-community categories; informal is for early planning.
+                      </FieldDescription>
+                    </Field>
+                    <Input
+                      id="lec-transformer-kw"
+                      label="Transformer capacity"
+                      type="number"
+                      stepper
+                      unit="kW"
+                      min={1}
+                      step={10}
+                      value={Number(capacity)}
+                      onChange={(e) => changeParam('lec.transformer_kw', Number(e.target.value))}
+                    />
+                    <Input
+                      id="lec-tariff-zone"
+                      label="Tariff zone"
+                      value={String(params['lec.tariff_zone'] ?? '')}
+                      onChange={(e) => changeParam('lec.tariff_zone', e.target.value)}
+                      placeholder="NL-1"
+                    />
+                    <div className="flex items-center gap-3">
+                      <Button
+                        size="sm"
+                        onClick={() => void handleSaveParams()}
+                        loading={saving}
+                        disabled={Object.keys(paramChanges).length === 0}
+                      >
+                        {saving ? 'Saving...' : 'Save parameters'}
+                      </Button>
+                      {saveError && (
+                        <Text size="xs" role="alert" className="min-w-0 text-(--danger-foreground)">
+                          {saveError}
+                        </Text>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </TabsContent>
             </DialogBody>
           </Tabs>

@@ -328,13 +328,6 @@ async def _topology_from_database(
     Also returns the names of the site's batteries that belong to no building and are
     therefore not part of the run.
     """
-    lec_params = await ConfigService.get_scope_map(db, scope="lec", scope_id=lec.id)
-    group_limit_kw = _as_float(
-        lec_params.get("lec.transformer_kw"), 0.0, field_name="lec.transformer_kw"
-    )
-    if group_limit_kw <= 0.0:
-        group_limit_kw = lec.transformer_capacity_kw
-
     batteries: dict[int, list[Asset]] = {}
     for asset in await asset_repo.get_assets_by_buildings(
         db, profile.building_ids, environment_id=lec.environment_id
@@ -367,8 +360,8 @@ async def _topology_from_database(
             LECTopologyRow(
                 bus=index + 1,
                 name=name,
-                ps_limit_kw=group_limit_kw,
-                ph_limit_kw=group_limit_kw,
+                ps_limit_kw=lec.transformer_capacity_kw,
+                ph_limit_kw=lec.transformer_capacity_kw,
                 **fields,
             )
         )

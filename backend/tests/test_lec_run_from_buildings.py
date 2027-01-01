@@ -181,14 +181,7 @@ async def test_untouched_battery_runs_with_the_form_defaults(
     community.profile(community.a, ProfileKind.PV, 2024, NOON_PV)
     await community.battery(community.a, storage_kwh=None)
     await community.battery(None, name="Spare")
-    community.db.add(
-        ConfigParameter(
-            scope="lec",
-            scope_id=community.lec.id,
-            key="lec.transformer_kw",
-            value_json=250,
-        )
-    )
+    community.lec.transformer_capacity_kw = 250.0
 
     result = await community.run()
 
