@@ -356,7 +356,7 @@ export function LecDetailDialog({ lec, envId, token, onClose, onLecUpdated, buil
                     unit="kW"
                     min={0}
                     step={10}
-                    value={Number(params['lec.transformer_kw'] ?? 0)}
+                    value={Number(params['lec.transformer_kw'] ?? lec.transformer_capacity_kw)}
                     onChange={(e) =>
                       setParams({ ...params, 'lec.transformer_kw': Number(e.target.value) })
                     }

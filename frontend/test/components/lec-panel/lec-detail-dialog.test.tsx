@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { LecDetailDialog } from '@/components/lec-panel/lec-detail-dialog'
@@ -33,6 +34,16 @@ describe('LecDetailDialog', () => {
     expect(screen.getByRole('tab', { name: /parameters/i })).toBeInTheDocument()
     expect(await screen.findByRole('table')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /add building/i })).toBeInTheDocument()
+  })
+
+  it('shows the capacity of the community when none is saved as a parameter', async () => {
+    vi.spyOn(envApi, 'getLecParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(envApi, 'getBuildings').mockResolvedValue([])
+
+    render(<LecDetailDialog lec={lec} envId={7} token="token" onClose={() => {}} />)
+    await userEvent.click(screen.getByRole('tab', { name: /parameters/i }))
+
+    expect(await screen.findByLabelText('Transformer capacity')).toHaveValue(250)
   })
 
   it('creates buildings from an inline design-system form', async () => {

@@ -259,6 +259,10 @@ function resolveInspectorDefinition(asset: Asset): AssetTypeDefinition | undefin
       fields: ASSET_FIELDS.bessNode ?? [],
       defaults: {
         ...BESS_INSPECTOR_DEFAULTS,
+        ...(asset.efficiency != null && {
+          charge_efficiency: +(asset.efficiency * 100).toFixed(2),
+          discharge_efficiency: +(asset.efficiency * 100).toFixed(2),
+        }),
         storage_kwh: asset.storage_kwh ?? 40,
         battery_rate: asset.capacity_kw,
       },

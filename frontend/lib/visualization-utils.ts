@@ -143,6 +143,11 @@ export interface TroefSimResult {
   soc_start?: number
 }
 
+/** Community (LEC) results carry the series of every building next to the totals. */
+export function isCommunityResult(result: TroefSimResult): boolean {
+  return Object.hasOwn(result, 'lec_series')
+}
+
 export const BATTERY_RESET_EXPLANATION =
   'An older calculation put the battery back to a fixed charge every day, so costs and KPIs can look better than they are. Run the experiment again for correct results.'
 
@@ -155,7 +160,7 @@ export function batteryWasResetDaily(result: TroefSimResult): boolean {
   if (
     typeof result.soc_start === 'number' ||
     result.hidden_fields?.algorithm === 'ai_dispatch' ||
-    Object.hasOwn(result, 'lec_series')
+    isCommunityResult(result)
   ) {
     return false
   }
@@ -191,7 +196,12 @@ export function extractTroefSimResult(
   const series = Object.hasOwn(entry, 'series') ? entry.series : null
   if (!isRecord(kpis) || !isRecord(series)) return null
 
-  return entry as unknown as TroefSimResult
+  const result = entry as unknown as TroefSimResult
+  // Older community runs stored SoC as 0–100 and no unit; every reader expects a fraction.
+  if (isCommunityResult(result) && result.hidden_fields?.soc_unit !== 'fraction' && Array.isArray(result.series.soc)) {
+    return { ...result, series: { ...result.series, soc: result.series.soc.map((percent) => percent / 100) } }
+  }
+  return result
 }
 
 export function toggleChartModes(current: string[], toggled: ChartMode): string[] {

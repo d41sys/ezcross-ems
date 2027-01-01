@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+from typing import Any
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import invalidate
@@ -20,6 +23,10 @@ from app.schemas.lec import (
     LECUpdate,
 )
 from app.services.config_service import ConfigService
+
+# What the community panel saves the column ``transformer_capacity_kw`` as. The two are
+# written together here, so that they cannot disagree.
+_TRANSFORMER_KEY = "lec.transformer_kw"
 
 
 class LECServiceError(Exception):
@@ -42,6 +49,23 @@ class LECBuildingNotFoundError(LECNotFoundError):
     """Raised when a building is missing or outside the LEC's environment."""
 
     status_code = 404
+
+
+class LECParameterError(LECServiceError):
+    """Raised when a parameter cannot be a setting of a LEC."""
+
+    status_code = 422
+
+
+def _transformer_kw(value: Any) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise LECParameterError("Transformer capacity must be more than 0 kW")
+    return float(value)
 
 
 async def _get_authorized_environment(
@@ -143,6 +167,12 @@ async def update_lec_detail(
     payload: LECUpdate,
 ) -> LECResponse:
     lec = await _get_authorized_lec(db, lec_id, user_id)
+    if payload.transformer_capacity_kw is not None:
+        for row in await ConfigService.list_params(db, scope="lec", scope_id=lec.id):
+            if row.key == _TRANSFORMER_KEY:
+                row.value_json = payload.transformer_capacity_kw
+                row.updated_by = user_id
+    # Commits the column and the parameter together.
     updated = await lec_repo.update_lec(db, lec, data=payload)
     await invalidate("project_summary")
     return await _lec_response(db, updated)
@@ -233,6 +263,11 @@ async def update_lec_parameters(
     payload: ScopedParameters,
 ) -> ScopedParameters:
     lec = await _get_authorized_lec(db, lec_id, user_id)
+    if _TRANSFORMER_KEY in payload.parameters:
+        lec.transformer_capacity_kw = _transformer_kw(
+            payload.parameters[_TRANSFORMER_KEY]
+        )
+    # Commits the column and the parameters together.
     await ConfigService.set_many(
         db,
         scope="lec",
