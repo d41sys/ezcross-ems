@@ -1497,9 +1497,11 @@ fn a_community_that_is_half_made_is_not_made_twice() {
     assert_eq!(why, Some("Building not found"));
     assert_eq!(communities(rt.state()), [("North".into(), vec![1])]);
 
+    // The person takes the first house, which is in it by now, out again.
     backend.lock().unwrap().barred = None;
+    rt.update(|s, _| s.pick_member(1));
     answered(&mut rt);
     assert!(rt.state().question.is_none());
-    assert_eq!(communities(rt.state()), [("North".into(), vec![1, 2])]);
+    assert_eq!(communities(rt.state()), [("North".into(), vec![2])]);
     assert_eq!(backend.lock().unwrap().communities.len(), 1);
 }

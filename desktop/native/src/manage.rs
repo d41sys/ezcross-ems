@@ -350,11 +350,21 @@ impl App {
                     move |api| api.set_community(environment, id, &body, &joins, &leaves),
                     |s, a, (now, answer)| {
                         if let (Some(now), Some(e)) = (now, &mut s.editor) {
-                            // It is there even when a building is refused: it is not made twice.
-                            if let Some(Question { task: Task::Community { id, .. }, .. }) =
-                                &mut s.question
+                            // It is there even when a building is refused: it is not made twice,
+                            // and what was done of it can be undone.
+                            if let Some(Question {
+                                task: Task::Community { id, members, before, .. },
+                                ..
+                            }) = &mut s.question
                             {
+                                let within = |id: &i64| now.building_ids.contains(id);
                                 *id = Some(now.id);
+                                before.retain(|id| members.contains(id) || within(id));
+                                for member in members.iter().filter(|id| within(id)) {
+                                    if !before.contains(member) {
+                                        before.push(*member);
+                                    }
+                                }
                             }
                             e.take_community(now);
                         }
