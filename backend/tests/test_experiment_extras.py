@@ -407,7 +407,7 @@ async def test_list_experiments_summary_schema_excludes_large_result_blobs(
             "engine_id": _first_engine_id(),
             "service": "optimisation",
             "algorithm_ids": ["milp"],
-            "kpi_ids": ["cost_saving"],
+            "kpi_ids": ["total_cost_eur"],
         },
     )
     assert resp.status_code == 201, resp.text
@@ -417,7 +417,7 @@ async def test_list_experiments_summary_schema_excludes_large_result_blobs(
     res = await db.execute(select(Experiment).where(Experiment.id == exp_id))
     exp = res.scalar_one()
     exp.results = {
-        "metrics": {"cost_saving": 250.5, "peak_reduction_pct": 14.2},
+        "metrics": {"total_cost_eur": 250.5, "peak_reduction_pct": 14.2},
         "chartData": [{"t": "2026-01-01T00:00:00Z", "v": 1.23}] * 500,
         "forecastRows": [{"t": "2026-01-01T00:00:00Z", "actual": 2.0}] * 500,
         "forecastWindows": [{"day": "2026-01-01", "rows": []}] * 10,
@@ -441,7 +441,7 @@ async def test_list_experiments_summary_schema_excludes_large_result_blobs(
     assert summary_results is not None
     # Metrics and lightweight metadata retained
     assert summary_results["metrics"] == {
-        "cost_saving": 250.5,
+        "total_cost_eur": 250.5,
         "peak_reduction_pct": 14.2,
     }
     assert summary_results["rawOutput"] == "solver completed"

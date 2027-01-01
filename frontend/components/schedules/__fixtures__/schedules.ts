@@ -83,7 +83,7 @@ export const lastRunExperiment: Experiment = {
   progressPct: 100,
   logs: [],
   results: {
-    metrics: { rmse: 33.6, mae: 26.2, r2: 0.914, cost_saving: 1840 },
+    metrics: { rmse: 33.6, mae: 26.2, r2: 0.914 },
     chartData: [],
     rawOutput: '',
   },

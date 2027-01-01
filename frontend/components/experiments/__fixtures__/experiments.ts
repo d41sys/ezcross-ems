@@ -121,21 +121,21 @@ const forecastResults: ExperimentResults = {
 
 export const optimisationResults: ExperimentResults = {
   metrics: {
-    cost_saving: 18420.5,
+    total_cost_eur: 18420.5,
     self_sufficiency_pct: 62.4,
     peak_reduction_pct: 21.8,
     grid_import_kwh: 412380,
   },
   chartData: [],
-  rawOutput: '{"solver":"gurobi","status":"OPTIMAL","mip_gap":0.0008,"objective":-18420.5}',
+  rawOutput: '{"solver":"gurobi","status":"OPTIMAL","mip_gap":0.0008,"objective":18420.5}',
   perAlgorithm: {
     milp_dispatch: {
       status: 'completed',
-      kpis: { cost_saving: 18420.5, self_sufficiency_pct: 62.4, peak_reduction_pct: 21.8, grid_import_kwh: 4123.8 },
+      kpis: { total_cost_eur: 18420.5, self_sufficiency_pct: 62.4, peak_reduction_pct: 21.8, grid_import_kwh: 4123.8 },
     },
     rule_based: {
       status: 'completed',
-      kpis: { cost_saving: 9610.2, self_sufficiency_pct: 51.2, peak_reduction_pct: 8.4, grid_import_kwh: 5301.4 },
+      kpis: { total_cost_eur: 27230.8, self_sufficiency_pct: 51.2, peak_reduction_pct: 8.4, grid_import_kwh: 5301.4 },
     },
     day_ahead_aggregator: {
       status: 'error',
@@ -208,7 +208,7 @@ export const experiments: Experiment[] = [
     targetColumn: null,
     covariateColumns: [],
     algorithmIds: ['milp_dispatch', 'rule_based', 'day_ahead_aggregator'],
-    kpiIds: ['cost_saving', 'self_sufficiency_pct', 'peak_reduction_pct'],
+    kpiIds: ['total_cost_eur', 'self_sufficiency_pct', 'peak_reduction_pct'],
     optimizationScope: 'lec',
     lecId: 2,
     buildingIds: [21, 22, 23],
@@ -328,7 +328,7 @@ export const forecastKpis: KpiOption[] = [
 ]
 
 export const optimisationKpis: KpiOption[] = [
-  { id: 'cost_saving', label: 'Cost Saving (€)' },
+  { id: 'total_cost_eur', label: 'Energy Cost (€)' },
   { id: 'grid_import_kwh', label: 'Grid Import (kWh)' },
   { id: 'self_sufficiency_pct', label: 'Self-sufficiency %' },
   { id: 'peak_reduction_pct', label: 'Peak Reduction %' },

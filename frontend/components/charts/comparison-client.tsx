@@ -76,7 +76,7 @@ const ALGORITHM_COLUMNS: ComparisonKpiColumn[] = [
 
 const COMPARISON_KPI_ROWS: Array<Omit<ComparisonKpiRow, 'values'>> = [
   { key: 'import_kwh', label: 'Grid import', unit: 'kWh', better: 'lower' },
-  { key: 'export_kwh', label: 'Grid export', unit: 'kWh', better: 'lower' },
+  { key: 'export_kwh', label: 'Grid export', unit: 'kWh', better: null },
   { key: 'peak_kw', label: 'Peak demand', unit: 'kW', better: 'lower' },
   { key: 'self_suff_pct', label: 'Self-sufficiency', unit: '%', better: 'higher' },
   { key: 'self_cons_pct', label: 'Self-consumption', unit: '%', better: 'higher' },

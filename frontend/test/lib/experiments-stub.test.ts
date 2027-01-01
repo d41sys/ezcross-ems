@@ -52,14 +52,26 @@ describe('experiments API', () => {
       id: 2, name: 'Single', workspace_id: 1, environment_id: 2,
       engine_id: 'opendss', service: 'optimisation', dataset_id: 2,
       target_column: null, covariate_columns: [],
-      algorithm_ids: ['mpc'], kpi_ids: ['cost_saving'], status: 'running',
-      progress_pct: 50, logs: [], results: null, error_message: null,
+      algorithm_ids: ['mpc'], kpi_ids: ['cost_saving', 'self_suff', 'self_sufficiency_pct'], status: 'running',
+      progress_pct: 50, logs: [], error_message: null,
+      results: {
+        metrics: { cost_saving: 300, self_suff: 40 },
+        perAlgorithm: {
+          mpc: { status: 'optimal', kpis: { cost_saving: 300, self_suff: 40 } },
+          lp: { status: 'error', error: 'infeasible' },
+        },
+      },
       task_id: null, created_at: '2026-01-01T00:00:00Z', started_at: null,
       completed_at: null, duration_sec: null,
     })
     const result = await getExperiment(2, TOKEN)
     expect(result.id).toBe(2)
     expect(result.progressPct).toBe(50)
+    // An older run stored its cost as a saving, and its KPIs under short names.
+    expect(result.kpiIds).toEqual(['self_sufficiency_pct'])
+    expect(result.results?.metrics).toEqual({ self_sufficiency_pct: 40 })
+    expect(result.results?.perAlgorithm?.mpc.kpis).toEqual({ self_sufficiency_pct: 40 })
+    expect(result.results?.perAlgorithm?.lp).toMatchObject({ status: 'error', error: 'infeasible' })
   })
 
   it('getEngines maps response', async () => {

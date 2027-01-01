@@ -69,7 +69,7 @@ _REQUIRED_FIELDS_ORDER: Final[tuple[tuple[str, str], ...]] = (
         "Which environment should I use? Please provide an environment ID.",
     ),
     ("algorithm_ids", "Which algorithms should I use? (e.g. tide, cplex)"),
-    ("kpi_ids", "Which KPIs should I optimise for? (e.g. rmse, mae, cost_saving)"),
+    ("kpi_ids", "Which KPIs should I optimise for? (e.g. rmse, mae, total_cost_eur)"),
 )
 
 

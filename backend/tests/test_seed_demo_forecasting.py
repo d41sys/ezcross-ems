@@ -115,10 +115,7 @@ def test_optimisation_results_payload_shape() -> None:
         if "size-limited license" in str(exc):
             pytest.skip("needs a full Gurobi license")
         raise
-    assert (
-        "cost_saving" in payload["metrics"]
-        or "aggregator_margin_eur" in payload["metrics"]
-    )
+    assert "cost_saving" not in payload["metrics"]
     assert payload["metrics"].get("aggregator_margin_eur", 0) > 0
     assert len(payload["aggregatorChartData"]) == 96, (
         "Substation chart needs 96 15-min points"

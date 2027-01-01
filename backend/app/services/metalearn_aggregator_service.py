@@ -823,11 +823,7 @@ def _build_experiment_results(
         "self_consumption_pct": round(self_consumption_pct, 2),
         "peak_import_kw": round(peak_import_kw, 4),
         "peak_reduction_pct": round(peak_reduction_pct, 2),
-        # cost_saving mapped to the aggregator's own reported objective — the
-        # reference model has no bill-baseline/prosumer-bill concept (unlike
-        # the scipy day_ahead_aggregator engine), so those KPIs are not
-        # applicable here and are intentionally omitted rather than faked.
-        "cost_saving": round(aggregator_margin_eur, 4),
+        # No energy cost and no customer bills: the reference model does not compute them.
     }
 
     # Retail prosumer prices mirror the agent's derivation: DA ± retail adder

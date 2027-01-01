@@ -89,7 +89,7 @@ def test_optimisation_experiment_allows_no_forecast_options() -> None:
         service="optimisation",
         dataset_id=None,
         algorithm_ids=["rule_based"],
-        kpi_ids=["cost_saving"],
+        kpi_ids=["total_cost_eur"],
     )
 
     assert payload.target_column is None

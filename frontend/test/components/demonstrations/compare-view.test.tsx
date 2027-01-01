@@ -66,7 +66,7 @@ function makeDemoRun(experiment: Experiment): DemoRun {
     service: experiment.service,
     status: experiment.status,
     kpi: '€100.00',
-    kpiLabel: 'cost saving',
+    kpiLabel: 'energy cost',
     when: 'Just now',
     duration: '5m',
     experiment,
@@ -75,7 +75,7 @@ function makeDemoRun(experiment: Experiment): DemoRun {
 
 describe('CompareView', () => {
   const baselineExp = makeExperiment(101, 'Rule-based baseline', {
-    cost_saving: 100,
+    total_cost_eur: 125,
     self_sufficiency_pct: 40,
     peak_reduction_pct: 12,
     aggregator_margin_eur: 20,
@@ -83,7 +83,7 @@ describe('CompareView', () => {
     peak_import_kw: 40,
   })
   const milpExp = makeExperiment(102, 'MILP optimal', {
-    cost_saving: 125,
+    total_cost_eur: 100,
     self_sufficiency_pct: 50,
     peak_reduction_pct: 18.5,
     aggregator_margin_eur: 25,
@@ -149,7 +149,7 @@ describe('CompareView', () => {
   })
 
   it('leaves a value that a run did not report out of the savings', () => {
-    const silent = makeExperiment(103, 'Silent', { cost_saving: 50, peak_import_kw: 40 })
+    const silent = makeExperiment(103, 'Silent', { total_cost_eur: 150, peak_import_kw: 40 })
     useExperimentsV2.setState({ compareSel: [102, 103] })
     mockUseDemoRuns.mockReturnValue({ runs: [makeDemoRun(milpExp), makeDemoRun(silent)], loading: false, error: null, reload: vi.fn() })
     mockGetExperiment.mockImplementation((id: number) => Promise.resolve(id === 102 ? milpExp : silent))

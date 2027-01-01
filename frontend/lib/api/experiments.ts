@@ -256,6 +256,41 @@ interface AlgorithmApiResponse {
 
 // ─── Mappers ──────────────────────────────────────────────────────────────────
 
+/** Short KPI names that older runs stored their values under. */
+const KPI_NAMES: Record<string, string> = {
+  peak_reduction: 'peak_reduction_pct',
+  self_suff: 'self_sufficiency_pct',
+  self_consumption: 'self_consumption_pct',
+  co2_reduction: 'co2_reduction_kg',
+  co2: 'co2_kg',
+  grid_import: 'grid_import_kwh',
+  grid_export: 'grid_export_kwh',
+  pv_generation: 'pv_generation_kwh',
+  pv_curtailed: 'pv_curtailed_kwh',
+  bess_utilisation: 'bess_utilisation_pct',
+  peak_import: 'peak_import_kw',
+}
+const kpiName = (id: string) => KPI_NAMES[id] ?? id
+
+/** Older runs stored their energy cost, or an aggregator's margin, as `cost_saving`. It is no saving, so it is not shown. */
+const isKpi = (id: string) => id !== 'cost_saving'
+
+function kpisOf<V>(values: Record<string, V>): Record<string, V> {
+  return Object.fromEntries(Object.entries(values).flatMap(([id, value]) => (isKpi(id) ? [[kpiName(id), value]] : [])))
+}
+
+function mapToResults(results: ExperimentResults): ExperimentResults {
+  return {
+    ...results,
+    ...(results.metrics && { metrics: kpisOf(results.metrics) }),
+    ...(results.perAlgorithm && {
+      perAlgorithm: Object.fromEntries(
+        Object.entries(results.perAlgorithm).map(([id, result]) => [id, { ...result, kpis: kpisOf(result.kpis ?? {}) }]),
+      ),
+    }),
+  }
+}
+
 function mapToExperiment(r: ExperimentApiResponse): Experiment {
   return {
     id: r.id,
@@ -279,7 +314,7 @@ function mapToExperiment(r: ExperimentApiResponse): Experiment {
     forecastType: r.forecast_type ?? null,
     forecastSources: r.forecast_sources ?? null,
     algorithmIds: r.algorithm_ids,
-    kpiIds: r.kpi_ids,
+    kpiIds: [...new Set(r.kpi_ids.filter(isKpi).map(kpiName))],
     buildingIds: r.building_ids ?? [],
     forecastHorizonDays: r.forecast_horizon_days ?? 60,
     forecastTaskId: r.forecast_task_id ?? null,
@@ -303,7 +338,7 @@ function mapToExperiment(r: ExperimentApiResponse): Experiment {
     status: r.status as ExperimentStatus,
     progressPct: r.progress_pct,
     logs: r.logs,
-    results: r.results,
+    results: r.results && mapToResults(r.results),
     errorMessage: r.error_message ?? null,
     createdAt: r.created_at,
     completedAt: r.completed_at,
@@ -342,7 +377,7 @@ const STUB_KPIS: Record<ServiceType, KpiOption[]> = {
     { id: 'smape', label: 'sMAPE' },
   ],
   optimisation: [
-    { id: 'cost_saving',           label: 'Cost Saving (€)'        },
+    { id: 'total_cost_eur',        label: 'Energy Cost (€)'        },
     { id: 'aggregator_margin_eur', label: 'Aggregator Margin (€)'  },
     { id: 'grid_import_kwh',       label: 'Grid Import (kWh)'      },
     { id: 'grid_export_kwh',       label: 'Grid Export (kWh)'      },
@@ -454,7 +489,7 @@ export async function getExperimentResults(
   id: number,
   token: string,
 ): Promise<ExperimentResults> {
-  return apiFetch<ExperimentResults>(`/api/v1/experiments/${id}/results`, { token })
+  return mapToResults(await apiFetch<ExperimentResults>(`/api/v1/experiments/${id}/results`, { token }))
 }
 
 export function streamExperimentEvents(

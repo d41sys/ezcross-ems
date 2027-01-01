@@ -166,7 +166,7 @@ def _optimisation_dispatch_chart() -> list[dict[str, Any]]:
 
 OPTIMIZATION_RESULTS: dict[str, Any] = {
     "metrics": {
-        "cost_saving": 1234.56,
+        "total_cost_eur": 1234.56,
         "peak_reduction_pct": 18.7,
         "self_sufficiency_pct": 72.3,
         "grid_import_kwh": 4567.8,
@@ -178,7 +178,7 @@ OPTIMIZATION_RESULTS: dict[str, Any] = {
         "cplex": {
             "status": "completed",
             "kpis": {
-                "cost_saving": 1234.56,
+                "total_cost_eur": 1234.56,
                 "peak_reduction_pct": 18.7,
                 "self_sufficiency_pct": 72.3,
                 "grid_import_kwh": 4567.8,
@@ -311,7 +311,7 @@ async def seed_forecasting_real() -> None:
             service="optimisation",
             created_by=user.id,
             algorithm_ids=["cplex"],
-            kpi_ids=["cost_saving", "peak_reduction_pct", "self_sufficiency_pct"],
+            kpi_ids=["total_cost_eur", "peak_reduction_pct", "self_sufficiency_pct"],
             status=ExperimentStatus.COMPLETED,
             results=OPTIMIZATION_RESULTS,
             source_schedule_id=None,
@@ -364,7 +364,7 @@ async def seed_forecasting_real() -> None:
                 "environment_id": env.id,
                 "algorithm_ids": ["cplex"],
                 "kpi_ids": [
-                    "cost_saving",
+                    "total_cost_eur",
                     "peak_reduction_pct",
                     "self_sufficiency_pct",
                 ],
@@ -414,7 +414,7 @@ async def seed_forecasting_real() -> None:
             f"     {experiment2.id}: LSTM 24-day (RMSE={ALT_RESULTS['metrics']['rmse']}, MAE={ALT_RESULTS['metrics']['mae']})"
         )
         print(
-            f"     {experiment3.id}: Optimisation (Cost saving=€{OPTIMIZATION_RESULTS['metrics']['cost_saving']})"
+            f"     {experiment3.id}: Optimisation (Energy cost=€{OPTIMIZATION_RESULTS['metrics']['total_cost_eur']})"
         )
         print("   Schedules:")
         print(f"     {schedule1.id}: Daily TiDE → exp {experiment1.id}")

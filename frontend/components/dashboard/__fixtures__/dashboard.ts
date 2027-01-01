@@ -199,7 +199,7 @@ const dispatchDays = (scale: number) => [...dispatchDay(scale, '2025-07-01'), ..
 
 /** Raw `/api/v1/experiments/322/results` (the result of the solved run above). */
 export const optimisationResultsApiFixture = {
-  metrics: { aggregator_margin_eur: 13.69, self_sufficiency_pct: 41.2, peak_reduction_pct: 12.5, cost_saving: 13.69 },
+  metrics: { aggregator_margin_eur: 13.69, self_sufficiency_pct: 41.2, peak_reduction_pct: 12.5, total_cost_eur: 48.2 },
   buildingNames: ['North Office', 'South Housing'],
   buildingChartData: { 'North Office': dispatchDays(1), 'South Housing': dispatchDays(0.6) },
 }
@@ -242,7 +242,7 @@ const schedulesFixture: Schedule[] = [
     nextRunAt: hoursAhead(9),
     lastRunExperimentId: 318,
     createdAt: '2026-06-01T08:00:00Z',
-    recentRuns: [{ id: 71, status: 'completed', createdAt: hoursAgo(15), durationSec: 312, metrics: { rmse: 14.2, mae: null, cost_saving: null }, errorMessage: null }],
+    recentRuns: [{ id: 71, status: 'completed', createdAt: hoursAgo(15), durationSec: 312, metrics: { rmse: 14.2, mae: null }, errorMessage: null }],
   },
   {
     id: 8,

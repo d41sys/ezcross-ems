@@ -14,16 +14,34 @@ import { getExperiment, type Experiment } from '@/lib/api/experiments'
 const METRIC_LABELS: Record<string, string> = {
   mae: 'MAE', rmse: 'RMSE', mape: 'MAPE %', smape: 'sMAPE %', wape: 'WAPE %', r2: 'R²',
   pinball: 'Pinball', crps: 'CRPS', coverage: 'Coverage %',
-  cost_saving: 'Cost saving', peak_reduction: 'Peak red. %',
-  self_suff: 'Self-suff. %', self_consumption: 'Self-cons. %',
+  total_cost_eur: 'Energy cost €', peak_reduction_pct: 'Peak red. %',
+  self_sufficiency_pct: 'Self-suff. %', self_consumption_pct: 'Self-cons. %',
+  grid_import_kwh: 'Grid import kWh', grid_export_kwh: 'Grid export kWh', peak_import_kw: 'Peak import kW',
+  pv_generation_kwh: 'PV generation kWh', aggregator_margin_eur: 'Margin €',
 }
 
 /** The best value of these is the lowest one, of all others the highest. */
 const LOWER_IS_BETTER = new Set([
   'mae', 'rmse', 'mape', 'smape', 'wape', 'wql', 'pinball', 'crps',
-  'grid_import', 'grid_import_kwh', 'peak_import', 'peak_import_kw', 'pv_curtailed', 'co2',
-  'bill_baseline', 'bill_baseline_eur', 'prosumer_bill', 'prosumer_bill_eur',
+  'grid_import_kwh', 'peak_import_kw', 'pv_curtailed_kwh', 'co2_kg',
+  'prosumer_bill', 'prosumer_bill_eur', 'total_cost_eur',
 ])
+
+/**
+ * No value of these is the best one: they describe the setup, or are right at a target. Coverage
+ * should be near the width of its band, not as high as possible.
+ */
+const NEVER_BEST = new Set([
+  'coverage', 'grid_export_kwh', 'pv_generation_kwh', 'bess_cycles',
+  'bill_baseline', 'bill_baseline_eur',
+])
+
+/** The value under the label of its metric: coverage is stored as a fraction. */
+function metricValue(experiment: Experiment, key: string): number | null {
+  const value = experiment.results?.metrics[key]
+  if (typeof value !== 'number') return null
+  return key === 'coverage' ? value * 100 : value
+}
 
 function MetricBadge({
   value,
@@ -42,7 +60,7 @@ function MetricBadge({
         weight={best ? 'bold' : 'normal'}
         className={best ? 'text-(--accent-text)' : 'text-(--text-default)'}
       >
-        {typeof value === 'number' ? value.toFixed(4) : '—'}
+        {value.toFixed(4)}
         {best && <Text as="span" size="xs" tone="success" className="ml-1">★</Text>}
       </Text>
       {delta && !best && (
@@ -104,13 +122,10 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
     return [...keys]
   }, [experiments])
 
-  const bestIndex = useCallback((key: string): number => {
-    const vals = experiments.map(e => e.results?.metrics[key])
-    const nums = vals.map(v => (typeof v === 'number' ? v : null))
-    if (nums.every(n => n === null)) return -1
-    const fn = LOWER_IS_BETTER.has(key) ? Math.min : Math.max
-    const best = fn(...(nums.filter((n): n is number => n !== null)))
-    return nums.findIndex(n => n === best)
+  const bestValue = useCallback((key: string): number | null => {
+    const values = experiments.map(e => metricValue(e, key)).filter(v => v !== null)
+    if (values.length === 0 || NEVER_BEST.has(key)) return null
+    return LOWER_IS_BETTER.has(key) ? Math.min(...values) : Math.max(...values)
   }, [experiments])
 
   const tableData = useMemo(() => ({
@@ -128,27 +143,25 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
       })),
     ],
     rows: metricKeys.map(key => {
-      const vals = experiments.map(e => e.results?.metrics[key])
-      const bestIdx = bestIndex(key)
-      const bestVal = typeof vals[bestIdx] === 'number' ? vals[bestIdx] as number : null
+      const best = bestValue(key)
 
       return [
         <Text size="sm" tone="soft" key={key}>
           {METRIC_LABELS[key] ?? key}
         </Text>,
         ...experiments.map((exp, i) => {
-          const val = exp.results?.metrics[key]
-          if (typeof val !== 'number') {
+          const val = metricValue(exp, key)
+          if (val === null) {
             return <Text key={i} tone="soft">—</Text>
           }
 
-          const delta = computeBaselineDelta(val, bestVal, LOWER_IS_BETTER.has(key) ? 'lower' : 'higher', undefined, 4)
+          const delta = computeBaselineDelta(val, best, LOWER_IS_BETTER.has(key) ? 'lower' : 'higher', undefined, 4)
 
-          return <MetricBadge key={i} value={val} best={bestIdx === i} delta={delta?.formatted} />
+          return <MetricBadge key={i} value={val} best={val === best} delta={delta?.formatted} />
         }),
       ];
     }),
-  }), [experiments, metricKeys, bestIndex])
+  }), [experiments, metricKeys, bestValue])
 
   function exportToCSV() {
     // Build CSV header
@@ -158,8 +171,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
     const rows = metricKeys.map(key => {
       const label = METRIC_LABELS[key] ?? key
       const values = experiments.map(e => {
-        const val = e.results?.metrics[key]
-        return typeof val === 'number' ? val.toFixed(4) : ''
+        return metricValue(e, key)?.toFixed(4) ?? ''
       })
       return [label, ...values]
     })
@@ -264,7 +276,7 @@ export function CompareExperimentsClient({ token }: CompareExperimentsClientProp
                 Metrics comparison
               </CardTitle>
               <CardDescription>
-                ★ = best value for that metric. Lower is better for forecast errors, grid and peak import, curtailment, CO₂ and bills; higher is better for all others.
+                ★ = best value for that metric. Lower is better for forecast errors, costs, bills, grid and peak import, curtailment and CO₂; higher is better for the rest. Coverage, grid export, PV generation and battery cycles have no best value.
               </CardDescription>
             </CardHeader>
             <CardContent>

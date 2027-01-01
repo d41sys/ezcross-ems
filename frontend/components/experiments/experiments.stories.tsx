@@ -161,7 +161,7 @@ export const Overview: Story = {
 
       <Section index="02" title="Results KPIs" description="ResultsKpiCard wraps CardStat; `tone` colours the figure and icon tile by quality or metric family.">
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <ResultsKpiCard label="Cost saving" value="18 420" unit="€" sub="vs. rule-based baseline" icon={Euro} tone="success" />
+          <ResultsKpiCard label="Energy cost" value="18 420" unit="€" sub="Import minus export income" icon={Euro} />
           <ResultsKpiCard label="Self-sufficiency" value="62.4" unit="%" icon={Sun} tone="yellow" />
           <ResultsKpiCard label="Peak reduction" value="21.8" unit="%" icon={TrendingDown} tone="warning" />
           <ResultsKpiCard label="MAPE" value="26.4" unit="%" sub="Lower is better" icon={Gauge} tone="danger" />
@@ -184,11 +184,11 @@ export const Overview: Story = {
           <ForecastChart data={[]} allData={[]} />
           <OptimizationResultsChart
             perAlgorithm={optimisationResults.perAlgorithm ?? {}}
-            kpiIds={['cost_saving', 'self_sufficiency_pct', 'peak_reduction_pct']}
+            kpiIds={['total_cost_eur', 'self_sufficiency_pct', 'peak_reduction_pct']}
           />
           <OptimizationResultsChart
             perAlgorithm={{ milp_dispatch: { status: 'error', kpis: {}, error: 'Infeasible: transformer limit 400 kW' } }}
-            kpiIds={['cost_saving']}
+            kpiIds={['total_cost_eur']}
           />
           <OptimizationDispatchChart data={dispatchSeries} />
           <AggregatorSubstationChart data={aggregatorSeries} />

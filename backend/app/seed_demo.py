@@ -1299,7 +1299,6 @@ async def _upsert_demo_experiments(
         "self_consumption_pct",
         "peak_import_kw",
         "peak_reduction_pct",
-        "cost_saving",
     ]
     opt_metalearn_config = {
         "dataset_name": "metalearn_data_15",

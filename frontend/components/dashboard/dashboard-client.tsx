@@ -275,7 +275,7 @@ const KPIS: { key: string; label: string; sub: string; format: (v: number) => Re
   { key: 'aggregator_margin_eur', label: 'Aggregator margin', sub: 'Operating profit', format: money },
   { key: 'self_sufficiency_pct', label: 'Self-sufficiency', sub: 'Local generation share', format: percent },
   { key: 'peak_reduction_pct', label: 'Peak reduction', sub: 'vs baseline demand', format: percent },
-  { key: 'cost_saving', label: 'Cost saving', sub: 'vs no-battery baseline', format: money },
+  { key: 'total_cost_eur', label: 'Energy cost', sub: 'Import minus export income', format: money },
 ]
 
 /** One badge a run: a seeded run says so, any other shows its state. */

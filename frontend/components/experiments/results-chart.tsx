@@ -94,23 +94,17 @@ interface OptimizationDispatchChartProps {
 }
 
 const OPTIMIZATION_KPI_LABELS: Record<string, string> = {
-  cost_saving: 'Cost saving',
-  peak_reduction: 'Peak reduction',
+  total_cost_eur: 'Energy cost',
   peak_reduction_pct: 'Peak reduction',
-  self_suff: 'Self-sufficiency',
   self_sufficiency_pct: 'Self-sufficiency',
-  self_consumption: 'Self-consumption',
   self_consumption_pct: 'Self-consumption',
-  co2_reduction: 'CO₂ saved',
   co2_reduction_kg: 'CO₂ saved',
-  grid_import: 'Grid import',
   grid_import_kwh: 'Grid import',
-  grid_export: 'Grid export',
   grid_export_kwh: 'Grid export',
-  pv_generation: 'PV generation',
   pv_generation_kwh: 'PV generation',
+  peak_import_kw: 'Peak import',
+  aggregator_margin_eur: 'Aggregator margin',
   bess_cycles: 'Battery cycles',
-  bess_utilisation: 'Battery use',
   bess_utilisation_pct: 'Battery use',
 }
 
@@ -131,27 +125,16 @@ function optimizationKpiColors(ct: ChartTheme): string[] {
   ]
 }
 
-const PCT_KPI_KEYS = new Set([
-  'peak_reduction',
-  'peak_reduction_pct',
-  'self_suff',
-  'self_sufficiency_pct',
-  'self_consumption',
-  'self_consumption_pct',
-  'bess_utilisation',
-  'bess_utilisation_pct',
-])
-
 function isPercentKpi(kpiId: string): boolean {
-  return PCT_KPI_KEYS.has(kpiId) || kpiId.endsWith('_pct')
+  return kpiId.endsWith('_pct')
 }
 
 function kpiUnitSuffix(kpiId: string): string {
   if (isPercentKpi(kpiId)) return '%'
-  if (kpiId.endsWith('_eur') || kpiId === 'cost_saving') return ' €'
-  if (kpiId.endsWith('_kwh') || kpiId === 'grid_import' || kpiId === 'grid_export' || kpiId === 'pv_generation') return ' kWh'
+  if (kpiId.endsWith('_eur')) return ' €'
+  if (kpiId.endsWith('_kwh')) return ' kWh'
   if (kpiId.endsWith('_kw')) return ' kW'
-  if (kpiId.endsWith('_kg') || kpiId === 'co2_reduction') return ' kg'
+  if (kpiId.endsWith('_kg')) return ' kg'
   return ''
 }
 

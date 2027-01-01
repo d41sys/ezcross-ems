@@ -321,7 +321,7 @@ export const SetupRunInPlace: Story = {
     await expect(impact.getByText('No results yet')).toBeVisible()
 
     await userEvent.click(await canvas.findByRole('button', { name: /run optimisation/i }))
-    await expect(await impact.findByText('Cost saving')).toBeVisible()
+    await expect(await impact.findByText('Energy cost')).toBeVisible()
     await expect(impact.getByText('EXP-1041')).toBeVisible()
     await expect(canvas.getByRole('link', { name: /view details/i })).toHaveAttribute('href', '/optimization/run/1041')
     await expect(canvas.getByRole('button', { name: /run again/i })).toBeEnabled()

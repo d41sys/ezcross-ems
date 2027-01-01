@@ -74,17 +74,12 @@ const pct = (v: number) => formatPercent(v, 1)
 const kwh = (v: number) => `${formatNumber(v, 1)} kWh`
 const kw = (v: number) => `${formatNumber(v, 1)} kW`
 
-/** The first of these metrics that the run reported: engines name the same share differently. */
-const reported = (run: DemoRun, ...keys: string[]): number | null => {
-  const metrics = run.experiment.results?.metrics
-  for (const key of keys) if (metrics?.[key] != null) return metrics[key]
-  return null
-}
+const reported = (run: DemoRun, key: string): number | null => run.experiment.results?.metrics[key] ?? null
 
 const METRICS: MetricDef[] = [
-  { key: 'cost_saving', label: 'Cost saving vs no-battery baseline', unit: '€', digits: 2, get: (r) => reported(r, 'cost_saving'), lowerIsBetter: false, fmt: formatCurrency },
-  { key: 'self_sufficiency_pct', label: 'Self-sufficiency', unit: '%', digits: 1, get: (r) => reported(r, 'self_sufficiency_pct', 'self_suff'), lowerIsBetter: false, fmt: pct },
-  { key: 'peak_reduction_pct', label: 'Peak reduction', unit: '%', digits: 1, get: (r) => reported(r, 'peak_reduction_pct', 'peak_reduction'), lowerIsBetter: false, fmt: pct },
+  { key: 'total_cost_eur', label: 'Energy cost', unit: '€', digits: 2, get: (r) => reported(r, 'total_cost_eur'), lowerIsBetter: true, fmt: formatCurrency },
+  { key: 'self_sufficiency_pct', label: 'Self-sufficiency', unit: '%', digits: 1, get: (r) => reported(r, 'self_sufficiency_pct'), lowerIsBetter: false, fmt: pct },
+  { key: 'peak_reduction_pct', label: 'Peak reduction', unit: '%', digits: 1, get: (r) => reported(r, 'peak_reduction_pct'), lowerIsBetter: false, fmt: pct },
   { key: 'aggregator_margin_eur', label: 'Aggregator margin €/day', unit: '€', digits: 2, get: (r) => reported(r, 'aggregator_margin_eur'), lowerIsBetter: false, fmt: formatCurrency },
   { key: 'grid_import_kwh', label: 'Grid import', unit: 'kWh', digits: 1, get: (r) => reported(r, 'grid_import_kwh'), lowerIsBetter: true, fmt: kwh },
   { key: 'peak_import_kw', label: 'Peak import', unit: 'kW', digits: 1, get: (r) => reported(r, 'peak_import_kw'), lowerIsBetter: true, fmt: kw },
@@ -507,13 +502,13 @@ function LoadProfileOverlayCard({
   )
 }
 
-/** Best-run cost saving decomposed against each other run's metrics. */
+/** Grid import and peak of the cheapest run against the dearest one. */
 function SavingsWaterfall({ selected }: { selected: DemoRun[] }) {
-  const bySaving = selected
-    .filter((run) => reported(run, 'cost_saving') != null)
-    .sort((a, b) => reported(b, 'cost_saving')! - reported(a, 'cost_saving')!)
-  const bestRun = bySaving[0]
-  const baselineRun = bySaving[bySaving.length - 1]
+  const byCost = selected
+    .filter((run) => reported(run, 'total_cost_eur') != null)
+    .sort((a, b) => reported(a, 'total_cost_eur')! - reported(b, 'total_cost_eur')!)
+  const bestRun = byCost[0]
+  const baselineRun = byCost[byCost.length - 1]
   if (!bestRun || !baselineRun || bestRun.id === baselineRun.id) return null
 
   const bestImport = reported(bestRun, 'grid_import_kwh')
@@ -567,7 +562,7 @@ function SavingsWaterfall({ selected }: { selected: DemoRun[] }) {
       <CardHeader className="pb-3">
         <CardTitle>{`Savings · EXP-${baselineRun.id} → EXP-${bestRun.id}`}</CardTitle>
         <Text size="sm" tone="soft">
-          Grid import and peak: baseline run vs the best cost-saving run.
+          Grid import and peak: the run with the highest energy cost vs the one with the lowest.
         </Text>
       </CardHeader>
       <CardContent>

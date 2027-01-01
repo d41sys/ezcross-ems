@@ -62,15 +62,15 @@ describe('OptimizationResultsChart', () => {
     rule_based: {
       status: 'optimal',
       kpis: {
-        cost_saving: 1200,
-        peak_reduction: 8.5,
+        total_cost_eur: 1200,
+        peak_reduction_pct: 8.5,
       },
     },
     milp: {
       status: 'optimal',
       kpis: {
-        cost_saving: 1560,
-        peak_reduction: 11.2,
+        total_cost_eur: 1560,
+        peak_reduction_pct: 11.2,
       },
     },
     mpc: {
@@ -81,18 +81,18 @@ describe('OptimizationResultsChart', () => {
   }
 
   it('renders a comparison chart for optimisation algorithms with built-in card header', () => {
-    render(<OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={['cost_saving', 'peak_reduction']} />)
+    render(<OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={['total_cost_eur', 'peak_reduction_pct']} />)
 
     expect(screen.getByText('Optimisation KPI comparison')).toBeTruthy()
     expect(screen.getByTestId('echarts')).toBeTruthy()
   })
 
   it('builds one bar series per selected KPI and includes all algorithm labels', () => {
-    render(<OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={['cost_saving', 'peak_reduction']} />)
+    render(<OptimizationResultsChart perAlgorithm={perAlgorithm} kpiIds={['total_cost_eur', 'peak_reduction_pct']} />)
 
     const option = JSON.parse(screen.getByTestId('echarts').getAttribute('data-option') ?? '{}')
     expect(option.xAxis.data).toEqual(['rule_based', 'milp', 'mpc'])
-    expect(option.series.map((s: { name: string }) => s.name)).toEqual(['Cost saving', 'Peak reduction'])
+    expect(option.series.map((s: { name: string }) => s.name)).toEqual(['Energy cost', 'Peak reduction'])
     expect(option.series[0].data).toEqual([1200, 1560, null])
     expect(option.series[1].data).toEqual([8.5, 11.2, null])
     // Mixed unit families split onto left (magnitude) and right (%) axes with 10-slot categorical palette.
@@ -107,10 +107,10 @@ describe('OptimizationResultsChart', () => {
     render(
       <OptimizationResultsChart
         perAlgorithm={{
-          rule_based: { status: 'optimal', kpis: { cost_saving: 1200, peak_reduction: 8.5 } },
-          milp: { status: 'optimal', kpis: { cost_saving: -40, peak_reduction: -12.5 } },
+          rule_based: { status: 'optimal', kpis: { total_cost_eur: 1200, peak_reduction_pct: 8.5 } },
+          milp: { status: 'optimal', kpis: { total_cost_eur: -40, peak_reduction_pct: -12.5 } },
         }}
-        kpiIds={['cost_saving', 'peak_reduction']}
+        kpiIds={['total_cost_eur', 'peak_reduction_pct']}
       />,
     )
 
@@ -123,7 +123,7 @@ describe('OptimizationResultsChart', () => {
   })
 
   it('renders a no-data state when no KPI values are available', () => {
-    render(<OptimizationResultsChart perAlgorithm={{ mpc: { status: 'error', kpis: {}, error: 'Unavailable' } }} kpiIds={['cost_saving']} />)
+    render(<OptimizationResultsChart perAlgorithm={{ mpc: { status: 'error', kpis: {}, error: 'Unavailable' } }} kpiIds={['total_cost_eur']} />)
 
     expect(screen.getByText('No numeric optimisation KPIs were returned for charting.')).toBeTruthy()
   })

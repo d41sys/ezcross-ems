@@ -21,6 +21,8 @@
 
 ### Bug Fixes
 
+* **experiments:** the energy cost of an optimisation was shown as a "cost saving", so the most expensive run was marked as the best one. It is now shown as the energy cost, and lower is better. Older runs show neither figure. Self-sufficiency, peak and the other figures of the experiment form are stored for every engine. (#608)
+* **experiments:** in a comparison, equal values share the mark for the best one. Coverage is shown in % and has no best value, and neither have grid export, PV generation, battery cycles and battery capacity. A chart leaves a month without data empty. (#608)
 * **experiments:** comparing experiments marks the lowest sMAPE, WAPE, grid import, peak import and bill as the best, where it marked the highest. A value that a run did not report is left out of the savings instead of counted as 0, and a change from 0 no longer reads as infinite. The comparison of algorithms starts on a year that has both profiles and names what is missing. (#606)
 * **map:** detailed buildings of the Netherlands load again. 3DBAG moved its service and renamed the heights in its release of December 2026. (#560)
 * **communities:** run an experiment for an energy community made in the app. The run uses the year of the experiment, each building's own battery and the community's transformer limit, unless a network table is saved. It stops and names a building whose demand is stored for other years only, or that has more than one battery. The form fills in the newest year all buildings share, and the result lists the data it used. State of charge no longer shows above 100%, also in earlier community runs. A community has one transformer capacity, wherever it is changed.
