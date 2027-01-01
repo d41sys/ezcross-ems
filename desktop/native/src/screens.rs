@@ -11,6 +11,7 @@ use weft_kit::{
 use crate::api::Environment;
 use crate::app::{App, Kinds, Listing, Screen};
 use crate::editor_screen::editor;
+use crate::icons::art;
 use crate::manage_screen;
 use crate::shell;
 use crate::ui::{self, Figure, GAP, Mark, PART, Tint};
@@ -301,6 +302,12 @@ fn card(e: &Environment, opening: bool, cx: &Cx) -> El<App> {
         let value = ui::name(value, cx).weight(t.text.weight.medium).max_lines(1);
         col().child(ui::note(name, cx)).child(value)
     });
+    // In the corner of the card, as far from its top as from its side.
+    let (copied, words) = (e.name.clone(), format!("Make a copy of {}", e.name));
+    let copy = ui::tool(format!("copy-{id}"), "Make a copy", art("copy"), cx, |b| {
+        b.on_press(move |s: &mut App, _| s.copy_environment(id, &copied))
+    });
+    let copy = copy.label(words).absolute().top(9.0).right(9.0);
     let card = col()
         .key(format!("open-{id}"))
         // Its words are cut, and do not make its column wider.
@@ -321,6 +328,8 @@ fn card(e: &Environment, opening: bool, cx: &Cx) -> El<App> {
                         .w_full()
                         .align(Align::Center)
                         .gap(8.0)
+                        // Room for the button over the corner.
+                        .pad_end(30.0)
                         .child(
                             ui::name(e.name.clone(), cx)
                                 .grow(1.0)
@@ -341,7 +350,8 @@ fn card(e: &Environment, opening: bool, cx: &Cx) -> El<App> {
                 .radius(8.0)
                 .fill(t.colors.sunken)
                 .children(facts),
-        );
+        )
+        .child(copy);
     ui::pressable(card, &e.name, cx).pressed_scale(0.985).on_press(move |s: &mut App| s.open(id))
 }
 

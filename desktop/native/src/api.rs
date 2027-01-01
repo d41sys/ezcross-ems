@@ -361,6 +361,12 @@ impl Api {
         self.call(Method::POST, "/environments", Some(environment))
     }
 
+    /// Another environment with the site and the inputs of this one, without its results.
+    pub fn copy_environment(&self, id: i64, name: &str) -> Result<Environment, ApiError> {
+        let body = json!({ "name": name });
+        self.call(Method::POST, &format!("/environments/{id}/copy"), Some(&body))
+    }
+
     /// Changes what `changes` names, and nothing else.
     pub fn change_environment(&self, id: i64, changes: &Value) -> Result<(), ApiError> {
         self.ask(Method::PATCH, &format!("/environments/{id}"), Some(changes)).map(drop)
