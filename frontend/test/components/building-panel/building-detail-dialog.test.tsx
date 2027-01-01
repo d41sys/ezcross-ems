@@ -591,6 +591,26 @@ describe('BuildingDetailDialog embedded', () => {
     expect(onDirtyChange).toHaveBeenLastCalledWith(false)
   })
 
+  it('shows the new size of an asset once it is saved', async () => {
+    mockProfiles()
+    const larger = { ...batteryAsset, storage_kwh: 400 }
+    vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValueOnce([batteryAsset]).mockResolvedValue([larger])
+    vi.spyOn(envApi, 'getAssetParameters').mockResolvedValue({ parameters: {} })
+    vi.spyOn(envApi, 'setAssetParameters').mockResolvedValue({ parameters: { 'assets.storage_kwh': 400 } })
+    const onAssetsUpdated = vi.fn()
+
+    render(
+      <BuildingDetailDialog embedded building={building} token="token" onClose={() => {}} onAssetsUpdated={onAssetsUpdated} />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /^Battery.*160 kWh/ }))
+    fireEvent.change(await screen.findByLabelText(/Battery capacity/i), { target: { value: '400' } })
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+
+    expect(await screen.findByRole('button', { name: /^Battery.*400 kWh/ })).toBeVisible()
+    expect(onAssetsUpdated).toHaveBeenCalledWith(3, [larger])
+  })
+
   it('lists the given runs and opens the chosen one; failed runs cannot open results', async () => {
     mockProfiles()
     vi.spyOn(envApi, 'getBuildingAssets').mockResolvedValue([])

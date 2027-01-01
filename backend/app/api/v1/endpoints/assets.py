@@ -14,13 +14,17 @@ from app.repositories.asset import (
     get_asset,
     get_assets,
     get_assets_by_building,
-    update_asset,
 )
 from app.repositories.building import get_building
 from app.repositories.environment import get_environment
 from app.repositories.lec import get_lecs_by_environment
 from app.schemas.asset import AssetCreate, AssetResponse, AssetUpdate
 from app.schemas.config import ScopedParameters
+from app.services.asset_parameters import (
+    AssetSizeError,
+    save_asset,
+    save_asset_parameters,
+)
 from app.services.config_service import ConfigService
 
 router = APIRouter(tags=["assets"])
@@ -215,7 +219,9 @@ async def update_asset_endpoint(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Building not found",
             )
-    updated = await update_asset(db, asset, **payload.model_dump(exclude_none=True))
+    updated = await save_asset(
+        db, asset, payload.model_dump(exclude_none=True), user_id=current_user.id
+    )
     await invalidate("project_summary")
     return AssetResponse.model_validate(updated)
 
@@ -239,14 +245,14 @@ async def update_asset_parameters_endpoint(
     current_user: User = Depends(get_current_user),
 ) -> ScopedParameters:
     asset = await _get_asset_or_404(db, asset_id, current_user.id)
-    await ConfigService.set_many(
-        db,
-        scope="asset",
-        scope_id=asset.id,
-        parameters=payload.parameters,
-        updated_by=current_user.id,
-    )
-    merged = await ConfigService.get_scope_map(db, scope="asset", scope_id=asset.id)
+    try:
+        merged = await save_asset_parameters(
+            db, asset, payload.parameters, user_id=current_user.id
+        )
+    except AssetSizeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
     await invalidate("project_summary")
     return ScopedParameters(parameters=merged)
 

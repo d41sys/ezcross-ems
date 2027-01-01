@@ -10,6 +10,8 @@ Covers:
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -271,6 +273,59 @@ async def test_asset_parameters_round_trip(client: AsyncClient) -> None:
     assert p["assets.soc_min"] == 0.1
     assert p["assets.soc_max"] == 0.95
     assert p["assets.charge_efficiency"] == 0.96
+
+
+async def _asset_after(
+    client: AsyncClient, headers: dict[str, str], asset_id: int
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    asset = await client.get(f"/api/v1/assets/{asset_id}", headers=headers)
+    saved = await client.get(f"/api/v1/assets/{asset_id}/parameters", headers=headers)
+    return asset.json(), saved.json()["parameters"]
+
+
+async def test_asset_has_one_size_however_it_is_saved(client: AsyncClient) -> None:
+    headers = await _register(client, "asset-one-size@example.com")
+    env_id = await _make_env(client, headers)
+    bid = await _make_building(client, headers, env_id)
+    aid = await _make_asset(client, headers, env_id, bid)
+    url = f"/api/v1/assets/{aid}"
+
+    # As the building panel saves a battery.
+    put = await client.put(
+        f"{url}/parameters",
+        json={"parameters": {"assets.battery_rate": 150, "assets.storage_kwh": 400}},
+        headers=headers,
+    )
+    assert put.status_code == 200, put.text
+    asset, _ = await _asset_after(client, headers, aid)
+    assert (asset["capacity_kw"], asset["storage_kwh"]) == (150, 400)
+
+    # And as the API does.
+    patch = await client.patch(url, json={"capacity_kw": 80}, headers=headers)
+    assert patch.status_code == 200, patch.text
+    asset, saved = await _asset_after(client, headers, aid)
+    assert (asset["capacity_kw"], asset["storage_kwh"]) == (80, 400)
+    assert (saved["assets.battery_rate"], saved["assets.storage_kwh"]) == (80, 400)
+
+
+@pytest.mark.parametrize("size", [0, -5, "large", True, None])
+async def test_asset_size_that_is_none_saves_nothing(
+    client: AsyncClient, size: object
+) -> None:
+    headers = await _register(client, "asset-bad-size@example.com")
+    env_id = await _make_env(client, headers)
+    bid = await _make_building(client, headers, env_id)
+    aid = await _make_asset(client, headers, env_id, bid)
+
+    put = await client.put(
+        f"/api/v1/assets/{aid}/parameters",
+        json={"parameters": {"assets.storage_kwh": 90, "assets.battery_rate": size}},
+        headers=headers,
+    )
+
+    assert put.status_code == 422, put.text
+    asset, saved = await _asset_after(client, headers, aid)
+    assert (asset["capacity_kw"], asset["storage_kwh"], saved) == (50, None, {})
 
 
 # ---------- ConfigService priority resolution ----------
