@@ -13,13 +13,13 @@ use crate::app::{App, Editor};
 use crate::details::{Address, Field, KINDS, Limits, Panel, TYPES, kind_of, plain_number};
 
 /// What the fields of the panel span.
-const WIDTH: f32 = 300.0;
+pub const WIDTH: f32 = 300.0;
 /// The room round them for the ring of the one that has the focus.
 const RING: f32 = 4.0;
 /// Between the parts of the panel.
-const PART: f32 = 12.0;
+pub const PART: f32 = 12.0;
 /// Between fields in a row.
-const GAP: f32 = 8.0;
+pub const GAP: f32 = 8.0;
 
 /// The width of the panel, the room between it and the canvas included. It reaches the edge of
 /// the window `gutter` px past its fields, where its scroll bar is.
@@ -32,7 +32,7 @@ fn type_name(word: &str) -> String {
     TYPES.iter().find(|(t, _)| *t == word).map_or_else(|| word.to_string(), |t| t.1.to_string())
 }
 
-fn heading(words: &str, cx: &Cx) -> El<App> {
+pub fn heading(words: &str, cx: &Cx) -> El<App> {
     let t = cx.theme();
     text(words)
         .role(Role::Heading)
@@ -41,7 +41,7 @@ fn heading(words: &str, cx: &Cx) -> El<App> {
         .color(t.colors.text_strong)
 }
 
-fn note(words: &str, cx: &Cx) -> El<App> {
+pub fn note(words: &str, cx: &Cx) -> El<App> {
     let t = cx.theme();
     text(words).font_size(t.text.sm.size).color(t.colors.text_muted)
 }
@@ -53,10 +53,15 @@ pub fn panel(e: &Editor, canvas: Size, gutter: f32, cx: &Cx) -> El<App> {
         Some(b) => details(e, b, cx).key(format!("details-{}", b.id)),
         None => buildings(e, canvas, cx).key("buildings"),
     };
+    beside("Buildings", content, canvas, gutter, cx)
+}
+
+/// A panel called `name` beside a canvas of this size.
+pub fn beside(name: &str, content: El<App>, canvas: Size, gutter: f32, cx: &Cx) -> El<App> {
     col()
         .key("panel")
         .role(Role::Group)
-        .label("Buildings")
+        .label(name)
         .size(width(gutter), canvas.h)
         .shrink(0.0)
         .scroll_y()

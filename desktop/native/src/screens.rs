@@ -12,6 +12,7 @@ use weft_kit::{
 
 use crate::api::Environment;
 use crate::app::{App, Editor, Leave, Listing, Save, Screen, Tab, columns};
+use crate::experiments_screen;
 use crate::map::SiteMap;
 use crate::map_screen;
 use crate::panel;
@@ -39,7 +40,7 @@ pub fn view(s: &App, cx: &Cx) -> El<App> {
     el().size(w, h).fill(cx.theme().colors.page).child(screen).child(toasts.build(cx))
 }
 
-fn middle(what: El<App>) -> El<App> {
+pub fn middle(what: El<App>) -> El<App> {
     col().w_full().h_full().align(Align::Center).justify(Justify::Center).child(what)
 }
 
@@ -116,10 +117,11 @@ fn plain(word: &str) -> String {
     }
 }
 
+pub const MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /// `28 Dec 2026` of `2026-12-28T10:00:00`.
-fn day(stamp: &str) -> String {
-    const MONTHS: [&str; 12] =
-        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub fn day(stamp: &str) -> String {
     let mut parts = stamp.get(..10).unwrap_or_default().split('-');
     let mut number = || parts.next()?.parse::<usize>().ok();
     match (number(), number().and_then(|m| MONTHS.get(m.checked_sub(1)?)), number()) {
@@ -285,9 +287,10 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
     let t = cx.theme();
     let c = &t.colors;
     let (w, h) = cx.size();
-    let beside = if e.panel.shut { GUTTER } else { panel::width(GUTTER) };
+    let results = e.tab == Tab::Experiments;
+    let shut = e.panel.shut && !results;
+    let beside = if shut { GUTTER } else { panel::width(GUTTER) };
     let canvas = Size::new(w - GUTTER - beside, h - HEADER - GUTTER);
-    let on_map = e.tab == Tab::Map;
     let tool = |key: &str, label: &str, glyph| {
         IconButton::new(key.to_string(), label, glyph).size(ButtonSize::Compact)
     };
@@ -311,30 +314,30 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
         )
         .child(text(e.country.clone()).font_size(t.text.sm.size).color(c.text_muted))
         .child(
-            Segmented::new("view", "View", ["Diagram", "Map"])
+            Segmented::new("view", "View", ["Diagram", "Map", "Experiments"])
                 .size(ButtonSize::Compact)
-                .selected(Some(usize::from(on_map)))
-                .on_select(|s: &mut App, a, i| {
-                    if i == 1 {
-                        s.show_map(a);
-                        return;
-                    }
-                    s.keep_draft();
-                    if let Some(e) = &mut s.editor {
-                        e.tab = Tab::Diagram;
-                        e.placing = None;
+                .selected(Some(e.tab as usize))
+                .on_select(|s: &mut App, a, i| match i {
+                    1 => s.show_map(a),
+                    2 => s.show_experiments(),
+                    _ => {
+                        s.keep_draft();
+                        if let Some(e) = &mut s.editor {
+                            e.tab = Tab::Diagram;
+                            e.placing = None;
+                        }
                     }
                 })
                 .build(cx),
         )
         .child(el().grow(1.0))
         .child(save_status(e, cx))
-        .children((!on_map).then(|| {
+        .children((e.tab == Tab::Diagram).then(|| {
             row()
                 .child(tool("undo", "Undo", Builtin::Undo).on_press(App::undo).build(cx))
                 .child(tool("redo", "Redo", Builtin::Redo).on_press(App::redo).build(cx))
         }))
-        .child(
+        .children((!results).then(|| {
             Button::new("fit", "Fit")
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Compact)
@@ -344,9 +347,9 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
                     }
                     _ => s.on_map(a, |m: &mut SiteMap| m.fit(true)),
                 })
-                .build(cx),
-        )
-        .child(
+                .build(cx)
+        }))
+        .children((!results).then(|| {
             Toggle::new("details", "Details", !e.panel.shut)
                 .show_label(true)
                 .variant(ButtonVariant::Ghost)
@@ -355,10 +358,18 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
                     s.keep_draft();
                     s.edit(|e| e.panel.shut = !on);
                 })
-                .build(cx),
-        )
+                .build(cx)
+        }))
         .child(el().w(0.0));
-    let shown = if on_map { map_screen::map(e, canvas, cx) } else { diagram(e, canvas, cx) };
+    let (shown, panel) = match e.tab {
+        Tab::Diagram => (diagram(e, canvas, cx), None),
+        Tab::Map => (map_screen::map(e, canvas, cx), None),
+        Tab::Experiments => (
+            experiments_screen::result(e, canvas, cx),
+            Some(experiments_screen::panel(e, canvas, GUTTER, cx)),
+        ),
+    };
+    let panel = panel.or_else(|| (!shut).then(|| panel::panel(e, canvas, GUTTER, cx)));
     let over = trouble(&e.save, cx).map(|banner| {
         let width = (canvas.w - 24.0).min(560.0);
         let left = (canvas.w - width) * 0.5;
@@ -375,7 +386,7 @@ fn editor(e: &Editor, cx: &Cx) -> El<App> {
             .w_full()
             .pad_start(GUTTER)
             .child(el().size(canvas.w, canvas.h).shrink(0.0).child(shown).children(over))
-            .children((!e.panel.shut).then(|| panel::panel(e, canvas, GUTTER, cx))),
+            .children(panel),
     )
 }
 

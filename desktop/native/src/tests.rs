@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use weft::prelude::*;
 
-use crate::app::{App, Editor, Leave, Listing, Save, Screen};
+use crate::api::Status;
+use crate::app::{App, Editor, Leave, Listing, Loaded, Save, Screen, Tab};
 use crate::details::{Address, Field, KINDS};
 use crate::places::Geocoder;
 
@@ -22,6 +23,9 @@ struct Backend {
     /// The status of every answer, when they are all refusals.
     refuses: Option<u16>,
     writes: usize,
+    experiments: Vec<Value>,
+    /// How often the experiments were asked for.
+    lists: usize,
 }
 
 type Shared = Arc<Mutex<Backend>>;
@@ -99,6 +103,35 @@ fn answer(b: &mut Backend, method: &str, path: &str, body: &Value) -> (u16, Valu
             (201, asset)
         }
         ("GET", "/api/v1/environments/7/lecs") => (200, json!([])),
+        ("GET", "/api/v1/environments/7/simulations") => {
+            b.lists += 1;
+            let all: Vec<Value> = b.experiments.iter().rev().cloned().collect();
+            // Each one goes on a step between two questions.
+            for one in &mut b.experiments {
+                let next = match one["status"].as_str().unwrap() {
+                    "PENDING" => "RUNNING",
+                    "RUNNING" if one["name"] == "Bad" => "FAILED",
+                    "RUNNING" => "COMPLETED",
+                    _ => continue,
+                };
+                one["status"] = next.into();
+                if next == "FAILED" {
+                    one["error_message"] = "No tariff.".into();
+                }
+            }
+            (200, all.into())
+        }
+        ("POST", "/api/v1/environments/7/simulations") => {
+            let mut one = body.clone();
+            one["id"] = (b.experiments.len() + 1).into();
+            one["status"] = "PENDING".into();
+            one["created_at"] = "2026-12-05T10:00:00".into();
+            b.experiments.push(one.clone());
+            (201, one)
+        }
+        ("GET", p) if p.starts_with("/api/v1/simulations/") => {
+            (200, json!({ "id": 1, "dispatch": null, "forecast_data": null }))
+        }
         _ => (404, json!({ "detail": format!("no {method} {path}") })),
     }
 }
@@ -149,6 +182,8 @@ fn start() -> (Shared, Runtime<App>) {
         addresses: Vec::new(),
         refuses: None,
         writes: 0,
+        experiments: Vec::new(),
+        lists: 0,
     }));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
@@ -606,4 +641,128 @@ fn an_edit_outlives_the_session_it_was_made_in() {
     });
     until(&mut rt, |s| s.screen == Screen::Diagram && *save_of(s) == Save::Saved);
     assert_eq!(canvas(&backend)["nodePositions"]["building-1"]["x"], 100.0);
+}
+
+/// Shows the experiments, and waits for the list of them.
+fn experiments(rt: &mut Runtime<App>) {
+    rt.update(|s, _| s.show_experiments());
+    until(rt, |s| matches!(editor(s).experiments.list, Loaded::Ready(_)));
+}
+
+fn run(rt: &mut Runtime<App>, name: &str) {
+    rt.update(|s, a| {
+        s.new_experiment();
+        s.experiments(|x| x.form.as_mut().unwrap().name = name.into());
+        s.run_experiment(a);
+    });
+}
+
+fn status(s: &App) -> Option<Status> {
+    editor(s).experiments.chosen().map(|one| one.status)
+}
+
+#[test]
+fn an_experiment_is_followed_until_it_is_done_and_read() {
+    let (backend, mut rt) = opened();
+    rt.update(|s, _| s.choose(Some(2)));
+    experiments(&mut rt);
+    let form = editor(rt.state()).experiments.form.as_ref();
+    assert_eq!(form.unwrap().building, Some(2), "the first one is of the chosen building");
+
+    run(&mut rt, " A year ");
+    until(&mut rt, |s| status(s) == Some(Status::Running));
+    assert!(editor(rt.state()).experiments.form.is_none());
+    until(&mut rt, |s| status(s) == Some(Status::Completed));
+    until(&mut rt, |s| matches!(editor(s).experiments.results.get(&1), Some(Loaded::Ready(_))));
+    let b = backend.lock().unwrap();
+    let sent = &b.experiments[0];
+    assert_eq!((&sent["name"], &sent["building_id"]), (&json!("A year"), &json!(2)));
+    assert_eq!((&sent["horizon_hours"], &sent["pv_factor"]), (&json!(8760), &json!(1.0)));
+}
+
+#[test]
+fn nothing_is_asked_when_no_experiment_is_under_way_or_looked_at() {
+    let (backend, mut rt) = opened();
+    experiments(&mut rt);
+    run(&mut rt, "One");
+    until(&mut rt, |s| status(s) == Some(Status::Running));
+    let wait = |rt: &mut Runtime<App>| {
+        for _ in 0..10 {
+            rt.advance(1.0);
+            rt.frame();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        backend.lock().unwrap().lists
+    };
+    rt.update(|s, _| s.editor.as_mut().unwrap().tab = Tab::Diagram);
+    let asked = wait(&mut rt);
+    assert_eq!(wait(&mut rt), asked, "the diagram is looked at");
+
+    rt.update(|s, _| s.show_experiments());
+    until(&mut rt, |s| status(s) == Some(Status::Completed));
+    let asked = wait(&mut rt);
+    assert_eq!(wait(&mut rt), asked, "it is done");
+    assert!(!rt.is_animating());
+}
+
+#[test]
+fn an_experiment_that_is_refused_or_fails_says_why() {
+    let (backend, mut rt) = opened();
+    experiments(&mut rt);
+    backend.lock().unwrap().refuses = Some(503);
+    run(&mut rt, "Bad");
+    until(&mut rt, |s| editor(s).experiments.form.as_ref().unwrap().error.is_some());
+    backend.lock().unwrap().refuses = None;
+    let form = editor(rt.state()).experiments.form.as_ref().unwrap();
+    assert_eq!((form.name.as_str(), form.error.as_deref()), ("Bad", Some("Not now.")));
+
+    rt.update(|s, a| s.run_experiment(a));
+    until(&mut rt, |s| status(s) == Some(Status::Failed));
+    let why = editor(rt.state()).experiments.chosen().unwrap().error_message.clone();
+    assert_eq!(why.as_deref(), Some("No tariff."));
+}
+
+#[test]
+fn an_experiment_is_of_the_building_as_it_was_changed() {
+    let (backend, mut rt) = opened();
+    backend.lock().unwrap().experiments.push(json!({ "id": 9, "name": "Old",
+        "building_name": null, "status": "COMPLETED", "horizon_hours": 8760,
+        "created_at": "2026-09-14T10:00:00", "kpis": { "SC": 0.7 } }));
+    rt.update(|s, a| {
+        s.typed(1, Field::Area, "250".into());
+        s.show_experiments();
+        s.new_experiment();
+        s.run_experiment(a);
+    });
+    let form = editor(rt.state()).experiments.form.as_ref().unwrap();
+    assert!(!form.sending, "the area is on its way");
+    until(&mut rt, |s| !editor(s).busy());
+    assert_eq!(backend.lock().unwrap().buildings[0]["floor_area_m2"], 250.0);
+    rt.update(App::run_experiment);
+    until(&mut rt, |s| editor(s).experiments.chosen == Some(2));
+
+    // One of before the hours were kept is read too.
+    rt.update(|s, _| s.choose_experiment(9));
+    until(&mut rt, |s| matches!(editor(s).experiments.results.get(&9), Some(Loaded::Ready(_))));
+    let Some(Loaded::Ready(results)) = editor(rt.state()).experiments.results.get(&9) else {
+        panic!("it was read")
+    };
+    assert!(results.hours.demand.is_empty());
+}
+
+#[test]
+fn a_number_that_is_still_being_typed_is_run_with() {
+    let (backend, mut rt) = opened();
+    experiments(&mut rt);
+    rt.update(|_, a| a.focus("experiment-limit:field"));
+    rt.frame();
+    rt.type_text("5");
+    let button = rt.rect_of("run-experiment").unwrap();
+    let (x, y) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    until(&mut rt, |s| editor(s).experiments.form.is_none());
+    let limit = backend.lock().unwrap().experiments[0]["power_contract_kw"].clone();
+    assert!(limit == 1005.0 || limit == 5.0, "{limit}");
 }

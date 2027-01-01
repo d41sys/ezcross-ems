@@ -1,5 +1,5 @@
-//! The ezcross-ems desktop app in Rust: sign in, the environments, and the network diagram and
-//! the map of one.
+//! The ezcross-ems desktop app in Rust: sign in, the environments, and the network diagram, the
+//! map and the experiments of one.
 //! It talks to the backend over HTTP and keeps nothing of its own but the session, in the
 //! system's credential store.
 
@@ -7,6 +7,8 @@ mod api;
 mod app;
 mod details;
 mod diagram;
+mod experiments;
+mod experiments_screen;
 mod frames;
 mod map;
 mod map_screen;

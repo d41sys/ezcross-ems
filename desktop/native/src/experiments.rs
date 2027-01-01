@@ -1,0 +1,336 @@
+//! The experiments of an environment: what its buildings would do with their energy, by the
+//! backend's rule-based simulation. One is asked for here, followed until it is done, and read.
+
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
+
+use serde_json::json;
+use weft::prelude::*;
+use weft_kit::NumberModel;
+
+use crate::api::{ApiError, Experiment, Results, Status};
+use crate::app::{App, Loaded, Tab};
+
+/// How long an experiment that is under way is left alone before it is asked about again, as in
+/// the web app.
+const ASK_AGAIN: f32 = 2.0;
+pub const DAY: usize = 24;
+pub const WEEK: usize = 7 * DAY;
+pub const YEAR: usize = 365 * DAY;
+/// With more hours than this, all of them are shown day by day.
+const HOURS_AT_MOST: usize = 2 * WEEK;
+
+/// How much of an experiment is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Span {
+    Day,
+    Week,
+    #[default]
+    All,
+}
+
+/// The part of an experiment that is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub span: Span,
+    /// The hour it begins with, when it is not all: that of a midnight.
+    from: usize,
+}
+
+impl Look {
+    fn hours(self, all: usize) -> usize {
+        match self.span {
+            Span::Day => DAY,
+            Span::Week => WEEK,
+            Span::All => all,
+        }
+    }
+
+    /// Where the last one begins. The last day may have less than its hours.
+    fn last(self, all: usize) -> usize {
+        all.saturating_sub(self.hours(all)).div_ceil(DAY) * DAY
+    }
+
+    /// Whether days are shown in place of hours.
+    pub fn by_day(self, all: usize) -> bool {
+        self.span == Span::All && all > HOURS_AT_MOST
+    }
+
+    /// What is shown of `all` hours: hours, or days.
+    pub fn shown(self, all: usize) -> Range<usize> {
+        if self.by_day(all) {
+            return 0..all.div_ceil(DAY);
+        }
+        self.from..(self.from + self.hours(all)).min(all)
+    }
+
+    /// As much as `span`, about the middle of what is shown now.
+    pub fn of(self, span: Span, all: usize) -> Look {
+        if span == Span::All {
+            return Look::default();
+        }
+        let middle = self.from + self.hours(all) / 2;
+        let next = Look { span, from: 0 };
+        let from = middle.saturating_sub(next.hours(all) / 2 - DAY / 2) / DAY * DAY;
+        Look { from: from.min(next.last(all)), ..next }
+    }
+
+    /// The day, or the days from there, at this place in the experiment.
+    pub fn day(at: usize) -> Look {
+        Look { span: Span::Day, from: at * DAY }
+    }
+
+    /// The one before.
+    pub fn back(self, all: usize) -> Option<Look> {
+        let from = self.from.saturating_sub(self.hours(all));
+        (self.from > 0).then_some(Look { from, ..self })
+    }
+
+    /// The one after.
+    pub fn on(self, all: usize) -> Option<Look> {
+        let last = self.last(all);
+        let from = (self.from + self.hours(all)).min(last);
+        (self.from < last).then_some(Look { from, ..self })
+    }
+}
+
+/// A new experiment, as it is filled in.
+pub struct Form {
+    pub name: String,
+    pub building: Option<i64>,
+    /// The buildings are being looked through.
+    pub choosing: bool,
+    /// How many times the solar panels, and the battery, the building has.
+    pub solar: NumberModel,
+    pub battery: NumberModel,
+    pub days: NumberModel,
+    /// kW
+    pub limit: NumberModel,
+    /// It is being asked for.
+    pub sending: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Experiments {
+    pub list: Loaded<Vec<Experiment>>,
+    pub chosen: Option<i64>,
+    /// Of each finished one that was looked at.
+    pub results: HashMap<i64, Loaded<Results>>,
+    pub form: Option<Form>,
+    pub look: Look,
+    /// What is under the pointer, counted from the first that is shown.
+    pub hover: Option<usize>,
+    /// The series that are not shown, by name.
+    pub hidden: BTreeSet<&'static str>,
+    /// Counts the times the list was asked for: only the last answer is taken.
+    asked: u64,
+}
+
+impl Experiments {
+    pub fn all(&self) -> &[Experiment] {
+        match &self.list {
+            Loaded::Ready(list) => list,
+            _ => &[],
+        }
+    }
+
+    pub fn chosen(&self) -> Option<&Experiment> {
+        self.all().iter().find(|x| Some(x.id) == self.chosen)
+    }
+
+    /// The session ended: what was asked with it is not answered.
+    pub fn ask_again(&mut self) {
+        self.results.retain(|_, r| matches!(r, Loaded::Ready(_)));
+        if let Some(form) = &mut self.form {
+            form.sending = false;
+        }
+    }
+
+    pub fn show(&mut self, look: Look) {
+        (self.look, self.hover) = (look, None);
+    }
+}
+
+impl App {
+    /// Does something to the experiments of the environment that is open.
+    pub fn experiments<T>(&mut self, what: impl FnOnce(&mut Experiments) -> T) -> Option<T> {
+        self.editor.as_mut().map(|e| what(&mut e.experiments))
+    }
+
+    pub fn show_experiments(&mut self) {
+        self.keep_draft();
+        let Some(e) = &mut self.editor else { return };
+        e.tab = Tab::Experiments;
+        e.placing = None;
+        self.load_experiments();
+    }
+
+    /// Reads the list; again and again while one of them is under way and looked at.
+    pub fn load_experiments(&mut self) {
+        let Some(e) = &mut self.editor else { return };
+        if e.tab != Tab::Experiments {
+            return;
+        }
+        e.experiments.asked += 1;
+        let (id, asked) = (e.id, e.experiments.asked);
+        self.work(
+            move |api| api.experiments(id),
+            move |s, a, answer| {
+                let Some(x) = s.editor.as_mut().map(|e| &mut e.experiments) else { return };
+                if x.asked != asked {
+                    return;
+                }
+                match answer {
+                    Ok(list) => {
+                        if list.iter().all(|one| Some(one.id) != x.chosen) {
+                            x.chosen = list.first().map(|one| one.id);
+                            x.show(Look::default());
+                        }
+                        x.list = Loaded::Ready(list);
+                    }
+                    Err(ApiError::SignedOut) => return s.session_ended(a),
+                    // What is known stays on the screen while the next answer is waited for.
+                    Err(_) if x.all().iter().any(|one| one.status.under_way()) => {}
+                    Err(why) => x.list = Loaded::Failed(why.to_string()),
+                }
+                if x.all().is_empty() && matches!(x.list, Loaded::Ready(_)) && x.form.is_none() {
+                    s.new_experiment();
+                }
+                s.read_results();
+                s.follow(a);
+            },
+        );
+    }
+
+    fn follow(&mut self, a: &mut Act) {
+        let under_way = |x: &mut Experiments| x.all().iter().any(|one| one.status.under_way());
+        if self.experiments(under_way) == Some(true) {
+            a.after("experiments", ASK_AGAIN, |s: &mut App, _| s.load_experiments());
+        }
+    }
+
+    pub fn choose_experiment(&mut self, id: i64) {
+        self.experiments(|x| {
+            if x.chosen != Some(id) {
+                x.chosen = Some(id);
+                x.show(Look::default());
+            }
+        });
+        self.read_results();
+    }
+
+    /// Reads what came of the chosen experiment, when that is not known.
+    fn read_results(&mut self) {
+        let Some(x) = self.editor.as_mut().map(|e| &mut e.experiments) else { return };
+        let Some(one) = x.chosen() else { return };
+        let id = one.id;
+        if one.status != Status::Completed || x.results.contains_key(&id) {
+            return;
+        }
+        x.results.insert(id, Loaded::Loading);
+        self.work(
+            move |api| api.results(id),
+            move |s, a, answer| {
+                let results = match answer {
+                    Ok(results) => Loaded::Ready(results),
+                    Err(ApiError::SignedOut) => return s.session_ended(a),
+                    Err(why) => Loaded::Failed(why.to_string()),
+                };
+                s.experiments(|x| x.results.insert(id, results));
+            },
+        );
+    }
+
+    pub fn read_results_again(&mut self) {
+        self.experiments(|x| x.chosen.map(|id| x.results.remove(&id)));
+        self.read_results();
+    }
+
+    /// Begins a new experiment, of the building that is chosen.
+    pub fn new_experiment(&mut self) {
+        let Some(e) = &mut self.editor else { return };
+        let building = e.chosen_building().or(e.site.buildings.first().map(|b| b.id));
+        e.experiments.form = Some(Form {
+            name: format!("Experiment {}", e.experiments.all().len() + 1),
+            building,
+            choosing: false,
+            solar: NumberModel::new(1.0),
+            battery: NumberModel::new(1.0),
+            days: NumberModel::new(365.0),
+            limit: NumberModel::new(100.0),
+            sending: false,
+            error: None,
+        });
+    }
+
+    /// Asks for the experiment that is filled in. What is changed of the building is kept first.
+    pub fn run_experiment(&mut self, _: &mut Act) {
+        let Some(e) = &mut self.editor else { return };
+        let (id, kept) = (e.id, e.edits.is_empty());
+        let Some(form) = &mut e.experiments.form else { return };
+        let name = form.name.trim().to_string();
+        let Some(building) = form.building else { return };
+        if form.sending || !kept || name.is_empty() {
+            return;
+        }
+        form.sending = true;
+        form.error = None;
+        let body = json!({ "name": name, "building_id": building,
+            "pv_factor": form.solar.value(), "bess_factor": form.battery.value(),
+            "horizon_hours": form.days.value() as usize * DAY, "power_contract_kw": form.limit.value() });
+        self.work(
+            move |api| api.run_experiment(id, &body),
+            |s, a, answer| {
+                let Some(x) = s.editor.as_mut().map(|e| &mut e.experiments) else { return };
+                match answer {
+                    Ok(id) => {
+                        x.form = None;
+                        x.chosen = Some(id);
+                        x.show(Look::default());
+                        s.load_experiments();
+                    }
+                    Err(ApiError::SignedOut) => s.session_ended(a),
+                    Err(why) => {
+                        if let Some(form) = &mut x.form {
+                            form.sending = false;
+                            form.error = Some(why.to_string());
+                        }
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closer_look_is_of_whole_days_about_the_middle() {
+        let all = Look::default();
+        assert!(all.by_day(YEAR) && !all.by_day(WEEK));
+        assert_eq!((all.shown(YEAR), all.shown(30)), (0..365, 0..30));
+        let week = all.of(Span::Week, YEAR);
+        assert_eq!(week.shown(YEAR), 179 * DAY..186 * DAY);
+        assert_eq!(week.of(Span::Day, YEAR).shown(YEAR), 182 * DAY..183 * DAY);
+        assert_eq!(week.of(Span::Day, YEAR).of(Span::Week, YEAR), week);
+    }
+
+    #[test]
+    fn going_on_ends_with_the_last_hour() {
+        let day = Look::day(0);
+        assert_eq!(day.back(30), None);
+        let last = day.on(30).unwrap();
+        assert_eq!((last.shown(30), last.on(30)), (24..30, None));
+        assert_eq!(last.back(30), Some(day));
+
+        let mut week = day.of(Span::Week, YEAR);
+        let mut weeks = 1;
+        while let Some(next) = week.on(YEAR) {
+            (week, weeks) = (next, weeks + 1);
+        }
+        assert_eq!((weeks, week.shown(YEAR)), (53, YEAR - WEEK..YEAR));
+    }
+}

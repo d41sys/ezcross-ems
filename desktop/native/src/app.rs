@@ -12,6 +12,7 @@ use weft_kit::{Column, ContextMenuModel, TableModel, Toast, Toasts, Tone};
 use crate::api::{Api, ApiError, Asset, Building, Environment, Opened, SaveError};
 use crate::details::{Address, Edit, Panel};
 use crate::diagram::Diagram;
+use crate::experiments::Experiments;
 use crate::map::{Hit, Site, SiteMap, Stage};
 use crate::places::{Geocoder, NOMINATIM, Place};
 use crate::shapes::{LonLat, point};
@@ -30,11 +31,16 @@ pub enum Screen {
     Diagram,
 }
 
-pub enum Listing {
+/// Something the backend is asked for.
+#[derive(Default)]
+pub enum Loaded<T> {
+    #[default]
     Loading,
     Failed(String),
-    Ready(Vec<Environment>),
+    Ready(T),
 }
+
+pub type Listing = Loaded<Vec<Environment>>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Save {
@@ -55,11 +61,12 @@ pub enum Leave {
     Quit,
 }
 
-/// The two ways to look at an environment.
+/// The ways to look at an environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Diagram,
     Map,
+    Experiments,
 }
 
 /// The map of an environment. It is made when the person first asks for it, and kept.
@@ -104,6 +111,7 @@ pub struct Editor {
     /// A building is being given its place, or added.
     pub writing: bool,
     pub panel: Panel,
+    pub experiments: Experiments,
     /// What was changed in the panel and is not kept yet. The first is on its way when `sending`.
     pub edits: VecDeque<Edit>,
     pub sending: bool,
@@ -144,6 +152,7 @@ impl Editor {
             placing: None,
             writing: false,
             panel: Panel::default(),
+            experiments: Experiments::default(),
             edits: VecDeque::new(),
             sending: false,
             outdated: false,
@@ -371,10 +380,12 @@ impl App {
                 // Their answers were of the session that ended.
                 (e.writing, e.find.asking, e.sending) = (false, false, false);
                 e.panel.ask_again();
+                e.experiments.ask_again();
             }
             self.go(Screen::Diagram);
             self.save(false);
             self.send_edits();
+            self.load_experiments();
         } else {
             self.editor = None;
             self.go(Screen::Environments);
