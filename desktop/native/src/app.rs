@@ -243,6 +243,8 @@ pub struct App {
     pub list: Listing,
     /// How often the list was asked for. Only the last answer counts.
     loads: u64,
+    /// The list is asked for.
+    pub listing: bool,
     /// What is looked for among the environments.
     pub query: String,
     pub kinds: Kinds,
@@ -290,6 +292,7 @@ impl App {
             failures: 0,
             list: Listing::Loading,
             loads: 0,
+            listing: false,
             query: String::new(),
             kinds: Kinds::All,
             activity: Activity::default(),
@@ -364,6 +367,7 @@ impl App {
         self.opening = None;
         self.question = None;
         self.signing_in = false;
+        self.listing = false;
         self.screen = to;
     }
 
@@ -465,13 +469,34 @@ impl App {
 
     pub fn load(&mut self) {
         self.list = Listing::Loading;
+        self.read_list();
+    }
+
+    /// Reads the environments. What is known of them stays on the screen until they are read.
+    pub fn read_list(&mut self) {
         self.loads += 1;
+        self.listing = true;
         let load = self.loads;
-        self.work(Api::environments, move |s, a, answer| match answer {
-            Err(ApiError::SignedOut) => s.session_ended(a),
-            _ if s.loads != load => {}
-            Ok(list) => s.list = Listing::Ready(list),
-            Err(why) => s.list = Listing::Failed(why.to_string()),
+        self.work(Api::environments, move |s, a, answer| {
+            if let Err(ApiError::SignedOut) = answer {
+                return s.session_ended(a);
+            }
+            if s.loads != load {
+                return;
+            }
+            s.listing = false;
+            match answer {
+                Ok(list) => {
+                    let gone = |id: &i64| list.iter().all(|e| e.id != *id);
+                    let lost = s.activity.environment.as_ref().is_some_and(gone);
+                    s.list = Listing::Ready(list);
+                    if lost {
+                        s.narrow(|x| x.environment = None);
+                    }
+                }
+                Err(_) if matches!(s.list, Listing::Ready(_)) => {}
+                Err(why) => s.list = Listing::Failed(why.to_string()),
+            }
         });
     }
 

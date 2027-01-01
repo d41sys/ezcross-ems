@@ -19,7 +19,7 @@ pub fn activity(s: &App, cx: &Cx) -> El<App> {
     let again = Button::new("read-again", "Refresh")
         .icon(Builtin::Refresh)
         .loading(x.reading)
-        .on_press(|s: &mut App, _| s.read_activity());
+        .on_press(|s: &mut App, _| s.refresh_activity());
     let about = "Every change to your environments, runs, schedules and datasets, newest first.";
     let head = ui::head(
         ui::title("Activity", cx),
@@ -34,7 +34,7 @@ pub fn activity(s: &App, cx: &Cx) -> El<App> {
             let failed = EmptyState::new("log-failed", "Activity could not be loaded")
                 .icon(Builtin::CircleAlert)
                 .message(why)
-                .action("Try again", |s: &mut App, _| s.read_activity());
+                .action("Try again", |s: &mut App, _| s.refresh_activity());
             (instead(failed.build(cx)), None)
         }
         Loaded::Ready(log) if log.days.is_empty() => (instead(nothing(x, cx)), None),
@@ -199,10 +199,10 @@ fn did(change: &Change) -> &'static str {
     match (change.action.as_str(), change.object_type.as_str()) {
         ("ran", _) if change.category == "forecast" => "ran forecast",
         ("ran", "experiment") => "ran optimisation",
-        ("ran", _) => "ran simulation",
+        ("ran", _) => "ran experiment",
         ("uploaded", _) => "uploaded dataset",
         ("created", "environment") => "created environment",
-        ("created", "schedule") => "created schedule",
+        (_, "schedule") => "scheduled",
         ("created", _) => "created forecast",
         (_, "environment") => "updated environment",
         _ => "updated forecast",

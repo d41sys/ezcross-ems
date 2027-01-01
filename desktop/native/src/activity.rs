@@ -5,7 +5,7 @@ use weft::prelude::*;
 use weft_kit::DateValue;
 
 use crate::api::{ApiError, Change, Changes, quoted};
-use crate::app::{App, Listing, Loaded, Screen};
+use crate::app::{App, Loaded, Screen};
 
 /// How many changes a page has, as in the web app.
 pub const PAGE: usize = 25;
@@ -103,11 +103,13 @@ pub fn leads_to(change: &Change) -> Option<(i64, Option<i64>)> {
 impl App {
     pub fn show_activity(&mut self) {
         self.activity = Activity::default();
+        self.refresh_activity();
+    }
+
+    /// Reads the log, and the environments that its changes are chosen by.
+    pub fn refresh_activity(&mut self) {
         self.read_activity();
-        // Changes are also chosen by their environment.
-        if !matches!(self.list, Listing::Ready(_)) {
-            self.load();
-        }
+        self.read_list();
     }
 
     pub fn read_activity(&mut self) {

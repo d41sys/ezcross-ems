@@ -425,12 +425,14 @@ impl App {
     fn copied(&mut self, a: &mut Act, name: &str, answer: Result<Environment, ApiError>) {
         let said = match answer {
             Ok(made) => {
-                match &mut self.list {
-                    Listing::Ready(list) if list.iter().any(|e| e.id == made.id) => {}
-                    Listing::Ready(list) => list.push(made),
-                    // That list may have been made before the copy was.
-                    Listing::Loading => self.load(),
-                    Listing::Failed(_) => {}
+                if let Listing::Ready(list) = &mut self.list
+                    && list.iter().all(|e| e.id != made.id)
+                {
+                    list.push(made);
+                }
+                // The list that is asked for may have been made before the copy was.
+                if self.listing {
+                    self.read_list();
                 }
                 Toast::new(Tone::Success, format!("{name} is in the list.")).title("Copy made")
             }
