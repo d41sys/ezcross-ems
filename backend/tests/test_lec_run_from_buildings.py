@@ -22,6 +22,7 @@ from app.models.environment import Environment
 from app.models.environment_run import EnvironmentRun
 from app.models.lec import LEC
 from app.models.user import User
+from app.services.troef import lec_runner
 from app.services.troef.lec_runner import execute_lec_run
 
 HOURS = 8760
@@ -95,11 +96,16 @@ class Community:
             for key, value in (params or {}).items()
         )
 
-    async def run(self, year: str = "2025", **metadata: Any) -> dict[str, Any]:
+    async def run(
+        self,
+        year: str = "2025",
+        selected: tuple[str, ...] = ("1",),
+        **metadata: Any,
+    ) -> dict[str, Any]:
         await self.db.commit()
         run = EnvironmentRun(
             environment_id=self.env.id,
-            selected_simulation_ids=["1"],
+            selected_simulation_ids=list(selected),
             input_metadata_snapshot={
                 "lec_id": self.lec.id,
                 "topologies": {},
@@ -262,3 +268,26 @@ async def test_saved_network_table_wins(community: Community) -> None:
         await community.run(
             simulation_rows=[{"id": "1", "year": "2025", "network": "Other"}]
         )
+
+
+async def test_everything_is_read_before_the_first_row_is_solved(
+    community: Community, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run lets go of the environment while it solves, so it may read nothing more."""
+    for year in (2024, 2025):
+        for building in (community.a, community.b):
+            community.profile(building, ProfileKind.DEMAND, year, [10.0] * HOURS)
+    solve = lec_runner.solve_lec_dispatch
+    reading: list[bool] = []
+
+    def watched(*args: Any, **kwargs: Any) -> Any:
+        reading.append(community.db.in_transaction())
+        return solve(*args, **kwargs)
+
+    monkeypatch.setattr(lec_runner, "solve_lec_dispatch", watched)
+    await community.run(
+        simulation_rows=[{"id": "1", "year": "2024"}, {"id": "2", "year": "2025"}],
+        selected=("1", "2"),
+    )
+
+    assert reading == [False, False]

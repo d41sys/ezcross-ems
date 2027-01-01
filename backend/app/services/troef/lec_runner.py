@@ -722,9 +722,6 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
         metadata.get("sim_year"), 2024, field_name="sim_year"
     )
 
-    # Saving and uploading do not have to wait until the rows are solved.
-    await db.commit()
-
     raw_topologies = metadata.get("topologies")
     if raw_topologies is not None and not isinstance(raw_topologies, dict):
         raise ValueError("LEC run metadata topologies must be a mapping")
@@ -732,39 +729,46 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
     if not any(topologies.values()):
         topologies = _as_record(lec.topologies)
 
+    rows = [
+        (row_id, row, _simulated_year(row.get("year"), default_year, field_name="year"))
+        for row_id in selected_ids
+        if (row := row_by_id.get(row_id)) is not None
+    ]
+    if not rows:
+        raise ValueError("No selected LEC simulation rows could be resolved")
+
     sent_profile = _profile_from_metadata(metadata)
+    profiles: dict[int, tuple[LECProfile, list[dict[str, Any]]]] = {}
+    for _, _, year in rows:
+        if sent_profile is not None:
+            # No sources: the request brought its own profiles.
+            profiles[year] = (sent_profile, [])
+        elif year not in profiles:
+            profiles[year] = await _profile_from_database(
+                db,
+                environment_id=run.environment_id,
+                lec_id=lec.id,
+                year=year,
+            )
     # Rows built from the assets need the buildings, which a sent profile only claims.
     builds_topology = sent_profile is None and not any(topologies.values())
-    stored: dict[int, tuple[LECProfile, list[dict[str, Any]]]] = {}
-    built: tuple[list[LECTopologyRow], list[str]] | None = None
+    built: list[LECTopologyRow] = []
+    batteries_not_counted: list[str] = []
+    if builds_topology:
+        # The buildings are the same in every year.
+        built, batteries_not_counted = await _topology_from_database(
+            db, lec=lec, profile=profiles[rows[0][2]][0]
+        )
+
+    # Everything is read. Saving and uploading do not have to wait until the rows are solved.
+    await db.commit()
+
     result_summary: dict[str, Any] = {}
-
-    for row_id in selected_ids:
-        row = row_by_id.get(row_id)
-        if row is None:
-            continue
-
-        year = _simulated_year(row.get("year"), default_year, field_name="year")
-        sources: list[dict[str, Any]] = []
-        if sent_profile is not None:
-            profile = sent_profile
-        else:
-            if year not in stored:
-                stored[year] = await _profile_from_database(
-                    db,
-                    environment_id=run.environment_id,
-                    lec_id=lec.id,
-                    year=year,
-                )
-            profile, sources = stored[year]
-
+    for row_id, row, year in rows:
+        profile, sources = profiles[year]
         topology_name = _str_any(row, ("network", "topology"), "Group")
-        batteries_not_counted: list[str] = []
-        if builds_topology:
-            if built is None:
-                built = await _topology_from_database(db, lec=lec, profile=profile)
-            topology, batteries_not_counted = built
-        else:
+        topology = built
+        if not builds_topology:
             topology = _topology_from_map(topologies, topology_name)
             if not topology:
                 raise ValueError(f"Topology '{topology_name}' has no rows")
@@ -829,7 +833,6 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
                 "soc_max": soc_max,
                 "data_used": {
                     "year": year,
-                    # Empty when the request brought its own profiles.
                     "buildings": sources,
                     "network": "default" if builds_topology else "saved",
                     "group_limit_kw": dispatch.ps_limit_kw,
@@ -841,6 +844,4 @@ async def execute_lec_run(run: EnvironmentRun, db: AsyncSession) -> dict[str, An
             },
         }
 
-    if not result_summary:
-        raise ValueError("No selected LEC simulation rows could be resolved")
     return result_summary
